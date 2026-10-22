@@ -26,6 +26,9 @@ use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 use std::cell::Cell;
 
+/// c.lui's 6-bit high part; not in bald-elf-types.
+const R_RISCV_RVC_LUI: u32 = 46;
+
 /// RISC-V relocation scan: collect GOT slots and imports, and validate that
 /// every relocation type is one bald implements. Mirrors scan_file_aarch64.
 /// `RV32` swaps the machine word: R_RISCV_32 is then the pointer that takes
@@ -86,6 +89,7 @@ fn rtype_name(rtype: u32) -> String {
         R_RISCV_RVC_BRANCH => "R_RISCV_RVC_BRANCH",
         R_RISCV_RVC_JUMP => "R_RISCV_RVC_JUMP",
         R_RISCV_HI20 => "R_RISCV_HI20",
+        R_RISCV_RVC_LUI => "R_RISCV_RVC_LUI",
         R_RISCV_LO12_I => "R_RISCV_LO12_I",
         R_RISCV_LO12_S => "R_RISCV_LO12_S",
         R_RISCV_PCREL_HI20 => "R_RISCV_PCREL_HI20",
@@ -238,7 +242,8 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // PIC image refuses anything that moves, and an executable
             // owes an import a canonical PLT for a function or a copy
             // relocation for data, exactly as for aarch64.
-            R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_32 | R_RISCV_64
+            R_RISCV_HI20 | R_RISCV_RVC_LUI | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_32
+            | R_RISCV_64
                 if alloc && rtype != Self::WORD =>
             {
                 out.absolute_field(s, PIC, rtype_name)?;
@@ -284,7 +289,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             | R_RISCV_RVC_JUMP | R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64
             | R_RISCV_SUB8 | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6
             | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128
-            | R_RISCV_SUB_ULEB128 => {}
+            | R_RISCV_SUB_ULEB128 | R_RISCV_RVC_LUI => {}
             other => bail!(
                 "{}: {} relocation type {} is not supported",
                 s.cx.obj.name,

@@ -367,8 +367,9 @@ pub fn build_dynamic_shape(
         &got,
         pic,
     );
-    // As in ld: the loader runs DT_PREINIT_ARRAY for executables only.
+    // As in ld: the loader runs DT_PREINIT_ARRAY for executables only (lld keeps it).
     if opts.output.shared
+        && !opts.output.lld
         && outsecs
             .by_name
             .get(b".preinit_array".as_slice())

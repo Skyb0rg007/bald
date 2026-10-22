@@ -309,8 +309,8 @@ const EF_RISCV_RV64ILP32: u32 = 0x0020;
 /// must match. Unknown bits are deliberately treated as ABI selectors: until
 /// their merge rule is known, accepting a disagreement would be unsafe.
 pub fn merge_riscv_eflags(arch: Arch, flags: impl IntoIterator<Item = u32>) -> Result<u32> {
+    // Bits no ABI defines are the first input's, as in GNU ld and lld.
     let union_mask = EF_RISCV_RVC | EF_RISCV_TSO;
-    let known = union_mask | EF_RISCV_FLOAT_ABI | EF_RISCV_RVE | EF_RISCV_RV64ILP32;
     let mut flags = flags.into_iter().peekable();
     // RV64ILP32 names 64-bit code with 32-bit pointers; on an ELFCLASS32
     // object it describes a machine the file is not for.
@@ -334,9 +334,6 @@ pub fn merge_riscv_eflags(arch: Arch, flags: impl IntoIterator<Item = u32>) -> R
         }
         if (first ^ next) & EF_RISCV_RV64ILP32 != 0 {
             bail!("cannot link RISC-V LP64 and RV64ILP32 ABIs together");
-        }
-        if (first ^ next) & !known != 0 {
-            bail!("incompatible unknown RISC-V ELF header flags");
         }
         merged |= next & union_mask;
     }

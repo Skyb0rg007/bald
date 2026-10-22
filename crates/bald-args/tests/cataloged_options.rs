@@ -237,3 +237,19 @@ fn x8_13_lld_explicit_export_survives_exclusion_in_both_orders() {
         assert!(args.pe.export_all_symbols && args.pe.exclude_all_symbols);
     }
 }
+
+#[test]
+fn y4_2_branch_to_branch_follows_the_o_level_only_as_ld_lld() {
+    let b2b = |program, options: &[&str]| parse(program, options).elf.optimization.branch_to_branch;
+    assert!(!b2b("ld.lld", &[]));
+    assert!(!b2b("ld.lld", &["-O1"]));
+    assert!(b2b("ld.lld", &["-O2"]));
+    assert!(b2b("ld.lld", &["-O", "3"]));
+    assert!(!b2b("ld.lld", &["-O2", "--no-branch-to-branch"]));
+    assert!(b2b("ld.lld", &["--branch-to-branch", "-O0"]));
+    // The last level wins whichever spelling each one uses.
+    assert!(!b2b("ld.lld", &["-O", "2", "-O0"]));
+    assert!(b2b("ld.lld", &["-O0", "-O", "2"]));
+    assert!(!b2b("ld.lld", &["-O", "3", "-O10", "-O1"]));
+    assert!(!b2b("bald", &["-O2"]));
+}

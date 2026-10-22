@@ -387,6 +387,8 @@ pub struct RelaxLayout<'a, 'link> {
     /// Off: plan only the mandatory `R_RISCV_ALIGN` deletions.
     relax: bool,
     gp_addr: Option<u64>,
+    /// GNU ld also points PC-relative accesses at gp; ld.lld only absolute.
+    pcrel_gp: bool,
     tp_addr: u64,
     /// Where RELRO ends, when the link has any: a page boundary.
     relro_end: Option<u64>,
@@ -443,6 +445,7 @@ pub fn plan_layout<'link>(
         values: &layout.symbols.values,
         relax,
         gp_addr: layout.synthetic.gp_addr.filter(|_| relax),
+        pcrel_gp: !layout.target.lld,
         tp_addr: layout.synthetic.tp_addr,
         relro_end: (layout.dynamic.relro_size != 0)
             .then(|| layout.dynamic.relro_addr + layout.dynamic.relro_size),
@@ -738,6 +741,7 @@ impl Section<'_, '_, '_> {
                 // found by that label.
                 R_RISCV_PCREL_HI20
                     if gp.gp.is_some()
+                        && layout.pcrel_gp
                         && relaxable(relas, i)
                         && gp_reaches(rela.sym(), rela.r_addend) =>
                 {

@@ -201,7 +201,8 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     let entry_addr = match defined {
         Some(addr) if thumb_entry => addr | 1,
         Some(addr) => addr,
-        None => missing_entry(entry, shared, &outsecs, |what| {
+        // ld.lld never falls back to `.text`.
+        None => missing_entry(entry, shared || opts.lld, &outsecs, |what| {
             if entry_warning {
                 diagnostics.warn(format_args!("cannot find entry symbol {entry}; {what}"));
             }

@@ -570,7 +570,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             // ld's does: its type and section say so, even
                             // when references use the canonical stub.
                             st_value: match symbol.sym_type() {
-                                STT_TLS => value.wrapping_sub(self.prep.tls_vaddr),
+                                STT_TLS => self.prep.tls_offset(symbol, value, object.name)?,
                                 _ => value,
                             },
                             st_size: placed.map_or(symbol.st_size, |(section, _)| {
@@ -910,7 +910,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             | (symbol.st_other & self.prep.other_mask),
                         st_shndx: out_shndx,
                         st_value: if symbol.sym_type() == STT_TLS {
-                            value.wrapping_sub(self.prep.tls_vaddr)
+                            self.prep.tls_offset(symbol, value, object.name)?
                         } else {
                             value
                         },

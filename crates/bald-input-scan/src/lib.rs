@@ -690,8 +690,7 @@ mod tests {
         let first = [gcc_lto_record(b"first", 0), gcc_lto_record(b"second", 2)].concat();
         let second = [gcc_lto_record(b"second", 0), gcc_lto_record(b"puts", 2)].concat();
         let keys = storage.name_hash().keys();
-        let (symbols, metadata) =
-            scan_gcc_lto_symbols(&storage, keys, &[&first, &second]).unwrap();
+        let (symbols, metadata) = scan_gcc_lto_symbols(&storage, keys, &[&first, &second]).unwrap();
         assert!(matches!(
             symbols,
             [

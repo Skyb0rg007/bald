@@ -107,7 +107,7 @@ pub fn apply_site(
         layout
             .size_in_place(obj, resolution, section, target)
             .unwrap_or(0) as i64
-    } else if rtype == R_386_PC32 && layout.pie && !layout.shared && loader_pc32(&site, target) {
+    } else if rtype == R_386_PC32 && (layout.pie || layout.shared) && loader_pc32(&site, target) {
         // The loader adds S - P to the addend kept in place.
         (job.addr + offset as u64) as i64
     } else if rtype == R_386_PLT32 {
@@ -143,17 +143,25 @@ pub fn apply_site(
     )
 }
 
-/// Whether a PIE's R_386_PC32 is the loader's dynamic record, as the scan
-/// decided: one naming a library's function.
+/// Whether a PIC image's R_386_PC32 is the loader's dynamic record, as the
+/// scan decided: in a PIE one naming a library's function, in a library one
+/// naming any symbol the loader may bind elsewhere but an undefined weak.
 #[cold]
 fn loader_pc32(site: &Site<'_, '_>, target: InputSymbolId) -> bool {
     let (obj, index) = (site.obj, target.sym.index());
     index >= obj.first_global
         && obj.sections[site.job.section.section().index()].sh_flags & SHF_ALLOC != 0
-        && bald_reloc_scan::dynamic_pc32(
-            site.resolution,
-            site.resolution.file_globals[target.file.index()][index - obj.first_global],
-        )
+        && {
+            let global =
+                site.resolution.file_globals[target.file.index()][index - obj.first_global];
+            if site.layout.shared {
+                site.layout.global_flags[global.index()]
+                    & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_UNDEFINED_WEAK)
+                    == bald_reloc_scan::GF_INTERPOSABLE
+            } else {
+                bald_reloc_scan::dynamic_pc32(site.resolution, global)
+            }
+        }
 }
 
 /// An IFUNC's `.igot` slot, which an R_386_IRELATIVE record fills, and its

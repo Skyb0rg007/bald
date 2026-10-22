@@ -137,7 +137,10 @@ pub fn check<'link>(
     {
         diagnostics.warn(format_args!("creating a DT_TEXTREL in an output file"));
     }
-    report_link_warnings(files, layout.link_warnings, diagnostics);
+    // ld.lld delivers no `.gnu.warning.SYM` messages.
+    if !post_layout.shared_objects.ld_lld {
+        report_link_warnings(files, layout.link_warnings, diagnostics);
+    }
     check_shared_objects(
         diagnostics,
         post_layout.shared_objects,

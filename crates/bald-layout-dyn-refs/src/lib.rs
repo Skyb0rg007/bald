@@ -57,17 +57,21 @@ pub fn check_excluded_references(
             }
             // GNU ld's "hidden symbol `cb' in main.o is referenced by DSO";
             // a reference asking for a version names another symbol, and
-            // what --exclude-libs hides is the check below.
+            // what --exclude-libs hides is the check below. A version
+            // script's `local:` gives "local symbol" instead.
             if !reference.versioned
                 && let Definition::Section(r) = g.def
-                && matches!(g.visibility(), 1 | 2)
+                && let Some(kind) = if matches!(g.visibility(), 1 | 2) {
+                    Some(bald_resolve_types::visibility_name(g.visibility()))
+                } else {
+                    version_local(opts, &files[r.file.index()], g.name).then_some("local")
+                }
                 && !excluded(&&files[r.file.index()])
                 && !opts.excluded_lto_symbols.contains(g.name)
                 && !defined_by_library(reference.name)
             {
                 anyhow::bail!(
-                    "{} symbol `{}' in {} is referenced by DSO",
-                    bald_resolve_types::visibility_name(g.visibility()),
+                    "{kind} symbol `{}' in {} is referenced by DSO",
                     String::from_utf8_lossy(g.name),
                     files[r.file.index()].name
                 );
@@ -101,6 +105,15 @@ pub fn check_excluded_references(
         }
     }
     Ok(())
+}
+
+/// Whether the version script makes a default-visibility definition local.
+/// A `.symver` default in its file exports another spelling of the name.
+fn version_local(opts: &ScanPrepareOptions<'_>, file: &FileRef, name: &[u8]) -> bool {
+    !file.versioned_globals
+        && opts
+            .version_script
+            .is_some_and(|script| script.classify(name).is_none())
 }
 
 /// Whether `def` is in a section the link dropped (--gc-sections).

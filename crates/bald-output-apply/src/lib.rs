@@ -750,7 +750,7 @@ fn apply_relocations_arch<
         if X86
             && (rtype == bald_elf_types::R_386_TLS_GD || rtype == bald_elf_types::R_386_TLS_LDM)
             && !layout.shared
-            && let Some(call) = bald_output_apply_routing::i386_relaxed_tls(
+            && let Some((call, ie_slot)) = bald_output_apply_routing::i386_relaxed_tls(
                 obj,
                 resolution,
                 layout,
@@ -758,15 +758,15 @@ fn apply_relocations_arch<
                 relas,
                 i - 1,
                 src,
-            )
+            )?
         {
-            // The scan made the same decision and left out the slot and the
-            // call's symbol; the call's relocation is consumed here.
-            if rtype == bald_elf_types::R_386_TLS_GD {
+            // As the scan decided; the call's relocation is consumed here.
+            if let Some(slot) = ie_slot {
+                bald_i386_tls::gd_to_ie(dst, off, call, slot);
+            } else if rtype == bald_elf_types::R_386_TLS_GD {
                 bald_i386_tls::gd_to_le(dst, off, call, (s - tp) as i32);
             } else {
-                let block = (tp - layout.tls_vaddr as i64) as u32;
-                bald_i386_tls::ld_to_le(dst, off, call, block);
+                bald_i386_tls::ld_to_le(dst, off, call, (tp - layout.tls_vaddr as i64) as u32);
             }
             i += 1;
             continue;

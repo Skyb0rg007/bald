@@ -37,7 +37,7 @@ const VALUED: &[(&str, &str)] = &[
 /// Flags: lld's name and the plugin's (empty for lld's default, which
 /// asks the plugin for nothing).
 const FLAGS: &[(&str, &str)] = &[
-    ("--disable-verify", "-disable-llvm-verifier"),
+    ("--disable-verify", "disable-verify"),
     ("--lto-emit-asm", "emit-asm"),
     ("--lto-emit-llvm", "emit-llvm"),
     ("--lto-cs-profile-generate", "cs-profile-generate"),
@@ -283,6 +283,11 @@ mod tests {
     #[test]
     fn lld_options_become_plugin_options() {
         assert_eq!(map(&["--thinlto-jobs=4"]).unwrap().unwrap(), ["jobs=4"]);
+        // LLVMgold's own name; LLVM has no `-disable-llvm-verifier` option.
+        assert_eq!(
+            map(&["--disable-verify"]).unwrap().unwrap(),
+            ["disable-verify"]
+        );
         assert_eq!(
             map(&["--thinlto-cache-dir", "/c"]).unwrap().unwrap(),
             ["cache-dir=/c"]

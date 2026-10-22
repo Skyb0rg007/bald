@@ -156,6 +156,8 @@ pub fn mingw_lto(
             tuning.emit_asm = true;
         } else if option == "emit-llvm" {
             tuning.emit_llvm = true;
+        } else if option == "disable-verify" {
+            tuning.backend.push("-disable-llvm-verifier".into());
         }
     }
     Ok(())

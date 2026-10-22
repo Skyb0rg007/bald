@@ -84,13 +84,23 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         .get(got_section.index())
         .context("GOT output-section index is out of range")?;
     let tls_base = layout.tls_base;
-    let target_value = |target: GotTarget| -> u64 {
-        match target {
-            GotTarget::Global(index) => resolution.globals[index.index()].value.resolved_value(),
+    let target_value = |target: GotTarget| -> Result<u64> {
+        Ok(match target {
+            GotTarget::Global(index) => {
+                let global = &resolution.globals[index.index()];
+                // A deferred-undefined slot target (`call *___tls_get_addr@GOT`
+                // kept with no definition) has no address to store.
+                global.value.get().with_context(|| {
+                    format!(
+                        "undefined symbol {} (reference survived TLS relaxation)",
+                        String::from_utf8_lossy(global.name)
+                    )
+                })?
+            }
             GotTarget::Local(file, section) => {
                 layout.values[file.index()][section.index()].resolved_value()
             }
-        }
+        })
     };
     let loader_bound = |target: GotTarget| -> bool {
         matches!(target, GotTarget::Global(index)
@@ -155,7 +165,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 if imports
                     .as_ref()
                     .is_some_and(|imports| layout.loader_fills(imports, target)) => {}
-            GotEntry::Addr(target) => put(output, output_offset(), target_value(target)),
+            GotEntry::Addr(target) => put(output, output_offset(), target_value(target)?),
             GotEntry::TpOff(target) => {
                 if !(layout.shared || loader_bound(target)) {
                     // An undefined weak AArch64 thread-local nothing bound
@@ -167,7 +177,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     let value = if weak_undefined {
                         0
                     } else {
-                        target_value(target).wrapping_sub(layout.tp_addr)
+                        target_value(target)?.wrapping_sub(layout.tp_addr)
                     };
                     put(output, output_offset(), value);
                 }
@@ -177,13 +187,13 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     put(
                         output,
                         output_offset(),
-                        layout.tp_addr.wrapping_sub(target_value(target)),
+                        layout.tp_addr.wrapping_sub(target_value(target)?),
                     );
                 }
             }
             GotEntry::TlsIndex(target) => {
                 if !loader_bound(target) {
-                    let value = target_value(target)
+                    let value = target_value(target)?
                         .wrapping_sub(tls_base)
                         .wrapping_sub(dtv_bias(layout.arch));
                     put(output, output_offset() + word, value);

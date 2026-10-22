@@ -873,11 +873,19 @@ fn record_tls_definition(
     index: u32,
     touched: &mut Vec<u32>,
 ) {
+    // An earlier COMMON is TLS only if it was a TLS COMMON.
+    let plain_common = matches!(global.def, Definition::Common { .. })
+        && global.tls & bald_resolve_types::TLS_COMMON == 0;
     if files[file].symbols[symbol].is_common() {
         if files[file].symbols[symbol].sym_type() == STT_TLS {
             global.tls |= TLS_REFERENCE | bald_resolve_types::TLS_COMMON;
-            touched.push(index);
+            if plain_common {
+                global.tls |= TLS_PLAIN_REFERENCE;
+            }
+        } else {
+            global.tls |= TLS_PLAIN_REFERENCE;
         }
+        touched.push(index);
         return;
     }
     let is_tls = |file: FileRef<'_>, index: usize| {
@@ -895,7 +903,7 @@ fn record_tls_definition(
             Definition::Section(previous) => {
                 !is_tls(files[previous.file.index()], previous.sym.index())
             }
-            Definition::Common { .. } => false,
+            Definition::Common { .. } => plain_common,
             _ => false,
         };
         if plain {

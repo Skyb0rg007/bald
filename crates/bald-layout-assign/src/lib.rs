@@ -144,6 +144,7 @@ pub fn assign_addresses<'link>(
             .get(b"__global_pointer$".as_slice())
             .copied(),
         incremental_recording,
+        lld: options.sections.lld,
     });
     // Check once per link, outside the per-global loop. Moving the Vec neither
     // allocates nor copies records; an empty table makes the normal lookup free.
@@ -412,6 +413,7 @@ pub fn assign_addresses<'link>(
         },
         || build_file_symbols(&file_symbol_context),
     );
+    prep.check_local_tls(|file| files[file].name)?;
     let mut values = Vec::with_capacity(per_file.len());
     let mut symbol_flags = Vec::with_capacity(per_file.len());
     let mut local_chunks: Vec<SymChunk<'link>> =

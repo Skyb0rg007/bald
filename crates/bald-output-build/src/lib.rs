@@ -326,6 +326,22 @@ pub struct JobLayout<'a, 'link> {
     /// `SectionLayout::linker_contents`: bytes the linker's own writers
     /// fill in sections that hold inputs too.
     pub linker_contents: &'a [(OutputSectionId, u64, u64)],
+    /// A script's data commands and fills, which a reused output's code
+    /// fill leaves alone as it does the linker's contents.
+    pub script_writes: &'a [bald_layout_script_types::ScriptWrite],
+}
+
+impl<'a, 'link> JobLayout<'a, 'link> {
+    pub fn of(layout: &'a bald_layout_types::Layout<'link>) -> Self {
+        Self {
+            outsecs: &layout.sections.outsecs,
+            placements: &layout.sections.placements,
+            icf_folded: &layout.sections.icf_folded,
+            deletions: &layout.relocations.deletions,
+            linker_contents: &layout.sections.linker_contents,
+            script_writes: &layout.script.script_writes,
+        }
+    }
 }
 
 /// Build the copy jobs, grouped by output section, ascending in file order

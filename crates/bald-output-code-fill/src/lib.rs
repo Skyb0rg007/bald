@@ -23,6 +23,8 @@ pub struct CodeFillLayout<'view, 'link> {
     /// The linker's own contents ahead of input sections of their name
     /// (`.plt` with an input `.plt`): their writer's bytes, not padding.
     pub linker_contents: &'view [(OutputSectionId, u64, u64)],
+    /// A script's data commands and fills: ld's no-op runs stop at each.
+    pub script_writes: &'view [bald_layout_script_types::ScriptWrite],
 }
 
 /// Fill the padding between an executable section's contributions with
@@ -160,6 +162,14 @@ pub fn write_code_fill(
     for &(section, start, end) in layout.linker_contents {
         let at = layout.outsecs[section.index()].offset as usize;
         veneer_spans.push((at + start as usize, at + end as usize));
+    }
+    // `BYTE(1) . = ALIGN(8);` in code: ld pads after the byte, so the no-ops
+    // restart there rather than running under it.
+    for write in layout.script_writes {
+        if exec.get(write.out_sec.index()).is_some_and(|&e| e) && !write.pattern.is_empty() {
+            let at = (layout.outsecs[write.out_sec.index()].offset + write.offset) as usize;
+            veneer_spans.push((at, at + write.len as usize));
+        }
     }
     for map in layout.merge {
         let section = &layout.outsecs[map.outsec.index()];

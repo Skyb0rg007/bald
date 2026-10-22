@@ -367,8 +367,7 @@ fn write_tls(
     Ok(())
 }
 
-/// A symbolic dynamic record: the place, its global, the record's type and
-/// the addend.
+/// A symbolic dynamic record: place, global, record type and addend.
 type Symbolic = (u64, u32, u32, i64);
 
 /// An i386 IRELATIVE record: the place and the resolver address plus addend.

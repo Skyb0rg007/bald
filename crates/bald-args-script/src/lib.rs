@@ -49,6 +49,15 @@ pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) ->
     file
 }
 
+/// ld.lld's reading of `--retain-symbols-file`: a version script exporting
+/// the listed names and localizing every other symbol.
+pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
+    let quoted = names
+        .iter()
+        .map(|n| format!("\"{}\";", String::from_utf8_lossy(n)));
+    format!("{{ global: {} local: *; }};", quoted.collect::<String>())
+}
+
 pub fn read_symbol_list(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,

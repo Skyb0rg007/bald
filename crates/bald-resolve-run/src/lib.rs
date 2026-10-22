@@ -1,7 +1,7 @@
 //! Parallel final ELF symbol resolution.
 use anyhow::{Context, Result, bail};
 use bald_args_elf::{UndefAction, Unresolved};
-use bald_elf_types::{Arch, SHF_ALLOC, STT_TLS};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXCLUDE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
@@ -34,6 +34,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub undefined: &'a [String],
     pub no_undefined: bool,
     pub unresolved: Unresolved,
+    pub undef_action: UndefAction,
     pub symbols: bald_args_elf::SymbolPolicy,
     /// Borrowed `--just-symbols` addresses and GNU collision policy.
     pub just_symbols: JustSymbols<'a>,
@@ -77,6 +78,7 @@ struct UndefinedBindingInputs<'a, 'link> {
     relocatable: bool,
     no_undefined: bool,
     unresolved: Unresolved,
+    undef_action: UndefAction,
     symbols: bald_args_elf::SymbolPolicy,
     phys_start_stop: bool,
     standard_symbols: bool,
@@ -95,6 +97,7 @@ pub struct UndefinedDiagnosticInputs<'a, 'link> {
     /// A shared library (not `-r`) cannot import an unprovided
     /// `name@VERSION`, so no unresolved-symbols policy waives it.
     pub shared: bool,
+    pub no_undefined: bool,
     /// ld.lld's personality: a symbol named only by R_*_NONE is no reference.
     pub ld_lld: bool,
 }
@@ -404,9 +407,8 @@ fn classify_undefined<'link>(
     let mut start_stop_defined = Vec::new();
     let mut start_stop_renamed = Vec::new();
     let mut output_names: Option<Vec<&'link [u8]>> = None;
-    // `-z start-stop-visibility`: protected unless asked otherwise. The
-    // more constraining of it and a reference's own visibility wins
-    // (internal 1 < hidden 2 < protected 3; default 0 constrains nothing).
+    // `-z start-stop-visibility`: protected unless asked otherwise. The more constraining of
+    // it and a reference's own (internal 1 < hidden 2 < protected 3; default 0 none) wins.
     let marker = inputs.symbols.start_stop_visibility.unwrap_or(3);
     let marker_visibility = |reference: u8| match (reference, marker) {
         (0, marker) => marker,
@@ -482,24 +484,15 @@ fn classify_undefined<'link>(
             // so it cannot become an import (its verneed has no file). A
             // relocatable output keeps it undefined, versioned, as ld does.
             && (inputs.relocatable || bald_byte_search::find(b'@', global.name).is_none())
-            // `-z defs` refuses undefined symbols unless the refusal is
-            // waived, and a waived one is the loader's to bind, as in ld; a
-            // weak reference is never refused.
-            && (!inputs.no_undefined
-                || weak_ref
-                || weak_unresolved
-                || matches!(
-                    inputs.unresolved,
-                    Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles
-                ))
+            // `-z defs` (sparing weak references) and report-all refuse undefined symbols
+            // unless waived or only warned about; the rest are the loader's, as in ld and lld.
+            && (inputs.undef_action != UndefAction::Fail
+                || ((!inputs.no_undefined || weak_ref || weak_unresolved
+                    || matches!(inputs.unresolved, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles))
+                    && !matches!(inputs.unresolved, Unresolved::ReportAll | Unresolved::IgnoreInSharedLibs)))
             // `-z nodynamic-undefined-weak`: a weak reference nothing
             // defines is settled to zero here, not left for the loader.
             && !(weak_ref && inputs.symbols.dynamic_undefined_weak == Some(false))
-            && !matches!(
-                inputs.unresolved,
-                Unresolved::ReportAll
-                    | Unresolved::IgnoreInSharedLibs
-            )
         {
             global.def = Definition::Dynamic {
                 source: DynamicSource::UNRESOLVED,
@@ -558,7 +551,7 @@ fn diagnose_undefined<'link>(
     let need_dead = candidates.iter().any(|&(_, _, visibility)| visibility != 0);
     let noload = inputs
         .script
-        .filter(|script| bald_layout_script_flags::has_noload(script));
+        .filter(|script| bald_layout_script_flags::may_discard_relocations(script));
     // ld.lld never reports a symbol named only by an R_*_NONE (type 0 on
     // every machine), such as ARM exidx's `__aeabi_unwind_cpp_pr0` marker.
     let skip_none = inputs.ld_lld;
@@ -577,7 +570,7 @@ fn diagnose_undefined<'link>(
             }
             for section in 0..object.sections.len() {
                 let sh = &object.sections[section];
-                let unallocated = sh.sh_flags & SHF_ALLOC == 0
+                let unallocated = sh.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) != SHF_ALLOC
                     || noload.is_some_and(|script| {
                         bald_layout_script_flags::input_relocations_discarded(
                             script,
@@ -668,7 +661,8 @@ fn diagnose_undefined<'link>(
             && !referenced.contains_key(&index)
             && (visibility == 0 || discarded_references.contains(&index))
         {
-            strong_dynamic_references.push(index);
+            strong_dynamic_references
+                .extend(matches!(global.def, Definition::WeakUndef).then_some(index));
             continue;
         }
         if visibility != 0 {
@@ -683,10 +677,9 @@ fn diagnose_undefined<'link>(
             StrongReference::Forced => "--require-defined",
             StrongReference::File(file) => inputs.files[file.index()].name,
         };
-        // Like ld and lld: a shared library has no version requirement to
-        // record an unprovided `name@VERSION` against, whatever the policy.
-        // GNU ld's `required symbol not defined` is an error whatever the
-        // unresolved-symbols policy; only a Forced reference left here is one.
+        // Like ld and lld: a shared library has no version requirement to record an
+        // unprovided `name@VERSION` against, and GNU ld's `required symbol not defined`
+        // is an error, whatever the policy; only a Forced reference left here is one.
         let unwaivable = matches!(reference, StrongReference::Forced)
             || (inputs.shared && bald_byte_search::find(b'@', global.name).is_some());
         let ignored = match inputs.unresolved {
@@ -742,6 +735,7 @@ pub fn resolve_finish<'link>(
         undefined: undefined_names,
         no_undefined,
         unresolved,
+        undef_action,
         symbols,
         just_symbols,
         script_symbols,
@@ -878,6 +872,7 @@ pub fn resolve_finish<'link>(
             relocatable,
             no_undefined,
             unresolved,
+            undef_action,
             symbols,
             phys_start_stop,
             standard_symbols,
@@ -949,24 +944,29 @@ pub fn diagnose_live_undefined<'link>(
 ) -> Result<()> {
     let indices = (resolution.undefined.iter().map(|global| global.index()))
         .chain(resolution.undefined_tail..resolution.globals.len());
+    let warn = inputs.shared && inputs.undef_action != UndefAction::Fail;
+    let refused =
+        [Unresolved::ReportAll, Unresolved::IgnoreInSharedLibs].contains(&inputs.unresolved);
+    let warn = warn && (inputs.no_undefined || refused);
     let candidates = indices
         .filter_map(|index| {
             let global = &resolution.globals[index];
             // A shared link leaves a missing name to the loader, but not a
             // `--require-defined` one.
-            let required_import = matches!(
-                global.def,
-                Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED
-            ) && matches!(global.strong_ref, Some(StrongReference::Forced))
-                && (inputs.require_defined.iter()).any(|name| name.as_bytes() == global.name);
+            let import = matches!(global.def,
+                Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED);
+            // A required import, or one kept as its refusal is only a warning, is reported.
+            let reported_import = import
+                && ((warn && global.strong_ref.is_some())
+                    || (matches!(global.strong_ref, Some(StrongReference::Forced))
+                        && (inputs.require_defined.iter()).any(|n| n.as_bytes() == global.name)));
             if global.rank != RANK_UNDEF
-                || !(matches!(global.def, Definition::WeakUndef) || required_import)
+                || !(matches!(global.def, Definition::WeakUndef) || reported_import)
             {
                 return None;
             }
-            // Like lld, even a weak reference to `name@VERSION` is an error
-            // when nothing provides that version: there is no file to
-            // record the requirement against, and GNU ld refuses it too.
+            // Like lld and GNU ld, even a weak reference to an unprovided `name@VERSION` is
+            // an error: there is no file to record the requirement against.
             let reference = match global.strong_ref {
                 Some(reference) => Some(reference),
                 None if bald_byte_search::find(b'@', global.name).is_some() => None,

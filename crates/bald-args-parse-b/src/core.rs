@@ -370,11 +370,8 @@ fn z_option(
     link: &mut ElfLinkState,
     lld: bool,
 ) -> Result<()> {
-    // GNU ld ignores -z nognustack; LLD ignores -z execstack-if-needed.
-    if matches!(
-        (value, lld),
-        ("nognustack", false) | ("execstack-if-needed", true)
-    ) {
+    // GNU ld ignores -z nognustack; LLD, -z execstack-if-needed and GNU ld's own keywords.
+    if (lld && bald_args_values::lld_ignores_z(value)) || (!lld && value == "nognustack") {
         diagnostics.warn(format_args!("-z {value} ignored"));
         return Ok(());
     }

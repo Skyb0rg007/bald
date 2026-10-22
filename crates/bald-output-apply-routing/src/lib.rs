@@ -10,6 +10,7 @@ pub mod unapplied;
 use bald_elf_types::Arch;
 use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
 use bald_layout_placement::DROPPED;
+use bald_layout_types::GotEntry;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
@@ -121,9 +122,11 @@ pub fn plt_address(
     Some(layout.dynamic.as_ref()?.plt_addr(layout.outsecs, global)? as i64)
 }
 
-/// Whether the scan relaxed this i386 GD/LD sequence to local-exec: in an
-/// executable, for LD always and for GD when the variable is this image's
-/// own, provided the bytes are the psABI sequence.
+/// Whether the scan relaxed this i386 GD/LD sequence, and how: in an
+/// executable, LD always and GD for this image's own variable to
+/// local-exec; GD for an imported one to initial-exec, with the
+/// `%ebx`-relative offset of the negated-TP-offset slot the scan gave it.
+/// Only the psABI sequence's bytes relax.
 #[cold]
 pub fn i386_relaxed_tls(
     obj: &ObjectFile<'_>,
@@ -133,23 +136,31 @@ pub fn i386_relaxed_tls(
     relas: &Relocations<'_>,
     index: usize,
     src: &[u8],
-) -> Option<bald_i386_tls::Call> {
+) -> anyhow::Result<Option<(bald_i386_tls::Call, Option<i32>)>> {
     let rela = &relas.at(index);
-    if rela.rtype() == bald_elf_types::R_386_TLS_GD {
-        let target = bald_input_types::InputSymbolId::new(
-            job.section.file(),
-            bald_input_types::SymbolId::from_u32(rela.sym()),
-        );
-        if layout.dynamic.is_some() && layout.tls_loader_bound(obj, resolution, target) {
-            return None;
-        }
-    }
-    bald_i386_tls::relaxable(src, relas, index, |symbol| {
+    let Some(call) = bald_i386_tls::relaxable(src, relas, index, |symbol| {
         obj.symbols.get(symbol as usize).is_some_and(|symbol| {
             let name = obj.sym_name_tail(symbol);
             name.starts_with(b"___tls_get_addr\0") || name.starts_with(b"___tls_get_addr@")
         })
-    })
+    }) else {
+        return Ok(None);
+    };
+    let target = bald_input_types::InputSymbolId::new(
+        job.section.file(),
+        bald_input_types::SymbolId::from_u32(rela.sym()),
+    );
+    if rela.rtype() == bald_elf_types::R_386_TLS_GD
+        && layout.dynamic.is_some()
+        && layout.tls_loader_bound(obj, resolution, target)
+    {
+        let slot = layout.got_slot(obj, resolution, target, GotEntry::NegTpOff)?;
+        return Ok(Some((
+            call,
+            Some(slot.wrapping_sub(layout.got_base) as i32),
+        )));
+    }
+    Ok(Some((call, None)))
 }
 
 /// A relocation in an allocated section names a local symbol of a section

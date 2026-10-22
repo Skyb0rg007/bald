@@ -41,6 +41,8 @@ pub struct SymbolLayout<'a, 'link> {
     pub merge: &'a [FragMap<'link>],
     pub tls_vaddr: u64,
     pub shared: bool,
+    /// The output is position-independent (`-shared` or `-pie`).
+    pub pic: bool,
     pub gnu_unique: bool,
     /// Relaxation's deletions, which move a resolver down its section.
     pub deletions: &'a Deletions,
@@ -256,7 +258,15 @@ pub fn write_symbols<'link>(
                         )?
                     }
                 };
-                let value = if sym.sym_type() == STT_TLS {
+                let resolver =
+                    (sym.sym_type() == STT_GNU_IFUNC).then(|| ifunc_resolver(&layout, obj, r, sym));
+                // An i386 PIC `.iplt` stub jumps through %ebx, which another
+                // module never sets to this one's GOT: export the resolver as
+                // an IFUNC instead, as GNU ld does.
+                let i386_pic_ifunc = resolver.is_some() && layout.pic && layout.arch == Arch::X86;
+                let value = if let Some(resolver) = resolver.filter(|_| i386_pic_ifunc) {
+                    resolver
+                } else if sym.sym_type() == STT_TLS {
                     g.value
                         .resolved_value()
                         .checked_sub(layout.tls_vaddr)
@@ -273,8 +283,7 @@ pub fn write_symbols<'link>(
                 // own references use — its `.iplt` stub, or ppc64 ELFv1's
                 // `.igot` descriptor — which another module must call as a
                 // function, not as a resolver.
-                if sym.sym_type() == STT_GNU_IFUNC && value != ifunc_resolver(&layout, obj, r, sym)
-                {
+                if resolver.is_some_and(|resolver| value != resolver) {
                     info = (info & 0xf0) | STT_FUNC;
                 }
                 // An alias is its own GLOBAL, zero-sized symbol. Inheriting

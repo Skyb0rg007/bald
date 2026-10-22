@@ -144,8 +144,7 @@ pub fn run<'link>(
         // ld.lld's --wrap redirects definitions' own references after resolution.
         && (resolve.wrap.is_empty() || !resolve.symbols.ld_lld)
         // Version folding can redirect even an already-defined weak symbol.
-        // The early graph would retain the original target (or no target),
-        // so these links must build it from the finished resolution.
+        // The early graph keeps the old (or no) target: build from the finished resolution.
         && !files.iter().any(|file| file.versioned_globals);
     let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
     let gc_plan = match &gc_work {
@@ -159,8 +158,7 @@ pub fn run<'link>(
         .script
         .map(|sections| sections.symbols())
         .unwrap_or_default();
-    // `--section-order`'s `!SYMBOL`s are defined the way a script's
-    // assignments are, and valued by the layout that places them.
+    // `--section-order`'s `!SYMBOL`s are defined as script assignments are, valued by layout.
     script_symbols.extend(
         resolve
             .layout_control
@@ -191,6 +189,7 @@ pub fn run<'link>(
                     undefined,
                     no_undefined: resolve.no_undefined,
                     unresolved: resolve.unresolved,
+                    undef_action: resolve.undef_action,
                     symbols: resolve.symbols,
                     just_symbols: (&just_symbols, !resolve.lld_duplicates),
                     script_symbols: &script_symbols,
@@ -473,7 +472,7 @@ pub fn run<'link>(
         )?;
     }
     bald_elf_section_edits::check_script_discarded_references(
-        diagnostics,
+        (diagnostics, resolve.symbols.ld_lld),
         resolve.undef_action == UndefAction::ReportOnly,
         (!resolve.relocatable).then_some(resolve.script),
         files,
@@ -492,6 +491,7 @@ pub fn run<'link>(
             ignore_unresolved: resolve.ignore_unresolved,
             require_defined: resolve.require_defined,
             shared: resolve.shared && !resolve.relocatable,
+            no_undefined: resolve.no_undefined,
             ld_lld: resolve.symbols.ld_lld,
         },
     )?;

@@ -2,7 +2,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::gcc_bald_command as gcc_bald;
-use bald_test_support_pe::pe::{P, has, pe_command, run};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run};
 use std::process::Command;
 
 /// Whether `tool` runs, and a PE runner is at hand.
@@ -874,4 +874,86 @@ fn definition_imports_import_as_gnu_ld_does() {
         ));
         assert_eq!(output(&t, "m.exe"), "321\r\n", "{arch}");
     }
+}
+
+/// GNU ld refuses an AMD64 REL32 or ADDR32NB to an absolute symbol out of
+/// the field's reach ("relocation truncated to fit"); lld-link truncates.
+#[test]
+fn gnu_refuses_truncated_absolute_relocations() {
+    let gas = "x86_64-w64-mingw32-as";
+    if !has(gas) {
+        eprintln!("skipping: MinGW binutils unavailable");
+        return;
+    }
+    let t = P::new();
+    let assemble = |name: &str, source: &str| {
+        std::fs::write(t.path(name), source).unwrap();
+        run(Command::new(gas).current_dir(t.dir.path()).args([
+            name,
+            "-o",
+            &name.replace(".s", ".o"),
+        ]));
+    };
+    assemble(
+        "rel.s",
+        ".globl mainCRTStartup\n.text\nmainCRTStartup: call far\n ret\n",
+    );
+    assemble(
+        "rva.s",
+        ".globl mainCRTStartup\n.text\nmainCRTStartup: ret\n.data\n.rva far\n",
+    );
+    // COFF symbol values are 32 bits: far is far below the image base.
+    assemble("abs.s", ".globl far\n.set far, 0x0\n");
+    // Reachable from the image at 0x140000000 (as a 32-bit value wrapped).
+    assemble("near.s", ".globl far\n.set far, 0xc0001100\n");
+    let link = |gnu: bool, inputs: &[&str]| {
+        let mut command = if gnu {
+            let mut command = Command::new(bald_executable());
+            command.args([
+                "--no-fork",
+                "-m",
+                "i386pep",
+                "-e",
+                "mainCRTStartup",
+                "-o",
+                "g.exe",
+            ]);
+            command
+        } else {
+            let mut command = bald_as_lld_link(t.dir.path());
+            command.args(["/entry:mainCRTStartup", "/subsystem:console", "/out:l.exe"]);
+            command
+        };
+        command
+            .current_dir(t.dir.path())
+            .args(inputs)
+            .output()
+            .unwrap()
+    };
+    for (object, name) in [
+        ("rel.o", "IMAGE_REL_AMD64_REL32"),
+        ("rva.o", "IMAGE_REL_AMD64_ADDR32NB"),
+    ] {
+        let out = link(true, &[object, "abs.o"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{object} linked");
+        assert!(
+            stderr.contains(&format!(
+                "relocation truncated to fit: {name} against symbol `far'"
+            )),
+            "{stderr}"
+        );
+        let out = link(false, &[object, "abs.o"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let out = link(true, &["rel.o", "near.o"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

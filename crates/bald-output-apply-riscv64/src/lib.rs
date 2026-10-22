@@ -119,6 +119,8 @@ enum TlsDescForm {
 }
 
 const NOP: u32 = 0x0000_0013;
+/// c.lui's 6-bit high part; not in bald-elf-types.
+const R_RISCV_RVC_LUI: u32 = 46;
 
 // Keep recovery for unusual record order out of the relocation loop's
 // register allocation. Ordinary ordered sequences use their existing cache.
@@ -160,7 +162,8 @@ fn width(rtype: u32, deleted: bool, call_width: impl Fn() -> usize) -> usize {
         R_RISCV_ADD8 | R_RISCV_SUB8 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 => 1,
         // At least one byte; the decoder checks the rest.
         R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => 1,
-        R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP | R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16 => 2,
+        R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP | R_RISCV_RVC_LUI => 2,
+        R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16 => 2,
         R_RISCV_CALL | R_RISCV_CALL_PLT => call_width(),
         R_RISCV_64 | R_RISCV_ADD64 | R_RISCV_SUB64 | R_RISCV_TLS_DTPREL64 => 8,
         _ => 4,
@@ -717,6 +720,22 @@ pub fn apply_section<'link, const BE: bool>(
                     return Err(err("compressed jump out of range or not 2-byte aligned"));
                 }
                 write16(dst, off, set_rvc_jump(read16(dst, off), v));
+            }
+            // As GNU ld and lld: `c.lui rd, 0` is reserved, so a zero high
+            // part becomes `c.li rd, 0`.
+            R_RISCV_RVC_LUI => {
+                let v = (sym_val(rela.sym(), rela.r_addend)? + rela.r_addend).wrapping_add(0x800);
+                let v = if rv64 { v } else { i64::from(v as i32) };
+                if !(-32..32).contains(&(v >> 12)) {
+                    return Err(err("is out of range for c.lui"));
+                }
+                let (insn, v) = (read16(dst, off), v as u32);
+                let insn = if v >> 12 == 0 {
+                    (insn & 0x0f83) | 0x4000
+                } else {
+                    (insn & 0xef83) | (((v >> 17) & 1) << 12) | (((v >> 12) & 0x1f) << 2)
+                };
+                write16(dst, off, insn);
             }
             // In-place arithmetic (debug frames, exception tables, label diffs).
             R_RISCV_ADD8 | R_RISCV_SUB8 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 => {

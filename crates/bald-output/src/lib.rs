@@ -624,13 +624,7 @@ fn write_inner(
             cache,
             path,
             files,
-            job_layout: bald_output_build::JobLayout {
-                outsecs: &layout.sections.outsecs,
-                placements: &layout.sections.placements,
-                icf_folded: &layout.sections.icf_folded,
-                deletions: &layout.relocations.deletions,
-                linker_contents: &layout.sections.linker_contents,
-            },
+            job_layout: bald_output_build::JobLayout::of(layout),
             file_data_end: layout.image.file_data_end,
             slots: layout.image.incremental
                 && matches!(

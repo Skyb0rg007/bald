@@ -735,11 +735,9 @@ pub fn finish_link_expanded<'link>(
             &resolution,
             bald_output_build::CompressionLayout {
                 jobs: bald_output_build::JobLayout {
-                    outsecs: &layout.sections.outsecs,
-                    placements: &layout.sections.placements,
-                    icf_folded: &layout.sections.icf_folded,
-                    deletions: &layout.relocations.deletions,
                     linker_contents: &[],
+                    script_writes: &[],
+                    ..bald_output_build::JobLayout::of(&layout)
                 },
                 relocation: bald_output_apply_types::RelocationLayout::from_layout(&layout, &files),
                 merge_inputs: &layout.sections.merge_inputs,

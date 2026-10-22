@@ -55,6 +55,15 @@ pub fn has_noload(script: &Sections) -> bool {
     })
 }
 
+/// Can [`input_relocations_discarded`] hold for any input? Only NOLOAD
+/// descriptions and `/DISCARD/` suppress relocations.
+pub fn may_discard_relocations(script: &Sections) -> bool {
+    has_noload(script)
+        || script.commands.iter().enumerate().any(|(index, command)| {
+            !script.dropped(index) && matches!(command, Command::Discard(_))
+        })
+}
+
 /// Does the script suppress the relocations in this input section?
 pub fn input_relocations_discarded(
     script: &Sections,

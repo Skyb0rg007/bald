@@ -1235,10 +1235,9 @@ fn i386_pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
     t.link_ok("defsym", &["-pie", "--defsym=dabs=0x5000"]);
 }
 
-/// In a shared library a PC-relative reference or an offset from the GOT
-/// cannot reach a symbol the loader may bind elsewhere: refused, as lld does
-/// (in writable data too, where lld and GNU ld would emit a dynamic
-/// R_386_PC32 that bald does not). Calls through the PLT, -Bsymbolic,
+/// In a shared library a narrow PC-relative field or an offset from the GOT
+/// cannot reach a symbol the loader may bind elsewhere: no dynamic
+/// relocation fills it, so it is refused, as lld does. Calls through the PLT, -Bsymbolic,
 /// protected and hidden symbols, and executables keep linking.
 #[test]
 fn i386_pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries() {
@@ -1272,15 +1271,13 @@ fn i386_pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libr
         t.dir.path(),
         &target,
         &[
+            // An R_386_PC32 is a dynamic record instead (see
+            // `i386_shared_library_pc32_to_a_preemptible_symbol_is_a_dynamic_record`);
+            // nothing fills a PC16.
             Reference {
-                name: "pc32",
-                body: ".long SYM - .",
-                rtype: "R_386_PC32",
-            },
-            Reference {
-                name: "data",
-                body: ".section .data.x, \"aw\"\n.long SYM - .\n.text",
-                rtype: "R_386_PC32",
+                name: "pc16",
+                body: ".section .data.x, \"aw\"\n.word SYM - .\n.text",
+                rtype: "R_386_PC16",
             },
             Reference {
                 name: "gotoff",
@@ -2425,4 +2422,371 @@ fn shared32(library: &Path, object: &Path) {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// coreboot's reset vector: `.reset` at 0xfffffff0 jumps back to 16-bit
+/// code at 0xffff0100 (the 16-bit displacement wraps within the segment),
+/// and the empty `.text` the assembler leaves lands at 4 GiB: GNU ld drops
+/// it, lld keeps it at 0.
+#[test]
+fn i386_reset_vector_reaches_back_to_its_16_bit_entry() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let mut t = T::new();
+    t.cc(
+        "reset.s",
+        ".code16\n.section .start16,\"ax\",@progbits\n.globl _start16bit\n\
+         _start16bit:\n cli\n hlt\n\
+         .section .reset,\"ax\",@progbits\n.globl _start\n_start:\n jmp _start16bit\n .space 13\n",
+        false,
+    );
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    for (name, middle) in [("orphan", ""), ("placed", "  .text : { *(.text) }\n")] {
+        let script = t.path(&format!("{name}.ld"));
+        std::fs::write(
+            &script,
+            format!(
+                "SECTIONS {{\n  . = 0xffff0100;\n  .start16 : {{ *(.start16) }}\n{middle}  \
+                 . = 0xfffffff0;\n  .reset : {{ *(.reset) }}\n}}\n"
+            ),
+        )
+        .expect("write script");
+        for linker in [Path::new(env!("CARGO_BIN_EXE_bald")), lld.as_path()] {
+            let exe = t.path(name);
+            let out = Command::new(linker)
+                .args(["--no-fork", "-m", "elf_i386", "-e", "_start", "-T"])
+                .arg(&script)
+                .arg("-o")
+                .arg(&exe)
+                .args(&t.objects)
+                .output()
+                .expect("run bald");
+            assert!(
+                out.status.success(),
+                "{name} {}: {}",
+                linker.display(),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            // jmp rel16: 0xffff0100 - (0xfffffff0 + 3), wrapped to 16 bits.
+            assert_eq!(read_at_va(&exe, 0xffff_fff0, 3), [0xe9, 0x0d, 0x01]);
+            let headers = sections(&exe);
+            let text = headers.lines().find(|line| line.contains(" .text "));
+            if name == "orphan" {
+                if linker == lld.as_path() {
+                    assert!(text.is_some_and(|l| l.contains(" 00000000 ")), "{headers}");
+                } else {
+                    assert!(text.is_none(), "{headers}");
+                }
+            }
+        }
+    }
+}
+
+/// Assemble `source` as `name` and link the objects with bald, returning
+/// bald's output.
+fn asm_link(t: &T, args: &[&str], sources: &[(&str, &str)], out: &Path) -> Output {
+    let objects: Vec<PathBuf> = sources
+        .iter()
+        .map(|(name, source)| {
+            let src = t.path(name);
+            std::fs::write(&src, source).expect("write source");
+            let obj = src.with_extension("o");
+            object32(&src, &obj, &[]);
+            obj
+        })
+        .collect();
+    Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "-m",
+            "elf_i386",
+            "-dynamic-linker",
+            "/lib/ld-linux.so.2",
+        ])
+        .args(args)
+        .args(&objects)
+        .arg("-o")
+        .arg(out)
+        .output()
+        .expect("run bald")
+}
+
+fn asm_link_ok(t: &T, args: &[&str], sources: &[(&str, &str)], out: &Path) {
+    let linked = asm_link(t, args, sources, out);
+    assert!(
+        linked.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&linked.stderr)
+    );
+}
+
+/// Run `exe` with the test directory on the library path; its exit code.
+fn run_in(t: &T, exe: &Path) -> Option<i32> {
+    Command::new(exe)
+        .env("LD_LIBRARY_PATH", t.dir.path())
+        .output()
+        .expect("run the linked program")
+        .status
+        .code()
+}
+
+/// An i386 PIC image's `.iplt` stub jumps through %ebx, which a caller in
+/// another module never points at this one's GOT: a library's protected or
+/// -Bsymbolic IFUNC, and a PIE's, are exported as STT_GNU_IFUNC at the
+/// resolver, as GNU ld exports them, so the other module's loader runs the
+/// resolver itself. bald exported the stub as STT_FUNC, and callers crashed.
+#[test]
+fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
+    if !tools() || !Path::new("/lib/ld-linux.so.2").exists() {
+        eprintln!("skipping: no 32-bit toolchain, ia32 emulation or loader on this host");
+        return;
+    }
+    let t = T::new();
+    let ifunc = |visibility: &str, user: &str| {
+        format!(
+            ".text\n.globl gifn\n{visibility}\n.type gifn, @gnu_indirect_function\n\
+             gifn: call 0f\n0: popl %eax\naddl $gimpl-0b, %eax\nret\n\
+             gimpl: movl $0x77, %eax\nret\n\
+             .globl user\n.type user, @function\nuser: call 0f\n0: popl %ecx\n\
+             addl $_GLOBAL_OFFSET_TABLE_+[.-0b], %ecx\n{user}\nret\n"
+        )
+    };
+    let protected = ifunc(".protected gifn", ".data\n.long gifn\n.text");
+    let symbolic = ifunc("", "movl gifn@GOT(%ecx), %eax");
+    let main = ".text\n.globl _start\n_start: call gifn@PLT\nmovl %eax, %ebx\n\
+                movl $1, %eax\nint $0x80\n";
+    std::fs::write(t.path("main.s"), main).expect("write source");
+    object32(&t.path("main.s"), &t.path("main.o"), &[]);
+    let lib = t.path("libifunc.so");
+    for (name, source, options) in [
+        ("protected.s", &protected, &["-shared"][..]),
+        ("symbolic.s", &symbolic, &["-shared", "-Bsymbolic"]),
+    ] {
+        asm_link_ok(&t, options, &[(name, source)], &lib);
+        let dynsym = readelf_clean(&["--dyn-syms", "-W"], &lib);
+        assert!(
+            dynsym
+                .lines()
+                .any(|l| l.contains("IFUNC") && l.ends_with(" gifn")),
+            "{name}: {dynsym}"
+        );
+        let exe = t.path("main");
+        let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--no-fork",
+                "-m",
+                "elf_i386",
+                "-dynamic-linker",
+                "/lib/ld-linux.so.2",
+            ])
+            .arg(t.path("main.o"))
+            .arg(&lib)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("run bald");
+        assert!(linked.status.success(), "{linked:?}");
+        assert_eq!(run_in(&t, &exe), Some(0x77), "{name}");
+    }
+
+    // A PIE's own IFUNC, which a library calls back through its PLT.
+    let callit = t.path("libcallit.so");
+    asm_link_ok(
+        &t,
+        &["-shared"],
+        &[(
+            "callit.s",
+            ".text\n.globl callit\n.type callit, @function\ncallit: pushl %ebx\n\
+             call 0f\n0: popl %ebx\naddl $_GLOBAL_OFFSET_TABLE_+[.-0b], %ebx\n\
+             call eifn@PLT\npopl %ebx\nret\n",
+        )],
+        &callit,
+    );
+    let pie = t.path("pie");
+    let pie_main = ".text\n.globl _start\n_start: call 0f\n0: popl %ebx\n\
+                    addl $_GLOBAL_OFFSET_TABLE_+[.-0b], %ebx\ncall eifn@PLT\n\
+                    call callit@PLT\nmovl %eax, %ebx\nmovl $1, %eax\nint $0x80\n\
+                    .globl eifn\n.type eifn, @gnu_indirect_function\n\
+                    eifn: call 0f\n0: popl %eax\naddl $eimpl-0b, %eax\nret\n\
+                    eimpl: movl $0x88, %eax\nret\n";
+    let src = t.path("pie.s");
+    std::fs::write(&src, pie_main).expect("write source");
+    object32(&src, &t.path("pie.o"), &[]);
+    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "-m",
+            "elf_i386",
+            "-pie",
+            "-dynamic-linker",
+            "/lib/ld-linux.so.2",
+        ])
+        .arg(t.path("pie.o"))
+        .arg(&callit)
+        .arg("-o")
+        .arg(&pie)
+        .output()
+        .expect("run bald");
+    assert!(linked.status.success(), "{linked:?}");
+    let dynsym = readelf_clean(&["--dyn-syms", "-W"], &pie);
+    assert!(
+        dynsym
+            .lines()
+            .any(|l| l.contains("IFUNC") && l.ends_with(" eifn")),
+        "{dynsym}"
+    );
+    assert_eq!(run_in(&t, &pie), Some(0x88));
+}
+
+/// An executable relaxes a general-dynamic access to an imported
+/// thread-local to initial-exec, as GNU ld and lld do: `movl %gs:0, %eax;
+/// subl x@gottpoff(%reg), %eax` with an R_386_TLS_TPOFF32 slot, for each of
+/// the psABI's call forms, so no `___tls_get_addr` is needed. A sequence it
+/// cannot relax with no `___tls_get_addr` to call is refused (bald read an
+/// unresolved value for the call's GOT slot).
+#[test]
+fn i386_executables_relax_imported_general_dynamic_tls_to_initial_exec() {
+    if !tools() || !Path::new("/lib/ld-linux.so.2").exists() {
+        eprintln!("skipping: no 32-bit toolchain, ia32 emulation or loader on this host");
+        return;
+    }
+    let t = T::new();
+    let lib = t.path("libtls.so");
+    asm_link_ok(
+        &t,
+        &["-shared"],
+        &[(
+            "tls.s",
+            ".section .tdata,\"awT\",@progbits\n.globl tother\n.type tother, @object\n\
+             .size tother, 4\ntother: .long 99\n",
+        )],
+        &lib,
+    );
+    let program = |sequence: &str| {
+        format!(
+            ".text\n.globl _start\n_start: call 0f\n0: popl %ebx\n\
+             addl $_GLOBAL_OFFSET_TABLE_+[.-0b], %ebx\n{sequence}\n\
+             movl (%eax), %ebx\nmovl $1, %eax\nint $0x80\n"
+        )
+    };
+    let main = t.path("main");
+    for (name, sequence) in [
+        (
+            "sib",
+            "leal tother@tlsgd(,%ebx,1), %eax\ncall ___tls_get_addr@PLT",
+        ),
+        (
+            "nop",
+            "movl %ebx, %edx\nleal tother@tlsgd(%edx), %eax\ncall ___tls_get_addr@PLT\nnop",
+        ),
+        (
+            "noplt",
+            "leal tother@tlsgd(%ebx), %eax\ncall *___tls_get_addr@GOT(%ebx)",
+        ),
+    ] {
+        for pie in [false, true] {
+            let mut options = vec![lib.to_str().unwrap()];
+            if pie {
+                options.push("-pie");
+            }
+            // No ld-linux.so.2 on the line: nothing defines `___tls_get_addr`.
+            asm_link_ok(
+                &t,
+                &options,
+                &[(&format!("{name}.s"), &program(sequence))],
+                &main,
+            );
+            let relocations = readelf_clean(&["-rW"], &main);
+            assert!(
+                relocations.contains("R_386_TLS_TPOFF32") && relocations.contains("tother"),
+                "{name} {pie}: {relocations}"
+            );
+            assert_eq!(run_in(&t, &main), Some(99), "{name} pie={pie}");
+        }
+    }
+    let kept = asm_link(
+        &t,
+        &[lib.to_str().unwrap()],
+        &[(
+            "kept.s",
+            &program("leal tother@tlsgd(%ebx), %eax\nnop\ncall *___tls_get_addr@GOT(%ebx)"),
+        )],
+        &main,
+    );
+    let stderr = String::from_utf8_lossy(&kept.stderr);
+    assert!(
+        !kept.status.success()
+            && stderr
+                .contains("undefined symbol ___tls_get_addr (reference survived TLS relaxation)"),
+        "{stderr}"
+    );
+}
+
+/// A shared library's R_386_PC32 to a symbol the loader may bind elsewhere
+/// is a dynamic R_386_PC32, as GNU ld and lld write it: here bound to the
+/// executable's interposing `dat`. In read-only bytes it is a text
+/// relocation, refused under `-z text` (lld's default). bald refused it
+/// outright.
+#[test]
+fn i386_shared_library_pc32_to_a_preemptible_symbol_is_a_dynamic_record() {
+    if !tools() || !Path::new("/lib/ld-linux.so.2").exists() {
+        eprintln!("skipping: no 32-bit toolchain, ia32 emulation or loader on this host");
+        return;
+    }
+    let t = T::new();
+    // check() is 0 when the word plus its own address is `dat`'s GOT value.
+    let library = |section: &str| {
+        format!(
+            ".data\n.globl dat\n.type dat, @object\n.size dat, 4\ndat: .long 7\n\
+             {section}\nw: .long dat - .\n\
+             .text\n.globl check\n.type check, @function\ncheck: pushl %ebx\n\
+             call 0f\n0: popl %ebx\naddl $_GLOBAL_OFFSET_TABLE_+[.-0b], %ebx\n\
+             leal w@GOTOFF(%ebx), %ecx\nmovl (%ecx), %eax\naddl %ecx, %eax\n\
+             subl dat@GOT(%ebx), %eax\npopl %ebx\nret\n"
+        )
+    };
+    let main = ".text\n.globl _start\n_start: call check\nmovl %eax, %ebx\n\
+                movl $1, %eax\nint $0x80\n\
+                .data\n.globl dat\n.type dat, @object\n.size dat, 4\ndat: .long 1\n";
+    let lib = t.path("libpc.so");
+    let exe = t.path("main");
+    let writable = library(".section .data.w, \"aw\"");
+    asm_link_ok(&t, &["-shared"], &[("writable.s", &writable)], &lib);
+    let relocations = readelf_clean(&["-rW"], &lib);
+    assert!(
+        relocations
+            .lines()
+            .any(|l| l.contains("R_386_PC32") && l.contains("dat")),
+        "{relocations}"
+    );
+    asm_link_ok(&t, &[lib.to_str().unwrap()], &[("main.s", main)], &exe);
+    assert_eq!(run_in(&t, &exe), Some(0));
+
+    let readonly = library(".section .rodata, \"a\"");
+    let refused = asm_link(
+        &t,
+        &["-shared", "-z", "text"],
+        &[("readonly.s", &readonly)],
+        &lib,
+    );
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success()
+            && stderr.contains(
+                "relocation R_386_PC32 cannot be used against symbol `dat' in read-only section"
+            ),
+        "{stderr}"
+    );
+    asm_link_ok(
+        &t,
+        &["-shared", "-z", "notext"],
+        &[("readonly.s", &readonly)],
+        &lib,
+    );
+    assert!(readelf_clean(&["-d", "-W"], &lib).contains("(TEXTREL)"));
+    asm_link_ok(&t, &[lib.to_str().unwrap()], &[("main.s", main)], &exe);
+    assert_eq!(run_in(&t, &exe), Some(0));
 }
