@@ -30,7 +30,7 @@ pub fn write_exports(
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<[u64; 2]> {
     let (Some(section_index), Some(plan)) = (prepared.edata_idx, &prepared.edata_plan) else {
-        return Ok([0, 0]);
+        return Ok(input_edata(prepared));
     };
     let context = RelocTargetContext {
         absolutes: &symbols.absolutes,
@@ -100,6 +100,20 @@ pub fn write_exports(
         .context("PE export output range exceeds the image")?
         .copy_from_slice(&bytes);
     Ok([section.rva, plan.size])
+}
+
+/// An input `.edata` section, when no table was synthesized, is the
+/// export directory, as lld-link and GNU ld advertise it.
+fn input_edata(prepared: &Prepared<'_>) -> [u64; 2] {
+    let Some(&index) = prepared.out_index.get(b".edata".as_slice()) else {
+        return [0, 0];
+    };
+    let section = &prepared.outsecs[index.index()];
+    let size = prepared.original_size(index);
+    if section.name != b".edata" || section.rva == 0 || size == 0 {
+        return [0, 0];
+    }
+    [section.rva, size]
 }
 
 pub fn exception_directory(

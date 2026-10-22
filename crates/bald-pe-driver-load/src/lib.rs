@@ -133,18 +133,30 @@ pub fn load<'link>(
                 // Native link commands name SDK libraries directly. As with
                 // link.exe, search a bare name in /LIBPATH and LIB only after
                 // checking the working directory; explicit paths stay exact.
+                // lld-link searches any bare name so, and tries `NAME.obj`
+                // for one with no `.` (its doFindFile).
+                let is_file = |p: &std::path::Path| {
+                    bald_input_probe::is_file(input_context.cache_recorder(), p)
+                };
+                let obj = pe_args.lld_link && !p.contains('.');
                 if overlay.is_none()
                     && path.components().count() == 1
-                    && path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("lib"))
-                    && !bald_input_probe::is_file(input_context.cache_recorder(), &path)
-                    && let Some(found) = lib_dirs
-                        .iter()
-                        .map(|dir| dir.join(&path))
-                        .find(|p| bald_input_probe::is_file(input_context.cache_recorder(), p))
+                    && (pe_args.lld_link
+                        || (path.extension()).is_some_and(|ext| ext.eq_ignore_ascii_case("lib")))
+                    && !is_file(&path)
+                    && let Some(found) = std::iter::once(std::path::Path::new(""))
+                        .chain(lib_dirs.iter().map(std::path::PathBuf::as_path))
+                        .find_map(|dir| {
+                            let mut found = dir.join(&path).into_os_string();
+                            (is_file(found.as_ref())
+                                || obj && {
+                                    found.push(".obj");
+                                    is_file(found.as_ref())
+                                })
+                            .then_some(found)
+                        })
                 {
-                    path = found;
+                    path = found.into();
                 }
                 if let Some(overlay) = &overlay {
                     path = bald_pe_driver_paths::overlay::find_file(

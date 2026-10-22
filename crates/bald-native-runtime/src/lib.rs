@@ -267,6 +267,9 @@ fn run(
         } else {
             InputFormat::Elf
         }),
+        // lld-link searches /LIBPATH and LIB for a name the working
+        // directory lacks (and tries `NAME.obj`); its loader reports it.
+        Detection::Unreadable(_) if parsed.pe.lld_link => InputFormat::Coff,
         Detection::Unreadable(error) => {
             // PE-only options are diagnosed ahead of the I/O error.
             if bald_driver_reports::uses_pe_only_options(&parsed) {

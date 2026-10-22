@@ -4,10 +4,22 @@ use anyhow::{Context, Result, ensure};
 /// Do not silently discard behavior-changing compiler directives. Report all
 /// unsupported kinds together so a large application does not require one
 /// expensive replay per previously ignored switch.
-pub fn validate(objects: &[bald_coff::CoffObject<'_>]) -> Result<()> {
+/// lld-link refuses a bare token (an empty name); GNU ld warns and skips it.
+pub fn validate(objects: &[bald_coff::CoffObject<'_>], lld_link: bool) -> Result<()> {
     let mut unsupported = std::collections::BTreeMap::new();
     for object in objects {
-        for (name, _) in object.directives() {
+        for (name, value) in object.directives() {
+            if name.is_empty()
+                && let Some(value) = value
+            {
+                ensure!(
+                    !lld_link,
+                    "{} is not allowed in .drectve ({})",
+                    String::from_utf8_lossy(value),
+                    object.name
+                );
+                continue;
+            }
             let lower = name.to_ascii_lowercase();
             if matches!(
                 lower.as_slice(),
@@ -231,7 +243,7 @@ mod tests {
             -subsystem:console /stack:0x400000 /RELEASE";
         let bytes = directive_object(0x8664, data).unwrap();
         let parsed = bald_coff::CoffObject::parse("pragma.obj", &bytes).unwrap();
-        validate(std::slice::from_ref(&parsed)).unwrap();
+        validate(std::slice::from_ref(&parsed), true).unwrap();
         let settings = image_settings([&parsed]).unwrap();
         assert_eq!(
             settings,
@@ -248,11 +260,24 @@ mod tests {
     }
 
     #[test]
+    fn bare_directive_tokens_are_refused_by_lld_link_only() {
+        let bytes = directive_object(0x8664, b"foo.lib /include:x").unwrap();
+        let parsed = bald_coff::CoffObject::parse("bare.obj", &bytes).unwrap();
+        let objects = std::slice::from_ref(&parsed);
+        let error = validate(objects, true).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "foo.lib is not allowed in .drectve (bare.obj)"
+        );
+        validate(objects, false).unwrap();
+    }
+
+    #[test]
     fn exclude_symbols_directives_extend_auto_export_exclusions() {
         let bytes = object(0x8664, &["-exclude-symbols:a,b".into()]).unwrap();
         let parsed = bald_coff::CoffObject::parse("rust.o", &bytes).unwrap();
         let objects = [parsed];
-        validate(&objects).unwrap();
+        validate(&objects, true).unwrap();
         let mut symbols = vec!["cli".to_owned()];
         excluded_symbols(&objects, &mut symbols);
         assert_eq!(symbols, ["cli", "a", "b"]);

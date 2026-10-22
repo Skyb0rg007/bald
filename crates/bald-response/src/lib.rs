@@ -131,6 +131,17 @@ impl Arguments {
             .is_some_and(|stem| {
                 stem.eq_ignore_ascii_case("lld-link") || stem.eq_ignore_ascii_case("link")
             });
+        if program_is_link {
+            // lld-link runs llvm-lib for a first `/lib`, which Bald lacks.
+            if let Some(&first) = unexpanded.first()
+                && ["/lib", "-lib"]
+                    .iter()
+                    .any(|lib| arguments.text(first).eq_ignore_ascii_case(lib))
+            {
+                bail!("lld-link /lib (llvm-lib's librarian mode) is not supported; use llvm-lib");
+            }
+            arguments.add_link_environment(&mut unexpanded)?;
+        }
         arguments.windows_quoting = cfg!(windows)
             || program_is_link
             || unexpanded
@@ -154,6 +165,28 @@ impl Arguments {
         }
         arguments.expand_all(unexpanded, 0)?;
         Ok(arguments)
+    }
+
+    /// lld-link's `LINK` and `_LINK_` environment variables: options,
+    /// split as Windows splits a command line, before and after the
+    /// command line's own.
+    fn add_link_environment(&mut self, unexpanded: &mut Vec<Span>) -> Result<()> {
+        for (variable, front) in [("LINK", true), ("_LINK_", false)] {
+            let Some(value) = std::env::var_os(variable) else {
+                continue;
+            };
+            let value = (value.into_string())
+                .map_err(|_| anyhow::anyhow!("non-UTF-8 {variable} environment variable"))?;
+            let buffer = self.buffers.len();
+            self.buffers.push(value);
+            let spans = self.tokenize_windows_response(buffer)?;
+            if front {
+                unexpanded.splice(..0, spans);
+            } else {
+                unexpanded.extend(spans);
+            }
+        }
+        Ok(())
     }
 
     /// lld's `-flavor NAME` as the first two arguments (as rustc runs

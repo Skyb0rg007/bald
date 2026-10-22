@@ -13,10 +13,9 @@ use std::collections::HashMap;
 
 use bald_coff_types::{
     FileHeader, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
-    IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_INFO,
-    IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, ObjectHeader,
-    Reloc, RelocationTable, RelocationTableError, SYMBOL_SIZE, SectionHeader, Symbol, SymbolId,
-    SymbolRecord,
+    IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_REMOVE,
+    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, ObjectHeader, Reloc, RelocationTable,
+    RelocationTableError, SYMBOL_SIZE, SectionHeader, Symbol, SymbolId, SymbolRecord,
 };
 
 /// A parsed COFF object: borrowed views over the mmapped file.
@@ -538,8 +537,9 @@ impl<'a> CoffObject<'a> {
     }
 }
 
+/// IMAGE_SCN_LNK_INFO alone keeps a section, as lld-link and GNU ld do.
 fn section_is_droppable(section: &SectionHeader, name: &[u8]) -> bool {
-    section.characteristics & (IMAGE_SCN_LNK_REMOVE | IMAGE_SCN_LNK_INFO) != 0
+    section.characteristics & IMAGE_SCN_LNK_REMOVE != 0
         || matches!(
             name,
             b".gfids$y" | b".giats$y" | b".gljmp$y" | b".gehcont$y"

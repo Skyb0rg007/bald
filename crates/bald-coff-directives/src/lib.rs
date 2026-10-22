@@ -20,6 +20,13 @@ pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
         }
         let (end, token) = token(data, at);
         at = end;
+        if !token.is_empty() && split(&token).is_none() {
+            // A bare token (an input, or an option behind a byte-order
+            // mark), which lld-link refuses: an empty name with the token
+            // as its value.
+            directives.push((Cow::Borrowed(b""), Some(token)));
+            continue;
+        }
         directives.extend(match token {
             Cow::Borrowed(token) => {
                 split(token).map(|(name, value)| (Cow::Borrowed(name), value.map(Cow::Borrowed)))
@@ -34,7 +41,7 @@ pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
     }
 }
 
-/// An option token's name and value, or None for an empty or bare token.
+/// An option token's name and value, or None for a bare token.
 fn split(token: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
     let rest = token
         .strip_prefix(b"/")
@@ -135,6 +142,18 @@ mod tests {
                 (b"export".as_slice(), Some(b"a b".as_slice())),
                 (b"x", Some(b"\"q\\r")),
                 (b"y", None),
+            ])
+        );
+    }
+
+    #[test]
+    fn bare_tokens_keep_their_text_under_an_empty_name() {
+        assert_eq!(
+            parse(b"foo.lib /EXPORT:bar \xEF\xBB\xBF/x"),
+            owned(&[
+                (b"".as_slice(), Some(b"foo.lib".as_slice())),
+                (b"EXPORT", Some(b"bar")),
+                (b"", Some(b"\xEF\xBB\xBF/x")),
             ])
         );
     }

@@ -39,7 +39,12 @@ pub fn apply(objects: &[CoffObject<'_>], sections: &mut [OutSec]) -> Result<()> 
             }
             let (name, permissions) = parse(value.context("/SECTION requires a value")?)
                 .with_context(|| format!("{}: invalid section directive", object.name))?;
-            for section in sections.iter_mut().filter(|section| section.name == name) {
+            // lld-link merges `.bss` (commons included) into `.data`, so
+            // `.data`'s attributes reach it; Bald keeps `.bss` apart.
+            let bss = name == b".data";
+            for section in (sections.iter_mut())
+                .filter(|section| section.name == name || bss && section.name == b".bss")
+            {
                 section.chars = (section.chars & !PERMISSIONS) | permissions;
             }
         }

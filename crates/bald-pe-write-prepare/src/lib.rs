@@ -290,6 +290,8 @@ pub fn prepare_timed<'a>(
         &roots,
     )?;
     phase("pe-import-plan");
+    let input_edata = (sections.out_index.get(b".edata".as_slice()))
+        .is_some_and(|id| sections.outsecs[id.index()].size > 0);
     let exports = bald_pe_write_exports::plan(
         objects,
         &sections.placements,
@@ -297,6 +299,7 @@ pub fn prepare_timed<'a>(
         opts.exports,
         i386,
         export_requests,
+        input_edata,
     )?;
     // /FORCE:UNRESOLVED: names nothing defines, imports or aliases may
     // become absolute zero, which an ARM64 branch reaches through a thunk.

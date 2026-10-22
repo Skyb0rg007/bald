@@ -93,8 +93,14 @@ pub fn plan(
     opts: ExportOptions<'_>,
     i386: bool,
     requests: Vec<ExportRequest>,
+    input_edata: bool,
 ) -> Result<ExportPlan> {
     let mut warnings = Vec::new();
+    // An input `.edata` is the export table, as lld-link and GNU ld take it;
+    // lld-link warns when it overrides explicit exports.
+    if input_edata && opts.stdcall.msvc && !requests.is_empty() {
+        warnings.push("literal .edata sections override exports".to_owned());
+    }
     let directives = requests.len().saturating_sub(opts.requests.len());
     let mut dropped = Vec::new();
     let mut requests = if opts.stdcall.msvc {
@@ -103,7 +109,7 @@ pub fn plan(
         let warn = opts.stdcall.warn_duplicates.then_some(&mut warnings);
         merge_gnu_requests(requests, directives, warn)?
     };
-    if opts.all_symbols {
+    if opts.all_symbols && !input_edata {
         add_all_symbols(
             &mut requests,
             objects,
@@ -127,7 +133,7 @@ pub fn plan(
         .collect::<Vec<_>>();
     // GNU ld lists a `.def` file's `name == other` beside an export of
     // `other`; lld-link merges exports by the name the table lists.
-    let edata = (!entries.is_empty())
+    let edata = (!entries.is_empty() && !input_edata)
         .then(|| export::plan_with(&entries, opts.dll_name, !opts.stdcall.msvc))
         .transpose()?;
     Ok(ExportPlan {

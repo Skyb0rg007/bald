@@ -67,6 +67,12 @@ pub fn finish<'link>(
         ld_lld,
         ..
     } = request;
+    // lld-link (not under /lldmingw) gives an executable that exports
+    // something an import library beside it, as it does a DLL.
+    let default_implib = (pe_args.lld_link && !pe_args.lld_mingw && !dll)
+        .then(|| output.with_extension("lib"))
+        .filter(|path| path != output && !pe_args.no_implib && pe_args.out_implib.is_none());
+    let out_implib = pe_args.out_implib.as_ref().or(default_implib.as_ref());
     let LoadedInputs {
         mut objects,
         imports,
@@ -83,7 +89,7 @@ pub fn finish<'link>(
         warnings: load_warnings,
         lto_emitted: _,
     } = loaded;
-    directives::validate(&objects)?;
+    directives::validate(&objects, pe_args.lld_link)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();
     directives::excluded_symbols(&objects, &mut excluded_symbols);
     // The import library's DLL name: a `LIBRARY` or `NAME`'s, or the
@@ -393,7 +399,7 @@ pub fn finish<'link>(
         guard_longjmp: pe_args.guard_longjmp,
         guard_ehcont: pe_args.guard_ehcont,
         delay_load: pe_args.delay_load.clone(),
-        collect_export_metadata: pe_args.out_implib.is_some() || pe_args.output_def.is_some(),
+        collect_export_metadata: out_implib.is_some() || pe_args.output_def.is_some(),
         base_file: pe_args.base_file.is_some(),
         // GNU ld's --exclude-all-symbols wins in either order; lld-link's does not.
         export_all_symbols: pe_args.export_all_symbols
@@ -607,7 +613,7 @@ pub fn finish<'link>(
     }
     // CMake supplies /IMPLIB for executables too. Like link.exe/lld-link,
     // leave that path untouched when the executable has no exports.
-    if let Some(path) = &pe_args.out_implib
+    if let Some(path) = out_implib
         && (dll || !linked.exports.is_empty())
     {
         bald_output_io::write_artifact(
