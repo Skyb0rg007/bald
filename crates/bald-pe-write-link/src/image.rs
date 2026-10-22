@@ -256,6 +256,9 @@ pub fn finish(
     if opts.guard_cf && load_config.is_none() {
         warnings.push(bald_pe_write_headers::MISSING_GUARD_CONFIG_WARNING.into());
     }
+    warnings.extend(bald_pe_security::config_warning(
+        file, opts, prepared, symbols,
+    ));
     if let Some(flags) = opts.dependent_load_flags {
         let load_config = load_config.map(|def| {
             let section = &prepared.outsecs[def.out.index()];

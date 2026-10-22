@@ -7928,6 +7928,16 @@ name = "bald-pe-auto-export"
 version = "1.0.0"
 
 [[package]]
+name = "bald-pe-auto-import-loader"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-pe-image-layout",
+ "bald-pe-write-prepare",
+ "bald-pe-write-types",
+]
+
+[[package]]
 name = "bald-pe-coff-symtab"
 version = "1.0.0"
 dependencies = [
@@ -8518,6 +8528,7 @@ dependencies = [
  "bald-coff-types",
  "bald-output-bytes",
  "bald-parallel-write",
+ "bald-pe-auto-import-loader",
  "bald-pe-comdat",
  "bald-pe-image-layout",
  "bald-pe-incr-model",

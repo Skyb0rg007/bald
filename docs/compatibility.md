@@ -1800,7 +1800,9 @@ ones, from COFF objects, import libraries and static archives.
   `.reloc` and clears both). `--insert-timestamp` stamps the image with
   `SOURCE_DATE_EPOCH`, read as GNU ld's strtoll does (a non-numeric value
   is 0), or the current time; bald's default, unlike GNU ld's, stays zero
-  (`--no-insert-timestamp`) for reproducible links. `--pdb=` with no name
+  (`--no-insert-timestamp`) for reproducible links. The lld-link personality
+  also defaults to zero, unlike lld-link's clock stamp; `/TIMESTAMP:value`
+  chooses a stamp and `/Brepro` hashes the output. `--pdb=` with no name
   writes the output's base name with `.pdb` in the working directory and
   records just that name, as GNU ld does; lld-link's empty `/pdb:` is its
   default name beside the output. `--base-file FILE` writes the RVAs
@@ -1853,7 +1855,11 @@ ones, from COFF objects, import libraries and static archives.
   without `dllimport` and emits MinGW v2 runtime pseudo-relocations (pointer
   addends and x86-64 relative references). Programs with live fixups must
   link and call the MinGW CRT's `_pei386_runtime_relocator`.
-  `--disable-runtime-pseudo-reloc` rejects references that need it;
+  With `--disable-runtime-pseudo-reloc`, GNU x86-64 links can place
+  zero-addend absolute pointers in singleton import address tables for the
+  Windows loader to fill, without CRT code. Changed inputs rebuild; null
+  links retain their usual proof. Other references needing runtime fixups
+  are rejected;
   `--enable-runtime-pseudo-reloc-v2` is the default format, and GNU ld's
   i386 `--enable-runtime-pseudo-reloc-v1` (fixups the loader patches
   through extra import descriptors) is refused. ARM64
@@ -1887,6 +1893,8 @@ ones, from COFF objects, import libraries and static archives.
   lld's MinGW driver writes them (`-fat-lto-objects:no`,
   `-includeoptional:`), so a line copied from `ld.lld -###` links with
   Bald under its own name.
+- **Librarian mode.** `lld-link /lib` is refused explicitly; use `llvm-lib`
+  to create COFF archives.
 - **COMDAT** selection `ANY`, `NODUPLICATES`, `SAME_SIZE`, `EXACT_MATCH`,
   `LARGEST`; associative `.pdata`/`.xdata` follow the leader. Mixed `ANY`
   and `LARGEST` copies merge as `LARGEST`, as lld-link merges them; a

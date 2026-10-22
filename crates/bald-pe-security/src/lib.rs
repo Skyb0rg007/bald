@@ -569,3 +569,46 @@ pub fn load_config(
     }
     Ok([def.rva, u64::from(size)])
 }
+
+/// The first CFG field the load configuration is too small to contain, as LLD warns.
+pub fn config_warning(
+    file: &[u8],
+    opts: &PeOptions,
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+) -> Option<String> {
+    if !opts.guard_cf {
+        return None;
+    }
+    let name: &[u8] = if prepared.i386 {
+        b"__load_config_used"
+    } else {
+        b"_load_config_used"
+    };
+    let def = symbols.definitions.get(name)?;
+    let section = &prepared.outsecs[def.out.index()];
+    let at = usize::try_from(section.file_off + def.rva - section.rva).ok()?;
+    let size = u32::from_le_bytes(file.get(at..at.checked_add(4)?)?.try_into().ok()?);
+    let fields = if prepared.i386 {
+        [
+            (true, 0x5c, "GuardFlags"),
+            (opts.guard_longjmp, 0x78, "GuardLongJumpTargetCount"),
+            (opts.guard_ehcont, 0xac, "GuardEHContinuationCount"),
+        ]
+    } else {
+        [
+            (true, 0x94, "GuardFlags"),
+            (opts.guard_longjmp, 0xc0, "GuardLongJumpTargetCount"),
+            (opts.guard_ehcont, 0x118, "GuardEHContinuationCount"),
+        ]
+    };
+    if let Some((_, _, field)) = fields
+        .iter()
+        .find(|&&(enabled, end, _)| enabled && size < end)
+    {
+        return Some(format!(
+            "'_load_config_used' structure too small to include {field}"
+        ));
+    }
+    None
+}

@@ -152,7 +152,7 @@ pub fn global_records(stream: &[u8], size: u32) -> Result<Vec<GlobalRecord<'_>>>
     Ok(selected)
 }
 
-/// A module's file-scope S_UDT and S_CONSTANT records, which its stream
+/// A module's global data and file-scope type/constant records, which its stream
 /// omits (see `bald_pdb_symbols::symbols::append`).
 pub fn scope_free_records(records: &[u8]) -> Result<Vec<GlobalRecord<'_>>> {
     let mut selected = Vec::new();
@@ -161,6 +161,7 @@ pub fn scope_free_records(records: &[u8]) -> Result<Vec<GlobalRecord<'_>>> {
         let kind = u16_at(record, 2)?;
         let record_name = match kind {
             0x1108 => name(record, 8)?,
+            0x110d | 0x1113 => name(record, 14)?,
             0x1107 => name(record, numeric_end(record, 8)?)?,
             _ => anyhow::bail!("unexpected global-only CodeView record {kind:#x}"),
         };
@@ -583,7 +584,7 @@ mod tests {
         let mixed = [udt.as_slice(), &proc].concat();
         assert!(
             scope_free_records(&mixed).is_err(),
-            "only S_UDT/S_CONSTANT may be global-only"
+            "procedure records must stay in module streams"
         );
     }
 
