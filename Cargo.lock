@@ -7433,6 +7433,7 @@ dependencies = [
  "bytemuck",
  "memmap2",
 ]
+ "bald-sframe",
 
 [[package]]
 name = "bald-output-rel-addends"

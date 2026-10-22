@@ -255,6 +255,26 @@ fn a_relocatable_output_keeps_tables_a_final_link_merges() {
             .args([&caller, &callee]),
         "bald -r",
     );
+    // One table, as GNU ld's `-r` writes (a reader sees only the first of
+    // several), each FDE's start relocation moved with it.
+    let (_, offset, size) = sframe_section(&partial).expect("no .sframe");
+    let file = std::fs::read(&partial).unwrap();
+    let table = &file[offset..offset + size];
+    let word = |at: usize| u32::from_le_bytes(table[at..at + 4].try_into().unwrap());
+    assert_eq!(&table[..3], &[0xe2, 0xde, 2]);
+    assert_eq!((table[7], word(8), word(20)), (0, 2, 0), "{table:02x?}");
+    let fres = 28 + 2 * 20 + word(16) as usize;
+    assert!(table[fres..].iter().all(|&b| b == 0), "{table:02x?}");
+    let relocations = readelf_stdout(&["-rW"], &partial);
+    let offsets: Vec<&str> = relocations
+        .split("'.rela.sframe'")
+        .nth(1)
+        .expect("no .rela.sframe")
+        .lines()
+        .skip(2)
+        .map_while(|line| line.split_whitespace().next())
+        .collect();
+    assert_eq!(offsets, ["000000000000001c", "0000000000000030"]);
     let (exe, _) = link(&t, "final", &[&main, &partial], &[]);
     let (_, starts) = fde_starts(&exe);
     for function in ["main", "f", "g"] {

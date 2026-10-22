@@ -202,6 +202,9 @@ fn decoded_ranges(
             _ => {}
         }
     }
+    // gold's `--strip-debug-gdb` drops `.debug_rnglists`, which gdb 7.4
+    // never read: a DWARF 5 unit's ranges are then unknown, not malformed.
+    let ranges = ranges.filter(|_| unit.version < 5 || !sections.rnglists.is_empty());
     let range_offset = if let Some((index_form, value)) = ranges {
         let offset = if index_form {
             // DW_FORM_rnglistx: the offset table sits right after the header

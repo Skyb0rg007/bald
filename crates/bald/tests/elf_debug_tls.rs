@@ -1,7 +1,7 @@
 //! Debug-section values that depend on how GNU ld and lld read thread-local
 //! symbols and tombstones: DTP-relative references to collected variables,
 //! lld's TLS-segment offsets for absolute references, and legacy
-//! `.zdebug_*` range lists.
+//! `.zdebug_*` range lists, and which sections `-S` counts as debugging.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -231,4 +231,46 @@ fn compressed_strings_merge_at_their_content_alignment() {
         u64::from_str_radix(fields[at + 4], 16).unwrap()
     };
     assert_eq!(size(&packed), size(&plain));
+}
+
+/// `-S` drops every section GNU ld's BFD calls debugging under `ld` (any
+/// `.debug*`, `.zdebug*`, `.line*`, `.stab*`, `.gnu.linkonce.wi.*` and
+/// `.gdb_index`), but only `.debug*` under `ld.lld`, as each linker does.
+#[test]
+fn strip_debug_drops_each_flavors_debugging_sections() {
+    if !ready(&["clang"]) {
+        return;
+    }
+    let t = TestDir::new();
+    let names = [
+        ".debug_info",
+        ".debug.custom",
+        ".debugfoo",
+        ".line",
+        ".gnu.linkonce.wi.x",
+        ".gdb_index",
+        ".zdebugx",
+    ];
+    let mut source = String::from(".globl _start\n.text\n_start: ret\n");
+    for name in names {
+        source.push_str(&format!(".section {name},\"\",@progbits\n.byte 1\n"));
+    }
+    let a = object(&t, "a.s", "x86_64-linux-gnu", &source);
+    let kept = |image: &Path| -> Vec<String> {
+        readelf_stdout(&["-SW"], image)
+            .lines()
+            .filter_map(|row| {
+                let name = row.split(']').nth(1)?.split_whitespace().next()?;
+                names.contains(&name).then(|| name.to_owned())
+            })
+            .collect()
+    };
+    assert_eq!(kept(&link(&t, "ld", &[&a], &["-S"])), Vec::<String>::new());
+    // ld.lld keeps `.gnu.linkonce.wi.x` under that name; bald folds it into
+    // `.debug_info` in both modes, which is kept since its input was not
+    // `.debug*`.
+    assert_eq!(
+        kept(&link(&t, "ld.lld", &[&a], &["-S"])),
+        [".line", ".debug_info", ".gdb_index", ".zdebugx"]
+    );
 }

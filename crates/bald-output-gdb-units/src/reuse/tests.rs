@@ -229,3 +229,30 @@ fn tombstones_are_read_at_the_unit_address_width() {
     assert_eq!(coalesce(ranges.clone(), false, 4), [(0x100, 0x110)]);
     assert_eq!(coalesce(ranges, false, 8).len(), 2);
 }
+#[test]
+fn dwarf5_ranges_without_rnglists_are_unknown_not_malformed() {
+    // gold's `--strip-debug-gdb` keeps `.debug_info` but drops
+    // `.debug_rnglists`.
+    let mut root = vec![1];
+    root.extend_from_slice(&0u32.to_le_bytes());
+    let abbrev = [
+        1,
+        0x11,
+        0,
+        DW_AT_RANGES as u8,
+        DW_FORM_SEC_OFFSET as u8,
+        0,
+        0,
+        0,
+    ];
+    let info = info(5, &root);
+    let sections = DebugSections {
+        info: &info,
+        abbrev: &abbrev,
+        ..DebugSections::default()
+    };
+    let unit = super::super::units(&info, false, sections.endian)
+        .unwrap()
+        .remove(0);
+    assert_eq!(super::super::unit_ranges(&sections, &unit).unwrap(), []);
+}

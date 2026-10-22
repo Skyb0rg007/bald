@@ -26,9 +26,9 @@ use bald_layout_records::GnuProperty;
 /// properties survive only when *every* input object supplies them; OR-class
 /// (ISA needed) accumulate; OR_AND-class (x86 ISA/feature used) accumulate
 /// but, like AND, survive only when every input supplies them. `-z ibt`/`-z shstk` and the ISA-level
-/// options then add their bits, as in ld and mold; on AArch64 `-z force-bti`,
-/// `-z pac-plt` and `-z gcs=always|never` set or clear theirs, as in ld and
-/// lld. An AArch64 object's feature bits may come from its build attributes
+/// options then add their bits, as in ld and mold; on AArch64 `-z force-bti`
+/// and `-z gcs=always|never` set or clear theirs, as in ld and lld, and
+/// `-z pac-plt` sets PAC under ld.lld only, as each does. An AArch64 object's feature bits may come from its build attributes
 /// instead of a note. `lld` picks ld.lld's reports over GNU ld's.
 pub fn merge(
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -190,7 +190,9 @@ pub fn merge(
     if aarch64 {
         let value = props.entry(GNU_PROPERTY_AARCH64_FEATURE_1_AND).or_default();
         *value |= (u32::from(cet.force_bti) * GNU_PROPERTY_AARCH64_FEATURE_1_BTI)
-            | (u32::from(cet.pac_plt) * GNU_PROPERTY_AARCH64_FEATURE_1_PAC)
+            // ld.lld marks a `-z pac-plt` output PAC; GNU ld only changes
+            // its PLT.
+            | (u32::from(cet.pac_plt && lld) * GNU_PROPERTY_AARCH64_FEATURE_1_PAC)
             | (u32::from(cet.gcs == Some(true)) * GNU_PROPERTY_AARCH64_FEATURE_1_GCS);
         if cet.gcs == Some(false) {
             *value &= !GNU_PROPERTY_AARCH64_FEATURE_1_GCS;

@@ -194,7 +194,19 @@ fn pac_plt_authenticates_entries() {
     let t = A::new();
     let (main, so) = inputs(&t, None);
     let exe = link(&t, "pac", &["-z", "pac-plt"], &[&main, &so]);
-    assert_eq!(features(&exe), PAC);
+    // GNU ld changes only the PLT; ld.lld also marks the output PAC.
+    assert_eq!(features(&exe), 0);
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
+    let lld_exe = t.path("pac_lld");
+    let output = Command::new(&lld)
+        .args(["--no-fork", "-z", "pac-plt", "-o"])
+        .arg(&lld_exe)
+        .args([&main, &so])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(features(&lld_exe), PAC);
     let words = plt(&exe);
     assert_eq!(words.len(), (32 + 2 * 24) / 4, "{words:08x?}");
     assert_eq!(words[0], STP_X16_X30, "{words:08x?}");
@@ -208,7 +220,7 @@ fn pac_plt_authenticates_entries() {
     // With BTI as well: pad, load, authenticate, branch, exactly 24 bytes.
     let (main, _) = inputs(&t, Some(BTI));
     let exe = link(&t, "bti_pac", &["-z", "pac-plt"], &[&main, &so]);
-    assert_eq!(features(&exe), BTI | PAC);
+    assert_eq!(features(&exe), BTI);
     for entry in plt(&exe)[8..].chunks(6) {
         assert_eq!(entry[0], BTI_C);
         assert_eq!(&entry[4..6], &[AUTIA1716, BR_X17]);

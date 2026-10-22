@@ -236,8 +236,11 @@ their own sections below.
   keeps (after `--gc-sections` and ICF), are sorted by address and relative
   to the section, with `PT_GNU_SFRAME`. The x86-64 `.plt` gets GNU ld's
   FDEs: one for its header, and one whose FREs repeat for every entry
-  (none for a `-z retpolineplt` PLT, which GNU ld cannot write). `-r` and linker-script links keep
-  the input tables concatenated; a final link merges a `-r` output's tables.
+  (none for a `-z retpolineplt` PLT, which GNU ld cannot write). `-r`
+  merges the input tables into one in input order, zero-padded to the
+  inputs' total size and with each FDE's relocation moved, as GNU ld does
+  (ld.lld concatenates them, as do linker-script links); a final link
+  merges a `-r` output's tables.
   Inputs that do not parse stay concatenated with a warning. An edit that
   changes an object's table relinks in full rather than patching.
 - SHF_LINK_ORDER sections are ordered after the sections they point at (the
@@ -666,11 +669,15 @@ their own sections below.
 - Non-alloc sections (`.debug_*`, `.comment`) are emitted. SHF_COMPRESSED
   (`-gz` zlib/zstd) and legacy `.zdebug` inputs are decompressed, under `-r`
   too (the output is compressed again only for `--compress-debug-sections`). `-S`/`-s`
-  strip. gold's `--strip-debug-gdb` keeps only the debug sections gdb 7.4
+  strip: under `ld`, every section BFD calls debugging (`.debug*`,
+  `.zdebug*`, `.line*`, `.stab*`, `.gnu.linkonce.wi.*`, `.gdb_index`);
+  under `ld.lld`, `.debug*` only. gold's `--strip-debug-gdb` keeps only the debug sections gdb 7.4
   read (`.debug_abbrev`, `.debug_addr`, `.debug_frame`,
   `.debug_gdb_scripts`, `.debug_info`, `.debug_line`, `.debug_loc`,
   `.debug_macinfo`, `.debug_macro`, `.debug_ranges`, `.debug_str`,
-  `.debug_str_offsets`, `.debug_types`), as gold does; `--strip-debug-non-line`, which rewrites
+  `.debug_str_offsets`, `.debug_types`), as gold does (with `--gdb-index`, a
+  DWARF 5 unit whose ranges were in the dropped `.debug_rnglists` gets no
+  address-table entries, where gold, reading its inputs, still lists them); `--strip-debug-non-line`, which rewrites
   `.debug_info` down to line-table units, is refused.
 - `--compress-sections=<glob>=<zlib|zstd|none>` generalizes
   `--compress-debug-sections` to any non-allocated section; the last matching
@@ -2594,7 +2601,8 @@ none is written over another.
   a landing pad (as lld; compilers omit them from functions only called
   directly), under a linker script too. It also writes `DT_AARCH64_BTI_PLT`. `-z pac-plt`
   authenticates the loaded address with `autia1716` before each entry's
-  branch, writes `DT_AARCH64_PAC_PLT` and marks the output PAC. `-z
+  branch and writes `DT_AARCH64_PAC_PLT`; under `ld.lld` it also marks the
+  output PAC (GNU ld does not). `-z
   force-bti` marks the output BTI and warns for each input lacking it;
   `-z bti-report[=none|warning|error]` reports those inputs (bare means
   `warning`, as in GNU ld). `-z gcs=always|never|implicit` forces, clears

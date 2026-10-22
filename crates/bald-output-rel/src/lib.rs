@@ -836,6 +836,9 @@ pub fn write<'link>(
     clear_alignment_gaps(&mut output, bin, &plan, &layout, arch)?;
     bald_output_rel_copy::copy(files, bin, &layout.sections, recorder, arch, &mut output)?;
     plan.write_tombstones(arch, &bin.outsecs.secs, &layout.sections, &mut output)?;
+    if !options.lld {
+        merge_sframe(bin, &mut plan, &layout, arch, &mut output)?;
+    }
     if let Some(sc) = script {
         let mut objects =
             bald_layout_script_state::object_symbols(Some(sc), resolution, files, &bin.placements);
@@ -903,6 +906,35 @@ pub fn write<'link>(
         reuse.save();
         if stats {
             reuse.report();
+        }
+    }
+    Ok(())
+}
+
+/// GNU ld merges `-r` inputs' `.sframe` tables into one (ld.lld knows no
+/// SFrame and concatenates them, as the copy above did).
+fn merge_sframe(
+    bin: &Bin<'_>,
+    plan: &mut RelPlan,
+    layout: &OutputLayout,
+    arch: Arch,
+    out: &mut Image,
+) -> Result<()> {
+    let Some(section) = bin
+        .outsecs
+        .by_name
+        .get(&b".sframe"[..])
+        .map(|id| id.index())
+    else {
+        return Ok(());
+    };
+    let size = usize::try_from(bin.outsecs.secs[section].size)?;
+    let range = output_range(out.len(), layout.sections[section], size, ".sframe")?;
+    let relocations = &mut plan.out_relas[section];
+    let mut offsets: Vec<u64> = relocations.iter().map(|r| r.r_offset).collect();
+    if bald_sframe::merge_relocatable(&mut out[range], arch.big_endian(), &mut offsets) {
+        for (relocation, offset) in relocations.iter_mut().zip(offsets) {
+            relocation.r_offset = offset;
         }
     }
     Ok(())

@@ -14,6 +14,7 @@ where
         debug: bald_layout_bin_names::DebugOutput::new(
             opts.sections.strip_debug,
             opts.sections.omit_gnu_pubnames,
+            opts.dynamic.lld_exports,
         )
         .with_gdb_only(opts.sections.strip_debug_gdb),
         mode: bald_layout_bin_core::LinkMode::new(opts.image.relocatable, opts.dynamic.lld_exports),

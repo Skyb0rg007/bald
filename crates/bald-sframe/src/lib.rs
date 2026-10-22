@@ -271,6 +271,11 @@ fn parse(
             }
             input.frame_pointer &= header.frame_pointer;
             input.fdes.extend(header.fdes);
+            // GNU ld's (and bald's) `-r` table keeps its inputs' size, the
+            // rest zeros.
+            if bytes[end..].iter().all(|&b| b == 0) {
+                break;
+            }
             start = end.next_multiple_of(8);
             if bytes
                 .get(end..start.min(bytes.len()))
@@ -397,30 +402,8 @@ pub fn write(
         plan.fdes.iter().map(|fde| fde.num_fres).sum::<u32>() + synthetic_fres.sum::<u32>();
     let fdes = plan.fdes.len() + plan.synthetic.len();
     let fre_start = HEADER + fdes * FDE;
-    let magic = if be {
-        MAGIC.to_be_bytes()
-    } else {
-        MAGIC.to_le_bytes()
-    };
-    table[..2].copy_from_slice(&magic);
-    table[2] = VERSION_2;
-    table[3] = F_FDE_SORTED
-        | if plan.frame_pointer {
-            F_FRAME_POINTER
-        } else {
-            0
-        };
-    table[4..7].copy_from_slice(&plan.abi);
-    table[7] = 0; // no auxiliary header
-    for (at, value) in [
-        (8, fdes as u32),
-        (12, num_fres),
-        (16, plan.fre_bytes as u32),
-        (20, 0),
-        (24, (fdes * FDE) as u32),
-    ] {
-        table[at..at + 4].copy_from_slice(&u32_bytes(value));
-    }
+    let counts = [fdes as u32, num_fres, plan.fre_bytes as u32];
+    header(table, be, plan.abi, plan.frame_pointer, counts);
     let mut fre_at = 0usize;
     for (k, &(start, index)) in starts.iter().enumerate() {
         let relative = i32::try_from(start.wrapping_sub(section.addr) as i64)
@@ -460,9 +443,165 @@ pub fn write(
     Ok(())
 }
 
+/// Write a table header without an auxiliary header: FDEs at the start of
+/// the body, then FREs; `counts` are the FDEs, the FREs and the FRE bytes.
+fn header(table: &mut [u8], be: bool, abi: [u8; 3], frame_pointer: bool, counts: [u32; 3]) {
+    let u32_bytes = |v: u32| if be { v.to_be_bytes() } else { v.to_le_bytes() };
+    let magic = if be {
+        MAGIC.to_be_bytes()
+    } else {
+        MAGIC.to_le_bytes()
+    };
+    table[..2].copy_from_slice(&magic);
+    table[2] = VERSION_2;
+    table[3] = F_FDE_SORTED | if frame_pointer { F_FRAME_POINTER } else { 0 };
+    table[4..7].copy_from_slice(&abi);
+    table[7] = 0; // no auxiliary header
+    let [fdes, num_fres, fre_bytes] = counts;
+    for (at, value) in [
+        (8, fdes),
+        (12, num_fres),
+        (16, fre_bytes),
+        (20, 0),
+        (24, fdes * FDE as u32),
+    ] {
+        table[at..at + 4].copy_from_slice(&u32_bytes(value));
+    }
+}
+
+/// GNU ld's `-r`: the tables of `bytes`, a relocatable output's `.sframe`
+/// (its inputs' tables concatenated), merged into one in place, its FDEs in
+/// input order and the rest of the section zeros, as GNU ld writes it; a
+/// reader parses one table per section. `relocations` are the section's
+/// relocation offsets, each in an FDE's start field, and move with their
+/// FDE. `false`, with nothing changed, when the section is not tables
+/// (a script put something else in it) or a relocation is elsewhere.
+pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [u64]) -> bool {
+    let r = Reader { bytes, big_endian };
+    let mut tables = Vec::new();
+    let mut start = 0;
+    while start < bytes.len() {
+        let Ok((table, end)) = table(&r, start, |_, fde| Ok(Some(fde))) else {
+            return false;
+        };
+        let rest = &bytes[end..];
+        tables.push(table);
+        if rest.iter().all(|&b| b == 0) {
+            break;
+        }
+        start = end.next_multiple_of(8);
+        if rest.iter().take(start - end).any(|&b| b != 0) {
+            return false;
+        }
+    }
+    let Some(first) = tables.first() else {
+        return false;
+    };
+    let (abi, mut frame_pointer) = (first.abi, true);
+    let mut fdes: Vec<Fde> = Vec::new();
+    for table in &tables {
+        if table.abi != abi {
+            return false;
+        }
+        frame_pointer &= table.frame_pointer;
+        fdes.extend(&table.fdes);
+    }
+    // Where each FDE moves, by its old offset (ascending: tables and their
+    // FDEs are in section order).
+    let moved = |offset: u64| {
+        let k = fdes
+            .partition_point(|fde| fde.at as u64 <= offset)
+            .checked_sub(1)?;
+        let within = offset - fdes[k].at as u64;
+        (within < FDE as u64).then_some((HEADER + k * FDE) as u64 + within)
+    };
+    let Some(new_offsets) = relocations
+        .iter()
+        .map(|&r| moved(r))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let fre_bytes: usize = fdes.iter().map(|fde| fde.fre_len).sum();
+    let num_fres = fdes.iter().map(|fde| fde.num_fres).sum::<u32>();
+    let fre_start = HEADER + fdes.len() * FDE;
+    if fre_start + fre_bytes > bytes.len() || u32::try_from(fre_start + fre_bytes).is_err() {
+        return false;
+    }
+    let mut merged = vec![0; bytes.len()];
+    let counts = [fdes.len() as u32, num_fres, fre_bytes as u32];
+    header(&mut merged, big_endian, abi, frame_pointer, counts);
+    let mut fre_at = 0;
+    for (k, fde) in fdes.iter().enumerate() {
+        let at = HEADER + k * FDE;
+        merged[at..at + FDE].copy_from_slice(&bytes[fde.at..fde.at + FDE]);
+        let offset = fre_at as u32;
+        let offset = if big_endian {
+            offset.to_be_bytes()
+        } else {
+            offset.to_le_bytes()
+        };
+        merged[at + 8..at + 12].copy_from_slice(&offset);
+        let to = fre_start + fre_at;
+        merged[to..to + fde.fre_len].copy_from_slice(&bytes[fde.fres..fde.fres + fde.fre_len]);
+        fre_at += fde.fre_len;
+    }
+    bytes.copy_from_slice(&merged);
+    relocations.copy_from_slice(&new_offsets);
+    true
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{FDE, HEADER, MAGIC, Reader, VERSION_2, table};
+    use super::{CFA_SP, FDE, HEADER, MAGIC, Reader, VERSION_2, header, merge_relocatable, table};
+
+    /// A little-endian table of `n` FDEs with one 3-byte FRE each, whose
+    /// CFA offsets are `first`, `first + 1`, ...
+    fn tiny(n: u32, first: u8) -> Vec<u8> {
+        let mut bytes = vec![0u8; HEADER + n as usize * (FDE + 3)];
+        header(&mut bytes, false, [3, 0, 0xf8], false, [n, n, 3 * n]);
+        for k in 0..n as usize {
+            let at = HEADER + k * FDE;
+            bytes[at + 4] = 9; // function size
+            bytes[at + 8] = 3 * k as u8; // FRE offset
+            bytes[at + 12] = 1; // FRE count
+            let fre = HEADER + n as usize * FDE + 3 * k;
+            bytes[fre + 1..fre + 3].copy_from_slice(&[CFA_SP, first + k as u8]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn relocatable_tables_merge_into_one() {
+        let (a, b) = (tiny(2, 8), tiny(1, 16));
+        let mut bytes = a.clone();
+        bytes.resize(a.len().next_multiple_of(8), 0);
+        let second = bytes.len() as u64;
+        bytes.extend(&b);
+        let fde = |table: u64, k: u64| table + (HEADER + k as usize * FDE) as u64;
+        let mut relocations = [fde(0, 0), fde(0, 1), fde(second, 0)];
+        assert!(merge_relocatable(&mut bytes, false, &mut relocations));
+        assert_eq!(relocations, [fde(0, 0), fde(0, 1), fde(0, 2)]);
+        let mut expected = tiny(3, 8);
+        expected[HEADER + 3 * FDE + 8] = 16;
+        expected.resize(bytes.len(), 0);
+        assert_eq!(bytes, expected);
+        // The merged table, zero-padded, parses as one.
+        let r = Reader {
+            bytes: &bytes,
+            big_endian: false,
+        };
+        let (merged, _) = table(&r, 0, |_, fde| Ok(Some(fde))).unwrap();
+        assert_eq!(merged.fdes.len(), 3);
+        // A relocation outside every FDE leaves the section alone.
+        let mut concatenated = a.clone();
+        concatenated.resize(second as usize, 0);
+        concatenated.extend(&b);
+        let mut stray = [4];
+        let copy = concatenated.clone();
+        assert!(!merge_relocatable(&mut concatenated, false, &mut stray));
+        assert_eq!(concatenated, copy);
+    }
 
     #[test]
     fn a_function_entry_cut_short_is_an_error() {

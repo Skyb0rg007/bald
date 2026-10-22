@@ -49,14 +49,8 @@ pub fn is_eh_frame_section(name: &[u8]) -> bool {
 }
 
 /// --incremental: the padded slot a section of `size` bytes occupies, so a
-/// size-drifting edit can be patched in place. QUANTIZED on purpose: the
-/// rule is a pure function of size, so the patcher recomputes it — and a
-/// patch is only sound while `slot(new) == slot(old)` (the whole layout
-/// after the section is a function of the slot, not the size). Coarse
-/// rounding (50% + 32 bytes of headroom, 64-aligned) makes typical
-/// function-body edits land in the same bucket; crossing a bucket is an
-/// honest full relink. Deterministic: repeated incremental links are
-/// byte-identical.
+/// size-drifting edit can be patched in place (the rule and why it is
+/// quantized are `incremental_slot_of`'s).
 pub fn incremental_slot(size: u64) -> u64 {
     incremental_slot_of(size)
 }
@@ -407,12 +401,13 @@ pub enum DebugOutput {
     /// gold's `--strip-debug-gdb`: only the DWARF sections gdb 7.4 read.
     StripNonGdb,
     Strip,
+    StripLld,
 }
 
 impl DebugOutput {
-    pub const fn new(strip_debug: bool, omit_gnu_pubnames: bool) -> Self {
+    pub const fn new(strip_debug: bool, omit_gnu_pubnames: bool, ld_lld: bool) -> Self {
         if strip_debug {
-            Self::Strip
+            if ld_lld { Self::StripLld } else { Self::Strip }
         } else if omit_gnu_pubnames {
             Self::OmitGnuPubnames
         } else {
@@ -429,13 +424,13 @@ impl DebugOutput {
     }
 }
 
-/// The debug sections gold's `--strip-debug-gdb` keeps: those gdb read up to
-/// version 7.4 (gold's `gdb_sections`).
-fn gdb_debug_section(name: &[u8]) -> bool {
-    matches!(
+/// The DWARF sections gold's `--strip-debug-gdb` drops: those gdb did not
+/// read up to version 7.4 (gold keeps its `gdb_sections`).
+fn non_gdb_debug_section(name: &[u8]) -> bool {
+    !matches!(
         name.strip_prefix(b".debug_".as_slice())
             .or_else(|| name.strip_prefix(b".zdebug_".as_slice())),
-        Some(
+        None | Some(
             b"abbrev"
                 | b"addr"
                 | b"frame"
@@ -451,6 +446,16 @@ fn gdb_debug_section(name: &[u8]) -> bool {
                 | b"str_offsets"
         )
     )
+}
+
+/// The non-allocated sections BFD flags SEC_DEBUGGING, all of which GNU ld's
+/// `-S` drops; ld.lld's drops `.debug*`.
+fn gnu_debugging_section(name: &[u8]) -> bool {
+    const PREFIXES: [&[u8]; 4] = [b".debug", b".zdebug", b".line", b".stab"];
+    PREFIXES.iter().any(|p| name.starts_with(p))
+        || name.starts_with(b".gnu.linkonce.wi.")
+        || name.starts_with(b".gnu.debuglto_.debug_")
+        || name == b".gdb_index"
 }
 
 #[inline]
@@ -500,20 +505,15 @@ pub fn section_disposition<'link>(
     if let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice()) {
         return SectionDisposition::LinkWarning(symbol);
     }
-    match debug {
-        DebugOutput::Strip if name.starts_with(b".debug_") || name.starts_with(b".zdebug_") => {
-            return SectionDisposition::Dropped;
-        }
-        DebugOutput::OmitGnuPubnames if is_gnu_pubnames_section(name) => {
-            return SectionDisposition::Dropped;
-        }
-        DebugOutput::StripNonGdb
-            if (name.starts_with(b".debug_") || name.starts_with(b".zdebug_"))
-                && !gdb_debug_section(name) =>
-        {
-            return SectionDisposition::Dropped;
-        }
-        _ => {}
+    let dropped = match debug {
+        DebugOutput::Keep => false,
+        DebugOutput::Strip => gnu_debugging_section(name),
+        DebugOutput::StripLld => name.starts_with(b".debug") || name.starts_with(b".zdebug_"),
+        DebugOutput::OmitGnuPubnames => is_gnu_pubnames_section(name),
+        DebugOutput::StripNonGdb => non_gdb_debug_section(name),
+    };
+    if dropped {
+        return SectionDisposition::Dropped;
     }
     SectionDisposition::Placed
 }
