@@ -1,3 +1,4 @@
+pub mod lookup;
 use bald_layout_bin_script::ContribRank;
 use bald_parallel_write::{assume_init_prefix, assume_init_prefix_mut};
 
@@ -91,6 +92,16 @@ pub struct Chunk<'link> {
     pub sh_type: u32,
     pub size: u64,
     pub align: u64,
+}
+
+impl Chunk<'_> {
+    /// Pointer cache identity distinguishes NOTE records from ordinary bytes.
+    pub fn name_type_key(&self) -> (usize, usize) {
+        (
+            self.name.as_ptr() as usize,
+            (self.name.len() << 1) | usize::from(self.sh_type == bald_elf_types::SHT_NOTE),
+        )
+    }
 }
 
 /// Files contribute to a handful of output names, so an inline array covers

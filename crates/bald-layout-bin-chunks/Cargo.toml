@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
+bald-elf-types = { path = "../bald-elf-types" }
 bytemuck.workspace = true
 bald-id = { path = "../bald-id" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }

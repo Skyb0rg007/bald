@@ -1,0 +1,47 @@
+//! Index file-local chunks by name, script rank and NOTE payload class.
+use crate::Chunks;
+use bald_elf_types::SHT_NOTE;
+use bald_layout_bin_script::ContribRank;
+use rustc_hash::FxHashMap;
+const HASHED_NAME_LOOKUP_THRESHOLD: usize = 32;
+#[derive(Default)]
+pub struct ChunkLookup<'link> {
+    hashed: Option<FxHashMap<(&'link [u8], ContribRank, bool), usize>>,
+}
+
+impl<'link> ChunkLookup<'link> {
+    pub fn find(
+        &self,
+        chunks: &Chunks<'link>,
+        name: &'link [u8],
+        rank: ContribRank,
+        sh_type: u32,
+    ) -> Option<usize> {
+        if let Some(hashed) = &self.hashed {
+            return hashed.get(&(name, rank, sh_type == SHT_NOTE)).copied();
+        }
+        chunks.as_slice().iter().position(|chunk| {
+            (std::ptr::eq(chunk.name, name) || chunk.name == name)
+                && chunk.rank == rank
+                && (chunk.sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+        })
+    }
+
+    pub fn inserted(&mut self, chunks: &Chunks<'link>, index: usize) {
+        let chunk = &chunks.as_slice()[index];
+        if let Some(hashed) = &mut self.hashed {
+            hashed.insert((chunk.name, chunk.rank, chunk.sh_type == SHT_NOTE), index);
+        } else if chunks.as_slice().len() == HASHED_NAME_LOOKUP_THRESHOLD {
+            self.hashed = Some(
+                chunks
+                    .as_slice()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, chunk)| {
+                        ((chunk.name, chunk.rank, chunk.sh_type == SHT_NOTE), index)
+                    })
+                    .collect(),
+            );
+        }
+    }
+}

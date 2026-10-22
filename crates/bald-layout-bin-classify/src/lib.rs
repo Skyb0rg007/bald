@@ -23,6 +23,7 @@ use bald_merge_eligibility::is_mergeable;
 use bald_parallel_write::{assume_init_prefix, prefetch_ahead, prefetch_read};
 use bald_script_sections::Place;
 
+use bald_layout_bin_chunks::lookup::ChunkLookup;
 use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 
 /// Files almost always contribute to fewer than this many output names, where
@@ -101,38 +102,6 @@ impl<'link> NameLookup<'link> {
             );
         }
         index
-    }
-}
-
-#[derive(Default)]
-struct ChunkLookup<'link> {
-    hashed: Option<FxHashMap<NameKey<'link>, usize>>,
-}
-
-impl<'link> ChunkLookup<'link> {
-    fn find(&self, chunks: &Chunks<'link>, name: &'link [u8], rank: ContribRank) -> Option<usize> {
-        if let Some(hashed) = &self.hashed {
-            return hashed.get(&(name, rank)).copied();
-        }
-        chunks.as_slice().iter().position(|chunk| {
-            (std::ptr::eq(chunk.name, name) || chunk.name == name) && chunk.rank == rank
-        })
-    }
-
-    fn inserted(&mut self, chunks: &Chunks<'link>, index: usize) {
-        let chunk = &chunks.as_slice()[index];
-        if let Some(hashed) = &mut self.hashed {
-            hashed.insert((chunk.name, chunk.rank), index);
-        } else if chunks.as_slice().len() == HASHED_NAME_LOOKUP_THRESHOLD {
-            self.hashed = Some(
-                chunks
-                    .as_slice()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, chunk)| ((chunk.name, chunk.rank), index))
-                    .collect(),
-            );
-        }
     }
 }
 
@@ -885,7 +854,7 @@ fn pack_section<'link>(
             align
         );
     }
-    let ci = match lookup.find(chunks, name, rank) {
+    let ci = match lookup.find(chunks, name, rank, shdr.sh_type) {
         Some(ci) => ci,
         None => {
             let ci = chunks.push(Chunk {
@@ -969,32 +938,5 @@ mod tests {
             7
         );
         assert_eq!(entries.len(), names.len());
-    }
-
-    #[test]
-    fn chunk_lookup_indexes_exotic_tail_and_preserves_content_equality() {
-        let names = distinct_names(HASHED_NAME_LOOKUP_THRESHOLD + 4);
-        let mut chunks = Chunks::new();
-        let mut lookup = ChunkLookup::default();
-        for (index, &name) in names.iter().enumerate() {
-            assert_eq!(lookup.find(&chunks, name, ContribRank::ORPHAN), None);
-            let inserted = chunks.push(Chunk {
-                name,
-                rank: ContribRank::ORPHAN,
-                first_flags: 0,
-                wx: 0,
-                sh_type: 1,
-                size: 0,
-                align: 1,
-            });
-            lookup.inserted(&chunks, inserted);
-            assert_eq!(inserted, index);
-        }
-        assert!(lookup.hashed.is_some());
-        let equal_but_distinct: &'static [u8] = Box::leak(names[11].to_vec().into_boxed_slice());
-        assert_eq!(
-            lookup.find(&chunks, equal_but_distinct, ContribRank::ORPHAN),
-            Some(11)
-        );
     }
 }

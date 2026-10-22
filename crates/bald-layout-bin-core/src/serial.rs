@@ -258,7 +258,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     Some(command) => {
                         outsecs.get_script_sec(name, shdr.sh_flags, shdr.sh_type, command)
                     }
-                    None => outsecs.get_sec(name, shdr.sh_flags, shdr.sh_type),
+                    None => outsecs.get_sec_for(name, shdr.sh_flags, shdr.sh_type, opts.mode.lld()),
                 }
             };
             let osec = &mut outsecs.secs[idx.index()];

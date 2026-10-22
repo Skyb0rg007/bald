@@ -3235,10 +3235,12 @@ dependencies = [
 name = "bald-layout-bin-chunks"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
  "bald-id",
  "bald-layout-bin-script",
  "bald-parallel-write",
  "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -141,7 +141,7 @@ pub(super) fn bin<'link>(
             let places = storage
                 .with_arena(|arena| arena.slice_zeroed::<(OutputSectionId, u64)>(chunks.len()));
             for (ci, c) in chunks.iter().enumerate() {
-                let key = (c.name.as_ptr() as usize, c.name.len());
+                let key = c.name_type_key();
                 let slot =
                     key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - SEC_CACHE_BITS);
                 let e = &mut sec_cache[slot];
@@ -152,7 +152,8 @@ pub(super) fn bin<'link>(
                 } else if (e.0, e.1) == key {
                     e.2
                 } else {
-                    let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
+                    let idx =
+                        outsecs.get_sec_for(c.name, c.first_flags, c.sh_type, opts.mode.lld());
                     *e = (key.0, key.1, idx);
                     idx
                 };
