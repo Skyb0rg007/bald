@@ -11,6 +11,7 @@ edition.workspace = true
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-arm = { path = "../bald-elf-arm" }
+bald-elf-arm-pc = { path = "../bald-elf-arm-pc" }
 bald-error = { path = "../bald-error" }
 
 [lints]

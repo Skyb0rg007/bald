@@ -4,7 +4,7 @@
 use crate::OrphanAnchor;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
-use bald_script_sections::{Command, Sections};
+use bald_script_sections::{Command, SecCommand, Sections};
 
 #[derive(Clone, Copy)]
 enum Entry {
@@ -18,11 +18,12 @@ pub(super) fn positions(
     outsecs: &[OutputSection],
     fed: &[bool],
     by_command: &[Option<usize>],
+    lld: bool,
 ) -> Vec<Option<(i64, u32)>> {
     let mut positions = vec![None; outsecs.len()];
     let mut command = -1;
     let mut ordinal = 0;
-    for entry in plan(sc, outsecs, fed, by_command) {
+    for entry in plan(sc, outsecs, fed, by_command, lld) {
         match entry {
             Entry::Command(ci) => {
                 command = ci as i64;
@@ -46,7 +47,7 @@ pub(crate) fn empty_positions(
 ) -> Vec<(usize, Option<OrphanAnchor>)> {
     let mut previous = None;
     let mut result = Vec::new();
-    for entry in plan(sc, outsecs, fed, by_command) {
+    for entry in plan(sc, outsecs, fed, by_command, false) {
         match entry {
             Entry::Orphan(oi) => previous = Some(OrphanAnchor::Section(oi)),
             Entry::Command(ci) => {
@@ -66,6 +67,7 @@ fn plan(
     outsecs: &[OutputSection],
     fed: &[bool],
     by_command: &[Option<usize>],
+    lld: bool,
 ) -> Vec<Entry> {
     let marked = |ci: usize| matches!(&sc.commands[ci], Command::Output(o) if o.overwrite_orphan);
     let mut list: Vec<Entry> = (0..sc.commands.len())
@@ -212,8 +214,17 @@ fn plan(
                 if !list[at..].iter().any(|&entry| anchor_rank(entry).is_some()) {
                     at = list.len();
                 } else {
+                    // ld.lld has removed the descriptions that came out
+                    // empty with nothing to keep them, so the trailing
+                    // assignments behind one are skipped too.
+                    let removed = |ci: usize| {
+                        lld && by_command[ci].is_none_or(|oi| {
+                            anchor_rank(Entry::Command(ci)).is_none() && outsecs[oi].size == 0
+                        }) && matches!(&sc.commands[ci], Command::Output(o) if !o.overwrite_orphan
+                                && o.body.iter().all(|c| matches!(c, SecCommand::Input(spec) if !spec.keep)))
+                    };
                     while at < list.len()
-                        && matches!(list[at], Entry::Command(ci) if matches!(&sc.commands[ci], Command::Assign(a) if !a.is_dot()))
+                        && matches!(list[at], Entry::Command(ci) if removed(ci) || matches!(&sc.commands[ci], Command::Assign(a) if !a.is_dot()))
                     {
                         at += 1;
                     }

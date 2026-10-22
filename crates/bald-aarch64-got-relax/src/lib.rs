@@ -62,6 +62,7 @@ fn in_relaxable_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> b
 
 /// A standard initial-exec pair at relocation `index`. The caller already
 /// has its position, so validation takes constant time without a search.
+/// Both halves name the same `v+A` (GNU ld and lld relax that too).
 pub fn tls_ie_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> bool {
     use bald_elf_types::{
         R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
@@ -80,8 +81,7 @@ pub fn tls_ie_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> boo
         && load.rtype() == R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
         && load.r_offset == offset.wrapping_add(4)
         && page.sym() == load.sym()
-        && page.r_addend == 0
-        && load.r_addend == 0
+        && page.r_addend == load.r_addend
         && at
             .and_then(|at| section.get(at..at.checked_add(8)?))
             .is_some_and(|bytes| {
@@ -173,6 +173,17 @@ mod tests {
             rela(4, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 0),
         ];
         assert!(tls_ie_pair(&Relocations::Full(&pair), 1, &CODE));
+        // `:gottprel:v+8` on both halves is a pair; different addends not.
+        let pair = [
+            rela(0, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, 7, 8),
+            rela(4, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 8),
+        ];
+        assert!(tls_ie_pair(&Relocations::Full(&pair), 0, &CODE));
+        let pair = [
+            pair[0],
+            rela(4, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 0),
+        ];
+        assert!(!tls_ie_pair(&Relocations::Full(&pair), 0, &CODE));
     }
 
     #[test]

@@ -80,7 +80,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         ..
     } = input;
     let pg = |x: i64| x & !0xfff;
-    let tprel = symbol + addend - tp;
+    let tprel = symbol.wrapping_add(addend).wrapping_sub(tp);
     // The pair (or the TP-offset slot) relative to the GOT base, for the
     // large model's `add x0, gp, x0`.
     let got_offset = |slot: u64| slot.wrapping_sub(got_addr) as i64;
@@ -97,7 +97,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             ));
         }
         (R_AARCH64_TLSGD_ADR_PAGE21, Some(slot)) => {
-            let v = (pg(slot as i64) - pg(p)) >> 12;
+            let v = pg(slot as i64).wrapping_sub(pg(p)) >> 12;
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("TLSGD page out of ±4GB range"));
             }
@@ -117,7 +117,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         }
         (R_AARCH64_TLSGD_ADD_LO12_NC, None) => write32(dst, off, MOVK_X0 | imm16(tprel)),
         (R_AARCH64_TLSGD_ADR_PREL21, Some(slot)) => {
-            let v = slot as i64 - p;
+            let v = (slot as i64).wrapping_sub(p);
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("TLSGD_ADR_PREL21 out of ±1MB range"));
             }

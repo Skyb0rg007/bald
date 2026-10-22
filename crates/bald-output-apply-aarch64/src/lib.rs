@@ -211,7 +211,7 @@ pub fn apply<const BE: bool>(
     {
         return Err(err("TLS symbol plus addend cannot be placed into the GOT"));
     }
-    let sa = s + a;
+    let sa = s.wrapping_add(a);
     let pg = |x: i64| x & !0xfff; // page base
     let slot_or = |missing: &str| {
         got_slot
@@ -239,10 +239,10 @@ pub fn apply<const BE: bool>(
             if off.checked_add(8).is_none_or(|end| end > dst.len()) {
                 return Err(err("has out-of-bounds offset"));
             }
-            put64::<BE>(&mut dst[off..], (sa - p) as u64);
+            put64::<BE>(&mut dst[off..], sa.wrapping_sub(p) as u64);
         }
         R_AARCH64_PREL32 | R_AARCH64_PLT32 => {
-            let v = sa - p;
+            let v = sa.wrapping_sub(p);
             if v < i32::MIN as i64
                 || v > if prel_unsigned && rtype != R_AARCH64_PLT32 {
                     u32::MAX as i64
@@ -255,7 +255,7 @@ pub fn apply<const BE: bool>(
             put32::<BE>(&mut dst[off..], v as u32);
         }
         R_AARCH64_PREL16 => {
-            let v = sa - p;
+            let v = sa.wrapping_sub(p);
             if v < i16::MIN as i64
                 || v > if prel_unsigned {
                     u16::MAX as i64
@@ -269,7 +269,7 @@ pub fn apply<const BE: bool>(
         }
         // ADR: 21-bit byte offset from P.
         R_AARCH64_ADR_PREL_LO21 => {
-            let v = sa - p;
+            let v = sa.wrapping_sub(p);
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("ADR_PREL_LO21 out of ±1MB range"));
             }
@@ -277,7 +277,7 @@ pub fn apply<const BE: bool>(
         }
         // LDR (literal): a 19-bit word offset from P at bits 23:5.
         R_AARCH64_LD_PREL_LO19 => {
-            let v = sa - p;
+            let v = sa.wrapping_sub(p);
             if v & 3 != 0 {
                 return Err(err("LD_PREL_LO19 target is not 4-byte aligned"));
             }
@@ -288,7 +288,7 @@ pub fn apply<const BE: bool>(
         }
         // ADRP: 4KB-page offset from P's page. _NC skips the range check.
         R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC => {
-            let v = (pg(sa) - pg(p)) >> 12;
+            let v = pg(sa).wrapping_sub(pg(p)) >> 12;
             if rtype == R_AARCH64_ADR_PREL_PG_HI21 && !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("ADRP out of ±4GB range"));
             }
@@ -302,7 +302,7 @@ pub fn apply<const BE: bool>(
         // low 12 bits (see bald-aarch64-got-relax).
         R_AARCH64_ADR_GOT_PAGE => {
             let target = got_slot.map_or(sa, |slot| slot.wrapping_add_signed(a) as i64);
-            let v = (pg(target) - pg(p)) >> 12;
+            let v = pg(target).wrapping_sub(pg(p)) >> 12;
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("GOT page out of ±4GB range"));
             }
@@ -322,7 +322,7 @@ pub fn apply<const BE: bool>(
         // the slot's page, then a 64-bit load at its scaled 12-bit offset.
         R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 => {
             let slot = slot_or("has no GOT slot")? as i64;
-            let v = (pg(slot) - pg(p)) >> 12;
+            let v = pg(slot).wrapping_sub(pg(p)) >> 12;
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("GOTTPREL page out of ±4GB range"));
             }
@@ -335,7 +335,8 @@ pub fn apply<const BE: bool>(
         // from the GOT base by MOVZ/MOVK (large model). GNU ld relaxes
         // neither, and neither does this.
         R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 | R_AARCH64_GOT_LD_PREL19 => {
-            load_literal(dst, off, slot_or("has no GOT slot")? as i64 - p, err)?;
+            let v = (slot_or("has no GOT slot")? as i64).wrapping_sub(p);
+            load_literal(dst, off, v, err)?;
         }
         R_AARCH64_GOTPCREL32 => {
             let value = (slot_or("has no GOT slot")? as i64).wrapping_sub(p);
@@ -357,14 +358,14 @@ pub fn apply<const BE: bool>(
         // Local-dynamic's DTPREL forms arrive as these, with TP the start
         // of the TLS block.
         R_AARCH64_TLSLE_ADD_TPREL_HI12 => {
-            let v = sa - tp;
+            let v = sa.wrapping_sub(tp);
             if !(0..(1i64 << 24)).contains(&v) {
                 return Err(err("TLS offset out of 24-bit range"));
             }
             patch_at(dst, off, 10, 12, ((v >> 12) & 0xfff) as u32);
         }
         R_AARCH64_TLSLE_ADD_TPREL_LO12 | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => {
-            let v = sa - tp;
+            let v = sa.wrapping_sub(tp);
             if rtype == R_AARCH64_TLSLE_ADD_TPREL_LO12 && !(0..(1i64 << 12)).contains(&v) {
                 return Err(err("TLS offset out of 12-bit range"));
             }
@@ -381,7 +382,7 @@ pub fn apply<const BE: bool>(
                 R_AARCH64_TLSLE_MOVW_TPREL_G0 => (0, Some(16)),
                 _ => (0, None),
             };
-            movw(dst, off, sa - tp, shift, bits)
+            movw(dst, off, sa.wrapping_sub(tp), shift, bits)
                 .ok_or_else(|| err("TLS offset out of range for MOVW"))?;
         }
         // And into a load/store's scaled 12-bit offset. The checked forms
@@ -389,7 +390,7 @@ pub fn apply<const BE: bool>(
         R_AARCH64_TLSLE_LDST8_TPREL_LO12..=R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC
         | R_AARCH64_TLSLE_LDST128_TPREL_LO12
         | R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC => {
-            let v = sa - tp;
+            let v = sa.wrapping_sub(tp);
             let scale = if rtype >= R_AARCH64_TLSLE_LDST128_TPREL_LO12 {
                 4
             } else {
@@ -413,7 +414,7 @@ pub fn apply<const BE: bool>(
         R_AARCH64_TLSDESC_ADR_PAGE21 => {
             if let Some(slot) = got_slot {
                 // Kept descriptor or IE relax: adrp x0 to the slot's page.
-                let v = (pg(slot.wrapping_add_signed(a) as i64) - pg(p)) >> 12;
+                let v = pg(slot.wrapping_add_signed(a) as i64).wrapping_sub(pg(p)) >> 12;
                 if !(-(1 << 20)..(1 << 20)).contains(&v) {
                     return Err(err("TLSDESC page out of ±4GB range"));
                 }
@@ -421,7 +422,7 @@ pub fn apply<const BE: bool>(
                 write32(dst, off, patch_adr(base, v));
             } else {
                 // LE relax: movz x0, #(tprel >> 16) & 0xffff, lsl #16.
-                let v = sa - tp;
+                let v = sa.wrapping_sub(tp);
                 if !(0..(1i64 << 32)).contains(&v) {
                     return Err(err("TLS offset out of 32-bit range"));
                 }
@@ -444,7 +445,7 @@ pub fn apply<const BE: bool>(
                 }
                 // LE relax: movk x0, #tprel & 0xffff.
                 (false, None) => {
-                    let v = sa - tp;
+                    let v = sa.wrapping_sub(tp);
                     write32(dst, off, 0xf280_0000 | (((v & 0xffff) as u32) << 5));
                 }
                 (true, None) => {
@@ -505,7 +506,7 @@ pub fn apply<const BE: bool>(
         }
         // B / BL: 26-bit word offset from P (±128MB).
         R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
-            let v = sa - p;
+            let v = sa.wrapping_sub(p);
             if v & 0x3 != 0 || !(-(1 << 27)..(1 << 27)).contains(&v) {
                 return Err(err("branch target out of ±128MB range"));
             }
@@ -514,7 +515,8 @@ pub fn apply<const BE: bool>(
         // Both short branches start their word-scaled immediate at bit 5.
         // One dispatch path keeps mixed CONDBR19/TSTBR14 streams predictable.
         R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14 => {
-            short_branch(dst, off, sa - p, rtype == R_AARCH64_CONDBR19, err)?;
+            let v = sa.wrapping_sub(p);
+            short_branch(dst, off, v, rtype == R_AARCH64_CONDBR19, err)?;
         }
         // MOVZ/MOVK: 16-bit slice at bits 20:5. _NC variants skip the range
         // check; the checked forms verify the value fits the slices below.
@@ -548,13 +550,13 @@ pub fn apply<const BE: bool>(
                 R_AARCH64_MOVW_SABS_G0 => (sa, (0, Some(16))),
                 R_AARCH64_MOVW_SABS_G1 => (sa, (16, Some(32))),
                 R_AARCH64_MOVW_SABS_G2 => (sa, (32, Some(48))),
-                R_AARCH64_MOVW_PREL_G0 => (sa - p, (0, Some(16))),
-                R_AARCH64_MOVW_PREL_G0_NC => (sa - p, (0, None)),
-                R_AARCH64_MOVW_PREL_G1 => (sa - p, (16, Some(32))),
-                R_AARCH64_MOVW_PREL_G1_NC => (sa - p, (16, None)),
-                R_AARCH64_MOVW_PREL_G2 => (sa - p, (32, Some(48))),
-                R_AARCH64_MOVW_PREL_G2_NC => (sa - p, (32, None)),
-                _ => (sa - p, (48, Some(64))),
+                R_AARCH64_MOVW_PREL_G0 => (sa.wrapping_sub(p), (0, Some(16))),
+                R_AARCH64_MOVW_PREL_G0_NC => (sa.wrapping_sub(p), (0, None)),
+                R_AARCH64_MOVW_PREL_G1 => (sa.wrapping_sub(p), (16, Some(32))),
+                R_AARCH64_MOVW_PREL_G1_NC => (sa.wrapping_sub(p), (16, None)),
+                R_AARCH64_MOVW_PREL_G2 => (sa.wrapping_sub(p), (32, Some(48))),
+                R_AARCH64_MOVW_PREL_G2_NC => (sa.wrapping_sub(p), (32, None)),
+                _ => (sa.wrapping_sub(p), (48, Some(64))),
             };
             movw(dst, off, v, shift, bits).ok_or_else(|| err("out of range for MOVW"))?;
         }

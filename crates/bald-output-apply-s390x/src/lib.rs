@@ -253,16 +253,16 @@ pub(crate) fn apply(
         // Like the other GOTPLT forms, the address slot: loading it gives
         // the function's address all the same.
         R_390_GOTPLTENT => put(dst, off, 4, dbl(slot()? + a - p, 32)? as u64),
-        R_390_TLS_LE32 => put(dst, off, 4, (s + a - tp) as u64),
+        R_390_TLS_LE32 => put(dst, off, 4, either(s + a - tp, 32)? as u64),
         R_390_TLS_LE64 => put(dst, off, 8, (s + a - tp) as u64),
         R_390_TLS_GOTIE12 => {
             let g = slot()? - got + a;
             put12(dst, off, unsigned(g, 12)?);
         }
         R_390_TLS_GOTIE20 => put20(dst, off, signed(slot()? - got + a, 20)?),
-        R_390_TLS_GOTIE32 => put(dst, off, 4, (slot()? - got + a) as u64),
+        R_390_TLS_GOTIE32 => put(dst, off, 4, either(slot()? - got + a, 32)? as u64),
         R_390_TLS_GOTIE64 => put(dst, off, 8, (slot()? - got + a) as u64),
-        R_390_TLS_IE32 => put(dst, off, 4, (slot()? + a) as u64),
+        R_390_TLS_IE32 => put(dst, off, 4, either(slot()? + a, 32)? as u64),
         R_390_TLS_IE64 => put(dst, off, 8, (slot()? + a) as u64),
         R_390_TLS_IEENT => put(dst, off, 4, dbl(slot()? + a - p, 32)? as u64),
         R_390_TLS_GD32 | R_390_TLS_GD64 => {
@@ -270,6 +270,7 @@ pub(crate) fn apply(
                 TlsForm::GeneralDynamic | TlsForm::InitialExec => slot()? - got + a,
                 TlsForm::LocalExec => s + a - tp,
             };
+            let v = if width == 4 { either(v, 32)? } else { v };
             put(dst, off, width, v as u64);
         }
         R_390_TLS_GDCALL => match input.tls {
@@ -283,6 +284,7 @@ pub(crate) fn apply(
             } else {
                 slot()? - got + a
             };
+            let v = if width == 4 { either(v, 32)? } else { v };
             put(dst, off, width, v as u64);
         }
         R_390_TLS_LDCALL => {
@@ -290,7 +292,7 @@ pub(crate) fn apply(
                 dst[off..off + 6].copy_from_slice(&NOP6);
             }
         }
-        R_390_TLS_LDO32 => put(dst, off, 4, (s + a - dtp) as u64),
+        R_390_TLS_LDO32 => put(dst, off, 4, either(s + a - dtp, 32)? as u64),
         R_390_TLS_LDO64 => put(dst, off, 8, (s + a - dtp) as u64),
         _ => return Err(err("is not supported for s390x")),
     }
@@ -368,6 +370,25 @@ mod tests {
                     assert!(result.is_err(), "{rtype}: {value}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn tls_words_take_signed_or_unsigned_values() {
+        let err = |what: &str| anyhow::anyhow!("{what}");
+        // 32-bit TLS words: TP and the TLS block are 0, the slot 0x1018.
+        let big = 1i64 << 32;
+        for rtype in [R_390_TLS_LE32, R_390_TLS_LDO32, R_390_TLS_GD32] {
+            let mut word = [0; 6];
+            apply(&mut word, input(rtype, big - 1, 0, 0), &err).unwrap();
+            let mut word = [0; 6];
+            assert!(apply(&mut word, input(rtype, big, 0, 0), &err).is_err());
+        }
+        for rtype in [R_390_TLS_GOTIE32, R_390_TLS_IE32, R_390_TLS_LDM32] {
+            let mut at = input(rtype, 0, big, 0);
+            at.ld_relaxed = false;
+            let mut word = [0; 6];
+            assert!(apply(&mut word, at, &err).is_err(), "{rtype}");
         }
     }
 

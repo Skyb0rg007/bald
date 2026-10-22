@@ -461,7 +461,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.dot = align_up(self.dot, align);
         self.outsecs[section].addr = self.dot;
         self.placed[section] = true;
-        Ok((declared_align, vma_region, self.dot - unaligned))
+        Ok((declared_align, vma_region, self.dot.wrapping_sub(unaligned)))
     }
     fn needs_region(&self, section: usize) -> bool {
         let output = &self.outsecs[section];

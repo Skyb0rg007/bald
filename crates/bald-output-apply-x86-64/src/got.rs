@@ -44,23 +44,23 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
 
     match kind {
         Kind::GotPc32 => {
-            let v = layout.got_base as i64 + a - p;
+            let v = sap(layout.got_base as i64, a, p);
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_GOTPC32"))?;
             unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::GotPc64 => unsafe {
-            write64_at_off(dst, off, (layout.got_base as i64 + a - p) as u64)
+            write64_at_off(dst, off, sap(layout.got_base as i64, a, p) as u64)
         },
         Kind::GotOffset64 => unsafe {
-            write64_at_off(dst, off, (s + a - layout.got_base as i64) as u64)
+            write64_at_off(dst, off, sap(s, a, layout.got_base as i64) as u64)
         },
         Kind::Got32 => {
             let v = (layout
                 .got_addr
                 .wrapping_add(got_addr_offset(obj, resolution, layout, target)?)
-                .wrapping_sub(layout.got_base)) as i64
-                + a;
+                .wrapping_sub(layout.got_base) as i64)
+                .wrapping_add(a);
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_GOT32"))?;
             unsafe { write32_at_off(dst, off, v as u32) };
@@ -74,14 +74,14 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     (layout
                         .got_addr
                         .wrapping_add(slot)
-                        .wrapping_sub(layout.got_base) as i64
-                        + a) as u64,
+                        .wrapping_sub(layout.got_base) as i64)
+                        .wrapping_add(a) as u64,
                 )
             };
         }
         Kind::GotPcRelative64 => {
             let slot = layout.got_addr + got_addr_offset(obj, resolution, layout, target)?;
-            unsafe { write64_at_off(dst, off, (slot as i64 + a - p) as u64) };
+            unsafe { write64_at_off(dst, off, sap(slot as i64, a, p) as u64) };
         }
         Kind::PltOffset64 => {
             let sv = if s == 0 && !layout.shared {
@@ -105,7 +105,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     layout.outsecs,
                 )
             };
-            unsafe { write64_at_off(dst, off, (sv + a - layout.got_base as i64) as u64) };
+            unsafe { write64_at_off(dst, off, sap(sv, a, layout.got_base as i64) as u64) };
         }
         Kind::GotPcRelative => {
             let global = (sym_idx >= obj.first_global).then(|| {
@@ -134,7 +134,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 match use_kind {
                     GotUse::RelaxMovToLea => {
                         dst[off - 2] = 0x8d;
-                        let v = s + a - p;
+                        let v = sap(s, a, p);
                         let absolute =
                             !pic && global.map_or_else(|| symbol.is_abs(), absolute_global);
                         if check_i32(v).is_err() || absolute {
@@ -151,9 +151,9 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     GotUse::RelaxCallToDirect => {
                         let nop = layout.x86_call_nop;
                         let (call, disp, pad, v) = if nop.suffix {
-                            (off - 2, off - 1, off + 3, s + a - p + 1)
+                            (off - 2, off - 1, off + 3, sap(s, a, p).wrapping_add(1))
                         } else {
-                            (off - 1, off, off - 2, s + a - p)
+                            (off - 1, off, off - 2, sap(s, a, p))
                         };
                         if check_i32(v).is_err() {
                             break 'relaxed true;
@@ -163,7 +163,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                         unsafe { write32_at_off(dst, disp, v as u32) };
                     }
                     GotUse::RelaxJumpToDirect => {
-                        let value = s + a - p + 1;
+                        let value = sap(s, a, p).wrapping_add(1);
                         if check_i32(value).is_err() {
                             break 'relaxed true;
                         }
@@ -177,7 +177,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             };
             if slot {
                 let got_entry = layout.got_addr + got_addr_offset(obj, resolution, layout, target)?;
-                let v = got_entry as i64 + a - p;
+                let v = sap(got_entry as i64, a, p);
                 check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
                 unsafe { write32_at_off(dst, off, v as u32) };
             }
@@ -202,7 +202,7 @@ fn rewrite_out_of_reach(
             true
         }
         GotReach::PcRelative => {
-            unsafe { write32_at_off(dst, off, (s + a - p) as u32) };
+            unsafe { write32_at_off(dst, off, sap(s, a, p) as u32) };
             true
         }
         GotReach::Slot => {
@@ -210,4 +210,10 @@ fn rewrite_out_of_reach(
             false
         }
     }
+}
+
+/// `S + A - P`, wrapping like release builds and the reference linkers.
+#[inline(always)]
+fn sap(s: i64, a: i64, p: i64) -> i64 {
+    s.wrapping_add(a).wrapping_sub(p)
 }

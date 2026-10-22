@@ -47,7 +47,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         ..
     } = input;
     let Some(slot) = got_slot else {
-        let block = symbol - tp;
+        let block = symbol.wrapping_sub(tp);
         if !(0..(1i64 << 12)).contains(&block) {
             return Err(err("TLS block offset out of 12-bit range"));
         }
@@ -74,7 +74,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
     let pg = |x: i64| x & !0xfff;
     match rtype {
         R_AARCH64_TLSLD_ADR_PAGE21 => {
-            let v = (pg(slot as i64) - pg(p)) >> 12;
+            let v = pg(slot as i64).wrapping_sub(pg(p)) >> 12;
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("TLSLD page out of ±4GB range"));
             }
@@ -82,7 +82,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         }
         R_AARCH64_TLSLD_ADD_LO12_NC => patch_at(dst, off, 10, 12, (slot & 0xfff) as u32),
         R_AARCH64_TLSLD_ADR_PREL21 => {
-            let v = slot as i64 - p;
+            let v = (slot as i64).wrapping_sub(p);
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("TLSLD_ADR_PREL21 out of ±1MB range"));
             }

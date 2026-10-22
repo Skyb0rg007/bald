@@ -423,7 +423,7 @@ pub fn write(
     }
     let mut fre_at = 0usize;
     for (k, &(start, index)) in starts.iter().enumerate() {
-        let relative = i32::try_from(start as i64 - section.addr as i64)
+        let relative = i32::try_from(start.wrapping_sub(section.addr) as i64)
             .ok()
             .with_context(|| {
                 format!(
