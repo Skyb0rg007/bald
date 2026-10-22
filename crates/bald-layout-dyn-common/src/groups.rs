@@ -60,22 +60,21 @@ pub fn walk(
         if dsos[first..end]
             .iter()
             .any(|dso| dso.as_needed && dso.grouped)
+            && let Some(&last) = ends.get(&rank)
         {
-            if let Some(&last) = ends.get(&rank) {
-                let boundary = last
-                    .checked_add(1)
-                    .map_or(InputBoundary::End, InputBoundary::At);
-                let mut kept = visit(Event::Advance(boundary));
-                loop {
-                    let mut now = kept;
-                    for index in first..end {
-                        now = visit(Event::Library(index));
-                    }
-                    if now == kept {
-                        break;
-                    }
-                    kept = now;
+            let boundary = last
+                .checked_add(1)
+                .map_or(InputBoundary::End, InputBoundary::At);
+            let mut kept = visit(Event::Advance(boundary));
+            loop {
+                let mut now = kept;
+                for index in first..end {
+                    now = visit(Event::Library(index));
                 }
+                if now == kept {
+                    break;
+                }
+                kept = now;
             }
         }
         first = end;

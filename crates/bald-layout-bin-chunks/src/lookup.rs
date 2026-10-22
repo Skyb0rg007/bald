@@ -3,13 +3,15 @@ use crate::Chunks;
 use bald_elf_types::SHT_NOTE;
 use bald_layout_bin_script::ContribRank;
 use rustc_hash::FxHashMap;
+type ChunkKey<'link> = (&'link [u8], ContribRank, bool);
 const HASHED_NAME_LOOKUP_THRESHOLD: usize = 32;
 #[derive(Default)]
 pub struct ChunkLookup<'link> {
-    hashed: Option<FxHashMap<(&'link [u8], ContribRank, bool), usize>>,
+    hashed: Option<FxHashMap<ChunkKey<'link>, usize>>,
 }
 
 impl<'link> ChunkLookup<'link> {
+    #[inline]
     pub fn find(
         &self,
         chunks: &Chunks<'link>,
@@ -27,6 +29,7 @@ impl<'link> ChunkLookup<'link> {
         })
     }
 
+    #[inline]
     pub fn inserted(&mut self, chunks: &Chunks<'link>, index: usize) {
         let chunk = &chunks.as_slice()[index];
         if let Some(hashed) = &mut self.hashed {

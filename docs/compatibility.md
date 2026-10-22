@@ -1710,6 +1710,13 @@ ones, from COFF objects, import libraries and static archives.
 - Sections merge into `.text`/`.rdata`/`.data`. AMD64 relocations
   REL32/ADDR64/ADDR32NB; `.reloc` base relocations for ASLR. Executable
   padding is `int3` (x64) or `brk` (ARM64).
+- In lld-link and ld.lld MinGW modes, output sections are keyed by their
+  normalized name and output characteristics: code/data kind, read/write/execute,
+  SHARED, DISCARDABLE and caching/paging bits. Contributions with different
+  characteristics keep separate headers even when both headers have the same
+  name. GNU-style links retain name-based grouping. Named synthetic tables use
+  their standard permissions. An explicit GNU `__CTOR_LIST__`/`__DTOR_LIST__`
+  reference still requests one contiguous sentinel-terminated list.
 - Valid extended COFF relocation tables (65,535 or more relocations in one
   section) are decoded with strict sentinel and bounds checks.
 - **Imports.** Import libraries (`.lib` or MinGW `.a`) in short-import and
@@ -1937,7 +1944,9 @@ ones, from COFF objects, import libraries and static archives.
   exception, TLS, and constructor/destructor sections, including chains and
   embedded directives. Directory RVAs and sizes describe their reserved ranges
   within the destination; SECTION/SECREL relocations and PDB contributions use
-  the physical section. Destination permissions still apply. Merges involving
+  the physical section. With several characteristic variants of one name,
+  `/MERGE` selects the first matching output, as LLD does; other variants stay
+  separate. Destination permissions still apply. Merges involving
   `.rsrc` or `.reloc` are rejected as in lld-link. Directory merges use full
   links after edits; unchanged images may still be reused from the cache.
 - The exception directory (`.pdata`) is registered and sorted for SEH and C++

@@ -146,7 +146,96 @@ class RemainingX(unittest.TestCase):
                     self.run_tool([linker, '-o', 'out', main, *group, '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', self.root])
                     self.execute(42)
 
+    def test_X7_1_pe_sections_keep_output_characteristics(self):
+        flags = ['xr', 'dr', 'dw', 'dws', 'xrw']
+        obj = self.obj('win', '.text\n.globl entry\nentry: ret\n' + ''.join(
+            f'.section mix${i},"{flag}"\n.long {i + 1}\n' for i, flag in enumerate(flags)), 'x86_64-windows-msvc')
+        for mingw in [False, True]:
+            pair = [base.LLD, self.root / 'ld.lld'] if mingw else [base.LLD_LINK, self.root / 'lld-link']
+            merges = [''] if mingw else ['', 'mix=target', 'mix=new', 'mix=.rdata', 'mix=.pdata']
+            for merge in merges:
+                expected = None
+                for linker in pair:
+                    options = ['-m', 'i386pep', '-e', 'entry', '--subsystem', 'console'] if mingw else [
+                        '/entry:entry', '/subsystem:console', '/nodefaultlib']
+                    if merge:
+                        options.append('/merge:' + merge)
+                    self.run_tool([linker, *options, *(['-o', 'out'] if mingw else ['/out:out']), obj])
+                    relevant = [b'mix', b'target', b'new']
+                    if merge: relevant.append(merge.split('=')[1].encode())
+                    observed = sorted((name, chars, payload) for name, chars, payload, _ in self.pe_sections()
+                                      if name in relevant)
+                    if expected is not None:
+                        self.assertEqual(observed, expected, f'mingw={mingw} merge={merge}')
+                    expected = observed
+                if not merge:
+                    self.assertEqual(len(expected), 5)
+                    self.assertEqual([row[1] for row in sorted(expected, key=lambda row: row[2])],
+                                     [0x60000020, 0x40000040, 0xc0000040, 0xd0000040, 0xe0000020])
 
+    def test_X7_1_incremental_edits_keep_the_matching_permission_variant(self):
+        padding = self.obj('padding', '.section .rdata,"dr"\n.space 131072\n', 'x86_64-windows-msvc')
+        self.env['BALD_CACHE'] = str(self.root / 'cache')
+        linker = self.root / 'lld-link'
+        emulator = Path(__file__).with_name('pe-emulate.py').resolve()
+        import json
+        for version in range(3):
+            extra = '.section .data$extra,"dws"\nextra: .long 4\n' if version == 2 else ''
+            add = 'add extra(%rip),%eax\n' if version == 2 else ''
+            if version: add += '.rept 96\nnop\n.endr\n'
+            obj = self.obj('change.cgu.1234567.rcgu',
+                           '.text\n.globl entry\nentry: mov plain(%rip),%eax\n'
+                           'add shared(%rip),%eax\nadd writable(%rip),%eax\n' + add + 'ret\n'
+                           f'.section .data$a,"dw"\nplain: .long {39 + 10 * version}\n'
+                           '.section .data$b,"dws"\nshared: .long 2\n'
+                           '.section .text$w,"dw"\nwritable: .long 1\n' + extra,
+                           'x86_64-windows-msvc')
+            arguments = [linker, '/incremental', '/entry:entry', '/subsystem:console',
+                         '/nodefaultlib', '/opt:noref', '--stats', '/out:out', obj, padding]
+            linked = self.run_tool(arguments)
+            if version == 1:
+                self.assertIn('patch-link:', linked.stderr)
+            elif version == 2:
+                self.assertIn('must keep its place in its table', linked.stderr)
+            self.assertIn('null-link:', self.run_tool(arguments).stderr)
+            result = json.loads(self.run_tool(['uv', 'run', '--managed-python', '--script', emulator,
+                                               self.root / 'out', '--json']).stdout)
+            self.assertIsNone(result['fault'])
+            self.assertEqual(result['exit_code'], 42 + version * 10 + (4 if version == 2 else 0))
+            self.assertEqual(sorted(chars for name, chars, _, _ in self.pe_sections() if name == b'.data'),
+                             [0xc0000040, 0xd0000040])
+
+    def test_X7_1_gnu_constructor_lists_remain_contiguous_across_merges(self):
+        import json
+        (self.root / 'ctors.c').write_text(r'''
+extern void *__CTOR_LIST__[], *__DTOR_LIST__[];
+#pragma section(".ctors",read)
+#pragma section(".dtors",read)
+int value;
+void one(void) { value+=20; }
+void two(void) { value+=22; }
+__declspec(allocate(".ctors")) void (*ctor)(void)=one;
+__declspec(allocate(".dtors")) void (*dtor)(void)=two;
+int entry(void) {
+ if (__CTOR_LIST__[0]!=(void*)-1 || __CTOR_LIST__[2]!=0) return 1;
+ if (__DTOR_LIST__[0]!=(void*)-1 || __DTOR_LIST__[2]!=0) return 2;
+ ((void(*)(void))__CTOR_LIST__[1])(); ((void(*)(void))__DTOR_LIST__[1])();
+ return value;
+}
+''')
+        self.run_tool(['clang', '--target=x86_64-windows-msvc', '-O1', '-c', 'ctors.c', '-o', 'ctors.obj'])
+        for merge in [False, True]:
+            flags = ['/merge:.ctors=.rdata', '/merge:.dtors=.rdata'] if merge else []
+            self.run_tool([self.root / 'lld-link', '/entry:entry', '/subsystem:console', '/nodefaultlib',
+                           '/out:out', 'ctors.obj', *flags])
+            result = json.loads(self.run_tool(['uv', 'run', '--managed-python', '--script',
+                                               Path(__file__).with_name('pe-emulate.py').resolve(),
+                                               self.root / 'out', '--json']).stdout)
+            self.assertIsNone(result['fault'])
+            self.assertEqual(result['exit_code'], 42)
+            if merge:
+                self.assertNotIn(b'.ctors', [row[0] for row in self.pe_sections()])
+                self.assertNotIn(b'.dtors', [row[0] for row in self.pe_sections()])
 
     def test_X3_3_pe_archives_follow_documented_lld_fixpoint(self):
         entry = self.obj('win', '.text\n.globl entry\nentry: ret\n', 'x86_64-windows-msvc')

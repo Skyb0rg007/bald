@@ -98,10 +98,11 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     for (si, key) in keys.iter().enumerate() {
         if let Some(&(base, out)) = private_starts.get(&bald_pe_incr_state::state::name_key(key))
             && run_of(base).is_some()
-            && bald_pe_incr_model::output_named(
+            && bald_pe_incr_model::output_for(
                 &state.outputs,
                 &state.merges,
                 object.section_name_at(si),
+                object.sections[si].characteristics,
             )
             .is_none_or(|current| current == out)
         {
@@ -157,10 +158,11 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
                     .checked_sub(u64::from(symbol.value))
                     .and_then(|r| r.checked_sub(output.rva))
                 && off <= output.size
-                && bald_pe_incr_model::output_named(
+                && bald_pe_incr_model::output_for(
                     &state.outputs,
                     &state.merges,
                     object.section_name_at(si),
+                    object.sections[si].characteristics,
                 ) == Some(out)
             {
                 let slot = (out, off);
@@ -268,8 +270,13 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             // A definition that changed sections (zero-filled data turned
             // read-only) keeps no slot in an output its section avoids.
             run_of(start).is_some_and(|run| {
-                bald_pe_incr_model::output_named(&state.outputs, &state.merges, name)
-                    .is_none_or(|out| out == runs[run].0)
+                bald_pe_incr_model::output_for(
+                    &state.outputs,
+                    &state.merges,
+                    name,
+                    object.sections[si].characteristics,
+                )
+                .is_none_or(|out| out == runs[run].0)
             }) && !fixed_position(name)
                 && !ordered_key(&keys[si])
         })
@@ -367,10 +374,11 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         let o = &state.outputs[out as usize];
         let mut at = start;
         while let Some(&&(_, si)) = next.peek() {
-            if bald_pe_incr_model::output_named(
+            if bald_pe_incr_model::output_for(
                 &state.outputs,
                 &state.merges,
                 object.section_name_at(si),
+                object.sections[si].characteristics,
             )
             .is_some_and(|named| named != out)
             {

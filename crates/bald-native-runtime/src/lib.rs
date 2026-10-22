@@ -664,7 +664,9 @@ fn run(
                 match bald_input_cache_state::finish_recording(cache_commit, direct_inputs) {
                     Ok(finalized) => {
                         bald_input_cache_store::persist_best_effort(
-                            finalized.with_dependency_order(dependencies), done_fd.is_none());
+                            finalized.with_dependency_order(dependencies),
+                            done_fd.is_none(),
+                        );
                     }
                     Err(error) => {
                         bald_input_cache_store::disown_output_best_effort(cache_commit);

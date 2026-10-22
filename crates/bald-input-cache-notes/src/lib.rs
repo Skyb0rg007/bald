@@ -19,8 +19,11 @@ pub fn sort_notes<T>(
     if dependencies.is_empty() {
         notes.sort_unstable_by(|a, b| path(a).cmp(path(b)));
     } else {
-        let order: std::collections::HashMap<_, _> = dependencies.iter()
-            .enumerate().map(|(i, path)| (path.as_path(), i)).collect();
+        let order: std::collections::HashMap<_, _> = dependencies
+            .iter()
+            .enumerate()
+            .map(|(i, path)| (path.as_path(), i))
+            .collect();
         notes.sort_unstable_by(|a, b| {
             let rank = |note| order.get(std::path::Path::new(path(note))).copied();
             rank(a).cmp(&rank(b)).then_with(|| path(a).cmp(path(b)))
