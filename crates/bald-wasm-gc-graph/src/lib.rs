@@ -4,7 +4,6 @@ use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_gc_reuse::{Seeds, State};
 use bald_wasm_object::object::{Object, Symbol};
 use bald_wasm_values::reachable::Reachable;
-use hashbrown::HashMap;
 use std::collections::BTreeSet;
 type Ref = (usize, usize);
 struct Positions {
@@ -18,13 +17,9 @@ struct Positions {
 fn local_root(s: &Symbol<'_>) -> bool {
     s.kind != 3 && s.local() && s.flags & 0x80 != 0
 }
-#[expect(clippy::too_many_arguments)]
 pub fn compute(
     objects: &[Object<'_>],
     defs: &Definitions<'_>,
-    active: &[bool],
-    synthetic: usize,
-    bounds: &HashMap<String, &str>,
     queue: &[Ref],
     pending: &[usize],
     seeds: Seeds<'_>,
@@ -57,7 +52,6 @@ pub fn compute(
         positions[r.0].symbol + r.1
     };
     let mut chunk_refs = vec![Vec::<Ref>::new(); ids.len()];
-    let mut bound_data = vec![Vec::<Ref>::new(); ids.len()];
     for (o, object) in objects.iter().enumerate() {
         let p = &positions[o];
         for (chunks, base) in [
@@ -97,18 +91,6 @@ pub fn compute(
             }
             if pending.contains(&o) {
                 edges[at].push(p.file);
-            }
-            if o == synthetic
-                && let Some(section) = bounds.get(s.name)
-            {
-                for (oi, other) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-                    for (di, name) in other.data_names.iter().enumerate() {
-                        if name == section && !other.data[di].discarded {
-                            edges[at].push(positions[oi].data + di);
-                            bound_data[at].push((oi, di));
-                        }
-                    }
-                }
             }
             if s.common() || s.absolute() {
                 continue;
@@ -247,16 +229,7 @@ pub fn compute(
             let object = &objects[o];
             let s = &object.symbols[i];
             let p = &positions[o];
-            let at = p.symbol + i;
-            if s.undefined() {
-                continue;
-            }
-            for &(oi, di) in &bound_data[at] {
-                if state.data.insert((oi, di)) {
-                    queue.extend(&chunk_refs[positions[oi].data + di]);
-                }
-            }
-            if s.common() || s.absolute() {
+            if s.undefined() || s.common() || s.absolute() {
                 continue;
             }
             let chunk = match s.kind {

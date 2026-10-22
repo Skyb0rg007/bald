@@ -174,7 +174,12 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         strings: &strings,
         address_limit,
         tls_base,
+        // As in wasm-ld, PIC output without shared memory locates TLS
+        // variables relative to __memory_base in debug info.
+        tls_debug: (opts.multithreaded() || !opts.pic())
+            && data.iter().any(|&(oi, di)| objects[oi].data[di].tls),
         data_addrs: &data_addrs,
+        function_ids: &function_ids,
         defs: &defs,
         resolution_cache: &resolution_cache,
         weak_start,

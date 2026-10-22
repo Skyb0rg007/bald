@@ -17,7 +17,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         // Reserve the common header and binding facts without small-buffer
         // growth, preserving the established allocation policy.
         let mut key = Key::with_capacity(192);
-        key.bytes(b"wasm-relocation-transform-v8");
+        key.bytes(b"wasm-relocation-transform-v9");
         key.bytes(input);
         key.optional(tombstone);
         key.word(chunk.relocs.len() as u64);
@@ -48,11 +48,10 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 && first(&mut environment, 8)
             {
                 key.word(u64::from(self.opts.multithreaded()));
+                key.word(u64::from(self.tls_debug));
             }
             if (matches!(relocation.kind, 21 | 25)
-                || tombstone.is_some()
-                    && self.opts.multithreaded()
-                    && matches!(relocation.kind, 5 | 16))
+                || tombstone.is_some() && self.tls_debug && matches!(relocation.kind, 5 | 16))
                 && first(&mut environment, 16)
             {
                 key.word(self.tls_base);
@@ -80,14 +79,19 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             // Input data offsets are coordinates, not independent operands.
             // Ordinary fields use the resolved value; merged strings below
             // prove the lookup at offset + addend by its current result.
-            key.optional(self.values.get(&target).copied());
+            let value = self
+                .values
+                .get(&target)
+                .copied()
+                .or_else(|| tombstone.and_then(|_| self.emitted_value(target)));
+            key.optional(value);
             if relocation.kind == 0 {
                 key.optional(self.call_imports.get(&target).map(|&v| u64::from(v)));
             }
             key.optional(self.got.get(&target).map(|&v| u64::from(v)));
             key.optional(self.dynamic_got.get(&target).map(|&v| u64::from(v)));
             key.optional(self.synthetic_global_indices.get(symbol.name).copied());
-            if let Some(&value) = self.values.get(&target) {
+            if let Some(value) = value {
                 key.optional(self.table_ids.get(value).copied());
                 key.word(u64::from((self.is_stub)(value)));
             }

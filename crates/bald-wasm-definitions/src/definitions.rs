@@ -113,6 +113,26 @@ impl<'a> Definitions<'a> {
             }
         }
     }
+    pub fn remove(&mut self, key: &str) -> Option<Ref> {
+        match self {
+            Self::Serial(table) => table.remove(key),
+            Self::Sharded { hasher, tables } => {
+                let hash = hasher.hash_one(key);
+                let index = bucket(hash, tables.len());
+                match tables[index]
+                    .raw_entry_mut()
+                    .from_key_hashed_nocheck(hash, key)
+                {
+                    RawEntryMut::Occupied(entry) => Some(entry.remove()),
+                    RawEntryMut::Vacant(_) => None,
+                }
+            }
+            Self::Interned { names, slots } => slots
+                .get_mut(names.find(key)?)?
+                .take()
+                .map(|(_, value)| value),
+        }
+    }
     pub fn iter(&self) -> impl Iterator<Item = (&&'a str, &Ref)> {
         let tables = match self {
             Self::Serial(table) => std::slice::from_ref(table),
@@ -176,6 +196,14 @@ mod tests {
                 selected.as_ptr()
             );
             assert_eq!(defs.iter().count(), 2);
+            assert_eq!(defs.remove("later"), Some((5, 6)));
+            assert_eq!(defs.remove("later"), None);
+            assert_eq!(defs.remove("unselected"), None);
+            assert_eq!(defs.iter().count(), 1);
         }
+        let mut serial = Definitions::new();
+        serial.insert("a", (0, 1));
+        assert_eq!(serial.remove("a"), Some((0, 1)));
+        assert!(!serial.contains_key("a"));
     }
 }
