@@ -343,3 +343,57 @@ fn collected_comdat_references_resolve_through_imports_and_linker_symbols() {
         }
     }
 }
+
+/// A name only a collected COMDAT refers to also resolves, as in lld-link's
+/// symbol table, through a weak external's default, an `/ALTERNATENAME` or
+/// `__imp_X` (a local import) to a definition /OPT:REF itself collected.
+/// rustc's MSVC links rely on it (compiler_builtins' `__udivti3`, ...).
+#[test]
+fn collected_comdat_references_resolve_to_collected_definitions() {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let triple = "x86_64-pc-windows-msvc";
+    let dead = |call: &str| {
+        format!(
+            ".section .text,\"xr\",one_only,start\n.globl start\nstart: ret\n\
+             .section .text,\"xr\",one_only,deadfn\n.globl deadfn\ndeadfn: {call}\nret\n"
+        )
+    };
+    let weak_user = t.assemble("wu.s", triple, &dead("call wfun"));
+    let weak = t.assemble(
+        "wd.s",
+        triple,
+        ".section .text,\"xr\",one_only,.weak.wfun.default\n\
+         .globl .weak.wfun.default\n.weak.wfun.default: ret\n\
+         .weak wfun\nwfun = .weak.wfun.default\n",
+    );
+    let alternate = t.assemble(
+        "an.s",
+        triple,
+        &(dead("call aname")
+            + ".section .text,\"xr\",one_only,realimpl\n.globl realimpl\nrealimpl: ret\n\
+               .section .drectve,\"yn\"\n.ascii \" /alternatename:aname=realimpl\"\n"),
+    );
+    let local_import = t.assemble(
+        "im.s",
+        triple,
+        &(dead("call *__imp_foo(%rip)")
+            + ".section .text,\"xr\",one_only,foo\n.globl foo\nfoo: ret\n"),
+    );
+    for inputs in [
+        vec![&weak_user, &weak],
+        vec![&alternate],
+        vec![&local_import],
+    ] {
+        let output = bald_as_lld_link(t.dir.path())
+            .args(["/entry:start", "/subsystem:console", "/opt:ref"])
+            .arg(format!("/out:{}", t.path("c.exe").display()))
+            .args(&inputs)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{inputs:?}: {}", stderr(&output));
+    }
+}

@@ -4290,6 +4290,7 @@ dependencies = [
  "bald-link-isolate",
  "bald-native-dispatch",
  "bald-native-types",
+ "bald-response",
  "bald-wasm-lib",
 ]
 

@@ -8,8 +8,16 @@ pub fn link(argv: &[&str], options: &LinkOptions) -> bald_error::Result<()> {
     if bald_native_dispatch::is_wasm_invocation(argv, options.program()) {
         return bald_wasm_lib::link(argv, options);
     }
+    // lld's leading `-flavor NAME` picks the personality argv[0] would.
+    let (argv, program) = match argv {
+        ["-flavor", name, rest @ ..] => match bald_response::flavor_program(name) {
+            Some(program) => (rest, Some(std::ffi::OsStr::new(program))),
+            None => (argv, options.program()),
+        },
+        _ => (argv, options.program()),
+    };
     let invocation = bald_native_types::Invocation::embedded()
-        .with_program(options.program())
+        .with_program(program)
         .with_max_threads(options.max_threads());
     bald_native_dispatch::link(argv, invocation)
         .map(|_| ())

@@ -80,9 +80,15 @@ pub fn validate_options<'a>(
     bald_coff::validate_fail_if_mismatch(objects)?;
     let file_align = opts.file_alignment as u64;
     let sect_align = opts.section_alignment as u64;
-    if !(0x200..=0x1_0000).contains(&opts.file_alignment) || !opts.file_alignment.is_power_of_two()
+    // lld-link takes a file alignment below 512 when the section alignment
+    // equals it (the image is then laid out as it is mapped).
+    if !(0x200..=0x1_0000).contains(&opts.file_alignment)
+        && !(opts.file_alignment < 0x200 && opts.section_alignment == opts.file_alignment)
+        || !opts.file_alignment.is_power_of_two()
     {
-        bail!("PE file alignment must be a power of two from 512 through 65536");
+        bail!(
+            "PE file alignment must be a power of two from 512 through 65536, or below 512 and equal to the section alignment"
+        );
     }
     if !opts.section_alignment.is_power_of_two()
         || opts.section_alignment < opts.file_alignment
