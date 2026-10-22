@@ -98,7 +98,7 @@ pub fn symbol_value(exe: &Path, want: &str) -> Option<u64> {
     })
 }
 
-/// GNU ld for differential checks (CI uses binutils 2.42). An explicit
+/// GNU ld for differential checks (layout baseline: binutils 2.44). An explicit
 /// reference avoids comparing layout policies from different binutils releases.
 /// A missing default ld skips tests; a broken explicit reference is an error.
 pub fn system_ld() -> Option<&'static str> {

@@ -360,9 +360,10 @@ their own sections below.
   23.1.1) accepts it.
   This holds on every ELF target. An untyped definition in a TLS section
   counts as TLS.
-- Text relocations: `-z text` is the default on every ELF target except
-  SH-4, as in ld.lld (GNU ld and mold default to `-z notext`; SH-4 follows
-  them, see its section). A dynamic relocation
+- Text relocations: GNU-style links default to `-z notext`, as GNU ld and
+  mold do. LLD-style links default to `-z text`, except on SH-4, which
+  permits text relocations in either personality (see its section). Under
+  `-z text`, a dynamic relocation
   (RELATIVE, symbolic, or i386 IRELATIVE) against a non-`SHF_WRITE` input
   section in a PIE, static PIE or shared library fails the link naming the
   site: "relocation R_X86_64_64 cannot be used against local symbol in

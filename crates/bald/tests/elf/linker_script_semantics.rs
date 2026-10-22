@@ -9107,3 +9107,46 @@ fn dynamic_is_undefined_without_a_dynamic_section() {
     let exe = weak.link_ok(&["-static"]);
     assert_eq!(symbol_value(&exe, "_DYNAMIC").unwrap_or(0), 0);
 }
+
+#[test]
+fn insert_groups_can_own_their_anchor() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let object = t.obj("own-anchor.s", ".text\n.globl _start\n_start: ret\n.section .first,\"aw\"\n.byte 1\n.section .last,\"aw\"\n.byte 2\n.data\n.byte 3\n", &[]);
+    for direction in ["BEFORE", "AFTER"] {
+        let script = write_file(
+            &t,
+            "own-anchor.ld",
+            format!(
+                "SECTIONS {{ .first : {{ *(.first) }} .text : {{ *(.text) }} .last : {{ *(.last) }} }} INSERT {direction} .text;"
+            ),
+        );
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("own-anchor.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&output)
+                    .output()
+                    .unwrap(),
+            );
+            let names: Vec<_> = section_table(&output)
+                .into_iter()
+                .filter(|section| {
+                    [".first", ".text", ".last", ".data"].contains(&section.0.as_str())
+                })
+                .map(|section| section.0)
+                .collect();
+            assert_reference_snapshot(&mut expected, names, format_args!("{direction}"));
+        }
+    }
+}

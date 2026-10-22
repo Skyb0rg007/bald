@@ -398,15 +398,21 @@ pub fn insert_order(
             // rank put them rather than moving them somewhere arbitrary.
             continue;
         };
-        if outsecs[order[at].index()]
+        // GNU accepts an anchor owned by this INSERT group. Replace its
+        // position with the whole group in script order, for BEFORE and AFTER.
+        let own_anchor = outsecs[order[at].index()]
             .script_index()
-            .is_some_and(|index| commands.contains(&index))
-        {
-            anyhow::bail!(
-                "cannot INSERT relative to the group's own section {}",
-                ins.section
-            );
-        }
+            .filter(|index| commands.contains(index))
+            .map(|_| {
+                order[..at]
+                    .iter()
+                    .filter(|section| {
+                        !outsecs[section.index()]
+                            .script_index()
+                            .is_some_and(|index| commands.contains(&index))
+                    })
+                    .count()
+            });
         let mut moved: Vec<OutputSectionId> = Vec::new();
         for command in commands.filter(|&index| matches!(sc.commands[index], Command::Output(_))) {
             if let Some(p) = order
@@ -417,11 +423,13 @@ pub fn insert_order(
             }
         }
         // The anchor may have shifted while the script's own sections came out.
-        let at = order
-            .iter()
-            .rposition(is_anchor)
-            .map(|p| if ins.after { p + 1 } else { p })
-            .unwrap_or(at);
+        let at = own_anchor.unwrap_or_else(|| {
+            order
+                .iter()
+                .rposition(is_anchor)
+                .map(|p| if ins.after { p + 1 } else { p })
+                .unwrap_or(at)
+        });
         order.splice(at..at, moved);
     }
     Ok(())
