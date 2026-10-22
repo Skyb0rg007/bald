@@ -22,7 +22,8 @@ impl<'a> Alias<'a> {
         if object.symbols[index].storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
             return Ok(None);
         }
-        let Some(target) = object.weak_fallback_index(SymbolId::from_usize_unchecked(index)) else {
+        let Some((target, search)) = object.weak_external(SymbolId::from_usize_unchecked(index))
+        else {
             return Ok(None);
         };
         let fallback = object.symbols.get(target.index()).with_context(|| {
@@ -38,9 +39,7 @@ impl<'a> Alias<'a> {
             fallback: object.symbol_name(fallback),
             object: oi,
             target,
-            search: object
-                .weak_search(SymbolId::from_usize_unchecked(index))
-                .unwrap_or(0),
+            search,
         }))
     }
 }
