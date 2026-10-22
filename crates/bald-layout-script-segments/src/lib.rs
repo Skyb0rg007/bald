@@ -3,8 +3,9 @@
 //! the allocated sections in load-address order, a new segment where the
 //! address-to-load-address difference changes, where the next section would
 //! overlap or skip a whole page, where loaded bytes follow a NOBITS section,
-//! and — off a shared page — where code meets non-code under
-//! `-z separate-code` or a writable section follows read-only ones.
+//! where the `MEMORY` region changes, and — off a shared page — where code
+//! meets non-code under `-z separate-code` or a writable section follows
+//! read-only ones.
 
 use anyhow::Result;
 use bald_elf_types::{PF_R, PT_LOAD, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
@@ -25,6 +26,8 @@ pub struct SegmentPolicy<'a> {
     /// segments: their sections go in the file by load address, as ld
     /// lays out a segment (offset = p_offset + lma - p_paddr).
     pub script: &'a Sections,
+    /// The `MEMORY` regions: ld starts a new segment where the region changes.
+    pub regions: &'a [bald_layout_script_state::Region],
 }
 
 fn is_tbss(o: &OutputSection) -> bool {
@@ -79,6 +82,9 @@ pub fn layout(
     let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
     let (mut writable, mut executable) = (false, false);
     let mut last: Option<(u64, u64, u64, bool)> = None; // (lma, vma, size, loaded)
+    let region_of = |address: u64| {
+        (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length)
+    };
     for &(position, s) in &sections {
         let o = &outsecs[s];
         let loaded = !o.is_nobits() || o.flags & SHF_TLS != 0;
@@ -90,6 +96,7 @@ pub fn layout(
                 if last_lma.wrapping_sub(last_vma) != o.lma.wrapping_sub(o.addr)
                     || o.lma < end
                     || end < last_lma
+                    || !policy.regions.is_empty() && region_of(last_vma) != region_of(o.addr)
                 {
                     true
                 } else if (end.wrapping_sub(1) & !(page - 1)) == (o.lma & !(page - 1)) {

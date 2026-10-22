@@ -769,9 +769,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     region.name
                 )));
             }
+            // The region's counter goes to the section's end (OVERLAY members: the furthest).
             if !is_tbss(&self.outsecs[section]) {
-                let end = address.saturating_add(size);
-                self.regions[index].cursor = self.regions[index].cursor.max(end);
+                let floor = overlay_group.map_or(0, |_| self.regions[index].cursor);
+                self.regions[index].cursor = address.saturating_add(size).max(floor);
             }
             region_fits(&self.regions[index], &self.outsecs[section].name)?;
         }
@@ -951,6 +952,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         separate_code: self.inputs.layout.separate_code,
                         load_headers: self.inputs.layout.load_headers,
                         script: self.inputs.layout.sections,
+                        regions: &self.regions,
                     },
                 )?;
                 let relro = match (self.data_segment.get(), self.relro_end.get()) {

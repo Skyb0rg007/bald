@@ -1,6 +1,8 @@
 use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_types::{Arch, PF_R, PF_X, SHF_ALLOC, SHF_TLS, SHT_NOTE};
+use bald_elf_types::{
+    Arch, PF_R, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_NOTE,
+};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, TCB_SIZE_AARCH64};
 use bald_layout_types::TlsInfo;
@@ -149,6 +151,51 @@ pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> V
     indices
 }
 
+/// Where ld's `_bfd_nearby_section` moves the symbols of the script's
+/// description `name` when it was removed (or never made) for holding
+/// only assignments: to the allocated section kept before or after it in
+/// script order, preferring the one in the segment it would have joined.
+/// Having no flags of its own, it matches neither in allocation, so a change
+/// of loading or TLS keeps the earlier one; then a writable later one wins
+/// over an earlier read-only one, data over code, and else the later one
+/// when `addr` reaches it. Unlike ld, a non-allocated neighbour is passed
+/// over, so the symbols stay with the image and move with it.
+pub fn removed_section_neighbour(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    script: &bald_script_sections::Sections,
+    name: &[u8],
+    addr: u64,
+) -> Option<OutputSectionId> {
+    let command = script.commands.iter().position(|command| {
+        matches!(command, bald_script_sections::Command::Output(os) if os.name.as_bytes() == name)
+    })?;
+    let after = |s: &OutputSectionId| {
+        outsecs[s.index()]
+            .script_index()
+            .is_some_and(|index| index > command)
+    };
+    let alloc = |s: &&OutputSectionId| outsecs[s.index()].flags & SHF_ALLOC != 0;
+    let split = order.iter().position(after).unwrap_or(order.len());
+    let prev = order[..split].iter().rev().find(alloc).copied();
+    let next = order[split..].iter().find(alloc).copied();
+    let (Some(prev), Some(next)) = (prev, next) else {
+        return prev.or(next);
+    };
+    let (p, n) = (&outsecs[prev.index()], &outsecs[next.index()]);
+    let differ = |flag: u64| (p.flags ^ n.flags) & flag != 0;
+    let earlier = if (p.sh_type == SHT_NOBITS) != (n.sh_type == SHT_NOBITS) || differ(SHF_TLS) {
+        true
+    } else if differ(SHF_WRITE) {
+        n.flags & SHF_WRITE == 0
+    } else if differ(SHF_EXECINSTR) {
+        n.flags & SHF_EXECINSTR != 0
+    } else {
+        addr < n.addr
+    };
+    Some(if earlier { prev } else { next })
+}
+
 /// Drop the output sections that came out empty from the section table, as
 /// ld does (its `strip_excluded_output_sections`), unless something keeps
 /// one: a dot marker or a `KEEP` that matched an input. ld's script keeps the constructor
@@ -290,6 +337,15 @@ pub fn validate_section_addresses(
         }
     }
     placed.sort_by_key(|section| outsecs[section.index()].addr);
+    // Two sections starting at one address are overlays, hand-written or
+    // not, and ld then checks no addresses at all.
+    let addr = |section: &OutputSectionId| outsecs[section.index()].addr;
+    if placed
+        .windows(2)
+        .any(|pair| addr(&pair[0]) == addr(&pair[1]))
+    {
+        return Ok(());
+    }
     let overlay_of = |section: OutputSectionId| -> Option<u32> {
         script
             .and_then(|sc| sc.output(&outsecs[section.index()].name))

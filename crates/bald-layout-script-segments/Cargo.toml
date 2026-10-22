@@ -15,6 +15,7 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-script-output = { path = "../bald-layout-script-output" }
 bald-script-sections = { path = "../bald-script-sections" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
 
 [lints]
 workspace = true

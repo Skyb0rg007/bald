@@ -105,6 +105,9 @@ pub fn assign_addresses<'link>(
                     .or_insert(section);
             }
         }
+        if let Some(script) = options.sections.script {
+            moved_from_removed_sections(&mut symbols, &layout.sections, script);
+        }
     }
     if let Some(session) = reuse {
         session.save();
@@ -623,4 +626,36 @@ fn assign_bulk_copies(
         }
     }
     dynamic.metadata.copies = copies;
+}
+
+/// Symbols of a description dropped for holding only assignments name a
+/// section that was never made: give them the neighbour ld gives them, not
+/// the absolute section their value would otherwise fall back to.
+fn moved_from_removed_sections(
+    symbols: &mut bald_layout_assign_state::PreparedSymbols,
+    sections: &bald_layout_assign_state::PreparedSections<'_>,
+    script: &bald_script_sections::Sections,
+) {
+    use bald_script_expr::SectionRef;
+    use bald_script_expr::eval::SymbolSection;
+    for (name, section) in &mut symbols.script_sym_sections {
+        let (SymbolSection::Section(SectionRef::Name(removed))
+        | SymbolSection::DotIn(SectionRef::Name(removed))) = section
+        else {
+            continue;
+        };
+        if symbols.by_name.contains_key(removed.as_bytes()) {
+            continue;
+        }
+        let value = symbols.script_syms.get(name).copied().unwrap_or(0);
+        if let Some(kept) = bald_layout_segments::removed_section_neighbour(
+            &sections.outsecs,
+            &sections.order,
+            script,
+            removed.as_bytes(),
+            value,
+        ) {
+            *section = SymbolSection::Section(SectionRef::Output(kept.get()));
+        }
+    }
 }

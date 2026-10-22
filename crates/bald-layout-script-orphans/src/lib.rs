@@ -219,8 +219,12 @@ pub fn positions(
                 inputs: true,
             });
         }
+        // A body that only moves `.` (`.stack : { . += 0x40; }`) has no
+        // flags yet when ld places orphans: no orphan follows it.
         if fed.get(oi).copied().unwrap_or(false)
-            || (o.size != 0 && !body.iter().any(|c| matches!(c, SecCommand::Data(_))))
+            || (o.size != 0
+                && !body.iter().any(|c| matches!(c, SecCommand::Data(_)))
+                && body.iter().any(|c| matches!(c, SecCommand::Input(_))))
         {
             return Some(Statement {
                 flags: flags_of(o),

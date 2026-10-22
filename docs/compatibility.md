@@ -816,6 +816,10 @@ their own sections below.
   region its attributes pick, which is GNU ld's layout under `-T`; read as
   an input file it does the same, where GNU ld applies its default script
   in those regions (so it loads the headers and puts `.note.*` first).
+  Each allocated section leaves its region's counter at its end, even
+  below where it was (`OVERLAY` members at the furthest). Sections
+  starting at one address are overlays to ld, written with `OVERLAY` or
+  not, and switch off its address-overlap check.
   A region declared twice is GNU ld's warning:
   the later `ORIGIN` and `LENGTH` apply, and both attribute lists (lld
   refuses the script). `objcopy -O binary` images are byte-identical
@@ -844,6 +848,8 @@ their own sections below.
   addresses, data commands and symbols are evaluated at that position.
   Overwrite input patterns take precedence over ordinary `SECTIONS` patterns,
   and inputless overwrite descriptions inherit allocation and write flags.
+  Run as `ld.lld`, so does any description whose body is only data commands
+  (`.data2 : { LONG(1) }` after `.bss` is writable), as in lld.
 - `INPUT_SECTION_FLAGS`, `INCLUDE`, `ENTRY`, `INPUT`/`GROUP`, `STARTUP`,
   `SEARCH_DIR`, `OUTPUT`, `EXTERN`, `PROVIDE[_HIDDEN]`, `ASSERT`, `VERSION`,
   `LD_FEATURE("SANE_EXPR")`.
@@ -866,12 +872,15 @@ their own sections below.
   section of their class (`.text`, `.rodata`, `.data`, `.bss`, `.tdata`,
   `.interp`) or else the last one whose flags and type match, past that
   section's symbol assignments but before an assignment to `.`, and in the
-  memory region of the section they follow. A loadable section left with no
+  memory region of the section they follow. A description that only moves
+  `.` (`.stack : { . += 0x40; }`) has no flags yet then, so none follows
+  it. A loadable section left with no
   region once `MEMORY` declares some is ld's "no memory region specified"
   error, and thread-local sections split by others are ld's "TLS sections are
   not adjacent".
 - LOAD segments break where ld's do (by load address: a changed
-  address-to-load-address difference, a skipped page, loaded bytes after
+  address-to-load-address difference, a change of `MEMORY` region, a
+  skipped page, loaded bytes after
   NOBITS, and off a shared page code meeting non-code under
   `-z separate-code` — ld's default on x86 — or writable after read-only),
   including ld's separate header segment when code comes first. Every
@@ -888,7 +897,10 @@ their own sections below.
   a pattern can claim, as in ld: `.text : { *(.text) *(.plt) }` puts the PLT
   inside `.text` with no header of its own, and the kernel's
   `.notes : { *(.note.*) }` gathers its build ID. Output sections left empty
-  are dropped, their symbols moving to the section before them.
+  are dropped, their symbols moving to a neighbour as ld's
+  `_bfd_nearby_section` moves them: the allocated section kept before or
+  after in the script, the later one when it is writable data (or the
+  symbol's address reaches it), never an absolute value.
   In a description of their own name, script symbols and data commands take
   their place around them (`.eh_frame : { __eh_start = .; KEEP(*(.eh_frame))
   __eh_end = .; }`). The rebuilt `.eh_frame` records go where their pattern
@@ -2660,6 +2672,8 @@ BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
   `auipc`'s reach: a PCREL_HI20 whose absolute address a `lui` reaches (an
   undefined weak symbol's 0, from code linked above 2 GiB) becomes `lui`,
   and a call to an undefined weak function becomes `jalr ra, 0(zero)`.
+- Padding between input sections in code is zeros, as GNU ld (whose RISC-V
+  fill and default script give no pattern) and ld.lld write it.
 
 - **Relaxation** covers GNU ld's rewrites but those to compressed
   instructions (see "Not done" below): `auipc+jalr` to `jal` (with

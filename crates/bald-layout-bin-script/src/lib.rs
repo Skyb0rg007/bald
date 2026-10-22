@@ -451,7 +451,7 @@ pub fn apply_script_order(
             .body
             .iter()
             .any(|c| matches!(c, SecCommand::Assign(a) if a.is_dot()));
-        let flags = if os.overwrite_orphan {
+        let flags = if os.overwrite_orphan || lld {
             bald_layout_script_flags::overwrite_flags(sc, &outsecs.secs, ci, |oi| {
                 contribs.iter().any(|input| input.out_sec.index() == oi)
             })

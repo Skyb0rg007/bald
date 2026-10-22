@@ -2972,12 +2972,14 @@ dependencies = [
  "bald-layout-dyn",
  "bald-layout-placement",
  "bald-layout-script-merge",
+ "bald-layout-segments",
  "bald-layout-types",
  "bald-performance-policy",
  "bald-rayon",
  "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-expr",
+ "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -4209,6 +4211,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-output",
+ "bald-layout-script-state",
  "bald-script-sections",
 ]
 

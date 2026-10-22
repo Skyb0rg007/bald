@@ -46,16 +46,15 @@ pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
         // no-op would sit after Thumb code too, and in a relocatable armeb
         // (BE32) object its bytes would also be in the wrong order.
         Arch::Arm | Arch::ArmBe => dst.fill(0),
+        // RISC-V padding is zeros too: GNU ld's default and its scripts give
+        // no fill pattern, and BFD's RISC-V fill is zeros, as is ld.lld's.
+        Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => dst.fill(0),
         // Fixed-width instructions: a whole number of no-ops, and anything
         // left over is zeroed: the output may be an old image's mapping.
-        // Their big-endian forms too: aarch64 and RISC-V instructions are
-        // little-endian in either.
+        // aarch64 big-endian too: its instructions are little-endian in
+        // either.
         Arch::Aarch64
         | Arch::Aarch64Be
-        | Arch::Riscv64
-        | Arch::Riscv32
-        | Arch::Riscv64Be
-        | Arch::Riscv32Be
         | Arch::LoongArch64
         | Arch::LoongArch32
         | Arch::Ppc64
@@ -68,24 +67,14 @@ pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
                 Arch::Ppc64 => bald_elf_ppc64::NOP.to_le_bytes(),
                 Arch::Ppc64V1 | Arch::Ppc64Be => bald_elf_ppc64::NOP.to_be_bytes(),
                 Arch::Ppc32 => bald_elf_ppc32::NOP.to_be_bytes(),
-                _ => 0x0000_0013u32.to_le_bytes(),
+                _ => unreachable!(),
             };
-            let (lead, dst) = unaligned_lead(dst, at, 4);
+            let (_, dst) = unaligned_lead(dst, at, 4);
             let (chunks, tail) = dst.as_chunks_mut::<4>();
             for c in chunks {
                 *c = nop;
             }
             tail.fill(0);
-            // riscv has a two-byte no-op, on a halfword boundary: the end
-            // of the lead (which ends word-aligned) and the start of the tail.
-            if arch.is_riscv() {
-                if let Some(at) = lead.len().checked_sub(2) {
-                    lead[at..].copy_from_slice(&[0x01, 0x00]);
-                }
-                if tail.len() >= 2 {
-                    tail[..2].copy_from_slice(&[0x01, 0x00]);
-                }
-            }
         }
         // Fixed halfword no-ops: SH, s390x `nopr`, and m68k.
         Arch::Sh4 | Arch::Sh4Be | Arch::S390x | Arch::M68k => {
@@ -164,13 +153,12 @@ mod tests {
         let mut gap = [0xff; 4];
         code_fill(Arch::Sh4, &mut gap, 1);
         assert_eq!(gap, [0, 0x09, 0x00, 0]);
-        let mut gap = [0xff; 9];
-        code_fill(Arch::Riscv64, &mut gap, 2);
-        assert_eq!(gap, [0x01, 0x00, 0x13, 0, 0, 0, 0x01, 0x00, 0]);
-        // An odd start: the c.nop sits on the halfword boundary after it.
-        let mut gap = [0xff; 7];
-        code_fill(Arch::Riscv64, &mut gap, 1);
-        assert_eq!(gap, [0, 0x01, 0x00, 0x13, 0, 0, 0]);
+        // RISC-V pads with zeros, as GNU ld and ld.lld do.
+        for arch in [Arch::Riscv64, Arch::Riscv32, Arch::Riscv64Be] {
+            let mut gap = [0xff; 9];
+            code_fill(arch, &mut gap, 2);
+            assert_eq!(gap, [0; 9]);
+        }
         let mut gap = [0xff; 3];
         code_fill(Arch::X86_64, &mut gap, 3);
         assert_eq!(gap, [0x0f, 0x1f, 0x00]);
