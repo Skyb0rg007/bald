@@ -783,7 +783,10 @@ their own sections below.
   `/DISCARD/`, and `SPECIAL` (GNU's ppc32 scripts describe `.got` and `.plt`
   once per PLT ABI; as ld does for the secure PLT, the first pair is kept). `INSERT AFTER/BEFORE` adds sections to bald's default layout;
   each INSERT moves the commands since the previous one, in one script or
-  across several `-T` scripts, as in GNU ld. INSERT scripts ahead of a
+  across several `-T` scripts, as in GNU ld. A custom anchor defined only
+  by the group being moved is an error, even if that description is empty.
+  An exact default-layout description or another group can supply the anchor.
+  INSERT scripts ahead of a
   script with a full `SECTIONS` command insert into its layout instead,
   and may name its `MEMORY` regions and `PHDRS` segments.
 - A file an input description names without wildcards (`foo.o(.text)`) is

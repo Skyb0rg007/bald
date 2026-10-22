@@ -3,6 +3,9 @@ use bald_elf_types::Arch;
 use bald_script_sections::{Command, Sections};
 use std::ops::Range;
 
+// Missing and self-owned anchors are rare; keep their lookup off the hot loop.
+#[cold]
+#[inline(never)]
 pub fn validate(
     sc: &Sections,
     arch: Arch,

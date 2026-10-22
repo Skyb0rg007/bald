@@ -388,7 +388,6 @@ pub fn insert_order(
     order.splice(0..0, leading);
     for (ins, commands) in sc.insert_groups() {
         let anchor = ins.section.as_bytes();
-        insert::validate(sc, arch, anchor, commands.clone())?;
         // No name: after the last allocated section the script does not own.
         let is_anchor = |section: &OutputSectionId| {
             let output = &outsecs[section.index()];
@@ -399,6 +398,7 @@ pub fn insert_order(
             }
         };
         let Some(at) = order.iter().rposition(is_anchor) else {
+            insert::validate(sc, arch, anchor, commands.clone())?;
             // Nothing to insert next to: leave the sections where their own
             // rank put them rather than moving them somewhere arbitrary.
             continue;
@@ -418,6 +418,9 @@ pub fn insert_order(
                     })
                     .count()
             });
+        if own_anchor.is_some() {
+            insert::validate(sc, arch, anchor, commands.clone())?;
+        }
         let mut moved: Vec<OutputSectionId> = Vec::new();
         for command in commands.filter(|&index| matches!(sc.commands[index], Command::Output(_))) {
             if let Some(p) = order
