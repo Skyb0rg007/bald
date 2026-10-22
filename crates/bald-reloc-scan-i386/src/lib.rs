@@ -182,7 +182,14 @@ impl RelocScan for I386 {
             // linker's own address for an import: a canonical PLT entry
             // for a function, a copy for data.
             R_386_32 => {
-                if s.cx.common.pic || *writable || (!s.cx.common.lld && s.cx.common.no_copy_reloc) {
+                if s.cx.common.pic
+                    || *writable
+                    || (!s.cx.common.lld
+                        && s.cx.common.no_copy_reloc
+                        && s.dso().is_some_and(|g| {
+                            !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, g)
+                        }))
+                {
                     out.absolute_word(s);
                 } else if let Some(g) = s.dso() {
                     out.import(g, ImportKind::Direct);

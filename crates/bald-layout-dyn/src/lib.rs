@@ -64,9 +64,7 @@ pub struct DynamicOutputOptions<'a> {
 pub struct DynShape {
     pub got: GotTable,
     pub iplt: IpltTable,
-    /// Per file: (section, relocation index) of every abs64 site in the
-    /// scanned sections — the write-phase dynamic-relocation emitters walk
-    /// this instead of re-streaming every relocation.
+    /// Per-file (section, relocation) abs64 sites, reused by emitters instead of re-streaming relocations.
     pub abs64_sites: Vec<Vec<SectionRelocationId>>,
     pub global_flags: Vec<u8>,
     pub dyn_info: Option<DynInfo>,
@@ -130,10 +128,8 @@ struct RelrPolicy {
 }
 
 impl RelrPolicy {
-    /// GNU ld and lld pack relative relocations whenever asked; the
-    /// `GLIBC_ABI_DT_RELR` marker goes only on a libc the output already
-    /// requires a version of (`build_requirements` checks that), so the
-    /// provider here is just a candidate.
+    /// GNU and LLD pack relative relocations when asked. This libc is only a candidate:
+    /// `build_requirements` adds GLIBC_ABI_DT_RELR only if it already needs a version there.
     fn determine(
         dsos: &[bald_dynamic::SharedObject],
         pack_relative_relocs: bool,
@@ -321,8 +317,7 @@ pub fn build_dynamic_shape(
             DynamicMetadataState::Enabled(metadata)
         }
     };
-    // ppc64's PLT entries are never function addresses, so never base-relative, and ppc32's, x86-64's, AArch64's and RISC-V's are only when canonical
-    // (see the import classification).
+    // ppc64's PLT entries are never function addresses, so never base-relative, and ppc32's, x86-64's, AArch64's and RISC-V's are only when canonical (see the import classification).
     let address_plts = bald_reloc::canonical_plts(opts.output.arch, dynamic.metadata());
     let base_relative_dynamic = dynamic
         .metadata()
@@ -429,7 +424,10 @@ pub fn build_dynamic_shape(
         || opts.output.placed_sections
         || opts.script.is_some_and(|script| script.insert().is_none());
     let got_sec = configure_got_section(outsecs, &got, resolution, writable, toc_base);
-    if dyn_info.is_none() && got_sec.is_some() && let Some(script) = opts.script {
+    if dyn_info.is_none()
+        && got_sec.is_some()
+        && let Some(script) = opts.script
+    {
         bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.output.arch, script);
     }
     Ok(DynShape {

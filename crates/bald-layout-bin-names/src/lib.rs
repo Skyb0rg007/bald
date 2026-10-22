@@ -208,7 +208,7 @@ pub fn orphan_output_name<'link>(
     keep_text_prefix: bool,
     lld: bool,
 ) -> &'link [u8] {
-    if lld && section_prefix(name, b".bss.rel.ro") {
+    if lld && name.get(1) == Some(&b'b') && section_prefix(name, b".bss.rel.ro") {
         return b".bss.rel.ro";
     }
     match keep_text_prefix.then(|| kept_text_prefix(name)).flatten() {
