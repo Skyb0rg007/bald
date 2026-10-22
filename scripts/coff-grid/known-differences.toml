@@ -1,0 +1,225 @@
+# Known differences for the PE/COFF relocation grid.
+#
+# Triage reads each mismatch (one bald personality disagreeing with its
+# reference in one cell) and applies the first rule that matches. A rule
+# names a class, a reason and a reference (a docs/compatibility.md section,
+# a CORRECTNESS-BACKLOG.md id or a repro script), plus any of these match
+# keys; a list matches any element, a glob is fnmatch-style and a leading
+# "!" negates (the same matcher as scripts/reloc-grid):
+#
+#   arch         amd64 | i386 | arm64
+#   kind         run (default) | shape | selfcheck | panic | harness
+#   type         relocation type (ADDR64, REL32_4, DIR32NB, PAGEBASE_REL21,
+#                ...) or instruction form (lea, call, jmp, load, movabs,
+#                mov_imm32, mov_imm, adrp, ...; data words are form "data")
+#   sym          target: loc_d loc_f gs_d gs_f go_d go_f wd wo wu sec_d cd_d
+#                cd_f imp_d imp_f dso_f abs_sym tl_loc tl_o site
+#   out          exe | exe_fixed | exe_low | exe_reloc | dll | dll_reloc
+#   place        text | data | rdata
+#   fam          field | insn
+#   personality  link (bald as lld-link) | ld (bald as MinGW GNU ld) |
+#                lld (bald as ld.lld's MinGW driver)
+#   driver       link | mingw
+#   addend       zero | small | extreme, or an integer
+#   link, gnu, lld   outcome signature of LLD's lld-link, GNU ld and LLD's
+#   ref_sig, bald_sig  MinGW driver; of the reference bald is held to; of
+#                bald: ok (expected value), val (other value, a crash
+#                included), ref (refused), EXIT<n>, TIMEOUT, panic
+#   link_msg, gnu_msg, lld_msg, bald_msg, ref_msg   regex over the first
+#                error line
+#   shape_diff   regex over a shape mismatch's "+extra -missing" tokens
+#   expected     "none" to match only cells without an expected value
+#
+# Classes: bug (confirmed bald bug, not yet in the backlog: give the repro),
+# backlog (a CORRECTNESS-BACKLOG.md id), documented, reference-bug (GNU ld
+# or LLD is wrong), version, equivalent, harness. Narrow rules first.
+
+# ======================================================================
+# Confirmed new bugs (repros in repros/)
+# ======================================================================
+
+[[rule]]
+id = "CG-1"
+class = "bug"
+arch = "amd64"
+personality = "lld"
+sym = "abs_sym"
+bald_sig = "ref"
+bald_msg = "relocation truncated to fit: .* defined in \\*ABS\\* section"
+reason = "bald as ld.lld's MinGW driver applies GNU ld's reach check to REL32/REL32_1..5/ADDR32NB against an absolute symbol and refuses; LLD's MinGW driver (like lld-link) links and truncates"
+ref = "repros/CG-1-lld-mingw-gnu-absolute-reach.sh; bald-pe-write-link/src/lib.rs:292 (gnu: !stdcall.msvc), bald-pe-image-relocations/src/relocations.rs:281-292"
+
+[[rule]]
+id = "CG-2"
+class = "bug"
+arch = "amd64"
+personality = "ld"
+sym = "wu"
+type = ["ADDR32NB", "REL32_?"]
+ref_sig = "ref"
+ref_msg = "relocation truncated to fit: .* against undefined symbol"
+reason = "GNU mode exempts every undefined weak target from the reach check (Y19-2); GNU ld 2.42 exempts only plain REL32 and refuses ADDR32NB/REL32_1..5 to an undefined weak symbol out of reach"
+ref = "repros/CG-2-gnu-undefined-weak-reach.sh; bald-pe-image-relocations/src/relocations.rs:271-292 (undefined_weak exemption)"
+
+[[rule]]
+id = "CG-3"
+class = "bug"
+personality = "ld"
+sym = "abs_sym"
+type = ["SECREL", "SECTION"]
+gnu = "val"
+reason = "GNU mode: SECREL against an absolute symbol is refused (GNU ld writes the symbol's value) and SECTION against one gets lld-link's section-count sentinel (GNU ld writes 0); low impact (debug-style fields)"
+ref = "repros/CG-3-gnu-secrel-section-absolute.sh; bald-pe-write-reloc/src/lib.rs:591-600 (SECTION sentinel), 631 and 656-659 (SECREL refused); bald-pe-image-relocations/src/relocations.rs:391-402"
+
+[[rule]]
+id = "CG-4"
+class = "bug"
+arch = "amd64"
+personality = "ld"
+sym = "abs_sym"
+type = "ADDR32NB"
+ref_sig = "ref"
+bald_sig = ["val", "ok"]
+ref_msg = "relocation truncated to fit: IMAGE_REL_AMD64_ADDR32NB against symbol .* \\*ABS\\*"
+reason = "GNU mode's ADDR32NB reach check for an absolute target accepts [-2^32, 2^32); BFD's bitfield overflow check accepts [-2^31, 2^32), so GNU ld refuses values in between (abs_sym+0x7fffffff at the default base) that bald links"
+ref = "repros/CG-4-gnu-addr32nb-bitfield.sh; bald-pe-image-relocations/src/relocations.rs:350-353"
+
+[[rule]]
+id = "CG-5"
+class = "bug"
+arch = "i386"
+personality = "ld"
+type = "REL32"
+ref_sig = "ref"
+bald_sig = "ok"
+ref_msg = "relocation truncated to fit: DISP32 against"
+reason = "GNU mode never range-checks i386 REL32; GNU ld refuses a displacement outside the signed 32-bit range (DISP32). The wrapped value is right at run time, so only the diagnostic is missing; low"
+ref = "repros/CG-5-gnu-i386-rel32-overflow.sh; bald-pe-write-reloc/src/lib.rs:571-579, bald-pe-image-relocations/src/relocations.rs:313-315,334-338"
+
+# ======================================================================
+# Reference bugs
+# ======================================================================
+
+[[rule]]
+id = "REF-LLD-addr32-truncated"
+class = "reference-bug"
+kind = "run"
+arch = ["amd64", "arm64"]
+type = ["ADDR32", "mov_imm32"]
+personality = ["link", "lld", "ld"]  # ld: ARM64, where LLD is its only reference
+ref_sig = "val"
+bald_sig = "ref"
+bald_msg = "ADDR32 relocation value .* exceeds 32 bits"
+reason = "LLD 23 (lld-link and its MinGW driver) writes an IMAGE_REL_AMD64_ADDR32 / IMAGE_REL_ARM64_ADDR32 to an address above 4 GiB truncated, with no diagnostic, and the AMD64 program crashes (ARM64: the evaluator sees TRUNC); GNU ld refuses (relocation truncated to fit) as bald does in every personality"
+ref = "lld/COFF/Chunks.cpp applyRelX64 (add32 without a range check); GNU ld: coff-x86_64.c complain_overflow_bitfield"
+
+[[rule]]
+id = "REF-LLD-rel32-wrapped"
+class = "reference-bug"
+kind = "run"
+arch = ["amd64", "arm64"]
+type = ["REL32", "REL32_?", "lea"]
+personality = ["link", "lld", "ld"]  # ld: ARM64, where LLD is its only reference
+ref_sig = "val"
+bald_sig = "ref"
+bald_msg = "REL32 relocation value .* exceeds signed"
+reason = "LLD 23 writes an AMD64 REL32/REL32_k (and ARM64 REL32) whose S + A - P overflows 32 bits (here the field's own label with A = -2^31) wrapped, with no diagnostic; GNU ld refuses (relocation truncated to fit) as bald does"
+ref = "lld/COFF/Chunks.cpp applyRelX64 (add32(off, s - p - 4 - k) unchecked)"
+
+[[rule]]
+id = "REF-GNU-debug-base-reloc"
+class = "reference-bug"
+kind = ["run", "shape"]
+personality = "ld"
+type = ["SECREL", "SECTION"]
+shape_diff = "^(-BASE:(HIGHLOW|LOW)@(data|rdata) ?)+$"
+reason = "GNU ld 2.42 emits a base relocation (HIGHLOW for SECREL, LOW for SECTION) for these section-relative fields, so a loader that moves the image corrupts them; lld-link, LLD's MinGW driver and bald emit none"
+ref = "binutils ld/pe-dll.c generate_reloc (bitsize-driven, SECREL/SECTION not excluded)"
+
+[[rule]]
+id = "REF-GNU-debug-base-reloc-run"
+class = "reference-bug"
+kind = "run"
+personality = "ld"
+type = "SECREL"
+out = ["exe_reloc", "dll", "dll_reloc"]
+gnu = "val"
+lld = "ok"
+bald_sig = "ok"
+reason = "The run-time effect of REF-GNU-debug-base-reloc: once the loader moves GNU ld's image its SECREL fields are off by the move (wrong value or crash); LLD and bald keep them"
+ref = "binutils ld/pe-dll.c generate_reloc"
+
+[[rule]]
+id = "REF-GNU-secrel-weak-default"
+class = "reference-bug"
+personality = "ld"
+type = "SECREL"
+sym = "wd"
+gnu = ["ref", "val"]
+bald_sig = "ok"
+reason = "GNU ld mishandles SECREL to a weak external whose default is defined: AMD64 refuses it as undefined ('relocation truncated to fit ... against undefined symbol'), i386 writes a wrong offset; lld-link and LLD resolve it to the default as bald does"
+ref = "binutils bfd/cofflink.c weak-external resolution for SECREL"
+
+[[rule]]
+id = "REF-LLD-absolute-type"
+class = "reference-bug"
+arch = ["amd64", "arm64"]
+type = "ABSOLUTE"
+ref_msg = "unsupported relocation type 0x0"
+reason = "LLD 23 rejects IMAGE_REL_AMD64_ABSOLUTE and IMAGE_REL_ARM64_ABSOLUTE (type 0), which the PE/COFF specification says are ignored (its i386 path ignores IMAGE_REL_I386_ABSOLUTE); bald ignores them"
+ref = "PE/COFF spec, Type Indicators: *_ABSOLUTE 'The relocation is ignored'"
+
+[[rule]]
+id = "REF-LLD-arm64-addr32-no-base-reloc"
+class = "reference-bug"
+kind = "shape"
+arch = "arm64"
+type = "ADDR32"
+shape_diff = "^\\+BASE:HIGHLOW@(text|data|rdata)$"
+reason = "LLD 23 writes no base relocation for IMAGE_REL_ARM64_ADDR32 (only ADDR64 gets DIR64), so the field is wrong once the loader moves a dynamic-base image; bald writes HIGHLOW, as LLD does for AMD64 ADDR32 and the field needs"
+ref = "lld/COFF/Chunks.cpp getBaserelType (aarch64: ADDR64 only)"
+
+[[rule]]
+id = "REF-GNU-absolute-type"
+class = "reference-bug"
+type = "ABSOLUTE"
+personality = ["ld", "lld"]
+gnu_msg = "0-bit reloc in dll"
+reason = "GNU ld fails ('0-bit reloc in dll') on an IMAGE_REL_*_ABSOLUTE against a section-defined symbol: its base-relocation generator does not skip type 0"
+ref = "binutils ld/pe-dll.c generate_reloc"
+
+# ======================================================================
+# Documented differences
+# ======================================================================
+
+[[rule]]
+id = "DOC-arm64-absolute-adrp-movz"
+class = "documented"
+arch = "arm64"
+type = ["adr", "adrp"]
+sym = ["wu", "abs_sym"]
+reason = "ADR/ADRP to an absolute address out of reach (an undefined weak's 0, abs_sym) becomes a MOVZ of the address in bald (refused when the address is negative or above 0xffff), where LLD truncates the delta and reads elsewhere; a deliberate choice stated at the code, not in docs/compatibility.md"
+ref = "bald-pe-write-reloc/src/lib.rs:665-671 (apply_absolute_arm64 doc comment), 677-697"
+
+[[rule]]
+id = "DOC-section-sentinel"
+class = "documented"
+type = "SECTION"
+sym = "abs_sym"
+personality = ["link", "lld"]
+ref_sig = "val"
+bald_sig = "val"
+reason = "SECTION against an absolute symbol is the section count + 1 in lld-link, LLD's MinGW driver and bald; bald's count differs because it keeps .idata/.edata in sections of their own"
+ref = "docs/compatibility.md PE/COFF Options (/MAP: 'bald keeps .idata, .edata and .bss in sections of their own')"
+
+[[rule]]
+id = "DOC-section-sentinel-arm64-ld"
+class = "documented"
+arch = "arm64"
+type = "SECTION"
+sym = "abs_sym"
+personality = "ld"
+ref_sig = "val"
+bald_sig = "val"
+reason = "SECTION against an absolute symbol is the section count + 1 in lld-link, LLD's MinGW driver and bald; bald's count differs because it keeps .idata/.edata in sections of their own"
+ref = "docs/compatibility.md PE/COFF Options (/MAP: 'bald keeps .idata, .edata and .bss in sections of their own')"
