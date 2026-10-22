@@ -463,6 +463,12 @@ impl<'a, 'link> Lookahead<'a, 'link> {
     }
 }
 
+/// A tentative definition's alignment, from its `st_value`. GNU ld rounds
+/// one that is not a power of two up to the next (`bfd_log2`); lld rejects it.
+fn common_align(value: u64) -> u64 {
+    value.max(1).checked_next_power_of_two().unwrap_or(1 << 63)
+}
+
 /// Phases 1–2 of resolution: every object-file definition decided, the
 /// per-file tables written shard-encoded. The merge and the classify tail
 /// live in `resolve_finish` so a gc mark can run between (and concurrent
@@ -745,14 +751,14 @@ pub fn resolve_mid<'link>(
                                 // Merge tentative definitions: largest size, strictest alignment.
                                 if let Definition::Common { size, align } = &mut g.def {
                                     *size = (*size).max(sym.st_size);
-                                    *align = (*align).max(sym.st_value.max(1));
+                                    *align = (*align).max(common_align(sym.st_value));
                                 }
                             }
                             _ => {
                                 record_displaced(&mut positional_history, g, gidx);
                                 g.def = Definition::Common {
                                     size: sym.st_size,
-                                    align: sym.st_value.max(1),
+                                    align: common_align(sym.st_value),
                                 };
                                 g.rank = RANK_COMMON;
                             }

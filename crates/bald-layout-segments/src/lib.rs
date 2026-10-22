@@ -396,10 +396,14 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
     if tls.filesz == 0 {
         tls.offset = tls.vaddr & (page.max(tls.align) - 1);
     }
+    // A non-alloc SHF_TLS section puts PT_TLS at 0; TP then wraps below it
+    // as GNU ld and lld compute it.
     let tp_addr = match arch {
-        Arch::Aarch64 | Arch::Aarch64Be => tls.vaddr - align_up(TCB_SIZE_AARCH64, tls.align),
+        Arch::Aarch64 | Arch::Aarch64Be => tls
+            .vaddr
+            .wrapping_sub(align_up(TCB_SIZE_AARCH64, tls.align)),
         // Variant 1 as on aarch64, with the ARM EABI's two-word TCB.
-        Arch::Arm | Arch::ArmBe => tls.vaddr - align_up(8, tls.align),
+        Arch::Arm | Arch::ArmBe => tls.vaddr.wrapping_sub(align_up(8, tls.align)),
         // Variant 2: TP (%g7 on SPARC) is the end of the block, on s390x
         // and SPARC as on x86.
         Arch::X86_64 | Arch::X86 | Arch::S390x | Arch::Sparc64 => {
@@ -412,7 +416,7 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
         | Arch::LoongArch64
         | Arch::LoongArch32 => tls.vaddr,
         // Variant 1 with a two-word TCB at TP, as mold's get_tp_addr.
-        Arch::Sh4 | Arch::Sh4Be => tls.vaddr - align_up(8, tls.align),
+        Arch::Sh4 | Arch::Sh4Be => tls.vaddr.wrapping_sub(align_up(8, tls.align)),
         // Variant 1 with PowerPC's bias: the thread pointer (r13, r2 on
         // ppc32) sits 0x7000 past the block.
         Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 | Arch::Ppc32 => {
@@ -503,6 +507,34 @@ mod tests {
         outsecs[1].addr = 0x600000;
         let err = super::validate_tls_adjacent(&outsecs, &order).unwrap_err();
         assert!(err.to_string().contains(".init_array"), "{err}");
+    }
+
+    #[test]
+    fn non_alloc_tls_at_zero_wraps_the_thread_pointer() {
+        use bald_elf_types::{Arch, SHF_TLS, SHT_PROGBITS};
+        use bald_layout_merge_types::OutputSection;
+        // `.section .tdbg,"T"`: GNU ld and lld put PT_TLS at 0.
+        let outsecs = [OutputSection {
+            name: b".tdbg".as_slice().into(),
+            flags: SHF_TLS,
+            sh_type: SHT_PROGBITS,
+            script_command: None,
+            align: 1,
+            size: 4,
+            entsize: 0,
+            addr: 0,
+            lma: 0,
+            offset: 0xec,
+            rank: 0,
+            inputs: 1,
+            script_name_primary: false,
+            backend_metadata: 0,
+            script_input_policy: 0,
+        }];
+        for (arch, tcb) in [(Arch::Aarch64, 16), (Arch::Arm, 8), (Arch::Sh4, 8)] {
+            let (tls, tp) = super::tls_layout(&outsecs, arch, 0x1000);
+            assert_eq!((tls.unwrap().vaddr, tp), (0, 0u64.wrapping_sub(tcb)));
+        }
     }
 
     #[test]

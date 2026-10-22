@@ -200,3 +200,80 @@ fn extreme_addends_wrap_instead_of_overflowing() {
         .wrapping_sub(word(8));
     assert_eq!(word(0), value);
 }
+#[test]
+fn extreme_addends_wrap_on_riscv64_ppc64_and_s390x() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let max = i64::MAX as u64;
+    for (target, big) in [
+        ("riscv64-linux-gnu", false),
+        ("powerpc64le-linux-gnu", false),
+        ("powerpc64-linux-gnu", true),
+        ("s390x-linux-gnu", true),
+    ] {
+        let object = clang_object(
+            &t.path("input.s"),
+            ".text\n.globl _start\n_start: nop\n.data\n.globl field\nfield: \
+             .quad _start + 0x7fffffffffffffff\n.quad foo + 1\n\
+             .quad _start + 0x7fffffffffffffff - .\n",
+            &["-target", target],
+        );
+        let image = t.path("image");
+        success(link(
+            &image,
+            &[&object],
+            &["--defsym=foo=0x7fffffffffffffff"],
+        ));
+        let (start, field) = (sym_addr(&image, "_start"), sym_addr(&image, "field"));
+        let words: Vec<u64> = read_at_va(&image, field, 24)
+            .chunks(8)
+            .map(|word| {
+                let word = word.try_into().unwrap();
+                if big {
+                    u64::from_be_bytes(word)
+                } else {
+                    u64::from_le_bytes(word)
+                }
+            })
+            .collect();
+        let prel = start.wrapping_add(max).wrapping_sub(field + 16);
+        assert_eq!(words, [start.wrapping_add(max), max + 1, prel], "{target}");
+    }
+}
+#[test]
+fn ppc64_misaligned_instruction_fields_stay_in_bounds() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for target in ["powerpc64le-linux-gnu", "powerpc64-linux-gnu"] {
+        // An 8-byte section: the field at the offset must fit as well as
+        // the instruction it would belong to.
+        for (kind, offset, fits) in [
+            ("R_PPC64_ADDR16_LO", 6, true),
+            ("R_PPC64_ADDR16_LO", 7, false),
+            ("R_PPC64_ADDR16_HA", 7, false),
+            ("R_PPC64_TPREL16_LO", 7, false),
+            ("R_PPC64_ADDR14", 6, false),
+            ("R_PPC64_ADDR24", 5, false),
+        ] {
+            let source = format!(
+                ".text\n.globl _start\n_start: .long 0\n.data\nx: .long 0, 0\n.reloc x+{offset},{kind},_start\n"
+            );
+            let object = clang_object(&t.path("input.s"), &source, &["-target", target]);
+            let out = link(&t.path("image"), &[&object], &[]);
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!error.contains("panicked"), "{target}/{kind}: {error}");
+            assert_eq!(
+                out.status.success(),
+                fits,
+                "{target}/{kind}/{offset}: {error}"
+            );
+            if !fits {
+                assert!(error.contains("out-of-bounds offset"), "{error}");
+            }
+        }
+    }
+}

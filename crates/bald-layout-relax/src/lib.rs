@@ -257,7 +257,9 @@ fn tp_reachable(values: &[SymbolValue], tp_addr: u64, sym: u32, addend: i64) -> 
     let Some(value) = values.get(i).and_then(|value| value.get()) else {
         return false;
     };
-    let tprel = value as i64 + addend - tp_addr as i64;
+    let tprel = (value as i64)
+        .wrapping_add(addend)
+        .wrapping_sub(tp_addr as i64);
     (-2048..2048).contains(&tprel)
 }
 
@@ -371,8 +373,8 @@ impl GpWindow {
             return false;
         };
         let size = obj.symbols.get(i).map_or(0, |s| s.st_size) as i64;
-        let v = addr as i64 + addend - gp;
-        v - margin >= -2048 && v + size + margin <= 2047
+        let v = (addr as i64).wrapping_add(addend).wrapping_sub(gp);
+        v.saturating_sub(margin) >= -2048 && v.saturating_add(size + margin) <= 2047
     }
 }
 
@@ -686,7 +688,7 @@ impl Section<'_, '_, '_> {
                     else {
                         continue;
                     };
-                    let target = (value as i64 + rela.r_addend) as u64;
+                    let target = (value as i64).wrapping_add(rela.r_addend) as u64;
                     let Some(margin) = layout.drift.margin(layout.outsecs, self.osec, target)
                     else {
                         continue;
@@ -694,7 +696,7 @@ impl Section<'_, '_, '_> {
                     // Both ends where the unrelaxed layout has them: the
                     // target has not moved back by the bytes deleted before
                     // it either, and the drift bound is from there.
-                    let d = target as i64 - (base + off) as i64;
+                    let d = (target as i64).wrapping_sub((base + off) as i64);
                     // `jal` reaches ±1 MB and needs an even target.
                     let compressed_tail = obj.e_flags & 1 != 0
                         && d & 1 == 0

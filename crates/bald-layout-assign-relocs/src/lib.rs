@@ -388,8 +388,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             if in_merge {
                                 // A section symbol's addend is the offset into
                                 // the section, so the mapping consumes it.
-                                match merged(local.st_value as i64 + rela.r_addend) {
-                                    Some((sym, off)) => (sym, off - rela.r_addend),
+                                match merged((local.st_value as i64).wrapping_add(rela.r_addend)) {
+                                    Some((sym, off)) => (sym, off.wrapping_sub(rela.r_addend)),
                                     None => (0, 0),
                                 }
                             } else {
@@ -466,7 +466,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         r_addend: if obj.e_machine == Arch::Sh4.e_machine() {
                             0
                         } else {
-                            addend + extra
+                            addend.wrapping_add(extra)
                         },
                     });
                 }

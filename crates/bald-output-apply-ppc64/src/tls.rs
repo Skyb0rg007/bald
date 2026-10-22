@@ -57,35 +57,35 @@ pub(crate) fn general_dynamic<A: Abi>(
     let rtype = rela.rtype();
     match form {
         TlsForm::Keep => {
-            let slot = s.slot(sym, GotEntry::TlsIndex)? + rela.r_addend;
+            let slot = s.slot(sym, GotEntry::TlsIndex)?.wrapping_add(rela.r_addend);
             if rtype == R_PPC64_GOT_TLSGD_PCREL34 {
-                return put34::<A>(s, dst, off, slot - p, rtype, sym);
+                return put34::<A>(s, dst, off, slot.wrapping_sub(p), rtype, sym);
             }
-            put_half::<A>(s, dst, rela, sym, slot - s.toc)?;
+            put_half::<A>(s, dst, rela, sym, slot.wrapping_sub(s.toc))?;
         }
         TlsForm::InitialExec => {
             let slot = s.slot(sym, GotEntry::TpOff)?;
             match rtype {
                 R_PPC64_GOT_TLSGD_PCREL34 => {
                     write_prefixed::<A>(dst, off, PLD_R3_PCREL);
-                    put34::<A>(s, dst, off, slot - p, rtype, sym)?;
+                    put34::<A>(s, dst, off, slot.wrapping_sub(p), rtype, sym)?;
                 }
                 R_PPC64_GOT_TLSGD16_HA => {
-                    s.check_ha(rtype, sym, slot - s.toc)?;
-                    write16::<A>(dst, off, ha((slot - s.toc) as u64));
+                    s.check_ha(rtype, sym, slot.wrapping_sub(s.toc))?;
+                    write16::<A>(dst, off, ha(slot.wrapping_sub(s.toc) as u64));
                 }
                 _ => {
                     if rtype == R_PPC64_GOT_TLSGD16 {
-                        s.check16(rtype, sym, slot - s.toc)?;
+                        s.check16(rtype, sym, slot.wrapping_sub(s.toc))?;
                     }
                     let ra = read32::<A>(dst, insn(off)) & 0x001f_0000;
                     write32::<A>(dst, insn(off), LD_R3 | ra);
-                    write_ds::<A>(dst, off, (slot - s.toc) as u64);
+                    write_ds::<A>(dst, off, slot.wrapping_sub(s.toc) as u64);
                 }
             }
         }
         TlsForm::LocalExec => {
-            let v = s.value_of(rela, sym)? - s.tp;
+            let v = s.value_of(rela, sym)?.wrapping_sub(s.tp);
             match rtype {
                 R_PPC64_GOT_TLSGD_PCREL34 => {
                     write_prefixed::<A>(dst, off, PADDI_R3_R13);
@@ -120,7 +120,7 @@ fn gd_call<A: Abi>(
         }
         (_, true) => write32::<A>(dst, insn, NOP),
         (_, false) => {
-            let v = s.value_of(rela, sym)? - s.tp;
+            let v = s.value_of(rela, sym)?.wrapping_sub(s.tp);
             write32::<A>(dst, insn, NOP);
             write32::<A>(dst, insn + 4, ADDI_R3_R3 | u32::from(lo(v as u64)));
         }
@@ -168,11 +168,11 @@ pub(crate) fn local_dynamic<A: Abi>(
     let off = rela.r_offset as usize;
     let rtype = rela.rtype();
     if form == TlsForm::Keep {
-        let slot = s.tld_slot()? + rela.r_addend;
+        let slot = s.tld_slot()?.wrapping_add(rela.r_addend);
         if rtype == R_PPC64_GOT_TLSLD_PCREL34 {
-            return put34::<A>(s, dst, off, slot - p, rtype, sym);
+            return put34::<A>(s, dst, off, slot.wrapping_sub(p), rtype, sym);
         }
-        return put_half::<A>(s, dst, rela, sym, slot - s.toc);
+        return put_half::<A>(s, dst, rela, sym, slot.wrapping_sub(s.toc));
     }
     match rtype {
         R_PPC64_GOT_TLSLD_PCREL34 => {
@@ -207,11 +207,11 @@ pub(crate) fn initial_exec<A: Abi>(
         if rtype == R_PPC64_TLS {
             return Ok(());
         }
-        let slot = s.slot(sym, GotEntry::TpOff)? + rela.r_addend;
+        let slot = s.slot(sym, GotEntry::TpOff)?.wrapping_add(rela.r_addend);
         if rtype == R_PPC64_GOT_TPREL_PCREL34 {
-            return put34::<A>(s, dst, off, slot - p, rtype, sym);
+            return put34::<A>(s, dst, off, slot.wrapping_sub(p), rtype, sym);
         }
-        let v = slot - s.toc;
+        let v = slot.wrapping_sub(s.toc);
         match rtype {
             R_PPC64_GOT_TPREL16_HA => s.check_ha(rtype, sym, v)?,
             R_PPC64_GOT_TPREL16_HI => s.check_hi(rtype, sym, v)?,
@@ -226,7 +226,7 @@ pub(crate) fn initial_exec<A: Abi>(
         }
         return Ok(());
     }
-    let v = s.value_of(rela, sym)? - s.tp;
+    let v = s.value_of(rela, sym)?.wrapping_sub(s.tp);
     match rtype {
         R_PPC64_GOT_TPREL16_HA => write32::<A>(dst, insn(off), NOP),
         R_PPC64_GOT_TPREL16_LO_DS | R_PPC64_GOT_TPREL16_DS => {

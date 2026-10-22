@@ -188,24 +188,29 @@ pub(crate) fn apply(
         }
         Ok(signed(v, bits + 1)? >> 1)
     };
+    // S + A and the GOT forms wrap as GNU ld and lld compute them; each
+    // field's range check comes after.
+    let sa = s.wrapping_add(a);
+    let gotoff = || slot().map(|slot| slot.wrapping_sub(got).wrapping_add(a));
+    let pcrel = |base: i64| base.wrapping_add(a).wrapping_sub(p);
     match rtype {
-        R_390_64 => put(dst, off, 8, (s + a) as u64),
-        R_390_8 => put(dst, off, 1, either(s + a, 8)? as u64),
-        R_390_12 => put12(dst, off, unsigned(s + a, 12)?),
-        R_390_16 => put(dst, off, 2, either(s + a, 16)? as u64),
-        R_390_20 => put20(dst, off, signed(s + a, 20)?),
-        R_390_32 => put(dst, off, 4, either(s + a, 32)? as u64),
-        R_390_PC16 => put(dst, off, 2, signed(s + a - p, 16)? as u64),
-        R_390_PC32 | R_390_PLT32 => put(dst, off, 4, signed(s + a - p, 32)? as u64),
-        R_390_PC64 | R_390_PLT64 => put(dst, off, 8, (s + a - p) as u64),
-        R_390_PC12DBL | R_390_PLT12DBL => put12(dst, off, dbl(s + a - p, 12)?),
-        R_390_PC16DBL | R_390_PLT16DBL => put(dst, off, 2, dbl(s + a - p, 16)? as u64),
+        R_390_64 => put(dst, off, 8, sa as u64),
+        R_390_8 => put(dst, off, 1, either(sa, 8)? as u64),
+        R_390_12 => put12(dst, off, unsigned(sa, 12)?),
+        R_390_16 => put(dst, off, 2, either(sa, 16)? as u64),
+        R_390_20 => put20(dst, off, signed(sa, 20)?),
+        R_390_32 => put(dst, off, 4, either(sa, 32)? as u64),
+        R_390_PC16 => put(dst, off, 2, signed(sa.wrapping_sub(p), 16)? as u64),
+        R_390_PC32 | R_390_PLT32 => put(dst, off, 4, signed(sa.wrapping_sub(p), 32)? as u64),
+        R_390_PC64 | R_390_PLT64 => put(dst, off, 8, sa.wrapping_sub(p) as u64),
+        R_390_PC12DBL | R_390_PLT12DBL => put12(dst, off, dbl(sa.wrapping_sub(p), 12)?),
+        R_390_PC16DBL | R_390_PLT16DBL => put(dst, off, 2, dbl(sa.wrapping_sub(p), 16)? as u64),
         R_390_PC24DBL | R_390_PLT24DBL => {
-            put(dst, off, 3, dbl(s + a - p, 24)? as u64 & 0xff_ffff);
+            put(dst, off, 3, dbl(sa.wrapping_sub(p), 24)? as u64 & 0xff_ffff);
         }
-        R_390_PC32DBL => put(dst, off, 4, dbl(s + a - p, 32)? as u64),
+        R_390_PC32DBL => put(dst, off, 4, dbl(sa.wrapping_sub(p), 32)? as u64),
         R_390_PLT32DBL => {
-            let v = s + a - p;
+            let v = sa.wrapping_sub(p);
             let v = if input.undef_weak {
                 v >> 1
             } else {
@@ -214,61 +219,65 @@ pub(crate) fn apply(
             put(dst, off, 4, v as u64);
         }
         R_390_GOT12 | R_390_GOTPLT12 => {
-            let g = slot()? - got + a;
+            let g = gotoff()?;
             put12(dst, off, unsigned(g, 12)?);
         }
         R_390_GOT16 | R_390_GOTPLT16 => {
-            let g = slot()? - got + a;
+            let g = gotoff()?;
             put(dst, off, 2, unsigned(g, 16)? as u64);
         }
         R_390_GOT20 | R_390_GOTPLT20 => {
-            let g = slot()? - got + a;
+            let g = gotoff()?;
             put20(dst, off, signed(g, 20)?);
         }
         R_390_GOT32 | R_390_GOTPLT32 => {
-            let g = slot()? - got + a;
+            let g = gotoff()?;
             put(dst, off, 4, unsigned(g, 32)? as u64);
         }
-        R_390_GOT64 | R_390_GOTPLT64 => put(dst, off, 8, (slot()? - got + a) as u64),
-        R_390_GOTOFF16 | R_390_PLTOFF16 => put(dst, off, 2, either(s + a - got, 16)? as u64),
-        R_390_GOTOFF32 | R_390_PLTOFF32 => put(dst, off, 4, either(s + a - got, 32)? as u64),
-        R_390_GOTOFF64 | R_390_PLTOFF64 => put(dst, off, 8, (s + a - got) as u64),
-        R_390_GOTPC => put(dst, off, 8, (got + a - p) as u64),
-        R_390_GOTPCDBL => put(dst, off, 4, dbl(got + a - p, 32)? as u64),
+        R_390_GOT64 | R_390_GOTPLT64 => put(dst, off, 8, gotoff()? as u64),
+        R_390_GOTOFF16 | R_390_PLTOFF16 => {
+            put(dst, off, 2, either(sa.wrapping_sub(got), 16)? as u64)
+        }
+        R_390_GOTOFF32 | R_390_PLTOFF32 => {
+            put(dst, off, 4, either(sa.wrapping_sub(got), 32)? as u64)
+        }
+        R_390_GOTOFF64 | R_390_PLTOFF64 => put(dst, off, 8, sa.wrapping_sub(got) as u64),
+        R_390_GOTPC => put(dst, off, 8, pcrel(got) as u64),
+        R_390_GOTPCDBL => put(dst, off, 4, dbl(pcrel(got), 32)? as u64),
         R_390_GOTENT => {
             // `lgrl %rN, sym@GOTENT` loads an address the link already
             // knows relative to the PC: `larl %rN, sym` computes it instead
             // (0xc4n8 -> 0xc0n0), as mold does.
             if input.pc_relative_const && a == 2 && off >= 2 {
                 let op = get(dst, off - 2, 2);
-                let v = s + a - p;
+                let v = sa.wrapping_sub(p);
                 if op & 0xff0f == 0xc408 && v & 1 == 0 && fits_signed(v, 33) {
                     put(dst, off - 2, 2, 0xc000 | (op & 0x00f0));
                     put(dst, off, 4, (v >> 1) as u64);
                     return Ok(());
                 }
             }
-            put(dst, off, 4, dbl(slot()? + a - p, 32)? as u64);
+            put(dst, off, 4, dbl(pcrel(slot()?), 32)? as u64);
         }
         // Like the other GOTPLT forms, the address slot: loading it gives
         // the function's address all the same.
-        R_390_GOTPLTENT => put(dst, off, 4, dbl(slot()? + a - p, 32)? as u64),
-        R_390_TLS_LE32 => put(dst, off, 4, either(s + a - tp, 32)? as u64),
-        R_390_TLS_LE64 => put(dst, off, 8, (s + a - tp) as u64),
+        R_390_GOTPLTENT => put(dst, off, 4, dbl(pcrel(slot()?), 32)? as u64),
+        R_390_TLS_LE32 => put(dst, off, 4, either(sa.wrapping_sub(tp), 32)? as u64),
+        R_390_TLS_LE64 => put(dst, off, 8, sa.wrapping_sub(tp) as u64),
         R_390_TLS_GOTIE12 => {
-            let g = slot()? - got + a;
+            let g = gotoff()?;
             put12(dst, off, unsigned(g, 12)?);
         }
-        R_390_TLS_GOTIE20 => put20(dst, off, signed(slot()? - got + a, 20)?),
-        R_390_TLS_GOTIE32 => put(dst, off, 4, either(slot()? - got + a, 32)? as u64),
-        R_390_TLS_GOTIE64 => put(dst, off, 8, (slot()? - got + a) as u64),
-        R_390_TLS_IE32 => put(dst, off, 4, either(slot()? + a, 32)? as u64),
-        R_390_TLS_IE64 => put(dst, off, 8, (slot()? + a) as u64),
-        R_390_TLS_IEENT => put(dst, off, 4, dbl(slot()? + a - p, 32)? as u64),
+        R_390_TLS_GOTIE20 => put20(dst, off, signed(gotoff()?, 20)?),
+        R_390_TLS_GOTIE32 => put(dst, off, 4, either(gotoff()?, 32)? as u64),
+        R_390_TLS_GOTIE64 => put(dst, off, 8, gotoff()? as u64),
+        R_390_TLS_IE32 => put(dst, off, 4, either(slot()?.wrapping_add(a), 32)? as u64),
+        R_390_TLS_IE64 => put(dst, off, 8, slot()?.wrapping_add(a) as u64),
+        R_390_TLS_IEENT => put(dst, off, 4, dbl(pcrel(slot()?), 32)? as u64),
         R_390_TLS_GD32 | R_390_TLS_GD64 => {
             let v = match input.tls {
-                TlsForm::GeneralDynamic | TlsForm::InitialExec => slot()? - got + a,
-                TlsForm::LocalExec => s + a - tp,
+                TlsForm::GeneralDynamic | TlsForm::InitialExec => gotoff()?,
+                TlsForm::LocalExec => sa.wrapping_sub(tp),
             };
             let v = if width == 4 { either(v, 32)? } else { v };
             put(dst, off, width, v as u64);
@@ -280,9 +289,9 @@ pub(crate) fn apply(
         },
         R_390_TLS_LDM32 | R_390_TLS_LDM64 => {
             let v = if input.ld_relaxed {
-                dtp - tp
+                dtp.wrapping_sub(tp)
             } else {
-                slot()? - got + a
+                gotoff()?
             };
             let v = if width == 4 { either(v, 32)? } else { v };
             put(dst, off, width, v as u64);
@@ -292,8 +301,8 @@ pub(crate) fn apply(
                 dst[off..off + 6].copy_from_slice(&NOP6);
             }
         }
-        R_390_TLS_LDO32 => put(dst, off, 4, either(s + a - dtp, 32)? as u64),
-        R_390_TLS_LDO64 => put(dst, off, 8, (s + a - dtp) as u64),
+        R_390_TLS_LDO32 => put(dst, off, 4, either(sa.wrapping_sub(dtp), 32)? as u64),
+        R_390_TLS_LDO64 => put(dst, off, 8, sa.wrapping_sub(dtp) as u64),
         _ => return Err(err("is not supported for s390x")),
     }
     Ok(())
