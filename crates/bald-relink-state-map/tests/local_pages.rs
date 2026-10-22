@@ -52,7 +52,14 @@ fn local_pages_preserve_legacy_readers_and_sparse_updates() {
         let mut tree = Tree::new(&s, root).unwrap();
         assert_eq!(tree.get(512).unwrap().unwrap().as_ref(), &[7; 32]);
         assert!(tree.get(513).unwrap().is_none());
-        assert_eq!(tree.range(510, 516).unwrap().len(), 4);
+        assert_eq!(
+            tree.range(510, 516)
+                .unwrap()
+                .iter()
+                .map(|row| row.0)
+                .collect::<Vec<_>>(),
+            [510, 512, 514]
+        );
         tree.set(512, Some(&[9])).unwrap();
         tree.set(514, None).unwrap();
         let updated = tree.root();
