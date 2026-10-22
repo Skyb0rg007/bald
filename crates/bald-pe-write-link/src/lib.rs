@@ -289,7 +289,7 @@ fn link_output<'a>(
             reuse: opts.replan.as_deref(),
             machine: opts.machine,
             mingw: !opts.stdcall.msvc || opts.stdcall.mingw,
-            gnu: !opts.stdcall.msvc,
+            gnu: opts.gnu_ld,
             image_base: opts.image_base,
             data_crcs: data_crcs.as_ref(),
             interiors: interiors.as_ref(),

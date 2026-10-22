@@ -38,64 +38,6 @@
 # Confirmed new bugs (repros in repros/)
 # ======================================================================
 
-[[rule]]
-id = "CG-1"
-class = "bug"
-arch = "amd64"
-personality = "lld"
-sym = "abs_sym"
-bald_sig = "ref"
-bald_msg = "relocation truncated to fit: .* defined in \\*ABS\\* section"
-reason = "bald as ld.lld's MinGW driver applies GNU ld's reach check to REL32/REL32_1..5/ADDR32NB against an absolute symbol and refuses; LLD's MinGW driver (like lld-link) links and truncates"
-ref = "repros/CG-1-lld-mingw-gnu-absolute-reach.sh; bald-pe-write-link/src/lib.rs:292 (gnu: !stdcall.msvc), bald-pe-image-relocations/src/relocations.rs:281-292"
-
-[[rule]]
-id = "CG-2"
-class = "bug"
-arch = "amd64"
-personality = "ld"
-sym = "wu"
-type = ["ADDR32NB", "REL32_?"]
-ref_sig = "ref"
-ref_msg = "relocation truncated to fit: .* against undefined symbol"
-reason = "GNU mode exempts every undefined weak target from the reach check (Y19-2); GNU ld 2.42 exempts only plain REL32 and refuses ADDR32NB/REL32_1..5 to an undefined weak symbol out of reach"
-ref = "repros/CG-2-gnu-undefined-weak-reach.sh; bald-pe-image-relocations/src/relocations.rs:271-292 (undefined_weak exemption)"
-
-[[rule]]
-id = "CG-3"
-class = "bug"
-personality = "ld"
-sym = "abs_sym"
-type = ["SECREL", "SECTION"]
-gnu = "val"
-reason = "GNU mode: SECREL against an absolute symbol is refused (GNU ld writes the symbol's value) and SECTION against one gets lld-link's section-count sentinel (GNU ld writes 0); low impact (debug-style fields)"
-ref = "repros/CG-3-gnu-secrel-section-absolute.sh; bald-pe-write-reloc/src/lib.rs:591-600 (SECTION sentinel), 631 and 656-659 (SECREL refused); bald-pe-image-relocations/src/relocations.rs:391-402"
-
-[[rule]]
-id = "CG-4"
-class = "bug"
-arch = "amd64"
-personality = "ld"
-sym = "abs_sym"
-type = "ADDR32NB"
-ref_sig = "ref"
-bald_sig = ["val", "ok"]
-ref_msg = "relocation truncated to fit: IMAGE_REL_AMD64_ADDR32NB against symbol .* \\*ABS\\*"
-reason = "GNU mode's ADDR32NB reach check for an absolute target accepts [-2^32, 2^32); BFD's bitfield overflow check accepts [-2^31, 2^32), so GNU ld refuses values in between (abs_sym+0x7fffffff at the default base) that bald links"
-ref = "repros/CG-4-gnu-addr32nb-bitfield.sh; bald-pe-image-relocations/src/relocations.rs:350-353"
-
-[[rule]]
-id = "CG-5"
-class = "bug"
-arch = "i386"
-personality = "ld"
-type = "REL32"
-ref_sig = "ref"
-bald_sig = "ok"
-ref_msg = "relocation truncated to fit: DISP32 against"
-reason = "GNU mode never range-checks i386 REL32; GNU ld refuses a displacement outside the signed 32-bit range (DISP32). The wrapped value is right at run time, so only the diagnostic is missing; low"
-ref = "repros/CG-5-gnu-i386-rel32-overflow.sh; bald-pe-write-reloc/src/lib.rs:571-579, bald-pe-image-relocations/src/relocations.rs:313-315,334-338"
-
 # ======================================================================
 # Reference bugs
 # ======================================================================

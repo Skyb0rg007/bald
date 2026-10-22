@@ -296,6 +296,9 @@ pub struct PeOptions {
     /// Define GNU ld's PE script and emulation symbols (see
     /// `bald_pe_gnu_symbols`).
     pub gnu_symbols: bool,
+    /// GNU ld's personality (`ld`, not ld.lld's MinGW driver or lld-link):
+    /// BFD's relocation overflow checks and absolute SECREL and SECTION.
+    pub gnu_ld: bool,
     /// x86 `/noseh`.
     pub no_seh: bool,
     pub guard_longjmp: bool,
@@ -424,6 +427,7 @@ impl Default for PeOptions {
             retain_symbols: None,
             writable_text: false,
             gnu_symbols: false,
+            gnu_ld: false,
             no_seh: false,
             guard_cf: false,
             guard_longjmp: false,

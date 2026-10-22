@@ -1824,6 +1824,12 @@ ones, from COFF objects, import libraries and static archives.
   similar prefixes, runtime archives GNU ld does not know). `-r`/`-i`/`-Ur`
   (GNU ld writes a relocatable COFF object), `--section-start`/`-Ttext`/
   `-Tdata`/`-Tbss`, and `-b binary` inputs are refused rather than ignored.
+  As GNU ld (and not ld.lld's MinGW driver or lld-link, which truncate),
+  bald as `ld` refuses a field out of reach ("relocation truncated to
+  fit"): AMD64 REL32/REL32_1..5 and ADDR32NB to an absolute or undefined
+  weak symbol (plain REL32 to an undefined weak, GCC's `if (f) f();`,
+  wraps) and i386 REL32 (DISP32), with BFD's overflow arithmetic; x86
+  SECREL to an absolute symbol writes its value and SECTION writes 0.
 - In a PE emulation (`-m i386pep`/`i386pe`, ld.lld's ARM64 `-m arm64pe`,
   which `clang --target=aarch64-w64-mingw32 -fuse-ld=lld` passes, or a
   `*-mingw32-ld` program name; ld.lld's `thumb2pe`, `arm64ecpe` and
@@ -2487,7 +2493,12 @@ ADRP/ADD/LDR page-relative pairs, BRANCH26/19/14, ADDR64/ADDR32NB, an
 may not reach their targets go through `adrp`/`add`/`br` thunks in islands
 inside `.text`, right after the input section that needs them, as lld-link
 places its thunks; later branches to the same target share an island's
-thunk while it is in reach. It is verified
+thunk while it is in reach. An ADRP or ADR to an absolute address out of
+its reach (such as a symbol `/FORCE:UNRESOLVED` leaves at zero) becomes a
+MOVZ of the address (for ADRP, its page) into the same register, so the
+reference reads that address where lld-link truncates the delta and reads
+elsewhere; an address that is negative or above 0xffff is refused. It is
+verified
 with `llvm-readobj` and against `lld-link`; ARM64 execution on a native
 Windows loader is not yet tested (a qemu carrier runs emitted code,
 relocations and an import thunk).

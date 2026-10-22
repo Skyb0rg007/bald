@@ -360,6 +360,7 @@ pub fn finish<'link>(
         // lld-link's: on for x86 unless MinGW (GNU ld writes no table).
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(!pe_args.lld_mingw),
         gnu_symbols: !pe_args.lld_link,
+        gnu_ld: !pe_args.lld_link && !ld_lld,
         // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF or SYMTAB.
         coff_symbols: if pe_args.lld_link {
             pe_args.debug_symtab

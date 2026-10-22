@@ -220,8 +220,16 @@ fn apply_section(
             });
             proof.record(reloc, local_rvas[reloc.symbol.index()], target.rva, code);
         }
-        let (target_section_offset, target_section_number) =
-            target_section(target, prepared, section_numbers, opts.machine, reloc.rtype)?;
+        // GNU ld: x86 SECREL to an absolute symbol is its value; SECTION, 0.
+        let gnu_section_relative = opts.gnu
+            && target.absolute
+            && opts.machine != bald_coff_types::IMAGE_FILE_MACHINE_ARM64
+            && matches!(reloc.rtype, 10 | 11);
+        let (target_section_offset, target_section_number) = if gnu_section_relative {
+            (Some(target.rva), Some(0))
+        } else {
+            target_section(target, prepared, section_numbers, opts.machine, reloc.rtype)?
+        };
         if target.out.is_none()
             && target_section_offset.is_none()
             && matches!(
@@ -241,6 +249,7 @@ fn apply_section(
             site_rva,
             target,
         )?;
+        let target_absolute = target_absolute && !gnu_section_relative;
         // DWARF's references between debug sections are section offsets,
         // even when COFF encodes them as absolute address relocations. These
         // sections are not loaded at image_base, as lld-link's debug RVAs
@@ -269,26 +278,20 @@ fn apply_section(
         } else {
             (target_rva, target_absolute)
         };
-        // An unresolved weak reference (GCC's `if (f) f();`) reaches its
-        // absolute fallback: BFD resolves it as undefweak and checks no reach.
-        let undefined_weak = || {
-            (object.weak_fallback_index(reloc.symbol))
-                .and_then(|fallback| object.symbols.get(fallback.index()))
-                .is_some_and(|fallback| {
-                    fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
-                        && u64::from(fallback.value) == target_rva
-                })
-        };
-        if opts.gnu && target_absolute && !debug_target && !undefined_weak() {
-            gnu_absolute_reach(
+        if opts.gnu
+            && !debug_target
+            && bald_pe_gnu_reach::checked(opts.machine, reloc.rtype, target_absolute)
+        {
+            gnu_reach(
                 file,
                 object,
-                job.section,
+                job,
                 reloc,
                 symbol,
                 opts,
                 site_rva,
                 target_rva,
+                target_absolute,
             )?;
         }
         bald_pe_replan_field::apply(
@@ -311,66 +314,66 @@ fn apply_section(
     Ok(())
 }
 
-/// GNU ld refuses an AMD64 RVA or 32-bit displacement to an absolute
-/// symbol that the field cannot hold, where lld-link truncates it. (Its
-/// i386 forms wrap in the 32-bit address space without complaint.)
+/// GNU ld refuses a field out of reach (see `bald_pe_gnu_reach`), where
+/// lld-link and LLD's MinGW driver truncate it.
 #[expect(
     clippy::too_many_arguments,
     reason = "the diagnostic names the site, the symbol and the value"
 )]
-fn gnu_absolute_reach(
+fn gnu_reach(
     file: &[u8],
     object: &CoffObject<'_>,
-    section: usize,
+    job: &SectionJob,
     reloc: bald_coff_types::Reloc,
     symbol: &bald_coff_types::Symbol,
     opts: RelocationOptions<'_>,
     site_rva: u64,
     target: u64,
+    absolute: bool,
 ) -> Result<()> {
-    use bald_coff_types::{
-        IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5,
-    };
-    let rtype = reloc.rtype;
-    if opts.machine != bald_coff_types::IMAGE_FILE_MACHINE_AMD64
-        || !(rtype == IMAGE_REL_AMD64_ADDR32NB
-            || (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&rtype))
-    {
-        return Ok(());
-    }
     let at = reloc.virtual_address as usize;
-    let Some(&field) = file
-        .get(at..at + 4)
-        .and_then(|bytes| bytes.first_chunk::<4>())
-    else {
+    let Some(&addend) = file.get(at..).and_then(<[u8]>::first_chunk::<4>) else {
         return Ok(());
     };
-    let value =
-        i128::from(target) + i128::from(i32::from_le_bytes(field)) - i128::from(opts.image_base);
-    let (fits, name) = if rtype == IMAGE_REL_AMD64_ADDR32NB {
-        // BFD's bitfield check: anything from -2**32 wraps into the field.
-        (
-            (-(1i128 << 32)..1i128 << 32).contains(&value),
-            "IMAGE_REL_AMD64_ADDR32NB".to_owned(),
-        )
-    } else {
-        let extra = rtype - IMAGE_REL_AMD64_REL32;
-        let value = value - i128::from(site_rva + 4 + u64::from(extra));
-        let name = match extra {
-            0 => "IMAGE_REL_AMD64_REL32".to_owned(),
-            extra => format!("IMAGE_REL_AMD64_REL32_{extra}"),
-        };
-        (i32::try_from(value).is_ok(), name)
-    };
-    if fits {
+    // An unresolved weak reference reaches its absolute fallback (BFD's undefweak).
+    let undefined_weak = absolute
+        && (object.weak_fallback_index(reloc.symbol))
+            .and_then(|fallback| object.symbols.get(fallback.index()))
+            .is_some_and(|fallback| {
+                fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+                    && u64::from(fallback.value) == target
+            });
+    let Some(name) = bald_pe_gnu_reach::truncated(bald_pe_gnu_reach::Field {
+        machine: opts.machine,
+        rtype: reloc.rtype,
+        addend: i32::from_le_bytes(addend),
+        target,
+        absolute,
+        undefined_weak,
+        site_rva,
+        image_base: opts.image_base,
+    }) else {
         return Ok(());
+    };
+    let mut symbol_name = object.symbol_name(symbol);
+    if opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+        symbol_name = symbol_name.strip_prefix(b"_").unwrap_or(symbol_name);
     }
+    let symbol_name = String::from_utf8_lossy(symbol_name);
+    let against = if undefined_weak {
+        format!("undefined symbol `{symbol_name}'")
+    } else if absolute {
+        format!("symbol `{symbol_name}' defined in *ABS* section")
+    } else if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
+        format!("symbol `{symbol_name}'")
+    } else {
+        format!("`{symbol_name}'")
+    };
     bail!(
-        "{}:({}+{:#x}): relocation truncated to fit: {name} against symbol `{}' defined in *ABS* section",
+        "{}:({}+{:#x}): relocation truncated to fit: {name} against {against}",
         object.name,
-        String::from_utf8_lossy(object.section_name_at(section)),
+        String::from_utf8_lossy(object.section_name_at(job.section)),
         reloc.virtual_address,
-        String::from_utf8_lossy(object.symbol_name(symbol)),
     )
 }
 

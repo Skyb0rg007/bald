@@ -21,8 +21,8 @@ pub struct RelocationOptions<'a> {
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub machine: u16,
     pub mingw: bool,
-    /// GNU ld's personality (not lld-link's), which refuses an absolute
-    /// target out of a 32-bit field's reach instead of truncating it.
+    /// GNU ld's personality (not lld-link's or ld.lld's MinGW driver's),
+    /// which refuses a field out of reach instead of truncating it.
     pub gnu: bool,
     pub image_base: u64,
     pub data_crcs: Option<&'a bald_pe_write_prepare::data_crcs::DataCrcs>,

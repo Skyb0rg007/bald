@@ -980,6 +980,104 @@ fn gnu_calls_to_undefined_weak_functions_link() {
     assert_eq!(output(&t, "m.exe"), "-1\r\n");
 }
 
+/// Only GNU ld (bald as `ld`, not as ld.lld's MinGW driver) refuses a field
+/// out of reach, with BFD's arithmetic: AMD64 ADDR32NB is a bitfield whose
+/// target alone must be within 2**32, an undefined weak symbol exempts
+/// plain REL32 only, and i386 REL32 (DISP32) overflows when like-signed
+/// parts flip the sum's sign. x86 SECREL to an absolute symbol is its value
+/// and SECTION 0, as GNU ld 2.44 writes them.
+#[test]
+fn gnu_relocation_reach_follows_bfd() {
+    if !has("llvm-mc") {
+        eprintln!("skipping: llvm-mc unavailable");
+        return;
+    }
+    let t = P::new();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(bald_executable(), t.path("ld.lld")).unwrap();
+    let x64 = "x86_64-pc-windows-msvc";
+    let x86 = "i686-pc-windows-msvc";
+    let abs = |name: &str, triple: &str, symbol: &str, value: &str| {
+        let source = format!(".globl {symbol}\n.set {symbol}, {value}\n");
+        t.assemble(name, triple, &source);
+    };
+    abs("abs", x64, "abs_sym", "0x1234");
+    abs("c0", x64, "abs_sym", "0xc0000000");
+    abs("abs32", x86, "_abs_sym", "0x1234");
+    let start = ".text\n.globl start\nstart: ret\n";
+    let program = |name: &str, body: &str| t.assemble(name, x64, &format!("{start}{body}"));
+    program("rel", "lea abs_sym(%rip), %rax\n");
+    program("weak_rva", ".weak wu\n.data\n.rva wu\n");
+    program("weak_rel", "lea wu(%rip), %rax\n.weak wu\n");
+    program("rva_max", ".data\n.rva abs_sym+0x7fffffff\n");
+    program("rva_low", ".data\n.rva abs_sym-0x10\n");
+    program(
+        "secrel",
+        ".data\n.secrel32 abs_sym+5\n.secidx abs_sym\n.short 0\n",
+    );
+    let i386 = ".text\n.globl _start\n_start:\n call _far+0x7ffffff0\n ret\n";
+    t.assemble("disp", x86, i386);
+    t.assemble(
+        "far",
+        x86,
+        ".text\n.fill 32,1,0x90\n.globl _far\n_far: ret\n",
+    );
+    let secrel32 = ".text\n.globl _start\n_start: ret\n.data\n.secrel32 _abs_sym+5\n.secidx _abs_sym\n.short 0\n";
+    t.assemble("secrel32", x86, secrel32);
+    let link = |program: &str, gnu: bool, inputs: &[&str]| {
+        let i386 = inputs[0].ends_with("32") || inputs[0] == "disp";
+        let mut command = Command::new(if gnu {
+            bald_executable()
+        } else {
+            t.path("ld.lld")
+        });
+        command
+            .current_dir(t.dir.path())
+            .args(["--no-fork", "-m", if i386 { "i386pe" } else { "i386pep" }])
+            .args(["-e", if i386 { "_start" } else { "start" }, "-o"])
+            .arg(format!("{program}.exe"));
+        command.args(inputs.iter().map(|input| format!("{input}.obj")));
+        command.output().unwrap()
+    };
+    for (inputs, refusal) in [
+        (
+            &["rel", "abs"][..],
+            "IMAGE_REL_AMD64_REL32 against symbol `abs_sym' defined in *ABS*",
+        ),
+        (
+            &["weak_rva"],
+            "IMAGE_REL_AMD64_ADDR32NB against undefined symbol `wu'",
+        ),
+        (
+            &["rva_max", "abs"],
+            "IMAGE_REL_AMD64_ADDR32NB against symbol `abs_sym'",
+        ),
+        (&["disp", "far"], "DISP32 against symbol `far'"),
+    ] {
+        let out = link("g", true, inputs);
+        assert!(!out.status.success(), "{inputs:?} linked");
+        assert!(
+            stderr(&out).contains(&format!("relocation truncated to fit: {refusal}")),
+            "{inputs:?}: {}",
+            stderr(&out)
+        );
+        // ld.lld's MinGW driver truncates, as LLD's does.
+        #[cfg(unix)]
+        assert_ok(&link("l", false, inputs));
+    }
+    assert_ok(&link("w", true, &["weak_rel"]));
+    assert_ok(&link("r", true, &["rva_low", "c0"]));
+    let data = |image: &str| bald_test_support_pe::pe::pe_section_bytes(&t.path(image), b".data");
+    for inputs in [&["secrel", "abs"], &["secrel32", "abs32"]] {
+        assert_ok(&link("s", true, inputs));
+        assert_eq!(
+            data("s.exe")[..8],
+            [0x39, 0x12, 0, 0, 0, 0, 0, 0],
+            "{inputs:?}"
+        );
+    }
+}
+
 /// GNU ld PE options bald once ignored or got wrong: `--version-script`,
 /// `--require-defined`, `.def` sizes against the command line, numeric
 /// `-e`, native checksums, `--output-def` internal names, i386's
