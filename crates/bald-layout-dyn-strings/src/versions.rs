@@ -44,6 +44,7 @@ pub fn build_definitions(
     base_name: &str,
     exports: Vec<GlobalId>,
     explicit_versions: &FxHashMap<GlobalId, (Vec<u8>, bool)>,
+    define_undeclared: bool,
 ) -> Result<Definitions> {
     let named_definition_count = script
         .into_iter()
@@ -122,6 +123,15 @@ pub fn build_definitions(
         } else {
             node_indices = vec![VER_NDX_GLOBAL; script.nodes.len()];
         }
+    }
+    if define_undeclared && !explicit_versions.is_empty() {
+        define_undeclared_versions(
+            dynstr,
+            base_name,
+            explicit_versions,
+            &mut records,
+            &mut version_by_name,
+        )?;
     }
     // Explicit `.symver` wins over the version-script node. A single `@`
     // marks a non-default binding hidden from unversioned lookup.
@@ -331,6 +341,63 @@ pub fn build_requirements<'link>(
 }
 
 // Bit 15 of a versym is the hidden flag, not part of the version index.
+/// GNU ld defines a version an executable's `.symver` names when no script
+/// node declares it, after the script's, with the base record if there is
+/// none yet; first-defined global first.
+#[cold]
+#[inline(never)]
+fn define_undeclared_versions(
+    dynstr: &mut Vec<u8>,
+    base_name: &str,
+    explicit_versions: &FxHashMap<GlobalId, (Vec<u8>, bool)>,
+    records: &mut Vec<VerDef>,
+    version_by_name: &mut FxHashMap<Vec<u8>, u16>,
+) -> Result<()> {
+    let mut undeclared: Vec<(GlobalId, &[u8])> = explicit_versions
+        .iter()
+        .filter(|(_, (version, _))| !version_by_name.contains_key(version))
+        .map(|(&global, (version, _))| (global, version.as_slice()))
+        .collect();
+    undeclared.sort_unstable();
+    let mut names: Vec<&[u8]> = Vec::new();
+    for (_, version) in undeclared {
+        if !names.contains(&version) {
+            names.push(version);
+        }
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    validate_version_count(records.len().max(1) + names.len() + 1)?;
+    let base = records.is_empty().then_some(base_name.len());
+    crate::base::validate_dynstr_growth(
+        dynstr.len(),
+        base.into_iter().chain(names.iter().map(|name| name.len())),
+        "version definition",
+    )?;
+    if records.is_empty() {
+        records.push(VerDef {
+            ndx: VER_NDX_GLOBAL,
+            flags: VER_FLG_BASE,
+            name_off: append_string(dynstr, base_name.as_bytes()),
+            hash: elf_hash(base_name.as_bytes()),
+            parent_name_offsets: Vec::new(),
+        });
+    }
+    for name in names {
+        let ndx = records.len() as u16 + 1;
+        records.push(VerDef {
+            ndx,
+            flags: 0,
+            name_off: append_string(dynstr, name),
+            hash: elf_hash(name),
+            parent_name_offsets: Vec::new(),
+        });
+        version_by_name.insert(name.to_vec(), ndx);
+    }
+    Ok(())
+}
+
 fn validate_version_count(next_index: usize) -> Result<()> {
     anyhow::ensure!(
         next_index <= usize::from(VERSYM_HIDDEN),
@@ -358,4 +425,41 @@ fn intern_requirement<'link>(
         });
         index
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GlobalId, VERSYM_HIDDEN, build_definitions};
+    use rustc_hash::FxHashMap;
+
+    /// A GNU-mode executable's `.symver` versions become version
+    /// definitions after a base record, first-defined global first.
+    #[test]
+    fn executable_symver_versions_are_defined_without_a_script() {
+        let global = GlobalId::from_usize_unchecked;
+        let mut explicit = FxHashMap::default();
+        explicit.insert(global(4), (b"V1".to_vec(), false));
+        explicit.insert(global(2), (b"V2".to_vec(), true));
+        explicit.insert(global(3), (b"V2".to_vec(), false));
+        let mut dynstr = vec![0];
+        let defs =
+            build_definitions(&mut dynstr, None, "a.out", Vec::new(), &explicit, true).unwrap();
+        let names: Vec<_> = (defs.records.iter())
+            .map(|r| {
+                let at = r.name_off.index();
+                (
+                    r.ndx,
+                    &dynstr[at..at + dynstr[at..].iter().position(|&b| b == 0).unwrap()],
+                )
+            })
+            .collect();
+        assert_eq!(names, [(1, b"a.out".as_slice()), (2, b"V2"), (3, b"V1")]);
+        assert_eq!(defs.explicit_versions[&global(2)], 2);
+        assert_eq!(defs.explicit_versions[&global(3)], 2 | VERSYM_HIDDEN);
+        assert_eq!(defs.explicit_versions[&global(4)], 3 | VERSYM_HIDDEN);
+        let mut dynstr = vec![0];
+        let defs =
+            build_definitions(&mut dynstr, None, "a.out", Vec::new(), &explicit, false).unwrap();
+        assert!(defs.records.is_empty() && defs.explicit_versions.is_empty());
+    }
 }

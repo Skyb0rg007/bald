@@ -8,6 +8,10 @@ use bald_elf_abi::Rela;
 use bald_elf_arm::names::rtype_name;
 use bald_elf_arm::{R_ARM_ABS8, R_ARM_ABS16, R_ARM_THM_ALU_ABS_G0_NC, R_ARM_THM_ALU_ABS_G3_NC};
 use bald_elf_arm::{
+    R_ARM_ALU_PC_G0_NC, R_ARM_LDR_PC_G0, R_ARM_LDRS_PC_G2, R_ARM_THM_ALU_PREL_11_0, R_ARM_THM_PC8,
+    R_ARM_THM_PC12,
+};
+use bald_elf_arm::{
     R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32, R_ARM_JUMP24,
     R_ARM_MOVT_ABS, R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_NONE,
     R_ARM_PLT32, R_ARM_PREL31, R_ARM_REL32, R_ARM_TARGET1, R_ARM_TARGET2, R_ARM_THM_CALL,
@@ -115,7 +119,13 @@ impl RelocScan for Arm {
             | R_ARM_MOVT_PREL
             | R_ARM_THM_MOVW_PREL_NC
             | R_ARM_THM_MOVT_PREL
-            | R_ARM_GOTOFF32 => out.pc_relative(s, rtype_name)?,
+            | R_ARM_GOTOFF32
+            // ADR and literal loads (`adr r0, sym`, `ldr r1, sym`).
+            | R_ARM_LDR_PC_G0
+            | R_ARM_ALU_PC_G0_NC..=R_ARM_LDRS_PC_G2
+            | R_ARM_THM_PC8
+            | R_ARM_THM_ALU_PREL_11_0
+            | R_ARM_THM_PC12 => out.pc_relative(s, rtype_name)?,
             // Calls and tail calls: through the PLT to an import or to an
             // export of this library the loader may interpose.
             R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {

@@ -302,6 +302,11 @@ impl RelocScan for X86<'_> {
                     out.import(global, ImportKind::Direct);
                 }
                 RK_PLTCALL => out.import(global, ImportKind::PltCall),
+                // A position-dependent executable's weak reference nothing
+                // defines has size 0 at link time, as in GNU ld and lld (the
+                // apply writes it in place); a record naming it would have
+                // the loader read a null symbol.
+                RK_SIZE if !s.cx.common.pic && s.flags() & GF_UNDEFINED_WEAK != 0 => {}
                 RK_SIZE => loader_sized(out, s.shndx, s.index, global),
                 RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 => {}
                 RK_TLSERR

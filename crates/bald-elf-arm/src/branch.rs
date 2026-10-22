@@ -158,6 +158,12 @@ pub fn thunk_target(
     undef_weak: bool,
 ) -> Option<u64> {
     let thumb = is_thumb_reloc(rtype);
+    // An old-style ARM branch (B, BL, conditional) is a JUMP24, as in lld.
+    let rtype = if rtype == crate::R_ARM_PC24 {
+        R_ARM_JUMP24
+    } else {
+        rtype
+    };
     match rtype {
         R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL => return ctx.shared.then_some(TLSDESC_TRAMPOLINE),
         R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP19

@@ -215,15 +215,22 @@ pub fn drop_empty_sections(
     });
 }
 
+/// Also wraps an empty 32-bit section that landed exactly at the end of the
+/// address space (an orphan after a reset vector at 0xfffffff0) to 0, as
+/// lld writes it; GNU ld drops it, which `drop_empty_sections` does later.
 pub fn validate_section_addresses(
-    outsecs: &[OutputSection],
+    outsecs: &mut [OutputSection],
     order: &[OutputSectionId],
     check_sections: bool,
     arch: Arch,
     script: Option<&bald_script_sections::Sections>,
 ) -> Result<()> {
-    for section in outsecs {
+    for section in outsecs.iter_mut() {
         let allocated = section.flags & SHF_ALLOC != 0;
+        if arch.is_32bit() && allocated && section.size == 0 && section.addr == 1 << 32 {
+            section.addr = 0;
+            section.lma &= u64::from(u32::MAX);
+        }
         let end = section.addr.checked_add(section.size);
         anyhow::ensure!(
             !allocated || end.is_some() && section.lma.checked_add(section.size).is_some(),
@@ -496,5 +503,41 @@ mod tests {
         outsecs[1].addr = 0x600000;
         let err = super::validate_tls_adjacent(&outsecs, &order).unwrap_err();
         assert!(err.to_string().contains(".init_array"), "{err}");
+    }
+
+    #[test]
+    fn empty_elf32_sections_at_the_end_of_the_address_space_wrap() {
+        use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS};
+        use bald_layout_merge_types::{OutputSection, OutputSectionId};
+        let section = |name: &[u8], addr: u64, size: u64| OutputSection {
+            name: name.into(),
+            flags: SHF_ALLOC | SHF_EXECINSTR,
+            sh_type: SHT_PROGBITS,
+            script_command: None,
+            align: 4,
+            size,
+            entsize: 0,
+            addr,
+            lma: addr,
+            offset: 0,
+            rank: 0,
+            inputs: 1,
+            script_name_primary: false,
+            backend_metadata: 0,
+            script_input_policy: 0,
+        };
+        let order: Vec<_> = (0..2).map(OutputSectionId::from_u32).collect();
+        let mut outsecs = vec![
+            section(b".reset", 0xffff_fff0, 0x10),
+            section(b".text", 1 << 32, 0),
+        ];
+        super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, None).unwrap();
+        assert_eq!((outsecs[1].addr, outsecs[1].lma), (0, 0));
+        // A section with contents past the end still does not fit.
+        let mut outsecs = vec![section(b".reset", 0xffff_fff0, 0x11)];
+        let order = [OutputSectionId::from_u32(0)];
+        assert!(
+            super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, None).is_err()
+        );
     }
 }

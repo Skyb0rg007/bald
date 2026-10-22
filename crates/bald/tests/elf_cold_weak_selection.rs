@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_base::fs::make_file_link;
 use std::path::{Path, PathBuf};
@@ -230,6 +230,89 @@ fn locally_bound_versioned_weak_references_need_no_dropped_provider() {
                 let records = readelf_stdout(&["-rW"], &image);
                 assert_eq!(records.contains("hookfn"), retained, "{records}");
             }
+        }
+    }
+}
+
+/// A position-dependent executable's SIZE word naming a weak reference
+/// nothing defines holds 0 at link time with no dynamic record (GNU ld,
+/// lld): glibc would dereference the record's null symbol before `main`.
+/// A PIE keeps the loader record, as both references do.
+#[test]
+fn undefined_weak_size_is_link_time_zero_without_pie() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF compiler required");
+        return;
+    }
+    let mut t = TestDir::new();
+    let driver = t.path("driver");
+    std::fs::create_dir(&driver).unwrap();
+    for name in ["ld.bfd", "ld.lld"] {
+        std::os::unix::fs::symlink(bald_executable(), driver.join(name)).unwrap();
+    }
+    let main = t.obj(
+        "main.c",
+        "extern const unsigned long size64, size64ro;\n\
+         extern const unsigned size32;\n\
+         int main(void) { return size64 + size32 + size64ro != 0; }\n",
+        &["-O1"],
+    );
+    let sizes = t.obj(
+        "sizes.s",
+        ".data\n.globl size64,size32\nsize64: .quad wsym@SIZE\n\
+         size32: .long wsym@SIZE\n\
+         .section .rodata,\"a\"\n.globl size64ro\nsize64ro: .quad wsym@SIZE\n\
+         .weak wsym\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    // Read-only bytes of a PIE take no record, so only the data word does.
+    let pie_sizes = t.obj(
+        "pie-sizes.s",
+        ".data\n.globl size64,size32,size64ro\n\
+         size64: .quad wsym@SIZE\nsize64ro: .quad 0\nsize32: .long 0\n\
+         .weak wsym\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    for fuse in ["-fuse-ld=bfd", "-fuse-ld=lld"] {
+        for threads in ["--threads=1", "--threads=4"] {
+            let image = t.path("sizes");
+            output_ok(
+                Command::new("cc")
+                    .env("BALD_CACHE", "off")
+                    .arg(format!("-B{}", driver.display()))
+                    .args([fuse, "-no-pie", "-Wl,--no-fork", &format!("-Wl,{threads}")])
+                    .arg(&main)
+                    .arg(&sizes)
+                    .arg("-o")
+                    .arg(&image),
+                &format!("link -no-pie {fuse} {threads}"),
+            );
+            let records = readelf_stdout(&["-rW"], &image);
+            assert!(!records.contains("R_X86_64_SIZE"), "{fuse}:\n{records}");
+            assert!(
+                !readelf_stdout(&["-dW"], &image).contains("TEXTREL"),
+                "{fuse}"
+            );
+            assert_eq!(run(&image).status.code(), Some(0), "{fuse} {threads}");
+
+            output_ok(
+                Command::new("cc")
+                    .env("BALD_CACHE", "off")
+                    .arg(format!("-B{}", driver.display()))
+                    .args([fuse, "-pie", "-Wl,--no-fork", &format!("-Wl,{threads}")])
+                    .arg(&main)
+                    .arg(&pie_sizes)
+                    .arg("-o")
+                    .arg(&image),
+                &format!("link -pie {fuse} {threads}"),
+            );
+            let records = readelf_stdout(&["-rW"], &image);
+            assert!(
+                records
+                    .lines()
+                    .any(|line| line.contains("R_X86_64_SIZE64") && line.contains("wsym")),
+                "{fuse}: PIE loader record missing:\n{records}"
+            );
         }
     }
 }

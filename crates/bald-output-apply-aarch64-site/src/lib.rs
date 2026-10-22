@@ -90,7 +90,8 @@ pub fn apply_site<const BE: bool>(
             0
         } else {
             symbol.wrapping_sub(thread_pointer)
-        };
+        }
+        .wrapping_add(addend);
         if u32::try_from(offset).is_ok()
             && bald_aarch64_got_relax::tls_ie_pair(
                 relas,

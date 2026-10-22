@@ -254,7 +254,9 @@ pub fn order_keys(
         .map(|(oi, o)| {
             let oi = oi as u32;
             // A counter can allocate storage only once its address is known.
-            // Keep such descriptions in script order throughout convergence.
+            // Keep such descriptions in script order throughout convergence,
+            // and so the empty ones lld keeps for their symbols (allocated
+            // only once the walk gives them `lld_empty_header`'s flags).
             let nonalloc = o.flags & SHF_ALLOC == 0
                 && !o
                     .script_index()
@@ -262,7 +264,8 @@ pub fn order_keys(
                     .is_some_and(|command| {
                         matches!(command, Command::Output(output)
                     if !output.nonalloc && output.body.iter().any(|item|
-                        matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot())))
+                        matches!(item, bald_script_sections::SecCommand::Assign(a)
+                            if a.is_dot() || lld && o.size == 0 && !a.provide)))
                     });
             let nonalloc = nonalloc as u8;
             match o

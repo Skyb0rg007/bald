@@ -855,7 +855,7 @@ pub fn prepare<'link>(
     // Diagnose overlapping allocated sections here, before the writer would
     // report an internal overlap without section names. As in GNU ld,
     // --no-check-sections disables this validation.
-    validate_section_addresses(&outsecs, &order, opts.check_sections, arch, opts.script)?;
+    validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
     validate_tls_adjacent(&outsecs, &order)?;
     let got_addr = got_sec
         .map(|section| outsecs[section.index()].addr)

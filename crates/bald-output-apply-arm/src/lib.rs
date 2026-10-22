@@ -23,6 +23,12 @@ use bald_elf_arm::{
     R_ARM_TLS_LDM32, R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX, load, store,
 };
 use bald_elf_arm::{R_ARM_ABS8, R_ARM_ABS16, R_ARM_THM_ALU_ABS_G0_NC, R_ARM_THM_ALU_ABS_G3_NC};
+use bald_elf_arm::{
+    R_ARM_ALU_PC_G0_NC, R_ARM_ALU_PC_G2, R_ARM_LDR_PC_G0, R_ARM_LDR_PC_G1, R_ARM_LDR_PC_G2,
+    R_ARM_LDRS_PC_G0, R_ARM_LDRS_PC_G2, R_ARM_PC24, R_ARM_THM_ALU_PREL_11_0, R_ARM_THM_PC8,
+    R_ARM_THM_PC12,
+};
+use bald_elf_arm_pc::{PcField, group_residual};
 use bald_elf_types::R_ARM_ABS32;
 
 const ARM_NOP: u32 = 0xe320_f000;
@@ -189,6 +195,56 @@ pub fn apply<const BE: bool>(
             }
             put(dst, v);
         }
+        // ARM ADR, LDR and LDRD of a PC-relative address, as lld relocates
+        // them: group n holds what groups 0..n left, and only that.
+        R_ARM_LDR_PC_G0 | R_ARM_ALU_PC_G0_NC..=R_ARM_LDRS_PC_G2 => {
+            let v = (s + a - p) as i32;
+            let alu = (R_ARM_ALU_PC_G0_NC..=R_ARM_ALU_PC_G2).contains(&rtype);
+            // A literal load of a Thumb function means its first byte.
+            let v = if !alu && input.thumb_target {
+                v & !1
+            } else {
+                v
+            };
+            let group = match rtype {
+                R_ARM_LDR_PC_G0 => 0,
+                R_ARM_ALU_PC_G0_NC..=R_ARM_ALU_PC_G2 => (rtype - R_ARM_ALU_PC_G0_NC) / 2,
+                R_ARM_LDR_PC_G1 | R_ARM_LDR_PC_G2 => rtype - R_ARM_LDR_PC_G1 + 1,
+                _ => rtype - R_ARM_LDRS_PC_G0,
+            };
+            let rem = group_residual(group, v.unsigned_abs());
+            let Field::Pc(pc) = field else {
+                return Err(err("has no PC-relative field"));
+            };
+            let new = pc.encode(word, v < 0, rem);
+            // G0_NC and G1_NC (57, 59) keep what fits a rotated immediate.
+            let fits = match pc {
+                PcField::ArmLdr => rem <= 0xfff,
+                PcField::ArmLdrs => rem <= 0xff,
+                _ => matches!(rtype, 57 | 59) || pc.read(new).unsigned_abs() == u64::from(rem),
+            };
+            if !fits {
+                return Err(err("is out of range"));
+            }
+            store::<BE>(&mut dst[off..], field, new);
+        }
+        // Thumb ADR and LDR (literal): S + A - Align(P, 4).
+        R_ARM_THM_PC8 | R_ARM_THM_PC12 | R_ARM_THM_ALU_PREL_11_0 => {
+            let v = i64::from((s + a - (p & !3)) as i32);
+            let adr = rtype == R_ARM_THM_ALU_PREL_11_0;
+            let v = if !adr && input.thumb_target {
+                v & !1
+            } else {
+                v
+            };
+            if (rtype == R_ARM_THM_PC8 && !(0..0x400).contains(&v)) || v.abs() > 0xfff {
+                return Err(err("is out of range"));
+            }
+            if rtype == R_ARM_THM_PC8 && v & 3 != 0 {
+                return Err(err("is not a multiple of 4"));
+            }
+            put(dst, v);
+        }
         R_ARM_TLS_GD32 | R_ARM_TLS_LDM32 | R_ARM_TLS_IE32 => put(dst, slot()? + a - p),
         R_ARM_TLS_LDO32 => put(dst, s + a - input.tls_block),
         R_ARM_TLS_LE32 => put(dst, s + a - input.thread_pointer),
@@ -264,7 +320,8 @@ pub fn apply<const BE: bool>(
             }
             put(dst, v);
         }
-        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {
+        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PC24 | R_ARM_PLT32 | R_ARM_THM_CALL
+        | R_ARM_THM_JUMP24 => {
             apply_branch::<BE>(dst, input, word, &thunk)?;
         }
         _ => {
