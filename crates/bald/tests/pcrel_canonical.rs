@@ -187,6 +187,16 @@ fn imported_relative_words_publish_a_canonical_address() {
             assert!(out.status.success(), "{target} {mode}: {out:?}");
             assert_ne!(t.published_address("exe"), 0, "{target} {mode}");
             // The shared image cannot resolve an interposable relative word.
+            // i386 has a dynamic R_386_PC32 for it: GNU ld writes that text
+            // relocation (DT_TEXTREL) and refuses only under `-z text`.
+            if target == "i386" {
+                let shared = t.link("shared", &object, &library, &["-shared"]);
+                assert!(shared.status.success(), "{shared:?}");
+                let text = ["-shared", "-z", "text"];
+                let refused = t.link("shared", &object, &library, &text);
+                assert!(!refused.status.success(), "{refused:?}");
+                continue;
+            }
             let refused = t.link("shared", &object, &library, &["-shared"]);
             assert!(!refused.status.success(), "{target}: {refused:?}");
         }
