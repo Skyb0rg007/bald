@@ -291,6 +291,8 @@ pub struct DynamicMetadata {
     pub abs_imports: Vec<GlobalId>,
     /// gidx per dynsym entry (dynsym index = position + 1).
     pub dynsyms: Vec<GlobalId>,
+    /// SPARC application-register ABI entries, including nameless scratch reservations.
+    pub sparc_registers: Vec<(DynamicSymbolId, Sym)>,
     /// Sparse (type, size) corrections for undefined dynsyms whose actual retained provider differs
     /// from resolution's first DSO, or whose type comes only from a retained direct DSO reference.
     pub dynsym_undef_overrides: FxHashMap<GlobalId, (u8, u64)>,
@@ -334,6 +336,16 @@ pub struct DynamicMetadata {
     /// the image has more than one TOC and the loader binds no call to a
     /// local entry point (which would skip setting up r2), as GNU ld says.
     pub ppc64_multi_toc: bool,
+}
+
+impl DynamicMetadata {
+    pub fn dynsym_len(&self) -> usize {
+        (1 + self.dynsyms.len() + self.copy_aliases.len()).max(
+            self.sparc_registers
+                .last()
+                .map_or(0, |(index, _)| index.index() + 1),
+        )
+    }
 }
 
 /// Synthetic output sections and loader flags assigned after dynamic metadata

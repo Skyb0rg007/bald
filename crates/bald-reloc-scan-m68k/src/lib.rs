@@ -17,7 +17,7 @@ use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
+use bald_reloc_scan::{GF_UNDEFINED_WEAK, ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, Ifunc, RelocScan, Site, scan_eh_frame, scan_file};
 
@@ -109,7 +109,24 @@ impl RelocScan for M68k {
                     out.absolute_word_or_canonical(s);
                 }
             }
+            Op::Abs
+                if self.pic
+                    && let Some(global) = s.interposable() =>
+            {
+                out.loader_word(s, global)
+            }
             Op::Abs => out.absolute_field(s, self.pic, rtype_name)?,
+            Op::Pc
+                if width == 4
+                    && self.pic
+                    && !shared
+                    && !s.cx.common.lld
+                    && s.flags() & GF_UNDEFINED_WEAK != 0 =>
+            {
+                if let Some(global) = s.interposable() {
+                    out.loader_word(s, global);
+                }
+            }
             Op::Pc => out.pc_relative(s, rtype_name)?,
             // The GOT's own address, PC-relative: no slot.
             Op::GotPc if s.cx.obj.sym_name(&s.cx.obj.symbols[s.si()]) == GOT_SYMBOL => {}
@@ -128,7 +145,7 @@ impl RelocScan for M68k {
                 ));
             }
             Op::TlsLe => s.local_exec(rtype_name)?,
-            Op::TlsLdo => {}
+            Op::TlsLdo => s.module_tls_offset(|| rtype_name(s.rtype()))?,
         }
         Ok(0)
     }
