@@ -451,13 +451,30 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 .index()
                 .checked_sub(obj.first_global)
                 .and_then(|i| resolution.file_globals[symbol.file.index()].get(i))
-            && self.global_flags[global.index()] & bald_reloc_scan::GF_STATIC_SIZE != 0
         {
-            return Some(if self.lld {
-                bald_reloc::symbol_size(self.files, obj, resolution, symbol, Some(self.deletions))
-            } else {
-                0
-            });
+            let flags = self.global_flags[global.index()];
+            // ld.lld: an executable's read-only site naming a copy or a
+            // canonical PLT entry holds its size at link time (the scan's
+            // choice under `-z text`; under `-z notext` an x86-64 record
+            // writes the same value again).
+            let copied = self.lld
+                && !self.shared
+                && self.arch == Arch::X86_64
+                && flags & bald_reloc_scan::GF_BASE_REL != 0
+                && obj.sections[section].sh_flags & bald_elf_types::SHF_WRITE == 0;
+            if flags & bald_reloc_scan::GF_STATIC_SIZE != 0 || copied {
+                return Some(if self.lld {
+                    bald_reloc::symbol_size(
+                        self.files,
+                        obj,
+                        resolution,
+                        symbol,
+                        Some(self.deletions),
+                    )
+                } else {
+                    0
+                });
+            }
         }
         let preemptible = self.dynamic.as_ref().map(|dynamic| dynamic.preemptible);
         bald_reloc::size_in_place(

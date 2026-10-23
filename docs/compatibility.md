@@ -387,7 +387,16 @@ their own sections below.
   in writable data does, rather than a copy, a canonical PLT entry or a
   link-time zero: in ld.lld mode on every target, as lld does, and in GNU
   mode in a PIE or shared library on targets other than x86-64, as GNU ld
-  does.
+  does. Under `-z text` such a weak-reference word is refused as a text
+  relocation (where `-z notext` would keep it) rather than settled to 0, as
+  the references do. GNU mode's `-z nocopyreloc` also keeps an
+  executable's read-only word naming a library's object symbolic on x86-64
+  and AArch64 (a function still takes a canonical PLT entry), and GNU mode
+  refuses such a word naming a library's protected symbol (in an AArch64
+  PIE too), as GNU ld refuses its copy. In ld.lld mode under `-z text`, an
+  x86-64 executable's read-only `R_X86_64_SIZE32`/`SIZE64` naming an import
+  takes its copy (or canonical PLT entry) and the size at link time, as lld
+  does; GNU ld refuses it.
 
 ### Dynamic linking and symbols
 

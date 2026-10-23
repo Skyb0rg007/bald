@@ -696,7 +696,16 @@ fn aarch64_riscv64_notext_text_words_stay_symbolic() {
         let image = t.path("image");
         for lld in [false, true] {
             let flags = ["-pie", "-z", "notext"];
-            success(link_as(&t, lld, &image, &[&object, &library], &flags));
+            // GNU ld's AArch64 PIE still refuses a read-only word naming
+            // protected data, as it would its copy (RG-4).
+            let gnu_refuses = !lld && target.starts_with("aarch64");
+            let out = link_as(&t, lld, &image, &[&object, &library], &flags);
+            assert_eq!(out.status.success(), !gnu_refuses, "{target} lld={lld}");
+            if gnu_refuses {
+                let error = String::from_utf8_lossy(&out.stderr);
+                assert!(error.contains("protected symbol `pd'"), "{error}");
+                continue;
+            }
             let symbolic = records(&image, record);
             assert_eq!(symbolic.len(), 3, "{target} lld={lld}: {symbolic:?}");
             assert!(records(&image, "COPY").is_empty(), "{target} lld={lld}");
@@ -712,6 +721,188 @@ fn aarch64_riscv64_notext_text_words_stay_symbolic() {
                 .success()
         );
     }
+}
+/// GNU ld's AArch64 PIE under `-z notext`: a `.text` word naming library
+/// data or a loader-bound weak symbol is a symbolic text relocation, while
+/// one naming protected data or a protected function is refused (RG-4).
+/// Writable words naming them link.
+#[test]
+fn aarch64_gnu_pie_text_word_naming_protected_import_is_refused() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "aarch64-linux-gnu";
+    let library_object = cross_object(
+        &t,
+        target,
+        "lib.s",
+        ".data\n.globl d\n.type d,%object\n.size d,8\nd: .quad 1\n\
+         .globl pd\n.protected pd\n.type pd,%object\n.size pd,8\npd: .quad 2\n\
+         .text\n.globl pf\n.protected pf\n.type pf,%function\npf: ret\n",
+    );
+    let library = t.path("libpf.so");
+    success(link(&library, &[&library_object], &["-shared"]));
+    let image = t.path("image");
+    for (word, links) in [("d", true), ("w", true), ("pd", false), ("pf", false)] {
+        for section in [".text", ".data"] {
+            let object = cross_object(
+                &t,
+                target,
+                "word.s",
+                &format!(".globl _start\n.text\n_start: ret\n{section}\n.xword {word}\n.weak w\n"),
+            );
+            let flags = ["-pie", "-z", "notext"];
+            let links = links || section == ".data";
+            let out = link_as(&t, false, &image, &[&object, &library], &flags);
+            let what = format!(
+                "{word} in {section}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(out.status.success(), links, "{what}");
+            if links {
+                assert_eq!(records(&image, "R_AARCH64_ABS64").len(), 1, "{what}");
+            }
+            // lld writes the text relocation for each of them.
+            success(link_as(&t, true, &image, &[&object, &library], &flags));
+        }
+    }
+}
+/// GNU ld under `-z notext -z nocopyreloc`: an executable's `.text` word
+/// naming library data is a symbolic text relocation, not the copy the
+/// option forbids (x86-64 and AArch64, PIE or not), and one naming
+/// protected data is still refused (Y32-1). lld agrees but for the latter.
+#[test]
+fn gnu_nocopyreloc_text_word_naming_library_data_stays_symbolic() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for (target, word, record) in [
+        ("x86_64-linux-gnu", ".quad", "R_X86_64_64"),
+        ("aarch64-linux-gnu", ".xword", "R_AARCH64_ABS64"),
+    ] {
+        let library = cross_library(&t, target);
+        let image = t.path("image");
+        for output in ["-no-pie", "-pie"] {
+            let flags = [output, "-z", "notext", "-z", "nocopyreloc"];
+            for (symbol, gnu_links) in [("d", true), ("pd", false)] {
+                let object = cross_object(
+                    &t,
+                    target,
+                    "text.s",
+                    &format!(".text\n.globl _start\n_start: ret\n{word} {symbol}\n"),
+                );
+                for lld in [false, true] {
+                    let out = link_as(&t, lld, &image, &[&object, &library], &flags);
+                    let what = format!(
+                        "{target} {output} {symbol} lld={lld}: {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    assert_eq!(out.status.success(), gnu_links || lld, "{what}");
+                    if out.status.success() {
+                        assert_eq!(records(&image, record).len(), 1, "{what}");
+                        assert!(records(&image, "COPY").is_empty(), "{what}");
+                    }
+                }
+            }
+        }
+    }
+}
+/// `-z text` (ld.lld's default) refuses a PIE's `.text` word naming an
+/// undefined weak symbol the loader may bind, which `-z notext` makes a
+/// text relocation, rather than settle it to 0 (Y32-2): lld on x86-64
+/// (R_X86_64_64 and SIZE) and both linkers on AArch64. GNU ld's x86-64
+/// writes 0, as bald run as ld does.
+#[test]
+fn ztext_refuses_loader_bound_weak_text_word() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    // (target, word, GNU ld links under -z text, GNU ld links by default)
+    let cases = [
+        ("x86_64-linux-gnu", ".quad w", true, true),
+        (
+            "x86_64-linux-gnu",
+            ".reloc ., R_X86_64_SIZE64, w\n.quad 0",
+            true,
+            true,
+        ),
+        (
+            "x86_64-linux-gnu",
+            ".reloc ., R_X86_64_SIZE32, w\n.long 0",
+            true,
+            true,
+        ),
+        ("aarch64-linux-gnu", ".xword w", false, true),
+    ];
+    let image = t.path("image");
+    for (target, word, gnu_text, gnu_default) in cases {
+        let library = cross_library(&t, target);
+        let object = cross_object(
+            &t,
+            target,
+            "weak.s",
+            &format!(".text\n.globl _start\n_start: ret\n{word}\n.weak w\n"),
+        );
+        for (flags, gnu) in [
+            (&["-pie", "-z", "text"][..], gnu_text),
+            (&["-pie"], gnu_default),
+        ] {
+            for (lld, links) in [(false, gnu), (true, false)] {
+                let out = link_as(&t, lld, &image, &[&object, &library], flags);
+                let error = String::from_utf8_lossy(&out.stderr);
+                let what = format!("{target} `{word}` {flags:?} lld={lld}: {error}");
+                assert_eq!(out.status.success(), links, "{what}");
+                if !links {
+                    assert!(error.contains("read-only section"), "{what}");
+                }
+            }
+        }
+        // `-z notext`: a text relocation in both, but GNU ld's x86-64 zero.
+        let flags = ["-pie", "-z", "notext"];
+        success(link_as(&t, true, &image, &[&object, &library], &flags));
+    }
+}
+/// ld.lld under `-z text`: an executable's read-only SIZE naming library
+/// data takes a copy and the size at link time, as LLD does, rather than a
+/// SIZE text relocation (Y32-3). GNU ld refuses it.
+#[test]
+fn x86_64_lld_ztext_size_of_library_data_takes_a_copy() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let library = cross_library(&t, "x86_64-linux-gnu");
+    let object = x86_64_object(
+        &t,
+        "size.s",
+        ".text\n.globl _start\n_start: ret\n.globl field\n\
+         field: .reloc ., R_X86_64_SIZE64, d+3\n.quad 0\n\
+         .reloc ., R_X86_64_SIZE32, d\n.long 0\n",
+    );
+    let image = t.path("image");
+    for output in ["-no-pie", "-pie"] {
+        let flags = [output, "-z", "text"];
+        success(link_as(&t, true, &image, &[&object, &library], &flags));
+        assert_eq!(records(&image, "R_X86_64_COPY").len(), 1, "{output}");
+        assert!(records(&image, "R_X86_64_SIZE").is_empty(), "{output}");
+        assert_eq!(
+            read_at_va(&image, sym_addr(&image, "field"), 12),
+            [11, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0],
+            "{output}"
+        );
+        assert!(
+            !link_as(&t, false, &image, &[&object, &library], &flags)
+                .status
+                .success()
+        );
+    }
+    // `-z notext`: a SIZE text relocation each.
+    let flags = ["-no-pie", "-z", "notext"];
+    success(link_as(&t, true, &image, &[&object, &library], &flags));
+    assert_eq!(records(&image, "R_X86_64_SIZE").len(), 2);
 }
 /// A SET_ULEB128/SUB_ULEB128 difference the reserved bytes cannot hold, or
 /// a negative one, is refused, as GNU ld and lld refuse it (Y29-5).

@@ -660,6 +660,12 @@ fn generic_relative_words_refuse_loader_bound_weak_symbols_in_pie() {
                 &["-pie", "--dynamic-linker=/lib/ld.so"],
                 threads,
             );
+            if triple.starts_with("i386") {
+                // i386 has a dynamic R_386_PC32 the loader fills, as GNU ld
+                // and LLD write it (Y30-4).
+                assert!(out.status.success(), "{triple}: {out:?}");
+                continue;
+            }
             assert!(
                 !out.status.success(),
                 "{triple}: link must refuse an unfixable runtime displacement"

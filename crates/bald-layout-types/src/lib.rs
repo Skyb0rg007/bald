@@ -223,6 +223,10 @@ pub enum ImportKind {
     /// A SIZE relocation the loader fills: a symbolic record of its own
     /// type, which needs neither a copy nor a canonical PLT entry.
     Size,
+    /// GNU ld's executable: an absolute word in a read-only section that
+    /// stays a symbolic text relocation (an AbsRef too, never a copy), which
+    /// GNU ld refuses for a library's protected symbol as it would a copy.
+    TextWord,
 }
 
 /// Precomputed loader hashes for one non-null dynamic symbol.

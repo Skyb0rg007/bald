@@ -80,9 +80,9 @@ pub struct ScanPrepareOptions<'a> {
     pub lld_exports: bool,
     /// The libraries GNU ld loads for the DT_NEEDED of those on the line.
     pub needed: &'a bald_layout_dyn_common::needed::NeededLibraries<'a>,
-    /// A PIC image whose `-z notext` keeps read-only words dynamic
+    /// A PIC image whose `-z notext` would keep read-only words dynamic
     /// (`bald_reloc_scan::notext_words`): a loader-bound weak reference's
-    /// too (`GF_NOTEXT_WORD`).
+    /// too (`GF_NOTEXT_WORD`), which `-z text` then refuses.
     pub notext_weak_words: bool,
 }
 

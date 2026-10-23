@@ -49,64 +49,6 @@
 # cells only (an opt key that excludes "none").
 # ======================================================================
 
-# ---- confirmed new bugs (repros/OPT-*)
-
-[[rule]]
-id = "OPT-1"
-class = "bug"
-arch = ["x86_64", "aarch64"]
-opt = "nocopyreloc"
-sym = "dso_*"
-personality = "ld"
-ref_sig = "ok"
-bald_sig = "ref"
-bald_msg = "nocopyreloc: input requires a COPY relocation"
-reason = "GNU mode, -z nocopyreloc -z notext: an executable's absolute word in read-only bytes naming a library object (x86-64 PIE and non-PIE; aarch64 non-PIE) still asks for a COPY and the link fails; GNU ld (and LLD) write a symbolic R_X86_64_64/R_AARCH64_ABS64 text relocation"
-ref = "repros/OPT-1-nocopyreloc-text-word.sh (ARCH=aarch64 for the aarch64 form); bald-reloc-scan-x86-64/src/lib.rs:227 and bald-reloc-scan-aarch64/src/lib.rs:110 (a read-only word is copy-bound unless notext_words, bald-reloc-scan/src/lib.rs:242-244, which ignores no_copy_reloc); bald-elf-finish/src/lib.rs:645-652 then refuses"
-
-[[rule]]
-id = "OPT-2"
-class = "bug"
-arch = "x86_64"
-opt = ["ztext", "zdefault"]
-type = ["64", "SIZE32", "SIZE64"]
-sym = "wu"
-out = "pie"
-place = "text"
-personality = "lld"
-ref_sig = "ref"
-bald_sig = "ok"
-reason = "ld.lld mode with -z text (explicit, or ld.lld's default): a PIE's read-only R_X86_64_64/SIZE32/SIZE64 naming an undefined weak symbol the loader may bind is silently resolved to 0 (the symbol is still exported, with a stray JUMP_SLOT); LLD refuses (\"cannot be used against symbol 'wu'; recompile with -fPIC\"). Under -z notext the same word is a symbolic text relocation (Y29-2)"
-ref = "repros/OPT-2-ztext-undef-weak-text-word.sh; bald-layout-dyn-scan/src/lib.rs:571-578 (GF_NOTEXT_WORD only under -z notext) and bald-reloc/src/lib.rs:333-339 (symbolic_word_gidx falls back to the link-time zero instead of the text-relocation refusal)"
-
-[[rule]]
-id = "OPT-3"
-class = "bug"
-arch = "x86_64"
-opt = ["ztext", "zdefault"]
-type = ["SIZE32", "SIZE64"]
-sym = "dso_*"
-personality = "lld"
-ref_sig = "ok"
-bald_sig = "ref"
-bald_msg = "in read-only section"
-reason = "ld.lld mode with -z text: an executable's read-only SIZE32/SIZE64 naming a library object is refused as a text relocation; LLD copies the object (R_X86_64_COPY) and writes its size at link time (low: GNU ld refuses too, \"read-only segment has dynamic relocations\")"
-ref = "repros/OPT-3-lld-ztext-size-import.sh; bald-reloc-scan-x86-64/src/lib.rs:322 (loader_sized: always a dynamic SIZE record, no copy fallback under -z text)"
-
-[[rule]]
-id = "OPT-2a"
-class = "bug"
-arch = "aarch64"
-opt = ["ztext", "zdefault"]
-type = "ABS64"
-sym = "wu"
-out = "pie"
-place = "text"
-ref_sig = "ref"
-bald_sig = "ok"
-reason = "OPT-2 on aarch64, in both personalities: with -z text a PIE's read-only ABS64 word naming a loader-bound undefined weak symbol is silently 0; GNU ld (\"read-only segment has dynamic relocations\") and LLD (\"recompile with -fPIC\") refuse"
-ref = "repros/OPT-2-ztext-undef-weak-text-word.sh (ARCH=aarch64); bald-layout-dyn-scan/src/lib.rs:571-578, bald-reloc/src/lib.rs:333-339"
-
 # ---- aarch64 options: documented, equivalent, reference, harness
 
 [[rule]]

@@ -243,6 +243,16 @@ pub fn notext_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
     notext && (lld || (pic || arch.is_loongarch()) && arch != Arch::X86_64)
 }
 
+/// GNU ld under `-z nocopyreloc`: an executable's read-only absolute word
+/// naming a shared library's object (anything but a function) is a symbolic
+/// text relocation rather than a copy, as GNU ld writes it under `-z notext`
+/// (under `-z text` it is then refused as one). A protected object is still
+/// refused (`ImportKind::TextWord`). lld's rule is [`notext_words`].
+#[inline]
+pub fn nocopy_object_word(common: &ScanCommonInputs<'_>, global: GlobalId) -> bool {
+    !common.lld && common.no_copy_reloc && !dynamic_pc32(common.resolution, global)
+}
+
 /// Whether a position-dependent executable's writable words naming a
 /// loader-bound undefined weak reference stay symbolic records (ppc64's
 /// `.toc` words for crtstuff's `_ITM_*` hooks, as lld leaves them). Not on
@@ -710,7 +720,8 @@ pub const GF_UNDEFINED_WEAK: u8 = 1 << 5;
 /// x86 SIZE reference whose as-needed provider was dropped: no loader record.
 pub const GF_STATIC_SIZE: u8 = 1 << 6;
 /// A loader-bound undefined weak reference whose absolute words stay
-/// symbolic in read-only sections too ([`notext_words`] in a PIC image).
+/// symbolic in read-only sections too ([`notext_words`] in a PIC image,
+/// were it `-z notext`: under `-z text` such a word is refused).
 pub const GF_NOTEXT_WORD: u8 = 1 << 7;
 
 /// Whether a global's flags say an object's SHN_ABS symbol defines it and

@@ -10,7 +10,7 @@ use bald_resolve_types::Resolution;
 /// How an imported global is referenced, one bit per kind.
 #[derive(Default, Clone, Copy)]
 #[repr(transparent)]
-pub struct RefFlags(u8);
+pub struct RefFlags(pub u8);
 
 impl RefFlags {
     pub const DIRECT: u8 = 1;
@@ -19,6 +19,7 @@ impl RefFlags {
     pub const PLT_CALL: u8 = 8;
     pub const ABS_REF: u8 = 16;
     pub const SIZE: u8 = 32;
+    pub const TEXT_WORD: u8 = 64;
 
     pub fn set(&mut self, bit: u8) {
         self.0 |= bit;

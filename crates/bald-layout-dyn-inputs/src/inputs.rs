@@ -187,6 +187,7 @@ fn bit(kind: ImportKind) -> u8 {
         ImportKind::PltCall => RefFlags::PLT_CALL,
         ImportKind::AbsRef => RefFlags::ABS_REF,
         ImportKind::Size => RefFlags::SIZE,
+        ImportKind::TextWord => RefFlags::TEXT_WORD,
     }
 }
 

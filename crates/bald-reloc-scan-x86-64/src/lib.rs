@@ -28,8 +28,8 @@ use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, GotUse, ScanCommonInputs,
     ScanResult, X86ScanOptions, absolute_global, absolute_pc_error, classify_gotpcrel,
-    gotpcrel_relaxable, gottpoff_relaxable, ifunc_target, pic_error, target_of, tlsdesc_relaxable,
-    tlsgd_form, tlsld_form,
+    gotpcrel_relaxable, gottpoff_relaxable, ifunc_target, nocopy_object_word, pic_error, target_of,
+    tlsdesc_relaxable, tlsgd_form, tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_sections};
@@ -307,6 +307,13 @@ impl RelocScan for X86<'_> {
                 RK_ABSDIRECT if section.writable && s.rtype() == R_X86_64_64 => {
                     out.import(global, ImportKind::AbsRef);
                 }
+                RK_ABSDIRECT
+                    if s.rtype() == R_X86_64_64
+                        && s.flags() & GF_DYNAMIC != 0
+                        && nocopy_object_word(s.cx.common, global) =>
+                {
+                    nocopy_word(out, global);
+                }
                 RK_ABSDIRECT => {
                     out.import(global, ImportKind::AbsRef);
                     out.import(global, ImportKind::Direct);
@@ -319,6 +326,17 @@ impl RelocScan for X86<'_> {
                 RK_SIZE
                     if s.flags() & GF_UNDEFINED_WEAK != 0
                         && (!s.cx.common.pic || !s.cx.common.lld && !s.shared()) => {}
+                // ld.lld under `-z text`: a read-only one takes the import's
+                // copy or canonical PLT entry, whose size the apply writes
+                // (GNU ld refuses it as a text relocation).
+                RK_SIZE
+                    if s.cx.common.lld
+                        && !s.shared()
+                        && !section.writable
+                        && s.flags() & GF_DYNAMIC != 0 =>
+                {
+                    out.import(global, ImportKind::Direct);
+                }
                 RK_SIZE => loader_sized(out, s.shndx, s.index, global),
                 RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 => {}
                 RK_TLSERR
@@ -363,6 +381,15 @@ impl RelocScan for X86<'_> {
             _ => EhField::Other,
         })
     }
+}
+
+/// GNU ld's read-only word naming a library's object under `-z nocopyreloc`
+/// ([`nocopy_object_word`]): a symbolic text relocation, not a copy.
+#[cold]
+#[inline(never)]
+fn nocopy_word(out: &mut Demands, global: GlobalId) {
+    out.import(global, ImportKind::AbsRef);
+    out.import(global, ImportKind::TextWord);
 }
 
 /// A SIZE relocation against a symbol the loader binds: a dynamic record
@@ -471,6 +498,9 @@ fn record_interposable_import(
         R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}
         R_X86_64_PLT32 | R_X86_64_PLTOFF64 => out.import(global, ImportKind::PltCall),
         R_X86_64_64 if s.shared() || section.writable => out.import(global, ImportKind::AbsRef),
+        R_X86_64_64 if s.flags & GF_DYNAMIC != 0 && nocopy_object_word(s.cx.common, global) => {
+            nocopy_word(out, global);
+        }
         R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => {
             out.import(global, ImportKind::AbsRef);
             out.import(global, ImportKind::Direct);

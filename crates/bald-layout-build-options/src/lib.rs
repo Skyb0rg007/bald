@@ -284,7 +284,15 @@ where
             allow_shlib_undefined: opts.dynamic.allow_shlib_undefined,
             lld_exports: opts.dynamic.lld_exports,
             needed: opts.dynamic.needed,
-            notext_weak_words: notext_words && pic,
+            // Under `-z text` too: the word is then refused as a text
+            // relocation, as the references do, rather than settled to 0.
+            notext_weak_words: pic
+                && bald_reloc_scan::notext_words(
+                    opts.target.arch,
+                    true,
+                    opts.dynamic.lld_exports,
+                    pic,
+                ),
         },
     };
     BuildOptions {

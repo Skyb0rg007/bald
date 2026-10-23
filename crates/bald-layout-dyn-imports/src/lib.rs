@@ -126,6 +126,9 @@ pub fn classify(
             if flags.tls() {
                 return Ok(Outcome::Skip);
             }
+            if flags.0 & RefFlags::TEXT_WORD != 0 && is_import {
+                refuse_protected_text_word(dsos, resolution, effective, global_index)?;
+            }
             let slot = if policy.shared {
                 classify_shared(global.name, symbol_type, is_import, flags)?
             } else if policy.pie && policy.arch.is_sh4() && !flags.direct() {
@@ -240,6 +243,32 @@ pub fn classify(
     }
     imports.canonical_plts = GlobalSet::from_indices(canonical, resolution.globals.len());
     Ok(imports)
+}
+
+/// GNU ld refuses an executable's read-only absolute word naming a library's
+/// protected symbol (`ImportKind::TextWord`) as it would the copy such a word
+/// asks for without `-z notext`, also where the word is a text relocation:
+/// under `-z nocopyreloc`, and in a PIE on AArch64. lld links it.
+#[cold]
+fn refuse_protected_text_word(
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+    global_index: GlobalId,
+) -> Result<()> {
+    let name = resolution.globals[global_index.index()].name;
+    if let Some(dso) = dynamic_metadata(global_index, resolution, effective)
+        .and_then(|metadata| metadata.source.dso())
+        .map(|dso| &dsos[dso.index()])
+        .filter(|dso| dso.defs.get(name).is_some_and(|symbol| symbol.protected))
+    {
+        bail!(
+            "copy relocation against non-copyable protected symbol `{}' in {}",
+            String::from_utf8_lossy(name),
+            dso.name
+        );
+    }
+    Ok(())
 }
 
 /// A canonical PLT entry gives a function its process-wide address, which

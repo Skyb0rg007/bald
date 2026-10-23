@@ -33,7 +33,8 @@ use bald_output_apply_aarch64_rare as rare;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, NarrowField, ScanInputs,
-    ScanResult, absolute_global, check_narrow_field, pic_error, symbol_name, target_is_absolute,
+    ScanResult, absolute_global, check_narrow_field, nocopy_object_word, pic_error, symbol_name,
+    target_is_absolute,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -186,11 +187,21 @@ impl RelocScan for Aarch64<'_> {
             // still bind): a symbolic dynamic relocation (process-wide
             // pointer equality). In an executable's read-only data no
             // dynamic relocation may write it, so a DSO function there
-            // takes a canonical PLT entry instead.
+            // takes a canonical PLT entry instead, and an object a copy
+            // (but for GNU ld's `-z nocopyreloc`). GNU ld refuses such a
+            // word naming a protected symbol, a text relocation too.
             R_AARCH64_ABS64 => {
                 out.absolute_word(s);
-                if !shared && !*writable {
-                    out.import_if(dso, ImportKind::Direct);
+                if !shared && let Some(global) = dso {
+                    if !*writable && !nocopy_object_word(s.cx.common, global) {
+                        out.import(global, ImportKind::Direct);
+                    } else if !*writable
+                        || !self.lld
+                            && s.cx.common.notext_words
+                            && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE == 0
+                    {
+                        out.import(global, ImportKind::TextWord);
+                    }
                 }
             }
             // An absolute field narrower than a pointer, or an address
