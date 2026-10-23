@@ -45,6 +45,10 @@ const FLAGS: &[(&str, &str)] = &[
     ("--lto-whole-program-visibility", "whole-program-visibility"),
     ("--no-lto-whole-program-visibility", ""),
     ("--thinlto-index-only", "thinlto-index-only"),
+    (
+        "--thinlto-emit-index-files",
+        "bald-thinlto-emit-index-files",
+    ),
     ("--thinlto-emit-imports-files", "thinlto-emit-imports-files"),
     ("--opt-remarks-with-hotness", "opt-remarks-with-hotness"),
     ("--lto-pgo-warn-mismatch", ""),
@@ -133,6 +137,18 @@ pub fn plugin_options(
         let Some(value) = check_value(lld, value)? else {
             return Ok(Some(Vec::new()));
         };
+        if lld == "--thinlto-prefix-replace" {
+            let fields: Vec<_> = value.split(';').collect();
+            anyhow::ensure!(
+                matches!(fields.len(), 2 | 3),
+                "{lld} expects 'old;new' or 'old;new;native' format"
+            );
+            let mut options = vec![format!("{plugin}{};{}", fields[0], fields[1])];
+            if fields.len() == 3 {
+                options.push(format!("bald-thinlto-native-prefix={value}"));
+            }
+            return Ok(Some(options));
+        }
         return Ok(Some(vec![format!("{plugin}{value}")]));
     }
     // `--thinlto-index-only=FILE` names the file the index list goes to.
@@ -230,6 +246,29 @@ mod tests {
                 .map(|value| value.to_string())
                 .ok_or_else(|| anyhow::anyhow!("missing value"))
         })
+    }
+
+    #[test]
+    fn index_options_preserve_native_prefix_as_host_metadata() {
+        assert_eq!(
+            map(&["--thinlto-prefix-replace=old;new;native"])
+                .unwrap()
+                .unwrap(),
+            [
+                "thinlto-prefix-replace=old;new",
+                "bald-thinlto-native-prefix=old;new;native"
+            ]
+        );
+        assert_eq!(
+            map(&["--thinlto-prefix-replace=old;new"]).unwrap().unwrap(),
+            ["thinlto-prefix-replace=old;new"]
+        );
+        assert!(map(&["--thinlto-prefix-replace=old"]).is_err());
+        assert!(map(&["--thinlto-prefix-replace=a;b;c;d"]).is_err());
+        assert_eq!(
+            map(&["--thinlto-emit-index-files"]).unwrap().unwrap(),
+            ["bald-thinlto-emit-index-files"]
+        );
     }
 
     #[test]

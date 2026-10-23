@@ -52,6 +52,7 @@ pub struct PluginOptions<'a> {
 
 pub struct PluginSetup<'link> {
     pub plugin: LtoPlugin<'link>,
+    pub index: Option<bald_lto_index::Plan<'link>>,
     pub gcc: bool,
     pub resolution_file: Option<tempfile::NamedTempFile>,
     pub gcc_wrapper: Option<GccLtoWrapper>,
@@ -180,6 +181,18 @@ pub fn load_plugin<'link>(
     if config.save_temps && !gcc {
         options.push("save-temps".to_owned()); // As ld.lld: LLVM's stages beside the output.
     }
+    let index = if !gcc {
+        bald_lto_index::Plan::take(
+            &plugin_path,
+            &mut options,
+            config.output,
+            config.kind.plugin_type(),
+            wrap,
+        )
+    } else {
+        options.retain(|s| !s.starts_with("bald-thinlto-"));
+        None
+    };
     let fd_policy = if gcc {
         InputFdPolicy::ReleaseAfterClaim
     } else {
@@ -204,6 +217,7 @@ pub fn load_plugin<'link>(
     }
     Ok(Some(PluginSetup {
         plugin,
+        index,
         gcc,
         resolution_file,
         gcc_wrapper,

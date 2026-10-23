@@ -1193,10 +1193,14 @@ dependencies = [
  "bald-input-elf32",
  "bald-input-libsearch",
  "bald-input-load",
+ "bald-input-parse",
  "bald-input-rank",
+ "bald-input-storage",
  "bald-input-types",
+ "bald-llvm-deplibs",
  "bald-parallel-write",
  "bald-performance-policy",
+ "bald-resolve-extract",
  "bald-resolve-types",
  "bald-symbol-pattern",
  "bytemuck",
@@ -4489,6 +4493,7 @@ dependencies = [
  "bald-input-types",
  "bald-lto",
  "bald-lto-abi",
+ "bald-lto-index",
  "tempfile",
 ]
 
@@ -4497,6 +4502,14 @@ name = "bald-lld-lto-options"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+]
+
+[[package]]
+name = "bald-llvm-deplibs"
+version = "1.0.0"
+dependencies = [
+ "bald-llvm-irsymtab",
+ "bald-test-support-bitcode",
 ]
 
 [[package]]
@@ -4693,6 +4706,15 @@ dependencies = [
  "bald-sha256",
  "libc",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-lto-index"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-lto",
  "tempfile",
 ]
 
@@ -6247,6 +6269,7 @@ dependencies = [
  "bald-env",
  "bald-error",
  "bald-gcc-lto-route",
+ "bald-lto-index",
  "bald-memory-advice",
  "bald-native-types",
  "bald-output-stage",

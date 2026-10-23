@@ -397,6 +397,7 @@ fn lazy_unit<'link>(
     // SAFETY: metadata teardown does not read borrowed input.
     Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
         arena.boxed_borrowed(MemberUnit {
+            has_deplibs: scan.has_deplibs,
             name,
             archive_name_len,
             rank,
@@ -713,14 +714,13 @@ fn expand_archive<'link>(
                     (archive_name_len, rank),
                 );
             }
-            // Neither ELF nor bitcode: a README, an empty file, a BSD
-            // `__.SYMDEF` index. ld.bfd and mold ignore such members (lld
-            // warns), and none can define a symbol, so it never extracts.
+            // Foreign members cannot define an ELF symbol and never extract.
             let foreign = !member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data);
             if foreign || (rlib && member.name.ends_with("(lib.rmeta)")) {
                 // SAFETY: metadata teardown does not read borrowed input.
                 return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
                     arena.boxed_borrowed(MemberUnit {
+                        has_deplibs: false,
                         name: member.name,
                         archive_name_len,
                         rank,

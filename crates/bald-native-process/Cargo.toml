@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-index = { path = "../bald-lto-index" }
 bald-alloc-pages = { path = "../bald-alloc-pages" }
 bald-native-types = { path = "../bald-native-types" }
 bald-env = { path = "../bald-env" }
