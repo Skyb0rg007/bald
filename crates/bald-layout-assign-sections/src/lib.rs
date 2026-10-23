@@ -87,8 +87,7 @@ fn order_sections(
         .collect();
     let mut script_anchors = Vec::new();
     match script {
-        // Script order, with the sections it never named slotted in by their
-        // ordinary rank (see `script::order_keys`).
+        // Slot orphans into script order by their ordinary rank.
         Some(sc) if sc.insert().is_none() => {
             let fed = fed_sections(outsecs, placements);
             report_orphans(diagnostics, sc, outsecs, &fed, orphan_handling)?;
@@ -97,8 +96,7 @@ fn order_sections(
             order.sort_by_key(|section| keys[section.index()]);
             bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
         }
-        // An INSERT script only adds sections: rank the image as usual, then
-        // move the script's own sections to where its INSERT points.
+        // INSERT moves script sections after ordinary ranking.
         script => {
             order.sort_by_key(|id| {
                 let sec = &outsecs[id.index()];
@@ -112,9 +110,7 @@ fn order_sections(
             }
         }
     }
-    // The TLS template image must start aligned to the whole segment's alignment (e.g.
-    // .tbss may be more aligned than .tdata), or TP-relative offsets computed from
-    // align_up(vaddr + memsz, align) would be wrong at runtime.
+    // The TLS template must honor both .tdata and .tbss alignment.
     let tls_align = outsecs
         .iter()
         .filter(|s| s.flags & SHF_TLS != 0)
@@ -236,7 +232,14 @@ fn assign_addresses(
     let (mut vaddr, mut off) = if headerless {
         (base, align_up(headers_size, page))
     } else {
-        (base + headers_size, headers_size)
+        (
+            base.checked_add(headers_size).ok_or_else(|| {
+                bald_error::invalid_invocation(
+                    "image base plus ELF headers overflows the address space",
+                )
+            })?,
+            headers_size,
+        )
     };
     let mut relro_start = None;
     let mut relro_end = 0;
@@ -609,17 +612,14 @@ pub fn prepare<'link>(
     // RELRO is page-granular padding the linker inserts. A replacing script owns the addresses,
     // so none is padded into existence: `DATA_SEGMENT_RELRO_END` says where one ends.
     let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
-    // A static image protects its region too, as in ld and lld; a raw
-    // image's follows ld's script (`ld_relro`) instead.
+    // Raw images use script RELRO; static ELF images protect it too.
     let relro_enabled = relro
         && match replacing_script {
             Some(sc) => sc.marks_relro_end(),
             None => dyn_info.is_some() || !opts.headerless,
         };
     let note_groups = note_groups(&outsecs, &order);
-    // The built-in layout has a RELRO region only if a section belongs in
-    // it: `-z rodynamic` leaves `.dynamic` read-only, and without `-z now`
-    // a library's `.got.plt` stays writable.
+    // Only reserve built-in RELRO if a nonempty section belongs to it.
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
             || order.iter().any(|&id| {

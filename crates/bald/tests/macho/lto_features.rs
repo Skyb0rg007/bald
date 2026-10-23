@@ -24,7 +24,7 @@ fn apple_bitcode_reports_missing_compatible_backend_without_aborting() {
     // Hide xcrun even on a Mac with Xcode. This exercises backend absence
     // on every host without depending on its installed compiler versions.
     let output = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-static", "-arch", "arm64"])
+        .args(["--no-fork", "-static", "-e", "_main", "-arch", "arm64"])
         .arg(&bitcode)
         .arg("-o")
         .arg(t.path("out"))
@@ -443,7 +443,7 @@ fn map_flag_is_not_parsed_as_an_emulation() {
     let o = t.cc("mapf.c", "int _start(void){ return 0; }\n");
     let mp = t.path("out.map");
     let mp_s = mp.display().to_string();
-    t.link_ok(&[&o], &["-map", &mp_s, "-static"]);
+    t.link_ok(&[&o], &["-map", &mp_s, "-static", "-e", "__start"]);
 }
 
 /// `-ObjC` pulls archive members carrying Objective-C metadata, recognised by

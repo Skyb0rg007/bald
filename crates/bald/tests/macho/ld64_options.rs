@@ -254,15 +254,7 @@ fn other_platform_version_min_options_set_the_platform() {
 /// private extern, as Apple `ld` leaves it.
 #[test]
 fn single_symbol_export_control() {
-    let Some((_t, exe)) = link(
-        false,
-        &[
-            "-exported_symbol",
-            "_main",
-            "-unexported_symbol",
-            "_exported_fn",
-        ],
-    ) else {
+    let Some((_t, exe)) = link(false, &["-exported_symbol", "_main"]) else {
         return;
     };
     let exports = exports_text(&exe);
@@ -289,7 +281,15 @@ fn oso_prefix_trims_object_paths() {
     let prefix = format!("{}/", t.dir.path().display());
     let exe = t.link_ok(
         &[&object],
-        &["-arch", "arm64", "-static", "-oso_prefix", &prefix],
+        &[
+            "-arch",
+            "arm64",
+            "-static",
+            "-e",
+            "_main",
+            "-oso_prefix",
+            &prefix,
+        ],
     );
     let stabs = nm_with(&["-pa"], &exe);
     let oso = stabs.lines().find(|line| line.contains(" OSO ")).unwrap();
@@ -330,6 +330,8 @@ fn search_dylibs_first_prefers_any_dylib() {
             "-arch",
             "arm64",
             "-static",
+            "-e",
+            "_main",
             "-L",
             archive_dir.to_str().unwrap(),
             "-L",
@@ -796,7 +798,7 @@ fn executable_without_dylibs_needs_static() {
     let (_, output) = t.link(&[&object], &["-arch", "arm64"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("-static"));
-    t.link_ok(&[&object], &["-arch", "arm64", "-static"]);
+    t.link_ok(&[&object], &["-arch", "arm64", "-static", "-e", "_main"]);
 }
 
 /// Chained fixups from macOS 12 on arm64 and 13 on x86_64, as Apple `ld`

@@ -29,6 +29,7 @@ pub const CPU_SUBTYPE_ARM64_ALL: i32 = 0;
 pub const MH_OBJECT: u32 = 0x1;
 pub const MH_EXECUTE: u32 = 0x2;
 pub const MH_DYLIB: u32 = 0x6;
+pub const MH_DYLIB_STUB: u32 = 0x9;
 /// A loadable module: dlopen'd rather than linked against, so it needs no
 /// install name and nothing records a dependency on it. Python extension
 /// modules and most macOS plugins are built this way (`-bundle`).

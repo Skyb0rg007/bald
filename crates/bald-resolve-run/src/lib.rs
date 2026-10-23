@@ -58,6 +58,7 @@ struct ExplicitDefinitionInputs<'a, 'link> {
     script_symbols: &'a [(&'a str, bool, bool)],
     script_reads: &'a ScriptReads<'a>,
     undefined: &'a [String],
+    version_nodes: &'a [bald_version_script::VersionNode],
 }
 /// Script expression reads are references that take up `PROVIDE` definitions.
 #[derive(Default)]
@@ -213,22 +214,44 @@ fn inject_explicit_definitions<'link>(
             let name = arena.aligned_copy(name.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
-            global.def = Definition::Absolute(*value);
+            global.def = Definition::Absolute {
+                value: *value,
+                size: 0,
+                sym_type: 0,
+                version_name: false,
+            };
             global.value = SymbolValue::resolved(*value);
             global.rank = RANK_STRONG;
         }
         let (just_symbols, gnu) = inputs.just_symbols;
-        for (name, value, absolute) in just_symbols {
-            let name = arena.aligned_copy(name);
+        for symbol in just_symbols {
+            let name = arena.aligned_copy(&symbol.name);
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
             let files = inputs.files;
             errors.extend(bald_resolve_defsym::bind_just_symbol(
-                global,
-                (*value, *absolute),
-                files,
-                gnu,
+                global, symbol, files, gnu,
             ));
+        }
+        for node in inputs.version_nodes {
+            let Some(name) = &node.name else { continue };
+            let name = arena.aligned_copy(name.as_bytes());
+            let index = intern_extra(shards, globals, name_hash_keys, name);
+            let global = &mut globals[index.index()];
+            let borrowed = bald_resolve_defsym::JustSymbol {
+                name: Vec::new(),
+                value: 0,
+                absolute: true,
+                size: 0,
+                sym_type: bald_elf_types::STT_OBJECT,
+            };
+            if let Some(error) =
+                bald_resolve_defsym::bind_just_symbol(global, &borrowed, inputs.files, true)
+            {
+                errors.push(error.replace("a --just-symbols file", "the version script"));
+            } else if let Definition::Absolute { version_name, .. } = &mut global.def {
+                *version_name = true;
+            }
         }
         let mut taken = FxHashSet::default();
         for &(name, provide, _hidden) in inputs.script_symbols {
@@ -676,6 +699,9 @@ pub fn resolve_finish<'link>(
         lld_duplicates,
         standard_symbols,
     } = inputs;
+    let version_nodes = version_script
+        .filter(|_| dynamic && !relocatable && !symbols.ld_lld)
+        .map_or(&[][..], |script| script.nodes.as_slice());
     // Bound pending insertions before filling the final global table.
     let spare = [
         defsyms.len(),
@@ -684,6 +710,10 @@ pub fn resolve_finish<'link>(
         script_reads.provides.len(),
         undefined_names.len(),
         defsym_aliases.len(),
+        version_nodes
+            .iter()
+            .filter(|node| node.name.is_some())
+            .count(),
     ]
     .into_iter()
     .fold(
@@ -728,6 +758,7 @@ pub fn resolve_finish<'link>(
             script_symbols,
             script_reads,
             undefined: undefined_names,
+            version_nodes,
         },
         &mut errors,
     );

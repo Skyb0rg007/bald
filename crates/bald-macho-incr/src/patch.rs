@@ -30,6 +30,7 @@ pub struct PatchRequest<'a, 'link, 'cache> {
     /// change when no retained address consumer prevents it.
     pub required: &'a [&'a str],
     pub entry: Option<&'a str>,
+    pub static_executable: bool,
     pub init: Option<&'a str>,
 }
 
@@ -90,7 +91,7 @@ pub fn patch(
     let entry = request
         .entry
         .map(|name| {
-            bald_macho_core::entry_candidates(name)
+            bald_macho_core::entry_candidates(name, request.static_executable)
                 .into_iter()
                 .find(|name| {
                     state.global(name).is_some_and(|g| {
@@ -310,7 +311,7 @@ pub fn patch(
     }
     bald_macho_incr_objc::prepare(&mut mini, &state, &new_imports)?;
     if let Some((requested, selected)) = request.entry.zip(entry.as_deref()) {
-        for name in bald_macho_core::entry_candidates(requested) {
+        for name in bald_macho_core::entry_candidates(requested, request.static_executable) {
             if name == selected {
                 break;
             }

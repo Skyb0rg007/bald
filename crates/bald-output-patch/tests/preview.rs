@@ -142,3 +142,91 @@ fn bounded_reads_match_native_window_gap_and_resize_execution() {
         }
     }
 }
+
+#[test]
+fn window_queries_match_native_execution_at_dense_and_empty_boundaries() {
+    let size = 65_536;
+    let mut dense = Vec::new();
+    for start in (0..size).step_by(16) {
+        dense.push(PatchWindow {
+            start,
+            end: start + 8,
+        });
+        dense.push(PatchWindow {
+            start: start + 8,
+            end: start + 8,
+        });
+    }
+    for windows in [
+        Vec::new(),
+        vec![PatchWindow {
+            start: 0,
+            end: size,
+        }],
+        dense[..16].to_vec(),
+        dense[..17].to_vec(),
+        dense,
+    ] {
+        let mut original = image(false, false);
+        original.resize(0x200 + size, 0x5a);
+        bald_test_support_base::bytes::write_word(&mut original, 160, 8, size as u64, false);
+        for (i, byte) in original[0x200..].iter_mut().enumerate() {
+            *byte = (i * 29 + 0x5a) as u8;
+        }
+        let mut patch = file(
+            PatchMode::Window {
+                windows,
+                zero_to: 0,
+            },
+            size as u64,
+        );
+        patch.data = (0..size).map(|i| (i * 17) as u8).collect();
+        patch.input_size = size as u64;
+        let plan = PatchPlan {
+            lld: false,
+            repairs: Vec::new(),
+            originals: vec![FieldWrite {
+                target: bald_input_cache_patch::FieldTarget::Section,
+                output_offset: 0x200,
+                value: 0xfa1e0ff3,
+                width: 4,
+            }],
+            code_rewrites: Vec::new(),
+            files: vec![patch],
+            build_id: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out");
+        std::fs::write(&path, &original).unwrap();
+        let transaction = OutputTransaction::default();
+        bald_output_patch::patch_output_mode(&path, &plan, &transaction, OutputMode::Regular)
+            .unwrap();
+        transaction.commit().unwrap();
+        let actual = std::fs::read(&path).unwrap();
+        for reads in [1, 1024] {
+            let preview = Preview::for_reads(&original, &plan, reads).unwrap();
+            let mut starts = vec![
+                0,
+                0x1ff,
+                0x200,
+                0x201,
+                0x207,
+                0x208,
+                0x20f,
+                0x210,
+                actual.len(),
+            ];
+            starts.extend((0..1000).map(|i| 0x200 + (i * 811 % size)));
+            for start in starts {
+                for count in [0, 1, 4, 8, 9, 16, 31, 256, size] {
+                    let end = (start + count).min(actual.len());
+                    assert_eq!(
+                        preview.read(start..end).unwrap(),
+                        actual[start..end],
+                        "reads={reads}, start={start}, end={end}"
+                    );
+                }
+            }
+        }
+    }
+}

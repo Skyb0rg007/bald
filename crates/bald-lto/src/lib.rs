@@ -150,11 +150,6 @@ struct CallbackContext {
     host: *mut HostState,
 }
 
-/// A plugin keeps its link's state in its own globals (dlopen hands every
-/// load of one path the same image), so links in one process take turns with
-/// it: each `LtoPlugin` holds this from load until it is torn down.
-static PLUGIN_SESSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 thread_local! {
     /// The GNU plugin ABI does not carry host context through its callbacks.
     /// Plugins invoke them synchronously on the linker thread, so publish only
@@ -581,9 +576,7 @@ impl<'link> LtoPlugin<'link> {
         }
         Self::prepare_runtime()?;
         bald_lto_input_fd::raise_fd_limit(); // Claimed descriptors stay open.
-        let session = PLUGIN_SESSION
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let session = bald_dynamic_library::library::plugin_session(PathBuf::from(path));
         let cpath = CString::new(path)?;
         // SAFETY: `cpath` is a live NUL-terminated path; the successful handle
         // is immediately installed in `LtoPlugin` for teardown on every path.

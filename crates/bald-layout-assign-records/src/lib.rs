@@ -177,6 +177,13 @@ pub fn localize_script_records(
     use rayon::prelude::*;
     let localize = |index: usize, symbol: &mut Sym, name: &[u8]| {
         if !symbol.is_undef()
+            && !matches!(
+                globals[index].def,
+                Definition::Absolute {
+                    version_name: true,
+                    ..
+                }
+            )
             && script
                 .classify_global(globals, index, name, false)
                 .is_none()

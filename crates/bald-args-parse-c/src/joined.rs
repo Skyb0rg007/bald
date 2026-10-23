@@ -28,8 +28,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-plugin-opt=") => {
             state
                 .elf_link
-                .plugin_opts
-                .push(s["-plugin-opt=".len()..].to_string());
+                .push_plugin_option(s["-plugin-opt=".len()..].to_string(), state.common.lld);
         }
         s if s.starts_with("--hash-style=") || s.starts_with("-hash-style=") => {
             state.elf_layout.hash_style = parse_hash_style(s.rsplit_once('=').unwrap().1)?;

@@ -291,7 +291,7 @@ impl<'a, 'link> Owners<'a, 'link> {
             Definition::WeakUndef | Definition::DeferredUndef => {
                 Provider::File(*self.claims.get(&global)?)
             }
-            Definition::LinkerDefined | Definition::Absolute(_) => Provider::Internal,
+            Definition::LinkerDefined | Definition::Absolute { .. } => Provider::Internal,
         })
     }
 }

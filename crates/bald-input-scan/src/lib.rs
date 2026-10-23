@@ -203,11 +203,16 @@ pub struct MemberScan<'link> {
     pub metadata: &'link [GsymMeta],
     pub is_lto: bool,
     pub summary_known: bool,
+    pub has_deplibs: bool,
 }
 
-const _: [();
-    std::mem::size_of::<(&'static [LazySym<'static>], &'static [GsymMeta], bool, bool)>()] =
-    [(); std::mem::size_of::<MemberScan<'static>>()];
+const _: [(); std::mem::size_of::<(
+    &'static [LazySym<'static>],
+    &'static [GsymMeta],
+    bool,
+    bool,
+    bool,
+)>()] = [(); std::mem::size_of::<MemberScan<'static>>()];
 
 #[inline]
 fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
@@ -315,6 +320,7 @@ fn scan_member_impl<'link>(
         return Ok(MemberScan {
             symbols: summary.map_or(&[], |summary| summary.0),
             metadata: summary.map_or(&[], |summary| summary.1),
+            has_deplibs: false,
             is_lto: true,
             summary_known: summary.is_some(),
         });
@@ -328,10 +334,12 @@ fn scan_member_impl<'link>(
     // object — a fat LTO member the plugin declines joins the extraction
     // fixpoint like any other member.
     let mut lto = false;
+    let mut has_deplibs = false;
     let mut lto_symtabs: Vec<&[u8]> = Vec::new();
     let mut symtab_section = None;
     let mut extended_indices = None;
     for (i, sh) in view.sections().enumerate() {
+        has_deplibs |= sh.section_type() == bald_elf_types::SHT_LLVM_DEPENDENT_LIBRARIES;
         // Names sit scattered through a cold section-name table; fetch the
         // name a few headers ahead.
         if let Some(ahead) = view.section(i + SECTION_NAME_AHEAD)
@@ -370,6 +378,7 @@ fn scan_member_impl<'link>(
         && let Some(summary) = scan_gcc_lto_symbols(storage, name_hash_keys, &lto_symtabs)
     {
         return Ok(MemberScan {
+            has_deplibs,
             symbols: summary.0,
             metadata: summary.1,
             is_lto: true,
@@ -493,6 +502,7 @@ fn scan_member_impl<'link>(
         meta = globals;
     }
     Ok(MemberScan {
+        has_deplibs,
         symbols: syms,
         metadata: meta,
         is_lto: lto,

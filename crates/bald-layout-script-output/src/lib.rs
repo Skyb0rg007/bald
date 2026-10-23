@@ -57,7 +57,16 @@ pub fn phdr_members(
             .collect::<Result<_>>()
             .map(Some)
     };
-    let mut current: Vec<usize> = Vec::new();
+    let mut current = sc
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            Command::Output(os) if !os.phdrs.is_empty() => Some(assigned(os)),
+            _ => None,
+        })
+        .transpose()?
+        .flatten()
+        .unwrap_or_default();
     // The script commands read so far: a description that came out empty
     // has no output section, but its `:phdr` still carries over to the
     // sections after it, as in ld.
@@ -232,8 +241,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             paddr = paddr.saturating_sub(offset - back);
             offset = back;
             file_end = file_end.max(head_len);
-            mem_end = mem_end.max(vaddr + head_len);
-            lma_end = lma_end.max(paddr + head_len);
+            mem_end = mem_end.max(vaddr + head_len - back);
+            lma_end = lma_end.max(paddr + head_len - back);
         }
         let env = LayoutEnv {
             assignment: None,

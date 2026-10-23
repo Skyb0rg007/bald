@@ -10,6 +10,16 @@ use bald_resolve_types::{
     merge_visibility, start_stop_target,
 };
 
+/// A definition borrowed from a `--just-symbols` ELF symbol table.
+#[derive(Debug, PartialEq, Eq)]
+pub struct JustSymbol {
+    pub name: Vec<u8>,
+    pub value: u64,
+    pub size: u64,
+    pub sym_type: u8,
+    pub absolute: bool,
+}
+
 /// The `--defsym alias=target` pairs, whether the link is `-r`, and
 /// whether it gives commons their slots (`-d` under `-r`).
 #[derive(Clone, Copy)]
@@ -138,6 +148,9 @@ pub fn resolve_defsym_aliases<'link>(
                 } else {
                     definition
                 };
+                if let Definition::Absolute { version_name, .. } = &mut global.def {
+                    *version_name = false;
+                }
                 global.value = value;
                 global.rank = RANK_STRONG;
                 if inherit_visibility {
@@ -173,10 +186,11 @@ pub fn resolve_defsym_aliases<'link>(
 /// unless that one is absolute with the same value. Returns the error.
 pub fn bind_just_symbol(
     global: &mut Global<'_>,
-    (value, absolute): (u64, bool),
+    borrowed: &JustSymbol,
     files: &[bald_input_types::FileRef<'_>],
     gnu: bool,
 ) -> Option<String> {
+    let (value, absolute) = (borrowed.value, borrowed.absolute);
     let replace = global.rank == RANK_UNDEF || gnu && global.rank < RANK_STRONG;
     if !replace {
         let Definition::Section(reference) = global.def else {
@@ -193,7 +207,12 @@ pub fn bind_just_symbol(
             )
         });
     }
-    global.def = Definition::Absolute(value);
+    global.def = Definition::Absolute {
+        value,
+        size: borrowed.size,
+        sym_type: borrowed.sym_type,
+        version_name: false,
+    };
     global.value = bald_input_types::SymbolValue::resolved(value);
     global.rank = RANK_STRONG;
     None

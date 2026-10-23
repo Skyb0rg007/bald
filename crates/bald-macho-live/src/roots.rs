@@ -146,10 +146,6 @@ fn is_root(section: &MachoSection) -> bool {
         "__mod_init_func"
             | "__mod_term_func"
             | "__init_offsets"
-            | "__thread_vars"
-            | "__thread_data"
-            | "__thread_bss"
-            | "__thread_ptrs"
             | "__compact_unwind"
             | "__eh_frame"
     )

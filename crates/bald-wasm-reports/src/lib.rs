@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod reports;
+pub mod trace;
 
 use bald_wasm_options::Options;
 

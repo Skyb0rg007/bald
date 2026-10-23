@@ -48,8 +48,12 @@ pub fn finalize_global_flags(
             global_flags[copy.global.index()] |= GF_BASE_REL;
         }
     }
-    for gidx in preemptible.iter() {
-        global_flags[gidx.index()] &= !GF_BASE_REL;
+    // With .dynamic discarded there is no loader choosing an interposed
+    // address. Keep the scan's locally bound, base-relative classification.
+    if dynamic.is_some() {
+        for gidx in preemptible.iter() {
+            global_flags[gidx.index()] &= !GF_BASE_REL;
+        }
     }
 
     #[cfg(debug_assertions)]

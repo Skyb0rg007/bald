@@ -599,7 +599,7 @@ fn regular_definition_available<'link>(
                 Definition::Section(_)
                     | Definition::Common { .. }
                     | Definition::LinkerDefined
-                    | Definition::Absolute(_)
+                    | Definition::Absolute { .. }
             )
         });
     }
@@ -628,7 +628,7 @@ fn regular_definition_available<'link>(
             }
         }
         Definition::Common { .. } => state.available_regular_defs.contains(name),
-        Definition::LinkerDefined | Definition::Absolute(_) => true,
+        Definition::LinkerDefined | Definition::Absolute { .. } => true,
         _ => false,
     }
 }

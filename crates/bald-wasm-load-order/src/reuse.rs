@@ -68,6 +68,9 @@ fn valid(order: &Order, input: &Input<'_>) -> bool {
             .all(|&member| member < input.positions.len())
 }
 pub fn order(input: &Input<'_>, session: Option<&Session>) -> Order {
+    if input.trace {
+        return crate::load_order::order(input);
+    }
     let key = session.and_then(|_| proof(input));
     if let Some((session, key)) = session.zip(key)
         && let Some(bytes) = session.probe_plan("archive-order", key)
