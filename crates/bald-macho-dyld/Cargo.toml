@@ -17,3 +17,10 @@ rayon.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "export_trie"
+harness = false
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc.workspace = true

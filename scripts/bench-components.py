@@ -91,6 +91,14 @@ BASE_RELOC_CASES = [
     )
 ]
 
+EXPORT_TRIE_CASES = [
+    ("export_trie", case, iterations)
+    for case, iterations in (
+        ("1-single", 100_000), ("1-small", 1000), ("1-large", 30),
+        ("4-large", 30), ("1-prefix", 30), ("4-prefix", 30),
+        ("1-reexports", 50), ("4-reexports", 50),
+    )
+]
 
 ANDROID_CASES = [
     ("aps2", case, 20)
@@ -115,7 +123,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -126,7 +134,8 @@ def main():
     cases = {"core": CASES, "temporal": TEMPORAL_CASES, "elf": ELF_CASES,
              "gdb": GDB_CASES, "rewrite": REWRITE_CASES, "relr": RELR_CASES,
              "partition": PARTITION_CASES, "android": ANDROID_CASES,
-             "pdb-index": PDB_INDEX_CASES, "base-reloc": BASE_RELOC_CASES, "leb": LEB_CASES}[args.suite]
+             "pdb-index": PDB_INDEX_CASES, "base-reloc": BASE_RELOC_CASES,
+             "leb": LEB_CASES, "export-trie": EXPORT_TRIE_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}

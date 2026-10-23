@@ -250,6 +250,11 @@ struct TrieNode<'a> {
     offset: usize,
 }
 
+struct NodeSize {
+    fixed: usize,
+    total: usize,
+}
+
 pub fn encode_exports_reusing(
     exports: Vec<Export<'_>>,
     reuse: Option<&bald_relink_reuse::Session>,
@@ -312,28 +317,40 @@ pub fn encode_exports(exports: Vec<Export<'_>>) -> Vec<u8> {
     let sorted: Vec<&Export<'_>> = order.iter().map(|&(_, index)| &exports[index]).collect();
     let mut nodes = build_trie(&sorted);
 
+    // Only child-offset widths vary during layout. Cache terminal and edge
+    // label sizes once instead of recomputing them on every fixed-point pass.
+    let size_of = |node: &TrieNode<'_>| NodeSize {
+        fixed: fixed_node_size(node),
+        total: 0,
+    };
+    let mut sizes: Vec<NodeSize> = if nodes.len() < RUN {
+        nodes.iter().map(size_of).collect()
+    } else {
+        nodes.par_iter().map(size_of).collect()
+    };
+
     // Each pass sizes every node from the previous pass's child offsets,
     // then lays them out in order. Offsets only grow, and a pass that moves
     // none is a fixed point: every size agrees with the offsets it read.
-    let mut sizes = vec![0usize; nodes.len()];
     let encoded_size = loop {
         sizes
             .par_iter_mut()
             .enumerate()
-            .for_each(|(index, size)| *size = node_size(&nodes, index));
+            .for_each(|(index, size)| size.total = node_size(&nodes, index, size.fixed));
         let mut offset = 0usize;
         let mut changed = false;
-        for (node, &size) in nodes.iter_mut().zip(&sizes) {
+        for (node, size) in nodes.iter_mut().zip(&sizes) {
             if node.offset != offset {
                 node.offset = offset;
                 changed = true;
             }
-            offset += size;
+            offset += size.total;
         }
         if !changed {
             break offset;
         }
     };
+    drop(sizes);
     // Nodes are laid out in index order, so runs of them serialize
     // independently and concatenate.
     const RUN: usize = 4096;
@@ -342,7 +359,8 @@ pub fn encode_exports(exports: Vec<Export<'_>>) -> Vec<u8> {
     let mut rest = &mut out[..encoded_size];
     for first in (0..nodes.len()).step_by(RUN) {
         let last = (first + RUN).min(nodes.len());
-        let (piece, tail) = rest.split_at_mut(sizes[first..last].iter().sum());
+        let end = nodes.get(last).map_or(encoded_size, |node| node.offset);
+        let (piece, tail) = rest.split_at_mut(end - nodes[first].offset);
         pieces.push((first..last, piece));
         rest = tail;
     }
@@ -469,15 +487,23 @@ fn terminal_size(terminal: Option<(u64, u64, &[u8])>) -> usize {
     })
 }
 
-fn node_size(nodes: &[TrieNode], i: usize) -> usize {
-    let n = &nodes[i];
+fn fixed_node_size(n: &TrieNode<'_>) -> usize {
     let term = terminal_size(n.terminal);
     uleb_size(term as u64)
         + term
         + 1
         + n.edges
             .iter()
-            .map(|(edge, child)| edge.len() + 1 + uleb_size(nodes[*child].offset as u64))
+            .map(|(edge, _)| edge.len() + 1)
+            .sum::<usize>()
+}
+
+fn node_size(nodes: &[TrieNode], i: usize, fixed: usize) -> usize {
+    fixed
+        + nodes[i]
+            .edges
+            .iter()
+            .map(|(_, child)| uleb_size(nodes[*child].offset as u64))
             .sum::<usize>()
 }
 
