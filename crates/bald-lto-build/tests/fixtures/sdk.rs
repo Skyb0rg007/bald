@@ -6,10 +6,18 @@ fn main() {
     let executable = std::env::current_exe().unwrap();
     let bin = executable.parent().unwrap();
     let root = bin.parent().unwrap();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
     if executable.file_stem().unwrap() == "llvm-config" {
+        if args.first().is_some_and(|arg| arg == "--quote-paths") {
+            args.remove(0);
+        }
         let value = match args[0].as_str() {
             "--version" => "23.1.0".to_owned(),
+            "--host-target" => std::env::var("BALD_MOCK_HOST").unwrap_or_else(|_| {
+                if cfg!(windows) { "x86_64-pc-windows-msvc" } else if cfg!(target_os = "macos") {
+                    "aarch64-apple-darwin"
+                } else { "x86_64-unknown-linux-gnu" }.into()
+            }),
             "--shared-mode" => {
                 std::env::var("BALD_MOCK_SHARED").unwrap_or_else(|_| "shared".into())
             }
@@ -20,8 +28,8 @@ fn main() {
             "--system-libs" => "".to_owned(),
             "--cxxflags" => format!(
                 "-I\"{}\" -L\"{}\" -lLLVM-23",
-                root.join("include").display(),
-                root.join("lib").display()
+                root.join("include").display().to_string().replace('\\', "/"),
+                root.join("lib").display().to_string().replace('\\', "/")
             ),
             other => panic!("unexpected llvm-config request {other}"),
         };

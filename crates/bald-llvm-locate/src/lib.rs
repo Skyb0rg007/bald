@@ -396,6 +396,9 @@ mod tests {
         assert_eq!(major_of_file(&plugin), Some(18));
         std::fs::write(&plugin, b"\x7fELF\0libLLVM-17.so\0").unwrap();
         assert_eq!(major_of_file(&plugin), Some(17));
+        let dll = usr.join("bin/libLTO.dll");
+        std::fs::write(&dll, b"MZ\0libLLVM-18.dll\0").unwrap();
+        assert_eq!(major_of_file(&dll), Some(18));
         // A static build names no libLLVM: the newest resource directory.
         std::fs::write(&plugin, b"\x7fELF\0libc.so.6\0").unwrap();
         assert_eq!(major_of_file(&plugin), Some(19));

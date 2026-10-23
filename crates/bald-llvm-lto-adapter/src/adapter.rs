@@ -218,6 +218,19 @@ impl Options {
                 }
             }
         }
+        let manifest = bald_lto_built::bundle::manifest()?;
+        probe(&manifest)?;
+        match bald_lto_built::bundle::find(&manifest, version, runtime.image()) {
+            Ok(Some(path)) => {
+                probe(&path)?;
+                match Compiler::open(&path, runtime) {
+                    Ok(_) => return Ok(path),
+                    Err(error) => skip(&path, error),
+                }
+            }
+            Ok(None) => {}
+            Err(error) => skip(&manifest, error),
+        }
         if let Some(path) = bald_lto_built::builtin::helper(version)? {
             probe(&path)?;
             match Compiler::open(&path, runtime) {
@@ -263,8 +276,7 @@ fn helper_message(version: &str, library: &Path, skipped: &[String]) -> String {
     let embedded = if bald_lto_built::builtin::embedded() {
         ""
     } else {
-        "; this bald embeds no helper, as no shared LLVM development SDK was found when it \
-         was built"
+        "; this bald embeds no LLVM LTO helper"
     };
     format!(
         "LTO requires a shared helper matching libLTO {} ({version}); build one with \
@@ -479,7 +491,7 @@ mod tests {
         assert!(message.contains("llvm-<major>-dev"), "{message}");
         assert!(!message.contains("cargo run"), "{message}");
         assert_eq!(
-            message.contains("embeds no helper"),
+            message.contains("embeds no LLVM LTO helper"),
             !bald_lto_built::builtin::embedded(),
             "{message}"
         );

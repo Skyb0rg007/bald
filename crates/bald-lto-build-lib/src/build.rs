@@ -1,7 +1,6 @@
 use crate::options::Options;
 use anyhow::{Context, Result, ensure};
 use std::{
-    ffi::OsString,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -27,63 +26,6 @@ impl Sdk<'_> {
             String::from_utf8_lossy(&output.stderr)
         );
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
-    }
-
-    fn flags(&self) -> Result<Vec<OsString>> {
-        #[cfg(windows)]
-        {
-            let libdir = PathBuf::from(self.config(&["--libdir"])?);
-            let mut flags: Vec<OsString> = vec![
-                format!("-I{}", self.config(&["--includedir"])?).into(),
-                "-D__STDC_CONSTANT_MACROS".into(),
-                "-D__STDC_FORMAT_MACROS".into(),
-                "-D__STDC_LIMIT_MACROS".into(),
-                "-fms-runtime-lib=dll".into(),
-                "-Xclang".into(),
-                "-fno-dllexport-inlines".into(),
-                "-Xlinker".into(),
-                "/nodefaultlib:libcmt".into(),
-            ];
-            for name in self
-                .config(&["--libnames", "lto", "all-targets"])?
-                .split_whitespace()
-            {
-                flags.push(libdir.join(Path::new(name).with_extension("lib")).into());
-            }
-            flags.extend(
-                self.config(&["--system-libs"])?
-                    .split_whitespace()
-                    .map(Into::into),
-            );
-            Ok(flags)
-        }
-        #[cfg(not(windows))]
-        {
-            let text = self.config(&[
-                "--cxxflags",
-                "--ldflags",
-                "--system-libs",
-                "--libs",
-                "--link-shared",
-                "lto",
-                "all-targets",
-            ])?;
-            let mut flags: Vec<OsString> = shlex::split(&text)
-                .context("llvm-config returned malformed shell quoting")?
-                .into_iter()
-                .map(Into::into)
-                .collect();
-            flags.extend([
-                "-Xlinker".into(),
-                "-rpath".into(),
-                "-Xlinker".into(),
-                self.config(&["--libdir"])?.into(),
-            ]);
-            if cfg!(target_os = "macos") {
-                flags.push("-Wl,-headerpad_max_install_names".into());
-            }
-            Ok(flags)
-        }
     }
 }
 
@@ -151,8 +93,10 @@ pub fn helper(
         }
     };
     let mut command = Command::new(&compiler);
-    command.args([sources.join("main.cpp"), sources.join("metadata.cpp")]);
-    command.args(sdk.flags()?).args(["-std=c++17", "-O2"]);
+    command.args(["main.cpp", "metadata.cpp"].map(|name| crate::flags::path(&sources.join(name))));
+    command
+        .args(crate::flags::compiler(&options.llvm_config)?)
+        .args(["-std=c++17", "-O2"]);
     if cfg!(target_os = "macos") {
         command
             .arg("-dynamiclib")
@@ -164,7 +108,7 @@ pub fn helper(
             command.arg("-fPIC");
         }
     }
-    command.arg("-o").arg(&temporary);
+    command.arg("-o").arg(crate::flags::path(&temporary));
     let (status, diagnostics) = if options.quiet {
         let result = command.output();
         let result = result.with_context(|| format!("cannot run C++ compiler {compiler:?}"))?;

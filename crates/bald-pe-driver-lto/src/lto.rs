@@ -153,6 +153,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             &std::env::var_os("PATH").unwrap_or_default(),
             &[
                 "LTO.dll",
+                "libLTO.dll",
                 "../lib/libLTO.dylib",
                 "../lib/libLTO.so",
                 "libLTO.so",
@@ -180,6 +181,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     /// Opens libLTO for the first bitcode file, `bytes` (perhaps a thin
     /// archive member), and the rest of the link's inputs.
     fn session(&mut self, bytes: &[u8]) -> Result<&Session> {
+        Session::require_support()?;
         if self.session.is_none() {
             let library = if let Some(path) = &self.library {
                 path.clone()

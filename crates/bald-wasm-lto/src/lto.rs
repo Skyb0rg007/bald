@@ -91,6 +91,7 @@ impl<'a> Lto<'a> {
     }
     /// Opens libLTO for the first bitcode file, `bytes`, and the inputs noted.
     fn session(&mut self, opts: &crate::Options, bytes: &[u8]) -> Result<&Session> {
+        Session::require_support()?;
         if self.session.is_none() {
             #[cfg(target_os = "linux")]
             bald_loader_host::prepare_optional_handoff(
@@ -125,7 +126,12 @@ impl<'a> Lto<'a> {
             } else {
                 let library = bald_llvm_lto_adapter::discovery::find_default(
                     &std::env::var_os("PATH").unwrap_or_default(),
-                    &["LTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"],
+                    &[
+                        "LTO.dll",
+                        "libLTO.dll",
+                        "../lib/libLTO.so",
+                        "../lib/libLTO.dylib",
+                    ],
                     |path| path.is_file(),
                     |clang| clang.canonicalize().ok(),
                     {

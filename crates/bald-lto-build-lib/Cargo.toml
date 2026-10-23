@@ -12,6 +12,8 @@ anyhow.workspace = true
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 shlex = "2.0.1"
 tempfile.workspace = true
+bald-sha256 = { path = "../bald-sha256" }
+serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_LibraryLoader", "Win32_Foundation"] }

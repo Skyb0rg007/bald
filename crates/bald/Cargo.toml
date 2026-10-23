@@ -13,25 +13,31 @@ default-run = "bald"
 name = "bald"
 path = "src/main.rs"
 
+[features]
+default = ["lto"]
+lto = ["bald-lib/lto"]
+
 [dependencies]
-bald-lib = { path = "../bald-lib" }
+bald-lib = { path = "../bald-lib", default-features = false }
 bald-wasm-frontend = { path = "../bald-wasm-frontend" }
 bald-native-dispatch = { path = "../bald-native-dispatch" }
 bald-native-process = { path = "../bald-native-process" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 
 [dev-dependencies]
+bald-dynamic-library = { path = "../bald-dynamic-library" }
+serde_json = "1"
 bald-pe-incr-provider-facts = { path = "../bald-pe-incr-provider-facts" }
 bald-pdb-msf = { path = "../bald-pdb-msf" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 bald-error = { path = "../bald-error" }
-bald-wasm-lib = { path = "../bald-wasm-lib" }
+bald-wasm-lib = { path = "../bald-wasm-lib", default-features = false }
 bald-link-api = { path = "../bald-link-api" }
-bald-pe-lib = { path = "../bald-pe-lib" }
-bald-macho-lib = { path = "../bald-macho-lib" }
-bald-elf-lib = { path = "../bald-elf-lib" }
+bald-pe-lib = { path = "../bald-pe-lib", default-features = false }
+bald-macho-lib = { path = "../bald-macho-lib", default-features = false }
+bald-elf-lib = { path = "../bald-elf-lib", default-features = false }
 bald-test-support-incremental = { path = "../bald-test-support-incremental" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }

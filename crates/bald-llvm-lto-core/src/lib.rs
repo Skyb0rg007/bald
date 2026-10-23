@@ -49,6 +49,7 @@ impl Lib {
         &self.handle
     }
     pub fn open(path: &Path) -> Result<Self> {
+        bald_lto_built::require_lto()?;
         let _operation = runtime::operation()?;
         let handle = DynamicLibrary::open(path)?;
         Ok(Self {

@@ -195,12 +195,24 @@ jobs:
         run: |
           set -o pipefail
           cargo test --profile ci-test --locked -p bald \
-            --test elf_shared --test native_lto_adapter --test native_lto_setup \
+            --test elf_shared --test native_lto_adapter --test native_lto_setup --test native_lto_bundle \
             -- newer_llvm --nocapture 2>&1 | tee newer-llvm.log
           if grep -q "skipping:" newer-llvm.log; then
             echo "A newer-LLVM test skip-passed" >&2
             exit 1
           fi
+      - name: Build helper-only release assets
+        run: |
+          for config in /usr/lib/llvm-18/bin/llvm-config "$BALD_TEST_NEWER_LLVM/bin/llvm-config"; do
+            cargo run --profile ci-test --locked -p bald-lto-build -- \
+              --llvm-config "$config" --bundle-dir "$RUNNER_TEMP/lto-helpers"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lto-helpers-linux-x86_64
+          path: |
+            ${{ runner.temp }}/lto-helpers/helpers.json
+            ${{ runner.temp }}/lto-helpers/*/*/*
 
   linux-compat:
     # The hosted image does not promise either musl or 32-bit glibc. Install
@@ -241,7 +253,8 @@ jobs:
   install-without-llvm:
     # `cargo install` as a user without LLVM runs it: a bare Ubuntu container
     # with only GCC and binutils (the hosted image ships clang and LLVM).
-    # Each linker must build, warn that it embeds no LTO helper, and link.
+    # Default builds must explain the missing SDK. The explicit LTO opt-out
+    # must install and link with no LLVM tools or development files.
     runs-on: ubuntu-24.04
     container: ubuntu:24.04
     timeout-minutes: 120
@@ -264,27 +277,38 @@ jobs:
             if command -v "$tool"; then echo "$tool is installed" >&2; exit 1; fi
           done
           if ls -d /usr/lib/llvm-*; then exit 1; fi
-      - name: cargo install each linker and bald-lto-build
+      - name: ELF plugin support needs no LLVM SDK
+        run: cargo check --locked -p bald-elf
+      - name: Default universal build requires an LLVM SDK
+        run: |
+          if cargo check --locked -p bald >missing-sdk.log 2>&1; then
+            cat missing-sdk.log
+            exit 1
+          fi
+          cat missing-sdk.log
+          grep -q "error: LLVM development files were not found\." missing-sdk.log
+          grep -q -- "--no-default-features" missing-sdk.log
+      - name: cargo install without LTO
         run: |
           for package in bald bald-elf bald-macho bald-pe bald-wasm bald-lto-build; do
             cargo install --locked --path "crates/$package" --root "$RUNNER_TEMP/bald" \
+              --no-default-features \
               2>&1 | tee -a install.log
           done
-          grep -q "no LLVM development SDK found" install.log
           readelf -l "$RUNNER_TEMP/bald/bin/bald" | grep -q INTERP
           readelf -d "$RUNNER_TEMP/bald/bin/bald" | grep -q NEEDED
+          test ! -e "$RUNNER_TEMP/bald/bin/bald-wasm-lto"
       - name: Link with the installed linkers
         working-directory: ${{ runner.temp }}
         run: |
-          "$GITHUB_WORKSPACE/scripts/test-installed-linkers.sh" "$RUNNER_TEMP/bald/bin"
-          # Without LLVM, a bitcode input (recognized by its magic) is an
-          # error that asks for libLTO.
+          "$GITHUB_WORKSPACE/scripts/test-installed-linkers.sh" "$RUNNER_TEMP/bald/bin" --no-lto
+          # The LTO opt-out reports the disabled feature, even without LLVM.
           printf 'BC\xc0\xde' >bitcode.o
           if "$RUNNER_TEMP/bald/bin/bald-wasm" --no-entry bitcode.o -o out.wasm 2>lto.log; then
             exit 1
           fi
           cat lto.log
-          grep -q "libLTO" lto.log
+          grep -q "built without LTO support" lto.log
 
   install-with-llvm:
     # With an LLVM SDK, cargo install embeds the LTO helper that Wasm,
@@ -298,6 +322,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y clang llvm-dev \
             llvm-18-linker-tools binutils-mingw-w64-x86-64
+      - name: A failed helper build is an installation error
+        run: |
+          if CXX="$RUNNER_TEMP/missing-clang++" cargo check --locked -p bald >missing-compiler.log 2>&1; then
+            cat missing-compiler.log
+            exit 1
+          fi
+          cat missing-compiler.log
+          grep -q "cannot build Bald's LLVM LTO helper" missing-compiler.log
+          grep -q -- "--no-default-features" missing-compiler.log
+      - name: LTO opt-out links objects and rejects bitcode
+        env:
+          LLVM_CONFIG: ${{ runner.temp }}/missing-llvm-config
+          CXX: ${{ runner.temp }}/missing-clang++
+          CARGO_TARGET_DIR: ${{ runner.temp }}/install-target
+        run: cargo test --locked --profile ci-test -p bald --no-default-features --test no_lto -- --nocapture
       - name: cargo install each linker
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/install-target
@@ -446,6 +485,57 @@ jobs:
         run: uv run --managed-python --script scripts/test-pe-coff-edges.py target/release/bald.exe
       - name: PE/COFF symbol audit regressions
         run: uv run --managed-python --script scripts/test-pe-coff-symbol-audit.py target/release/bald.exe
+
+  windows-msys2-lto:
+    # Use the prebuilt SDK with the ordinary MSVC Rust host. LLVM and the
+    # helper use MSYS2's GNU C++ ABI behind Bald's C interface.
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/msys2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-llvm
+      - name: Select the packaged SDK
+        shell: msys2 {0}
+        run: |
+          prefix=$(cygpath -m /clang64)
+          echo "BALD_TEST_MSYS2_SDK=$prefix" >> "$GITHUB_ENV"
+          echo "LLVM_CONFIG=$prefix/bin/llvm-config.exe" >> "$GITHUB_ENV"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+      - name: Confirm the Rust and LLVM ABIs
+        shell: pwsh
+        run: |
+          rustup show active-toolchain
+          $rust = rustc --version --verbose
+          $rust
+          if (-not ($rust -match 'host: x86_64-pc-windows-msvc')) { throw 'Expected the MSVC Rust host' }
+          & $env:LLVM_CONFIG --host-target --version --shared-mode lto all-targets
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Cargo source installation with packaged LLVM
+        shell: pwsh
+        run: |
+          Remove-Item Env:CXX -ErrorAction SilentlyContinue
+          cargo install --locked --profile ci-test --path crates/bald --root "$env:RUNNER_TEMP/msys2-bald"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Installed linker and Windows LTO correctness
+        shell: pwsh
+        env:
+          BALD_REQUIRE_MSYS2_LTO: '1'
+          BALD_REQUIRE_NATIVE_LTO: '1'
+        run: |
+          Remove-Item Env:CXX -ErrorAction SilentlyContinue
+          $env:BALD_TEST_INSTALLED_BALD = "$env:RUNNER_TEMP/msys2-bald/bin/bald.exe"
+          cargo test --profile ci-test --locked -p bald --test msys2_lto --test native_lto_capi --test native_lto_comdat -- --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: SDK discovery and compiler regression tests
+        run: cargo test --profile ci-test --locked -p bald-lto-build -p bald-lto-build-lib -p bald-llvm-locate -- --nocapture
 
   windows-gnullvm:
     # MSVC rustc speaks link.exe syntax. This host toolchain exercises the

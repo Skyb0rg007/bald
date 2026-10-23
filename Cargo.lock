@@ -43,6 +43,7 @@ dependencies = [
  "bald-args",
  "bald-bumpalloc",
  "bald-coff",
+ "bald-dynamic-library",
  "bald-elf-lib",
  "bald-elf-types",
  "bald-elf64-view",
@@ -82,6 +83,7 @@ dependencies = [
  "memmap2",
  "mold-mimalloc-sys",
  "rayon",
+ "serde_json",
  "tempfile",
 ]
 
@@ -942,6 +944,7 @@ version = "1.0.0"
 dependencies = [
  "bald-bumpalloc",
  "bald-elf-frontend",
+ "bald-lto",
  "bald-native-process",
 ]
 
@@ -1524,6 +1527,7 @@ dependencies = [
  "bald-error",
  "bald-link-api",
  "bald-link-isolate",
+ "bald-lto",
  "bald-native-types",
 ]
 
@@ -4408,6 +4412,7 @@ dependencies = [
  "bald-error",
  "bald-link-api",
  "bald-link-isolate",
+ "bald-lto",
  "bald-native-dispatch",
  "bald-native-types",
  "bald-response",
@@ -4493,6 +4498,7 @@ dependencies = [
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
  "bald-llvm-wasm-metadata",
+ "bald-lto-built",
  "bald-lto-request",
  "tempfile",
 ]
@@ -4553,6 +4559,7 @@ dependencies = [
  "bald-error",
  "bald-execution",
  "bald-llvm-lto-types",
+ "bald-lto-built",
  "bald-sha256",
 ]
 
@@ -4640,6 +4647,8 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-sha256",
+ "serde_json",
  "shlex",
  "tempfile",
  "windows-sys",
@@ -4654,6 +4663,7 @@ dependencies = [
  "bald-lto-build-lib",
  "bald-sha256",
  "libc",
+ "serde_json",
  "tempfile",
 ]
 
@@ -4694,6 +4704,7 @@ name = "bald-macho"
 version = "1.0.0"
 dependencies = [
  "bald-bumpalloc",
+ "bald-lto-built",
  "bald-macho-frontend",
  "bald-native-process",
  "bald-test-support-macho",
@@ -5595,6 +5606,7 @@ dependencies = [
  "bald-error",
  "bald-link-api",
  "bald-link-isolate",
+ "bald-lto-built",
  "bald-macho-frontend",
  "bald-native-types",
 ]
@@ -7769,6 +7781,7 @@ name = "bald-pe"
 version = "1.0.0"
 dependencies = [
  "bald-bumpalloc",
+ "bald-lto-built",
  "bald-native-process",
  "bald-pe-frontend",
  "bald-test-support-lld",
@@ -9308,6 +9321,7 @@ dependencies = [
  "bald-error",
  "bald-link-api",
  "bald-link-isolate",
+ "bald-lto-built",
  "bald-native-types",
  "bald-pe-frontend",
 ]
@@ -11311,6 +11325,7 @@ dependencies = [
  "bald-bumpalloc",
  "bald-loader-host",
  "bald-lto-build-lib",
+ "bald-lto-built",
  "bald-response",
  "bald-wasm-frontend",
  "mold-mimalloc-sys",
@@ -12053,6 +12068,7 @@ dependencies = [
  "bald-execution",
  "bald-link-api",
  "bald-link-isolate",
+ "bald-lto-built",
  "bald-wasm-frontend",
 ]
 

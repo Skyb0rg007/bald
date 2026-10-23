@@ -1,5 +1,7 @@
 No first-party Rust crate may exceed 1,000 lines across its src/**/*.rs files.
 
+For now, keep GitHub Actions workflows manual-only (`workflow_dispatch`). Do not dispatch or rerun CI unless the user explicitly requests it.
+
 Do not use `#[path]`, including through `cfg_attr`. Use conventional Rust module layouts and Cargo dependencies for shared code. `scripts/check-path-attributes.py` enforces this for first-party Rust sources, including tests, benchmarks and fuzz targets.
 
 First-party crates must forbid `clippy::pub_use`: import items from their defining modules instead of re-exporting them with `pub use`. Workspace members must inherit `[workspace.lints]` with `workspace = true` in their `[lints]` table.

@@ -126,7 +126,12 @@ fn find_for(
     let Some(producer) = producer else {
         return Ok(None);
     };
-    let names = ["lib/libLTO.so", "lib/libLTO.dylib", "bin/LTO.dll"];
+    let names = [
+        "lib/libLTO.so",
+        "lib/libLTO.dylib",
+        "bin/LTO.dll",
+        "bin/libLTO.dll",
+    ];
     if let Some(newer) = selection.fallback(&names) {
         if is_file(&newer.path) {
             return Ok(Some(Library {
@@ -169,7 +174,12 @@ pub fn find(
             continue;
         };
         let Some(bin) = real.parent() else { continue };
-        for name in ["LTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"] {
+        for name in [
+            "LTO.dll",
+            "libLTO.dll",
+            "../lib/libLTO.so",
+            "../lib/libLTO.dylib",
+        ] {
             let path = bin.join(name);
             if is_file(&path) {
                 return Some(Library {
@@ -210,6 +220,20 @@ mod tests {
         .unwrap();
         assert_eq!(found.path, Path::new("first/direct"));
         assert!(found.clang.is_none());
+    }
+    #[test]
+    fn finds_msys2_liblto_through_the_compiler_on_path() {
+        let paths = std::env::join_paths(["sdk/bin"]).unwrap();
+        let expected = PathBuf::from("sdk/bin/libLTO.dll");
+        let found = find(
+            &paths,
+            &[],
+            |path| path == expected,
+            |_| Some(PathBuf::from("sdk/bin/clang.exe")),
+        )
+        .unwrap();
+        assert_eq!(found.path, expected);
+        assert!(found.clang.is_some());
     }
     #[test]
     fn preserves_probe_order_and_missing_results() {

@@ -7,6 +7,10 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 
+[features]
+default = []
+lto = []
+
 [dependencies]
 bald-error = { path = "../bald-error" }
 bald-execution = { path = "../bald-execution" }

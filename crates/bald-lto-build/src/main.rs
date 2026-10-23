@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, ensure};
 use bald_lto_build_lib::options::{Action, Options};
-use bald_lto_build_lib::{build, verify};
+use bald_lto_build_lib::{build, bundle, verify};
 use std::path::Path;
 
 fn run() -> Result<()> {
@@ -28,6 +28,7 @@ fn run() -> Result<()> {
              --cxx PATH          C++ compiler (default: SDK's clang++)\n\
              --output PATH       Exact helper path (default: target/ci-test/{}bald-lto{})\n\
              --install-dir DIR   Install a versioned helper; excludes --output\n\
+             --bundle-dir DIR    Add an offline release helper to a catalog\n\
              -h, --help          Show this help\n\
              -V, --version       Show the version\n\n\
              Bald finds a helper installed beside it: --install-dir \"$(dirname \"$(command -v bald)\")\"",
@@ -35,7 +36,7 @@ fn run() -> Result<()> {
             std::env::consts::DLL_SUFFIX,
         ),
         Action::Build(options) => {
-            let output = build::helper(&options, |path, version, bindir| {
+            let check = |path: &Path, version: &str, bindir: &Path| {
                 // Release the DLL before publication and isolate LLVM globals.
                 let status = std::process::Command::new(std::env::current_exe()?)
                     .arg("--verify")
@@ -49,7 +50,12 @@ fn run() -> Result<()> {
                     "LLVM helper verification failed ({status})"
                 );
                 Ok(())
-            })?;
+            };
+            let output = if let Some(root) = &options.bundle_dir {
+                bundle::install(&options, root, check)?
+            } else {
+                build::helper(&options, check)?
+            };
             println!(
                 "{}: LLVM {} shared helper",
                 output.path.display(),

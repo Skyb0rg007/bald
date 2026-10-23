@@ -2643,12 +2643,22 @@ and data exports, rebasing).
   `cargo run --locked -p bald-lto-build -- --llvm-config /path/to/llvm-config`,
   or with `bald-lto-build` installed by `cargo install --locked --git
   https://github.com/kevinheavey/bald bald-lto-build`; it carries the helper's
-  sources. A bald built without an SDK embeds no helper.
-  Release Windows LLVM links `LTO.dll` statically, so on Windows
-  `scripts/build-pe-llvm-sdk.py` builds LLVM as a DLL with `LTO.dll` and the
-  helper together; put its `bin` first on `PATH`.
+  sources. The default `lto` Cargo feature requires a usable shared LLVM SDK;
+  a missing SDK or helper build failure stops the build with installation
+  instructions. `--no-default-features` builds without the SDK and disables
+  LLVM LTO and GNU plugin LTO (including GCC), while retaining object linking.
+  On Windows, the prebuilt MSYS2 CLANG64 LLVM and Clang packages supply
+  matching headers, import libraries and shared `libLLVM`/`libLTO.dll`.
+  Set `LLVM_CONFIG` to that installation's `bin/llvm-config.exe`; Cargo uses
+  its GNU-ABI C++ compiler even with an MSVC Rust host. The standard LLVM
+  Windows installer links `LTO.dll` statically and is insufficient. The
+  alternative `scripts/build-pe-llvm-sdk.py` builds a pinned MSVC DLL SDK.
   It is searched beside libLTO, in its adjacent `bin`, beside bald and on
-  `PATH`, then tries the Cargo-built embedded helper from a private content-hashed
+  `PATH`, then checks a helper-only release catalog at
+  `lib/bald/lto-helpers/helpers.json` beside the installation's `bin`, matching
+  the exact LLVM runtime and this Bald's helper sources and verifying the
+  helper's SHA-256. A matching release helper needs no SDK development files
+  or runtime compilation. Without one, it tries the Cargo-built embedded helper from a private content-hashed
   cache; `--lto-adapter PATH` overrides. For a selected libLTO (including an
   explicit `--lto-library`) with none of these, bald builds the
   helper once into that cache when the LLVM's development files and

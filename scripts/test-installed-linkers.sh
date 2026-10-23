@@ -5,6 +5,7 @@
 #   scripts/test-installed-linkers.sh BIN          # needs gcc, binutils and
 #                                                  # x86_64-w64-mingw32-as
 #   scripts/test-installed-linkers.sh BIN --lto    # also LLVM LTO with clang
+#   scripts/test-installed-linkers.sh BIN --no-lto # installed without LTO
 #
 # Without --lto no LLVM is needed: ELF links through gcc -B (GCC's own LTO
 # plugin included), and
@@ -26,7 +27,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 magic() { [ "$(od -An -tx1 -N"$2" "$1" | tr -d ' \n')" = "$3" ] || fail "$1 is not $4"; }
 alias_dir() { mkdir -p "$1"; ln -sf "$bin/$2" "$1/$3"; }
 
-for name in bald bald-elf bald-macho bald-pe bald-wasm bald-wasm-lto bald-lto-build; do
+programs="bald bald-elf bald-macho bald-pe bald-wasm bald-lto-build"
+if [ "$lto" != --no-lto ]; then programs="$programs bald-wasm-lto"; fi
+for name in $programs; do
   [ -x "$bin/$name" ] || fail "$bin/$name is not installed"
   "$bin/$name" --version | grep -q . || fail "$name --version printed nothing"
   "$bin/$name" --help >help || fail "$name --help failed"
@@ -49,9 +52,17 @@ for linker in bald bald-elf; do
     || fail "gcc -B $linker/ did not run $linker"
   gcc -B "$linker/" hello.o -o "hello-$linker"
   [ "$(./"hello-$linker")" = hello ] || fail "$linker: wrong output"
-  gcc -B "$linker/" -flto hello-gcc-lto.o -o "lto-$linker"
-  [ "$(./"lto-$linker")" = hello ] || fail "$linker: wrong GCC LTO output"
-  pass "$linker: gcc link and GCC LTO plugin"
+  if [ "$lto" = --no-lto ]; then
+    if gcc -B "$linker/" -flto hello-gcc-lto.o -o "lto-$linker" 2>gcc-lto.log; then
+      fail "$linker: GCC LTO succeeded with the feature disabled"
+    fi
+    grep -q "built without LTO support" gcc-lto.log || fail "$linker: missing LTO diagnostic"
+    pass "$linker: gcc link; disabled GCC LTO diagnosed"
+  else
+    gcc -B "$linker/" -flto hello-gcc-lto.o -o "lto-$linker"
+    [ "$(./"lto-$linker")" = hello ] || fail "$linker: wrong GCC LTO output"
+    pass "$linker: gcc link and GCC LTO plugin"
+  fi
 done
 
 # Mach-O: a checked-in arm64 object, as a dylib, also run as ld64.lld.

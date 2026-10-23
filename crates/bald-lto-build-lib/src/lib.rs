@@ -2,6 +2,8 @@
 //! External use is unsupported; this API will break.
 pub mod allocator;
 pub mod build;
+pub mod bundle;
+pub mod flags;
 pub mod options;
 pub mod sdk;
 pub mod sources;

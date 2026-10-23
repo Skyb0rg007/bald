@@ -8,8 +8,13 @@ version = "1.0.0"
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["lto"]
+lto = ["bald-wasm-lib/lto", "bald-lto/lto"]
+
 [dependencies]
-bald-wasm-lib = { path = "../bald-wasm-lib" }
+bald-lto = { path = "../bald-lto", default-features = false }
+bald-wasm-lib = { path = "../bald-wasm-lib", default-features = false }
 bald-link-isolate = { path = "../bald-link-isolate" }
 bald-link-api = { path = "../bald-link-api" }
 bald-native-dispatch = { path = "../bald-native-dispatch" }
