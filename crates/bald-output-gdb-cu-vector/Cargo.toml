@@ -10,5 +10,9 @@ edition.workspace = true
 [dependencies]
 rustc-hash.workspace = true
 
+[[bench]]
+name = "dedup"
+harness = false
+
 [lints]
 workspace = true
