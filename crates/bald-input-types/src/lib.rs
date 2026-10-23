@@ -970,6 +970,8 @@ pub struct LtoUnit<'link> {
 
 /// Payload of `RawInput::Member`, arena-boxed for the same reason.
 pub struct MemberUnit<'link> {
+    /// The archive scan saw SHT_LLVM_DEPENDENT_LIBRARIES.
+    pub has_deplibs: bool,
     pub name: &'link str,
     pub archive_name_len: u32,
     /// The archive's place in the archive scan, as `Origin::rank`.

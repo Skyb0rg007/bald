@@ -33,6 +33,7 @@ fn on_demand_member_resolution_matches_eager_across_state_reset() {
         .collect();
     let members = [
         MemberUnit {
+            has_deplibs: false,
             name: "a.a(first.o)",
             archive_name_len: 0,
             rank: 0,
@@ -42,6 +43,7 @@ fn on_demand_member_resolution_matches_eager_across_state_reset() {
             meta: &first_meta,
         },
         MemberUnit {
+            has_deplibs: false,
             name: "a.a(second.o)",
             archive_name_len: 0,
             rank: 0,
@@ -139,6 +141,7 @@ fn shared_shadows_filter_member_references_in_both_resolution_routes() {
     let references = metadata(&[b"alpha", b"beta", b"wrapped", b"alpha"]);
     let members = [
         MemberUnit {
+            has_deplibs: false,
             name: "a.a",
             archive_name_len: 0,
             rank: 0,
@@ -148,6 +151,7 @@ fn shared_shadows_filter_member_references_in_both_resolution_routes() {
             meta: &definitions,
         },
         MemberUnit {
+            has_deplibs: false,
             name: "b.a",
             archive_name_len: 0,
             rank: 0,
@@ -210,6 +214,7 @@ fn fused_walk_settles_a_forward_wrapped_self_reference() {
     let second = [LazySym::StrongUndef(names[0]), LazySym::Def(names[1])];
     let members = [
         MemberUnit {
+            has_deplibs: false,
             name: "a.a(other.o)",
             archive_name_len: 0,
             rank: 0,
@@ -219,6 +224,7 @@ fn fused_walk_settles_a_forward_wrapped_self_reference() {
             meta: &metadata[1..],
         },
         MemberUnit {
+            has_deplibs: false,
             name: "b.a(self.o)",
             archive_name_len: 0,
             rank: 1,

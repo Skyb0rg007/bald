@@ -89,6 +89,7 @@ impl RelocScan for S390x {
         let shared = s.shared();
         let pic = shared || self.pie;
         match rtype {
+            R_390_64 if s.cx.common.notext_words => out.absolute_word(s),
             R_390_64 => out.absolute_word_or_canonical(s),
             R_390_8 | R_390_12 | R_390_16 | R_390_20 | R_390_32 => {
                 out.absolute_field(s, pic, rtype_name)?;
@@ -110,8 +111,12 @@ impl RelocScan for S390x {
                     && let Some(g) = s.dso()
                     && takes_address(s) =>
             {
-                out.import(g, ImportKind::Direct);
+                // A PLT address may name a protected function: keep an
+                // ordinary callable entry there, as LLD does, rather than
+                // rejecting it as an attempt to preempt the function.
+                out.import(g, ImportKind::NotextDirect);
                 out.import(g, ImportKind::AbsRef);
+                out.import(g, ImportKind::PltCall);
             }
             R_390_PC64 if pic && let Some(global) = s.interposable() => {
                 out.loader_word(s, global);
@@ -194,9 +199,6 @@ impl RelocScan for S390x {
     }
 }
 
-/// Whether the instruction holding a `R_390_PLT32DBL` field is anything but
-/// a call or jump (`brasl`, `brcl`): `larl` and the PC-relative loads use
-/// the target's address.
 fn takes_address(s: &Site<'_>) -> bool {
     let off = s.rela.r_offset as usize;
     let Some(op) = off

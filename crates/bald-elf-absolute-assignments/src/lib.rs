@@ -20,7 +20,7 @@ use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::{Env, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// Where the stand-in addresses start, and every size: nonzero, so a
 /// division by a size does not fail where the real evaluation would not.
@@ -97,6 +97,7 @@ pub fn absolute_assignments(
         history: &history,
         base,
         values: RefCell::new(vec![None; nodes.len()]),
+        pending: Cell::new(None),
     };
     let (low, high) = (probe(PROBE), probe(PROBE + SHIFT));
     // Seed preceding assignments in document order: a long sequence of x=x+1
@@ -206,6 +207,7 @@ struct Probe<'a, 'link> {
     /// Each assignment's value: None until visited, Some(None) while being
     /// evaluated or on error. Cycles remain conservatively movable.
     values: RefCell<Vec<Option<Option<u64>>>>,
+    pending: Cell<Option<usize>>,
 }
 
 impl Probe<'_, '_> {
@@ -225,17 +227,45 @@ impl Probe<'_, '_> {
             _ => Some(self.base),
         }
     }
-    fn value(&self, index: usize) -> Option<u64> {
-        if let Some(known) = self.values.borrow()[index] {
+    // Symbol reads request work rather than recursively entering another
+    // evaluator. Retry the parent after its requested dependency is cached;
+    // only operands actually read (including conditional branches) are visited.
+    fn read(&self, index: usize) -> Option<u64> {
+        match self.values.borrow()[index] {
+            Some(value) => value,
+            None => {
+                if self.pending.get().is_none() {
+                    self.pending.set(Some(index));
+                }
+                None
+            }
+        }
+    }
+    fn value(&self, root: usize) -> Option<u64> {
+        if let Some(known) = self.values.borrow()[root] {
             return known;
         }
-        self.values.borrow_mut()[index] = Some(None);
-        let (expr, section) = self.nodes[index];
-        let value = bald_script_expr::eval::eval_in(expr, &At { probe: self, index }, section)
-            .ok()
-            .map(|(value, _)| value);
-        self.values.borrow_mut()[index] = Some(value);
-        value
+        self.values.borrow_mut()[root] = Some(None);
+        let mut stack = Vec::new();
+        let mut index = root;
+        loop {
+            self.pending.set(None);
+            let (expr, section) = self.nodes[index];
+            let value = bald_script_expr::eval::eval_in(expr, &At { probe: self, index }, section)
+                .ok()
+                .map(|(value, _)| value);
+            if let Some(dependency) = self.pending.take() {
+                self.values.borrow_mut()[dependency] = Some(None);
+                stack.push(index);
+                index = dependency;
+            } else {
+                self.values.borrow_mut()[index] = Some(value);
+                match stack.pop() {
+                    Some(parent) => index = parent,
+                    None => return value,
+                }
+            }
+        }
     }
 }
 
@@ -268,12 +298,12 @@ impl Env for At<'_, '_, '_> {
             } else {
                 before - 1
             }];
-            return self.probe.value(index).or_else(|| {
+            return self.probe.read(index).or_else(|| {
                 // Preserve the fixedness of a final defining seed in a
                 // forward cycle. Only movement matters here, not the
                 // provisional numeric answer for the cycle.
                 let last = *indices.last().unwrap();
-                (last != index).then(|| self.probe.value(last)).flatten()
+                (last != index).then(|| self.probe.read(last)).flatten()
             });
         }
         self.probe

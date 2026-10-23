@@ -16,11 +16,11 @@ pub fn parsed(opts: &Options, object: &Object<'_>) {
     // wasm-ld traces the bitcode that went into an LTO object, not the
     // object itself.
     if opts.trace && !object.name.starts_with("<LTO object ") {
-        println!("{}", member(&object.name));
+        opts.trace_line(member(&object.name).into_owned());
     }
     for symbol in &object.symbols {
         if !symbol.local() && opts.trace_symbols.contains(symbol.name) {
-            println!(
+            opts.trace_line(format!(
                 "{}: {} {}",
                 member(&object.name),
                 if symbol.undefined() {
@@ -29,7 +29,7 @@ pub fn parsed(opts: &Options, object: &Object<'_>) {
                     "definition of"
                 },
                 symbol.name
-            );
+            ));
         }
     }
 }
@@ -459,7 +459,12 @@ pub fn archives(
         .filter_map(|(rank, &(member, symbol))| symbol.map(|_| (member, rank)))
         .collect();
     rows.sort_by_key(|(member, _)| ranks.get(member).copied().unwrap_or(usize::MAX));
-    if !opts.trace && opts.trace_symbols.is_empty() {
+    if !opts.trace && opts.trace_symbols.is_empty()
+        || opts
+            .input_trace
+            .as_ref()
+            .is_some_and(|trace| trace.replayed())
+    {
         return;
     }
     let native: std::collections::HashMap<_, _> =
@@ -475,7 +480,7 @@ pub fn archives(
             parsed(opts, object);
         } else if let Some(symbols) = ir.get(name) {
             if opts.trace {
-                println!("{}", member(name));
+                opts.trace_line(member(name).into_owned());
             }
             for (symbol, flags) in *symbols {
                 let symbol = String::from_utf8_lossy(symbol);
@@ -485,10 +490,13 @@ pub fn archives(
                     } else {
                         "definition of"
                     };
-                    println!("{}: {kind} {symbol}", member(name));
+                    opts.trace_line(format!("{}: {kind} {symbol}", member(name)));
                 }
             }
         }
+    }
+    if let Some(trace) = &opts.input_trace {
+        trace.flush();
     }
 }
 
@@ -500,7 +508,7 @@ pub fn lazy(opts: &Options, input: &bald_wasm_archive::archive::Lazy<'_>) {
         .definitions()
         .filter(|name| opts.trace_symbols.contains(*name))
     {
-        println!("{}: lazy definition of {name}", member(input.name));
+        opts.trace_line(format!("{}: lazy definition of {name}", member(input.name)));
     }
 }
 

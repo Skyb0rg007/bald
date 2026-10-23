@@ -188,7 +188,7 @@ fn executable_entry_candidates_cannot_disappear_or_change_silently() {
         }
     };
     for (extra, name, diagnostic) in [
-        (vec![], "__start", "__start"),
+        (vec![], "_main", "main"),
         (vec!["-e", "required"], "_required", "required"),
         (
             vec!["-e", "alias", "-alias", "_required", "_alias"],
@@ -226,5 +226,5 @@ fn executable_entry_candidates_cannot_disappear_or_change_silently() {
     p.ok(&flags, true);
     let word = |name| entry_word(&std::fs::read(p.dir().join(name)).unwrap());
     assert_eq!(word("out"), word("fresh"), "{log}");
-    assert_eq!(word("out"), 0x5280_0000 | (43 << 5));
+    assert_eq!(word("out"), 0x5280_0000 | (42 << 5));
 }

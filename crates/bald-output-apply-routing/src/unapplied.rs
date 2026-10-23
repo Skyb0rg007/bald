@@ -20,6 +20,22 @@ pub fn clear_dynamic_places(
     layout: &RelocationLayout<'_, '_>,
     unapplied: bald_output_apply_types::UnappliedPlaces<'_>,
 ) -> Result<()> {
+    match layout.arch {
+        Arch::Sparc64 => clear::<true, false>(job, dst, obj, resolution, layout, unapplied),
+        Arch::M68k => clear::<false, true>(job, dst, obj, resolution, layout, unapplied),
+        _ => clear::<false, false>(job, dst, obj, resolution, layout, unapplied),
+    }
+}
+
+#[cold]
+fn clear<const SPARC: bool, const M68K: bool>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    unapplied: bald_output_apply_types::UnappliedPlaces<'_>,
+) -> Result<()> {
     let Some(dynamic) = &layout.dynamic else {
         return Ok(());
     };
@@ -58,15 +74,50 @@ pub fn clear_dynamic_places(
                 && !(unapplied.relr
                     && bald_reloc::relr_packable(align, offset, layout.arch.word_size()))
         } else {
-            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
+            bald_reloc::symbolic_word_gidx(
+                obj,
+                resolution,
+                (dynamic.preemptible, layout.global_flags),
+                section.index(),
+                target,
+                layout.pie || bald_reloc_scan::nopie_weak_words(layout.arch),
+            )
+            .is_some()
+                || layout.pie && bald_reloc_scan::tp_word(layout.arch, rela.rtype())
                 || (layout.pie
                     && layout.arch == Arch::X86_64
                     && bald_reloc::irelative_site(obj, resolution, layout.global_flags, target)
                         .is_some())
         };
+        if recorded
+            && SPARC
+            && !matches!(
+                bald_elf_sparc64::r_type(rela.rtype()),
+                bald_elf_sparc64::R_SPARC_64
+                    | bald_elf_sparc64::R_SPARC_UA64
+                    | bald_elf_sparc64::R_SPARC_REGISTER
+            )
+        {
+            let (width, keep) = bald_elf_sparc64::icf_field(rela.rtype());
+            if let Some(place) = dst.get_mut(offset as usize..offset as usize + width) {
+                let mut word = [0u8; 8];
+                word[8 - width..].copy_from_slice(place);
+                let value = u64::from_be_bytes(word) & keep;
+                place.copy_from_slice(&value.to_be_bytes()[8 - width..]);
+            }
+            continue;
+        }
         // `-z noreloc-overflow`'s R_X86_64_32 and R_X86_64_SIZE32 are the
         // narrower words, and LoongArch's TLS_DTPREL32.
-        let width = if layout.arch == Arch::X86_64
+        let width = if M68K {
+            match rela.rtype() {
+                bald_elf_m68k::R_68K_8 => 1,
+                bald_elf_m68k::R_68K_16 => 2,
+                _ => 4,
+            }
+        } else if SPARC {
+            8
+        } else if layout.arch == Arch::X86_64
             && matches!(rela.rtype(), R_X86_64_32 | R_X86_64_SIZE32)
             || layout.arch.is_loongarch()
                 && rela.rtype() == bald_elf_loongarch::R_LARCH_TLS_DTPREL32

@@ -1,6 +1,7 @@
 #!/usr/bin/env -S uv run --managed-python --script
 """ELF LTO correctness regressions. Usage: test-z5-lto.py BALD [test names]."""
 import os
+import platform
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import unittest
 BINARY = Path(sys.argv.pop(1)).resolve()
 
 
+@unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64', 'requires x86-64 Linux and GCC/LLVMgold')
 class Lto(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix='bald-z5-')
@@ -49,7 +51,7 @@ class Lto(unittest.TestCase):
             for lld in [False, True]:
                 for option in ['--defsym=foo=bar', 'assign.ld']:
                     with self.subTest(cc=cc, flag=flag, lld=lld, option=option):
-                        self.link(lld, entry, caller, ir, option)
+                        self.link(lld, option, entry, caller, ir)
                         # GCC retains its inline copy even with PREEMPTED_REG, as GNU ld 2.44.
                         self.tool(self.root / 'out', code=1 if cc == 'gcc' else 2)
 
@@ -59,7 +61,7 @@ class Lto(unittest.TestCase):
             ir = self.source('ir.c', 'int bar=1; long value(void){return (long)&bar;}\n', cc, [flag, '-O2', '-fno-pic', '-fno-pie'])
             for lld in [False, True]:
                 with self.subTest(cc=cc, flag=flag, lld=lld):
-                    self.link(lld, entry, ir, '--defsym=bar=0x1234')
+                    self.link(lld, '--defsym=bar=0x1234', entry, ir)
                     self.tool(self.root / 'out', code=0x34)
                     rows = [s for s in self.symbols().splitlines() if s.split()[-1:] == ['bar']]
                     self.assertEqual(len(rows), 1, rows)
@@ -92,6 +94,105 @@ class Lto(unittest.TestCase):
         rows = [s.split() for s in self.symbols().splitlines() if s.split()[-1:] == ['missing']]
         self.assertTrue(rows)
         self.assertTrue(all('WEAK' in r and 'UND' in r for r in rows), rows)
+
+    def test_Z5_7_gnu_keeps_library_needed_before_optimization(self):
+        library = self.source('lib.c', 'int value=7; int *address(void){return 0;}\n', flags=['-fPIC'])
+        self.tool('ld', '-shared', '-soname', 'libvalue.so', '-o', 'libvalue.so', library)
+        native = self.source('native.c', 'int unused(void){return 0;}\n', flags=['-fPIC'])
+        for cc, flag in self.modes():
+            ir = self.source('ir.c', 'extern int value; __attribute__((weak)) int unused(void){return value;} int main(void){return 0;}\n', cc, [flag, '-O0', '-fPIC'])
+            for lld in [False, True]:
+                with self.subTest(cc=cc, flag=flag, lld=lld):
+                    self.link(lld, '-shared', ir, native, '--as-needed', 'libvalue.so')
+                    self.assertEqual('libvalue.so' in self.tool('readelf', '-dW', 'out'), not lld)
+
+    def test_Z5_9_lld_ignores_collect2_plugin(self):
+        entry = self.source('entry.c', 'void _start(void){}\n', flags=['-flto'])
+        plugin = self.tool('gcc', '-print-file-name=liblto_plugin.so').strip()
+        self.link(True, '-plugin', plugin, '-plugin-opt=/not/a/lto-wrapper',
+                  '-plugin-opt=-fresolution=/not/a/resolution', '-plugin-opt=-pass-through=-lmissing', entry)
+
+    def test_Z5_4_multiple_plugins_keep_their_options(self):
+        entry = self.source('entry.s', '.text\n.globl _start\n_start: call gcc_func\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        gcc = self.tool('gcc', '-print-file-name=liblto_plugin.so').strip()
+        llvm = Path(self.tool(os.environ.get('LLVM_CONFIG', 'llvm-config'), '--libdir').strip()) / 'LLVMgold.so'
+        for flag in ['-flto=full', '-flto=thin']:
+            a = self.source('gcc.c', 'int llvm_func(void); int gcc_func(void){return llvm_func()+10;}\n', 'gcc', ['-flto', '-O2'])
+            b = self.source('llvm.c', 'int llvm_func(void){return 7;}\n', flags=[flag, '-O2'])
+            for reverse in [False, True]:
+                plugins = [('-plugin', gcc, '-plugin-opt=-fresolution=mixed.res'), ('-plugin', str(llvm), '-plugin-opt=O2', '-plugin-opt=jobs=1')]
+                if reverse:
+                    plugins.reverse()
+                with self.subTest(flag=flag, reverse=reverse):
+                    self.link(False, entry, a, b, *(arg for plugin in plugins for arg in plugin))
+                    self.tool(self.root / 'out', code=17)
+
+    def test_Z5_6_codegen_rescans_after_ir_extraction(self):
+        entry = self.source('entry.s', '.text\n.globl _start\n_start: call run\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        ir = self.source('ir.c', 'int foo(void); int run(void){char buf[8192]={0}; __asm__ volatile(""::"r"(buf):"memory"); return foo();}\n', 'gcc', ['-flto', '-O2', '-mstringop-strategy=libcall'])
+        first = self.source('first.c', 'void *memset(void *p,int c,unsigned long n){return p;}\n', flags=['-fno-builtin'])
+        later = self.source('later.c', 'int foo(void){return 7;} void *memset(void *p,int c,unsigned long n){return p;}\n', flags=['-fno-builtin'])
+        self.tool('ar', 'rcs', 'first.a', first)
+        self.tool('ar', 'rcs', 'later.a', later)
+        self.link(False, entry, ir, 'first.a', 'later.a')
+        self.tool(self.root / 'out', code=7)
+
+    def test_Z5_10_dependent_libraries(self):
+        library = self.source('lib.c', 'int value(void){return 0;}\n')
+        self.tool('ar', 'rcs', 'libvalue.a', library)
+        dead = self.source('dead.c', '#pragma comment(lib, "does-not-exist")\nint dead(void){return 0;}\n', flags=['-fms-extensions'])
+        entry = self.source('entry.s', '.text\n.globl _start\n_start: call value\nret\n')
+        for flag in [None, '-flto=full', '-flto=thin']:
+            caller = self.source('caller.c', '#pragma comment(lib, "value")\nint value(void); int call(void){return value();}\n', flags=['-O2', '-fms-extensions', *([flag] if flag else [])])
+            for archive in [False, True]:
+                # Only an extracted member's metadata may add a library.
+                with self.subTest(flag=flag, archive=archive):
+                    if archive:
+                        self.tool('ar', 'rcs', 'libcaller.a', caller, dead)
+                        caller = 'libcaller.a'
+                    self.link(True, entry, '-u', 'call', '-L.', caller)
+                    self.assertIn('value', self.symbols())
+
+    def test_Z5_8_prefix_replace_has_separate_native_directory(self):
+        (self.root / 'old').mkdir()
+        ir = self.source('old/ir.c', 'int value(void){return 1;}\n', flags=['-flto=thin'])
+        self.link(True, '-shared', ir, '--thinlto-index-only=objects.list', '--thinlto-prefix-replace=old;new;native')
+        self.assertTrue((self.root / 'new/ir.c.o.thinlto.bc').is_file())
+        self.assertFalse((self.root / 'new;native').exists())
+        self.assertEqual((self.root / 'objects.list').read_text(), 'native/ir.c.o\n')
+        self.assertFalse((self.root / 'out').exists())
+        self.link(True, '-shared', ir, '--thinlto-index-only=unused.list',
+                  '--thinlto-index-only=objects.list', '--thinlto-prefix-replace=old;new;native',
+                  '--thinlto-prefix-replace=old;last')
+        self.assertEqual((self.root / 'objects.list').read_text(), 'last/ir.c.o\n')
+        self.link(True, '-shared', ir, '--thinlto-index-only=objects.list',
+                  '--thinlto-prefix-replace=old;last;')
+        self.assertEqual((self.root / 'objects.list').read_text(), 'last/ir.c.o\n')
+
+    def test_Z5_11_emit_indexes_and_link(self):
+        ir = self.source('ir.c', 'int value(void){return 1;}\n', flags=['-flto=thin'])
+        self.link(True, '-shared', ir, '--thinlto-emit-index-files', '--thinlto-emit-imports-files')
+        self.assertTrue((self.root / (ir + '.thinlto.bc')).read_bytes().startswith(b'BC'))
+        self.assertTrue((self.root / (ir + '.imports')).is_file())
+        self.assertTrue((self.root / 'out').read_bytes().startswith(b'\x7fELF'))
+    def test_Z5_4_cross_plugin_weak_definition_stays_visible(self):
+        entry = self.source('entry.s', '.text\n.globl _start\n_start: call gcc_func\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        gcc = self.tool('gcc', '-print-file-name=liblto_plugin.so').strip()
+        llvm = Path(self.tool(os.environ.get('LLVM_CONFIG', 'llvm-config'), '--libdir').strip()) / 'LLVMgold.so'
+        a = self.source('gcc.c', '__attribute__((weak,noinline)) int llvm_func(void){return 1;} int gcc_func(void){return llvm_func()+10;}\n', 'gcc', ['-flto', '-O2'])
+        b = self.source('llvm.c', 'int llvm_func(void){return 7;}\n', flags=['-flto', '-O2'])
+        self.link(False, entry, a, b, '-plugin', gcc, '-plugin', llvm)
+        self.tool(self.root / 'out', code=17)
+
+    def test_Z5_10_elf32_archive_metadata(self):
+        flags = ['--target=i386-linux-gnu', '-fms-extensions']
+        library = self.source('value.c', 'int value(void){return 0;}\n', flags=flags)
+        self.tool('ar', 'rcs', 'libvalue32.a', library)
+        caller = self.source('caller.c', '#pragma comment(lib, "value32")\nint value(void); int call(void){return value();}\n', flags=flags)
+        self.tool('ar', 'rcs', 'libcaller32.a', caller)
+        entry = self.source('entry.c', 'int call(void); int _start(void){return call();}\n', flags=flags)
+        self.link(True, '-L.', entry, 'libcaller32.a')
+        self.assertIn('ELF32', self.tool('readelf', '-h', 'out'))
 
 
 if __name__ == '__main__':

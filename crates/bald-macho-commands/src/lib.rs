@@ -43,7 +43,7 @@ pub struct CommandHeader<'a> {
     pub install_name: &'a str,
     /// `-flat_namespace`: clears MH_TWOLEVEL in the header flags.
     pub flat_namespace: bool,
-    /// LC_ID_DYLIB versions; `None` keeps ld64's 1.0.0 default.
+    /// LC_ID_DYLIB versions; `None` uses LLD's 0.0.0 default.
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
     /// LC_BUILD_VERSION: (platform id, minimum OS, SDK version).
@@ -356,6 +356,15 @@ fn write_segment_commands(
     out_secs: &[OutSec],
     text_out: &[OutputSectionId],
 ) -> Result<()> {
+    let protections = |name: &str, default| {
+        header
+            .options
+            .segment_protections
+            .iter()
+            .rev()
+            .find(|(segment, _, _)| segment == name)
+            .map_or(default, |(_, max, init)| (*max, *init))
+    };
     let page_zero_size = header.options.base(header.mode);
     if !header.mode.is_dylib_like() && page_zero_size > 0 {
         let page_zero = SegmentCommand64 {
@@ -366,8 +375,8 @@ fn write_segment_commands(
             vmsize: page_zero_size,
             fileoff: 0,
             filesize: 0,
-            maxprot: 0,
-            initprot: 0,
+            maxprot: protections("__PAGEZERO", (0, 0)).0,
+            initprot: protections("__PAGEZERO", (0, 0)).1,
             nsects: 0,
             flags: 0,
         };
@@ -384,8 +393,22 @@ fn write_segment_commands(
             vmsize: segments.text_vmsize,
             fileoff: 0,
             filesize: segments.text_filesize,
-            maxprot: VM_PROT_READ | VM_PROT_EXECUTE,
-            initprot: VM_PROT_READ | VM_PROT_EXECUTE,
+            maxprot: protections(
+                "__TEXT",
+                (
+                    VM_PROT_READ | VM_PROT_EXECUTE,
+                    VM_PROT_READ | VM_PROT_EXECUTE,
+                ),
+            )
+            .0,
+            initprot: protections(
+                "__TEXT",
+                (
+                    VM_PROT_READ | VM_PROT_EXECUTE,
+                    VM_PROT_READ | VM_PROT_EXECUTE,
+                ),
+            )
+            .1,
             flags: 0,
             members: text_out,
         },
@@ -532,8 +555,8 @@ fn write_dylib_identity(
         cmdsize,
         name_off: 24,
         timestamp: 1,
-        current_version: header.current_version.unwrap_or(0x1_0000),
-        compatibility_version: header.compatibility_version.unwrap_or(0x1_0000),
+        current_version: header.current_version.unwrap_or(0),
+        compatibility_version: header.compatibility_version.unwrap_or(0),
     };
     put(out, offset, bytemuck::bytes_of(&command));
     put_padded_string(out, offset, header.install_name.as_bytes(), cmdsize, 24);

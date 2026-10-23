@@ -322,18 +322,40 @@ pub fn expand_undefined_globs<'link>(
 /// bald appends them after the command line's own inputs, which is where a
 /// library that satisfies a reference has to be.
 ///
-/// Only objects the command line named are consulted. Archive summaries do
-/// not carry `.deplibs`, and reading an extracted member's request after the
-/// fixpoint would be too late for that library to participate in extraction.
+/// Only selected archive members contribute requests. Repeat selection when
+/// those requests add new inputs, before LTO replaces any bitcode metadata.
 fn dependent_library_inputs<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    live: Option<&[bool]>,
     command_inputs: &[Input<'_>],
     link_static: bool,
     raw: &[RawInput<'link>],
 ) -> Result<Vec<Input<'static>>> {
     let mut named: Vec<String> = Vec::new();
-    for unit in raw {
+    for (index, unit) in raw.iter().enumerate() {
         let obj = match unit {
-            RawInput::Object(obj) if obj.has_deplibs => obj,
+            RawInput::Object(obj) if obj.has_deplibs => *obj,
+            RawInput::Member(member)
+                if member.has_deplibs && live.is_none_or(|live| live[index]) =>
+            {
+                let data = if bald_input_elf32::needs_transcoding(member.data) {
+                    bald_input_elf32::transcode(storage, member.name, member.data)?
+                } else {
+                    member.data
+                };
+                bald_input_parse::parse_object(storage, member.name, data)?
+            }
+            RawInput::Lto(unit) if !unit.lazy || live.is_none_or(|live| live[index]) => {
+                for name in bald_llvm_deplibs::dependent_libraries(unit.data).unwrap_or_default() {
+                    let name = std::str::from_utf8(name).with_context(|| {
+                        format!("{}: dependent library holds a non-UTF-8 name", unit.name)
+                    })?;
+                    if !name.is_empty() && !named.iter().any(|n| n == name) {
+                        named.push(name.to_owned());
+                    }
+                }
+                continue;
+            }
             _ => continue,
         };
         for (i, shdr) in obj.sections.iter().enumerate() {
@@ -413,55 +435,93 @@ fn dependent_library_kind(
 /// so the extraction fixpoint and resolution see them as ordinary inputs.
 pub fn append_dependent_libraries<'link>(
     input_context: &InputContext<'link>,
-    enabled: bool,
-    command_inputs: &[Input<'_>],
-    link_static: bool,
-    verbose: bool,
-    library_directories: &[std::path::PathBuf],
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+    roots: bald_resolve_extract::Roots<'_>,
     raw: &mut Vec<RawInput<'link>>,
 ) -> Result<()> {
-    if !enabled
-        || !raw
-            .iter()
-            .any(|u| matches!(u, RawInput::Object(o) if o.has_deplibs))
+    if !args.elf.linking.dependent_libraries
+        || !raw.iter().any(|unit| match unit {
+            RawInput::Object(object) => object.has_deplibs,
+            RawInput::Member(member) => member.has_deplibs,
+            RawInput::Lto(unit) => bald_llvm_deplibs::dependent_libraries(unit.data)
+                .is_some_and(|names| !names.is_empty()),
+            _ => false,
+        })
     {
         return Ok(());
     }
-    // A request is skipped when a direct input already names that library,
-    // so renaming one changes what this link reads.
     bald_input_cache_state::veto_rename(input_context.cache_recorder());
-    let mut extra = dependent_library_inputs(command_inputs, link_static, raw)?;
-    if extra.is_empty() {
-        return Ok(());
-    }
-    let search = bald_input_libsearch::LibrarySearch::new(library_directories);
-    for input in &mut extra {
-        let InputKind::Lib(name) = &mut input.kind else {
-            continue;
-        };
-        input.kind = dependent_library_kind(
-            std::mem::take(name),
-            |path| bald_input_libsearch::probe(input_context, path.into()).is_ok(),
-            |spec| search.find(input_context, spec, link_static).is_ok(),
-        );
-    }
-    if verbose {
-        for input in &extra {
-            let what = match &input.kind {
-                InputKind::Lib(name) => format!("-l{name}"),
-                InputKind::File(path) => path.to_string(),
-                _ => continue,
-            };
-            eprintln!("bald: adding {what}, asked for through .deplibs");
+    let mut undefined = expand_undefined_globs(
+        &args.elf.dynamic.undefined,
+        &args.elf.dynamic.undefined_glob,
+        raw.iter().filter_map(|unit| match unit {
+            RawInput::Member(member) => Some(member.syms),
+            RawInput::Lto(unit) => unit.syms,
+            _ => None,
+        }),
+    );
+    undefined.extend_from_slice(roots.undefined);
+    let roots = bald_resolve_extract::Roots {
+        undefined: &undefined,
+        ..roots
+    };
+    let command_inputs = &args.common.inputs;
+    let link_static = static_output(args)
+        || args
+            .common
+            .inputs
+            .last()
+            .is_some_and(|input| input.link_static);
+    let verbose = args.elf.linking.verbose;
+    let library_directories = &args.common.lib_dirs;
+    let mut seen = rustc_hash::FxHashSet::default();
+    loop {
+        let live = bald_resolve_extract::select_live_raw(input_context.storage(), raw, roots)?;
+        let mut extra = dependent_library_inputs(
+            input_context.storage(),
+            live.as_deref(),
+            command_inputs,
+            link_static,
+            raw,
+        )?;
+        extra.retain(|input| match &input.kind {
+            InputKind::Lib(name) => seen.insert(name.clone()),
+            _ => true,
+        });
+        if extra.is_empty() {
+            return Ok(());
         }
+        let search = bald_input_libsearch::LibrarySearch::new(library_directories);
+        for input in &mut extra {
+            let InputKind::Lib(name) = &mut input.kind else {
+                continue;
+            };
+            input.kind = dependent_library_kind(
+                std::mem::take(name),
+                |path| bald_input_libsearch::probe(input_context, path.into()).is_ok(),
+                |spec| search.find(input_context, spec, link_static).is_ok(),
+            );
+        }
+        if verbose {
+            for input in &extra {
+                let what = match &input.kind {
+                    InputKind::Lib(name) => format!("-l{name}"),
+                    InputKind::File(path) => path.to_string(),
+                    _ => continue,
+                };
+                eprintln!("bald: adding {what}, asked for through .deplibs");
+            }
+        }
+        // A library an object asked for and nobody can find is the same failure
+        // as a `-l` nobody can find, said with the reason it was looked for.
+        let expanded =
+            input::expand_inputs(input_context, &extra, library_directories, link_static, raw)
+                .context("resolving a library an object asked for through .deplibs")?;
+        if expanded.is_empty() {
+            return Ok(());
+        }
+        raw.extend(expanded);
     }
-    // A library an object asked for and nobody can find is the same failure
-    // as a `-l` nobody can find, said with the reason it was looked for.
-    let expanded =
-        input::expand_inputs(input_context, &extra, library_directories, link_static, raw)
-            .context("resolving a library an object asked for through .deplibs")?;
-    raw.extend(expanded);
-    Ok(())
 }
 
 pub fn expand_inputs<'arg: 'link, 'link>(

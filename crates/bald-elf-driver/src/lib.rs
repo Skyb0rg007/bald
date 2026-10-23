@@ -3,7 +3,7 @@
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{BuildId, LinkArgs};
-use bald_elf_driver_inputs::{append_dependent_libraries, expand_inputs};
+use bald_elf_driver_inputs::expand_inputs;
 use bald_elf_driver_state::TwoStagePlan;
 use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
 #[cfg(test)]
@@ -709,15 +709,7 @@ fn append_implied_inputs<'link>(
     raw: &mut Vec<bald_input_types::RawInput<'link>>,
 ) -> Result<()> {
     bald_elf_driver_inputs::append_startup(input_context, args, raw)?;
-    append_dependent_libraries(
-        input_context,
-        args.elf.linking.dependent_libraries,
-        &args.common.inputs,
-        bald_elf_driver_inputs::static_output(args),
-        args.elf.linking.verbose,
-        &args.common.lib_dirs,
-        raw,
-    )?;
+
     if !args.elf.output_kind.is_relocatable() {
         bald_ppc64_save_restore::append_member(input_context.storage(), raw)?;
     }

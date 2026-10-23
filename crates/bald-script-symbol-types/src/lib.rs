@@ -1,5 +1,5 @@
-//! The symbol type and section of a script assignment outside SECTIONS
-//! (`--defsym x=f+1` is one), as the reference linker gives them.
+//! Symbol types, visibility and section provenance of script assignments.
+//! GNU also inherits metadata for assignments inside section bodies.
 //!
 //! GNU ld copies the type of the one defined symbol an assignment's
 //! expression names (`ldexp.c`'s `assign_src`: `x = f + 1` is FUNC when `f`
@@ -15,15 +15,14 @@ use bald_elf_types::{STT_NOTYPE, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution, ScriptSection, ScriptSymbol};
 use bald_script_expr::{BinOp, Expr};
-use bald_script_sections::{Command, Sections};
+use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::FxHashMap;
 
-/// The assignments outside SECTIONS whose symbol differs from a plain
-/// script symbol's (NOTYPE, placed as evaluated), ascending by global.
+/// Assignments with inherited metadata, ascending by global.
 pub fn script_symbols(
     script: &Sections,
     files: &[FileRef<'_>],
-    resolution: &Resolution<'_>,
+    resolution: &mut Resolution<'_>,
     ld_lld: bool,
 ) -> Vec<ScriptSymbol> {
     // The last assignment to a name is the one that counts, in order: a
@@ -40,11 +39,19 @@ pub fn script_symbols(
         .collect();
     let mut assigned: Vec<(&str, &Expr)> = Vec::new();
     let mut last: FxHashMap<&str, usize> = FxHashMap::default();
-    for command in &script.commands {
-        if let Command::Assign(assign) = command
-            && !assign.is_dot()
-            && (!assign.provide || effective.contains(&assign.id))
-        {
+    for assign in script.commands.iter().flat_map(|command| {
+        let (top, body): (Option<_>, &[SecCommand]) = match command {
+            Command::Assign(a) => (Some(a), &[]),
+            Command::Output(o) if !ld_lld => (None, &o.body),
+            _ => (None, &[]),
+        };
+        top.into_iter()
+            .chain(body.iter().filter_map(|command| match command {
+                SecCommand::Assign(a) => Some(a),
+                _ => None,
+            }))
+    }) {
+        if !assign.is_dot() && (!assign.provide || effective.contains(&assign.id)) {
             last.insert(&assign.name, assigned.len());
             assigned.push((&assign.name, &assign.expr));
         }
@@ -70,7 +77,12 @@ pub fn script_symbols(
         } else {
             ScriptSection::Evaluated
         };
-        let sym_type = types[index];
+        let (sym_type, visibility) = types[index];
+        if !ld_lld && last[name] == index {
+            let symbol = &mut resolution.globals[global.index()];
+            symbol.visibility =
+                bald_resolve_types::merge_visibility(symbol.visibility(), visibility);
+        }
         if last[name] == index && (sym_type != STT_NOTYPE || section != ScriptSection::Evaluated) {
             // GNU ld copies the rest of a bare symbol's st_other too
             // (ppc64's local entry); ld.lld does not.
@@ -126,12 +138,12 @@ pub fn script_symbols(
 
 #[derive(Clone, Copy)]
 enum TypeSource {
-    Value(u8),
-    Assignment(usize),
+    Value((u8, u8)),
+    Assignment(usize, u8),
     Visiting,
 }
 
-/// Types follow assignment dependencies, not text order: a forward TLS alias
+/// Metadata follows assignment dependencies, not text order: a forward TLS alias
 /// must already be TLS when its value is made relative to the TLS segment.
 /// Each node copies one type or supplies a constant. Resolve that graph once,
 /// iteratively, so long chains take linear work and no recursive stack.
@@ -141,7 +153,7 @@ fn assignment_types(
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,
     ld_lld: bool,
-) -> Vec<u8> {
+) -> Vec<(u8, u8)> {
     let condition_values = std::cell::OnceCell::new();
     let mut previous = (assigned.len() != last.len()).then(FxHashMap::default);
     let mut sources = Vec::with_capacity(assigned.len());
@@ -149,18 +161,26 @@ fn assignment_types(
         let source = |name: &str| {
             let global = resolution.lookup(name.as_bytes())?;
             Some(match global.def {
-                Definition::Section(r) => {
-                    TypeSource::Value(files[r.file.index()].symbols[r.sym.index()].sym_type())
+                Definition::Section(r) => TypeSource::Value((
+                    files[r.file.index()].symbols[r.sym.index()].sym_type(),
+                    global.visibility(),
+                )),
+                Definition::Dynamic { sym_type, .. } => {
+                    TypeSource::Value((sym_type, global.visibility()))
                 }
-                Definition::Dynamic { sym_type, .. } => TypeSource::Value(sym_type),
-                Definition::Common { .. } => TypeSource::Value(STT_OBJECT),
+                Definition::Common { .. } => TypeSource::Value((STT_OBJECT, global.visibility())),
                 Definition::LinkerDefined => previous
                     .as_ref()
                     .and_then(|previous| previous.get(name))
                     .or_else(|| last.get(name))
                     .copied()
-                    .map_or(TypeSource::Value(STT_NOTYPE), TypeSource::Assignment),
-                Definition::Absolute { sym_type, .. } => TypeSource::Value(sym_type),
+                    .map_or(
+                        TypeSource::Value((STT_NOTYPE, global.visibility())),
+                        |index| TypeSource::Assignment(index, global.visibility()),
+                    ),
+                Definition::Absolute { sym_type, .. } => {
+                    TypeSource::Value((sym_type, global.visibility()))
+                }
                 _ => return None,
             })
         };
@@ -185,7 +205,7 @@ fn assignment_types(
         let kind = if ld_lld {
             lld_value_symbol(expr, &condition)
                 .and_then(source)
-                .unwrap_or(TypeSource::Value(STT_NOTYPE))
+                .unwrap_or(TypeSource::Value((STT_NOTYPE, 0)))
         } else {
             let mut named = Vec::new();
             symbols_named(expr, &mut named, &condition);
@@ -198,8 +218,10 @@ fn assignment_types(
                     .as_ref()
                     .and_then(|previous| previous.get(name))
                     .copied()
-                    .map_or(TypeSource::Value(STT_NOTYPE), TypeSource::Assignment),
-                _ => TypeSource::Value(STT_NOTYPE),
+                    .map_or(TypeSource::Value((STT_NOTYPE, 0)), |index| {
+                        TypeSource::Assignment(index, 0)
+                    }),
+                _ => TypeSource::Value((STT_NOTYPE, 0)),
             }
         };
         sources.push(kind);
@@ -210,18 +232,19 @@ fn assignment_types(
     let mut path = Vec::new();
     for start in 0..sources.len() {
         let mut at = start;
-        let value = loop {
+        let mut value = loop {
             match sources[at] {
-                TypeSource::Assignment(target) => {
+                TypeSource::Assignment(target, visibility) => {
                     sources[at] = TypeSource::Visiting;
-                    path.push(at);
+                    path.push((at, visibility));
                     at = target;
                 }
                 TypeSource::Value(value) => break value,
-                TypeSource::Visiting => break STT_NOTYPE,
+                TypeSource::Visiting => break (STT_NOTYPE, 0),
             }
         };
-        for index in path.drain(..) {
+        for (index, visibility) in path.drain(..).rev() {
+            value.1 = bald_resolve_types::merge_visibility(value.1, visibility);
             sources[index] = TypeSource::Value(value);
         }
     }

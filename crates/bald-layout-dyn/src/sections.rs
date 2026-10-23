@@ -67,7 +67,7 @@ pub(super) fn configure_dynamic_sections(
     plan: DynamicSectionPlan<'_>,
     opts: DynamicOutputOptions<'_>,
 ) -> DynInfo {
-    let nsym = (metadata.dynsyms.len() + metadata.copy_aliases.len()) as u64 + 1;
+    let nsym = metadata.dynsym_len() as u64;
     let word = opts.arch.word_size();
 
     let interp = configure_interpreter(
@@ -79,7 +79,6 @@ pub(super) fn configure_dynamic_sections(
     let symbols = configure_symbol_tables(&metadata, outsecs, nsym, opts);
     let versions = configure_version_sections(&metadata, outsecs, nsym, word);
 
-    // Without a loader a static PIE is TLS module 1.
     let loader = interp.is_some() || opts.shared;
     let tls_reloc_count = count_tls_relocations(plan.global_flags, got, opts.shared, loader);
     let packable = plan.counts.relative - plan.counts.relative_unpackable;
@@ -163,8 +162,8 @@ pub(super) fn configure_dynamic_sections(
         word,
         opts.shared,
         opts.rodynamic,
-        // Plus the target's own PLT tags (ppc64's GLINK and OPT, ppc32's GOT).
         opts.spare_dynamic_tags
+            + metadata.sparc_registers.len() as u64
             + u64::from(
                 matches!(
                     opts.arch,
@@ -177,8 +176,11 @@ pub(super) fn configure_dynamic_sections(
             + u64::from(opts.gnu_flags_1 != 0)
             + plt.sections.map_or(0, |plt| {
                 bald_layout_dyn_got::plt_tags(opts.arch, plt.ibt, plt.pac)
-                    // `-z mark-plt`: DT_X86_64_PLT, PLTSZ and PLTENT.
-                    + if opts.mark_plt && opts.arch == bald_elf_types::Arch::X86_64 { 3 } else { 0 }
+                    + if opts.mark_plt && opts.arch == bald_elf_types::Arch::X86_64 {
+                        3
+                    } else {
+                        0
+                    }
             }),
     );
 

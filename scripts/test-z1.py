@@ -71,8 +71,13 @@ class Z1(unittest.TestCase):
         obj = self.obj('lib', '.data\n.globl foo\nfoo: .quad 7\n')
         self.run_tool([GNU, '-shared', obj, '-o', 'libfoo.so'])
         (self.root / 'script').write_text('INPUT(-lfoo)')
+        (self.root / 'deps.c').write_text('#pragma comment(lib, "foo")\nint dep;\n')
+        self.run_tool(['clang', '-fms-extensions', '-c', 'deps.c', '-o', 'deps.o'])
         for lld in [False, True]:
-            for tail in [['libfoo.so'], ['-L.', '-lfoo'], ['-L.', 'script']]:
+            tails = [['libfoo.so'], ['-L.', '-lfoo'], ['-L.', 'script']]
+            if lld:
+                tails.append(['-L.', 'deps.o'])
+            for tail in tails:
                 for linker in self.pair(lld):
                     for mode in [[], ['-shared'], ['--no-dynamic-linker'], ['--dynamic-linker=/lib64/ld-linux-x86-64.so.2']]:
                         # GNU's default executable retains static output selection.
@@ -80,7 +85,7 @@ class Z1(unittest.TestCase):
                         self.run_tool([linker, *prefix, '-Bdynamic', *mode, 'entry.o', *tail, '-o', 'out'])
                         self.assertIn('NEEDED', self.read('-dW'))
                         failed = self.run_tool([linker, '-static', *mode, 'entry.o', *tail, '-o', 'out'], False)
-                        self.assertNotEqual(failed.returncode, 0)
+                        self.assertNotEqual(failed.returncode, 0, (str(linker), mode, tail, failed.stderr))
                     if not lld:
                         failed = self.run_tool([linker, '-static', '-Bdynamic', 'entry.o', *tail, '-o', 'out'], False)
                         self.assertNotEqual(failed.returncode, 0)

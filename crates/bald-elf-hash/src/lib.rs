@@ -41,8 +41,49 @@ pub fn elf_hash_cstr(bytes: &[u8]) -> u32 {
 
 /// [`gnu_hash`] of the NUL-terminated name at the start of `bytes`, in the
 /// one pass that also finds its end.
+#[inline]
 pub fn gnu_hash_cstr(bytes: &[u8]) -> u32 {
     let mut h: u32 = 5381;
+    if bytes.is_empty() {
+        return h;
+    }
+    if bytes.len() < 16 {
+        return gnu_hash_tail(h, bytes);
+    }
+    // Short names stay in the caller. Only a non-NUL prefix of sixteen
+    // bytes pays for the outlined block loop.
+    for &b in &bytes[..16] {
+        if b == 0 {
+            return h;
+        }
+        h = h.wrapping_mul(33).wrapping_add(u32::from(b));
+    }
+    gnu_hash_blocks(h, &bytes[16..])
+}
+
+// Keep the block loop out of the inline short-name path.
+#[inline(never)]
+fn gnu_hash_blocks(mut h: u32, bytes: &[u8]) -> u32 {
+    let (groups, tail) = bytes.as_chunks::<4>();
+    for block in groups {
+        let word = u32::from_ne_bytes(*block);
+        // A zero byte anywhere in the bounded block ends the string. This
+        // test works in either byte order and with non-ASCII symbol bytes.
+        if word.wrapping_sub(0x0101_0101) & !word & 0x8080_8080 != 0 {
+            return gnu_hash_tail(h, block);
+        }
+        let [a, b, c, d] = *block;
+        let first = u32::from(a) * 33 + u32::from(b);
+        let second = u32::from(c) * 33 + u32::from(d);
+        h = h
+            .wrapping_mul(1_185_921)
+            .wrapping_add(first * 1_089 + second);
+    }
+    gnu_hash_tail(h, tail)
+}
+
+#[inline]
+fn gnu_hash_tail(mut h: u32, bytes: &[u8]) -> u32 {
     for &b in bytes {
         if b == 0 {
             break;

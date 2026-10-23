@@ -1,0 +1,328 @@
+//! Plugin selection, compiler child setup and lifetime management for ELF LTO.
+#![cfg_attr(windows, allow(dead_code))]
+use anyhow::{Context, Result, bail};
+use bald_gcc_lto_discovery::{default_llvm_plugin, default_lto_wrapper, default_plugin};
+use bald_gcc_lto_route::{
+    GccLtoWrapper, route_gcc_lto_options, route_gcc_lto_tunables, route_gcc_relocatable_options,
+};
+use bald_input_load::InputContext;
+use bald_input_scan::is_slim_lto;
+use bald_input_types::RawInput;
+use bald_lto::{GeneratedInputs, InputFdPolicy, LtoPlugin};
+use bald_lto_abi::{LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL, OnloadFailed};
+use std::ffi::c_int;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy)]
+pub enum OutputKind {
+    Executable,
+    Pie,
+    Shared,
+    Relocatable,
+}
+
+impl OutputKind {
+    fn plugin_type(self) -> c_int {
+        match self {
+            Self::Executable => LDPO_EXEC,
+            Self::Pie => LDPO_PIE,
+            Self::Shared => LDPO_DYN,
+            Self::Relocatable => LDPO_REL,
+        }
+    }
+
+    pub fn is_relocatable(self) -> bool {
+        matches!(self, Self::Relocatable)
+    }
+
+    pub fn is_final_executable(self) -> bool {
+        matches!(self, Self::Executable | Self::Pie)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct PluginOptions<'a> {
+    pub path: Option<&'a str>,
+    pub previous: &'a [(String, Vec<String>)],
+    pub arguments: &'a [String],
+    pub output: &'a Path,
+    pub kind: OutputKind,
+    pub save_temps: bool,
+}
+
+pub struct PluginSetup<'link> {
+    pub plugin: LtoPlugin<'link>,
+    pub index: Option<bald_lto_index::Plan<'link>>,
+    pub gcc: bool,
+    pub resolution_file: Option<tempfile::NamedTempFile>,
+    pub gcc_wrapper: Option<GccLtoWrapper>,
+}
+
+/// Configure and load the selected linker plugin, including the GCC wrapper
+/// environment that compiler drivers normally supply on our behalf. `None`
+/// when no plugin was named and every IR input also has machine code, or
+/// the plugin found for it declined to load.
+pub fn load_plugin<'link>(
+    input_context: &InputContext<'link>,
+    raw: &[RawInput<'link>],
+    config: PluginOptions<'_>,
+    wrap: &[String],
+) -> Result<Option<PluginSetup<'link>>> {
+    let storage = input_context.storage();
+    // Without -plugin, only slim IR requires a plugin; fat objects retain native code.
+    if config.path.is_none()
+        && !raw.iter().any(|unit| {
+            matches!(unit, RawInput::Lto(unit) if is_slim_lto(storage, unit.name, unit.data))
+        })
+    {
+        return Ok(None);
+    }
+    anyhow::ensure!(
+        bald_lto::ENABLED,
+        "this Bald was built without LTO support; reinstall with the default `lto` feature"
+    );
+    if bald_execution::embedded() {
+        return Err(bald_error::unsupported(
+            "GNU LTO plugins require LinkOptions::with_isolated_linker for embedded linking",
+        ));
+    }
+    let llvm = raw
+        .iter()
+        .any(|unit| matches!(unit, RawInput::Lto(unit) if bald_input_scan::is_bitcode(unit.data)));
+    let default = || {
+        if llvm {
+            let bitcode = raw.iter().filter_map(|unit| match unit {
+                RawInput::Lto(unit) => Some(unit.data),
+                _ => None,
+            });
+            default_llvm_plugin(bitcode, input_context.verbose())
+        } else {
+            Ok(default_plugin())
+        }
+    };
+    let plugin_path = match config.path {
+        Some(path) => Some(path.to_owned()),
+        None => default()?,
+    };
+    let Some(plugin_path) = plugin_path else {
+        bail!(
+            "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so> \
+             or -plugin <LLVMgold.so>, or recompile without -flto / with -ffat-lto-objects)"
+        );
+    };
+    LtoPlugin::prepare_runtime()?;
+    let gcc = Path::new(&plugin_path)
+        .file_name()
+        .and_then(|file| file.to_str())
+        .is_some_and(|file| file.contains("lto_plugin"));
+    let mut options = config.arguments.to_vec();
+    let mut resolution_file = None;
+    let mut gcc_wrapper = None;
+    if gcc {
+        let wrapper_option = options
+            .iter()
+            .position(|option| option.ends_with("lto-wrapper"));
+        let explicit_wrapper = wrapper_option.map(|index| PathBuf::from(&options[index]));
+        let real_wrapper = match explicit_wrapper {
+            Some(path) => path.is_file().then_some(path),
+            None => Path::new(&plugin_path)
+                .parent()
+                .map(|directory| directory.join("lto-wrapper"))
+                .filter(|path| path.is_file())
+                .or_else(default_lto_wrapper),
+        };
+        let Some(real_wrapper) = real_wrapper else {
+            bail!("GCC LTO plugin {plugin_path} has no usable lto-wrapper");
+        };
+        let wrapper = GccLtoWrapper::create(&real_wrapper).with_context(|| {
+            format!(
+                "cannot create child environment proxy for {}",
+                real_wrapper.display()
+            )
+        })?;
+        let proxy = wrapper.plugin_path().display().to_string();
+        if let Some(index) = wrapper_option {
+            options[index] = proxy;
+        } else {
+            options.insert(0, proxy);
+        }
+        gcc_wrapper = Some(wrapper);
+        let have_resolution = options
+            .iter()
+            .any(|option| option.starts_with("-fresolution="));
+        if !have_resolution {
+            let file = tempfile::Builder::new()
+                .prefix("bald-lto-")
+                .suffix(".res")
+                .tempfile()
+                .context("cannot create GCC LTO resolution control file")?;
+            options.push(format!("-fresolution={}", file.path().display()));
+            resolution_file = Some(file);
+        }
+        let has_regular = raw
+            .iter()
+            .any(|unit| matches!(unit, RawInput::Object(_) | RawInput::Member(_)));
+        if config.kind.is_relocatable()
+            && let Some(wrapper) = &mut gcc_wrapper
+            && let Some(current) = wrapper.collect_gcc_options()
+            && let Some(routed) = route_gcc_relocatable_options(current, has_regular)
+        {
+            if !options
+                .iter()
+                .any(|option| option == "-linker-output-known")
+            {
+                options.push("-linker-output-known".to_string());
+            }
+            wrapper
+                .set_collect_gcc_options(routed)
+                .context("cannot configure GCC relocatable LTO wrapper")?;
+        }
+    }
+    if config.save_temps && !gcc {
+        options.push("save-temps".to_owned()); // As ld.lld: LLVM's stages beside the output.
+    }
+    let index = if !gcc {
+        bald_lto_index::Plan::take(
+            &plugin_path,
+            &mut options,
+            config.output,
+            config.kind.plugin_type(),
+            wrap,
+        )
+    } else {
+        options.retain(|s| !s.starts_with("bald-thinlto-"));
+        None
+    };
+    let fd_policy = if gcc {
+        InputFdPolicy::ReleaseAfterClaim
+    } else {
+        InputFdPolicy::RetainThroughFinish
+    };
+    let mut plugin = match LtoPlugin::load(
+        &plugin_path,
+        &options,
+        &config.output.display().to_string(),
+        config.kind.plugin_type(),
+        fd_policy,
+        wrap,
+    ) {
+        Ok(plugin) => plugin,
+        // A plugin nobody named may decline the link, as GCC's does under
+        // -fno-use-linker-plugin; GNU ld then links what machine code there is.
+        Err(error) if config.path.is_none() && error.is::<OnloadFailed>() => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if config.save_temps {
+        plugin.preserve_temporaries_on_drop();
+    }
+    Ok(Some(PluginSetup {
+        plugin,
+        index,
+        gcc,
+        resolution_file,
+        gcc_wrapper,
+    }))
+}
+
+pub struct BackendShape {
+    pub claimed_units: usize,
+    pub claimed_bytes: usize,
+}
+
+pub fn finish_plugin(
+    plugin: &mut LtoPlugin<'_>,
+    resolutions: Vec<(usize, Vec<c_int>)>,
+    final_executable: bool,
+    shape: BackendShape,
+    gcc_wrapper: Option<&mut GccLtoWrapper>,
+) -> Result<GeneratedInputs> {
+    let BackendShape {
+        claimed_units,
+        claimed_bytes,
+    } = shape;
+    let mut options_routed = false;
+    if let Some(wrapper) = gcc_wrapper {
+        if final_executable && let Some(options) = wrapper.collect_gcc_options() {
+            let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+            if let Some(routed) = route_gcc_lto_options(options, cpus, claimed_units, claimed_bytes)
+            {
+                options_routed = true;
+                wrapper
+                    .set_collect_gcc_options(routed)
+                    .context("cannot configure GCC LTO child options")?;
+            }
+        }
+        if final_executable
+            && let Some(tunables) =
+                route_gcc_lto_tunables(std::env::var_os("GLIBC_TUNABLES").as_deref(), claimed_bytes)
+        {
+            wrapper
+                .set_glibc_tunables(tunables)
+                .context("cannot configure GCC LTO child allocator")?;
+        }
+        wrapper
+            .configure_ltrans_route(
+                options_routed,
+                final_executable,
+                claimed_units,
+                claimed_bytes,
+            )
+            .context("cannot configure GCC LTRANS child routing")?;
+    }
+    plugin.finish(resolutions)
+}
+
+/// Plugin handles retained until every generated input has been consumed.
+pub struct Plugins<'link>(pub Vec<LtoPlugin<'link>>);
+
+impl Plugins<'_> {
+    pub fn cleanup(&mut self) -> Result<()> {
+        for plugin in &mut self.0 {
+            plugin.cleanup()?;
+        }
+        Ok(())
+    }
+}
+
+pub fn load_plugins<'link>(
+    input_context: &InputContext<'link>,
+    raw: &[RawInput<'link>],
+    config: PluginOptions<'_>,
+    wrap: &[String],
+) -> Result<Vec<PluginSetup<'link>>> {
+    let mut seen = std::collections::HashSet::new();
+    for path in config
+        .previous
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .chain(config.path)
+    {
+        let path = PathBuf::from(path);
+        let path = path.canonicalize().unwrap_or(path);
+        anyhow::ensure!(
+            seen.insert(path.clone()),
+            "LTO plugin {} is already loaded",
+            path.display()
+        );
+    }
+    let mut plugins = Vec::new();
+    for (path, arguments) in config.previous {
+        if let Some(plugin) = load_plugin(
+            input_context,
+            raw,
+            PluginOptions {
+                path: Some(path),
+                arguments,
+                previous: &[],
+                ..config
+            },
+            wrap,
+        )? {
+            plugins.push(plugin);
+        }
+    }
+    if let Some(plugin) = load_plugin(input_context, raw, config, wrap)? {
+        plugins.push(plugin);
+    }
+    Ok(plugins)
+}
