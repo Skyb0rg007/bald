@@ -1134,9 +1134,10 @@ their own sections below.
   other RELA target, 32-bit included. The latter is refused on sparc64.
 - `--zero-to-bss` and `--no-apply-dynamic-relocs` disable the incremental
   patch path.
-- `--package-metadata` writes a validated JSON `.note.package`.
-- `--retain-symbols-file` keeps only listed symbols (matches GNU ld); as
-  ld.lld, it is the version script `{ global: NAMES; local: *; };`.
+- `--package-metadata=JSON` writes a validated JSON `.note.package`. In GNU mode,
+  bare `--package-metadata` clears the request without consuming an input.
+- `--retain-symbols-file` keeps only listed symbols in `.symtab`, preserving
+  dynamic exports in both GNU ld and LLD 23 modes.
 
 ### Diagnostics and reports
 
@@ -2780,7 +2781,8 @@ none is written over another.
   output PAC (GNU ld does not). `-z
   force-bti` marks the output BTI and warns for each input lacking it;
   `-z bti-report[=none|warning|error]` reports those inputs (bare means
-  `warning`, as in GNU ld). `-z gcs=always|never|implicit` forces, clears
+  `warning`); GNU mode reports only with `-z force-bti`, while LLD 23
+  reports independently of forcing the output feature. `-z gcs=always|never|implicit` forces, clears
   or merges the GCS bit. As in GNU ld (not lld or mold), `-z gcs-report=`
   reports objects lacking it only under `-z gcs=always`, where it defaults
   to `warning`; `-z gcs-report-dynamic=` reports shared libraries lacking

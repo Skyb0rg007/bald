@@ -211,7 +211,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.diagnostics.error_execstack = true;
         }
         "--no-error-execstack" => state.diagnostics.error_execstack = false,
-        "--warn-textrel" | "--warn-shared-textrel" => state.diagnostics.warn_textrel = true,
+        "--warn-textrel" | "--warn-shared-textrel" => state.diagnostics.warn_textrel = Some(true),
         "--warn-common" => state.diagnostics.warn_common = true,
         "--no-warn-common" => state.diagnostics.warn_common = false,
         "--sort-common" | "--sort-common=descending" => {
@@ -226,7 +226,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // A compiler-driver option mold also accepts when it leaks through.
         "-nodefaultlibs" => {}
         "--no-build-id" => state.elf_layout.build_id = None,
-        "--no-warn-textrel" | "--no-warn-shared-textrel" => state.diagnostics.warn_textrel = false,
+        "--no-warn-textrel" | "--no-warn-shared-textrel" => {
+            state.diagnostics.warn_textrel = Some(false)
+        }
         "--warn-rwx-segments" => {
             state.diagnostics.warn_rwx_segments = true;
             state.diagnostics.warn_rwx_explicit = true;

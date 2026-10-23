@@ -439,6 +439,9 @@ impl ParseState<'_> {
     /// -s and -S under -r (GNU ld strips there too), and refuses -shared
     /// with -pie (GNU ld takes the last of the two).
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
+        self.diagnostics
+            .warn_textrel
+            .get_or_insert(!self.common.lld && self.elf_link.z.flags.notext != Some(true));
         if self.common.lld && self.common.shared && self.elf_layout.pie {
             return Err("-shared and -pie may not be used together");
         }
@@ -525,7 +528,7 @@ pub struct DiagnosticsState {
     pub warn_execstack: bool,
     pub warn_execstack_explicit: bool,
     pub error_execstack: bool,
-    pub warn_textrel: bool,
+    pub warn_textrel: Option<bool>,
     pub warn_common: bool,
     pub warn_rwx_segments: bool,
     pub warn_rwx_explicit: bool,
@@ -822,7 +825,7 @@ impl Default for DiagnosticsState {
             warn_execstack: true,
             warn_execstack_explicit: false,
             error_execstack: false,
-            warn_textrel: false,
+            warn_textrel: None,
             warn_common: false,
             warn_rwx_segments: true,
             warn_rwx_explicit: false,
