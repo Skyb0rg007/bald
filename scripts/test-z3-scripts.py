@@ -91,11 +91,27 @@ class Scripts(unittest.TestCase):
         size, count = struct.unpack_from('<HH', data, 54)
         return [struct.unpack_from('<IIQQQQQQ', data, offset + i * size) for i in range(count)]
 
+    def test_Z3_4_forward_phdr_inheritance_maps_entry(self):
+        script = 'PHDRS { code PT_LOAD; } SECTIONS { . = 0x400000; .text : { *(.text) } .tail : { BYTE(1); } :code }'
+        for reference in [True, False]:
+            self.link(script, reference=reference)
+            addr = self.symbols()['_start'][0]
+            self.assertTrue(any(p[0] == 1 and p[3] <= addr < p[3] + p[6] for p in self.phdrs()))
+            result = subprocess.run([self.root / 'image'], timeout=5)
+            self.assertEqual(result.returncode, 23)
 
 
 
 
 
+    def test_Z3_10_phdr_only_load_excludes_elf_header(self):
+        script = 'PHDRS { p PT_LOAD PHDRS; } SECTIONS { .text SIZEOF_HEADERS : { *(.text) } :p }'
+        for reference in [True, False]:
+            self.link(script, reference=reference)
+            p = self.phdrs()[0]
+            self.assertEqual(p[2], 64)
+            self.assertEqual(p[5], p[6])
+            self.assertEqual(p[6], 56 + 12)
 
 
 
