@@ -221,13 +221,25 @@ pub fn load_archive<'link>(
     data: &'link [u8],
     whole_archive: bool,
     objc_load: bool,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<LoadedInput<'link>> {
     let thin = data.starts_with(bald_ar::THIN_MAGIC);
     let name = input_context
         .storage()
         .retain(path.display().to_string())
         .as_str();
-    let members = archive::parse_archive(input_context, name, data, thin)?;
+    let mut members = archive::parse_archive(input_context, name, data, thin)?;
+    members.retain(|member| {
+        let supported = bald_llvm_lto::is_bitcode(member.data)
+            || bald_macho_read::filetype(member.data) == bald_macho_types::MH_OBJECT;
+        if !supported && whole_archive {
+            diagnostics.warn(format_args!(
+                "{}: archive member is not a 64-bit Mach-O object",
+                member.name
+            ));
+        }
+        supported
+    });
     let (bitcode, macho): (Vec<_>, Vec<_>) = members
         .into_iter()
         .partition(|member| bald_llvm_lto::is_bitcode(member.data));

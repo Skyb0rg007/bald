@@ -29,7 +29,7 @@ fn local_pointer_relocation_is_not_treated_as_a_symbol() {
          .globl _main\n\
          _main: mov w0, #0\n ret\n",
     );
-    t.link_ok(&[&object], &["-static"]);
+    t.link_ok(&[&object], &["-static", "-e", "_main"]);
 }
 
 /// A 128-bit SIMD load's PAGEOFF12 immediate is scaled by 16: `ldr q`
@@ -138,7 +138,7 @@ fn subtractor_pairs_apply_the_stored_addend() {
          .globl _main\n\
          _main: mov w0, #0\n ret\n",
     );
-    let exe = t.link_ok(&[&o], &["-static"]);
+    let exe = t.link_ok(&[&o], &["-static", "-e", "_main"]);
 
     let d = std::fs::read(&exe).unwrap();
     let target = sym_addr(&exe, "_target");
@@ -187,7 +187,7 @@ fn subtractor_pairs_with_section_based_ends() {
              .quad 3\n\
              .subsections_via_symbols\n",
         );
-        let exe = t.link_ok(&[&o], &["-static"]);
+        let exe = t.link_ok(&[&o], &["-static", "-e", "_main"]);
         let d = std::fs::read(&exe).unwrap();
         let from = sym_addr(&exe, "_from");
         let to = section(&d, "__mine").expect("no __mine").address + 16;
@@ -646,7 +646,7 @@ fn weak_definition_yields_to_strong_in_either_order() {
         let exe = t.link_to_ok(
             &format!("{label}.out"),
             &objs.map(PathBuf::as_path),
-            &["-static"],
+            &["-static", "-e", "__start"],
         );
         // Both bodies stay in __text; what matters is which one the symbol
         // names. The weak body adds 139 (#0x8b).

@@ -46,9 +46,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--filler" => {
             state.elf_layout.control.filler = Some(bald_layout_control::parse_filler(next(arg)?)?)
         }
-        // Bare --unique is about orphan sections: the ones no script
-        // named. It is not the same as `--unique=*`, which would give
-        // every `.text.foo` an output section of its own.
         "--unique" => state.optimization.unique_orphans = true,
         // lld's separated-value spellings, and its name for the image base.
         "--image-base" => {
@@ -60,8 +57,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--lto" => bail!(
             "--lto is not implemented: silently discarding an LTO code-generation policy can change the program"
         ),
-        "--plugin-opt" | "-plugin-opt" => state.elf_link.plugin_opts.push(next(arg)?.to_string()),
-        // GNU's tuning knobs for tables and caches bald sizes itself.
+        "--plugin-opt" | "-plugin-opt" => state
+            .elf_link
+            .push_plugin_option(next(arg)?.to_string(), state.common.lld),
         "--hash-size" | "--max-cache-size" => {
             next(arg)?;
         }

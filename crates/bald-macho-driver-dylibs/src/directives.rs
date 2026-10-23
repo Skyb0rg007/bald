@@ -192,6 +192,7 @@ fn previous(
                 current_version: compat.unwrap_or(current),
                 own_exports: 0,
                 inlined: Vec::new(),
+                allowable_clients: Vec::new(),
             });
             moved.last_mut().unwrap()
         }
@@ -227,6 +228,7 @@ mod tests {
             current_version: 0x1_0000,
             own_exports: exports.len(),
             inlined: Vec::new(),
+            allowable_clients: Vec::new(),
         }
     }
 

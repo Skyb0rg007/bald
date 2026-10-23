@@ -15,7 +15,8 @@ pub struct AtomOptions<'a> {
     /// Exported targets may be rebound by dyld even when defined strongly.
     pub flat_namespace: bool,
     pub dead_strip: bool,
-    pub entry: &'a str,
+    pub entry: Option<&'a str>,
+    pub static_executable: bool,
     pub init: Option<&'a str>,
     pub aliases: &'a [(String, String)],
     /// `-why_live`: symbols to report the reference chains of.
@@ -139,7 +140,10 @@ pub fn plan(
         },
         || match split.unwind_edges {
             Some(edges) => {
-                let entries = bald_macho_core::entry_candidates(opts.entry);
+                let entries = opts
+                    .entry
+                    .map(|entry| bald_macho_core::entry_candidates(entry, opts.static_executable))
+                    .unwrap_or_default();
                 let mut roots: Vec<&[u8]> = entries.iter().map(|entry| entry.as_bytes()).collect();
                 if let Some(init) = opts.init {
                     roots.push(init.as_bytes());

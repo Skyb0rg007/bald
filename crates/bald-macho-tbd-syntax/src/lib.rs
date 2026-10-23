@@ -170,21 +170,61 @@ fn raw_records(text: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
     })
 }
 
+/// Collapse scalar block sequences into the same records as flow sequences.
+/// Ordinary SDK flow lists remain borrowed, without building a YAML tree.
+fn block_records(text: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+    let mut raw = raw_records(text).peekable();
+    std::iter::from_fn(move || {
+        let first = raw.next()?;
+        if !first.trim_end().ends_with(':') {
+            return Some(first);
+        }
+        let indent = first.len() - first.trim_start().len();
+        let scalar = |line: &str| {
+            let trimmed = line.trim_start();
+            if line.len() - trimmed.len() < indent {
+                return false;
+            }
+            trimmed.strip_prefix("- ").is_some_and(|body| {
+                body.starts_with(['\'', '"']) || (!body.contains(": ") && !body.ends_with(':'))
+            })
+        };
+        // Empty/comment records between a key and its block are harmless.
+        while raw.peek().is_some_and(|line| line.trim().is_empty()) {
+            raw.next();
+        }
+        if !raw.peek().is_some_and(|line| scalar(line)) {
+            return Some(first);
+        }
+        let mut record = first.trim_end().to_owned();
+        record.push_str(" [ ");
+        while raw.peek().is_some_and(|line| scalar(line)) {
+            let line = raw.next().unwrap();
+            record.push_str(line.trim_start().strip_prefix("- ").unwrap().trim_end());
+            record.push_str(", ");
+            while raw.peek().is_some_and(|line| line.trim().is_empty()) {
+                raw.next();
+            }
+        }
+        record.push(']');
+        Some(std::borrow::Cow::Owned(record))
+    })
+}
+
 /// A qualified target also checks the platform. Legacy bare architecture
 /// lists are paired with their document's separate `platform` field.
 pub fn matches_target(requested: &str, candidate: &str) -> bool {
-    if requested.contains('-') && candidate.contains('-') {
-        requested == candidate
-    } else {
-        requested.split('-').next() == candidate.split('-').next()
-    }
+    let (arch, platform) = requested.split_once('-').unwrap_or((requested, ""));
+    let (other_arch, other_platform) = candidate.split_once('-').unwrap_or((candidate, ""));
+    (arch == other_arch || (arch == "arm64" && other_arch == "arm64e"))
+        && (platform.is_empty() || other_platform.is_empty() || platform == other_platform)
 }
 
 /// Read target metadata before the other keys of a YAML export entry.
 /// Canonical SDK entries start with `targets`/`archs` and pass through
 /// without buffering. Other valid key orders take the small fallback.
 pub fn tbd_records(text: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
-    let mut raw = raw_records(text).peekable();
+    let mut raw = block_records(text).peekable();
     let mut pending = std::collections::VecDeque::new();
     std::iter::from_fn(move || {
         if let Some(record) = pending.pop_front() {

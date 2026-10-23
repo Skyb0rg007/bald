@@ -424,7 +424,18 @@ pub fn post_process_debug(
             std::fs::write(output, &image)
                 .with_context(|| format!("cannot rewrite {}", output.display()))?;
         }
-        None => {}
+        None => {
+            // The writer may retain the previous output's longer tail for an
+            // index pass. Even when neither index is produced, finish sizing it.
+            let end = elf_end(&image)?;
+            if image.len() as u64 > end {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(output)?
+                    .set_len(end)
+                    .with_context(|| format!("cannot resize {}", output.display()))?;
+            }
+        }
     }
     Ok(())
 }

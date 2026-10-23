@@ -174,7 +174,7 @@ impl Token {
     }
 }
 
-fn lex_line(source: &str, line_number: usize, line: &str) -> Result<Vec<Token>> {
+fn lex_line(source: &str, line_number: usize, line: &str, gnu: bool) -> Result<Vec<Token>> {
     let bytes = line.as_bytes();
     let mut tokens = Vec::new();
     let mut at = 0;
@@ -197,10 +197,10 @@ fn lex_line(source: &str, line_number: usize, line: &str) -> Result<Vec<Token>> 
                 tokens.push(Token::Comma);
                 at += 1;
             }
-            b'"' => {
+            quote @ b'"' | quote @ b'\'' if quote == b'"' || gnu => {
                 at += 1;
                 let start = at;
-                while at < bytes.len() && bytes[at] != b'"' {
+                while at < bytes.len() && bytes[at] != quote {
                     at += 1;
                 }
                 if at == bytes.len() {
@@ -651,7 +651,7 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
         if line.is_empty() || line.starts_with(';') {
             continue;
         }
-        let tokens = lex_line(source, line_number, line)?;
+        let tokens = lex_line(source, line_number, line, gnu)?;
         if tokens.is_empty() {
             continue;
         }
@@ -775,6 +775,13 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             (in_exports, in_sections, in_imports) = (false, false, true);
             let entries = import_specs(source, line_number, &tokens[1..])?;
             result.imports.extend(entries);
+            continue;
+        }
+        if gnu && (is_keyword(&tokens[0], "CODE") || is_keyword(&tokens[0], "DATA")) {
+            (in_exports, in_sections) = (false, false);
+            // GNU ld records these in its .def metadata but never applies
+            // them to PE output sections. Validate the grammar only.
+            section_spec(source, line_number, &tokens)?;
             continue;
         }
         for directive in ["IMPORTS", "CODE", "DATA", "STUB", "EXETYPE"] {

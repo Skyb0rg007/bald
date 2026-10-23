@@ -73,7 +73,15 @@ pub fn commons<'a>(
 
 /// Check after parsing every option: either namespace spelling may follow
 /// `-undefined`, and a later treatment replaces an earlier one.
-pub fn validate_namespace(args: &MachoArgs) -> Result<()> {
+pub fn validate_namespace(args: &MachoArgs, shared: bool) -> Result<()> {
+    if args.exported_symbols.is_some() && args.unexported_symbols.is_some() {
+        bail!("cannot use both exported and unexported symbol lists");
+    }
+    if (!shared || args.bundle)
+        && (args.current_version.is_some() || args.compatibility_version.is_some())
+    {
+        bail!("-current_version and -compatibility_version require -dylib");
+    }
     if !args.flat_namespace
         && let Some(treatment) = args.undefined_flat_only
     {
@@ -362,4 +370,80 @@ pub fn has_initializer(object: &bald_macho_input::MachoObject<'_>) -> bool {
         section.flags & bald_macho_types::SECTION_TYPE == bald_macho_types::S_MOD_INIT_FUNC_POINTERS
             && section.size != 0
     })
+}
+
+/// Match LLD's output basename inference and ld64's client-prefix rule.
+pub fn validate_clients(
+    args: &MachoArgs,
+    output: &Path,
+    dylibs: &[bald_macho_dylib::MachoDylib],
+) -> Result<()> {
+    let basename = output
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let inferred = basename
+        .strip_prefix("lib")
+        .unwrap_or(basename)
+        .split(['.', '_'])
+        .next()
+        .unwrap_or("");
+    let client = args.client_name.as_deref().unwrap_or(inferred);
+    for dylib in dylibs {
+        if !dylib.allowable_clients.is_empty()
+            && !dylib
+                .allowable_clients
+                .iter()
+                .any(|allowed| allowed.starts_with(client))
+        {
+            bail!(
+                "cannot link directly with '{}' because {client} is not an allowed client",
+                dylib.install_name
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Forced undefined names produce the same warning as an object reference.
+pub fn warn_undefined_roots(
+    diagnostics: &Diagnostics,
+    args: &MachoArgs,
+    roots: &[String],
+    objects: &[bald_macho_input::MachoObject<'_>],
+    dylibs: &[bald_macho_dylib::MachoDylib],
+) {
+    if args.undefined_flat_only != Some("warning") || roots.is_empty() {
+        return;
+    }
+    let definitions: std::collections::HashSet<&[u8]> = objects
+        .iter()
+        .flat_map(|object| {
+            object
+                .symbols
+                .iter()
+                .filter(|symbol| {
+                    !symbol.is_stab()
+                        && symbol.is_ext()
+                        && (symbol.is_defined_sect()
+                            || symbol.is_absolute()
+                            || symbol.is_common()
+                            || symbol.n_type_field() == bald_macho_types::N_INDR)
+                })
+                .map(|symbol| object.sym_name(symbol))
+        })
+        .chain(
+            dylibs
+                .iter()
+                .flat_map(|dylib| dylib.exports.iter().map(Vec::as_slice)),
+        )
+        .collect();
+    for root in roots {
+        if !definitions.contains(root.as_bytes())
+            && !root.starts_with("section$")
+            && !root.starts_with("segment$")
+        {
+            diagnostics.warn(format_args!("undefined symbol {root}, referenced from -u"));
+        }
+    }
 }

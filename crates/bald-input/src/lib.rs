@@ -110,6 +110,7 @@ struct ExpansionContext<'work, 'link> {
     libraries: &'work LibrarySearch<'work>,
     static_mode: bool,
     prefer_known_len: bool,
+    dependency_group: (usize, usize),
 }
 
 fn expand_inputs_mode<'arg: 'link, 'link>(
@@ -120,18 +121,16 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     prefer_known_len: bool,
     after: Option<u32>,
 ) -> Result<ExpandedInputs<'link>> {
-    // Only the command line's own expansion collects statistics.
     let collect_stats = after.is_none();
     let ranks = bald_input_rank::scan_ranks(inputs, after.unwrap_or(0));
-    // Library search probes the filesystem. Resolution and expansion share
-    // one parallel pass, so opening files never waits on the slowest `-l`
-    // lookup; failures surface in command-line order in the flatten below.
+    // Resolve and expand in parallel; report errors in command-line order.
     let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
     let context = ExpansionContext {
         input: input_context,
         libraries: &libraries,
         static_mode,
         prefer_known_len,
+        dependency_group: (input_context.begin_dependency_batch(), 0),
     };
     let resolve = |(input, &rank): (&Input<'arg>, &u32)| -> Result<ExpansionPath<'link>> {
         // A -l resolves static-only under the global -static or a positional
@@ -148,8 +147,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                     libraries.find(input_context, name, static_mode || input.link_static)?;
                 searched_library(input_context.storage(), name, resolved)
             }
-            // Frameworks are a Mach-O concept; reaching here means the
-            // link was routed to the ELF backend, which cannot use one.
             InputKind::Framework(name) => {
                 bail!("-framework {name} is a Mach-O option, but this is an ELF link")
             }
@@ -173,7 +170,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         })
     };
 
-    // Dropped when expansion has read every input.
     let _prefetch = (inputs.len() >= bald_input_prefetch::MIN_INPUTS).then(|| {
         bald_input_prefetch::start(
             inputs
@@ -185,16 +181,21 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 .collect(),
         )
     });
-    // Collect into `Vec<Result<..>>`, not `Result<Vec<..>>`: the fallible
-    // collect drops rayon to the unindexed path, funneling every `RawGroup`
-    // through per-thread buffers and tree merges. The indexed collect writes
-    // each slot once; errors surface in the serial flatten below.
+    // Indexed Vec<Result<_>> writes each slot once; Result<Vec<_>> instead
+    // uses Rayon thread buffers and tree merges. Flatten errors in input order.
     let groups: Vec<Result<RawGroup<'link>>> = inputs
         .par_iter()
         .zip(&ranks)
-        .map(|input| {
+        .enumerate()
+        .map(|(index, input)| {
             let input = resolve(input)?;
+            let context = ExpansionContext {
+                dependency_group: (context.dependency_group.0, index),
+                ..context
+            };
             if input.binary {
+                input_context
+                    .note_dependency_order(Path::new(input.path), context.dependency_group);
                 return binary_input(input_context, input.path, input.rank);
             }
             expand_path(input, &context, 0, &mut { input.rank })
@@ -214,8 +215,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     let mut out = Vec::with_capacity(cap);
     let mut scripts = Vec::new();
     let storage = input_context.storage();
-    // A script's entries take a rank each after the script's own, which can
-    // run past the next input's: move that input and the rest after them.
+    // Move later inputs past any ranks consumed by a script's entries.
     let mut renumber = bald_input_rank::Renumber::default();
     for (g, &rank) in groups.into_iter().zip(&ranks) {
         let g = g?;
@@ -829,10 +829,7 @@ fn expand_input_script<'link>(
             &searched
         }
     };
-    // GNU ld reads INPUT's entries in turn but rescans a GROUP whole: each
-    // INPUT entry and each GROUP takes the next rank, and the entries of a
-    // script it names take theirs before the next entry. A script read in a
-    // group leaves every entry in the group.
+    // INPUT entries take ranks in turn; a GROUP shares one rank.
     let mut last = 0;
     for entry in script.inputs {
         let previous = std::mem::replace(&mut last, entry.group);
@@ -904,6 +901,9 @@ fn expand_path<'link>(
     depth: u32,
     cursor: &mut u32,
 ) -> Result<RawGroup<'link>> {
+    context
+        .input
+        .note_dependency_order(Path::new(input.path), context.dependency_group);
     let ExpansionPath {
         path,
         dso_name,

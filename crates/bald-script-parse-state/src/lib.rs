@@ -50,9 +50,16 @@ impl Acc {
                 }
             }
         }
-        for (_, target) in &self.aliases {
-            if !self.regions.iter().any(|r| &r.name == target) {
-                return Err(format!("REGION_ALIAS: no memory region `{target}`").into());
+        for index in 0..self.aliases.len() {
+            let target = self.aliases[index].1.clone();
+            if !self.regions.iter().any(|r| r.name == target) {
+                let Some((_, region)) = self.aliases[..index]
+                    .iter()
+                    .find(|(name, _)| *name == target)
+                else {
+                    return Err(format!("REGION_ALIAS: no memory region `{target}`").into());
+                };
+                self.aliases[index].1 = region.clone();
             }
         }
         // MEMORY without SECTIONS lays the image out as an empty SECTIONS

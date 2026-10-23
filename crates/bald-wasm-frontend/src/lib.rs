@@ -88,6 +88,13 @@ fn publish(
         debug_assert!(opts.build_id.is_none() && !opts.relocatable);
         return staged.finish(&bytes, &opts.output);
     }
+    if opts.output.as_os_str() == "-" {
+        use std::io::Write;
+        return std::io::stdout()
+            .lock()
+            .write_all(&bytes)
+            .map_err(Into::into);
+    }
     // Atomic publication also preserves an existing output on any earlier failure.
     let mut tmp = bald_wasm_output::output::temporary_for(&opts.output)?;
     std::io::Write::write_all(&mut tmp, &bytes)?;

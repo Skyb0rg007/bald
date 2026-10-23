@@ -13,8 +13,9 @@ use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_string_table};
 use bald_macho_types::{
     DyldInfoCommand, DylibCommand, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, LC_DYLD_EXPORTS_TRIE,
-    LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, LC_SYMTAB,
-    LinkeditDataCommand, MH_DYLIB, MH_EXECUTE, MH_MAGIC_64, MachHeader64, Nlist64, SymtabCommand,
+    LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, LC_SUB_CLIENT,
+    LC_SYMTAB, LinkeditDataCommand, MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE, MH_MAGIC_64, MachHeader64,
+    Nlist64, SymtabCommand,
 };
 
 /// A shared library on the link line: its install name (recorded as an
@@ -44,6 +45,8 @@ pub struct MachoDylib {
     /// The libraries a text stub describes in its later documents, whose
     /// exports `exports` holds after the stub's own.
     pub inlined: Vec<Inlined>,
+    /// Explicit clients permitted to link this library directly.
+    pub allowable_clients: Vec<String>,
 }
 
 /// A library inlined in a text stub, as a later document.
@@ -129,7 +132,9 @@ fn parse_dylib_bytes_impl(
     } else {
         whole
     };
-    if filetype(data) != MH_DYLIB && !(executable && filetype(data) == MH_EXECUTE) {
+    if !matches!(filetype(data), MH_DYLIB | MH_DYLIB_STUB)
+        && !(executable && filetype(data) == MH_EXECUTE)
+    {
         bail!(
             "{name}: not a Mach-O {}",
             if executable { "executable" } else { "dylib" }
@@ -144,6 +149,7 @@ fn parse_dylib_bytes_impl(
     let commands = command_iter(data, &hdr)?;
     let mut install_name = name.to_string();
     let mut reexported = Vec::new();
+    let mut allowable_clients = Vec::new();
     let mut compatibility_version = 0x1_0000u32;
     let mut current_version = 0x1_0000u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
@@ -156,6 +162,15 @@ fn parse_dylib_bytes_impl(
     for (off, lc, command) in commands {
         let cmdsize = command.len();
         match lc.cmd {
+            LC_SUB_CLIENT => {
+                let start = read_at::<u32>(command, 8, "LC_SUB_CLIENT")? as usize;
+                let rest = command
+                    .get(start..)
+                    .filter(|_| start >= 12)
+                    .context("invalid LC_SUB_CLIENT offset")?;
+                let end = memchr::memchr(0, rest).context("unterminated LC_SUB_CLIENT")?;
+                allowable_clients.push(std::str::from_utf8(&rest[..end])?.to_owned());
+            }
             LC_ID_DYLIB | LC_REEXPORT_DYLIB => {
                 let dc: DylibCommand = read_at(command, 0, "LC_ID_DYLIB")?;
                 if lc.cmd == LC_ID_DYLIB {
@@ -277,6 +292,7 @@ fn parse_dylib_bytes_impl(
         compatibility_version,
         current_version,
         inlined: Vec::new(),
+        allowable_clients,
     })
 }
 
@@ -481,6 +497,8 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     let mut weak_exports: Vec<Vec<u8>> = Vec::new();
     let mut thread_local_exports = Vec::new();
     let mut reexported: Vec<String> = Vec::new();
+    let mut allowable_clients = Vec::new();
+    let mut in_clients = false;
     let mut in_exports = false; // inside an exports:/reexports: block
     // `reexported-libraries` lists LIBRARY PATHS, not symbols, so it needs
     // its own state rather than joining the exports blocks.
@@ -507,6 +525,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
                 current_version: 0x1_0000,
                 ..Inlined::default()
             };
+            in_clients = false;
             in_exports = false; // new document; keep collecting symbols
             in_reex_libs = false;
             doc_index += 1;
@@ -528,6 +547,12 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             entry_live = true;
             in_exports = matches!(trimmed, "exports:" | "reexports:");
             in_reex_libs = trimmed == "reexported-libraries:";
+            in_clients = trimmed.starts_with("allowable-clients:")
+                || trimmed.starts_with("allowed-clients:");
+            if in_clients && doc_index <= 0 && document_live {
+                let value = trimmed.split_once(':').unwrap().1;
+                allowable_clients.extend(tbd_list(value).map(str::to_owned));
+            }
             if let Some(v) = trimmed.strip_prefix("tbd-version:")
                 && let Ok(n) = v.trim().parse::<u32>()
             {
@@ -582,6 +607,22 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             }
             continue;
         }
+        if in_clients {
+            if trimmed.starts_with("- ") {
+                entry_live = true;
+            }
+            let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+            if let Some((key, value)) = body.split_once(':') {
+                match key.trim() {
+                    "targets" | "archs" => entry_live = arch_matches(value),
+                    "clients" if doc_index <= 0 && document_live && entry_live => {
+                        allowable_clients.extend(tbd_list(value).map(str::to_owned));
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
         if in_reex_libs {
             if trimmed.starts_with("- ") {
                 entry_live = true;
@@ -612,6 +653,12 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         };
         match key.trim() {
             "targets" | "archs" => entry_live = arch_matches(value),
+            "allowable-clients" | "allowed-clients" if document_live && entry_live => {
+                document.allowable_clients = true;
+                if doc_index <= 0 {
+                    allowable_clients.extend(tbd_list(value).map(str::to_owned));
+                }
+            }
             // TAPI v1-v3 list re-exported libraries inside the exports
             // entries; v4 moved them to `reexported-libraries`.
             "re-exports" if document_live && entry_live => {
@@ -689,6 +736,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         compatibility_version: tbd_compat.unwrap_or(0x1_0000),
         current_version: tbd_current.unwrap_or(0x1_0000),
         inlined,
+        allowable_clients,
     })
 }
 

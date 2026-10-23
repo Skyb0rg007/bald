@@ -324,12 +324,36 @@ pub struct ElfLinkState {
     pub dependent_libraries: bool,
     pub gnu_unique: bool,
     pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
+    pub plugins: Vec<(String, Vec<String>)>,
     pub plugin: Option<String>,
     pub plugin_opts: Vec<String>,
     pub fat_lto_objects: bool,
 }
 
 impl ElfLinkState {
+    /// GNU options belong to the most recently named plugin. ld.lld accepts
+    /// the compiler driver's plugin selection without loading it.
+    pub fn set_plugin(&mut self, path: String, lld: bool) {
+        if lld {
+            return;
+        }
+        if let Some(previous) = self.plugin.replace(path) {
+            self.plugins
+                .push((previous, std::mem::take(&mut self.plugin_opts)));
+        }
+    }
+
+    pub fn push_plugin_option(&mut self, option: String, lld: bool) {
+        if lld
+            && (option.ends_with("lto-wrapper")
+                || option.starts_with("-fresolution=")
+                || option.starts_with("-pass-through="))
+        {
+            return;
+        }
+        self.plugin_opts.push(option);
+    }
+
     /// `--unresolved-symbols=MODE` also decides shared libraries' references,
     /// replacing an earlier `--(no-)allow-shlib-undefined`, as in GNU ld.
     /// The later of it and `--no-undefined`/`-z defs` wins, as in both
@@ -439,6 +463,9 @@ impl ParseState<'_> {
     /// -s and -S under -r (GNU ld strips there too), and refuses -shared
     /// with -pie (GNU ld takes the last of the two).
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
+        self.diagnostics
+            .warn_textrel
+            .get_or_insert(!self.common.lld && self.elf_link.z.flags.notext != Some(true));
         if self.common.lld && self.common.shared && self.elf_layout.pie {
             return Err("-shared and -pie may not be used together");
         }
@@ -525,7 +552,7 @@ pub struct DiagnosticsState {
     pub warn_execstack: bool,
     pub warn_execstack_explicit: bool,
     pub error_execstack: bool,
-    pub warn_textrel: bool,
+    pub warn_textrel: Option<bool>,
     pub warn_common: bool,
     pub warn_rwx_segments: bool,
     pub warn_rwx_explicit: bool,
@@ -778,6 +805,7 @@ impl Default for ElfLinkState {
             dependent_libraries: true,
             gnu_unique: true,
             no_cross_refs: Vec::new(),
+            plugins: Vec::new(),
             plugin: None,
             plugin_opts: Vec::new(),
             fat_lto_objects: false,
@@ -822,7 +850,7 @@ impl Default for DiagnosticsState {
             warn_execstack: true,
             warn_execstack_explicit: false,
             error_execstack: false,
-            warn_textrel: false,
+            warn_textrel: None,
             warn_common: false,
             warn_rwx_segments: true,
             warn_rwx_explicit: false,

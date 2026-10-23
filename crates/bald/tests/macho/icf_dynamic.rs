@@ -1049,7 +1049,7 @@ fn segment_file_ranges_follow_one_another() {
          void *ptr_bss[512];\n\
          int _start(void){ return init_data[0] + big_bss[7] + (ptr_bss[3] != 0); }\n",
     );
-    let exe = t.link_ok(&[&o], &["-static"]);
+    let exe = t.link_ok(&[&o], &["-static", "-e", "__start"]);
 
     let segs = segments(&std::fs::read(&exe).unwrap());
     let mapped: Vec<_> = segs

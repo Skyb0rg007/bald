@@ -14,5 +14,9 @@ bald-pdb-msf-write = { path = "../bald-pdb-msf-write" }
 anyhow.workspace = true
 rayon.workspace = true
 
+[[bench]]
+name = "gather"
+harness = false
+
 [lints]
 workspace = true

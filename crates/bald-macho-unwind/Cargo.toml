@@ -13,5 +13,9 @@ bald-binary-read = { path = "../bald-binary-read" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-macho-types = { path = "../bald-macho-types" }
 
+[[bench]]
+name = "encode"
+harness = false
+
 [lints]
 workspace = true

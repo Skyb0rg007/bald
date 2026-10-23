@@ -346,11 +346,6 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.elf_layout.eh_frame_hdr = false;
     }
     state.take_script_entry();
-    let lld_retain = state.common.lld && state.elf_dynamic.version_text.is_empty();
-    if let Some(names) = state.elf_link.retain_symbols.take_if(|_| lld_retain) {
-        let text = bald_args_script::retain_symbols_version_script(&names);
-        state.elf_dynamic.version_text.push(text);
-    }
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(
             bald_version_script::VersionScript::parse_with(
@@ -597,6 +592,7 @@ fn build_elf_args(
         dependent_libraries,
         gnu_unique,
         no_cross_refs,
+        plugins,
         plugin,
         plugin_opts,
         fat_lto_objects,
@@ -777,6 +773,7 @@ fn build_elf_args(
             gnu_unique,
             no_define_common: inhibit_common,
             no_cross_refs,
+            plugins,
             plugin,
             plugin_opts,
             fat_lto_objects,
@@ -812,7 +809,7 @@ fn build_elf_args(
             warn_execstack,
             warn_execstack_explicit,
             error_execstack,
-            warn_textrel,
+            warn_textrel: warn_textrel.unwrap_or(false),
             warn_common,
             warn_rwx_segments,
             warn_rwx_explicit,
@@ -889,9 +886,6 @@ fn finish_parse<'arg>(
     }
     if bp.enabled() && !state.optimization.call_graph_order.is_empty() {
         bail!("balanced section ordering is incompatible with --call-graph-ordering-file");
-    }
-    if !state.input_stack.is_empty() && !state.common.lld {
-        bail!("--push-state has no matching --pop-state");
     }
     // The kept records would name symbols the stripped table no longer has.
     if state.optimization.emit_relocs && state.common.strip_all && !state.common.relocatable {
