@@ -38,8 +38,13 @@ fn assignment<'a>(sections: &'a Sections, event: &Event) -> Option<&'a Assign> {
 /// semantics. No graph is built for scripts without adjacent assignments.
 pub fn order(sections: &Sections, events: &mut [Event]) {
     if !events.windows(2).any(|pair| {
-        pair.iter()
-            .all(|event| assignment(sections, event).is_some())
+        let (Some(left), Some(right)) = (
+            assignment(sections, &pair[0]),
+            assignment(sections, &pair[1]),
+        ) else {
+            return false;
+        };
+        left.name != right.name
     }) {
         return;
     }

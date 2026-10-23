@@ -158,10 +158,17 @@ class Z8(unittest.TestCase):
     def test_9_many_data_sections(self):
         self.script('SECTIONS { . = 0x10000; .text : { *(.text) } '
                     + ''.join(f'.s{i} : {{ QUAD({i}); }} ' for i in range(1000))
-                    + '.data : { *(.data) } }')
+                    + '.data : { *(.data) } .after : { QUAD(1); } }')
         for linker in [self.root / 'bald', self.root / 'ld.lld']:
             self.link(linker, timeout=10)
-            self.assertRegex(self.read('-SW'), r'\.s999\s+PROGBITS')
+            sections = self.read('-SW')
+            self.assertRegex(sections, r'\.s999\s+PROGBITS')
+            def flags(name):
+                row = next(line.split() for line in sections.splitlines() if name in line.split())
+                at = row.index(name)
+                return row[at + 6]
+            self.assertEqual(flags('.s999'), 'A')
+            self.assertEqual(flags('.after'), 'WA' if linker.name == 'ld.lld' else 'A')
 
     def test_10_huge_thread_count(self):
         for count in [1000000, 2**64 - 1]:
