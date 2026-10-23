@@ -373,6 +373,38 @@ __wasm_set_tls_base:
 
 
 class WasmTests(unittest.TestCase):
+    def test_z7_stdout_output(self):
+        obj = self.obj('stdout', 'int result(void){return 42;}')
+        for linker in [BINARY, LLD]:
+            for flags in [[], ['-r'], ['--build-id=sha1'], *([['--incremental']] if linker == BINARY else [])]:
+                command = [str(linker), '--no-entry', *flags, str(obj), '-o', '-']
+                result = subprocess.run(command, cwd=self.dir, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(result.stdout.startswith(b'\0asm\1\0\0\0'))
+                self.assertFalse((self.dir/'-').exists())
+                self.assertFalse(list(self.dir.glob('*.bald-cache')))
+                # The stream must also be a usable input to a later link.
+                output = self.dir/'stdout.wasm'
+                output.write_bytes(result.stdout)
+                if '-r' in flags:
+                    output = self.link([output], '--export=result', linker=LLD)
+                    self.assertEqual(self.execute(output, 'e.result()'), 42)
+
+    def test_z7_print_map_overrides_map_file_in_either_order(self):
+        obj = self.obj('map_precedence', 'int result(void){return 42;}')
+        for linker in [BINARY, LLD]:
+            for flags in [['--print-map', '--Map=unused.map'],
+                          ['--Map=unused.map', '--print-map']]:
+                result = run(linker, '--no-entry', '--export=result', *flags,
+                             obj, '-o', self.dir/'map.wasm', cwd=self.dir)
+                self.assertIn('result', result.stdout)
+                self.assertFalse((self.dir/'unused.map').exists())
+
+    def test_z7_thinlto_zero_jobs(self):
+        for mode in [[], ['-flto=thin']]:
+            obj = self.obj('zero_jobs', 'int result(void){return 42;}', *mode)
+            self.compare([obj], ['--export=result', '--thinlto-jobs=0'], 'e.result()', 42)
+
     def setUp(self):
         self.node_flags = []
         self.tmp = tempfile.TemporaryDirectory(prefix='bald-wasm-test-')

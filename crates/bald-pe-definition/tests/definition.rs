@@ -365,3 +365,32 @@ fn constant_and_description_read_as_each_reference_reads_them() {
         );
     }
 }
+
+#[test]
+fn gnu_single_quoted_identifiers_preserve_spaces_and_delimiters() {
+    let definition = parse_module_definition(
+        "q.def",
+        b"LIBRARY 'my; lib.dll'\nEXPORTS 'f1' 'alias'='f2'\n",
+        true,
+    )
+    .unwrap();
+    assert_eq!(definition.name.as_deref(), Some("my; lib.dll"));
+    assert_eq!(definition.exports, ["f1", "alias=f2"]);
+    assert!(parse_module_definition("q.def", b"LIBRARY 'unterminated\n", true).is_err());
+    let lld = parse_module_definition("q.def", b"LIBRARY 'foo.dll'\n", false).unwrap();
+    assert_eq!(lld.name.as_deref(), Some("'foo.dll'"));
+}
+
+#[test]
+fn gnu_code_and_data_directives_are_validated_without_changing_sections() {
+    let definition = parse_module_definition(
+        "s.def",
+        b"CODE READ EXECUTE\nDATA READ WRITE SHARED\nEXPORTS f\n",
+        true,
+    )
+    .unwrap();
+    assert!(definition.directives.is_empty());
+    assert_eq!(definition.exports, ["f"]);
+    assert!(parse_module_definition("s.def", b"CODE READ EXECUTE\n", false).is_err());
+    assert!(parse_module_definition("s.def", b"DATA READ WRITE\n", false).is_err());
+}
