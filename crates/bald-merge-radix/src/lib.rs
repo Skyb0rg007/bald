@@ -73,15 +73,19 @@ impl OrderedRadix {
     pub fn new(compact: bool, fragments: usize) -> Self {
         // Debug strings average a few dozen bytes: about one bucket per
         // fragment, so reserve that and let rare outliers grow.
-        let (fine, wide) = if compact {
-            (Vec::with_capacity(fragments), Vec::new())
+        let (fine, coarse, wide) = if compact {
+            (
+                Vec::with_capacity(fragments),
+                Vec::with_capacity(fragments.div_ceil(BLOCK_BUCKETS)),
+                Vec::new(),
+            )
         } else {
-            (Vec::new(), Vec::with_capacity(fragments))
+            (Vec::new(), Vec::new(), Vec::with_capacity(fragments))
         };
         Self {
             compact,
             fine,
-            coarse: Vec::with_capacity(fragments.div_ceil(BLOCK_BUCKETS)),
+            coarse,
             wide,
             base: 0,
             next_bucket: 0,
