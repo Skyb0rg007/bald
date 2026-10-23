@@ -1653,7 +1653,7 @@ ref = "repros/Z2-s390x-3-notext-abs64-import.sh; bald-reloc-scan-s390x/src/lib.r
 [[rule]]
 id = "Z2-s390x-4"
 class = "bug"
-kind = ["run", "shape"]
+kind = "run"
 arch = "s390x"
 type = "PC64"
 sym = ["dso_*", "wu"]
@@ -2796,3 +2796,31 @@ sym = "if_*"
 shape_diff = '^\+RELATIVE@(data|text) -IRELATIVE@(data|text)$'
 reason = "A PIC word naming an IFUNC points at its canonical .iplt stub (RELATIVE); GNU ld puts the IRELATIVE on the word"
 ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (IFUNC: 16-byte canonical .iplt stubs)"
+
+# Z2 findings are repaired; the bug rules above remain regression sentinels.
+# These two residual differences were checked after the repairs.
+[[rule]]
+id = "EQ-s390x-nopie-pc64-canonical"
+class = "equivalent"
+kind = "shape"
+arch = "s390x"
+type = "PC64"
+out = "nopie"
+sym = ["dso_d", "dso_if"]
+shape_diff = '^\+COPY:S@data -SYM:S@data$|^\+CANON_PLT:S \+JUMP_SLOT:S@got -SYM:S@data$'
+reason = "The non-PIE scanner intentionally chooses COPY/canonical PLT for a direct PC64 reference, while the reference may use a symbolic PC64. The repaired writer now stores S+A-P; both forms run correctly. Z2-s390x-4 still catches runtime regressions."
+ref = "scripts/results/correctness-z2-2026-10-23/README.md; repros/Z2-s390x-4-nopie-pc64-import.sh"
+
+[[rule]]
+id = "H-m68k-narrow-import-low-address"
+class = "harness"
+kind = "run"
+arch = "m68k"
+type = ["8", "16"]
+sym = "dso_*"
+out = "shared"
+expected = "none"
+gnu = "val"
+bald_sig = "val"
+reason = "The narrow-field observer returns raw truncated address bits, not a layout-independent target value. GNU and bald place the provider differently (e.g. 0x4010 versus 0x6010); both emit the symbolic narrow record. Symbol identities and addends are separately checked with fixed absolute values."
+ref = "cells_m68k.py (narrow observer); scripts/test-z2.py"
