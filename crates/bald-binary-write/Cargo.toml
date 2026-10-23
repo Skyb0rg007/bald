@@ -7,5 +7,9 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 
+[[bench]]
+name = "leb"
+harness = false
+
 [lints]
 workspace = true
