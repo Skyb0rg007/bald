@@ -957,7 +957,7 @@ pub fn set_address_overrides(
         .chain((named.into_iter()).filter_map(|(name, address)| Some((name.to_string(), address?))))
         .collect();
     sections.set_overrides(bald_script_decls::AddressOverrides {
-        sections: starts.to_vec(),
+        sections: bald_args_script_aliases::section_overrides(sections, starts),
         segments,
     });
 }

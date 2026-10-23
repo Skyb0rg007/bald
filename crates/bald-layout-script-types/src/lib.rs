@@ -656,7 +656,8 @@ pub fn output_description<'a>(
         .and_then(|index| script.commands.get(index))
     {
         Some(bald_script_sections::Command::Output(description)) => Some(description),
-        _ => script.output(&output.name),
+        _ if output.script_name_primary => script.output(&output.name),
+        _ => None,
     }
 }
 
@@ -677,6 +678,15 @@ pub struct LoadTracking {
     pub last: Vec<Option<(u64, u64)>>,
     /// The previous output section's run-time and load regions.
     pub previous: Option<(Option<usize>, Option<usize>)>,
+}
+
+impl LoadTracking {
+    pub fn new(regions: usize) -> Self {
+        Self {
+            last: vec![None; regions + 1],
+            previous: None,
+        }
+    }
 }
 
 pub fn region_slot(region: Option<usize>) -> usize {

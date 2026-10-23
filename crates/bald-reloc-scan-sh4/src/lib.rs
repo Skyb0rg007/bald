@@ -79,16 +79,6 @@ impl RelocScan for Sh4 {
         match rtype {
             R_SH_NONE | R_SH_GOTPC => {}
             R_SH_TLS_LDO_32 => s.module_tls_offset(|| rtype_name(rtype))?,
-            R_SH_REL32
-                if self.pic
-                    && !shared
-                    && !s.cx.common.lld
-                    && s.flags() & GF_UNDEFINED_WEAK != 0 =>
-            {
-                if let Some(global) = s.interposable() {
-                    out.loader_word(s, global);
-                }
-            }
             // Relative to the GOT or the PC, both of which move with a PIC
             // image: an absolute symbol is out of their reach there, and a
             // preemptible one out of a shared library's. Mold refuses REL32
@@ -96,7 +86,20 @@ impl RelocScan for Sh4 {
             // the GOT-relative form fails the same way, and lld refuses
             // both on the targets it has. An executable gets a canonical
             // PLT or a copy for an import.
-            R_SH_REL32 | R_SH_GOTOFF => out.pc_relative(s, rtype_name)?,
+            R_SH_REL32 | R_SH_GOTOFF => {
+                if rtype == R_SH_REL32
+                    && self.pic
+                    && !shared
+                    && !s.cx.common.lld
+                    && s.flags() & GF_UNDEFINED_WEAK != 0
+                {
+                    if let Some(global) = s.interposable() {
+                        out.loader_word(s, global);
+                    }
+                } else {
+                    out.pc_relative(s, rtype_name)?;
+                }
+            }
             // A word-sized address: RELATIVE in a PIC image, symbolic for
             // an import, or — in a position-dependent executable's
             // read-only data, which no dynamic relocation may write — a

@@ -1,5 +1,7 @@
 //! ELF allocation and contents implied by output-section descriptions.
 
+pub mod orphans;
+
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_types::{ReplayOut, ScriptSecPlan, ScriptWrite};

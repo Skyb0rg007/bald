@@ -3,6 +3,24 @@
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::Sections;
 
+/// SEGMENT_START consumes the matching -Ttext/-Tdata/-Tbss override.
+pub fn section_overrides(script: &Sections, starts: &[(String, u64)]) -> Vec<(String, u64)> {
+    if script.lld {
+        return starts.to_vec();
+    }
+    starts
+        .iter()
+        .filter(|(name, _)| {
+            !matches!(name.as_str(), ".text" | ".data" | ".bss") || script.refs(|expr, found| {
+            if expr.any(&|e| matches!(e, Expr::SegmentStart(segment, _) if segment == &name[1..])) {
+                found.push("");
+            }
+        }).is_empty()
+        })
+        .cloned()
+        .collect()
+}
+
 /// Promote aliases read by an implicit script, discovered after CLI parsing.
 pub fn implicit_assignments(
     script: Option<&Sections>,

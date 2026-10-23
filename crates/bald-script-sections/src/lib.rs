@@ -859,7 +859,7 @@ impl Sections {
         self.refs(Expr::value_refs)
     }
 
-    fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a str>) + Copy) -> Vec<&'a str> {
+    pub fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a str>) + Copy) -> Vec<&'a str> {
         let mut out = Vec::new();
         for region in &self.regions {
             f(&region.origin, &mut out);

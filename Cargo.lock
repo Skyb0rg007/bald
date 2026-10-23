@@ -3279,6 +3279,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-flags",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-layout-zero-to-bss",
@@ -4045,9 +4046,11 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-input-origin",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]

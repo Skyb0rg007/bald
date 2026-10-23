@@ -67,13 +67,9 @@ fn compare_files(
         files.get(b.section.file().index()).copied(),
     )
 }
-/// Replay every script section once, at offset zero: an INSERT script keeps
-/// exactly these offsets (the ordinary layout aligns the section itself),
-/// and a replacing script re-runs the same replay against the address it
-/// hands out. Sizes the sections and, when `rebase_commons` is true, rebases
-/// `common_offsets` onto the commons' block. Replacing scripts defer that
-/// rebasing until layout settles. The symbol, data and fill sites, and merged
-/// blocks, come back together.
+
+/// Replay bodies at zero, retaining INSERT offsets and deferring replacing
+/// scripts to their address walk. Optionally rebase COMMON onto its block.
 pub fn replay_all(
     plans: &[ScriptSecPlan],
     outsecs: &mut [OutputSection],
@@ -103,7 +99,7 @@ pub fn replay_all(
     }
     Ok(all)
 }
-/// Stateless splitmix64 for reproducible shuffling.
+
 pub fn splitmix64(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -244,6 +240,12 @@ pub fn apply_script_order(
         common_page_size: sc.common_page_size(),
     };
     validate_script_specs(sc)?;
+    bald_layout_script_flags::orphans::add_backend_tables(
+        sc,
+        outsecs,
+        files.first().map_or(0, |f| f.e_machine),
+        relocatable || lld,
+    );
     u32::try_from(contribs.len()).map_err(|_| {
         bald_error::internal(format!(
             "internal error: {} script contributions exceed the counting-sort encoding",

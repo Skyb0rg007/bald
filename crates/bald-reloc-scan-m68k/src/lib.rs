@@ -102,32 +102,35 @@ impl RelocScan for M68k {
             // an import, or — in a position-dependent executable's
             // read-only data, which no dynamic relocation may write — a
             // canonical PLT or a copy relocation.
-            Op::Abs if width == 4 => {
-                if self.pic {
-                    out.absolute_word(s);
+            Op::Abs => {
+                if width == 4 {
+                    if self.pic {
+                        out.absolute_word(s);
+                    } else {
+                        out.absolute_word_or_canonical(s);
+                    }
+                } else if self.pic
+                    && let Some(global) = s.interposable()
+                {
+                    out.loader_word(s, global);
                 } else {
-                    out.absolute_word_or_canonical(s);
+                    out.absolute_field(s, self.pic, rtype_name)?;
                 }
             }
-            Op::Abs
-                if self.pic
-                    && let Some(global) = s.interposable() =>
-            {
-                out.loader_word(s, global)
-            }
-            Op::Abs => out.absolute_field(s, self.pic, rtype_name)?,
-            Op::Pc
+            Op::Pc => {
                 if width == 4
                     && self.pic
                     && !shared
                     && !s.cx.common.lld
-                    && s.flags() & GF_UNDEFINED_WEAK != 0 =>
-            {
-                if let Some(global) = s.interposable() {
-                    out.loader_word(s, global);
+                    && s.flags() & GF_UNDEFINED_WEAK != 0
+                {
+                    if let Some(global) = s.interposable() {
+                        out.loader_word(s, global);
+                    }
+                } else {
+                    out.pc_relative(s, rtype_name)?;
                 }
             }
-            Op::Pc => out.pc_relative(s, rtype_name)?,
             // The GOT's own address, PC-relative: no slot.
             Op::GotPc if s.cx.obj.sym_name(&s.cx.obj.symbols[s.si()]) == GOT_SYMBOL => {}
             Op::GotPc | Op::GotOff => out.got_address(s),
