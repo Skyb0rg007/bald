@@ -303,7 +303,7 @@ pub fn load<'link>(
     if pe_args.lld_link {
         inputs::deduplicate_objects(&mut paths, &mut datas, &mut modes, &staged.duplicates);
     }
-    if !pe_args.lld_link {
+    if !pe_args.lld_link && !request.ld_lld {
         bald_pe_driver_paths::scripts::expand(
             &mut paths,
             &mut datas,
@@ -703,7 +703,7 @@ pub fn load<'link>(
             &mut default_libraries,
             lib_dirs,
             pe_args.no_default_libraries,
-            pe_args.lld_link,
+            pe_args.lld_link || request.ld_lld,
             input_context.cache_recorder(),
         )?
         else {
