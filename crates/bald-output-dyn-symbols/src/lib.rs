@@ -438,7 +438,12 @@ pub fn write_symbols<'link>(
             Definition::DiscardedCommon { size } => {
                 ((STB_GLOBAL << 4) | STT_OBJECT, SHN_ABS, size, 0)
             }
-            Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v),
+            Definition::Absolute {
+                value,
+                size,
+                sym_type,
+                ..
+            } => ((STB_GLOBAL << 4) | sym_type, SHN_ABS, size, value),
             Definition::WeakUndef | Definition::DeferredUndef => {
                 // Preserve the original GLOBAL binding for a naked strong
                 // undefined symbol; genuine weak imports remain WEAK.

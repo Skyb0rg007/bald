@@ -713,7 +713,7 @@ fn append_implied_inputs<'link>(
         input_context,
         args.elf.linking.dependent_libraries,
         &args.common.inputs,
-        args.elf.linking.static_mode && !args.elf.linking.ld_lld,
+        bald_elf_driver_inputs::static_output(args),
         args.elf.linking.verbose,
         &args.common.lib_dirs,
         raw,

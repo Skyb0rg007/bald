@@ -57,7 +57,7 @@ pub fn render_map(
         .filter(|g| {
             matches!(
                 g.def,
-                Definition::Section(_) | Definition::Common { .. } | Definition::Absolute(_)
+                Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
             )
         })
         .map(|g| (symtab_value(files, layout, g), g.name))

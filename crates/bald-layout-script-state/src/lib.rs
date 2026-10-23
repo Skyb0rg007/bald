@@ -729,7 +729,7 @@ pub fn object_symbols(
                 })
                 .unwrap_or(g.def);
             let value = match definition {
-                Definition::Absolute(value) => ObjSym::Abs(value),
+                Definition::Absolute { value, .. } => ObjSym::Abs(value),
                 Definition::DiscardedCommon { .. } => ObjSym::Abs(0),
                 Definition::Common { .. } => ObjSym::Abs(0),
                 Definition::Section(reference) => {

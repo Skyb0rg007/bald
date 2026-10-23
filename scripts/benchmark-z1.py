@@ -46,6 +46,10 @@ def main():
     os.sched_setaffinity(0, allowed[:4])
     with tempfile.TemporaryDirectory(prefix='bald-z1-perf-') as directory:
         root = Path(directory)
+        versions = root / 'versions'
+        versions.write_text('V1 { global: *; }; V2 { } V1;')
+        shared_case = cases[-1]
+        cases.append(('shared-versioned', [*shared_case[1], f'--version-script={versions}'], shared_case[2]))
         bins = {}
         for arm, binary in [('base', args.baseline), ('copy', args.baseline), ('cand', args.candidate)]:
             (root / arm).mkdir()
@@ -58,7 +62,7 @@ def main():
             return [str(bins[arm]), '--no-fork', f'--threads={threads}', *map(str, objects), '-o', str(output)]
 
         def verify(name, expected):
-            if name == 'shared':
+            if name.startswith('shared'):
                 command = ['python3', '-c', 'import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); '
                            'lib.score.restype=ctypes.c_uint; sys.exit(0 if lib.score()==int(sys.argv[2]) else 1)', str(output), str(expected)]
                 want = 0
@@ -73,7 +77,9 @@ def main():
                 subprocess.run(command(arm, objects, 1), env=env, check=True, capture_output=True)
                 verify(name, expected)
                 digests.append(hashlib.sha256(output.read_bytes()).hexdigest())
-            assert len(set(digests)) == 1, (name, digests)
+            assert digests[0] == digests[1], (name, digests)
+            # The metadata repair adds GNU's version-name ABS symbols.
+            assert name == 'shared-versioned' or len(set(digests)) == 1, (name, digests)
             for threads in [1, 4]:
                 samples = {arm: [] for arm in bins}
                 for order in balanced_arm_orders(list(bins), args.rounds, f'z1:{name}:{threads}'):
@@ -84,7 +90,7 @@ def main():
                 row = dict(case=name, threads=threads, samples_ns=samples,
                            candidate_over_baseline=paired_ratio(samples['base'], samples['cand']),
                            identical_copy_over_baseline=paired_ratio(samples['base'], samples['copy']),
-                           output_sha256=digests[0])
+                           output_sha256=dict(zip(bins, digests)), output_identical=len(set(digests)) == 1)
                 report['native'].append(row)
                 print(name, threads, row['candidate_over_baseline'], flush=True)
             if args.valgrind:

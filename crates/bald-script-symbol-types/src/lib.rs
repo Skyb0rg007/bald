@@ -160,7 +160,7 @@ fn assignment_types(
                     .or_else(|| last.get(name))
                     .copied()
                     .map_or(TypeSource::Value(STT_NOTYPE), TypeSource::Assignment),
-                Definition::Absolute(_) => TypeSource::Value(STT_NOTYPE),
+                Definition::Absolute { sym_type, .. } => TypeSource::Value(sym_type),
                 _ => return None,
             })
         };
@@ -339,7 +339,7 @@ fn lld_base(
                     Base::Absolute
                 }
                 Definition::Section(_) => Base::Relative(global),
-                Definition::Absolute(_) => Base::Absolute,
+                Definition::Absolute { .. } => Base::Absolute,
                 _ => Base::Unknown,
             }
         }

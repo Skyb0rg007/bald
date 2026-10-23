@@ -136,7 +136,7 @@ pub fn classify(
                         // A script or --defsym symbol a shared library
                         // exports is as interposable as an object's: its GOT slot is the
                         // loader's to fill.
-                        Definition::LinkerDefined | Definition::Absolute(_) => {
+                        Definition::LinkerDefined | Definition::Absolute { .. } => {
                             (STT_NOTYPE, 0, false)
                         }
                         _ => return Ok(Outcome::Skip),

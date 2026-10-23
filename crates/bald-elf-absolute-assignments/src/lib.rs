@@ -219,7 +219,7 @@ impl Probe<'_, '_> {
                     self.base
                 })
             }
-            Definition::Absolute(value) => Some(value),
+            Definition::Absolute { value, .. } => Some(value),
             Definition::Common { .. } | Definition::DiscardedCommon { .. } => Some(0),
             Definition::WeakUndef | Definition::DeferredUndef => None,
             _ => Some(self.base),

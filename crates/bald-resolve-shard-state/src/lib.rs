@@ -153,4 +153,4 @@ pub struct UndefinedClassification<'link> {
 
 /// `--just-symbols` names, values and whether each is absolute, and
 /// whether they collide with the link's definitions (GNU ld).
-pub type JustSymbols<'a> = (&'a [(Vec<u8>, u64, bool)], bool);
+pub type JustSymbols<'a> = (&'a [bald_resolve_defsym::JustSymbol], bool);
