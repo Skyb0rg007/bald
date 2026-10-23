@@ -22,7 +22,6 @@ bald-pe-incr-tables = { path = "../bald-pe-incr-tables" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-input-types = { path = "../bald-input-types" }
 bald-relink-reason = { path = "../bald-relink-reason" }
-rustc-hash.workspace = true
 
 [lints]
 workspace = true

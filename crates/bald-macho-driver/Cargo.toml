@@ -22,7 +22,6 @@ bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-macho-incr = { path = "../bald-macho-incr" }
 bald-macho-patch = { path = "../bald-macho-patch" }
 rayon.workspace = true
-bald-macho-sign = { path = "../bald-macho-sign" }
 bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
 bald-macho-linkedit = { path = "../bald-macho-linkedit" }
 bald-macho-load-types = { path = "../bald-macho-load-types" }

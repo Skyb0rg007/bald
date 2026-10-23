@@ -18,7 +18,6 @@ bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
-bald-output-field = { path = "../bald-output-field" }
 bald-coff = { path = "../bald-coff" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 rayon.workspace = true

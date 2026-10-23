@@ -9,7 +9,6 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-llvm-locate = { path = "../bald-llvm-locate" }
 bald-lto-built = { path = "../bald-lto-built" }
 bald-macho-read = { path = "../bald-macho-read" }
@@ -18,7 +17,6 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-input = { path = "../bald-macho-input" }
 
 [lints]
 workspace = true

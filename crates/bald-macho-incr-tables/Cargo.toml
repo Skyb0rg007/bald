@@ -11,7 +11,6 @@ edition.workspace = true
 bald-macho-incr-chain-pages = { path = "../bald-macho-incr-chain-pages" }
 bald-macho-incr-chain-imports = { path = "../bald-macho-incr-chain-imports" }
 bald-binary-read = { path = "../bald-binary-read" }
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
 bald-macho-core = { path = "../bald-macho-core" }

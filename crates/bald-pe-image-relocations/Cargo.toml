@@ -13,11 +13,9 @@ bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 bald-pe-incr-ordered-state = { path = "../bald-pe-incr-ordered-state" }
 bald-pe-replan-field = { path = "../bald-pe-replan-field" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-output-bytes = { path = "../bald-output-bytes" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
 bald-pe-image-layout = { path = "../bald-pe-image-layout" }
 anyhow.workspace = true
 rustc-hash.workspace = true

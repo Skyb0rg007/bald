@@ -9,7 +9,6 @@ edition.workspace = true
 
 [dependencies]
 bald-pe-weak = { path = "../bald-pe-weak" }
-bald-pe-export-request = { path = "../bald-pe-export-request" }
 bald-pe-section-plan = { path = "../bald-pe-section-plan" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-pe-names = { path = "../bald-pe-names" }

@@ -8,7 +8,6 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-incr-slots-state = { path = "../bald-macho-incr-slots-state" }
 bald-macho-incr-objc = { path = "../bald-macho-incr-objc" }
 bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 bald-macho-types = { path = "../bald-macho-types" }

@@ -9,7 +9,6 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-pe-lib = { path = "../bald-pe-lib" }
 bald-pe-frontend = { path = "../bald-pe-frontend" }
 bald-native-process = { path = "../bald-native-process" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }

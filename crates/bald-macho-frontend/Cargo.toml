@@ -18,6 +18,3 @@ bald-pool = { path = "../bald-pool" }
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-bald-test-support-macho = { path = "../bald-test-support-macho" }

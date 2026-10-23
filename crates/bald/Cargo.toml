@@ -26,7 +26,6 @@ bald-pdb-msf = { path = "../bald-pdb-msf" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
-bald-debug-compress = { path = "../bald-debug-compress" }
 bald-error = { path = "../bald-error" }
 bald-wasm-lib = { path = "../bald-wasm-lib" }
 bald-link-api = { path = "../bald-link-api" }
@@ -48,7 +47,6 @@ bald-test-support-lto = { path = "../bald-test-support-lto" }
 bald-test-support-lld = { path = "../bald-test-support-lld" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-args = { path = "../bald-args" }
-anyhow.workspace = true
 libc.workspace = true
 # Exercise embedding alongside a host's unmodified Rayon.
 rayon = "1.12.0"
@@ -59,7 +57,6 @@ bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
 bald-coff = { path = "../bald-coff" }
 bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-output-patch = { path = "../bald-output-patch" }
 bald-output-digest = { path = "../bald-output-digest" }
 tempfile.workspace = true
 

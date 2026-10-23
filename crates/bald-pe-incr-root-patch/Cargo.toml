@@ -10,7 +10,6 @@ bald-pe-incr-boundary-proof = { path = "../bald-pe-incr-boundary-proof" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-pe-comdat = { path = "../bald-pe-comdat" }
-bald-pe-incr-names = { path = "../bald-pe-incr-names" }
 bald-pe-incr-place = { path = "../bald-pe-incr-place" }
 bald-pe-incr-roots = { path = "../bald-pe-incr-roots" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }

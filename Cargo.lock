@@ -39,12 +39,10 @@ checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 name = "bald"
 version = "1.0.0"
 dependencies = [
- "anyhow",
  "bald-aarch64-encoding",
  "bald-args",
  "bald-bumpalloc",
  "bald-coff",
- "bald-debug-compress",
  "bald-elf-lib",
  "bald-elf-types",
  "bald-elf64-view",
@@ -60,7 +58,6 @@ dependencies = [
  "bald-native-dispatch",
  "bald-native-process",
  "bald-output-digest",
- "bald-output-patch",
  "bald-pdb-msf",
  "bald-pe-driver-lto",
  "bald-pe-incr-model",
@@ -4698,7 +4695,6 @@ version = "1.0.0"
 dependencies = [
  "bald-bumpalloc",
  "bald-macho-frontend",
- "bald-macho-lib",
  "bald-native-process",
  "bald-test-support-macho",
 ]
@@ -4751,7 +4747,6 @@ version = "1.0.0"
 dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
- "bald-macho-live",
  "bald-macho-live-state",
  "bald-macho-names",
  "bald-macho-types",
@@ -4850,7 +4845,6 @@ dependencies = [
  "bald-macho-load-types",
  "bald-macho-patch",
  "bald-macho-rel",
- "bald-macho-sign",
  "bald-macho-types",
  "bald-output-io",
  "bald-output-retain",
@@ -4978,11 +4972,9 @@ dependencies = [
  "bald-binary-read",
  "bald-input-cache-state",
  "bald-input-load",
- "bald-llvm-irsymtab",
  "bald-llvm-locate",
  "bald-lto-built",
  "bald-macho-core",
- "bald-macho-input",
  "bald-macho-read",
  "bald-macho-types",
 ]
@@ -5051,7 +5043,6 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-link-synthetics",
  "bald-macho-names",
- "bald-macho-reloc-target",
  "bald-macho-types",
  "bald-rayon",
  "rustc-hash",
@@ -5172,7 +5163,6 @@ dependencies = [
  "bald-native-runtime",
  "bald-native-types",
  "bald-pool",
- "bald-test-support-macho",
 ]
 
 [[package]]
@@ -5224,7 +5214,6 @@ dependencies = [
  "bald-icf-partition",
  "bald-macho-atoms",
  "bald-macho-icf-types",
- "bald-macho-ids",
  "bald-macho-input",
  "bald-relink-reuse",
 ]
@@ -5256,7 +5245,6 @@ dependencies = [
  "bald-input-archive",
  "bald-input-cache-io",
  "bald-input-cache-state",
- "bald-input-fingerprint",
  "bald-input-load",
  "bald-input-name",
  "bald-macho-core",
@@ -5275,7 +5263,6 @@ dependencies = [
  "bald-macho-incr-tables",
  "bald-macho-input",
  "bald-macho-patch-snapshot",
- "bald-macho-reloc-target",
  "bald-macho-types",
  "bald-output-clone",
  "bald-output-io",
@@ -5298,7 +5285,6 @@ dependencies = [
  "bald-macho-incr-state",
  "bald-macho-incr-tables",
  "bald-macho-reloc-target",
- "bald-macho-types",
  "rustc-hash",
 ]
 
@@ -5457,7 +5443,6 @@ dependencies = [
  "bald-macho-link-image",
  "bald-macho-link-synthetics",
  "bald-macho-names",
- "bald-macho-types",
  "rustc-hash",
 ]
 
@@ -5465,7 +5450,6 @@ dependencies = [
 name = "bald-macho-incr-place"
 version = "1.0.0"
 dependencies = [
- "bald-input-types",
  "bald-macho-atoms",
  "bald-macho-core",
  "bald-macho-eh-prune",
@@ -5509,7 +5493,6 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-incr-objc",
  "bald-macho-incr-place",
- "bald-macho-incr-slots-state",
  "bald-macho-incr-state",
  "bald-macho-names",
  "bald-macho-reloc-target",
@@ -5520,9 +5503,6 @@ dependencies = [
 [[package]]
 name = "bald-macho-incr-slots-state"
 version = "1.0.0"
-dependencies = [
- "rustc-hash",
-]
 
 [[package]]
 name = "bald-macho-incr-state"
@@ -5538,7 +5518,6 @@ dependencies = [
 name = "bald-macho-incr-tables"
 version = "1.0.0"
 dependencies = [
- "bald-aarch64-encoding",
  "bald-binary-read",
  "bald-macho-chain-encoding",
  "bald-macho-core",
@@ -5598,7 +5577,6 @@ name = "bald-macho-layout"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-arithmetic",
  "bald-layout-sequence",
  "bald-macho-core",
  "bald-macho-dylib",
@@ -5653,7 +5631,6 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
- "bald-binary-write",
  "bald-macho-commands",
  "bald-macho-core",
  "bald-macho-ids",
@@ -5671,7 +5648,6 @@ name = "bald-macho-link-synthetics"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-arithmetic",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-names",
@@ -5725,7 +5701,6 @@ dependencies = [
 name = "bald-macho-live"
 version = "1.0.0"
 dependencies = [
- "bald-eh-frame-read",
  "bald-incremental-graph",
  "bald-macho-ids",
  "bald-macho-input",
@@ -5871,9 +5846,6 @@ name = "bald-macho-prepare"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-arithmetic",
- "bald-input-types",
- "bald-macho-aliases",
  "bald-macho-atoms",
  "bald-macho-coalesce",
  "bald-macho-core",
@@ -5912,7 +5884,6 @@ name = "bald-macho-rel"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-arithmetic",
  "bald-error",
  "bald-macho-atoms",
  "bald-macho-core",
@@ -5934,7 +5905,6 @@ name = "bald-macho-rel-support"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-arithmetic",
  "bald-eh-frame-read",
  "bald-macho-core",
  "bald-macho-debug",
@@ -6036,13 +6006,11 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-link-synthetics",
- "bald-macho-live",
  "bald-macho-live-state",
  "bald-macho-names",
  "bald-macho-types",
  "bald-rayon",
  "bald-relink-reuse",
- "bytemuck",
  "rustc-hash",
  "serde_json",
 ]
@@ -6120,7 +6088,6 @@ version = "1.0.0"
 dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
- "bald-macho-live",
  "bald-macho-live-state",
 ]
 
@@ -7608,7 +7575,6 @@ name = "bald-pdb-incremental"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-cache-codec",
  "bald-codeview-reindex",
  "bald-codeview-types",
  "bald-pdb-globals",
@@ -7703,7 +7669,6 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
- "bald-parallel-write",
  "bald-pdb-model",
  "bald-pdb-msf-write",
  "bald-rayon",
@@ -7756,7 +7721,6 @@ dependencies = [
  "bald-codeview-types",
  "bald-pdb-incremental-state",
  "bald-pdb-model",
- "bald-pdb-msf",
  "bald-pdb-msf-write",
  "bald-pdb-type-parallel",
  "bald-pdb-type-server",
@@ -7807,7 +7771,6 @@ dependencies = [
  "bald-bumpalloc",
  "bald-native-process",
  "bald-pe-frontend",
- "bald-pe-lib",
  "bald-test-support-lld",
  "tempfile",
 ]
@@ -7966,7 +7929,6 @@ dependencies = [
  "bald-args-common",
  "bald-args-pe",
  "bald-coff",
- "bald-coff-archive",
  "bald-coff-types",
  "bald-error",
  "bald-execution",
@@ -7977,16 +7939,12 @@ dependencies = [
  "bald-output-io",
  "bald-pdb-linker",
  "bald-pe-driver-directives",
- "bald-pe-driver-relink",
  "bald-pe-driver-relink-commit",
  "bald-pe-driver-types",
  "bald-pe-gnu-defaults",
  "bald-pe-implib",
  "bald-pe-incr-archive",
- "bald-pe-incr-container",
  "bald-pe-incr-files",
- "bald-pe-incr-state",
- "bald-pe-incremental",
  "bald-pe-map",
  "bald-pe-option-files",
  "bald-pe-pdb",
@@ -8079,19 +8037,13 @@ dependencies = [
 name = "bald-pe-driver-relink"
 version = "1.0.0"
 dependencies = [
- "anyhow",
  "bald-args-common",
- "bald-args-pe",
  "bald-cache-generation",
- "bald-cache-metadata-types",
  "bald-env",
  "bald-error",
  "bald-fast-relink",
- "bald-fast-relink-commit",
  "bald-fast-relink-plan",
  "bald-fast-relink-probe",
- "bald-input-cache-fingerprint",
- "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-cache-manifest",
  "bald-input-cache-notes",
@@ -8099,26 +8051,19 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-input-load",
  "bald-input-name",
- "bald-output-io",
- "bald-output-patch-mapped",
  "bald-output-retain",
- "bald-pdb-uses",
  "bald-pe-driver-relink-commit",
  "bald-pe-driver-types",
  "bald-pe-incr",
- "bald-pe-incr-absolute",
  "bald-pe-incr-container",
  "bald-pe-incr-files",
  "bald-pe-incr-narrow",
  "bald-pe-incr-pdb",
  "bald-pe-incr-selection",
- "bald-pe-incr-source-state",
  "bald-pe-incr-state",
  "bald-pe-incremental",
  "bald-pe-relink-artifact",
  "bald-pe-relink-warnings",
- "bald-pe-write-plan",
- "bald-pool-policy",
  "bald-rayon",
  "bald-relink-reason",
  "bald-timing",
@@ -8270,8 +8215,6 @@ dependencies = [
  "bald-pe-driver-types",
  "bald-pe-write-plan",
  "bald-pool",
- "bald-test-support-lld",
- "tempfile",
 ]
 
 [[package]]
@@ -8373,14 +8316,11 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-coff",
- "bald-coff-archive",
  "bald-coff-types",
  "bald-layout-sequence",
  "bald-pe-directory-merge",
  "bald-pe-names",
  "bald-pe-symbol-events",
- "bald-pe-weak",
- "bald-pe-write-headers",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
@@ -8425,7 +8365,6 @@ dependencies = [
  "bald-output-bytes",
  "bald-parallel-write",
  "bald-pe-auto-import-loader",
- "bald-pe-comdat",
  "bald-pe-gnu-reach",
  "bald-pe-image-layout",
  "bald-pe-incr-model",
@@ -8439,7 +8378,6 @@ dependencies = [
  "bald-pe-write-reloc",
  "bald-pe-write-types",
  "bald-rayon",
- "bald-relink-reuse",
  "rustc-hash",
 ]
 
@@ -8483,12 +8421,6 @@ dependencies = [
  "bald-coff-types",
  "bald-input-cache-manifest",
  "bald-input-cache-state",
- "bald-pdb-globals",
- "bald-pdb-incremental",
- "bald-pdb-incremental-edits",
- "bald-pdb-incremental-state",
- "bald-pdb-model",
- "bald-pdb-uses",
  "bald-pe-incr-absolute",
  "bald-pe-incr-cold",
  "bald-pe-incr-directories",
@@ -8516,23 +8448,16 @@ dependencies = [
  "bald-pe-incr-symtab",
  "bald-pe-incr-tables",
  "bald-pe-incr-weak-state",
- "bald-pe-names",
- "bald-pe-pdb",
- "bald-pe-write-debug",
  "bald-pe-write-plan",
- "bald-pe-write-reloc",
- "bald-pe-write-types",
  "bald-relink-reason",
  "memmap2",
  "rustc-hash",
- "twox-hash",
 ]
 
 [[package]]
 name = "bald-pe-incr-absolute"
 version = "1.0.0"
 dependencies = [
- "bald-cache-codec",
  "bald-coff",
  "bald-coff-types",
  "bald-input-cache-state",
@@ -8627,7 +8552,6 @@ version = "1.0.0"
 dependencies = [
  "bald-coff",
  "bald-coff-types",
- "bald-pe-comdat",
  "bald-pe-guid",
  "bald-pe-incr-image",
  "bald-pe-incr-model",
@@ -8635,10 +8559,8 @@ dependencies = [
  "bald-pe-incr-pseudo-state",
  "bald-pe-incr-state",
  "bald-pe-incr-tables",
- "bald-pe-write-plan",
  "bald-pe-write-reloc",
  "bald-relink-reason",
- "rustc-hash",
 ]
 
 [[package]]
@@ -8670,7 +8592,6 @@ dependencies = [
  "bald-pe-incr-pull",
  "bald-pe-incr-selection",
  "bald-pe-incr-state",
- "bald-pe-incremental",
  "bald-pe-write-plan",
  "bald-rayon",
  "rustc-hash",
@@ -8708,7 +8629,6 @@ dependencies = [
  "bald-pe-incr-tables",
  "bald-pe-write-plan",
  "bald-relink-reason",
- "rustc-hash",
 ]
 
 [[package]]
@@ -8726,7 +8646,6 @@ dependencies = [
  "bald-ar",
  "bald-input-name",
  "bald-pe-incr-dependencies",
- "bald-pe-incr-roots",
  "bald-pe-incr-state",
  "bald-pe-write-plan",
  "bald-test-support-codecs",
@@ -8890,7 +8809,6 @@ dependencies = [
  "bald-input-types",
  "bald-pe-comdat",
  "bald-pe-incr-model",
- "bald-pe-incr-ordered-state",
  "bald-pe-incr-refs",
  "bald-pe-incr-select",
  "bald-pe-incr-state",
@@ -8990,10 +8908,8 @@ version = "1.0.0"
 dependencies = [
  "bald-cache-codec",
  "bald-coff",
- "bald-coff-archive",
  "bald-coff-types",
  "bald-env",
- "bald-pdb-incremental",
  "bald-pdb-incremental-edits",
  "bald-pdb-incremental-state",
  "bald-pe-comdat",
@@ -9010,14 +8926,11 @@ dependencies = [
  "bald-pe-incr-selection-order",
  "bald-pe-incr-state",
  "bald-pe-incr-symbol-policy",
- "bald-pe-incr-synthetic",
  "bald-pe-incr-weak-state",
- "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-rayon",
  "rustc-hash",
- "twox-hash",
 ]
 
 [[package]]
@@ -9071,7 +8984,6 @@ dependencies = [
  "bald-pe-incr-boundary-proof",
  "bald-pe-incr-image",
  "bald-pe-incr-model",
- "bald-pe-incr-names",
  "bald-pe-incr-place",
  "bald-pe-incr-roots",
  "bald-pe-incr-state",
@@ -9182,7 +9094,6 @@ name = "bald-pe-incr-state"
 version = "1.0.0"
 dependencies = [
  "bald-cache-codec",
- "bald-coff",
  "bald-coff-types",
  "bald-pe-guid",
  "bald-pe-incr-container",
@@ -9198,7 +9109,6 @@ dependencies = [
  "bald-pe-incr-synthetic",
  "bald-pe-write-plan",
  "rustc-hash",
- "twox-hash",
 ]
 
 [[package]]
@@ -9369,9 +9279,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-debug-relocations",
  "bald-pe-image-layout",
- "bald-pe-image-metadata",
  "bald-pe-names",
- "bald-pe-pdb",
  "bald-pe-write-debug",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -9387,7 +9295,6 @@ version = "1.0.0"
 dependencies = [
  "bald-cache-codec",
  "bald-coff",
- "bald-coff-types",
  "bald-pdb-model",
  "bald-pe-incremental-debug",
  "bald-pe-write-plan",
@@ -9687,7 +9594,6 @@ dependencies = [
  "bald-pe-icf-candidates",
  "bald-pe-write-types",
  "bald-relink-reuse",
- "bytemuck",
  "rustc-hash",
  "serde_json",
 ]
@@ -9757,7 +9663,6 @@ dependencies = [
  "bald-binary-read",
  "bald-coff",
  "bald-coff-types",
- "bald-output-field",
  "bald-pdb-model",
  "bald-pe-comdat",
  "bald-pe-debug-relocations",
@@ -9788,7 +9693,6 @@ name = "bald-pe-write-headers"
 version = "1.0.0"
 dependencies = [
  "bald-arithmetic",
- "bald-coff",
  "bald-coff-types",
  "bald-error",
  "bald-pe-write-plan",
@@ -9801,7 +9705,6 @@ name = "bald-pe-write-link"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-arithmetic",
  "bald-binary-write",
  "bald-coff",
  "bald-coff-archive",
@@ -9886,7 +9789,6 @@ dependencies = [
  "bald-pe-weak",
  "bald-pe-write-exports",
  "bald-pe-write-plan",
- "bald-pe-write-reloc",
  "bald-pe-write-sections",
  "bald-pe-write-symbols",
  "bald-pe-write-types",
@@ -9939,7 +9841,6 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
- "bald-pe-export-request",
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-section-plan",
@@ -11412,7 +11313,6 @@ dependencies = [
  "bald-lto-build-lib",
  "bald-response",
  "bald-wasm-frontend",
- "bald-wasm-lib",
  "mold-mimalloc-sys",
 ]
 
@@ -11517,7 +11417,6 @@ dependencies = [
  "bald-archive-providers",
  "bald-args-diagnostics",
  "bald-env",
- "bald-input-archive",
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-timing",
@@ -11550,7 +11449,6 @@ dependencies = [
  "bald-lld-lto-options",
  "bald-wasm-binary",
  "bald-wasm-options",
- "sha1",
 ]
 
 [[package]]
@@ -11669,7 +11567,6 @@ dependencies = [
  "bald-wasm-const-expr",
  "bald-wasm-object",
  "bald-wasm-options",
- "bald-wasm-resolution",
  "bald-wasm-segments",
  "bald-wasm-strings",
  "bald-wasm-value-types",
@@ -11896,7 +11793,6 @@ dependencies = [
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",
- "bald-wasm-types",
  "bald-wasm-used-types",
  "hashbrown 0.15.5",
 ]
@@ -12087,7 +11983,6 @@ dependencies = [
  "bald-cache-codec",
  "bald-input-cache-io",
  "bald-input-fingerprint",
- "bald-input-name",
  "bald-wasm-compress",
  "bald-wasm-incr-fingerprint",
  "bald-wasm-incr-state",
@@ -12365,7 +12260,6 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-write",
- "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-emit",
  "bald-wasm-metadata",

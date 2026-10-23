@@ -1784,7 +1784,6 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
- "bald-parallel-write",
  "bald-pdb-model",
  "bald-pdb-msf-write",
  "bald-rayon",
@@ -1827,7 +1826,6 @@ dependencies = [
  "anyhow",
  "bald-codeview-types",
  "bald-pdb-model",
- "bald-pdb-msf",
  "bald-pdb-type-parallel",
  "bald-pdb-type-server",
  "bald-rayon",
@@ -2499,7 +2497,6 @@ dependencies = [
  "bald-archive-providers",
  "bald-args-diagnostics",
  "bald-env",
- "bald-input-archive",
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-timing",
@@ -2532,7 +2529,6 @@ dependencies = [
  "bald-lld-lto-options",
  "bald-wasm-binary",
  "bald-wasm-options",
- "sha1",
 ]
 
 [[package]]
@@ -2647,7 +2643,6 @@ dependencies = [
  "bald-wasm-const-expr",
  "bald-wasm-object",
  "bald-wasm-options",
- "bald-wasm-resolution",
  "bald-wasm-segments",
  "bald-wasm-strings",
  "bald-wasm-value-types",
@@ -2873,7 +2868,6 @@ dependencies = [
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",
- "bald-wasm-types",
  "bald-wasm-used-types",
  "hashbrown 0.15.5",
 ]
@@ -3064,7 +3058,6 @@ dependencies = [
  "bald-cache-codec",
  "bald-input-cache-io",
  "bald-input-fingerprint",
- "bald-input-name",
  "bald-wasm-compress",
  "bald-wasm-incr-fingerprint",
  "bald-wasm-incr-state",
@@ -3329,7 +3322,6 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-write",
- "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-emit",
  "bald-wasm-metadata",

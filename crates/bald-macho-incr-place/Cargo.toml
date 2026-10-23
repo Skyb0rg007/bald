@@ -12,7 +12,6 @@ bald-relink-reason = { path = "../bald-relink-reason" }
 bald-macho-incr-refs = { path = "../bald-macho-incr-refs" }
 bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
 rayon.workspace = true
-bald-input-types = { path = "../bald-input-types" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-core = { path = "../bald-macho-core" }

@@ -18,7 +18,6 @@ name = "bald-wasm-lto"
 path = "src/lto_main.rs"
 
 [dependencies]
-bald-wasm-lib = { path = "../bald-wasm-lib" }
 bald-wasm-frontend = { path = "../bald-wasm-frontend" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 anyhow.workspace = true

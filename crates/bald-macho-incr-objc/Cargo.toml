@@ -18,7 +18,6 @@ bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-link-image = { path = "../bald-macho-link-image" }
 bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
 bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-types = { path = "../bald-macho-types" }
 rustc-hash.workspace = true
 
 [lints]

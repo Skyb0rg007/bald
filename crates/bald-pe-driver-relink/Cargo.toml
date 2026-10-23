@@ -10,10 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-input-cache-manifest = { path = "../bald-input-cache-manifest" }
 bald-pe-driver-relink-commit = { path = "../bald-pe-driver-relink-commit" }
-bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }
-bald-output-patch-mapped = { path = "../bald-output-patch-mapped" }
 bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
-bald-pe-incr-absolute = { path = "../bald-pe-incr-absolute" }
 
 bald-cache-generation = { path = "../bald-cache-generation" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
@@ -22,7 +19,6 @@ bald-pe-incr-container = { path = "../bald-pe-incr-container" }
 bald-pe-incr-narrow = { path = "../bald-pe-incr-narrow" }
 bald-relink-reason = { path = "../bald-relink-reason" }
 bald-pe-relink-artifact = { path = "../bald-pe-relink-artifact" }
-bald-pdb-uses = { path = "../bald-pdb-uses" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 rayon.workspace = true
 memmap2.workspace = true
@@ -35,25 +31,16 @@ bald-pe-driver-types = { path = "../bald-pe-driver-types" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-pe-relink-warnings = { path = "../bald-pe-relink-warnings" }
 bald-pe-incremental = { path = "../bald-pe-incremental" }
-bald-pool-policy = { path = "../bald-pool-policy" }
-anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-args-common = { path = "../bald-args-common" }
-bald-args-pe = { path = "../bald-args-pe" }
 bald-input-load = { path = "../bald-input-load" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-output-io = { path = "../bald-output-io" }
 bald-timing = { path = "../bald-timing" }
 bald-env = { path = "../bald-env" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-fast-relink = { path = "../bald-fast-relink" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 
 [lints]
 workspace = true

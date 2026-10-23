@@ -9,7 +9,6 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-macho-lib = { path = "../bald-macho-lib" }
 bald-macho-frontend = { path = "../bald-macho-frontend" }
 bald-native-process = { path = "../bald-native-process" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }

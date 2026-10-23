@@ -15,13 +15,10 @@ bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 bald-relink-reason = { path = "../bald-relink-reason" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
 bald-pe-incr-image = { path = "../bald-pe-incr-image" }
 bald-pe-incr-place = { path = "../bald-pe-incr-place" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-tables = { path = "../bald-pe-incr-tables" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-rustc-hash.workspace = true
 
 [lints]
 workspace = true

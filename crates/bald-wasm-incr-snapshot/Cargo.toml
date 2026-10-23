@@ -14,7 +14,6 @@ bald-wasm-compress = { path = "../bald-wasm-compress" }
 bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-name = { path = "../bald-input-name" }
 bald-wasm-incr-fingerprint = { path = "../bald-wasm-incr-fingerprint" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-options = { path = "../bald-wasm-options" }

@@ -12,7 +12,6 @@ bald-macho-live-state = { path = "../bald-macho-live-state" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-live = { path = "../bald-macho-live" }
 bald-macho-names = { path = "../bald-macho-names" }
 rayon.workspace = true
 
