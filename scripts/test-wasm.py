@@ -373,6 +373,92 @@ __wasm_set_tls_base:
 
 
 class WasmTests(unittest.TestCase):
+    def test_z7_stdout_output(self):
+        obj = self.obj('stdout', 'int result(void){return 42;}')
+        for linker in [BINARY, LLD]:
+            for flags in [[], ['-r'], ['--build-id=sha1'], *([['--incremental']] if linker == BINARY else [])]:
+                command = [str(linker), '--no-entry', *flags, str(obj), '-o', '-']
+                result = subprocess.run(command, cwd=self.dir, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(result.stdout.startswith(b'\0asm\1\0\0\0'))
+                self.assertFalse((self.dir/'-').exists())
+                self.assertFalse(list(self.dir.glob('*.bald-cache')))
+                # The stream must also be a usable input to a later link.
+                output = self.dir/'stdout.wasm'
+                output.write_bytes(result.stdout)
+                if '-r' in flags:
+                    output = self.link([output], '--export=result', linker=LLD)
+                    self.assertEqual(self.execute(output, 'e.result()'), 42)
+
+    def test_z7_print_map_overrides_map_file_in_either_order(self):
+        obj = self.obj('map_precedence', 'int result(void){return 42;}')
+        for linker in [BINARY, LLD]:
+            for flags in [['--print-map', '--Map=unused.map'],
+                          ['--Map=unused.map', '--print-map']]:
+                result = run(linker, '--no-entry', '--export=result', *flags,
+                             obj, '-o', self.dir/'map.wasm', cwd=self.dir)
+                self.assertIn('result', result.stdout)
+                self.assertFalse((self.dir/'unused.map').exists())
+
+    def test_z7_thinlto_zero_jobs(self):
+        for mode in [[], ['-flto=thin']]:
+            obj = self.obj('zero_jobs', 'int result(void){return 42;}', *mode)
+            self.compare([obj], ['--export=result', '--thinlto-jobs=0'], 'e.result()', 42)
+
+    def test_z7_archive_destructor_dispatcher(self):
+        for mode in [[], ['-flto=full'], ['-flto=thin']]:
+            main = self.obj('command', 'int count; int result(void){return ++count;}', *mode)
+            dtor = self.obj('dtor', 'extern int count; void __wasm_call_dtors(void){count+=10;}', *mode)
+            archive = self.dir/'dtors.a'
+            run(AR, 'rcs', archive, dtor)
+            for inputs in [[main, dtor], [main, archive], [archive, main]]:
+                self.compare(inputs, ['--export=result'], '[e.result(),e.result()]', [1,12])
+
+    def test_z7_ignored_destructor_dispatcher(self):
+        main = self.obj('command', 'int result(void){return 42;}')
+        poison = self.obj('ignored_dtor',
+            'extern void missing(void); void __wasm_call_dtors(void){missing();}')
+        for flags in [['--export=__wasm_call_ctors'],
+                      ['--export-if-defined=__wasm_call_ctors'], ['--shared'],
+                      ['--pie', '--export=__wasm_call_ctors']]:
+            for linker in [BINARY, LLD]:
+                output = self.link([main, poison], '--export=result', *flags, linker=linker)
+                imports = json.loads(run(NODE, '-e',
+                    'console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module('
+                    'require("fs").readFileSync(process.argv[1])))))', output).stdout)
+                self.assertNotIn('missing', [item['name'] for item in imports])
+
+    def test_z7_dead_ctor_reference_disables_command_wrappers(self):
+        obj = self.obj('dead_ctor_reference',
+            'volatile int count; __attribute__((constructor)) void init(void){count++;}'
+            'extern void __wasm_call_ctors(void); void dead(void){__wasm_call_ctors();}'
+            'int result(void){return count;}')
+        self.compare([obj], ['--export=result'], '[e.result(),e.result()]', [0,0])
+
+    def test_z7_user_constructor_dispatcher_is_duplicate(self):
+        obj = self.obj('user_ctors', 'void __wasm_call_ctors(void){}')
+        for linker in [BINARY, LLD]:
+            for inputs in [[obj], [self.partial([obj], linker=linker)]]:
+                output = self.dir/'duplicate-ctors.wasm'
+                output.write_bytes(b'previous output')
+                result = run(linker, '--no-entry', *inputs, '-o', output, ok=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('duplicate symbol', result.stderr)
+                self.assertIn('__wasm_call_ctors', result.stderr)
+                self.assertEqual(output.read_bytes(), b'previous output')
+
+    def test_z7_weak_stub_dependencies_are_exported(self):
+        obj = self.obj('weak_stub', '__attribute__((weak)) extern int host(void);'
+                       'int result(void){return host ? host() : 0;}')
+        glue = self.obj('weak_glue', 'int glue(void){return 42;}')
+        archive = self.dir/'glue.a'
+        run(AR, 'rcs', archive, glue)
+        stub = self.dir/'host.so'
+        stub.write_text('#STUB\nhost: glue\n')
+        for linker in [BINARY, LLD]:
+            output = self.link([obj, stub, archive], '--export=result', linker=linker)
+            self.assertEqual(self.execute(output, 'e.glue()', '{env:{host:()=>0}}'), 42)
+
     def setUp(self):
         self.node_flags = []
         self.tmp = tempfile.TemporaryDirectory(prefix='bald-wasm-test-')

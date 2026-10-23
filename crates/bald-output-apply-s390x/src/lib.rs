@@ -65,6 +65,7 @@ pub struct ApplyInput {
     pc_relative_const: bool,
     /// A weak reference nothing defines: a call to it is not range-checked.
     undef_weak: bool,
+    lld: bool,
 }
 
 /// Whether `relas[index]` is the `R_390_PLT32DBL` field of a TLS call an
@@ -174,6 +175,14 @@ pub(crate) fn apply(
             Err(err("is out of range"))
         }
     };
+    let field = |v: i64, bits: u32| {
+        let low = -(1i64 << (bits - u32::from(input.lld)));
+        if (low..(1i64 << bits)).contains(&v) {
+            Ok(v)
+        } else {
+            Err(err("is out of range"))
+        }
+    };
     let signed = |v: i64, bits: u32| {
         if fits_signed(v, bits) {
             Ok(v)
@@ -195,11 +204,11 @@ pub(crate) fn apply(
     let pcrel = |base: i64| base.wrapping_add(a).wrapping_sub(p);
     match rtype {
         R_390_64 => put(dst, off, 8, sa as u64),
-        R_390_8 => put(dst, off, 1, either(sa, 8)? as u64),
+        R_390_8 => put(dst, off, 1, field(sa, 8)? as u64),
         R_390_12 => put12(dst, off, unsigned(sa, 12)?),
-        R_390_16 => put(dst, off, 2, either(sa, 16)? as u64),
+        R_390_16 => put(dst, off, 2, field(sa, 16)? as u64),
         R_390_20 => put20(dst, off, signed(sa, 20)?),
-        R_390_32 => put(dst, off, 4, either(sa, 32)? as u64),
+        R_390_32 => put(dst, off, 4, field(sa, 32)? as u64),
         R_390_PC16 => put(dst, off, 2, signed(sa.wrapping_sub(p), 16)? as u64),
         R_390_PC32 | R_390_PLT32 => put(dst, off, 4, signed(sa.wrapping_sub(p), 32)? as u64),
         R_390_PC64 | R_390_PLT64 => put(dst, off, 8, sa.wrapping_sub(p) as u64),
@@ -327,6 +336,7 @@ mod tests {
             ld_relaxed: true,
             pc_relative_const: true,
             undef_weak: false,
+            lld: true,
         }
     }
 
@@ -378,6 +388,27 @@ mod tests {
                 } else {
                     assert!(result.is_err(), "{rtype}: {value}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn gnu_data_fields_accept_full_negative_bitfields() {
+        let err = |what: &str| anyhow::anyhow!("{what}");
+        for (rtype, bits) in [(R_390_8, 8), (R_390_16, 16), (R_390_32, 32)] {
+            for value in [
+                -(1i64 << bits) - 1,
+                -(1i64 << bits),
+                (1i64 << bits) - 1,
+                1i64 << bits,
+            ] {
+                let mut at = input(rtype, value, 0, 0);
+                at.lld = false;
+                let mut word = [0; 6];
+                assert_eq!(
+                    apply(&mut word, at, &err).is_ok(),
+                    (-(1i64 << bits)..(1i64 << bits)).contains(&value)
+                );
             }
         }
     }

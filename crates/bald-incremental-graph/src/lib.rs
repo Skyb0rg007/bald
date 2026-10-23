@@ -106,6 +106,21 @@ fn update_indexed(
             }
         })
         .collect();
+    if previous.is_empty() {
+        // Every node is dirty on a cold graph. Walk dense indices directly,
+        // without allocating a union graph or hashing a dirty set.
+        let mut queue: Vec<_> = roots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &root)| root.then_some(i))
+            .collect();
+        while let Some(i) = queue.pop() {
+            if !std::mem::replace(&mut nodes[i].live, true) {
+                queue.extend(&edges[i]);
+            }
+        }
+        return (nodes, 0);
+    }
     let mut union = FxHashMap::<Id, Vec<Id>>::default();
     let mut changed = Vec::new();
     for node in previous {

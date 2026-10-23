@@ -66,13 +66,16 @@ pub fn gap_copies(
 /// share one: every window restores the old output's bytes, so restoring
 /// their union is the same patch.
 pub fn merged_windows(sorted: Vec<(usize, usize)>) -> Vec<PatchWindow> {
-    let mut windows: Vec<PatchWindow> = Vec::with_capacity(sorted.len());
-    for (start, end) in sorted {
-        match windows.last_mut() {
-            Some(last) if start <= last.end => last.end = last.end.max(end),
-            _ => windows.push(PatchWindow::from_pair((start, end))),
+    // Equal-sized records let Vec's in-place collector reuse the input buffer.
+    let mut windows: Vec<PatchWindow> = sorted.into_iter().map(PatchWindow::from_pair).collect();
+    windows.dedup_by(|current, previous| {
+        if current.start <= previous.end {
+            previous.end = previous.end.max(current.end);
+            true
+        } else {
+            false
         }
-    }
+    });
     windows
 }
 

@@ -137,7 +137,8 @@ pub fn apply_site(
                 !sym.is_undef() && !sym.is_abs() && sym.sym_type() != STT_GNU_IFUNC
             }),
         };
-    let loader_pc64 = rtype == bald_elf_s390x::R_390_PC64 && interposable;
+    let loader_pc64 =
+        rtype == bald_elf_s390x::R_390_PC64 && (layout.shared || layout.pie) && interposable;
     apply(
         dst,
         ApplyInput {
@@ -154,6 +155,7 @@ pub fn apply_site(
             ld_relaxed,
             pc_relative_const,
             undef_weak,
+            lld: layout.lld,
         },
         err,
     )
