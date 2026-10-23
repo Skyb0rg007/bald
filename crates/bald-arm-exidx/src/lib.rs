@@ -26,6 +26,9 @@
 //! the inputs over several output sections, each is sorted in place, and
 //! the first takes the added entries.
 
+#[cfg(test)]
+mod tests;
+
 use anyhow::Result;
 use bald_elf_arm::{EXIDX_CANTUNWIND, SHT_ARM_EXIDX};
 use bald_elf_types::{EM_ARM, SHF_ALLOC, SHF_EXECINSTR};
@@ -212,13 +215,14 @@ fn table_entries(
             continue;
         };
         let bytes = obj.section_bytes(index).unwrap_or_default();
-        let references: Vec<u64> = obj
-            .relas_for(index)
-            .into_iter()
-            .flat_map(|rows| rows.iter())
-            .map(|rela| rela.r_offset)
-            .collect();
-        for entry in 0..count {
+        let references = table_references(
+            count,
+            obj.relas_for(index)
+                .into_iter()
+                .flat_map(|rows| rows.iter())
+                .map(|rela| rela.r_offset),
+        );
+        for (entry, referenced) in references.into_iter().enumerate() {
             let at = entry * 8 + 4;
             let word = bytes.get(at..at + 4).map_or(0, |b| {
                 let b = b.try_into().unwrap();
@@ -228,11 +232,26 @@ fn table_entries(
                     u32::from_le_bytes(b)
                 }
             });
-            let kind = unwind_kind(word, references.contains(&(at as u64)));
+            let kind = unwind_kind(word, referenced);
             tables[table].0.push((output, offset, entry, kind));
         }
     }
     Some((exidx, tables))
+}
+
+// Whether each entry's unwind word has an extab relocation. Offsets may be
+// unsorted, duplicated, or refer to a different field.
+fn table_references(count: usize, offsets: impl Iterator<Item = u64>) -> Vec<bool> {
+    let mut references = vec![false; count];
+    for offset in offsets {
+        if offset % 8 == 4
+            && let Ok(entry) = usize::try_from(offset / 8)
+            && let Some(referenced) = references.get_mut(entry)
+        {
+            *referenced = true;
+        }
+    }
+    references
 }
 
 /// The entries a table needs room for: those ld's walk keeps within each
