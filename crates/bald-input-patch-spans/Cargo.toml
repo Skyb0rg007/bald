@@ -12,3 +12,7 @@ bald-input-types = { path = "../bald-input-types" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "windows"
+harness = false
