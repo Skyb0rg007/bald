@@ -178,7 +178,9 @@ fn assignment_types(
                         TypeSource::Value((STT_NOTYPE, global.visibility())),
                         |index| TypeSource::Assignment(index, global.visibility()),
                     ),
-                Definition::Absolute(_) => TypeSource::Value((STT_NOTYPE, global.visibility())),
+                Definition::Absolute { sym_type, .. } => {
+                    TypeSource::Value((sym_type, global.visibility()))
+                }
                 _ => return None,
             })
         };
@@ -360,7 +362,7 @@ fn lld_base(
                     Base::Absolute
                 }
                 Definition::Section(_) => Base::Relative(global),
-                Definition::Absolute(_) => Base::Absolute,
+                Definition::Absolute { .. } => Base::Absolute,
                 _ => Base::Unknown,
             }
         }

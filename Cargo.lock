@@ -1200,6 +1200,7 @@ dependencies = [
  "bald-llvm-deplibs",
  "bald-parallel-write",
  "bald-performance-policy",
+ "bald-resolve-defsym",
  "bald-resolve-extract",
  "bald-resolve-types",
  "bald-symbol-pattern",
@@ -10777,6 +10778,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-name",
  "bald-input-types",
+ "bald-resolve-defsym",
  "bald-resolve-types",
  "bytemuck",
 ]

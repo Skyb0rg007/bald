@@ -709,6 +709,7 @@ fn append_implied_inputs<'link>(
     raw: &mut Vec<bald_input_types::RawInput<'link>>,
 ) -> Result<()> {
     bald_elf_driver_inputs::append_startup(input_context, args, raw)?;
+
     if !args.elf.output_kind.is_relocatable() {
         bald_ppc64_save_restore::append_member(input_context.storage(), raw)?;
     }

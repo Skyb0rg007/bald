@@ -1,6 +1,8 @@
 //! PE driver regressions from the Z10 audit, compared with the pinned LLD.
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, header_field, readobj, run, tools};
+use bald_test_support_pe::pe::{
+    P, bald_as_lld_link, header_field, pe_section, readobj, run, run_err, tools,
+};
 use std::process::Command;
 
 #[test]
@@ -108,6 +110,61 @@ fn lld_mingw_appcontainer_sets_the_image_characteristic() {
             .arg(&object));
         assert!(
             readobj(&["--file-headers"], &exe).contains("IMAGE_DLL_CHARACTERISTICS_APPCONTAINER")
+        );
+    }
+}
+
+#[test]
+fn lld_mingw_frontend_keeps_lld_directive_and_weak_semantics() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let alias = t.path(&format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
+    bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &alias)
+        .unwrap();
+    let command = |reference: bool, image: &std::path::Path| {
+        let mut command = if reference {
+            reference_lld(Flavor::LdLld)
+        } else {
+            let mut command = Command::new(&alias);
+            command.arg("--no-fork");
+            command
+        };
+        command
+            .args(["-m", "i386pep", "-e", "entry", "-o"])
+            .arg(image);
+        command
+    };
+    let library = t.cc(
+        "directive.c",
+        "#pragma comment(lib, \"z10-missing-library\")\nint entry(void) { return 42; }\n",
+    );
+    let mismatch = t.cc(
+        "mismatch.c",
+        "#pragma detect_mismatch(\"mode\", \"one\")\nint entry(void) { return 42; }\n",
+    );
+    let conflict = t.cc(
+        "conflict.c",
+        "#pragma detect_mismatch(\"mode\", \"two\")\nint other(void) { return 1; }\n",
+    );
+    let weak = t.cc_target("x86_64-windows-gnu", "weak.c", "__attribute__((weak)) int chosen(void);\nint entry(void) { return chosen ? chosen() : 0; }\nint (*pointer)(void) = chosen;\n");
+    let definition = t.cc_target(
+        "x86_64-windows-gnu",
+        "definition.c",
+        "__attribute__((weak)) int chosen(void) { return 42; }\n",
+    );
+    for reference in [true, false] {
+        let image = t.path(&format!("gnu-lld-{reference}.exe"));
+        let error = run_err(command(reference, &image).arg(&library));
+        assert!(error.contains("missing-library"), "{error}");
+        let error = run_err(command(reference, &image).args([&mismatch, &conflict]));
+        assert!(error.contains("mismatch"), "{error}");
+        run(command(reference, &image).args([&weak, &definition]));
+        assert!(
+            pe_section(&image, b".data").1[..8]
+                .iter()
+                .any(|&byte| byte != 0)
         );
     }
 }

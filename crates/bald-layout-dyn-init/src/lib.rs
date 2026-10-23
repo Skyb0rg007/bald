@@ -54,7 +54,7 @@ pub fn configure_init_fini(
         // Script assignments and --defsym aliases receive their addresses
         // during layout. Their ranked definitions already have stable IDs.
         (match global.def {
-            Definition::Section(_) | Definition::Absolute(_) => true,
+            Definition::Section(_) | Definition::Absolute { .. } => true,
             Definition::LinkerDefined => global.rank != RANK_UNDEF,
             _ => false,
         })

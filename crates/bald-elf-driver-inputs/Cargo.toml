@@ -20,6 +20,7 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-resolve-defsym = { path = "../bald-resolve-defsym" }
 bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

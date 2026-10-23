@@ -334,7 +334,7 @@ fn definition_tls(global: &Global<'_>, files: &[FileRef<'_>]) -> u8 {
                 TLS_PLAIN_REFERENCE
             }
         }
-        Definition::Common { .. } | Definition::Absolute(_) => TLS_PLAIN_REFERENCE,
+        Definition::Common { .. } | Definition::Absolute { .. } => TLS_PLAIN_REFERENCE,
         _ => 0,
     }
 }

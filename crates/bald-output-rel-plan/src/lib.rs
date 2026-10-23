@@ -110,9 +110,8 @@ pub fn plan<'link>(
             }
         }
     }
-    // Surviving COMDAT groups are re-emitted (SHT_GROUP before their member
-    // sections, per convention) so a later link still deduplicates against
-    // other objects. Count them first: they shift every header index.
+    // Re-emit COMDAT groups before their members for later deduplication;
+    // count them first because they shift every header index.
     let mut surviving_group: Vec<Vec<SectionId>> = Vec::with_capacity(files.len());
     for (file_index, object) in files.iter().enumerate() {
         let mut groups = Vec::new();
@@ -142,8 +141,7 @@ pub fn plan<'link>(
     // .note.GNU-stack, then one .rela.X per relocated section, then
     // symtab/strtab/shstrtab. shndx_of[i] = header index of output section i.
     let n_content = outsecs.len();
-    // Real section indices are not u16: an ET_REL output with one section
-    // per function can pass 65535 sections.
+    // Real ET_REL section indices can exceed 65535.
     let first_section = n_groups
         .checked_add(1)
         .and_then(|index| u32::try_from(index).ok())
@@ -441,12 +439,17 @@ pub fn plan<'link>(
                 tls_bytes,
                 options.common_type,
             )?,
-            Definition::Absolute(v) => (
-                (STB_GLOBAL << 4) | STT_NOTYPE,
+            Definition::Absolute {
+                value,
+                size,
+                sym_type,
+                ..
+            } => (
+                (STB_GLOBAL << 4) | sym_type,
                 g.visibility(),
                 SecIdx::Reserved(SHN_ABS),
-                v,
-                0,
+                value,
+                size,
             ),
             // Preserve the strongest unresolved binding and the declaration
             // metadata so a later final link makes the same resolution choice.
