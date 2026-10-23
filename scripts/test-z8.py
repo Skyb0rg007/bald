@@ -131,10 +131,19 @@ class Z8(unittest.TestCase):
                 expected = 0 if seed == '0' else self.symbol('_start')
                 self.assertEqual(self.symbol('a0'), expected)
                 self.assertEqual('RELATIVE' in self.read('-rW'), seed == '_start')
-        # Exercise the command-line assignment path separately.
-        definitions = [f'--defsym=a{i}=a{i+1}' for i in range(count)] + [f'--defsym=a{count}=0']
+        # Nonzero arithmetic chains must settle too, rather than trading a
+        # stack overflow for the layout solver's eight-pass diagnostic.
+        for seed in ['7', '_start']:
+            self.script(''.join(f'a{i}=a{i+1}+1;' for i in range(count))
+                        + f'a{count}={seed}; SECTIONS {{ .text 0x10000 : {{ *(.text) }} .data : {{ *(.data) }} }}')
+            for linker in [self.root / 'bald', self.root / 'ld.lld']:
+                self.link(linker, '-pie', 'ptr.o')
+                expected = 7 if seed == '7' else self.symbol('_start')
+                self.assertEqual(self.symbol('a0'), count + expected)
+                self.assertEqual('RELATIVE' in self.read('-rW'), seed == '_start')
+        definitions = [f'--defsym=a{i}=a{i+1}+1' for i in range(count)] + [f'--defsym=a{count}=7']
         self.run_tool([self.root / 'bald', 'input.o', '-o', 'out', *definitions])
-        self.assertEqual(self.symbol('a0'), 0)
+        self.assertEqual(self.symbol('a0'), count + 7)
 
     def test_8_discard_dynamic_binds_locally(self):
         self.obj('pointer', '.data\n.globl foo,ptr\nfoo: .quad 42\nptr: .quad foo\n')

@@ -4015,6 +4015,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-layout-script-state",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -4083,6 +4084,7 @@ dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-body-index",
  "bald-layout-script-orphans",
  "bald-layout-script-state",
  "bald-layout-script-types",

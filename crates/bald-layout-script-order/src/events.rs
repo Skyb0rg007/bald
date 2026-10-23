@@ -185,5 +185,6 @@ pub fn events(
                 .map(|&(ci, _)| Event::Command(ci)),
         );
     }
+    bald_layout_script_body_index::forward::order(sections, &mut result);
     result
 }
