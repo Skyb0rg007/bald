@@ -2,8 +2,8 @@
 """Compare frozen component benches; build and copy binaries first.
 
 Each directory must contain the chosen suite's executables (c3 and digest for
-core, raw_profile for temporal). Input construction and process startup are
-outside the Rust timers. The fixed matrix uses seeded,
+core, raw_profile for temporal, sysv_hash for elf). Input construction and
+process startup are outside the Rust timers. The fixed matrix uses seeded,
 balanced before/after order, checks output identity, and records every sample.
 These are component diagnostics, not end-to-end linker qualification.
 """
@@ -37,6 +37,13 @@ TEMPORAL_CASES = [
     for case in ("short", "mangled", "long", "compressed", "repeated")
 ]
 
+ELF_CASES = [
+    ("sysv_hash", str(length), iterations)
+    for length, iterations in (
+        (0, 10_000), (1, 10_000), (6, 1000), (24, 250), (96, 100), (256, 50)
+    )
+]
+
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -49,7 +56,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -57,7 +64,7 @@ def main():
         parser.error("output already exists; use a fresh evidence file")
     if args.cpu is not None:
         os.sched_setaffinity(0, {args.cpu})
-    cases = CASES if args.suite == "core" else TEMPORAL_CASES
+    cases = {"core": CASES, "temporal": TEMPORAL_CASES, "elf": ELF_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}

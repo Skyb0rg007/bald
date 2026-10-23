@@ -5,9 +5,10 @@ pub fn elf_hash(name: &[u8]) -> u32 {
     let mut h: u32 = 0;
     for &b in name {
         h = (h << 4).wrapping_add(b as u32);
-        let g = h & 0xf000_0000;
-        h ^= g >> 24;
-        h &= !g;
+        // The high nibble is cleared after folding it into bits 4..7.
+        // Clear it independently of that fold instead of masking by !g;
+        // the two halves can execute in parallel on the recurrence's path.
+        h = (h & 0x0fff_ffff) ^ ((h >> 24) & 0xf0);
     }
     h
 }
@@ -90,6 +91,24 @@ impl GnuHashShape {
 
 #[cfg(test)]
 mod hash_tests {
+    #[test]
+    fn sysv_hash_matches_the_original_fold_for_binary_names() {
+        let data: Vec<u8> = (0..4096).map(|i| (i * 113 + i / 256) as u8).collect();
+        for start in 0..16 {
+            let mut expected = 0u32;
+            assert_eq!(super::elf_hash(&[]), expected);
+            for end in start..data.len() {
+                expected = (expected << 4).wrapping_add(u32::from(data[end]));
+                let high = expected & 0xf000_0000;
+                expected ^= high >> 24;
+                expected &= !high;
+                assert_eq!(super::elf_hash(&data[start..=end]), expected);
+            }
+        }
+        assert_eq!(super::elf_hash(b"printf"), 0x077905a6);
+        assert_eq!(super::elf_hash_cstr(b"printf\0junk"), 0x077905a6);
+    }
+
     #[test]
     fn gnu_hash_shape_follows_lld() {
         use super::GnuHashShape;
