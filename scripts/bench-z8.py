@@ -18,12 +18,13 @@ parser.add_argument('baseline', type=Path)
 parser.add_argument('candidate', type=Path)
 parser.add_argument('--pairs', type=int, default=60)
 parser.add_argument('--output', type=Path, required=True)
+parser.add_argument('--large-pairs', type=int, help='Pairs for the 2,000-section cases')
 args = parser.parse_args()
 cpu = min(os.sched_getaffinity(0))
 os.sched_setaffinity(0, {cpu})
 env = dict(os.environ, BALD_CACHE='off', DEBUGINFOD_URLS='')
 rng = random.Random(20261023)
-results = {'cpu': cpu, 'pairs': args.pairs, 'binaries': {}, 'cases': {}}
+results = {'cpu': cpu, 'pairs': args.pairs, 'large_pairs': args.large_pairs, 'binaries': {}, 'cases': {}}
 with tempfile.TemporaryDirectory(prefix='bald-z8-perf-') as directory:
     root = Path(directory)
     binaries = {}
@@ -68,7 +69,8 @@ with tempfile.TemporaryDirectory(prefix='bald-z8-perf-') as directory:
     for case, (lld, flags) in cases.items():
         samples = {label: [] for label in binaries}
         logs = []
-        for iteration in range(args.pairs + 8):
+        count = args.large_pairs if case.startswith('script2000-') and args.large_pairs else args.pairs
+        for iteration in range(count + 8):
             labels = list(binaries)
             rng.shuffle(labels)
             pair = {}
@@ -82,7 +84,7 @@ with tempfile.TemporaryDirectory(prefix='bald-z8-perf-') as directory:
                     samples[label].append(pair[label])
                 logs.append(math.log(pair['candidate'] / pair['baseline']))
         boot = sorted(math.exp(statistics.mean(rng.choices(logs, k=len(logs)))) for _ in range(3000))
-        result = {'command': flags, 'lld': lld, 'samples_ms': samples,
+        result = {'command': flags, 'lld': lld, 'pairs': count, 'samples_ms': samples,
             'median_ms': {label: statistics.median(values) for label, values in samples.items()},
             'paired_geomean_ratio': math.exp(statistics.mean(logs)),
             'bootstrap_95': [boot[75], boot[2925]]}

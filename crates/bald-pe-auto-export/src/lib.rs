@@ -63,9 +63,6 @@ const EXCLUDED_PREFIXES: &[&str] = &[
     "__profc_",
     "__profd_",
     "__profvp_",
-    "_head_",
-    // i386's spelling, its C names with their leading underscore.
-    "__head_",
 ];
 const EXCLUDED_SUFFIXES: &[&str] = &["_iname", "_NULL_THUNK_DATA"];
 const EXCLUDED_SYMBOLS: &[&str] = &[
@@ -80,6 +77,10 @@ const EXCLUDED_SYMBOLS: &[&str] = &[
     "DllMain",
     "DllEntryPoint",
     "DllMainCRTStartup",
+];
+const EXCLUDED_I386_SYMBOLS: &[&str] = &[
+    "__NULL_IMPORT_DESCRIPTOR",
+    "_impure_ptr",
     // i386's spellings (lld's i386 list): C names take a leading
     // underscore there, and the entry points their stdcall decoration.
     "__pei386_runtime_relocator",
@@ -93,14 +94,19 @@ const EXCLUDED_SYMBOLS: &[&str] = &[
     "_DllMainCRTStartup@12",
 ];
 
-/// LLD MinGW's automatic-export exclusions (also used in GNU-style links). i386 spells the symbols with
-/// its leading underscore; both spellings are excluded, as no other
-/// image has symbols named so.
-pub fn default_allows(object: &str, symbol: &[u8]) -> bool {
+/// Match built-in exclusions against the target's raw COFF symbol names.
+/// i386 cdecl startup names are distinct from its excluded stdcall names.
+pub fn default_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
     let Ok(symbol) = std::str::from_utf8(symbol) else {
         return true;
     };
-    if EXCLUDED_SYMBOLS.contains(&symbol)
+    let excluded = if i386 {
+        EXCLUDED_I386_SYMBOLS
+    } else {
+        EXCLUDED_SYMBOLS
+    };
+    if excluded.contains(&symbol)
+        || symbol.starts_with(if i386 { "__head_" } else { "_head_" })
         || EXCLUDED_PREFIXES.iter().any(|p| symbol.starts_with(p))
         || EXCLUDED_SUFFIXES.iter().any(|s| symbol.ends_with(s))
     {

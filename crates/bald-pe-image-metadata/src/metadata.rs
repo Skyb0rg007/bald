@@ -800,7 +800,10 @@ pub fn write_delay_imports(
     };
     let output = bald_pe_import::delay::write(
         &prepared.delay_plan,
-        rva(layout.data, 0),
+        (
+            rva(layout.data, 0),
+            rva(layout.writable, layout.writable_off),
+        ),
         rva(layout.text, layout.text_off),
         rva(layout.xdata, layout.xdata_off),
         image_base,
@@ -808,6 +811,7 @@ pub fn write_delay_imports(
     )?;
     for (id, offset, bytes) in [
         (layout.data, 0, &output.data),
+        (layout.writable, layout.writable_off, &output.writable),
         (layout.text, layout.text_off, &output.text),
         (layout.pdata, layout.pdata_off, &output.pdata),
         (layout.xdata, layout.xdata_off, &output.xdata),

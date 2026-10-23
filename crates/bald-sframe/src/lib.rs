@@ -478,14 +478,24 @@ fn header(table: &mut [u8], be: bool, abi: [u8; 3], frame_pointer: bool, counts:
 /// (a script put something else in it) or a relocation is elsewhere.
 pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [u64]) -> bool {
     let r = Reader { bytes, big_endian };
-    let mut tables = Vec::new();
+    let mut merged: Option<Table> = None;
     let mut start = 0;
     while start < bytes.len() {
         let Ok((table, end)) = table(&r, start, |_, fde| Ok(Some(fde))) else {
             return false;
         };
         let rest = &bytes[end..];
-        tables.push(table);
+        if let Some(merged) = &mut merged {
+            if table.abi != merged.abi {
+                return false;
+            }
+            merged.frame_pointer &= table.frame_pointer;
+            merged.fdes.extend(table.fdes);
+        } else {
+            // Retain the first table's allocation. Later descriptor buffers
+            // are consumed and released as they join the accumulated table.
+            merged = Some(table);
+        }
         if rest.iter().all(|&b| b == 0) {
             break;
         }
@@ -494,18 +504,14 @@ pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [
             return false;
         }
     }
-    let Some(first) = tables.first() else {
+    let Some(Table {
+        abi,
+        frame_pointer,
+        fdes,
+    }) = merged
+    else {
         return false;
     };
-    let (abi, mut frame_pointer) = (first.abi, true);
-    let mut fdes: Vec<Fde> = Vec::new();
-    for table in &tables {
-        if table.abi != abi {
-            return false;
-        }
-        frame_pointer &= table.frame_pointer;
-        fdes.extend(&table.fdes);
-    }
     // Where each FDE moves, by its old offset (ascending: tables and their
     // FDEs are in section order).
     let moved = |offset: u64| {
@@ -550,6 +556,9 @@ pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [
     relocations.copy_from_slice(&new_offsets);
     true
 }
+
+#[cfg(test)]
+mod merge_tests;
 
 #[cfg(test)]
 mod tests {

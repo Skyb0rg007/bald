@@ -37,7 +37,11 @@ pub fn apply(state: &mut ParseState<'_>) {
         name.push(extension);
         state.common.output = name.into();
     }
-    if state.common.shared && !state.pe.no_implib && state.pe.out_implib.is_none() {
+    if state.common.shared
+        && !state.pe.lld_mingw
+        && !state.pe.no_implib
+        && state.pe.out_implib.is_none()
+    {
         state.pe.out_implib = Some(state.common.output.with_extension("lib"));
     }
 }

@@ -1,5 +1,4 @@
-//! Delayed imports and architecture-specific resolver thunks: PE32+ for
-//! x64 and ARM64, PE32 for i386 (lld-link's x86 thunks).
+//! Delayed imports and resolver thunks for x64, ARM64 and i386 PE images.
 mod arm64;
 use super::{Needed, group};
 use anyhow::{Context, Result, ensure};
@@ -7,9 +6,10 @@ use rustc_hash::FxHashMap;
 
 pub struct Plan {
     pub arm64: bool,
-    /// A 32-bit x86 image: 4-byte slots, absolute operands, no unwind data.
+    /// PE32: four-byte slots, absolute operands, no unwind data.
     pub i386: bool,
     pub size: u64,
+    pub writable_size: u64,
     pub directory_size: u64,
     pub text_size: u64,
     pub slots: FxHashMap<String, u64>,
@@ -43,15 +43,16 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
             .context("delay import directory overflow")?
     };
     let mut size = directory_size;
+    let mut writable_size = 0;
     let mut text_size = 0;
     let mut slots = FxHashMap::default();
     let mut load_thunks = FxHashMap::default();
     let mut dlls = Vec::new();
     for (i, (name, imports)) in groups.into_iter().enumerate() {
-        let module = size;
-        size += word;
-        let iat = size;
-        size += (imports.len() as u64 + 1) * word;
+        let module = writable_size;
+        writable_size += word;
+        let iat = writable_size;
+        writable_size += (imports.len() as u64 + 1) * word;
         let int = size;
         size += (imports.len() as u64 + 1) * word;
         text_size = (text_size + 15) & !15;
@@ -97,13 +98,14 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
         });
     }
     ensure!(
-        size <= u32::MAX as u64 && text_size <= u32::MAX as u64,
+        size <= u32::MAX as u64 && writable_size <= u32::MAX as u64 && text_size <= u32::MAX as u64,
         "delay import table exceeds PE limits"
     );
     Ok(Plan {
         arm64,
         i386,
         size,
+        writable_size,
         directory_size,
         text_size,
         slots,
@@ -112,10 +114,8 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
     })
 }
 
-/// The code lld-link makes chunks of, as (offset in the delay code, size):
-/// each DLL's resolver, then its imports' load thunks; and each resolver's
-/// unwind record, as (offset in the reserved records, size). The shared
-/// unwind information is [`Plan::unwind_size`] bytes.
+/// Resolver, load-thunk and unwind-record chunks, as (offset, size).
+/// Shared unwind information occupies [`Plan::unwind_size`] bytes.
 pub struct CodeChunks {
     pub text: Vec<(u64, u64)>,
     pub pdata: Vec<(u64, u64)>,
@@ -132,7 +132,7 @@ impl Plan {
         }
         .0
         .len() as u64;
-        // lld-link's x86 thunk is `mov eax, slot; jmp`: ten bytes.
+        // x86's `mov eax, slot; jmp` occupies ten bytes.
         let thunk = if self.i386 { 10 } else { 12 };
         let record = if self.arm64 { 8 } else { 12 };
         let mut chunks = CodeChunks {
@@ -151,9 +151,7 @@ impl Plan {
         chunks
     }
 
-    /// lld-link's symbols of the delay code, as (name, offset in it): each
-    /// DLL's resolver `__tailMerge_<dll>`, the DLL's name lowercased, and
-    /// each import by name's load thunk `__imp___load_<name>`.
+    /// lld-link's `__tailMerge_<dll>` and `__imp___load_<name>` code symbols.
     pub fn code_symbols(&self) -> Vec<(String, u64)> {
         let mut out = Vec::new();
         for dll in &self.dlls {
@@ -182,6 +180,7 @@ impl Plan {
 /// RVA-dependent data/code plus the base relocation sites for initialized IAT pointers.
 pub struct Output {
     pub data: Vec<u8>,
+    pub writable: Vec<u8>,
     pub text: Vec<u8>,
     pub pdata: Vec<u8>,
     pub xdata: Vec<u8>,
@@ -190,13 +189,14 @@ pub struct Output {
 
 pub fn write(
     plan: &Plan,
-    data_rva: u64,
+    (data_rva, writable_rva): (u64, u64),
     text_rva: u64,
     xdata_rva: u64,
     image_base: u64,
     helper_rva: u64,
 ) -> Result<Output> {
     let mut data = vec![0; usize::try_from(plan.size)?];
+    let mut writable = vec![0; usize::try_from(plan.writable_size)?];
     let mut text = vec![0xcc; usize::try_from(plan.text_size)?];
     let mut pdata = Vec::new();
     let mut base_relocations = Vec::new();
@@ -217,8 +217,8 @@ pub fn write(
         let fields = [
             1,
             data_rva + dll.name_off,
-            data_rva + dll.module,
-            data_rva + dll.iat,
+            writable_rva + dll.module,
+            writable_rva + dll.iat,
             data_rva + dll.int,
             0,
             0,
@@ -274,9 +274,10 @@ pub fn write(
             let ptr = image_base
                 .checked_add(text_rva + import.thunk)
                 .context("delay IAT address overflow")?;
-            data[slot as usize..slot as usize + word].copy_from_slice(&ptr.to_le_bytes()[..word]);
+            writable[slot as usize..slot as usize + word]
+                .copy_from_slice(&ptr.to_le_bytes()[..word]);
             // IMAGE_REL_BASED_HIGHLOW, or DIR64.
-            base_relocations.push((data_rva + slot, if plan.i386 { 3 } else { 10 }));
+            base_relocations.push((writable_rva + slot, if plan.i386 { 3 } else { 10 }));
             let lookup = if import.needed.by_ordinal {
                 1u64 << (word * 8 - 1) | u64::from(import.needed.hint)
             } else {
@@ -294,25 +295,24 @@ pub fn write(
                     &mut text,
                     at,
                     text_rva,
-                    data_rva + slot,
+                    writable_rva + slot,
                     text_rva + dll.resolver,
                 )?;
             } else if plan.i386 {
                 // mov eax, offset slot; jmp tailMerge
                 text[at..at + 10].copy_from_slice(&[0xb8, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0]);
-                put32(&mut text, at + 1, image_base + data_rva + slot)?;
+                put32(&mut text, at + 1, image_base + writable_rva + slot)?;
                 base_relocations.push((text_rva + at as u64 + 1, 3));
                 rel32(&mut text, at + 6, text_rva, text_rva + dll.resolver)?;
             } else {
                 text[at..at + 12]
                     .copy_from_slice(&[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0]); // lea rax, IAT; jmp resolver
-                rel32(&mut text, at + 3, text_rva, data_rva + slot)?;
+                rel32(&mut text, at + 3, text_rva, writable_rva + slot)?;
                 rel32(&mut text, at + 8, text_rva, text_rva + dll.resolver)?;
             }
         }
     }
-    // The resolver allocates 136 bytes in its seven-byte prologue. Volatile
-    // saves need no unwind entries; ALLOC_LARGE uses two unwind-code slots.
+    // The seven-byte prologue allocates 136 bytes: two ALLOC_LARGE slots.
     let xdata = if plan.arm64 {
         arm64::UNWIND.to_vec()
     } else if plan.i386 {
@@ -322,6 +322,7 @@ pub fn write(
     };
     Ok(Output {
         data,
+        writable,
         text,
         pdata,
         xdata,
@@ -340,7 +341,6 @@ fn rel32(bytes: &mut [u8], at: usize, rva: u64, target: u64) -> Result<()> {
 }
 fn resolver_code() -> (Vec<u8>, usize, usize) {
     let mut code = vec![0x48, 0x81, 0xec, 0x88, 0, 0, 0]; // sub rsp,136 (shadow space, GPRs, XMMs, alignment)
-    // (REX, ModRM, stack offset) of the rcx, rdx, r8, r9 argument saves.
     const ARGUMENTS: [(u8, u8, u8); 4] = [
         (0x48, 0x4c, 0x20),
         (0x48, 0x54, 0x28),
