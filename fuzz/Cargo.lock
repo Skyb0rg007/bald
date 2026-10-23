@@ -811,11 +811,7 @@ dependencies = [
 name = "bald-fuzz"
 version = "0.0.0"
 dependencies = [
- "anyhow",
  "bald-args",
- "bald-binary-read",
- "bald-binary-write",
- "bald-cache-codec",
  "bald-coff",
  "bald-coff-archive",
  "bald-dynamic",
@@ -833,7 +829,6 @@ dependencies = [
  "bald-pe-definition",
  "bald-pe-export-request",
  "bald-pe-pdb",
- "bald-pe-write-plan",
  "bald-response",
  "bald-script-parse",
  "bald-symbol-pattern",
@@ -845,16 +840,10 @@ dependencies = [
  "bald-test-support-wasm-value-types",
  "bald-version-script",
  "bald-wasm-binary",
- "bald-wasm-const-expr",
- "bald-wasm-dso",
  "bald-wasm-frontend",
- "bald-wasm-instructions",
  "bald-wasm-sections",
- "bald-wasm-types",
  "bald-wasm-value-types",
- "hashbrown 0.15.5",
  "libfuzzer-sys",
- "wasm-encoder",
  "wasmparser",
 ]
 
@@ -1868,10 +1857,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-pe-auto-export"
-version = "1.0.0"
-
-[[package]]
 name = "bald-pe-definition"
 version = "1.0.0"
 dependencies = [
@@ -1889,35 +1874,6 @@ dependencies = [
  "bald-coff",
  "bald-error",
  "bald-pe-write-types",
-]
-
-[[package]]
-name = "bald-pe-guid"
-version = "1.0.0"
-dependencies = [
- "bald-cache-codec",
- "bald-coff-archive",
-]
-
-[[package]]
-name = "bald-pe-import"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-aarch64-encoding",
- "bald-arithmetic",
- "bald-error",
- "rustc-hash",
-]
-
-[[package]]
-name = "bald-pe-names"
-version = "1.0.0"
-dependencies = [
- "bald-name-table",
- "bald-rayon",
- "hashbrown 0.15.5",
- "rustc-hash",
 ]
 
 [[package]]
@@ -1940,30 +1896,6 @@ dependencies = [
  "bald-pdb-uses",
  "bald-rayon",
  "rustc-hash",
-]
-
-[[package]]
-name = "bald-pe-write-plan"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-arithmetic",
- "bald-call-graph-types",
- "bald-coff",
- "bald-coff-archive",
- "bald-coff-types",
- "bald-error",
- "bald-input-types",
- "bald-pe-auto-export",
- "bald-pe-guid",
- "bald-pe-import",
- "bald-pe-names",
- "bald-pe-write-types",
- "bald-rayon",
- "bald-relink-reuse",
- "bald-version-script",
- "rustc-hash",
- "twox-hash",
 ]
 
 [[package]]

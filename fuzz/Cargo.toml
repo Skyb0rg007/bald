@@ -23,21 +23,11 @@ bald-test-support-wasm-instructions = { path = "../crates/bald-test-support-wasm
 bald-test-support-wasm-value-types = { path = "../crates/bald-test-support-wasm-value-types" }
 bald-test-support-codecs = { path = "../crates/bald-test-support-codecs" }
 bald-macho-dylib = { path = "../crates/bald-macho-dylib" }
-bald-wasm-dso = { path = "../crates/bald-wasm-dso" }
-bald-wasm-types = { path = "../crates/bald-wasm-types" }
-bald-wasm-instructions = { path = "../crates/bald-wasm-instructions" }
-hashbrown = "0.15"
-bald-wasm-const-expr = { path = "../crates/bald-wasm-const-expr" }
-anyhow = "1"
-wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
 bald-wasm-value-types = { path = "../crates/bald-wasm-value-types" }
 bald-wasm-binary = { path = "../crates/bald-wasm-binary" }
 bald-wasm-sections = { path = "../crates/bald-wasm-sections" }
 wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
 libfuzzer-sys = "0.4"
-bald-binary-read = { path = "../crates/bald-binary-read" }
-bald-binary-write = { path = "../crates/bald-binary-write" }
-bald-cache-codec = { path = "../crates/bald-cache-codec" }
 bald-dynamic = { path = "../crates/bald-dynamic" }
 bald-input-archive = { path = "../crates/bald-input-archive" }
 bald-input-cache-store = { path = "../crates/bald-input-cache-store" }
@@ -54,7 +44,6 @@ bald-macho-input = { path = "../crates/bald-macho-input" }
 bald-pe-definition = { path = "../crates/bald-pe-definition" }
 bald-pe-export-request = { path = "../crates/bald-pe-export-request" }
 bald-pe-pdb = { path = "../crates/bald-pe-pdb" }
-bald-pe-write-plan = { path = "../crates/bald-pe-write-plan" }
 bald-response = { path = "../crates/bald-response", features = ["fuzzing"] }
 bald-script-parse = { path = "../crates/bald-script-parse" }
 bald-version-script = { path = "../crates/bald-version-script" }
