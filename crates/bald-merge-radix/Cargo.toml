@@ -13,3 +13,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "radix"
+harness = false
