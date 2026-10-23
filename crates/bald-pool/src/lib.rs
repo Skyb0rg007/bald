@@ -164,10 +164,10 @@ pub fn allows_automatic_route(
 /// Workers to run the parallel phases with.
 pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) -> usize {
     if let Some(n) = requested {
-        return bald_execution::limit(n.max(1));
+        return bald_execution::limit(n.clamp(1, bald_pool_policy::MAX_THREADS));
     }
     if let Some(n) = environment.threads() {
-        return bald_execution::limit(n);
+        return bald_execution::limit(n.clamp(1, bald_pool_policy::MAX_THREADS));
     }
     automatic_threads(TopologySnapshot::current())
 }

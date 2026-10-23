@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
-use bald_layout_bin_script::power_of_two;
+use bald_layout_bin_script::{output_alignment, power_of_two};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_body_index::BodyAssignment;
@@ -423,7 +423,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = self.eval(address, self.dot)?;
             }
             if let Some(expression) = &output.align {
-                declared_align = power_of_two(self.eval(expression, self.dot)?);
+                declared_align =
+                    output_alignment(self.eval(expression, self.dot)?, self.inputs.lld)?;
             }
             align = align.max(declared_align);
             self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
@@ -452,7 +453,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 || (output.overlay.is_some() && self.overlay.group == output.overlay))
         {
             align = match &output.align {
-                Some(expression) => power_of_two(self.eval(expression, self.dot)?),
+                Some(_) => declared_align,
                 None => align.min(1u64 << self.dot.trailing_zeros().min(63)),
             };
         } else if start.is_some() {

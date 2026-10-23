@@ -292,6 +292,7 @@ dependencies = [
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
+ "bald-pool-policy",
 ]
 
 [[package]]

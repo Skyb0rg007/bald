@@ -956,3 +956,7 @@ mod tests {
         assert_eq!(workers(2, 1, true, 1), 1);
     }
 }
+
+/// Bound user-controlled pool allocation before Rayon reserves per-worker state.
+/// This still permits wider pools than current supported hardware provides.
+pub const MAX_THREADS: usize = 4096;

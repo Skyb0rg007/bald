@@ -1225,6 +1225,8 @@ their own sections below.
 ### Process and wrapper options
 
 - **Threads.** Worker counts are chosen from input sizes and counts.
+  Explicit `--threads=N` accepts 1–4096 workers; larger counts are rejected
+  before pool allocation. Environment and embedding counts are capped at 4096.
   `--threads=N`, `--no-threads` and `RAYON_NUM_THREADS` override the
   post-expansion pool; input loading may use a narrower pool. Automatic
   counts stay within a cgroup CPU quota. See [architecture](../DESIGN.md)

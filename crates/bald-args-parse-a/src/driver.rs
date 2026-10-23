@@ -98,8 +98,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--threads=") => {
             let v = &s["--threads=".len()..];
             match v.parse::<usize>() {
-                Ok(n) if n > 0 => state.common.threads = Some(n),
-                _ => bail!("--threads: expected a positive count, got {v}"),
+                Ok(n) if (1..=bald_pool_policy::MAX_THREADS).contains(&n) => {
+                    state.common.threads = Some(n)
+                }
+                _ => bail!(
+                    "--threads: expected a count in 1..={}, got {v}",
+                    bald_pool_policy::MAX_THREADS
+                ),
             }
         }
         "--version" => return Ok(ParseAction::Print(PrintRequest::Version)),
