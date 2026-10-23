@@ -1,8 +1,10 @@
 #!/usr/bin/env -S uv run --managed-python --script
 """Z9 ELF incremental debug and dependency-report regressions."""
 from pathlib import Path
+import platform
 import re
 import struct
+import sys
 import unittest
 
 from script_support import load_script
@@ -10,6 +12,8 @@ from script_support import load_script
 base = load_script('test-cataloged-options.py', 'z9_support')
 
 
+@unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
+                     'requires the x86-64 Linux ELF toolchain')
 class Z9(unittest.TestCase):
     setUp = base.CatalogedOptions.setUp
     run_tool = base.CatalogedOptions.run_tool
@@ -72,6 +76,55 @@ class Z9(unittest.TestCase):
                     self.assertEqual(reused, fresh)
                     self.run_tool([*args, '-o', 'out'])
                     self.assertEqual((self.root / 'out').read_bytes(), fresh)
+
+    def test_z9_3_dependency_order_is_independent_of_loader_scheduling(self):
+        self.obj('zeta', '.data\n.space 1048576\n')
+        self.obj('alpha', '.data\n.quad 7\n')
+        self.obj('z-script', '.data\n.quad 8\n')
+        self.obj('a-script', '.data\n.quad 9\n')
+        self.run_tool(['llvm-ar', 'rcs', 'libempty.a'])
+        (self.root / 'inputs.ld').write_text('INPUT(z-script.o a-script.o)')
+        inputs = ['zeta.o', '-L.', '-lempty', '--start-group', 'entry.o', 'alpha.o',
+                  '--end-group', 'inputs.ld', 'zeta.o']
+        expected = ['zeta.o', 'libempty.a', 'entry.o', 'alpha.o', 'inputs.ld',
+                    'z-script.o', 'a-script.o']
+
+        def listed():
+            return [str(Path(path)) for path in re.findall(
+                r'(?m)^(.+):$', (self.root / 'deps').read_text())]
+
+        self.run_tool([base.LLD, '-o', 'reference', '--dependency-file=deps', *inputs])
+        self.assertEqual(listed(), expected)
+        for cache in ['0', str(self.root / 'dependency-cache')]:
+            self.env['BALD_CACHE'] = cache
+            for threads in [4, 1, 4, 4]:
+                args = [self.root / 'ld.lld', '-o', 'out', f'--threads={threads}',
+                        '--stats', '--dependency-file=deps', *inputs]
+                self.run_tool(args)
+                self.assertEqual(listed(), expected)
+                before = (self.root / 'deps').read_bytes()
+                result = self.run_tool(args)
+                if cache != '0':
+                    self.assertIn('null-link', result.stderr)
+                self.assertEqual((self.root / 'deps').read_bytes(), before)
+
+    def test_z9_3_patch_keeps_full_link_dependency_order(self):
+        self.obj('zeta', '.data\n.quad 1\n')
+        self.obj('alpha', '.text\n.globl alpha\nalpha: mov $7,%eax\nret\n')
+        self.env['BALD_CACHE'] = str(self.root / 'patch-cache')
+        args = [self.root / 'bald', '-o', 'out', '--threads=4', '--stats',
+                '--dependency-file=deps', 'zeta.o', 'entry.o', 'alpha.o']
+        self.run_tool(args)
+        before = (self.root / 'deps').read_bytes()
+        self.assertIn('null-link', self.run_tool(args).stderr)
+        self.assertEqual((self.root / 'deps').read_bytes(), before)
+        path = self.root / 'alpha.o'
+        data = bytearray(path.read_bytes())
+        at = data.index(bytes([0xb8, 7, 0, 0, 0]))
+        data[at + 1] = 9
+        path.write_bytes(data)
+        self.assertIn('patch-link', self.run_tool(args).stderr)
+        self.assertEqual((self.root / 'deps').read_bytes(), before)
 
 
 if __name__ == '__main__':

@@ -511,6 +511,10 @@ impl RoutingPolicy {
     }
 }
 
+/// Bound user-controlled pool allocation before Rayon reserves per-worker state.
+/// This still permits wider pools than current supported hardware provides.
+pub const MAX_THREADS: usize = 4096;
+
 #[cfg(test)]
 mod tests {
     #[test]

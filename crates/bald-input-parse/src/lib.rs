@@ -151,17 +151,13 @@ fn parse_headers<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<Headers<'link>> {
-    // A 32-bit object becomes the 64-bit object it would have been
-    // before anything below looks at it: every path from here on casts
-    // the bytes into 64-bit shapes.
+    // Normalize ELF32 before casting the ELF64 tables below.
     let data = if elf32::needs_transcoding(data) {
         elf32::transcode(storage, name, data)?
     } else {
         data
     };
-    // The u32-backed IDs and compact name lengths can represent every
-    // contained table, record, offset, and name once the whole object fits.
-    // Validate that capability once, before any parse-phase hot loop.
+    // Validate the capacity of compact IDs and name lengths before hot loops.
     const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 - 1;
     if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
         bail!(
@@ -184,9 +180,6 @@ fn parse_headers<'link>(
         let e_type = ehdr.e_type;
         bail!("{name}: not a relocatable object file (e_type={e_type})");
     }
-    // EM_NONE is the one machine that is not a mismatch: a `-b binary`
-    // blob has no architecture, and an object that carries no code can
-    // join a link for any of them.
     if ehdr.e_machine != 0 && Arch::from_machine(ehdr.e_machine).is_none() {
         let machine = ehdr.e_machine;
         return Err(bald_error::unsupported(format!(
@@ -204,6 +197,13 @@ fn parse_headers<'link>(
         "section headers",
     )
     .with_context(|| format!("{name}: bad section header table"))?;
+    if ehdr.e_machine == 0
+        && sections
+            .iter()
+            .any(|s| s.sh_size != 0 && matches!(s.sh_type, SHT_REL | SHT_RELA | SHT_CREL))
+    {
+        bail!("{name}: EM_NONE object cannot contain relocations");
+    }
     let shstrtab = view.section_name_table();
     Ok(Headers {
         data,
