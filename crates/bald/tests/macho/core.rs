@@ -27,7 +27,7 @@ fn arm64_static_headers_and_symbols() {
     }
     let t = Md::new();
     let o = t.cc("p.c", STATIC_PROGRAM);
-    let exe = t.link_ok(&[&o], &["-static"]);
+    let exe = t.link_ok(&[&o], &["-static", "-e", "__start"]);
 
     // `-h` lists sections; segment names are in the load commands.
     let h = objdump(&["--macho", "-h"], &exe);
@@ -57,7 +57,7 @@ fn arm64_branch_and_page_relocations_resolve() {
     }
     let t = Md::new();
     let o = t.cc("p.c", STATIC_PROGRAM);
-    let exe = t.link_ok(&[&o], &["-static"]);
+    let exe = t.link_ok(&[&o], &["-static", "-e", "__start"]);
 
     // A resolved BRANCH26 targets a 4-aligned address inside __text.
     let disasm = objdump_d(&exe);
@@ -78,7 +78,7 @@ fn arm64_adrp_targets_data_page() {
     }
     let t = Md::new();
     let o = t.cc("p.c", "int g=5; int _start(void){return g;}");
-    let exe = t.link_ok(&[&o], &["-static"]);
+    let exe = t.link_ok(&[&o], &["-static", "-e", "__start"]);
 
     let disasm = objdump_d(&exe);
     let g_addr = sym_addr(&exe, "_g");
@@ -797,7 +797,7 @@ fn adhoc_code_signature_is_well_formed() {
     }
     let t = Md::new();
     let o = t.cc("p.c", "int g=5; int _start(void){return g;}");
-    let exe = t.link_ok(&[&o], &["-static"]);
+    let exe = t.link_ok(&[&o], &["-static", "-e", "__start"]);
     let data = std::fs::read(&exe).unwrap();
 
     let sig = load_commands(&data)
@@ -838,7 +838,7 @@ fn arm64_unsigned_pointer_and_cross_object() {
         "extern long target; long *p=&target; extern int bf(int); int _start(void){return bf(3)+(int)*p;}",
     );
     let b = t.cc("b.c", "long target=99; int bf(int x){return x+1;}");
-    let exe = t.link_ok(&[&a, &b], &["-static"]);
+    let exe = t.link_ok(&[&a, &b], &["-static", "-e", "__start"]);
 
     let n = nm(&exe);
     assert!(

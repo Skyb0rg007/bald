@@ -74,6 +74,7 @@ pub(crate) fn parse<const EXPORTS: bool>(
         current_version: version(main, "current_versions")?.unwrap_or(0x1_0000),
         own_exports: 0,
         inlined: Vec::new(),
+        allowable_clients: Vec::new(),
     };
     let inlined = entries(&root, "libraries");
     for (index, library) in std::iter::once(main).chain(inlined).enumerate() {
@@ -97,6 +98,13 @@ pub(crate) fn parse<const EXPORTS: bool>(
                 reexported: false,
                 allowable_clients: entries(library, "allowable_clients").next().is_some(),
             });
+        }
+        if index == 0 && live {
+            dylib.allowable_clients.extend(
+                entries(library, "allowable_clients")
+                    .filter(|entry| entry_live(entry))
+                    .flat_map(|entry| strings(entry, "clients").map(str::to_owned)),
+            );
         }
         if live {
             for entry in entries(library, "reexported_libraries").filter(|e| entry_live(e)) {

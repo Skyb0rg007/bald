@@ -141,6 +141,7 @@ uv run --managed-python --script scripts/test-macho-link-regressions.py target/r
 uv run --managed-python --script scripts/test-macho-link-audit.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-macho-link-followup.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-macho-backlog.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-z6-macho.py target/release/bald || exit 1
 echo
 
 echo "== PE relocation verifier =="

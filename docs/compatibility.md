@@ -1634,7 +1634,11 @@ its address.
 
 - arm64 and x86-64 executables, dylibs and relocatable objects. Stubs/GOT,
   non-lazy binds, compact unwind, ad-hoc code signatures. Universal inputs
-  select the target slice.
+  select the target slice. `MH_DYLIB_STUB` libraries are accepted as dependencies.
+- Dynamic executables enter `_main` by default; `-static` enters `start`.
+  `-e` overrides the entry. Dylibs and bundles have no implicit entry roots.
+- `-segprot` applies to `__TEXT` and custom segments as well as data segments;
+  changing `__LINKEDIT` protections is an error.
 - With `-arch`, an object built for another architecture is skipped with a
   warning, as ld64 and ld64.lld skip it; what it defines is then undefined.
   `-arch_errors_fatal` makes it an error, as in ld64.
@@ -1697,7 +1701,20 @@ its address.
   diagnostics.
 - `-demangle` applies to undefined and duplicate C++ symbols in final and
   partial links.
-- Text stubs (`.tbd`) are read in TAPI versions 1 to 4 (YAML) and 5 (JSON).
+- Text stubs (`.tbd`) are read in TAPI versions 1 to 4 (YAML, including block
+  sequences) and 5 (JSON). An arm64 link also accepts arm64e text-stub targets.
+  Allowable clients in stubs and binary `LC_SUB_CLIENT` commands restrict direct
+  linkage. `-client_name` sets the client; otherwise its name is inferred from
+  the output basename, removing `lib` and the suffix beginning with `.` or `_`.
+  As in LLD 23, a permitted client must begin with the inferred or explicit name.
+- Non-object archive members, including Rust metadata and 32-bit objects, are
+  skipped. `-all_load` and `-force_load` warn about them.
+- Dylib identity versions default to 0.0.0. Version options require `-dylib`,
+  and exported and unexported symbol lists cannot be combined.
+- Missing `-u` roots obey `-undefined` treatment and remain undefined symbols
+  in dynamic-lookup output. Unreferenced thread-local variables can be stripped;
+  live TLV descriptors retain their initializer data through their relocations.
+  Common definitions carrying DWARF receive `N_GSYM` debug-map records.
 - A public library (`/usr/lib/<name>`, or a top-level framework binary in
   `/System/Library/Frameworks`) that a linked dylib re-exports, inlined in
   its stub or found under `-syslibroot`, is linked directly as ld64 and

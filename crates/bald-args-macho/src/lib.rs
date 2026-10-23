@@ -129,6 +129,7 @@ pub struct MachoArgs {
     pub segment_renames: Vec<(String, String)>,
     /// `-allowable_client`: LC_SUB_CLIENT, dylibs only.
     pub allowable_clients: Vec<String>,
+    pub client_name: Option<String>,
     /// `-sub_library` / `-sub_umbrella`: (name, is umbrella) of a dylib
     /// input to re-export.
     pub sub_reexports: Vec<(String, bool)>,
@@ -255,6 +256,7 @@ impl Default for MachoArgs {
             section_renames: Vec::new(),
             segment_renames: Vec::new(),
             allowable_clients: Vec::new(),
+            client_name: None,
             sub_reexports: Vec::new(),
             local_symbols: None,
             ignore_auto_link: false,

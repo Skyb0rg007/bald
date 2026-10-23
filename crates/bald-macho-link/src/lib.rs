@@ -229,6 +229,17 @@ pub fn link<'link>(
         flat_ok,
         weak_defs: &weak_defs,
     });
+    for name in opts.undefined {
+        if let Some(id) = names.find(name.as_bytes()) {
+            let id = import_aliases.get(&id).copied().unwrap_or(id);
+            if !globals.contains_key(&id)
+                && !commons.contains_key(&id)
+                && import_ordinal.contains_key(&id)
+            {
+                import_all.insert(id);
+            }
+        }
+    }
     tls::check(tls::Inputs {
         arch,
         objects: &objects,
@@ -373,6 +384,7 @@ pub fn link<'link>(
     let addresses = bald_macho_link_image::addresses::resolve(AddressRequest {
         options: AddressOptions {
             dylib,
+            static_executable: matches!(mode, bald_macho_core::OutputMode::StaticExecutable),
             entry: opts.entry,
             demangle: opts.demangle,
             stub_size,
