@@ -382,17 +382,14 @@ fn gnu_single_quoted_identifiers_preserve_spaces_and_delimiters() {
 }
 
 #[test]
-fn gnu_code_and_data_directives_set_their_section_attributes() {
+fn gnu_code_and_data_directives_are_validated_without_changing_sections() {
     let definition = parse_module_definition(
         "s.def",
         b"CODE READ EXECUTE\nDATA READ WRITE SHARED\nEXPORTS f\n",
         true,
     )
     .unwrap();
-    assert_eq!(
-        definition.directives,
-        ["/section:.text,RE", "/section:.data,RWS"]
-    );
+    assert!(definition.directives.is_empty());
     assert_eq!(definition.exports, ["f"]);
     assert!(parse_module_definition("s.def", b"CODE READ EXECUTE\n", false).is_err());
     assert!(parse_module_definition("s.def", b"DATA READ WRITE\n", false).is_err());
