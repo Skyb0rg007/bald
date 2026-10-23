@@ -91,7 +91,7 @@ fn lnk_info_sections_without_lnk_remove_are_kept() {
 }
 
 #[test]
-fn section_shared_data_reaches_bss() {
+fn section_shared_data_keeps_bss_attributes() {
     if !tools() {
         return;
     }
@@ -121,7 +121,13 @@ counter: .long 0
             .split("Section {")
             .find(|block| block.contains(&format!("Name: {name} ")))
             .unwrap_or_else(|| panic!("{name} missing:\n{sections}"));
-        assert!(header.contains("IMAGE_SCN_MEM_SHARED"), "{name}:\n{header}");
+        assert_eq!(
+            header.contains("IMAGE_SCN_MEM_SHARED"),
+            name == ".data",
+            "{name}:\n{header}"
+        );
+        assert!(header.contains("IMAGE_SCN_MEM_READ"), "{name}:\n{header}");
+        assert!(header.contains("IMAGE_SCN_MEM_WRITE"), "{name}:\n{header}");
     }
 }
 

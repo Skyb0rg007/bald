@@ -176,8 +176,12 @@ pub(crate) fn apply(
         }
     };
     let field = |v: i64, bits: u32| {
-        let low = -(1i64 << (bits - u32::from(input.lld)));
-        if (low..(1i64 << bits)).contains(&v) {
+        let fits = if input.lld {
+            fits_signed(v, bits) || fits_unsigned(v, bits)
+        } else {
+            (-(1i64 << bits)..(1i64 << bits)).contains(&v)
+        };
+        if fits {
             Ok(v)
         } else {
             Err(err("is out of range"))

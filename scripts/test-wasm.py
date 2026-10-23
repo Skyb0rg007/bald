@@ -390,6 +390,19 @@ class WasmTests(unittest.TestCase):
                     output = self.link([output], '--export=result', linker=LLD)
                     self.assertEqual(self.execute(output, 'e.result()'), 42)
 
+    def test_z7_stdout_staged_data(self):
+        obj = self.obj('stdout_large', 'unsigned char payload[2*1024*1024]={1};'
+                       'int result(void){return payload[0]+41;}')
+        for linker in [BINARY, LLD]:
+            result = subprocess.run([str(linker), '--no-entry', '--export=result',
+                                     str(obj), '-o', '-'], cwd=self.dir, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            output = self.dir/'stdout-large.wasm'
+            output.write_bytes(result.stdout)
+            self.assertGreater(len(result.stdout), 2*1024*1024)
+            self.assertEqual(self.execute(output, 'e.result()'), 42)
+            self.assertFalse((self.dir/'-').exists())
+
     def test_z7_print_map_overrides_map_file_in_either_order(self):
         obj = self.obj('map_precedence', 'int result(void){return 42;}')
         for linker in [BINARY, LLD]:
@@ -458,6 +471,60 @@ class WasmTests(unittest.TestCase):
         for linker in [BINARY, LLD]:
             output = self.link([obj, stub, archive], '--export=result', linker=linker)
             self.assertEqual(self.execute(output, 'e.glue()', '{env:{host:()=>0}}'), 42)
+
+    def test_z7_partial_legacy_indirect_and_explicit_table_symbols(self):
+        table = self.assembled('explicit_table',
+            '.tabletype tab, externref\n.globl tab\ntab:\n', '-mreference-types')
+        # MVP objects have no explicit indirect-table symbol.
+        caller = self.obj('legacy_table', 'int plus(int x){return x+1;}'
+                          'int (*volatile ptr)(int)=plus; int result(void){return ptr(41);}',
+                          '-mno-reference-types')
+        # New assemblers emit table symbols and table-number relocations even
+        # with reference-types disabled. Strip both to model the old MVP ABI.
+        yaml = run('obj2yaml', caller).stdout
+        yaml = re.sub(r'      - Type: +R_WASM_TABLE_NUMBER_LEB\n'
+                      r'        Index: +\d+\n        Offset: +[^\n]+\n', '', yaml)
+        yaml = re.sub(r'      - Index: +3\n        Kind: +TABLE\n'
+                      r'        Name: +__indirect_function_table\n'
+                      r'        Flags: +[^\n]+\n        Table: +0\n', '', yaml)
+        legacy = self.dir/'legacy.yaml'
+        legacy.write_text(yaml)
+        run('yaml2obj', legacy, '-o', caller)
+        for producer in [BINARY, LLD]:
+            partial = self.partial([table, caller], linker=producer)
+            for consumer in [BINARY, LLD]:
+                output = self.link([partial], '--export=result', linker=consumer)
+                self.assertEqual(self.execute(output, 'e.result()'), 42)
+
+    def test_z7_pic_relative_relocations_with_dynamic_got(self):
+        for wide in [False, True]:
+            pointer = 'i64' if wide else 'i32'
+            source = '.functype target () -> (i32)\n.globl target\ntarget:\n'
+            source += '.functype target () -> (i32)\ni32.const 42\nend_function\n'
+            for name, instruction in [('mem_offset', f'{pointer}.const value@MBREL'),
+                                      ('mem_got', 'global.get value@GOT'),
+                                      ('table_offset', f'{pointer}.const target@TBREL'),
+                                      ('table_got', 'global.get target@GOT'),
+                                      ('tls_offset', f'{pointer}.const tls_value@TLSREL'),
+                                      ('tls_got', 'global.get tls_value@GOT@TLS')]:
+                source += (f'.section .text.{name},"",@\n.globl {name}\n{name}:\n'
+                           f'.functype {name} () -> ({pointer})\n{instruction}\nend_function\n')
+            source += ('.section .data.value,"",@\n.globl value\n.p2align 2\nvalue:\n'
+                       '.int32 42\n.size value, 4\n.section .tdata.tls_value,"T",@\n'
+                       '.globl tls_value\n.p2align 2\ntls_value:\n.int32 21\n.size tls_value, 4\n')
+            obj = self.assembled('relative_got', source,
+                                 *(['--target=wasm64'] if wide else []), '-matomics', '-mbulk-memory')
+            for linker in [BINARY, LLD]:
+                output = self.link([obj], '--shared', '--export-all', '--extra-features=atomics,bulk-memory',
+                                   *(['-mwasm64'] if wide else []), linker=linker)
+                self.assertEqual(self.shared_execute(output,
+                    '[Number(a.mem_got())-Number(a.mem_offset()),'
+                    ' Number(b.mem_got())-Number(b.mem_offset()),'
+                    ' Number(a.tls_offset())===Number(a.tls_value.value),'
+                    ' Number(b.tls_offset())===Number(b.tls_value.value),'
+                    ' Number(a.table_offset()), Number(b.table_offset()),'
+                    ' table.get(tableIndex(Number(a.table_got())))()]', memory64=wide),
+                    [4096,8192,True,True,0,0,42])
 
     def setUp(self):
         self.node_flags = []
@@ -553,6 +620,8 @@ class WasmTests(unittest.TestCase):
         for inputs in [[b, native_archive], [native_archive, b],
                        [empty, b, native_archive], [native_archive, empty, b]]:
             expected = None
+            reference = run(LLD, '--no-entry', '--export=result', '--trace-symbol=a',
+                            *inputs, '-o', self.dir/'batch-reference.wasm').stdout
             for threads in [1, 2, 8]:
                 out = self.link(inputs, '--export=result', f'--threads={threads}')
                 self.assertEqual(self.execute(out, 'e.result()'), 42)
@@ -560,11 +629,7 @@ class WasmTests(unittest.TestCase):
                 self.assertEqual(out.read_bytes(), expected)
                 trace = run(BINARY, '--no-entry', '--export=result', '--trace-symbol=a',
                             f'--threads={threads}', *inputs, '-o', out)
-                lines = trace.stdout.splitlines()
-                self.assertEqual(lines[0], f'{b}: reference to a')
-                self.assertEqual(len(lines), 3)
-                self.assertIn('lazy definition of a', lines[1])
-                self.assertIn('definition of a', lines[2])
+                self.assertEqual(trace.stdout, reference)
         malformed_metadata = self.dir/'batch_metadata_bad.a'
         archive_bytes = native_archive.read_bytes()
         self.assertIn(b'\x07linking\x02', archive_bytes)
@@ -2002,14 +2067,20 @@ int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(
         for flags in ([], ['--no-demangle']):
             names = {}
             for linker in (BINARY, LLD):
-                out = self.link([obj], '--export=__main_argc_argv', *flags, linker=linker)
+                map_file = self.dir / 'display-names.map'
+                out = self.link([obj], '--export=__main_argc_argv', f'--Map={map_file}',
+                                *flags, linker=linker)
                 names[linker] = self.function_names(out)
                 self.assertEqual(set(names[linker].values()), expected, (linker, flags))
+                text = map_file.read_text()
+                # The input-body row keeps its object symbol spelling; the
+                # following display row and the name section show `main`.
+                bodies = set(re.findall(r':\((\w+)\)$', text, re.M))
+                self.assertEqual(bodies, expected - {'alias', 'main'} | {'__main_argc_argv'})
+                symbols = set(re.findall(r'^\s+-\s+[0-9a-f]+\s+[0-9a-f]+\s{12,}(\w+)$',
+                                         text, re.M))
+                self.assertEqual(symbols, expected - {'alias'}, (linker, flags))
             self.assertEqual(names[BINARY], names[LLD], flags)
-            map_file = self.dir / 'display-names.map'
-            self.link([obj], '--export=__main_argc_argv', f'--Map={map_file}', *flags)
-            symbols = set(re.findall(r':\((\w+)\)$', map_file.read_text(), re.M))
-            self.assertLessEqual(expected - {'alias'}, symbols, flags)
 
     def test_llvm_cpp_display_names_and_undefined_diagnostics(self):
         symbols = ['_ZN3BoxIS_IiEE1fEv', '_ZTH1x', '_ZTW1x', '_ZZ1fvENKUlvE_clEv',
@@ -2528,6 +2599,24 @@ helper:
                     self.assertEqual(actual, expected, (linker, thin, flags))
                     self.assertIn('lazy definition of e5', actual[0])
                     self.assertIn('<internal>' if '-u' in flags else '--export', actual[1])
+
+    def test_trace_replay_with_incremental_archive_cache(self):
+        root = self.obj('trace_cached_root', 'int middle(void); int result(void){return middle();}')
+        member = self.obj('trace_cached_member', 'int middle(void){return 42;}')
+        unused = self.obj('trace_cached_unused', 'int unused(void){return 17;}')
+        archive = self.dir/'trace-cache.a'
+        run(AR, 'rcs', archive, member, unused)
+        output = self.dir/'trace-cache.wasm'
+        flags = ['--no-entry', '--export=result', '--trace',
+                 '--trace-symbol=middle', '--trace-symbol=unused']
+        environment = {**os.environ, 'BALD_CACHE': str(self.dir/'trace-cache')}
+        for inputs in [[archive, root], [root, archive]]:
+            reference = run(LLD, *flags, *inputs, '-o', output).stdout
+            for _ in range(2):
+                result = run(BINARY, *flags, '--incremental', *inputs,
+                             '-o', output, env=environment)
+                self.assertEqual(result.stdout, reference)
+                self.assertEqual(self.execute(output, 'e.result()'), 42)
 
     def test_trace_symbols_in_an_unextracted_archive(self):
         member = self.obj('never_extracted', 'int unused(void){return 1;}')
@@ -5850,6 +5939,23 @@ console.log(JSON.stringify(results));'''
                     js.replace('WIDE', str(wide).lower()), main, side).stdout)
                 self.assertEqual(results, [[8, 8, 2, 3, 2, 7, 7, 8, offset, offset, True, True, True, True]] * 4,
                                  (wide, inputs))
+
+    def test_tls_only_pic_active_data(self):
+        for wide in [False, True]:
+            width = ['-mwasm64'] if wide else []
+            for visibility in ['hidden', 'default']:
+                obj = self.obj('tls_only', '_Thread_local int value=42; _Thread_local int zero;'
+                               'int get(void){return value+zero;} int *address(void){return &value;}',
+                               '-fPIC', '-fvisibility='+visibility, '-matomics', '-mbulk-memory',
+                               *(['--target=wasm64'] if wide else []))
+                for inputs in [[obj], [self.partial([obj], *width)]]:
+                    for mode in ['--pie', '--shared']:
+                        output = self.link(inputs, mode, '--import-memory',
+                                           '--export=get', '--export=address', *width)
+                        self.assertEqual(self.shared_execute(output,
+                            '[a.get(),b.get(),Number(a.address())-4096,Number(b.address())-8192]',
+                            memory64=wide, initial_fill=0x55), [42,42,0,0],
+                            (wide, visibility, inputs, mode))
 
     def test_tls_features(self):
         # As in wasm-ld, live TLS needs the atomics and bulk-memory features,

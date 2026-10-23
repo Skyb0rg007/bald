@@ -68,11 +68,9 @@ fn warned_undefined_symbols_stay_imports_of_a_shared_library() {
     }
 }
 
-/// ld.lld reads `--retain-symbols-file` as `{ global: NAMES; local: *; }`:
-/// the rest leave `.dynsym` and turn local in `.symtab`. GNU ld only
-/// filters `.symtab`.
+/// LLD 23 and GNU ld filter only `.symtab` with `--retain-symbols-file`.
 #[test]
-fn lld_retain_symbols_file_is_a_version_script() {
+fn lld_retain_symbols_file_preserves_dynamic_exports() {
     let t = TestDir::new();
     let object = x86_64(&t, "r.s", ".globl keep1, drop1\nkeep1: ret\ndrop1: ret\n");
     let list = t.path("list");
@@ -88,10 +86,10 @@ fn lld_retain_symbols_file_is_a_version_script() {
     success(&link(&t, true, &[&object], &flags));
     let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &t.path("image"));
     assert!(symbol(&dynsym, "keep1").is_some(), "{dynsym}");
-    assert!(symbol(&dynsym, "drop1").is_none(), "{dynsym}");
+    assert!(symbol(&dynsym, "drop1").is_some(), "{dynsym}");
     let symtab = readelf_stdout(&["-sW"], &t.path("image"));
-    let drop = symbol(&symtab, "drop1").unwrap_or_default();
-    assert!(drop.contains(" LOCAL "), "{symtab}");
+    let symtab = symtab.split("Symbol table '.symtab'").last().unwrap();
+    assert!(symbol(symtab, "drop1").is_none(), "{symtab}");
 
     success(&link(&t, false, &[&object], &flags));
     let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &t.path("image"));
@@ -198,11 +196,12 @@ fn lld_option_defaults() {
         &[&object],
         &["--push-state", "--as-needed"],
     ));
-    assert!(
-        !link(&t, false, &[&object], &["--push-state", "--as-needed"])
-            .status
-            .success()
-    );
+    success(&link(
+        &t,
+        false,
+        &[&object],
+        &["--push-state", "--as-needed"],
+    ));
 
     let order = t.path("order");
     std::fs::write(&order, "_start\nnowhere\n").unwrap();

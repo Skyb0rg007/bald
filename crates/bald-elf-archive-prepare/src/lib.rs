@@ -12,7 +12,7 @@ use bald_input_materialize::{self as materialize, MaterializedInputs, PreParsed}
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, LoadedFile, ObjectFile, RawInput};
 use bald_link_lto::ExcludedLtoSymbols;
-use bald_lto::LtoPlugin;
+use bald_link_lto_plugin::Plugins;
 use bald_output_io::OutputTransaction;
 use bald_output_prepopulate::LayoutPrepopulate;
 use bald_resolve_extract as resolve;
@@ -223,7 +223,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     options: PreparationOptions<'_>,
     timer: &mut Timer,
     population: P,
-    lto: Option<LtoPlugin<'link>>,
+    lto: Option<Plugins<'link>>,
     excluded_lto_symbols: ExcludedLtoSymbols,
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
@@ -440,7 +440,7 @@ pub fn prepare_raw<'link>(
     options: PreparationOptions<'_>,
     timer: &mut Timer,
     raw: Vec<RawInput<'link>>,
-    lto: Option<LtoPlugin<'link>>,
+    lto: Option<Plugins<'link>>,
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
     prepare_population(
@@ -468,7 +468,7 @@ pub fn prepare_loaded<'link>(
     options: PreparationOptions<'_>,
     timer: &mut Timer,
     loaded: Vec<LoadedFile<'link>>,
-    lto: Option<LtoPlugin<'link>>,
+    lto: Option<Plugins<'link>>,
     excluded_lto_symbols: ExcludedLtoSymbols,
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
@@ -495,6 +495,7 @@ mod tests {
         let symbols = [LazySym::Def(b"wanted")];
         let metadata: [GsymMeta; 0] = [];
         let member = MemberUnit {
+            has_deplibs: false,
             name: "libsample.a(member.o)",
             archive_name_len: 11,
             rank: 0,

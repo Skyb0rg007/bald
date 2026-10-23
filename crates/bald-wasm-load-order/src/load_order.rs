@@ -77,6 +77,7 @@ impl Symbols {
 }
 
 pub struct Input<'x> {
+    pub trace: bool,
     /// The command-line objects, which lead the object list in their order.
     pub eager: usize,
     /// For each lazy member, how many command-line objects precede it.
@@ -117,6 +118,8 @@ pub type Library = ((usize, usize, usize), Vec<usize>);
 /// object list order, which lays out the output.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Order {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trace: Vec<Trace>,
     /// Lazy offers (None) and extractions (Some triggering name) in replay order.
     pub extractions: Vec<(usize, Option<usize>)>,
     pub parse: Vec<usize>,
@@ -143,7 +146,18 @@ pub struct Order {
     pub unreached: Vec<usize>,
 }
 
-struct Replay<'x> {
+/// Trace input symbols before following their archive extractions. File IDs
+/// are native objects followed by bitcode inputs; ranges include weak symbols
+/// that do not participate in archive selection.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Trace {
+    File(usize),
+    Symbols(usize, usize),
+    End(usize),
+    Lazy(usize),
+}
+
+struct Replay<'x, const TRACE: bool> {
     input: &'x Input<'x>,
     state: Vec<u8>,
     extracted: Vec<bool>,
@@ -163,18 +177,26 @@ struct Replay<'x> {
     order: Order,
 }
 
-impl Replay<'_> {
+impl<const TRACE: bool> Replay<'_, TRACE> {
     /// Parse an object; a selected member's even when it is not active.
     fn begin(&mut self, object: usize, member: bool) {
         if (member || self.input.active[object]) && !self.placed[object] {
             self.placed[object] = true;
             self.open[object] = true;
             self.order.parse.push(object);
+            if TRACE {
+                self.order.trace.push(Trace::File(object));
+            }
             self.stack.push((object, 0));
         }
     }
 
     fn begin_bitcode(&mut self, file: usize) {
+        if TRACE {
+            self.order
+                .trace
+                .push(Trace::File(self.input.active.len() + file));
+        }
         self.stack.push((self.input.active.len() + file, 0));
     }
 
@@ -186,7 +208,15 @@ impl Replay<'_> {
                 None => self.input.symbols.get(*file),
                 Some(bitcode) => self.input.bitcode.get(bitcode),
             };
-            let Some(&Symbol { id, definition, .. }) = symbols.get(*next) else {
+            let Some(&Symbol {
+                id,
+                index,
+                definition,
+            }) = symbols.get(*next)
+            else {
+                if TRACE {
+                    self.order.trace.push(Trace::End(*file));
+                }
                 if *file < objects {
                     self.order.list.push(*file);
                     self.open[*file] = false;
@@ -196,6 +226,11 @@ impl Replay<'_> {
             };
             *next += 1;
             let file = *file;
+            if TRACE {
+                self.order
+                    .trace
+                    .push(Trace::Symbols(file, index as usize + 1));
+            }
             if definition {
                 let id = id as usize;
                 if self.state[id] != DEFINED {
@@ -262,13 +297,23 @@ impl Replay<'_> {
             self.drain();
         } else {
             self.order.extractions.push((member, None));
+            if TRACE {
+                self.order.trace.push(Trace::Lazy(member));
+            }
         }
     }
 }
 
 pub fn order(input: &Input<'_>) -> Order {
+    if input.trace {
+        order_impl::<true>(input)
+    } else {
+        order_impl::<false>(input)
+    }
+}
+fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
     let objects = input.active.len();
-    let mut replay = Replay {
+    let mut replay = Replay::<TRACE> {
         input,
         state: vec![ABSENT; input.names],
         extracted: vec![false; input.positions.len()],
@@ -280,6 +325,7 @@ pub fn order(input: &Input<'_>) -> Order {
         first_file: vec![u32::MAX; input.names],
         contested: vec![false; input.names],
         order: Order {
+            trace: Vec::new(),
             extractions: Vec::new(),
             parse: Vec::with_capacity(objects),
             list: Vec::with_capacity(objects),
@@ -487,6 +533,7 @@ mod tests {
         ]);
         let definitions: [&[usize]; 2] = [&[2], &[1]];
         let input = Input {
+            trace: false,
             eager: 2,
             positions: &[1, 1],
             definitions: &definitions,
@@ -515,6 +562,7 @@ mod tests {
         let symbols = table(&[&[(0, false)], &[(0, true)]]);
         let definitions: [&[usize]; 1] = [&[0]];
         let input = Input {
+            trace: false,
             eager: 2,
             positions: &[0],
             definitions: &definitions,
@@ -545,6 +593,7 @@ mod tests {
         ]);
         let definitions: [&[usize]; 2] = [&[0], &[1, 0]];
         let input = Input {
+            trace: false,
             eager: 1,
             positions: &[0, 0],
             definitions: &definitions,
@@ -582,6 +631,7 @@ mod tests {
         ]);
         let definitions: [&[usize]; 4] = [&[1], &[2, 3], &[0, 1, 3], &[4]];
         let input = Input {
+            trace: false,
             eager: 1,
             positions: &[1, 1, 1, 1],
             definitions: &definitions,
@@ -608,6 +658,7 @@ mod tests {
         let symbols = table(&[&[(1, true)], &[(0, true)]]);
         let definitions: [&[usize]; 1] = [&[0]];
         let input = Input {
+            trace: false,
             eager: 1,
             positions: &[0],
             definitions: &definitions,
@@ -637,6 +688,7 @@ mod tests {
         let definitions: [&[usize]; 1] = [&[0]];
         let unselected = |position: usize, library: (usize, usize, usize)| {
             order(&Input {
+                trace: false,
                 eager: 1,
                 positions: &[position],
                 definitions: &definitions,

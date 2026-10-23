@@ -303,8 +303,15 @@ pub fn load<'link>(
     if pe_args.lld_link {
         inputs::deduplicate_objects(&mut paths, &mut datas, &mut modes, &staged.duplicates);
     }
-    // SCons emits raw Windows resource streams with an .obj suffix. Route
-    // them to resource conversion by magic before parsing COFF headers.
+    if !pe_args.lld_link && !request.ld_lld {
+        bald_pe_driver_paths::scripts::expand(
+            &mut paths,
+            &mut datas,
+            &mut modes,
+            lib_dirs,
+            input_context,
+        )?;
+    }
     let mut object_paths = Vec::with_capacity(paths.len());
     let mut object_datas = Vec::with_capacity(datas.len());
     let mut object_modes = Vec::with_capacity(datas.len());
@@ -652,7 +659,8 @@ pub fn load<'link>(
             // lazy archive symbols. Do this before discovering more CRT
             // libraries: pulling mainCRTStartup for a wmain application
             // otherwise creates an unresolved reference to main.
-            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
+            let mains =
+                inputs::main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
             // GNU ld's entries for `--subsystem native`, `posix` and `wince`.
             let gnu = subsystem
                 .filter(|_| !pe_args.lld_link)
@@ -695,6 +703,7 @@ pub fn load<'link>(
             &mut default_libraries,
             lib_dirs,
             pe_args.no_default_libraries,
+            pe_args.lld_link || request.ld_lld,
             input_context.cache_recorder(),
         )?
         else {
@@ -809,19 +818,20 @@ pub fn load<'link>(
 
     // lld-link infers a missing /SUBSYSTEM from the entry functions defined,
     // lazily or not; under -lldmingw, a DLL's is GUI and a program's console.
-    let subsystem =
-        if pe_args.lld_mingw && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
-            Some(if dll {
-                SUBSYSTEM_GUI
-            } else {
-                SUBSYSTEM_CONSOLE
-            })
-        } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
-            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
-            infer_subsystem(dll, mains)
+    let subsystem = if pe_args.lld_mingw
+        && settings.subsystem(pe_args.subsystem.as_deref()).is_none()
+    {
+        Some(if dll {
+            SUBSYSTEM_GUI
         } else {
-            None
-        };
+            SUBSYSTEM_CONSOLE
+        })
+    } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
+        let mains = inputs::main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
+        infer_subsystem(dll, mains)
+    } else {
+        None
+    };
     drop(extraction_cache);
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
@@ -887,41 +897,6 @@ pub fn load<'link>(
         },
         compact_arena,
     ))
-}
-
-/// Whether `main`, `wmain`, `WinMain` and `wWinMain` are defined, eagerly or
-/// by a library's index. Eager definitions never change during default-library
-/// discovery, so they are found once.
-fn main_definitions(
-    eager: &mut Option<[bool; 4]>,
-    cache: &bald_pe_extract_types::ExtractionCache<'_>,
-    i386: bool,
-) -> [bool; 4] {
-    const PLAIN: [&[u8]; 4] = [b"main", b"wmain", b"WinMain", b"wWinMain"];
-    // i386's cdecl and stdcall spellings.
-    const I386: [&[u8]; 4] = [b"_main", b"_wmain", b"_WinMain@16", b"_wWinMain@16"];
-    let names = if i386 { I386 } else { PLAIN };
-    let eager = eager.get_or_insert_with(|| {
-        names.map(|name| {
-            cache.object_slots.iter().any(|&slot| {
-                let object = &cache.objects[&(slot, u64::MAX)];
-                object.symbols.iter().any(|symbol| {
-                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && symbol.section_number > 0
-                        && object.symbol_name(symbol) == name
-                })
-            })
-        })
-    });
-    let mut found = *eager;
-    for (found, name) in found.iter_mut().zip(names) {
-        *found = *found
-            || cache
-                .names
-                .lookup(name)
-                .is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some));
-    }
-    found
 }
 
 /// lld-link's findMangle() of an undefined entry, among the symbols defined

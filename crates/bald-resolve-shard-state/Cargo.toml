@@ -10,6 +10,7 @@ edition.workspace = true
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-resolve-defsym = { path = "../bald-resolve-defsym" }
 bytemuck.workspace = true
 [lints]
 workspace = true

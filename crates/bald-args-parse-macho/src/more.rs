@@ -246,7 +246,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-sub_umbrella" => macho.sub_reexports.push((value(name)?, true)),
         // Names this image for a dylib's -allowable_client list, which Bald,
         // like lld, does not enforce.
-        "-client_name" => drop(value(name)?),
+        "-client_name" => macho.client_name = Some(value(name)?),
         // The install name of a dyld build (-dylinker), which Bald does not
         // make; ld64 ignores it for every other output.
         "-dylinker_install_name" => drop(value(name)?),

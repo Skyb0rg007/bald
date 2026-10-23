@@ -88,6 +88,7 @@ mod tests {
         let first_bytes = Box::new([1u8, 2, 3]);
         let other_bytes = Box::new([1u8, 2, 3]);
         let first = MemberUnit {
+            has_deplibs: false,
             name: "a(member)",
             archive_name_len: 0,
             rank: 0,
@@ -98,6 +99,7 @@ mod tests {
         };
         let repeated_name = String::from("a(member)");
         let repeated = MemberUnit {
+            has_deplibs: false,
             name: &repeated_name,
             archive_name_len: 0,
             rank: 0,
@@ -107,6 +109,7 @@ mod tests {
             meta: &[],
         };
         let alias = MemberUnit {
+            has_deplibs: false,
             name: "alias(member)",
             archive_name_len: 0,
             rank: 0,
@@ -116,6 +119,7 @@ mod tests {
             meta: &[],
         };
         let different = MemberUnit {
+            has_deplibs: false,
             name: "a(member)",
             archive_name_len: 0,
             rank: 0,
@@ -162,6 +166,7 @@ mod tests {
     fn leaves_small_or_unpriced_links_alone() {
         let data = [1u8, 2];
         let member = MemberUnit {
+            has_deplibs: false,
             name: "a(member)",
             archive_name_len: 0,
             rank: 0,

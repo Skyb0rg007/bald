@@ -503,7 +503,7 @@ pub fn run<'link>(
         resolution.script_symbols = bald_script_symbol_types::script_symbols(
             script,
             files,
-            &resolution,
+            &mut resolution,
             resolve.symbols.ld_lld,
         );
     }

@@ -8,7 +8,7 @@ use bald_resolve_extract_chosen::Chosen;
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_drain::DrainState;
 use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
-use bald_resolve_extract_queue::QueueEntry;
+use bald_resolve_extract_queue::{Cause, QueueEntry};
 use bald_resolve_extract_seeds::shadows::{DsoShadows, dso_shadows};
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
@@ -22,6 +22,11 @@ use bald_resolve_types::{name_confirm, name_hash};
 use rayon::prelude::*;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[derive(Default)]
+struct CodegenSeeds<'link, 'table> {
+    queue: Vec<QueueEntry<'table>>,
+    causes: Vec<Cause<'link>>,
+}
 struct Pipeline<'a, 'link> {
     pre: Option<&'a PreParsed<'link>>,
     parsed_scheduled: &'a [AtomicBool],
@@ -203,6 +208,43 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
         }
     }
+    let mut codegen = CodegenSeeds::default();
+    if !ld_lld && lto.count != 0 {
+        let ir: std::collections::HashSet<usize> = lto
+            .references
+            .iter()
+            .filter_map(|name| {
+                let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
+                lazy.entry_by_name(name_hash_keys, name)
+                    .map(|entry| entry.key())
+            })
+            .collect();
+        for (offset, seed) in file_seeds[lto.start..lto.start + lto.count]
+            .iter_mut()
+            .enumerate()
+        {
+            let index = lto.start + offset;
+            let names = std::mem::take(&mut seed.names);
+            let entries = std::mem::take(&mut seed.queue);
+            for (slot, mut entry) in entries.into_iter().enumerate() {
+                if entry.upgrade_common || ir.contains(&entry.entry.key()) {
+                    seed.queue.push(entry);
+                    if why.is_some() {
+                        seed.names.push(names[slot]);
+                    }
+                } else if !shadows.hides(&entry, index, lazy.order()) {
+                    // The original IR scan completes before GNU ld reads
+                    // backend-generated references in its archive rescan.
+                    entry.after_provider = true;
+                    codegen.queue.push(entry);
+                    codegen.causes.push((
+                        names.get(slot).copied().unwrap_or_default(),
+                        WhyReferrer::File(FileId::from_usize_unchecked(index)),
+                    ));
+                }
+            }
+        }
+    }
     let resolved = resolve_lazy_members(
         files,
         MemberResolver {
@@ -231,6 +273,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         forced,
         rename: &rename,
         file_seeds: &file_seeds,
+        codegen: &codegen,
         shadows: &shadows,
         resolved: &resolved,
         scan: &scan,
@@ -305,6 +348,7 @@ struct Link<'a, 'link, 'table, T, R> {
     forced: &'a [String],
     rename: &'a R,
     file_seeds: &'a [FileSeed<'link, 'table>],
+    codegen: &'a CodegenSeeds<'link, 'table>,
     shadows: &'a DsoShadows,
     resolved: &'a ResolvedMembers<'a, 'link, 'table>,
     scan: &'a Option<DemandScan>,
@@ -333,6 +377,7 @@ where
         forced,
         rename,
         file_seeds,
+        codegen,
         shadows,
         resolved,
         scan,
@@ -422,6 +467,7 @@ where
             common.apply();
         }
     }
+    let mut codegen_pending = !codegen.queue.is_empty();
     loop {
         drain_with_pipeline(
             storage,
@@ -439,8 +485,8 @@ where
             },
             &mut worklist,
         )?;
-        if chosen.needs_restart()
-            || !release_needed_libraries(
+        let released = !chosen.needs_restart()
+            && release_needed_libraries(
                 name_hash_keys,
                 files,
                 shadows,
@@ -448,8 +494,28 @@ where
                 &mut held,
                 &mut scan,
                 &mut worklist,
-            )
-        {
+            );
+        if !chosen.needs_restart() && !released && codegen_pending {
+            codegen_pending = false;
+            worklist.queue.clear();
+            worklist.causes.clear();
+            for (index, &entry) in codegen.queue.iter().enumerate() {
+                if keeps_seed(lazy, &entry) {
+                    worklist.queue.push(entry);
+                    if want_why {
+                        worklist.causes.push(
+                            codegen
+                                .causes
+                                .get(index)
+                                .copied()
+                                .unwrap_or((&[], WhyReferrer::CommandLine)),
+                        );
+                    }
+                }
+            }
+            continue;
+        }
+        if chosen.needs_restart() || !released {
             chosen.reorder_weaks(lazy.order(), &mut worklist.order);
             return Ok(Selection {
                 live: worklist.live,

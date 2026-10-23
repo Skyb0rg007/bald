@@ -32,7 +32,7 @@ use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
+use bald_reloc_scan::{GF_UNDEFINED_WEAK, ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
@@ -102,7 +102,7 @@ impl RelocScan for Ppc32 {
             // no dynamic relocation may write, an import's address is its
             // canonical PLT entry or its copy, as in GNU ld and mold.
             R_PPC_ADDR32 | R_PPC_UADDR32 => {
-                if self.pic {
+                if self.pic || s.cx.common.notext_words {
                     out.absolute_word(s);
                 } else {
                     out.absolute_word_or_canonical(s);
@@ -117,7 +117,19 @@ impl RelocScan for Ppc32 {
             | R_PPC_ADDR14
             | R_PPC_ADDR14_BRTAKEN
             | R_PPC_ADDR14_BRNTAKEN
-            | R_PPC_ADDR24 => out.absolute_field(s, self.pic, name)?,
+            | R_PPC_ADDR24 => {
+                out.absolute_field(s, self.pic, name)?;
+            }
+            R_PPC_REL32
+                if self.pic
+                    && !shared
+                    && !s.cx.common.lld
+                    && s.flags() & GF_UNDEFINED_WEAK != 0 =>
+            {
+                if let Some(global) = s.interposable() {
+                    out.loader_word(s, global);
+                }
+            }
             // ADDR30 is (S + A - P) >> 2: PC-relative, like REL32.
             R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN | R_PPC_REL16
             | R_PPC_REL16_LO | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL32 | R_PPC_ADDR30 => {
@@ -180,11 +192,28 @@ impl RelocScan for Ppc32 {
                     ));
                 }
             }
-            R_PPC_DTPREL16 | R_PPC_DTPREL16_LO | R_PPC_DTPREL16_HI | R_PPC_DTPREL16_HA
-            | R_PPC_DTPREL32 => {}
+            R_PPC_DTPREL16 | R_PPC_DTPREL16_LO | R_PPC_DTPREL16_HI | R_PPC_DTPREL16_HA => {}
+            R_PPC_DTPREL32 if s.cx.common.lld => {
+                s.module_tls_offset(|| name(rtype))?;
+            }
+            R_PPC_DTPREL32 => {
+                if let Some(global) = s.interposable() {
+                    out.loader_word(s, global);
+                }
+            }
+            R_PPC_TPREL32 if !s.cx.common.lld => {
+                if let Some(global) = s.interposable() {
+                    out.loader_word(s, global);
+                } else if shared {
+                    out.absolute
+                        .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
+                            s.shndx, s.index,
+                        ));
+                }
+            }
             // Words an executable fills itself, as GNU ld does: lld has no
             // such relocations.
-            R_PPC_TPREL32 | R_PPC_DTPMOD32 if !shared && !s.cx.common.lld => {
+            R_PPC_DTPMOD32 if !shared && !s.cx.common.lld => {
                 if s.interposable().is_some() {
                     return Err(pic_error(
                         name,

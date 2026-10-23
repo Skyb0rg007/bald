@@ -57,6 +57,7 @@ pub struct DynamicSymbols<'a> {
     pub dynstr_sec: OutputSectionId,
     pub dynstr: &'a [u8],
     pub dynsyms: &'a [GlobalId],
+    pub sparc_registers: &'a [(DynamicSymbolId, Sym)],
     pub dynsym_name_offs: &'a [DynStringOffset],
     pub dynsym_undef_overrides: &'a FxHashMap<GlobalId, (u8, u64)>,
     pub copies: &'a [CopyRelocation],
@@ -155,7 +156,13 @@ pub fn write_symbols<'link>(
     // Copy aliases sit among the hashed exports, at the indices layout
     // gave them, in ascending order.
     let aliases = dynamic.copy_aliases;
-    let total = 1 + dynamic.dynsyms.len() + aliases.len();
+    let ordinary = 1 + dynamic.dynsyms.len() + aliases.len();
+    let total = ordinary.max(
+        dynamic
+            .sparc_registers
+            .last()
+            .map_or(0, |(index, _)| index.index() + 1),
+    );
     if dynamic.dynsym_name_offs.len() != dynamic.dynsyms.len()
         || aliases
             .windows(2)
@@ -438,7 +445,12 @@ pub fn write_symbols<'link>(
             Definition::DiscardedCommon { size } => {
                 ((STB_GLOBAL << 4) | STT_OBJECT, SHN_ABS, size, 0)
             }
-            Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v),
+            Definition::Absolute {
+                value,
+                size,
+                sym_type,
+                ..
+            } => ((STB_GLOBAL << 4) | sym_type, SHN_ABS, size, value),
             Definition::WeakUndef | Definition::DeferredUndef => {
                 // Preserve the original GLOBAL binding for a naked strong
                 // undefined symbol; genuine weak imports remain WEAK.
@@ -488,7 +500,7 @@ pub fn write_symbols<'link>(
     // .dynsym: null entry, then imports. Canonical-PLT functions are UNDEF
     // with st_value = their PLT entry; COPY symbols are defined at the copy.
     let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed(); total];
-    let runs: Vec<Vec<(InputSymbolId, DynamicSymbolId)>> = dynsyms[1..]
+    let runs: Vec<Vec<(InputSymbolId, DynamicSymbolId)>> = dynsyms[1..ordinary]
         .par_chunks_mut(RUN)
         .enumerate()
         .map(|(run, chunk)| -> Result<_> {
@@ -516,6 +528,9 @@ pub fn write_symbols<'link>(
             Ok(slots)
         })
         .collect::<Result<_>>()?;
+    for &(index, symbol) in dynamic.sparc_registers {
+        dynsyms[index.index()] = symbol;
+    }
     for (defined, index) in runs.into_iter().flatten() {
         dynsym_slots
             .get_mut(defined.file.index())
@@ -604,6 +619,12 @@ fn validate_output_ranges(
         .checked_add(dynamic.dynsyms.len())
         .and_then(|count| count.checked_add(dynamic.copy_aliases.len()))
         .context("dynamic-symbol count overflows")?;
+    let symbol_count = symbol_count.max(
+        dynamic
+            .sparc_registers
+            .last()
+            .map_or(0, |(index, _)| index.index() + 1),
+    );
     if symbol_count > u32::MAX as usize {
         bail!("too many dynamic symbols");
     }

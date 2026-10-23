@@ -235,7 +235,7 @@ pub fn layout(
                     o.lma = o.lma.max(lma_end);
                     lma_end = o.lma + o.size;
                 }
-                (segment.offset + o.lma).wrapping_sub(segment.paddr)
+                segment.offset + o.lma.wrapping_sub(segment.paddr)
             } else {
                 segment.offset + (o.addr - segment.vaddr)
             };

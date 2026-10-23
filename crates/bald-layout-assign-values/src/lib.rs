@@ -19,13 +19,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// the byte within its surviving record, else the first record at or after
 /// `offset`, including in subsequent input sections (records are laid out
 /// in input-section order, as ld lays the sections out), else the terminator.
-/// crtbeginT's __EH_FRAME_BEGIN__, which static startup code hands to
-/// __register_frame_info, is one such label, at the start of an empty
-/// section: it names the records of the objects linked after it. Its code
-/// refers to it through the section symbol, `mov $.eh_frame, %edi`, which is
-/// the label at offset zero. Left at zero it is unreachable from a program
-/// linked high — LoongArch's text starts at 0x120000000, beyond a
-/// pcalau12i's ±2 GiB.
+/// crtbeginT's __EH_FRAME_BEGIN__ names the following objects' records and must
+/// reach the rebuilt records, including in a high-address LoongArch image.
 pub fn eh_frame_label(
     layout: &PreparedLayout<'_>,
     section: InputSectionId,
@@ -607,17 +602,22 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 name: global.name,
                 origin: None,
             }),
-            Definition::Absolute(value) => {
+            Definition::Absolute {
+                value,
+                size,
+                sym_type,
+                ..
+            } => {
                 reserved_check(global.name, value)?;
                 global.value = SymbolValue::resolved(value);
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
                         st_name: 0,
-                        st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
+                        st_info: (STB_GLOBAL << 4) | sym_type,
                         st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
                         st_shndx: SHN_ABS,
                         st_value: value,
-                        st_size: 0,
+                        st_size: size,
                     },
                     name: global.name,
                     origin: None,

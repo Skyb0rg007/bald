@@ -345,6 +345,11 @@ impl<'link> SharedObject<'link> {
                     let entries =
                         storage.with_arena(|arena| arena.slice_uninit::<DsoSym<'link>>(count));
                     for (i, (sym, entry_slot)) in syms.iter().zip(entries).enumerate().skip(1) {
+                        // SPARC application-register reservations are ABI metadata,
+                        // even though their symbols have SHN_UNDEF.
+                        if ehdr.e_machine == bald_elf_types::EM_SPARCV9 && sym.sym_type() == 13 {
+                            continue;
+                        }
                         if sym.binding() == STB_LOCAL || matches!(sym.st_other & 3, 1 | 2) {
                             continue;
                         }

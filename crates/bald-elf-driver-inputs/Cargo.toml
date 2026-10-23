@@ -8,6 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-parse = { path = "../bald-input-parse" }
+bald-llvm-deplibs = { path = "../bald-llvm-deplibs" }
+bald-resolve-extract = { path = "../bald-resolve-extract" }
 bald-input-libsearch = { path = "../bald-input-libsearch" }
 bald-input-rank = { path = "../bald-input-rank" }
 bald-args-elf = { path = "../bald-args-elf" }
@@ -16,6 +20,7 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-resolve-defsym = { path = "../bald-resolve-defsym" }
 bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

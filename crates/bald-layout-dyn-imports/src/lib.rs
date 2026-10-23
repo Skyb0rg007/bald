@@ -79,12 +79,11 @@ pub fn classify(
             }
             if !policy.shared
                 && !policy.pie
-                && !policy.lld
-                && policy.arch.is_riscv()
+                && (!policy.lld && policy.arch.is_riscv() || policy.arch == Arch::Sparc64)
                 && flags.0 & (RefFlags::ABS_REF | RefFlags::DIRECT) == RefFlags::ABS_REF
                 && dso_ifunc(dsos, resolution, effective, global_index)
             {
-                // GNU ld's RISC-V executable points a writable word at a
+                // GNU ld's RISC-V and SPARC executables point a writable word at a
                 // library's IFUNC through a canonical PLT entry: glibc's
                 // loader would call the resolver plus the word's addend.
                 flags.set(RefFlags::DIRECT);
@@ -136,7 +135,7 @@ pub fn classify(
                         // A script or --defsym symbol a shared library
                         // exports is as interposable as an object's: its GOT slot is the
                         // loader's to fill.
-                        Definition::LinkerDefined | Definition::Absolute(_) => {
+                        Definition::LinkerDefined | Definition::Absolute { .. } => {
                             (STT_NOTYPE, 0, false)
                         }
                         _ => return Ok(Outcome::Skip),

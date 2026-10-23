@@ -141,7 +141,7 @@ impl Env for Condition<'_, '_> {
             return value;
         }
         match self.resolution.lookup(name.as_bytes())?.def {
-            Definition::Absolute(value) => Some(value),
+            Definition::Absolute { value, .. } => Some(value),
             Definition::Section(r) => {
                 let symbol = &self.files[r.file.index()].symbols[r.sym.index()];
                 symbol.is_abs().then_some(symbol.st_value)

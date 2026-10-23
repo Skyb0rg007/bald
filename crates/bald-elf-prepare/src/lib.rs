@@ -42,10 +42,10 @@ pub fn prepare_link_expanded<'link>(
         && !args.elf.checks_shlib_undefined();
     let keep_commons = !linking.fortran_common.unwrap_or(!linking.ld_lld);
     let lto_output_kind = match args.elf.output_kind {
-        ElfOutputKind::Executable => lto::OutputKind::Executable,
-        ElfOutputKind::Pie => lto::OutputKind::Pie,
-        ElfOutputKind::Shared => lto::OutputKind::Shared,
-        ElfOutputKind::Relocatable => lto::OutputKind::Relocatable,
+        ElfOutputKind::Executable => bald_link_lto_plugin::OutputKind::Executable,
+        ElfOutputKind::Pie => bald_link_lto_plugin::OutputKind::Pie,
+        ElfOutputKind::Shared => bald_link_lto_plugin::OutputKind::Shared,
+        ElfOutputKind::Relocatable => bald_link_lto_plugin::OutputKind::Relocatable,
     };
     let mut definitions: Vec<_> = args
         .elf
@@ -62,6 +62,25 @@ pub fn prepare_link_expanded<'link>(
             )
         })
         .collect();
+
+    let (extract_only, entry_root) = extraction_roots(args);
+    let mut raw = raw;
+    bald_elf_driver_inputs::append_dependent_libraries(
+        input_context,
+        args,
+        bald_resolve_extract::Roots {
+            undefined: &extract_only,
+            definitions: &definitions,
+            forced: &args.elf.dynamic.undefined,
+            wrap: &args.elf.dynamic.wrap,
+            ld_lld: args.elf.linking.ld_lld,
+            keep_commons,
+            skip_backward,
+            skip_backward_from_dsos,
+            lto: Default::default(),
+        },
+        &mut raw,
+    )?;
     let mut raw = copy_needed(input_context, args, raw)?;
     // What GNU ld loads for the shared libraries' DT_NEEDED, before the
     // plugin runs: their references keep IR definitions exported.
@@ -75,7 +94,6 @@ pub fn prepare_link_expanded<'link>(
     drop(line);
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
-    let (extract_only, entry_root) = extraction_roots(args);
     if args.elf.linking.fat_lto_objects {
         lto::fat::extract(input_context.storage(), &mut raw)?;
     }
@@ -107,8 +125,9 @@ pub fn prepare_link_expanded<'link>(
             raw,
             lto::RunOptions {
                 check_targets: check_bitcode_targets,
-                plugin: lto::PluginOptions {
+                plugin: bald_link_lto_plugin::PluginOptions {
                     path: args.elf.linking.plugin.as_deref(),
+                    previous: &args.elf.linking.plugins,
                     arguments: &args.elf.linking.plugin_opts,
                     output: &args.common.output_name,
                     kind: lto_output_kind,

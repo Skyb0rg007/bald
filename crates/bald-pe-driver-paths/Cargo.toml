@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-script = { path = "../bald-input-script" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
+bald-error = { path = "../bald-error" }
 bald-vfs-overlay = { path = "../bald-vfs-overlay" }
 bald-input-load = { path = "../bald-input-load" }
 bald-coff = { path = "../bald-coff" }

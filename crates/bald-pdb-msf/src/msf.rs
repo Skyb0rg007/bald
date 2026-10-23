@@ -24,12 +24,26 @@ pub struct PagePatch {
 /// stream as it was: pages wholly inside one are not compared.
 pub type Kept = std::collections::BTreeMap<usize, Vec<std::ops::Range<usize>>>;
 
-fn is_kept(kept: &Kept, stream: usize, page: usize, block_size: usize) -> bool {
-    kept.get(&stream).is_some_and(|ranges| {
-        ranges
-            .iter()
-            .any(|range| range.start <= page * block_size && (page + 1) * block_size <= range.end)
-    })
+/// Query pages in increasing order. The producer supplies sorted ranges;
+/// normalize other callers once, without joining partial-page ranges.
+fn kept_pages(kept: &Kept, stream: usize, block_size: usize) -> impl FnMut(usize) -> bool + '_ {
+    let ranges = kept.get(&stream).map(Vec::as_slice).unwrap_or_default();
+    let ranges = if ranges.is_sorted_by_key(|r| r.start) {
+        std::borrow::Cow::Borrowed(ranges)
+    } else {
+        let mut sorted = ranges.to_vec();
+        sorted.sort_unstable_by_key(|r| r.start);
+        std::borrow::Cow::Owned(sorted)
+    };
+    let mut first = 0;
+    move |page| {
+        let start = page * block_size;
+        let end = start + block_size;
+        while first < ranges.len() && ranges[first].end < end {
+            first += 1;
+        }
+        first < ranges.len() && ranges[first].start <= start
+    }
 }
 
 /// How `Reader::write_back` changed the file.
@@ -175,8 +189,9 @@ impl<'a> Reader<'a> {
         let mut writes: Vec<(usize, Vec<u8>)> = Vec::new();
         for (&i, data) in updates {
             let (old_len, pages) = self.streams[i].as_ref().unwrap();
+            let mut is_kept = kept_pages(kept, i, self.block_size);
             for (n, (&page, chunk)) in pages.iter().zip(data.chunks(self.block_size)).enumerate() {
-                if is_kept(kept, i, n, self.block_size) {
+                if is_kept(n) {
                     continue;
                 }
                 let at = page as usize * self.block_size;
@@ -279,8 +294,9 @@ impl<'a> Reader<'a> {
             }
             list.truncate(count);
             *size = data.len();
+            let mut is_kept = kept_pages(kept, i, bs);
             for (n, (&page, chunk)) in list.iter().zip(data.chunks(bs)).enumerate() {
-                if is_kept(kept, i, n, bs) {
+                if is_kept(n) {
                     continue;
                 }
                 let at = page as usize * bs;

@@ -347,7 +347,7 @@ pub fn scan_prepare(
                 }
                 // `--defsym name=value` (and `--just-symbols`) names a fixed
                 // address the library exports as SHN_ABS, as GNU ld does.
-                Definition::Absolute(_) => matches!(g.visibility(), 0 | 3),
+                Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
                 // Other linker-defined symbols (_GLOBAL_OFFSET_TABLE_,
                 // __ehdr_start, …) are module-internal; real linkers keep
                 // them out of a shared library's exported dynsym.
@@ -393,9 +393,20 @@ pub fn scan_prepare(
                 // A `.symver` name (foo@VER / foo@@VER) exports under its
                 // base name, which only VER's own node may hide.
                 let symver = split_symver(g.name).1;
+                let version = if matches!(
+                    g.def,
+                    Definition::Absolute {
+                        version_name: true,
+                        ..
+                    }
+                ) {
+                    bald_version_script::ExportVersion::Base
+                } else {
+                    vs.classify_global(&resolution.globals, gidx, g.name, false)?
+                };
                 Some((
                     GlobalId::from_usize_unchecked(gidx),
-                    vs.classify_global(&resolution.globals, gidx, g.name, false)?,
+                    version,
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
             };
@@ -452,6 +463,29 @@ pub fn scan_prepare(
         bald_layout_version_checks::check(script, resolution, no_undefined_version, diagnostics)?;
     }
 
+    // GNU emits version-node ABS symbols even without --export-dynamic.
+    if !shared
+        && !export_dynamic
+        && !lld_exports
+        && let Some(script) = version_script
+    {
+        for node in &script.nodes {
+            if let Some(id) = node
+                .name
+                .as_deref()
+                .and_then(|name| resolution.lookup_idx(name.as_bytes()))
+                && matches!(
+                    resolution.globals[id.index()].def,
+                    Definition::Absolute {
+                        version_name: true,
+                        ..
+                    }
+                )
+            {
+                exports.push(id);
+            }
+        }
+    }
     let library_exports = exports.len();
     // Auto-exports for executables. An output definition (including a
     // script or command-line one) a participating shared library DEFINES or
@@ -494,7 +528,7 @@ pub fn scan_prepare(
                             || resolution.start_stop_defined.contains(&gidx)
                             || bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name))
                 }
-                Definition::Absolute(_) => matches!(g.visibility(), 0 | 3),
+                Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
                 _ => false,
             };
             if !exported_vis {

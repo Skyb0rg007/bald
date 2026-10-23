@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pool-policy = { path = "../bald-pool-policy" }
 anyhow.workspace = true
 bald-args-script = { path = "../bald-args-script" }
 bald-args-state = { path = "../bald-args-state" }

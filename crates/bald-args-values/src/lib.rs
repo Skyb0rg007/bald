@@ -359,7 +359,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
     Ok(())
 }
 
-/// The `-z` keywords ld.lld (18, and as far as known 23) does not take: it
+/// The `-z` keywords ld.lld 23 does not take: it
 /// warns and ignores them, where GNU ld (or mold) acts on them.
 pub fn lld_ignores_z(kw: &str) -> bool {
     matches!(
@@ -371,8 +371,6 @@ pub fn lld_ignores_z(kw: &str) -> bool {
             | "nounique"
             | "mark-plt"
             | "nomark-plt"
-            | "nosectionheader"
-            | "sectionheader"
             | "globalaudit"
             | "nodump"
             | "loadfltr"

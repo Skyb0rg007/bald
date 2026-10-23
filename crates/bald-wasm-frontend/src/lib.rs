@@ -58,9 +58,15 @@ pub fn run_impl(args: &[&str], process: bool) -> Result<()> {
         return Ok(());
     };
     opts.record_patch = relink::records_patches(&opts);
-    link::link(&opts, &diagnostics, args, |linked, digests| {
+    opts.input_trace = (opts.trace || !opts.trace_symbols.is_empty())
+        .then(|| std::sync::Arc::new(Default::default()));
+    let result = link::link(&opts, &diagnostics, args, |linked, digests| {
         publish(&opts, &diagnostics, linked, digests)
-    })
+    });
+    if let Some(trace) = &opts.input_trace {
+        trace.flush();
+    }
+    result
 }
 
 /// Write a linked image to the output.

@@ -32,7 +32,7 @@ impl NativeBackend for Backend {
             lib_dirs: &args.common.lib_dirs,
             output: &args.common.output,
             output_transaction,
-            // ld64 names the entry exactly; empty means `_main`.
+            // Static startup bypasses dyld; dynamic images enter `_main`.
             entry: if args.common.entry_explicit {
                 &args.common.entry
             } else {

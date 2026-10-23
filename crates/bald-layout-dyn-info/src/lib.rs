@@ -1,5 +1,6 @@
 mod aliases;
 mod dynsym;
+mod registers;
 
 use bald_layout_dyn_strings::{base, strings, versions};
 
@@ -227,6 +228,18 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         &effective_dynamic,
     )?;
 
+    let sparc_registers = if options.arch == bald_elf_types::Arch::Sparc64 {
+        registers::build(files, resolution, &mut symbols, copy_aliases.len())?
+    } else {
+        Vec::new()
+    };
+    if let Some((index, _)) = sparc_registers.last()
+        && !requirements.symbols.is_empty()
+    {
+        requirements
+            .symbols
+            .resize(requirements.symbols.len().max(index.index() + 1), 1);
+    }
     Ok(DynamicMetadata {
         lld: options.lld,
         arch: options.arch,
@@ -240,6 +253,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         exports: definitions.exports,
         abs_imports: imports.abs_imports,
         dynsyms: symbols.dynsyms,
+        sparc_registers,
         dynsym_undef_overrides,
         dynsym_hashes: symbols.hashes,
         dynsym_map: symbols.map,

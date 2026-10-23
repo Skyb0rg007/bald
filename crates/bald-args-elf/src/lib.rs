@@ -8,8 +8,7 @@ use std::path::{Path, PathBuf};
 /// behaves differently when the order changes.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum SectionOrder {
-    /// The order the inputs were given in. The default, and the only one
-    /// that is reproducible by construction.
+    /// Preserve input order for reproducibility.
     #[default]
     Input,
     Reverse,
@@ -479,6 +478,7 @@ pub struct LinkingArgs {
     pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
     /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
     /// or LLVM's LLVMgold.so).
+    pub plugins: Vec<(String, Vec<String>)>,
     pub plugin: Option<String>,
     /// Plugin options in command-line order, including `-mllvm` and `--lto-O` aliases.
     pub plugin_opts: Vec<String>,

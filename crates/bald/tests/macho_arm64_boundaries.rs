@@ -35,7 +35,11 @@ fn store_hints_preserve_an_address_that_is_also_the_stored_value() {
         .loh AdrpAddStr Lpage_aligned,Ladd_aligned,Lstore_aligned\n\
         .data\n.p2align 12\n.globl _aligned\n_aligned: .space 16\n.globl _target\n_target: .space 16\n");
     let object = t.cc("stores.s", &source);
-    let image = t.link_to_ok("stores", &[&object], &["--no-fork", "-static"]);
+    let image = t.link_to_ok(
+        "stores",
+        &[&object],
+        &["--no-fork", "-static", "-e", "_main"],
+    );
     let bytes = std::fs::read(&image).unwrap();
     let reference = t.path("reference");
     let linked = Command::new(ld64())
@@ -102,7 +106,7 @@ ret
 _far: ret
 "#,
     );
-    let (_, output) = t.link(&[&object], &["--no-fork", "-static"]);
+    let (_, output) = t.link(&[&object], &["--no-fork", "-static", "-e", "_main"]);
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
         !output.status.success(),

@@ -21,31 +21,29 @@ fn p<'arg>(args: &'arg [&'arg str]) -> Result<Args<'arg>> {
 }
 
 #[test]
-fn package_metadata_validates_json_in_both_option_forms() {
+fn package_metadata_validates_its_optional_joined_json() {
     for text in ["[1,]", "01", "1e+", r#""\q""#, "\u{c}null"] {
         let joined = format!("--package-metadata={text}");
-        for args in [
-            vec![joined.as_str(), "a.o"],
-            vec!["--package-metadata", text, "a.o"],
-        ] {
-            let error = p(&args).err().expect("accepted invalid JSON").to_string();
-            assert!(
-                error.contains("--package-metadata is not valid JSON"),
-                "{error}"
-            );
-        }
+        let error = p(&[joined.as_str(), "a.o"])
+            .err()
+            .expect("accepted invalid JSON")
+            .to_string();
+        assert!(
+            error.contains("--package-metadata is not valid JSON"),
+            "{error}"
+        );
     }
     let text = " {\"name\":\"café\",\"values\":[0,-1.5e+2,true,null]} ";
     let joined = format!("--package-metadata={text}");
-    for args in [
-        vec![joined.as_str(), "a.o"],
-        vec!["--package-metadata", text, "a.o"],
-    ] {
-        assert_eq!(
-            p(&args).unwrap().elf.layout.package_metadata.as_deref(),
-            Some(text)
-        );
-    }
+    assert_eq!(
+        p(&[joined.as_str(), "a.o"])
+            .unwrap()
+            .elf
+            .layout
+            .package_metadata
+            .as_deref(),
+        Some(text)
+    );
 }
 
 #[track_caller]
@@ -660,7 +658,7 @@ fn formerly_silent_output_options_are_explicit() {
     assert!(restored.common.inputs[0].whole_archive);
     assert!(restored.common.inputs[1].as_needed);
     assert!(!restored.common.inputs[1].whole_archive);
-    assert!(p(&["--push-state", "o.o"]).is_err());
+    assert!(p(&["--push-state", "o.o"]).is_ok());
     assert!(p(&["--pop-state", "o.o"]).is_err());
     let fixed = ok(&["--fix-cortex-a53-843419", "--fix-cortex-a53-835769", "o.o"]);
     assert!(fixed.elf.optimization.fix_cortex_a53_843419);

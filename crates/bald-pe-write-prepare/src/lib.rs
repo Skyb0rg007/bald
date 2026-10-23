@@ -137,6 +137,8 @@ pub struct PrepareOptions<'a> {
     pub synthetics: SyntheticOptions<'a>,
     /// lld-link's `/ALTERNATENAME`, which follows no chain of directives.
     pub one_hop_alternates: bool,
+    /// GNU ld's PE personality, rather than either LLD frontend.
+    pub gnu_ld: bool,
     /// lld-link without `/lld-allow-duplicate-weak`: duplicate weak
     /// definitions are an error, or with `Some(true)` (`/FORCE:MULTIPLE`)
     /// a warning.
@@ -174,6 +176,8 @@ pub struct SyntheticOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct DelayLayout {
     pub data: OutputSectionId,
+    pub writable: OutputSectionId,
+    pub writable_off: u64,
     pub text: OutputSectionId,
     pub text_off: u64,
     pub pdata: OutputSectionId,
@@ -202,6 +206,9 @@ pub fn prepare_timed<'a>(
     opts: PrepareOptions<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Prepared<'a>> {
+    if !opts.gnu_ld {
+        bald_coff::validate_fail_if_mismatch(objects)?;
+    }
     let (file_align, sect_align, arm64, mut thunk_size) =
         validate_options(objects, source_imports, opts.validation)?;
     if opts.discovery.guard_cf {
@@ -230,7 +237,7 @@ pub fn prepare_timed<'a>(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
             i386,
-            prefer_nonzero_weak: opts.duplicate_weak.is_none(),
+            prefer_nonzero_weak: !opts.gnu_ld && opts.duplicate_weak.is_none(),
             entry,
             exports: &export_requests,
             export_all: opts.exports.all_symbols,
@@ -263,8 +270,8 @@ pub fn prepare_timed<'a>(
         objects,
         &mut sections,
         one_hop,
-        opts.exports.stdcall.msvc,
-        opts.duplicate_weak.is_none(),
+        opts.exports.stdcall,
+        !opts.gnu_ld && opts.duplicate_weak.is_none(),
     )?;
     if let Some(warn) = opts.duplicate_weak {
         let duplicates =

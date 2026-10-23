@@ -209,6 +209,7 @@ dependencies = [
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
+ "bald-pool-policy",
 ]
 
 [[package]]
@@ -950,6 +951,7 @@ dependencies = [
  "bald-binary-read",
  "bald-binary-write",
  "bald-input-name",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3376,6 +3378,7 @@ dependencies = [
  "bald-input-archive",
  "bald-wasm-archive",
  "bald-wasm-binary",
+ "bald-wasm-load-order",
  "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",

@@ -54,7 +54,7 @@ pub fn configure_init_fini(
         // Script assignments and --defsym aliases receive their addresses
         // during layout. Their ranked definitions already have stable IDs.
         (match global.def {
-            Definition::Section(_) | Definition::Absolute(_) => true,
+            Definition::Section(_) | Definition::Absolute { .. } => true,
             Definition::LinkerDefined => global.rank != RANK_UNDEF,
             _ => false,
         })
@@ -73,8 +73,7 @@ pub fn configure_init_fini(
 /// DT_FLAGS and DT_FLAGS_1.
 pub fn configure_dynamic_flags(
     got: &GotTable,
-    shared: bool,
-    pie: bool,
+    (shared, pie, lld): (bool, bool, bool),
     bind_now: bool,
     symbolic: bool,
     dt_flags: u64,
@@ -96,8 +95,9 @@ pub fn configure_dynamic_flags(
         flags |= DF_STATIC_TLS;
     }
     // `-z initfirst`, `-z nodelete` and `-z nodlopen` describe a library
-    // being loaded: GNU ld drops them from an executable, a PIE included.
-    let dt_flags_1 = match shared {
+    // being loaded: GNU ld drops them from an executable, a PIE included;
+    // LLD 23 retains the requested bits for every dynamic output.
+    let dt_flags_1 = match shared || lld {
         true => dt_flags_1,
         false => dt_flags_1 & !(DF_1_INITFIRST | DF_1_NODELETE | DF_1_NOOPEN),
     };

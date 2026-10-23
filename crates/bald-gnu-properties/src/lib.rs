@@ -382,7 +382,7 @@ fn feature_reports(
         }
         return (GNU_PROPERTY_X86_FEATURE_1_AND, reports);
     }
-    if aarch64 {
+    if aarch64 && (lld || cet.force_bti) {
         let bti = match cet.bti_report {
             Some(report) => Some((report, "bti-report")),
             None => cet.force_bti.then_some((CetReport::Warning, "force-bti")),
@@ -391,6 +391,8 @@ fn feature_reports(
             let name = "GNU_PROPERTY_AARCH64_FEATURE_1_BTI";
             reports.push((GNU_PROPERTY_AARCH64_FEATURE_1_BTI, name, option, report));
         }
+    }
+    if aarch64 {
         // As in GNU ld, objects are checked only under `-z gcs=always`, which
         // makes the report a warning unless given.
         let gcs = match cet.gcs {

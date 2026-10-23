@@ -676,7 +676,17 @@ int pulled_mode(void){ return 2; }
 
     let link = |name: &str, inputs: &[&Path]| -> [Output; 2] {
         [
-            bald("mainCRTStartup", &t.path(&format!("{name}.exe"))),
+            {
+                let mut command = bald_as_lld_link(t.dir.path());
+                command
+                    .args([
+                        "/entry:mainCRTStartup",
+                        "/subsystem:console",
+                        "/nodefaultlib",
+                    ])
+                    .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()));
+                command
+            },
             lld_link("mainCRTStartup", &t.path(&format!("{name}_lld.exe"))),
         ]
         .map(|mut command| command.args(inputs).output().unwrap())
@@ -776,8 +786,10 @@ fn default_library_directives_are_live_transitive_and_ordered() {
     }
     let t = P::new();
     let link = |name: &str, inputs: &[&Path], nostdlib: bool| -> [Output; 2] {
-        let mut bald = bald("mainCRTStartup", &t.path(&format!("{name}.exe")));
-        bald.arg("-L").arg(t.dir.path());
+        let mut bald = bald_as_lld_link(t.dir.path());
+        bald.args(["/entry:mainCRTStartup", "/subsystem:console"])
+            .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
+            .arg(format!("/libpath:{}", t.dir.path().display()));
         if nostdlib {
             bald.arg("-nostdlib");
         }
