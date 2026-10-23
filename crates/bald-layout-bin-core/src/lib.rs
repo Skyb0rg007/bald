@@ -1,17 +1,13 @@
 //! Classification fold and placement scatter for binary layout.
-
 mod parallel;
 mod serial;
-
 use anyhow::Result;
 use bald_input_storage::LinkStorage;
-
 use bald_input_types::FileRef;
 use bald_layout_bin_classify::{PreClass, PreSec};
 use bald_layout_bin_merge_dedup::Prescanned;
 use bald_layout_bin_types::BinCore;
 use bald_layout_placement::Deletions;
-
 #[derive(Clone, Copy)]
 pub struct BinOptions<'a> {
     pub debug: bald_layout_bin_names::DebugOutput,
@@ -30,10 +26,8 @@ pub struct BinOptions<'a> {
     /// output sections of their own.
     pub keep_text_section_prefix: bool,
 }
-
 #[cfg(target_pointer_width = "64")]
 const _: [(); 32] = [(); std::mem::size_of::<BinOptions<'static>>()];
-
 /// Output kind and driver personality occupy one byte in core options.
 #[repr(u8)]
 #[derive(Clone, Copy)]
@@ -59,7 +53,6 @@ impl LinkMode {
         matches!(self, Self::Lld | Self::LldRelocatable)
     }
 }
-
 /// Prepared merge work; pipeline scans retain scan/fold overlap and archive reuse.
 #[expect(
     clippy::large_enum_variant,
@@ -77,14 +70,12 @@ pub enum MergePreparation<'a, 'link> {
     /// Relaxation re-bins code only; see `Bin::graft_code` for other placements.
     Skip,
 }
-
 /// What merge-fragment GC reads beyond the prescanned dedup.
 #[derive(Clone, Copy)]
 pub struct MergeGc<'a, 'link> {
     pub resolution: &'a bald_resolve_types::Resolution<'link>,
     pub merge_roots: Option<&'a [bald_layout_merge_types::MergeRoot]>,
 }
-
 /// Classify, fold, and scatter placements. Large ordinary links bin in
 /// parallel; small, relocatable, and --unique links bin serially.
 #[expect(
@@ -219,7 +210,6 @@ pub fn bin_core<'link>(
     }
     Ok(core)
 }
-
 /// Per file: which sections packing will place (not `DROPPED`).
 fn placed_sections(
     files: &[FileRef<'_>],

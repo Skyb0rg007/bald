@@ -277,6 +277,18 @@ pub fn order_keys(
                 .map(|index| &script_secs[index])
             {
                 Some(section) => OrderKey::new(nonalloc, section.command, 0, 0, oi),
+                None if !lld
+                    && sc.insert().is_none()
+                    && sc.overrides().section(&o.name).is_some() =>
+                {
+                    OrderKey::new(
+                        nonalloc,
+                        sc.commands.len().saturating_sub(1) as i64,
+                        1,
+                        o.rank,
+                        oi,
+                    )
+                }
                 None if let Some((anchor, position)) = placed[oi as usize] => {
                     OrderKey::new(nonalloc, anchor, 1, position, oi)
                 }

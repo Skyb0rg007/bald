@@ -42,6 +42,8 @@ pub(super) fn bin<'link>(
     let strip_debug = opts.debug;
     let execstack = opts.notes.execstack();
     let script = opts.script;
+    let orphan_classes =
+        script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
     let mut outsecs = OutSecs::default();
     let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
     let mut merge_inputs = Vec::new();
@@ -50,9 +52,7 @@ pub(super) fn bin<'link>(
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
     let mut link_warnings = Vec::new();
-    // Pass A classifies every file independently, packing placed sections into per-file, per-output-name chunks with relative offsets. Pass B is
-    // a cheap serial fold in command-line order, so output-section numbering and every offset are identical to a fully serial walk. Pass C scatters
-    // the final placements per file.
+    // Classify files in parallel, fold chunks in input order, then scatter placements.
     let file_bins: Vec<&'link mut FileBin<'link>> = match pre {
         // Classified earlier; only the packing runs here, against the current discard masks, which may include gc-sections' additions.
         Some(p) => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
@@ -88,8 +88,7 @@ pub(super) fn bin<'link>(
     };
     let stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
 
-    // Merge inputs are known as soon as classification is, so the heavy merge-section scan can run concurrently with the serial chunk fold
-    // below, which reads none of it.
+    // Merge scanning overlaps the serial fold, which reads none of its inputs.
     let mut maximum_file_names = 0;
     for (fi, fb) in file_bins.iter().enumerate() {
         maximum_file_names = maximum_file_names.max(fb.chunks.as_slice().len());
@@ -151,8 +150,18 @@ pub(super) fn bin<'link>(
                 } else if (e.0, e.1) == key {
                     e.2
                 } else {
-                    let idx =
-                        outsecs.get_sec_for(c.name, c.first_flags, c.sh_type, opts.mode.lld());
+                    let idx = match &orphan_classes {
+                        Some(classes) => classes.section(
+                            &mut outsecs,
+                            c.name,
+                            c.first_flags,
+                            c.sh_type,
+                            opts.mode.lld(),
+                        ),
+                        None => {
+                            outsecs.get_sec_for(c.name, c.first_flags, c.sh_type, opts.mode.lld())
+                        }
+                    };
                     *e = (key.0, key.1, idx);
                     idx
                 };
@@ -173,8 +182,7 @@ pub(super) fn bin<'link>(
             }
             chunk_places.push(places);
             has_eh_frame |= fb.has_eh_frame;
-            // Side-band inputs, still gathered in deterministic file
-            // order (merge inputs were collected before the fold).
+            // Side-band inputs retain file order; merge inputs precede the fold.
             for &shndx in fb.special_secs {
                 let shndx = shndx.index();
                 match fb.classes[shndx].get() {
@@ -272,10 +280,7 @@ pub(super) fn bin<'link>(
             out
         })
         .collect();
-    // A script needs the contributions of the sections it named, in one
-    // list, to replay each output section's body over them. The per-file
-    // half is parallel; only the sort and the plan build are serial, and
-    // both are proportional to what the script actually claimed.
+    // Collect named contributions in parallel before the serial body replay.
     let script_plans = match script {
         None => Vec::new(),
         Some(sc) => {

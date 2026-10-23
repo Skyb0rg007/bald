@@ -151,6 +151,16 @@ pub fn events(
                 events.push(Event::Section(section, Some(command)));
             }
             None => {
+                if !sections.lld
+                    && sections.insert().is_none()
+                    && sections
+                        .overrides()
+                        .section(&outsecs[section].name)
+                        .is_some()
+                {
+                    late_orphans.push(Event::Section(section, None));
+                    continue;
+                }
                 let target = anchors.get(section).copied().unwrap_or(-1);
                 if let Ok(target) = usize::try_from(target)
                     && let Some(group) = group_of(target)

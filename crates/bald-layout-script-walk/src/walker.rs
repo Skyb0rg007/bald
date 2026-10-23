@@ -60,10 +60,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;
         let regions = layout_regions(&inputs.layout)?;
         Ok(Self {
-            loads: LoadTracking {
-                last: vec![None; regions.len() + 1],
-                previous: None,
-            },
+            loads: LoadTracking::new(regions.len()),
             regions,
             region_checks: RegionChecks::default(),
             body_assignments,
@@ -92,12 +89,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             },
             current_region: None,
             overlay: Overlay::default(),
-            empty: EmptySections {
-                next_section: None,
-                made: inputs.layout.always_made,
-                listed: FxHashMap::default(),
-                load_addresses: FxHashMap::default(),
-            },
+            empty: EmptySections::new(inputs.layout.always_made),
             outsecs,
             placements,
             inputs,
@@ -342,11 +334,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.write_body_symbols(section, command)?;
         self.place_lma(section, command, declared_align, vma_region, padding)?;
         let plan = self.plan(section);
-        if self
-            .inputs
-            .restore_empty_cursor(section, &self.outsecs[section], |id| {
-                !self.body_assignments.contains_key(&id)
-            })
+        if self.inputs.empty_backend_orphan(&self.outsecs[section])
+            || self
+                .inputs
+                .restore_empty_cursor(section, &self.outsecs[section], |id| {
+                    !self.body_assignments.contains_key(&id)
+                })
         {
             self.dot = before;
         }
@@ -383,9 +376,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .flatten();
         if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
         {
-            let fixed_address = output.has_fixed_addr() || start.is_some();
+            let fixed_address = output.addr.is_some() || start.is_some();
             let explicit_region = declared_region(script, &self.regions, output)?;
-            let implicit_region = if explicit_region.is_none() && !fixed_address {
+            let implicit_region = if explicit_region.is_none()
+                && (!fixed_address
+                    || self.inputs.lld && !output.has_fixed_addr() && start.is_none())
+            {
                 self.implicit_region(section)?
             } else {
                 None
@@ -403,7 +399,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 vma_region = explicit_region;
             } else if let Some(address) = output.addr.as_ref().filter(|_| fixed_address) {
                 self.dot = self.eval(address, self.dot)?;
-                vma_region = explicit_region;
+                vma_region = explicit_region.or(implicit_region);
             } else if output.overlay.is_some() && self.overlay.group == output.overlay {
                 self.dot = self.overlay.vma;
                 vma_region = explicit_region;
@@ -712,7 +708,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.eval(expression, address)?
         } else if let Some(index) = lma_region {
             let cursor = self.regions[index].cursor;
-            if output.is_some_and(|output| output.align_with_input) || Some(index) == vma_region {
+            if output.is_some_and(|output| output.align_with_input)
+                || Some(index) == vma_region && !named_address
+            {
                 cursor + padding
             } else {
                 align_up(cursor, declared_align)
@@ -751,6 +749,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.loads.last[region_slot(vma_region)] = Some((address, lma));
         }
         self.loads.previous = Some((declared, lma_region));
+        if self.inputs.empty_backend_orphan(&self.outsecs[section]) {
+            return Ok(());
+        }
         if let Some(index) = lma_region
             && !nobits
         {

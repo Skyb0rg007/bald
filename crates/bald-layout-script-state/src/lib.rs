@@ -43,6 +43,13 @@ pub struct EmptySections {
     pub load_addresses: FxHashMap<Vec<u8>, u64>,
 }
 impl EmptySections {
+    pub fn new(made: &'static [(&'static [u8], u64)]) -> Self {
+        Self {
+            made,
+            ..Self::default()
+        }
+    }
+
     /// The always-made sections of `arch` (GNU ld 2.42's x86 backends).
     pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
         match arch {
@@ -876,6 +883,18 @@ impl PassInputs<'_> {
             self.layout.sections,
             replay.synthetic_padding,
         );
+    }
+
+    pub fn empty_backend_orphan(&self, output: &OutputSection) -> bool {
+        !self.lld
+            && output.size == 0
+            && output.backend_metadata != 0
+            && output.script_index().is_none()
+            && self
+                .layout
+                .always_made
+                .iter()
+                .any(|&(name, _)| name == output.name.as_ref())
     }
 
     pub fn restore_empty_cursor(
