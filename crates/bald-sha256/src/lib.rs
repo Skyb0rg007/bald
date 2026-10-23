@@ -213,24 +213,50 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
                 _mm_shuffle_epi8(_mm_loadu_si128(p.add(48) as *const __m128i), mask),
             ]
         };
-        for (g, &round_constant) in k.iter().enumerate() {
-            let c = g & 3;
-            let msg = _mm_add_epi32(m[c], round_constant);
-            *state1 = _mm_sha256rnds2_epu32(*state1, *state0, msg);
-            if (3..=14).contains(&g) {
-                let prev = (c + 3) & 3;
-                let nxt = (c + 1) & 3;
-                let t = _mm_alignr_epi8(m[c], m[prev], 4);
+        // Expand the fixed schedule so lane indices and scheduling guards are
+        // constants. A runtime group loop spills the rolling message vectors
+        // and tests the schedule ranges for every four rounds of every block.
+        macro_rules! schedule {
+            (msg1, $c:expr) => {{
+                let prev = ($c + 3) & 3;
+                m[prev] = _mm_sha256msg1_epu32(m[prev], m[$c]);
+            }};
+            (msg2, $c:expr) => {{
+                let prev = ($c + 3) & 3;
+                let nxt = ($c + 1) & 3;
+                let t = _mm_alignr_epi8(m[$c], m[prev], 4);
                 m[nxt] = _mm_add_epi32(m[nxt], t);
-                m[nxt] = _mm_sha256msg2_epu32(m[nxt], m[c]);
-            }
-            let msg = _mm_shuffle_epi32(msg, 0x0E);
-            *state0 = _mm_sha256rnds2_epu32(*state0, *state1, msg);
-            if (1..=12).contains(&g) {
-                let prev = (c + 3) & 3;
-                m[prev] = _mm_sha256msg1_epu32(m[prev], m[c]);
-            }
+                m[nxt] = _mm_sha256msg2_epu32(m[nxt], m[$c]);
+            }};
+            (none, $c:expr) => {};
         }
+        macro_rules! group {
+            ($g:literal, $msg2:ident, $msg1:ident) => {{
+                let c = $g & 3;
+                let msg = _mm_add_epi32(m[c], k[$g]);
+                *state1 = _mm_sha256rnds2_epu32(*state1, *state0, msg);
+                schedule!($msg2, c);
+                let msg = _mm_shuffle_epi32(msg, 0x0E);
+                *state0 = _mm_sha256rnds2_epu32(*state0, *state1, msg);
+                schedule!($msg1, c);
+            }};
+        }
+        group!(0, none, none);
+        group!(1, none, msg1);
+        group!(2, none, msg1);
+        group!(3, msg2, msg1);
+        group!(4, msg2, msg1);
+        group!(5, msg2, msg1);
+        group!(6, msg2, msg1);
+        group!(7, msg2, msg1);
+        group!(8, msg2, msg1);
+        group!(9, msg2, msg1);
+        group!(10, msg2, msg1);
+        group!(11, msg2, msg1);
+        group!(12, msg2, msg1);
+        group!(13, msg2, none);
+        group!(14, msg2, none);
+        group!(15, none, none);
         *state0 = _mm_add_epi32(*state0, save0);
         *state1 = _mm_add_epi32(*state1, save1);
     };
@@ -387,6 +413,24 @@ mod tests {
                 .map(|i| (i as u8).wrapping_mul(31).wrapping_add(7))
                 .collect();
             assert_eq!(sha256(&msg), sha256_scalar(&msg), "mismatch at len {n}");
+        }
+    }
+
+    #[test]
+    fn multi_block_dispatch_matches_scalar_for_unaligned_pages() {
+        let lengths: Vec<_> = (0..=1024)
+            .chain([4095, 4096, 4097, 8191, 8192, 8193, 16_384])
+            .collect();
+        let bytes: Vec<_> = (0..16_400).map(|i| (i * 73 + i / 64 + 19) as u8).collect();
+        for length in lengths {
+            for offset in 0..16 {
+                let msg = &bytes[offset..offset + length];
+                assert_eq!(
+                    sha256(msg),
+                    sha256_scalar(msg),
+                    "len {length}, offset {offset}"
+                );
+            }
         }
     }
 

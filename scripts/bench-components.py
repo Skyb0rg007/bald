@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Compare frozen c3/digest component benches; build and copy binaries first.
+
+Each directory must contain executables named c3 and digest. Graph construction
+and process startup are outside the Rust timers. The fixed matrix uses seeded,
+balanced before/after order, checks output identity, and records every sample.
+These are component diagnostics, not end-to-end linker qualification.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import statistics
+import subprocess
+from pathlib import Path
+
+from bench_stats import balanced_pair_orders, paired_ratio
+
+
+CASES = [
+    ("c3", "mixed", 10),
+    ("c3", "chain", 50),
+    ("c3", "isolated", 30),
+    ("c3", "sparse", 100),
+    ("digest", "0", 2_000_000),
+    ("digest", "64", 2_000_000),
+    ("digest", "4096", 100_000),
+    ("digest", "16384", 32_768),
+    ("digest", "1048576", 512),
+]
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--before", required=True, type=Path)
+    parser.add_argument("--after", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--cpu", type=int)
+    args = parser.parse_args()
+    if args.rounds < 2 or args.rounds % 2:
+        parser.error("rounds must be even and at least two")
+    if args.output.exists():
+        parser.error("output already exists; use a fresh evidence file")
+    if args.cpu is not None:
+        os.sched_setaffinity(0, {args.cpu})
+    binaries = {
+        arm: {name: (directory / name).resolve() for name in ("c3", "digest")}
+        for arm, directory in (("A", args.before), ("B", args.after))
+    }
+    report = {
+        "host": platform.platform(),
+        "affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
+        "rustc": subprocess.check_output(["rustc", "-Vv"], text=True),
+        "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        "binaries": {
+            arm: {name: {"path": str(path), "sha256": sha256(path)} for name, path in paths.items()}
+            for arm, paths in binaries.items()
+        },
+        "rounds": args.rounds,
+        "cases": [],
+    }
+    for name, case, iterations in CASES:
+        samples = {"A": [], "B": []}
+        orders = balanced_pair_orders(args.rounds, f"component-audit:{name}:{case}")
+        identity = None
+        for order in orders:
+            for arm in order:
+                sample = json.loads(subprocess.check_output(
+                    [str(binaries[arm][name]), case, str(iterations)], text=True
+                ))
+                samples[arm].append(sample.pop("ns") / iterations)
+                if identity is not None and identity != sample:
+                    raise RuntimeError(f"output mismatch in {name}:{case}: {identity} != {sample}")
+                identity = sample
+        ratio = paired_ratio(samples["A"], samples["B"])
+        report["cases"].append({
+            "bench": name, "case": case, "identity": identity, "orders": orders,
+            "ns_per_op": samples, "after_over_before_95ci": ratio,
+        })
+        print(f"{name}:{case} {statistics.median(samples['A']):.0f} -> "
+              f"{statistics.median(samples['B']):.0f} ns/op; "
+              f"B/A={ratio[0]:.4f} [95% {ratio[1]:.4f}, {ratio[2]:.4f}]", flush=True)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
