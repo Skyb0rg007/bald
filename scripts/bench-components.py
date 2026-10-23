@@ -196,6 +196,16 @@ SFRAME_CASES = [
 ]
 
 
+PREVIEW_CASES = [
+    ("preview", case, iterations)
+    for case, iterations in (
+        ("single", 10_000), ("small", 5000), ("empty", 10_000),
+        ("hit", 20), ("gap", 20), ("cross", 20),
+        ("whole", 50), ("whole-empty", 100),
+    )
+]
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -207,7 +217,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr", "sframe"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr", "sframe", "preview"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -220,7 +230,7 @@ def main():
              "partition": PARTITION_CASES, "android": ANDROID_CASES,
              "pdb-index": PDB_INDEX_CASES, "base-reloc": BASE_RELOC_CASES,
              "leb": LEB_CASES, "export-trie": EXPORT_TRIE_CASES, "debug-names": DEBUG_NAMES_CASES, "cu-vector": CU_VECTOR_CASES,
-             "windows": WINDOW_CASES, "eh-prune": PRUNE_CASES, "msf": MSF_CASES, "unwind-graph": UNWIND_GRAPH_CASES, "gnu-cstr": GNU_CSTR_CASES, "sframe": SFRAME_CASES}[args.suite]
+             "windows": WINDOW_CASES, "eh-prune": PRUNE_CASES, "msf": MSF_CASES, "unwind-graph": UNWIND_GRAPH_CASES, "gnu-cstr": GNU_CSTR_CASES, "sframe": SFRAME_CASES, "preview": PREVIEW_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}
