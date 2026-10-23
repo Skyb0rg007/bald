@@ -1,6 +1,6 @@
 //! Cold links must preserve atom reachability and literal section contracts.
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{le64, read_at_vmaddr, section, segments};
+use bald_test_support_macho::image::{le32, le64, read_at_vmaddr, section, segments};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, ld64, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,6 +9,75 @@ const TARGETS: [(&str, &str); 2] = [
     ("arm64", "arm64-apple-macos11"),
     ("x86_64", "x86_64-apple-macos11"),
 ];
+
+#[test]
+fn pruned_frames_keep_their_cies_and_function_pointers() {
+    if !have_tools() {
+        eprintln!("skipping: Mach-O cross tools unavailable");
+        return;
+    }
+    for (arch, target) in TARGETS {
+        let t = Md::new();
+        let mut source = String::from(".text\n.globl _main\n_main:\n");
+        for name in ["_f3", "_f7"] {
+            source += &format!("{} {name}\n", if arch == "arm64" { "bl" } else { "callq" });
+        }
+        source += "ret\n.globl _personality\n_personality: ret\n";
+        // A CFA expression forces DWARF frames instead of compact unwind.
+        let cfa = if arch == "arm64" {
+            "0x8f,0x00"
+        } else {
+            "0x77,0x08"
+        };
+        for i in 0..8 {
+            source += &format!(
+                ".p2align 2\n.globl _f{i}\n_f{i}:\n.cfi_startproc\n\
+                 .cfi_personality 155, _personality\n.cfi_lsda 16, L{i}\n\
+                 .cfi_escape 0x0f,0x02,{cfa}\nret\n.cfi_endproc\n"
+            );
+        }
+        source += ".section __TEXT,__gcc_except_tab\n";
+        for i in 0..8 {
+            source += &format!("L{i}: .long {i}\n");
+        }
+        source += ".subsections_via_symbols\n";
+        let object = t.cc_for(target, "frames.s", &source);
+        for threads in [1, 4] {
+            let image = link(
+                &t,
+                arch,
+                &[&object],
+                &["-dead_strip", "-no_deduplicate"],
+                threads,
+            );
+            let data = std::fs::read(&image).unwrap();
+            let eh = section(&data, "__eh_frame").expect("live functions have frames");
+            let bytes = &data[eh.file_offset as usize..][..eh.size as usize];
+            let mut cies = Vec::new();
+            let mut functions = Vec::new();
+            let mut at = 0;
+            while at + 8 <= bytes.len() {
+                let length = le32(bytes, at) as usize;
+                if length == 0 {
+                    break;
+                }
+                let pointer = le32(bytes, at + 4);
+                if pointer == 0 {
+                    cies.push(at);
+                } else {
+                    let cie = (at + 4).checked_sub(pointer as usize).unwrap();
+                    assert!(cies.contains(&cie), "{arch}/{threads}: invalid CIE");
+                    functions.push((eh.address + at as u64 + 8).wrapping_add(le64(bytes, at + 8)));
+                }
+                at += length + 4;
+            }
+            functions.sort_unstable();
+            let mut expected = [sym_addr(&image, "_f3"), sym_addr(&image, "_f7")];
+            expected.sort_unstable();
+            assert_eq!(functions, expected, "{arch}/{threads}: moved FDE targets");
+        }
+    }
+}
 
 fn link(t: &Md, arch: &str, objects: &[&Path], options: &[&str], threads: usize) -> PathBuf {
     let image = t.path("app");

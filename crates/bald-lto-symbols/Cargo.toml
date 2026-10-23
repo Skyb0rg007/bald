@@ -1,0 +1,21 @@
+[package]
+name = "bald-lto-symbols"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-scan = { path = "../bald-input-scan" }
+bald-lto-wrap = { path = "../bald-lto-wrap" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

@@ -279,6 +279,12 @@ impl Redirect {
 /// Write the contents of `from` through the path `to`, truncating a regular
 /// file it reaches, as GNU ld's `fopen("w")` does.
 pub fn copy_into(from: &Path, to: &Path) -> Result<()> {
+    if to.as_os_str() == "-" {
+        let mut source = std::fs::File::open(from).context("cannot read linked stdout output")?;
+        std::io::copy(&mut source, &mut std::io::stdout().lock())
+            .context("cannot write linked output to stdout")?;
+        return Ok(());
+    }
     write_through(from, to).map(drop)
 }
 
