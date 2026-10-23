@@ -210,7 +210,7 @@ impl Demands {
         pic: bool,
         name: fn(u32) -> String,
     ) -> Result<()> {
-        if pic && site.moves() {
+        if pic && (site.moves() || site.cx.common.lld && site.interposable().is_some()) {
             return Err(pic_error(
                 name,
                 site.cx.obj,
