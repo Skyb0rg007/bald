@@ -25,6 +25,7 @@ compared by their structural *shape*. Mismatches are triaged against
     python3 scripts/coff-grid/grid.py report [-v]     # re-triage stored results (after editing rules)
     python3 scripts/coff-grid/grid.py one amd64-field-REL32_4-data-abs_sym-p0-text-exe   # keep its work dir
     python3 scripts/coff-grid/grid.py list --arch i386 --filter DIR32NB
+    python3 scripts/coff-grid/grid.py warm --arch amd64 --jobs 4        # warm vs cold relinks, ~15 min (Warm mode)
 
 `run` and `report` take `--fail-on-untriaged`: they exit non-zero when bald
 panicked or a mismatch matches no rule. `run` ends by printing the summary
@@ -69,8 +70,10 @@ loads `scripts/reloc-grid/triage.py` by path (as `rg_triage`) for the
 outcome signatures (`sig`), error-line stems (`stem`), addend classes and
 the rule glob matcher, and `grid.py` loads `scripts/reloc-grid/grid.py` (as
 `rg_grid`) for `sh` and `first_line`. Nothing in `reloc-grid` was edited,
-so ELF behaviour cannot change. The module names here (`coff_config`,
-`coff_cells`, `coff_triage`) avoid `reloc-grid`'s `config`/`triage`.
+so ELF behaviour cannot change. (The warm mode later split the ELF grid's
+`Ctx.link_one` into `link_cmd` and `finish`, with the same commands.) The
+module names here (`coff_config`, `coff_cells`, `coff_triage`,
+`coff_warm`) avoid `reloc-grid`'s `config`/`triage`/`warm`.
 
 - `grid.py`: driver (`run`, `report`, `one`, `list`), link commands, Wine
   runner, oracle (`judge`, `judge_shape`), bald snapshot.
@@ -232,6 +235,57 @@ address out of reach becomes a MOVZ). None of CORRECTNESS-BACKLOG.md's
 Y9/Y19/Y27 items re-appears: Y19-2 (REL32 to an undefined weak refused in
 GNU mode) stays fixed, and CG-2 is the part of GNU ld's behaviour that fix
 made too broad.
+
+## Warm mode
+
+    python3 scripts/coff-grid/grid.py warm --arch amd64 --jobs 4              # --budget 900 (s) by default
+    python3 scripts/coff-grid/grid.py warm --personalities all --modes incr,plain --budget 300
+    python3 scripts/coff-grid/grid.py warm-report [-v]
+    python3 scripts/coff-grid/grid.py warm-one amd64-field-REL32-data-go_d-p8-text-exe --edits grow
+
+`coff_warm.py` is the PE counterpart of the ELF grid's warm mode
+(`scripts/reloc-grid/README.md`, Warm mode), and shares its
+`warmcore.py` (loaded by path): seed link with the cache, edit, warm
+relink, cold link (`BALD_CACHE=0`) into `cold/`, compare, then run the
+warm image under Wine (and the cold one when the bytes differ). The cells,
+`t.s`, `coffpatch` edits and link command lines are the plain grid's
+(`Ctx.link_cmd`, `Ctx.run_product`); `t.o` and `other.o` are private
+copies per relink, the rest stays in `common/`.
+
+- Modes: `incr` (lld-link `/incremental`, MinGW `--incremental`; the
+  default) and `plain`. PE keeps no cache without `/incremental` (a named
+  `BALD_CACHE` does not enable one either), so `plain` only checks that
+  nothing is reused.
+- Personalities: `bald_link` and `bald_ld` by default, `bald_lld` with
+  `--personalities all`.
+- Edits: the ELF set without `move_dso` (`libdef.dll` and its import
+  library stay fixed). COFF has no visibility, so `vis` makes an external
+  definition static (or a static one external); `weak` toggles `.globl` and
+  `.weak`; `bytes` flips bit 16 of the target's magic word (same size); `opt`
+  adds `/nxcompat:no` (`--disable-nxcompat`).
+- Equal means byte-identical, except for a **re-placing patch** (warm path
+  `replace`, the `pe-replace` phase), whose "output matches a full link in
+  behaviour, not bytes" (docs/compatibility.md, Incremental relinking): its
+  byte differences are classified `documented` (`DOC-pe-replace` in
+  `warm-known-differences.toml`); its run result must still match.
+
+Results: `results/<arch>.warm.jsonl`, `.warm.meta.json`,
+`results/report-warm.txt`.
+
+### Warm results (2026-10-23, debug bald built 07:57, Wine 9.0, 4 jobs)
+
+| run | cells sampled (of 5,754) | relinks | runtime | warm null / patch / replace / full | divergences |
+|---|---|---|---|---|---|
+| amd64, incr, lld-link + ld | 403 | 7,862 | 909 s | 693 / 3 / 2,567 / 4,599 | 827 `bytes`, all `DOC-pe-replace` |
+| amd64, incr + plain, lld-link + ld.lld (`--seed 1 --budget 300`) | 85 | 3,260 | 315 s | 146 / 0 / 552 / 2,562 | 176 `bytes`, all `DOC-pe-replace` |
+
+The samples cover every type/form, target and output. Every byte
+difference comes from a re-placing patch (`grow`, `pad`, and `addend`,
+`bytes`, `vis`, `move_obj` edits that re-place) and every re-placed image
+runs as its cold link does; no in-place patch or null link differs, no warm
+link fails or succeeds alone, no panic. `plain` links are always full
+(no cache). `rename` always links in full ("input-path renames" are a
+documented full-link case), as does `opt`.
 
 ## Limitations
 

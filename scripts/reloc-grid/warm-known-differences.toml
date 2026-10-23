@@ -1,0 +1,31 @@
+# Known differences for the relocation grid's warm mode (warm.py):
+# divergences between a warm relink (through bald's cache) and a cold link
+# (BALD_CACHE=0) of the same edited inputs.
+#
+# The repo's definition of equal is byte-identical: docs/compatibility.md,
+# "Parse cache and incremental relinking" ("Fast paths are taken only when
+# the result is byte-identical to a full relink"; under --incremental
+# "output stays byte-identical to a scratch incremental link"), and the
+# checks of scripts/fuzz-incremental.py and scripts/soak-incremental.py.
+# ELF documents no exception, so every ELF divergence is a bug or a harness
+# limit.
+#
+# A rule names id, class, reason and ref (and, for a bug, repro), plus any
+# of these match keys (a list matches any element, a glob is
+# fnmatch-style, a leading "!" negates; diff and msg are regexes):
+#
+#   arch         x86_64 | aarch64 | riscv64 | i386 | arm | ppc64le | ppc64 |
+#                loongarch64
+#   kind         panic | warm_refuses | warm_accepts | bytes | run | bytes+run
+#   edit         null bytes addend vis weak undefweak move_obj move_dso grow
+#                pad opt rename
+#   mode         plain | incr (--incremental)
+#   personality  ld | lld
+#   path         the warm link's path: null | patch | full
+#   out, type, sym, fam   the cell's (as in known-differences.toml)
+#   diff         regex over the differing parts ("ehdr phdr .text ...")
+#   msg          regex over the first error line (or the panic)
+#
+# Classes: bug (confirmed bald bug, give the repro), backlog (a
+# CORRECTNESS-BACKLOG.md id), documented (a docs/compatibility.md
+# exception), harness (the cell cannot judge this). First match wins.

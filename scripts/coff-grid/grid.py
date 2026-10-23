@@ -8,6 +8,9 @@ driver, for AMD64 and i386 (ARM64: structural only). See README.md.
   grid.py report [--arch A,B] [-v] [--fail-on-untriaged]
   grid.py one    CELL_ID
   grid.py list   [--arch A,B] [--filter REGEX]
+  grid.py warm   [--arch A,B] [--jobs N] [--budget S] [--sample N] [--edits E,F] [--modes M]
+  grid.py warm-report [--arch A,B] [-v]
+  grid.py warm-one CELL_ID [--edits E,F] [--modes M] [--personalities P]
 """
 
 import argparse
@@ -138,20 +141,25 @@ class Ctx:
                 sys.exit(f"common build failed: {cmd}\n{e}")
 
     # ------------------------------------------------------------ linking
-    def link_cmd(self, lname, cell, outdir, tls):
+    def link_cmd(self, lname, cell, outdir, tls, f=None, extra=()):
+        """(arguments, product path) of the cell's link by lname, run in
+        outdir. f overrides the t.o and other.o paths and adds options
+        (warm.py); extra goes right after the linker's own words."""
         m = self.m
         out = cell["out"]
         dll = out.startswith("dll")
         product = os.path.join(outdir, "t.dll" if dll else "t.exe")
         link = LINKERS[lname][0] == "link"
         entry_obj = ("dllmain_link.o" if link else "dllmain.o") if dll else "start.o"
-        objs = [self.c(entry_obj), "../t.o", self.c("other.o")]
+        f = f or {}
+        objs = [self.c(entry_obj), f.get("t", "../t.o"), f.get("other", self.c("other.o"))]
         if tls:
             objs.append(self.c("tlssup.o"))
         libs = [self.c("libdef.lib"), self.c("kernel32.lib")]
+        opts = list(f.get("opts", {}).get(LINKERS[lname][0], ()))
         if LINKERS[lname][0] == "link":
-            a = self.cmds[lname] + ["/nologo", "/nodefaultlib", f"/machine:{m.lld_machine}",
-                                    "/subsystem:console"]
+            a = self.cmds[lname] + list(extra) + opts + [
+                "/nologo", "/nodefaultlib", f"/machine:{m.lld_machine}", "/subsystem:console"]
             if m.name == "i386":
                 a.append("/safeseh:no")
             a += ["/dll", "/entry:dllmain", f"/def:{self.c('t.def')}"] if dll else ["/entry:start"]
@@ -161,7 +169,7 @@ class Ctx:
                   "dll_reloc": [f"/base:{m.default_exe_base:#x}"]}.get(out, [])
             return a + objs + libs + [f"/out:{product}"], product
         u = m.u
-        a = self.cmds[lname] + ["--subsystem", "console"]
+        a = self.cmds[lname] + list(extra) + opts + ["--subsystem", "console"]
         if dll:
             a += ["--dll", "-e", f"{u}dllmain" + ("@12" if m.name == "i386" else "")]
         else:
@@ -191,14 +199,18 @@ class Ctx:
             return ("PANIC" if bald else "REFUSE"), "TIMEOUT", None
         if rc != 0 or not os.path.exists(product):
             return "REFUSE", first_line(e), None
+        return self.run_product(cell, outdir, product), "", product
+
+    def run_product(self, cell, outdir, product):
+        """Runs a linked image (a DLL through loader.exe) in outdir."""
         if not self.m.runs:
-            return arm64eval.evaluate(product, cell), "", product
+            return arm64eval.evaluate(product, cell)
         os.link(self.c("libdef.dll"), os.path.join(outdir, "libdef.dll"))
         exe = product
         if cell["out"].startswith("dll"):
             exe = os.path.join(outdir, "loader.exe")
             os.link(self.c("loader.exe"), exe)
-        return run_exe(exe, outdir), "", product
+        return run_exe(exe, outdir)
 
     def do_cell(self, cell, keep=False):
         d = os.path.join(self.work, cell["id"])
@@ -513,8 +525,11 @@ def main():
     ls = sp.add_parser("list")
     ls.add_argument("--arch")
     ls.add_argument("--filter")
+    import coff_warm as warm  # the warm mode (coff_warm.py): warm, warm-report, warm-one
+    cmds = {"run": cmd_run, "report": cmd_report, "one": cmd_one, "list": cmd_list,
+            **warm.add_parsers(sp)}
     a = p.parse_args()
-    {"run": cmd_run, "report": cmd_report, "one": cmd_one, "list": cmd_list}[a.cmd](a)
+    cmds[a.cmd](a)
 
 
 if __name__ == "__main__":

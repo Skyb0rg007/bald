@@ -19,6 +19,7 @@ compared by their *dynamic shape*. Mismatches are triaged against
     python3 scripts/reloc-grid/grid.py one x86_64-field-PC16-abs_sym-p0-text-static   # keep its work dir
     python3 scripts/reloc-grid/grid.py list --arch riscv64 --filter desc
     scripts/reloc-grid/run.sh --arch x86_64,aarch64 --options all   # the options axis (see below)
+    python3 scripts/reloc-grid/grid.py warm --arch x86_64,aarch64 --jobs 4   # warm vs cold relinks (Warm mode)
 
 `run` and `report` take `--fail-on-untriaged`: they exit non-zero when bald
 panicked or a mismatch matches no rule. The `reloc-grid` job of the
@@ -316,7 +317,7 @@ fixed: Y28-1…5 match nothing on bald built after 14:03 on 2026-10-22.
 ## Repros
 
 `repros/` holds one script per confirmed bug: `RG*` for findings of this
-grid, `Y28-*` for the prototype's backlog items, and `<ARCH>-<n>-*` (I386,
+grid, `WARM-<n>-*` for the warm mode (none so far), `Y28-*` for the prototype's backlog items, and `<ARCH>-<n>-*` (I386,
 ARM, PPC64, LA) for the findings on the later architectures, and `OPT-<n>-*`
 for the options axis (`ARCH=aarch64` selects the aarch64 form where the
 script has one). Each script sources
@@ -415,6 +416,124 @@ A plain run with the extended harness gives the same verdicts and shapes as
 before: 7,346 x86-64 and aarch64 cells re-run with both harnesses differ
 only in ASLR-dependent raw values, and every architecture's stored results
 triage to an identical report.
+
+## Warm mode
+
+    python3 scripts/reloc-grid/grid.py warm --arch x86_64 --jobs 4                # ~15 min per arch (--budget 900)
+    python3 scripts/reloc-grid/grid.py warm --arch aarch64 --budget 0 --sample 50  # 50 cells, no time cap
+    python3 scripts/reloc-grid/grid.py warm --arch riscv64 --edits bytes,rename --modes incr
+    python3 scripts/reloc-grid/grid.py warm-report [--arch A,B] [-v]              # re-triage stored results
+    python3 scripts/reloc-grid/grid.py warm-one x86_64-field-PC32-go_d-p8-text-pie --edits bytes   # keeps its dirs
+
+Checks bald's incremental relinking against itself: a warm relink through
+the cache must produce what a cold link (`BALD_CACHE=0`) of the same
+inputs produces. Only the two bald personalities link (GNU ld still builds
+`libdef.so` and the `-shared`/`-r` second steps, as in the plain grid).
+`warm.py` holds the driver and the edits; `warmcore.py` the sampling, the
+fast-path parsing, the judging, the rules and the report, shared with the
+PE/COFF grid. The cells, sources, assembly and link command lines are the
+plain grid's (`Ctx.link_cmd`, `Ctx.finish`).
+
+For a cell, every (edit, mode, personality) gets its own directory with
+private copies of `t.o`, `other.o`, `libdef.so` and the start objects:
+
+1. **seed**: the cell's link, cache enabled (`<out>.bald-cache*` beside the
+   output);
+2. **edit**: the changed inputs are rewritten in place (same inode, as an
+   assembler writes), or the command line changes;
+3. **warm**: the same link again;
+4. **cold**: the same command with `BALD_CACHE=0`, run in `cold/` so the
+   output keeps its own name.
+
+Every link passes `--no-fork` (the cache is on disk when the process exits)
+and `--stats` (the warm link's path: `null`, `patch` or `full`, and the
+reason a fast path was declined); neither is part of the command identity
+(`relink_ignored_args` in bald-args). The warm and cold outputs must be
+**byte-identical**, the contract of `scripts/fuzz-incremental.py` and of
+docs/compatibility.md ("Fast paths are taken only when the result is
+byte-identical to a full relink"; `--incremental` output "stays
+byte-identical to a scratch incremental link"); ELF documents no exception.
+Then the warm output goes through the grid's run step (for `-shared`, GNU
+ld's loading PIE; for `-r`, its final link) and the cold one too when the
+bytes differ.
+
+Edits (`--edits`, default all; one not applicable to a cell is counted in
+the report's "not applicable" line):
+
+| edit | change |
+|---|---|
+| `null` | none (the null link) |
+| `bytes` | the target's magic word (data or the function's constant), same size, in whichever input defines it (`gs_d` when the target has no definition): the patch path |
+| `addend` | the relocation's addend (8, 0, −8 or 16 instead), `t.s` regenerated (the reconstruction follows the addend) |
+| `vis` | local → global, default → hidden (protected in `libdef.so`), hidden/protected → default |
+| `weak` | the target's definition becomes weak |
+| `undefweak` | the definition is removed and `t.s` declares the target `.weak`; for `wu`, `other.o` defines it |
+| `move_obj` | the definition moves between `t.o` and `other.o` (out of `libdef.so` into `other.o`) |
+| `move_dso` | the definition moves into `libdef.so` (rebuilt; out of it into `t.o`) |
+| `grow` | a new 16-byte function `pad_fn` appended to `t.o`'s `.text` |
+| `pad` | 16 unlabelled bytes appended to `t.o`'s `.text` (the section grows, no symbol changes) |
+| `opt` | `-z now` added, or `--no-relax` for GOT/TLS instruction forms |
+| `rename` | `other.o` renamed to `otheR.o` (the same length, so the rename proof may apply) |
+
+A library-only edit does not apply to `-static` and `-r` cells (the library
+is not an input there). Modes (`--modes`): `plain` and `incr`
+(`--incremental`); personalities (`--personalities`): `bald_ld`,
+`bald_lld`.
+
+**Sampling.** A full grid × 12 edits × 2 modes × 2 personalities is far too
+many relinks, so cells are taken in a greedy maximum-coverage order (seeded
+by `--seed`) over the relocation type or form, the target class (kind,
+object, binding/visibility: `data-same-hidden`, `dso-func`, ...), the
+output, their pairs, the target, the placement and the addend class, until
+`--budget` seconds (default 900) or `--sample` cells. The meta file and the
+report give the coverage per axis (type, target class, output,
+type × output) against the arch's whole grid.
+
+**Divergences** (one per relink): `panic` (the seed, warm or cold link
+panicked or timed out), `warm_refuses` / `warm_accepts` (one of the warm and
+cold links failed), `bytes` (both linked, outputs differ: the report names
+the differing parts, `ehdr`, `phdr` or section names), `run` (the run
+results differ), or `bytes+run`. Signatures are arch, kind, edit, mode,
+personality, warm path and the diff (or the normalised error line);
+`warm-known-differences.toml` classifies them (`bug`, `backlog`,
+`documented`, `harness`; its header lists the keys). Results go to
+`results/<arch>.warm.jsonl` and `.warm.meta.json`, the report to
+`results/report-warm.txt`, which also tallies the decline reasons of
+full warm links. `RELOC_GRID_WARM_SELFTEST=1` makes the cold link read the
+unedited `t.o` and `other.o`: every edit that reaches the output must then
+diverge (a harness check; use another `RELOC_GRID_WORK`).
+
+### Warm results (2026-10-23, debug bald built 07:57, 4 jobs)
+
+| arch | cells sampled (of grid) | relinks | runtime | warm null / patch / full | divergences |
+|---|---|---|---|---|---|
+| x86_64 | 389 (15,414) | 17,308 | 912 s | 1,367 / 1,736 / 14,205 | 0 |
+| aarch64 | 300 (7,861) | 13,808 | 910 s | 998 / 1,131 / 11,679 | 0 |
+| riscv64 | 264 (6,623) | 11,684 | 611 s | 852 / 1,052 / 9,780 | 0 |
+| i386 | 244 (6,430) | 11,196 | 609 s | 876 / 1,078 / 9,242 | 0 |
+| arm | 222 (7,861) | 9,996 | 605 s | 792 / 0 / 9,204 | 0 |
+| ppc64le | 211 (7,052) | 9,648 | 1,028 s | 698 / 797 / 8,153 | 0 |
+| ppc64 | 338 (7,052) | 15,444 | 800 s | 1,065 / 1,172 / 13,207 | 0 |
+| loongarch64 | 245 (6,570) | 11,252 | 608 s | 856 / 0 / 10,396 | 0 |
+
+(`--budget 900` on x86_64 and aarch64, 600 on the others; a cell already
+running finishes, so ppc64le's cell whose program hangs on every run, 24
+× 20 s, overran.) Every sample covers every relocation type or form,
+target class and output, and 86–97 % of the type × output pairs. A relink
+is one seed/warm/cold triple; 48 per cell less the edits that do not apply.
+
+No divergence: every warm output is byte-identical to its cold link and
+runs the same, no warm link fails or succeeds alone, no panic. The patch
+path is reached by `bytes` (same-size data and code edits), `rename` under
+`--incremental` and, on x86-64, `pad` under `--incremental`; arm and
+loongarch64 never patch (shape-preserving patches are documented for
+x86-64, AArch64 and riscv64; i386 and ppc64 patch too). Null edits that
+link in full are those whose seed was refused (no cache), except one
+x86-64 PIE (`x86_64-insn-jmp_gotpcrelx-if_h-p0-text-pie`, ld.lld, plain)
+whose seed left no usable cache once and null-linked in six reruns. With
+`RELOC_GRID_WARM_SELFTEST=1` (x86_64, 21 cells, 940 relinks) 684 relinks
+diverge, every edit kind that changes `t.o` or `other.o`: the comparison
+and the run step catch a wrong output.
 
 ## Limitations
 

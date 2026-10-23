@@ -7,6 +7,9 @@ loongarch64. See README.md.
   grid.py report [--arch A,B] [-v] [--options P]
   grid.py one    CELL_ID
   grid.py list   [--arch A,B] [--filter REGEX] [--options P]
+  grid.py warm   [--arch A,B] [--jobs N] [--budget S] [--sample N] [--edits E,F] [--modes M]
+  grid.py warm-report [--arch A,B] [-v]
+  grid.py warm-one CELL_ID [--edits E,F] [--modes M] [--personalities P]
 
 --options takes none (the plain grid, the default), all, or a comma list of
 option profiles (options.py); option cells run on x86_64 and aarch64 and are
@@ -101,35 +104,68 @@ class Ctx:
             options.write_common(self.mod, self.common,
                                  lambda src, obj: self.asm(src, obj, self.common))
 
-    def link_one(self, lname, cell, d):
-        """(outcome, detail, output path). outcome: REFUSE | PANIC | FINAL_REFUSE | RUN:..."""
+    def files(self):
+        """The cell's inputs: t.o in the cell directory, the rest shared."""
+        c = self.common
+        return dict(t="t.o", start=os.path.join(c, "start.o"),
+                    start_static=os.path.join(c, "start_static.o"),
+                    other=os.path.join(c, "other.o"), libdef=os.path.join(c, "libdef.so"))
+
+    def link_cmd(self, lname, cell, f=None, extra=()):
+        """(command, environment, product name) of the cell's link by lname,
+        run in the cell's directory. f overrides the input paths (files());
+        extra goes right after the linker's own words (warm.py)."""
         cmd0, env = self.linkers[lname]
-        gnu, genv = self.linkers["gnu"]
+        cmd0 = cmd0 + list(extra)
+        f = f or self.files()
         a = self.arch
         out = cell["out"]
         tag = lname
-        start, other, libdef = (os.path.join(self.common, x)
-                                for x in ("start.o", "other.o", "libdef.so"))
-        dyn = ["-dynamic-linker", a.ldso, "-rpath", self.common]
+        start, t, other, libdef = f["start"], f["t"], f["other"], f["libdef"]
+        dyn = ["-dynamic-linker", a.ldso, "-rpath", os.path.dirname(libdef)]
         # Without a sysroot dynamic outputs link against libdef.so alone and
         # are not run (RUN:LINKED); their shapes are still compared.
         sysdeps = [libdef, a.libc, a.ldso_file] if a.dynamic else [libdef]
-        product = os.path.join(d, tag)
+        product = tag
         # -z notext and nothing else, unless the cell has an option profile.
         notext, opt = options.link_args(cell, self.common)
+        opt = opt + list(f.get("opts", ()))
         if out == "static":
-            start = os.path.join(self.common, "start_static.o")
-            cmd = cmd0 + ["-static", *notext, *opt, "-o", tag, start, "t.o", other]
+            cmd = cmd0 + ["-static", *notext, *opt, "-o", tag, f["start_static"], t, other]
         elif out in ("nopie", "pie"):
             flag = "-no-pie" if out == "nopie" else "-pie"
-            cmd = cmd0 + [flag, *notext, *opt, "-o", tag] + dyn + [start, "t.o", other] + sysdeps
+            cmd = cmd0 + [flag, *notext, *opt, "-o", tag] + dyn + [start, t, other] + sysdeps
         elif out == "shared":
-            product = os.path.join(d, f"lib{tag}.so")
-            cmd = cmd0 + ["-shared", *notext, *opt, "-o", f"lib{tag}.so", "t.o", other] + sysdeps
+            product = f"lib{tag}.so"
+            cmd = cmd0 + ["-shared", *notext, *opt, "-o", product, t, other] + sysdeps
         else:
-            product = None
-            cmd = cmd0 + ["-r", "-o", f"{tag}.r.o", "t.o", other]
+            product = f"{tag}.r.o"
+            cmd = cmd0 + ["-r", *f.get("opts", ()), "-o", product, t, other]
+        return cmd, env, product
+
+    def link_one(self, lname, cell, d):
+        """(outcome, detail, output path). outcome: REFUSE | PANIC | FINAL_REFUSE | RUN:..."""
+        cmd, env, product = self.link_cmd(lname, cell)
         rc, _, e = sh(cmd, d, env=env)
+        return self.finish(lname, cell, d, rc, e)
+
+    def finish(self, lname, cell, d, rc, e, f=None):
+        """Judges a link of link_cmd's (exit code rc, stderr e) and runs its
+        output: GNU ld's second step for -shared and -r, then the program."""
+        gnu, genv = self.linkers["gnu"]
+        f = f or self.files()
+        a = self.arch
+        out = cell["out"]
+        tag = lname
+        start, libdef = f["start"], f["libdef"]
+        libdir = os.path.dirname(libdef)
+        dyn = ["-dynamic-linker", a.ldso, "-rpath", libdir]
+        sysdeps = [libdef, a.libc, a.ldso_file] if a.dynamic else [libdef]
+        product = os.path.join(d, tag)
+        if out == "shared":
+            product = os.path.join(d, f"lib{tag}.so")
+        elif out == "r":
+            product = None
         bald = lname.startswith("bald")
         if bald and (rc == 101 or "panicked" in e or (rc < 0 and rc != -999)):
             line = next((x for x in e.splitlines() if "panicked" in x), first_line(e))
@@ -144,7 +180,7 @@ class Ctx:
             ipos = [os.path.join(self.common, f"ipos_{cell['sym']}.o"), "--export-dynamic"] \
                 if cell.get("ipos") else []
             rc, _, e = sh(gnu + ["-pie", "-o", tag, "-dynamic-linker", a.ldso, "-rpath",
-                                 f"{d}:{self.common}", start, *ipos, f"lib{tag}.so"] + sysdeps,
+                                 f"{d}:{libdir}", start, *ipos, f"lib{tag}.so"] + sysdeps,
                           d, env=genv)
             if rc:
                 return "FINAL_REFUSE", first_line(e), product
@@ -474,8 +510,11 @@ def main():
     ls.add_argument("--arch")
     ls.add_argument("--filter")
     ls.add_argument("--options", default="none")
+    import warm  # the warm mode (warm.py): warm, warm-report, warm-one
+    cmds = {"run": cmd_run, "report": cmd_report, "one": cmd_one, "list": cmd_list,
+            **warm.add_parsers(sp)}
     a = p.parse_args()
-    {"run": cmd_run, "report": cmd_report, "one": cmd_one, "list": cmd_list}[a.cmd](a)
+    cmds[a.cmd](a)
 
 
 if __name__ == "__main__":
