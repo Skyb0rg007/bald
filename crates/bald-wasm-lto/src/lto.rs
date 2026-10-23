@@ -18,7 +18,7 @@ pub fn preselect_runtime(input_bytes: usize, runtime_bytes: usize) -> bool {
 /// it joins the link, eagerly or extracted from an archive.
 fn trace(name: &str, metadata: &Metadata<'_>, opts: &crate::Options) {
     if opts.trace {
-        println!("{}", member(name));
+        opts.trace_line(member(name).into_owned());
     }
     if opts.trace_symbols.is_empty() {
         return;
@@ -31,7 +31,7 @@ fn trace(name: &str, metadata: &Metadata<'_>, opts: &crate::Options) {
             } else {
                 "definition of"
             };
-            println!("{}: {kind} {symbol}", member(name));
+            opts.trace_line(format!("{}: {kind} {symbol}", member(name)));
         }
     }
 }

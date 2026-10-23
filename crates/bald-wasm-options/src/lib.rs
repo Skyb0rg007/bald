@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
+pub mod trace;
 use bald_wasm_binary::build_id;
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 #[derive(Clone, Debug)]
 pub struct Options {
+    pub input_trace: Option<std::sync::Arc<trace::Trace>>,
     pub output: PathBuf,
     /// Link-owned dependency-keyed relocation results for structural relinks.
     pub replan: Option<std::sync::Arc<bald_relink_reuse::Session>>,
@@ -110,6 +112,13 @@ pub struct Options {
     pub max_memory: Option<u64>,
 }
 impl Options {
+    pub fn trace_line(&self, line: String) {
+        if let Some(trace) = &self.input_trace {
+            trace.push(line);
+        } else {
+            println!("{line}");
+        }
+    }
     pub fn keep_custom(&self, name: &str) -> bool {
         !matches!(name, ".llvmbc" | ".llvmcmd")
             && !((self.strip_all || self.strip_debug) && name.starts_with(".debug_"))
@@ -175,6 +184,7 @@ impl Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            input_trace: None,
             replan: None,
             archive_order_reuse: None,
             output: "a.out.wasm".into(),

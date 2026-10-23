@@ -99,6 +99,7 @@ fn run_mode(
         .iter()
         .zip(&metas)
         .map(|(syms, meta)| MemberUnit {
+            has_deplibs: false,
             name: "member",
             archive_name_len: 0,
             rank: 0,

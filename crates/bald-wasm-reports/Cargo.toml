@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-wasm-load-order = { path = "../bald-wasm-load-order" }
 bald-wasm-archive = { path = "../bald-wasm-archive" }
 bald-wasm-values = { path = "../bald-wasm-values" }
 bald-wasm-parse = { path = "../bald-wasm-parse" }

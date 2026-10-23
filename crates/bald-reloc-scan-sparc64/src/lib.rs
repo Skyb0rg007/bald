@@ -36,9 +36,7 @@ use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{
-    GF_INTERPOSABLE, NarrowField, ScanInputs, ScanResult, TlsForm, check_narrow_field, pic_error,
-};
+use bald_reloc_scan::{GF_INTERPOSABLE, ScanInputs, ScanResult, TlsForm, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
@@ -161,15 +159,6 @@ impl RelocScan for Sparc64 {
                 {
                     out.loader_word(s, global);
                 } else {
-                    if pic && s.cx.common.lld {
-                        check_narrow_field(
-                            rtype_name,
-                            (s.cx.obj, rtype, s.si()),
-                            s.flags(),
-                            true,
-                            NarrowField::Accept,
-                        )?;
-                    }
                     out.absolute_field(s, pic, rtype_name)?;
                 }
             }

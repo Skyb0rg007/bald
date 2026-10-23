@@ -106,17 +106,14 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     if let Some(entry) = &opts.entry {
         roots.push(entry.clone());
     }
-    // Conditional exports select lazy definitions just like -u, but absent
-    // symbols must not become required exports (or activate unrelated stubs).
+    // Absent conditional exports must not become required roots.
     let optional_roots: Vec<_> = opts
         .export_if_defined
         .iter()
         .map(|name| names.intern(name))
         .filter(|id| extraction.first_unselected_provider(id).is_some())
         .collect();
-    // Appending an archive member cannot displace an earlier COMDAT. Track
-    // symbol presence for extraction incrementally; full resolution (including
-    // duplicate and signature diagnostics) still runs at closure and before LTO.
+    // Track append-only definitions; full diagnostics run at closure and before LTO.
     let mut processed = 0;
     let mut comdats = HashSet::new();
     let mut native = bald_archive_extract::IdState::new(0)?;
@@ -507,6 +504,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     || !opts.trace_symbols.is_empty())
                     && let Some(order) = wasm_ld_order(Reorder {
                         report_order: &mut report_order,
+                        lazy: &lazy,
                         opts,
                         objects: &mut objects,
                         active: &mut active,
@@ -610,6 +608,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
 }
 struct Reorder<'x, 'a> {
     report_order: &'x mut Vec<(usize, Option<usize>)>,
+    lazy: &'x [Lazy<'a>],
     opts: &'x Options,
     objects: &'x mut Vec<Object<'a>>,
     active: &'x mut Vec<bool>,
@@ -679,10 +678,7 @@ fn replay(
         shared,
         wrapped,
     } = sources;
-    // wasm-ld's references after the inputs: -u, --export-if-defined and
-    // --export through a string set, the entry, the destructor dispatcher
-    // when nothing uses the constructors, then wrapping, in command-line
-    // order.
+    // Replay post-input roots before wrapping, in wasm-ld order.
     let ctors = "__wasm_call_ctors";
     let exports = load_order::string_set_order(
         opts.export_if_defined
@@ -721,7 +717,10 @@ fn replay(
     let mut spelled_ids = HashMap::new();
     for (file, symbols) in lto.input_symbols().enumerate() {
         bitcode.start(file);
-        for (name, flags) in symbols.iter().filter(|(_, flags)| flags & 0x700 != 0x500) {
+        for (index, (name, flags)) in symbols.iter().enumerate() {
+            if flags & 0x700 == 0x500 {
+                continue;
+            }
             let definition = flags & 0x700 != 0x400;
             let id = match std::str::from_utf8(name)
                 .ok()
@@ -737,7 +736,7 @@ fn replay(
                 }
                 None => continue,
             };
-            bitcode.push(file, load_order::Symbol::new(id, 0, definition));
+            bitcode.push(file, load_order::Symbol::new(id, index, definition));
         }
     }
     // A library defines, at its position, the names no earlier one does.
@@ -747,6 +746,7 @@ fn replay(
     }
     bald_wasm_load_order::reuse::order(
         &load_order::Input {
+            trace: opts.input_trace.is_some(),
             eager,
             positions,
             definitions,
@@ -813,6 +813,7 @@ fn extract_as_wasm_ld(active: &mut [bool], members: &[Option<usize>], unreached:
 fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
     let Reorder {
         report_order,
+        lazy,
         opts,
         objects,
         active,
@@ -858,6 +859,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         *unselected = order.unselected;
         return None;
     }
+    bald_wasm_reports::trace::replay(opts, &order.trace, objects, &lto.named_inputs(), lazy);
     *report_order = order.extractions;
     // Bitcode is compiled by now, its generated objects defining its names.
     *unreached = (order.unreached.into_iter())
