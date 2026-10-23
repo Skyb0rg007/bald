@@ -531,6 +531,7 @@ pub struct ElfDynamicState {
     pub wrap: Vec<String>,
     pub defsyms: Vec<(String, u64)>,
     pub defsym_aliases: Vec<(String, String)>,
+    pub extraction_definitions: Vec<(String, usize, bool)>,
     /// `--defsym name=expr` with any other expression: (name, expr text),
     /// assignments the link's script evaluates.
     pub defsym_exprs: Vec<(String, String)>,
@@ -832,6 +833,7 @@ impl Default for ElfDynamicState {
             wrap: Vec::new(),
             defsyms: Vec::new(),
             defsym_aliases: Vec::new(),
+            extraction_definitions: Vec::new(),
             defsym_exprs: Vec::new(),
             defsym_order: Vec::new(),
             defsyms_before_script: None,

@@ -290,7 +290,8 @@ their own sections below.
 - `--remap-inputs=<glob>=<file>` and `--remap-inputs-file=` rewrite input
   paths before opening (lld glob syntax).
 - `--just-symbols`/`-R` imports another image's symbols (ELF32 or ELF64,
-  either byte order) as absolute addresses. As in GNU ld they are strong
+  either byte order) as absolute addresses, preserving ELF symbol type and
+  size. As in GNU ld they are strong
   definitions: one replaces a weak or common definition, and the file's
   absolute (`SHN_ABS`) symbol beside an object's strong definition of another
   value is a multiple definition. A symbol of one of the file's sections
@@ -526,7 +527,9 @@ their own sections below.
   defining `foo` for archive extraction too, so no member defining `foo` is
   pulled in beside it (GNU ld, lld); `--version-script` (filtering and
   verdef); linker-script
-  `VERSION { ... }`. `--default-symver` versions every export the version
+  `VERSION { ... }`. GNU dynamic outputs also emit each named version node
+  as an unversioned, zero-valued `OBJECT GLOBAL ABS` symbol; `local: *`
+  does not hide these version-name symbols. LLD 23 omits them. `--default-symver` versions every export the version
   script leaves unversioned with the soname (the script still hides what it
   hides). As in GNU ld, a version script reaches a `.symver` name
   only through the node it names: that node's `global:` patterns keep it and

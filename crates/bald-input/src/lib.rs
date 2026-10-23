@@ -32,7 +32,6 @@ use bald_elf_types::{
     ELF_MAGIC, ET_DYN, ET_REL, EV_CURRENT, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_PROGBITS, SHT_STRTAB,
     SHT_SYMTAB, STB_GLOBAL, STT_NOTYPE,
 };
-
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
 /// driver interpose an LTO claim pass between expansion and parsing.
@@ -58,7 +57,6 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     .map(|expanded| expanded.units)
     .with_kind(ErrorKind::MalformedInput)
 }
-
 /// Expand inputs and retain their object-like byte volume for routing.
 pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
@@ -69,7 +67,6 @@ pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, None)
         .with_kind(ErrorKind::MalformedInput)
 }
-
 /// Known-length expansion variant that also retains routing statistics.
 pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
@@ -122,8 +119,9 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     after: Option<u32>,
 ) -> Result<ExpandedInputs<'link>> {
     let collect_stats = after.is_none();
-    let ranks = bald_input_rank::scan_ranks(inputs, after.unwrap_or(0));
+    let mut ranks = bald_input_rank::scan_ranks(inputs, after.unwrap_or(0));
     // Resolve and expand in parallel; report errors in command-line order.
+
     let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
     let context = ExpansionContext {
         input: input_context,
@@ -217,7 +215,9 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     let storage = input_context.storage();
     // Move later inputs past any ranks consumed by a script's entries.
     let mut renumber = bald_input_rank::Renumber::default();
-    for (g, &rank) in groups.into_iter().zip(&ranks) {
+    for (g, slot) in groups.into_iter().zip(&mut ranks) {
+        let rank = *slot;
+        *slot = u32::try_from(out.len()).context("too many expanded inputs")?;
         let g = g?;
         let g = match renumber.place(rank, g.last_rank()) {
             Some(0) => Some(g),
@@ -227,14 +227,14 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         g.context("too many inputs to order")?
             .push_into(&mut out, &mut scripts);
     }
-    let removed = bald_input_dedup::repeated_members(&mut out, object_bytes);
+    let removed = bald_input_dedup::repeated_members_positioned(&mut out, object_bytes, &mut ranks);
     Ok(ExpandedInputs {
+        input_positions: ranks,
         units: out,
         object_bytes: object_bytes.saturating_sub(removed),
         scripts,
     })
 }
-
 /// The target `-l` libraries must suit: the first directly named ELF
 /// file's. Searches without one take whatever they find.
 fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Option<Target> {
@@ -254,7 +254,6 @@ fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Opt
         Target::of(&head)
     })
 }
-
 /// Result of expanding one path: almost always a single unit (an object), so
 /// the common case carries it inline instead of heap-allocating a Vec per
 /// input file. Archives return the general form, and linker scripts that
@@ -321,7 +320,6 @@ impl<'link> RawGroup<'link> {
         })
     }
 }
-
 /// A library `-l<name>` found at `resolved`, and the name it goes by:
 /// -lfoo and -l:filename name a searched library rather than directly
 /// naming the path found below a -L entry. If it is a DSO without
@@ -358,7 +356,6 @@ fn retain_path(storage: &LinkStorage, path: PathBuf) -> &str {
         .unwrap_or_else(|os| os.to_string_lossy().into_owned());
     retain_string(storage, value)
 }
-
 /// An LTO unit for bitcode `scan` describes.
 fn lto_unit<'link>(
     storage: &'link LinkStorage,
@@ -381,7 +378,6 @@ fn lto_unit<'link>(
         })
     }))
 }
-
 /// A unit that joins the link only if it defines something still needed.
 fn lazy_unit<'link>(
     storage: &'link LinkStorage,

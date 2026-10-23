@@ -67,8 +67,8 @@ fn bits(v: u64, hi: u32, lo: u32) -> u32 {
 fn fits_signed(v: i64, n: u32) -> bool {
     (-(1i64 << (n - 1))..(1i64 << (n - 1))).contains(&v)
 }
-/// An absolute n-bit field accepts a value that fits signed or unsigned,
-/// GNU ld's "bitfield" overflow rule.
+/// Signed-or-unsigned bounds for instruction and PLT fields. Plain GNU
+/// data fields use the full bitfield magnitude in `absolute_field` below.
 #[inline]
 fn fits_field(v: i64, n: u32) -> bool {
     (-(1i64 << (n - 1))..(1i64 << n)).contains(&v)
@@ -209,6 +209,10 @@ pub fn apply_section<'link>(
     let dtp = layout.tls_vaddr;
     let got = layout.got_base;
     let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
+    let gnu_bitfield = u32::from(!layout.lld);
+    let bias8 = 1u64 << (7 + gnu_bitfield);
+    let bias16 = 1u64 << (15 + gnu_bitfield);
+    let bias32 = if layout.lld { 0 } else { 1u64 << 32 };
 
     for rela in relas.iter().rev() {
         let rela = &rela;
@@ -282,10 +286,14 @@ pub fn apply_section<'link>(
             }
         };
         let field = |v: i64, n: u32| check(v, fits_field(v, n));
-        let small_field = |v: i64, n: u32| {
-            let low = -(1i64 << (n - u32::from(layout.lld)));
-            let high = 1i64 << (n - u32::from(layout.lld));
-            check(v, (low..high).contains(&v))
+        let absolute_field = |v: i64, n: u32| {
+            let (bias, width) = match n {
+                8 => (bias8, 2 * bias8),
+                16 => (bias16, 2 * bias16),
+                32 => (bias32, (1u64 << 32) + bias32),
+                _ => unreachable!("not an absolute data field"),
+            };
+            check(v, (v as u64).wrapping_add(bias) < width)
         };
         let signed = |v: i64, n: u32| check(v, fits_signed(v, n));
         let insn = if width(rtype) >= 4 {
@@ -305,13 +313,13 @@ pub fn apply_section<'link>(
             }
             R_SPARC_32 | R_SPARC_UA32 => {
                 let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
-                write32_be(dst, off, field(sa as i64, 32)? as u32);
+                write32_be(dst, off, absolute_field(sa as i64, 32)? as u32);
             }
             R_SPARC_16 | R_SPARC_UA16 => {
-                let v = small_field(sa as i64, 16)?;
+                let v = absolute_field(sa as i64, 16)?;
                 dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
             }
-            R_SPARC_8 => dst[off] = small_field(sa as i64, 8)? as u8,
+            R_SPARC_8 => dst[off] = absolute_field(sa as i64, 8)? as u8,
             R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11 | R_SPARC_13
             | R_SPARC_22 => {
                 let n = match rtype {

@@ -38,12 +38,19 @@ pub struct DsoShadows {
     /// reference read before one binds to the first, and so needs it, where
     /// GNU ld's scan reaches it before the member the reference picked.
     needed: FxHashMap<usize, Vec<usize>>,
-    /// The shared libraries' input indices, in order: their references
-    /// keep no --as-needed library.
-    dsos: Vec<usize>,
 }
 
 impl DsoShadows {
+    pub fn regular_definition(&mut self, key: usize, position: usize) {
+        self.first
+            .entry(key)
+            .and_modify(|at| *at = (*at).min(position))
+            .or_insert(position);
+        self.regular
+            .entry(key)
+            .and_modify(|at| *at = (*at).min(position))
+            .or_insert(position);
+    }
     /// No input defines a name after its first provider.
     #[inline]
     pub fn is_empty(&self) -> bool {
@@ -70,13 +77,12 @@ impl DsoShadows {
         // GNU ld reads the first such library after the reference with the
         // name still undefined, so keeps it and its definition.
         hidden
-            || self.dsos.binary_search(&file).is_err()
-                && self.needed.get(&key).is_some_and(|libraries| {
-                    libraries
-                        .iter()
-                        .find(|&&library| library > file)
-                        .is_some_and(|&library| read_first(order, library, entry, file))
-                })
+            || self.needed.get(&key).is_some_and(|libraries| {
+                libraries
+                    .iter()
+                    .find(|&&library| library > file)
+                    .is_some_and(|&library| read_first(order, library, entry, file))
+            })
     }
 
     /// Whether an --as-needed library defines entry `key` after an archive
@@ -93,7 +99,6 @@ impl DsoShadows {
     pub fn needed_by_object(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {
         !entry.local
             && !entry.upgrade_common
-            && self.dsos.binary_search(&file).is_err()
             && (self.needed.get(&entry.entry.key())).is_some_and(|libraries| {
                 (libraries.iter().find(|&&library| library > file))
                     .is_some_and(|&library| read_first(order, library, entry, file))
@@ -146,9 +151,6 @@ where
 {
     let mut shadows = DsoShadows::default();
     for (file_index, file) in file_seeds.iter().enumerate() {
-        if file.dso {
-            shadows.dsos.push(file_index);
-        }
         for entry in &file.shadows {
             shadows.first.entry(entry.key()).or_insert(file_index);
             if !file.dso {

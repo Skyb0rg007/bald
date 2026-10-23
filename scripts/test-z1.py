@@ -71,14 +71,24 @@ class Z1(unittest.TestCase):
         obj = self.obj('lib', '.data\n.globl foo\nfoo: .quad 7\n')
         self.run_tool([GNU, '-shared', obj, '-o', 'libfoo.so'])
         (self.root / 'script').write_text('INPUT(-lfoo)')
+        (self.root / 'deps.c').write_text('#pragma comment(lib, "foo")\nint dep;\n')
+        self.run_tool(['clang', '-fms-extensions', '-c', 'deps.c', '-o', 'deps.o'])
         for lld in [False, True]:
-            for tail in [['libfoo.so'], ['-L.', '-lfoo'], ['-L.', 'script']]:
+            tails = [['libfoo.so'], ['-L.', '-lfoo'], ['-L.', 'script']]
+            if lld:
+                tails.append(['-L.', 'deps.o'])
+            for tail in tails:
                 for linker in self.pair(lld):
-                    # GNU's -static also selects static output, unlike LLD's.
-                    self.run_tool([linker, *(['-static'] if lld else []), '-Bdynamic', 'entry.o', *tail, '-o', 'out'])
-                    self.assertIn('NEEDED', self.read('-dW'))
-                    failed = self.run_tool([linker, '-static', 'entry.o', *tail, '-o', 'out'], False)
-                    self.assertNotEqual(failed.returncode, 0)
+                    for mode in [[], ['-shared'], ['--no-dynamic-linker'], ['--dynamic-linker=/lib64/ld-linux-x86-64.so.2']]:
+                        # GNU's default executable retains static output selection.
+                        prefix = ['-static'] if lld or mode else []
+                        self.run_tool([linker, *prefix, '-Bdynamic', *mode, 'entry.o', *tail, '-o', 'out'])
+                        self.assertIn('NEEDED', self.read('-dW'))
+                        failed = self.run_tool([linker, '-static', *mode, 'entry.o', *tail, '-o', 'out'], False)
+                        self.assertNotEqual(failed.returncode, 0, (str(linker), mode, tail, failed.stderr))
+                    if not lld:
+                        failed = self.run_tool([linker, '-static', '-Bdynamic', 'entry.o', *tail, '-o', 'out'], False)
+                        self.assertNotEqual(failed.returncode, 0)
 
     def test_03_noinhibit_exec_shared_undefined(self):
         obj = self.obj('lib', '.data\n.quad missing\n')
@@ -163,6 +173,48 @@ class Z1(unittest.TestCase):
             for linker in self.pair(True):
                 self.run_tool([linker, *flags, 'entry.o', '-o', 'out'])
                 self.assertIn('_start', self.symbols())
+
+    def test_11_just_symbols_keeps_type_and_size(self):
+        obj = self.obj('symbols', '.data\n.globl data\n.type data,@object\ndata: .quad 1\n.size data,8\n.text\n.globl func\n.type func,@function\nfunc: ret\n.size func,.-func\n')
+        self.run_tool([GNU, obj, '-e', 'func', '-o', 'symbols.exe'])
+        for lld in [False, True]:
+            for linker in self.pair(lld):
+                # This GNU 2.44 build aborts internally with -r and a symbols-only executable.
+                for mode in ([[], ['-shared'], ['-r']] if lld else [[], ['-shared']]):
+                    self.run_tool([linker, *mode, 'entry.o', '--just-symbols=symbols.exe', '-u', 'data', '-u', 'func', '-o', 'out'])
+                    for dynamic in ([False, True] if mode == ['-shared'] else [False]):
+                        symbols = self.symbols(dynamic)
+                        self.assertEqual(symbols['data'][1:3], (8, 'OBJECT'))
+                        self.assertEqual(symbols['func'][1:3], (1, 'FUNC'))
+
+    def test_13_gnu_version_name_symbols(self):
+        for local in ['', 'local: *;']:
+            (self.root / 'versions').write_text(f'V1 {{ global: _start; {local} }}; V2 {{ }} V1;')
+            for linker in self.pair():
+                self.run_tool([linker, '-shared', 'entry.o', '--version-script=versions', '-o', 'out'])
+                for dynamic in [False, True]:
+                    symbols = self.symbols(dynamic)
+                    for name in ['V1', 'V2']:
+                        self.assertEqual(symbols[name], (0, 0, 'OBJECT', 'GLOBAL', 'ABS'))
+            for linker in self.pair(True):
+                self.run_tool([linker, '-shared', 'entry.o', '--version-script=versions', '-o', 'out'])
+                self.assertNotIn('V1', self.symbols(True))
+        for linker in self.pair():
+            self.run_tool([linker, '-shared', 'entry.o', '--defsym=alias=V1', '--version-script=versions', '-o', 'out'])
+            self.assertIn('V1', self.symbols(True))
+            self.assertNotIn('alias', self.symbols(True))
+        obj = self.obj('collision', '.data\n.globl V1\nV1: .quad 1\n')
+        for linker in self.pair():
+            self.assertNotEqual(self.run_tool([linker, '-shared', obj, '--version-script=versions', '-o', 'out'], False).returncode, 0)
+
+    def test_13_executable_version_name_symbols(self):
+        obj = self.obj('lib', '.data\n.globl data\ndata: .quad 1\n')
+        self.run_tool([GNU, '-shared', obj, '-o', 'lib.so'])
+        (self.root / 'versions').write_text('V1 { global: _start; local: *; };')
+        for linker in self.pair():
+            for mode in [[], ['-pie']]:
+                self.run_tool([linker, *mode, 'entry.o', 'lib.so', '--version-script=versions', '-o', 'out'])
+                self.assertEqual(self.symbols(True)['V1'], (0, 0, 'OBJECT', 'GLOBAL', 'ABS'))
 
 
 if __name__ == '__main__':

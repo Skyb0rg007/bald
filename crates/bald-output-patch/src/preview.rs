@@ -70,12 +70,28 @@ impl<'a> Preview<'a> {
                     overlay(&range, &mut bytes, write.output().as_range(), write.bytes());
                 }
                 ValidatedPatchOperation::Window(patch) => {
-                    let before = bytes.clone();
-                    overlay(&range, &mut bytes, patch.output().as_range(), patch.input());
-                    for window in patch.windows() {
-                        if let Some(overlap) = overlap(&range, &window.as_range()) {
-                            let relative = overlap.start - range.start..overlap.end - range.start;
-                            bytes[relative.clone()].copy_from_slice(&before[relative]);
+                    // Validation orders disjoint windows. Bound the restoration
+                    // walk to this read, including reads inside a large window.
+                    let windows = patch.windows();
+                    let windows = if windows.len() > 16 && range.len() < patch.output().len() {
+                        let first = windows.partition_point(|w| w.end() <= range.start);
+                        let windows = &windows[first..];
+                        let last = windows.partition_point(|w| w.as_range().start < range.end);
+                        &windows[..last]
+                    } else {
+                        windows
+                    };
+                    if windows.is_empty() {
+                        overlay(&range, &mut bytes, patch.output().as_range(), patch.input());
+                    } else {
+                        let before = bytes.clone();
+                        overlay(&range, &mut bytes, patch.output().as_range(), patch.input());
+                        for window in windows {
+                            if let Some(overlap) = overlap(&range, &window.as_range()) {
+                                let relative =
+                                    overlap.start - range.start..overlap.end - range.start;
+                                bytes[relative.clone()].copy_from_slice(&before[relative]);
+                            }
                         }
                     }
                     self.fill(&range, &mut bytes, patch.output().end()..patch.slot().end())?;

@@ -16,5 +16,9 @@ bald-pdb-model = { path = "../bald-pdb-model" }
 rayon.workspace = true
 rustc-hash.workspace = true
 
+[[bench]]
+name = "hash_records"
+harness = false
+
 [lints]
 workspace = true

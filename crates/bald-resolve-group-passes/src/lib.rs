@@ -33,7 +33,7 @@ impl<'link> GroupPasses<'link> {
         );
         for (index, file) in files.iter().enumerate() {
             let mut add = |name: &'link [u8], kind| {
-                let name = if kind == 0 {
+                let name = if kind == 0 || kind == 3 {
                     rename(name).unwrap_or(name)
                 } else {
                     name
@@ -49,8 +49,15 @@ impl<'link> GroupPasses<'link> {
                                 object.sym_name(symbol),
                                 if symbol.is_common() { 1 } else { 2 },
                             );
-                        } else if symbol.binding() != bald_elf_types::STB_WEAK {
-                            add(object.sym_name(symbol), 0);
+                        } else {
+                            add(
+                                object.sym_name(symbol),
+                                if symbol.binding() == bald_elf_types::STB_WEAK {
+                                    3
+                                } else {
+                                    0
+                                },
+                            );
                         }
                     }
                 }
@@ -60,15 +67,22 @@ impl<'link> GroupPasses<'link> {
                     for symbol in syms {
                         match symbol {
                             LazySym::StrongUndef(name) => add(name, 0),
+                            LazySym::WeakUndef(name) => add(name, 3),
                             LazySym::Common(name) => add(name, 1),
                             LazySym::Def(name) | LazySym::StrongDef(name) => add(name, 2),
-                            _ => {}
                         }
                     }
                 }
                 ExtractionView::Dso(dso) => {
                     for reference in &dso.refs {
-                        add(reference.name, 0);
+                        add(
+                            reference.name,
+                            if reference.kind == bald_dynamic::DsoRefKind::Strong {
+                                0
+                            } else {
+                                3
+                            },
+                        );
                     }
                     for &name in dso.defs.keys() {
                         add(name, 2);
@@ -89,6 +103,7 @@ impl<'link> GroupPasses<'link> {
                 self.defined.insert(std::mem::take(name));
             } else if !self.defined.contains(name.as_ref())
                 && self.seen.insert(std::mem::take(name))
+                && *kind != 3
             {
                 self.changed.insert(at.group_pass());
             }
@@ -106,6 +121,11 @@ impl<'link> GroupPasses<'link> {
         entries: &[Option<EntryRef<'_>>],
         rename: &R,
     ) {
+        for symbol in symbols {
+            if let LazySym::WeakUndef(name) = symbol {
+                insert_new_name(&mut self.seen, rename(name).unwrap_or(name));
+            }
+        }
         for (symbol, entry) in symbols.iter().zip(entries) {
             let name = match symbol {
                 LazySym::StrongUndef(name) => rename(name).unwrap_or(name),

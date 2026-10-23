@@ -131,7 +131,7 @@ pub fn build_global_flags(
                     f |= loader_weak
                 }
                 Definition::WeakUndef => f |= GF_UNDEFINED_WEAK,
-                Definition::Absolute(_)
+                Definition::Absolute { .. }
                 | Definition::DeferredUndef
                 | Definition::DiscardedCommon { .. } => {}
             }
@@ -188,7 +188,7 @@ pub fn base_relative_global(
         Definition::LinkerDefined => !absolute_assigned(resolution, gidx.index()),
         Definition::Common { .. } => true,
         // An absolute --defsym value is fixed, like SHN_ABS: not base-relative.
-        Definition::Absolute(_)
+        Definition::Absolute { .. }
         | Definition::WeakUndef
         | Definition::DeferredUndef
         | Definition::DiscardedCommon { .. } => false,

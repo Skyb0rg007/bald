@@ -2,9 +2,6 @@ mod compat;
 mod core;
 mod layout;
 mod pe;
-
-use std::path::PathBuf;
-
 use anyhow::{Result, bail};
 use bald_args_elf::Magic;
 use bald_args_macho::MachoArgs;
@@ -20,6 +17,7 @@ use bald_args_values::{
     parse_pe_alignment, parse_pe_size_pair, parse_pe_u16, parse_section_address,
     parse_section_start, parse_u64, parse_unresolved, push_defsym,
 };
+use std::path::PathBuf;
 
 pub struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
@@ -45,6 +43,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         arg,
         argv,
         core::State {
+            input_position: state.input.inputs.len(),
             input: InputScope::new(&mut *state.input, &mut *state.input_stack),
             common: &mut *state.common,
             diagnostics: &mut *state.diagnostics,

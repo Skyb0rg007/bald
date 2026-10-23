@@ -462,7 +462,7 @@ where
         if entry.entry.definition_state(lazy) != COMMON_DEF {
             // A member another upgrade took defines the name: GNU ld's scan
             // may reach this one's archive first.
-            if entry.entry.multi() && entry.member.is_some_and(|m| !live[m.index()]) {
+            if entry.member.is_some_and(|m| !live[m.index()]) {
                 chosen.contest();
             }
             return none;

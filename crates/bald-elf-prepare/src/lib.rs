@@ -1,6 +1,8 @@
 //! Link preparation after input expansion: the LTO plugin run and archive
 //! extraction.
 
+mod positions;
+
 use anyhow::{Result, bail};
 use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind};
 use bald_elf_driver_state::PreparedLink;
@@ -21,7 +23,7 @@ pub fn prepare_link_expanded<'link>(
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, '_>,
     timer: &mut Timer,
-    raw: Vec<input_types::RawInput<'link>>,
+    (raw, input_positions): (Vec<input_types::RawInput<'link>>, &[u32]),
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
     // No archive member upgrades a common: lld's default, or asked for.
@@ -45,6 +47,22 @@ pub fn prepare_link_expanded<'link>(
         ElfOutputKind::Shared => bald_link_lto_plugin::OutputKind::Shared,
         ElfOutputKind::Relocatable => bald_link_lto_plugin::OutputKind::Relocatable,
     };
+    let mut definitions: Vec<_> = args
+        .elf
+        .dynamic
+        .extraction_definitions
+        .iter()
+        .map(|(name, position, provide)| {
+            (
+                name.clone(),
+                input_positions
+                    .get(*position)
+                    .map_or(raw.len(), |&at| at as usize),
+                *provide,
+            )
+        })
+        .collect();
+
     let (extract_only, entry_root) = extraction_roots(args);
     let mut raw = raw;
     bald_elf_driver_inputs::append_dependent_libraries(
@@ -52,6 +70,7 @@ pub fn prepare_link_expanded<'link>(
         args,
         bald_resolve_extract::Roots {
             undefined: &extract_only,
+            definitions: &definitions,
             forced: &args.elf.dynamic.undefined,
             wrap: &args.elf.dynamic.wrap,
             ld_lld: args.elf.linking.ld_lld,
@@ -78,6 +97,7 @@ pub fn prepare_link_expanded<'link>(
     if args.elf.linking.fat_lto_objects {
         lto::fat::extract(input_context.storage(), &mut raw)?;
     }
+    let original_positions = positions::capture(&raw, &definitions);
     let lto::RunOutput {
         raw_inputs: raw,
         plugin: lto,
@@ -135,6 +155,7 @@ pub fn prepare_link_expanded<'link>(
                     needed: &needed.libraries,
                     extraction: bald_resolve_extract::Roots {
                         undefined: &lto_roots,
+                        definitions: &definitions,
                         forced: &args.elf.dynamic.undefined,
                         wrap: &args.elf.dynamic.wrap,
                         lto: bald_resolve_extract::LtoObjects::default(),
@@ -162,6 +183,14 @@ pub fn prepare_link_expanded<'link>(
             lto_objects: Default::default(),
         }
     };
+    if let Some(original) = original_positions {
+        positions::remap(
+            &original,
+            &raw,
+            &mut definitions,
+            (lto_objects.start, lto_objects.count),
+        );
+    }
     if lto.is_some() {
         // An external plugin transformed inputs; don't claim its output can
         // be reproduced by a stat sweep.
@@ -181,6 +210,7 @@ pub fn prepare_link_expanded<'link>(
         },
         roots: bald_elf_archive_prepare::Roots {
             undefined: &args.elf.dynamic.undefined,
+            definitions: &definitions,
             extract_only: &extract_only,
             undefined_glob: &args.elf.dynamic.undefined_glob,
             wrap: &args.elf.dynamic.wrap,

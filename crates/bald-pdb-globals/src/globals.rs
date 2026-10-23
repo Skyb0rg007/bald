@@ -165,13 +165,10 @@ impl GlobalsHash {
                 u32::try_from(count * 12).context("PDB hash bucket overflow")?,
             );
             for &offset in bucket {
-                push32(
-                    &mut out,
-                    offset
-                        .checked_add(1)
-                        .context("PDB symbol offset overflow")?,
-                );
-                push32(&mut out, 1);
+                let offset = offset
+                    .checked_add(1)
+                    .context("PDB symbol offset overflow")?;
+                out.extend_from_slice(&(u64::from(offset) | (1u64 << 32)).to_le_bytes());
             }
             count += bucket.len();
         }

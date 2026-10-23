@@ -60,8 +60,29 @@ class Scripts(unittest.TestCase):
                 result[parts[7]] = (int(parts[1], 16), *parts[2:7])
         return result
 
+    def test_Z3_1_preceding_defsym_keeps_input_pattern_index(self):
+        script = 'size = DEFINED(size) ? size : 0x80; SECTIONS { .text 0x400000 : { *(.text) } .payload : { *(.extra) } }'
+        self.obj('extra', '.section .extra,"a"\n.byte 0x55\n')
+        (self.root / 'script.ld').write_text(script)
+        for lld in [False, True]:
+            self.run_tool(self.root / 'ld.lld' if lld else BINARY, '--defsym=size=0x40',
+                          '-T', 'script.ld', 'start.o', 'extra.o', '-o', 'image')
+            self.assertEqual(self.section('.payload')[5], 1)
+            self.assertNotIn('.extra', [n for n, _ in self.sections()])
+            self.assertEqual(self.symbols()['size'][0], 0x40)
 
+    def test_Z3_8_region_alias_of_alias(self):
+        script = 'MEMORY { ram (rwx) : ORIGIN = 0x400000, LENGTH = 0x10000 } REGION_ALIAS("first", ram) REGION_ALIAS("second", first) REGION_ALIAS("third", second) SECTIONS { .text : { *(.text) } > third }'
+        for reference in [True, False]:
+            self.link(script, reference=reference)
+            self.assertEqual(self.section('.text')[3], 0x400000)
 
+    def test_Z3_11_lld_hex_suffix(self):
+        script = 'a = 0ah; b = ffh; c = FfH; SECTIONS { .text 400000h : { *(.text) } }'
+        for reference in [True, False]:
+            self.link(script, lld=True, reference=reference)
+            self.assertEqual([self.symbols()[n][0] for n in ['a', 'b', 'c']], [10, 255, 255])
+            self.assertEqual(self.section('.text')[3], 0x400000)
 
     def test_Z3_2_gnu_assignment_metadata_inside_and_outside_sections(self):
         self.obj('alias', '.text\n.globl f\n.hidden f\n.type f,@function\nf: ret\n')
@@ -74,8 +95,52 @@ class Scripts(unittest.TestCase):
                 exports = self.run_tool('readelf', '--dyn-syms', '-W', 'image')
                 self.assertFalse(any(line.split()[-1:] == [name] for line in exports.splitlines()))
 
+    def test_Z3_3_orphans_keep_their_allocation_and_contents_class(self):
+        self.obj('payload', '.section .payload,"a"\n.byte 0x55,0x66\n.section .from,"a"\n.byte 0x77\n')
+        self.obj('padding', ''.join(f'.section .padding{i},"a"\n.byte 0\n' for i in range(8200)))
+        for padding in [(), ('padding.o',)]:
+            for attr in ['NOLOAD', 'INFO']:
+                for claim in ['', '*(.from)']:
+                    script = f'SECTIONS {{ .text 0x400000 : {{ *(.text) }} .payload ({attr}) : {{ BYTE(9); {claim} }} address = ADDR(.payload); /DISCARD/ : {{ *(.padding*) }} }}'
+                    for reference in [True, False]:
+                        self.link(script, reference=reference, objects=('start.o', 'payload.o', *padding))
+                        rows = [r for n, r in self.sections() if n == '.payload']
+                        self.assertEqual(len(rows), 2)
+                        orphan = next(r for r in rows if r[1] == 1 and r[2] & 2)
+                        self.assertEqual(orphan[5], 2)
+                        data = (self.root / 'image').read_bytes()
+                        self.assertEqual(data[orphan[4]:orphan[4] + 2], bytes([0x55, 0x66]))
+                        described = next(r for r in rows if r is not orphan)
+                        self.assertEqual(self.symbols()['address'][0], described[3])
 
+    def test_Z3_3_noload_description_does_not_allocate_a_nonalloc_orphan(self):
+        self.obj('nonalloc', '.section .payload,""\n.byte 0x55,0x66\n')
+        script = 'SECTIONS { .text 0x400000 : { *(.text) } .payload (NOLOAD) : { BYTE(9); } }'
+        for reference in [True, False]:
+            self.link(script, reference=reference, objects=('start.o', 'nonalloc.o'))
+            rows = [r for n, r in self.sections() if n == '.payload']
+            self.assertEqual(len(rows), 2)
+            orphan = next(r for r in rows if r[2] & 2 == 0)
+            self.assertEqual(orphan[1], 1)
+            data = (self.root / 'image').read_bytes()
+            self.assertEqual(data[orphan[4]:orphan[4] + orphan[5]], bytes([0x55, 0x66]))
 
+    def test_Z3_3_empty_and_input_initialized_descriptions_keep_gnu_classes(self):
+        self.obj('from', '.section .from,"a"\n.byte 0x77\n')
+        def payload():
+            data = (self.root / 'image').read_bytes()
+            return [(r[1], r[2] & 2, r[5], b'' if r[1] == 8 else data[r[4]:r[4] + r[5]])
+                    for name, r in self.sections() if name == '.payload']
+        for flags in ['a', '']:
+            self.obj('payload', f'.section .payload,"{flags}"\n.byte 0x55,0x66\n')
+            for attr in ['NOLOAD', 'INFO']:
+                for claim in [False, True]:
+                    pattern = '.from' if claim else '.missing'
+                    script = f'SECTIONS {{ .text 0x400000 : {{ *(.text) }} .payload ({attr}) : {{ *({pattern}) }} }}'
+                    self.link(script, reference=True, objects=('start.o', 'payload.o', 'from.o'))
+                    expected = payload()
+                    self.link(script, objects=('start.o', 'payload.o', 'from.o'))
+                    self.assertEqual(payload(), expected, (flags, attr, claim))
 
     def lmas(self):
         result = {}
@@ -91,12 +156,75 @@ class Scripts(unittest.TestCase):
         size, count = struct.unpack_from('<HH', data, 54)
         return [struct.unpack_from('<IIQQQQQQ', data, offset + i * size) for i in range(count)]
 
+    def test_Z3_4_forward_phdr_inheritance_maps_entry(self):
+        script = 'PHDRS { code PT_LOAD; } SECTIONS { . = 0x400000; .text : { *(.text) } .tail : { BYTE(1); } :code }'
+        for reference in [True, False]:
+            self.link(script, reference=reference)
+            addr = self.symbols()['_start'][0]
+            self.assertTrue(any(p[0] == 1 and p[3] <= addr < p[3] + p[6] for p in self.phdrs()))
+            result = subprocess.run([self.root / 'image'], timeout=5)
+            self.assertEqual(result.returncode, 23)
 
+    def test_Z3_5_address_align_uses_dot_not_memory_cursor(self):
+        script = 'MEMORY { ram (rwx) : ORIGIN = 0x1000, LENGTH = 0x10000 } SECTIONS { . = 0x4000; .text ALIGN(0x100) : { *(.text) } .data : { *(.data) } > ram }'
+        self.obj('data', '.data\n.byte 7\n')
+        for lld in [False, True]:
+            for reference in [True, False]:
+                self.link(script, lld=lld, reference=reference, objects=('start.o', 'data.o'))
+                self.assertEqual(self.section('.text')[3], 0x4000)
+                self.assertEqual(self.section('.data')[3], 0x400c if lld else 0x1000)
 
+    def test_Z3_6_fixed_orphan_follows_script_commands(self):
+        script = 'SECTIONS { .text 0x400000 : { *(.text) } .data : { *(.data) } finish = .; }'
+        self.obj('data', '.data\n.byte 7\n.section .extra,"ax"\n.byte 9\n')
+        for reference in [True, False]:
+            self.link(script, '--section-start=.extra=0x500000', reference=reference, objects=('start.o', 'data.o'))
+            self.assertEqual(self.section('.extra')[3], 0x500000)
+            self.assertEqual(self.section('.data')[3], 0x40000c)
+            self.assertEqual(self.symbols()['finish'][0], 0x40000d)
 
+    def test_Z3_7_segment_start_consumes_section_override(self):
+        for name in ['text', 'data', 'bss']:
+            self.obj('parts', '.text\n.global _start\n_start: ret\n.data\n.byte 7\n.bss\n.space 8\n')
+            script = f'a = SEGMENT_START("{name}", 0x2000); SECTIONS {{ . = a; .text : {{ *(.text) }} .data : {{ *(.data) }} .bss : {{ *(.bss) }} }}'
+            for lld in [False]:
+                for reference in [True, False]:
+                    self.link(script, f'-T{name}=0x4000', lld=lld, reference=reference, objects=('parts.o',))
+                    self.assertEqual(self.section('.' + name)[3], 0x4000 + {'text': 0, 'data': 1, 'bss': 2}[name])
 
+    def test_Z3_9_explicit_vma_still_aligns_same_region_lma(self):
+        script = 'MEMORY { ram (rwx) : ORIGIN = 0x1003, LENGTH = 0x10000 } SECTIONS { .text 0x1200 : ALIGN(0x100) { *(.text) } > ram AT> ram }'
+        for reference in [True, False]:
+            self.link(script, reference=reference)
+            self.assertEqual(self.lmas()['.text'][1:], (0x1200, 0x1100))
 
+    def test_Z3_10_phdr_only_load_excludes_elf_header(self):
+        script = 'PHDRS { p PT_LOAD PHDRS; } SECTIONS { .text SIZEOF_HEADERS : { *(.text) } :p }'
+        for reference in [True, False]:
+            self.link(script, reference=reference)
+            p = self.phdrs()[0]
+            self.assertEqual(p[2], 64)
+            self.assertEqual(p[5], p[6])
+            self.assertEqual(p[6], 56 + 12)
 
+    def test_Z3_12_empty_x86_backend_sections_propagate_lma(self):
+        for bits in [64, 32]:
+            flags = () if bits == 64 else ('--32',)
+            self.obj('code', '.text\n.globl _start\n_start: .space 12,0x90\n', flags)
+            self.obj('data', '.data\n.byte 7\n.section .tail,"aw"\n.byte 3\n', flags)
+            link_flags = () if bits == 64 else ('-melf_i386',)
+            for memory in [False, True]:
+                for fixed in ['', '0x4000']:
+                    prefix = 'MEMORY { ram (rwx) : ORIGIN = 0x1000, LENGTH = 0x10000 }' if memory else ''
+                    region = '> ram' if memory else ''
+                    script = prefix + f'SECTIONS {{ .text 0x1000 : AT(0x2000) {{ *(.text) }} {region} .data {fixed} : {{ *(.data) }} {region} .tail : {{ *(.tail) }} {region} }}'
+                    self.link(script, *link_flags, reference=True, objects=('code.o', 'data.o'))
+                    expected = self.lmas()
+                    self.run_tool('objcopy', '-O', 'binary', 'image', 'expected.bin')
+                    self.link(script, *link_flags, objects=('code.o', 'data.o'))
+                    self.assertEqual(self.lmas(), expected, (bits, memory, fixed))
+                    self.run_tool('objcopy', '-O', 'binary', 'image', 'actual.bin')
+                    self.assertEqual((self.root / 'actual.bin').read_bytes(), (self.root / 'expected.bin').read_bytes())
 
 
 if __name__ == '__main__':

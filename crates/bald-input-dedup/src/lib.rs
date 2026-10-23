@@ -12,15 +12,34 @@ pub fn repeated_members(units: &mut Vec<RawInput<'_>>, object_bytes: u64) -> u64
     if object_bytes < 256 << 20 {
         return 0;
     }
-    dedup_members(units)
+    dedup_members(units, &mut [])
+}
+pub fn repeated_members_positioned(
+    units: &mut Vec<RawInput<'_>>,
+    object_bytes: u64,
+    positions: &mut [u32],
+) -> u64 {
+    if object_bytes < 256 << 20 {
+        return 0;
+    }
+    dedup_members(units, positions)
 }
 
 #[inline(never)]
-fn dedup_members(units: &mut Vec<RawInput<'_>>) -> u64 {
+fn dedup_members(units: &mut Vec<RawInput<'_>>, positions: &mut [u32]) -> u64 {
     let capacity = units.len();
     let mut seen = FxHashMap::default();
     let mut removed = 0u64;
+    let mut at = 0u32;
+    let mut kept = 0u32;
+    let mut next = 0;
     units.retain(|unit| {
+        while next < positions.len() && positions[next] <= at {
+            positions[next] = kept;
+            next += 1;
+        }
+        at += 1;
+        kept += 1;
         let RawInput::Member(member) = unit else {
             // Eager/whole-archive objects and LTO claims remain distinct.
             return true;
@@ -49,11 +68,13 @@ fn dedup_members(units: &mut Vec<RawInput<'_>>) -> u64 {
                     .read_until
                     .fetch_max(read_until, Ordering::Relaxed);
                 removed = removed.saturating_add(member.data.len() as u64);
+                kept -= 1;
                 false
             }
             Entry::Occupied(_) => true,
         }
     });
+    positions[next..].fill(kept);
     removed
 }
 
@@ -125,7 +146,12 @@ mod tests {
             RawInput::Lto(&lto),
             RawInput::Member(&repeated),
         ];
-        assert_eq!(repeated_members(&mut units, 256 << 20), 6);
+        let mut positions = [0, 1, 2, 3, 4, 5, 6, 7, 7];
+        assert_eq!(
+            repeated_members_positioned(&mut units, 256 << 20, &mut positions),
+            6
+        );
+        assert_eq!(positions, [0, 1, 1, 2, 3, 4, 5, 5, 5]);
         assert_eq!(units.len(), 5);
         assert!(matches!(&units[0], RawInput::Member(m) if std::ptr::eq(*m, &first)));
         // The kept copy is read again where its repeat was.

@@ -4,9 +4,9 @@ use super::{
     check_package_metadata, handle_z, push_defsym, read_symbol_list,
 };
 use bald_args_state::{ParseAction, PrintRequest};
-
 pub(super) struct State<'state, 'arg> {
     pub input: InputScope<'state, 'arg>,
+    pub input_position: usize,
     pub common: &'state mut CommonState,
     pub diagnostics: &'state mut DiagnosticsState,
     pub elf_dynamic: &'state mut ElfDynamicState,
@@ -16,7 +16,6 @@ pub(super) struct State<'state, 'arg> {
     pub optimization: &'state mut OptimizationState,
     pub pe: &'state mut PeArgs,
 }
-
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
@@ -217,12 +216,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-t" | "--trace" => state.common.trace = state.common.trace.saturating_add(1),
         // ld64: name the symbol that pulled each archive member in.
         "-why_load" | "-whyload" => state.macho.why_load = true,
-        // `-Ur` resolves a.out's constructor lists too; on ELF its default
-        // script differs from `-r`'s only by CONSTRUCTORS, which places
-        // nothing, so GNU ld writes the same object.
+        // ELF -Ur is -r: CONSTRUCTORS places no a.out constructor lists here.
         "-r" | "--relocatable" | "-i" | "-Ur" => state.common.relocatable = true,
         "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
-        "--defsym" => push_defsym(state.elf_dynamic, next(arg)?, state.common.lld)?,
+        "--defsym" => push_defsym(
+            state.elf_dynamic,
+            next(arg)?,
+            state.common.lld,
+            state.input_position,
+        )?,
         "-plugin" => state
             .elf_link
             .set_plugin(next("-plugin")?.to_string(), state.common.lld),
@@ -325,7 +327,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     }
     Ok(ParseAction::Handled)
 }
-
 fn pack_dyn_relocs(link: &mut ElfLinkState, mode: &str) -> Result<()> {
     link.z.android_packed_relocs = matches!(mode, "android" | "android+relr");
     link.z.pack_relative_relocs = match mode {
@@ -335,7 +336,6 @@ fn pack_dyn_relocs(link: &mut ElfLinkState, mode: &str) -> Result<()> {
     };
     Ok(())
 }
-
 /// A `-O` level: lld accepts 0 through 3 (larger values act as 3).
 fn opt_level(level: &str) -> Result<u8> {
     level

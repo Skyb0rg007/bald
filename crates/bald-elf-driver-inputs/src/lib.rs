@@ -3,12 +3,23 @@ use bald_args_common::{Input, InputKind};
 use bald_input as input;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_types::{ExpandedInputs, RawInput};
+use bald_resolve_defsym::JustSymbol;
 use bald_resolve_types as resolve;
+
+/// GNU's leading static switch also selects static executable output, unless
+/// a shared output or explicit interpreter policy selects dynamic output.
+pub fn static_output(args: &bald_args_elf::LinkArgs<'_, '_>) -> bool {
+    args.elf.linking.static_mode
+        && !args.elf.linking.ld_lld
+        && !args.common.shared
+        && !args.elf.layout.dynamic_linker_given
+        && !args.elf.layout.dynamic_linker.is_empty()
+}
 
 pub fn load_just_symbols(
     input_context: &InputContext<'_>,
     paths: &[String],
-) -> Result<Vec<(Vec<u8>, u64, bool)>> {
+) -> Result<Vec<JustSymbol>> {
     use std::path::Path;
     let mut out = Vec::new();
     for path in paths {
@@ -28,8 +39,8 @@ pub fn load_just_symbols(
     Ok(out)
 }
 
-/// Each global's name, value, and whether it is absolute (`SHN_ABS`).
-fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<(Vec<u8>, u64, bool)>> {
+/// Each global's name, address, type, size and source section classification.
+fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<JustSymbol>> {
     use bald_elf_abi::{Ehdr, Shdr, Sym};
     use bald_elf_types::{
         ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHT_DYNSYM, SHT_SYMTAB, STB_LOCAL,
@@ -94,7 +105,13 @@ fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<(Vec<u8>, u64, bool
             .position(|&byte| byte == 0)
             .with_context(|| format!("--just-symbols {path}: unterminated symbol name"))?;
         if end != 0 {
-            out.push((tail[..end].to_vec(), symbol.st_value, symbol.is_abs()));
+            out.push(JustSymbol {
+                name: tail[..end].to_vec(),
+                value: symbol.st_value,
+                absolute: symbol.is_abs(),
+                sym_type: symbol.sym_type(),
+                size: symbol.st_size,
+            });
         }
     }
     Ok(out)
@@ -190,7 +207,7 @@ pub fn check_shlib_undefined<'link>(
             resolve::Definition::Section(_)
                 | resolve::Definition::Common { .. }
                 | resolve::Definition::LinkerDefined
-                | resolve::Definition::Absolute(_)
+                | resolve::Definition::Absolute { .. }
         )
     };
     let defined = |name: &[u8]| resolution.lookup(name).is_some_and(|g| regular(&g.def));
@@ -447,7 +464,12 @@ pub fn append_dependent_libraries<'link>(
         ..roots
     };
     let command_inputs = &args.common.inputs;
-    let link_static = args.elf.linking.static_mode;
+    let link_static = static_output(args)
+        || args
+            .common
+            .inputs
+            .last()
+            .is_some_and(|input| input.link_static);
     let verbose = args.elf.linking.verbose;
     let library_directories = &args.common.lib_dirs;
     let mut seen = rustc_hash::FxHashSet::default();
@@ -508,7 +530,7 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     let (inputs, lib_dirs) = (&args.common.inputs, &args.common.lib_dirs);
     // LLD's -static is positional, just like -Bstatic. Keep the leading
     // switch separately for plugin policy and GNU's static-output selection.
-    let static_mode = args.elf.linking.static_mode && !args.elf.linking.ld_lld;
+    let static_mode = static_output(args);
     let expanded = if known_lengths {
         bald_input::expand_inputs_known_lengths_with_stats(
             input_context,
@@ -561,7 +583,7 @@ pub fn append_startup<'link>(
         context,
         &[input],
         &args.common.lib_dirs,
-        args.elf.linking.static_mode && !args.elf.linking.ld_lld,
+        static_output(args),
     )?;
     let shift = expanded
         .units
@@ -603,6 +625,7 @@ mod just_symbols_tests {
     use bald_elf_types::{
         ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHN_ABS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL,
     };
+    use bald_resolve_defsym::JustSymbol;
     use bytemuck::Zeroable;
 
     fn symbols_elf() -> Vec<u8> {
@@ -665,7 +688,13 @@ mod just_symbols_tests {
     fn preserves_non_utf8_symbol_names() {
         assert_eq!(
             parse_just_symbols("symbols", &symbols_elf()).unwrap(),
-            [(b"_\xff".to_vec(), 42, true)]
+            [JustSymbol {
+                name: b"_\xff".to_vec(),
+                value: 42,
+                absolute: true,
+                size: 0,
+                sym_type: 0
+            }]
         );
     }
 

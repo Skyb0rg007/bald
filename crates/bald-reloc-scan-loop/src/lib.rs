@@ -245,18 +245,18 @@ impl Site<'_> {
     pub fn module_tls_offset(&self, rtype: impl FnOnce() -> String) -> anyhow::Result<()> {
         match self.dso() {
             None => Ok(()),
-            Some(_) => Err(self.unresolvable_tls(&rtype())),
+            Some(_) => Err(Self::unresolvable_tls(self.cx.obj, self.si(), &rtype())),
         }
     }
 
     #[cold]
     #[inline(never)]
-    fn unresolvable_tls(&self, rtype: &str) -> anyhow::Error {
+    fn unresolvable_tls(obj: &ObjectFile, si: usize, rtype: &str) -> anyhow::Error {
         anyhow::anyhow!(
             "{}: unresolvable {rtype} relocation against symbol `{}`, a thread-local \
              another module defines: local-dynamic access needs one of this module's own",
-            self.cx.obj.name,
-            self.symbol_name()
+            obj.name,
+            bald_reloc_scan::symbol_name(obj, si)
         )
     }
 

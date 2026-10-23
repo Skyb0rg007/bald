@@ -113,8 +113,14 @@ pub enum Definition {
     Common { size: u64, align: u64 },
     /// Provided by the linker itself (e.g. __bss_start); value set after layout.
     LinkerDefined,
-    /// An absolute value injected via --defsym name=value (SHN_ABS).
-    Absolute(u64),
+    /// An absolute value with ELF metadata, from --defsym or --just-symbols.
+    Absolute {
+        value: u64,
+        size: u64,
+        sym_type: u8,
+        /// A GNU version-node symbol: exported at the base version.
+        version_name: bool,
+    },
     /// Weakly referenced but never defined; resolves to address 0.
     WeakUndef,
     /// Strongly referenced but undefined, where we expect every reference to

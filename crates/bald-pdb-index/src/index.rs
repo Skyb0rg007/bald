@@ -63,7 +63,15 @@ pub fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
     });
     let mut bitmap = [0u32; 129]; // 4096 buckets and the reserved free-chain bit
     let mut buckets = Vec::new();
-    let mut out = vec![0; 16];
+    // The fixed header/bitmap and at most one start per occupied bucket
+    // bound the output, so records never regrow and copy the whole buffer.
+    let capacity = entries
+        .len()
+        .checked_mul(8)
+        .and_then(|bytes| bytes.checked_add(532 + entries.len().min(4096) * 4))
+        .context("PDB hash stream size overflow")?;
+    let mut out = Vec::with_capacity(capacity);
+    out.resize(16, 0);
     let mut previous = None;
     for (i, (bucket, entry, _)) in order.iter().enumerate() {
         if previous != Some(*bucket) {
@@ -74,14 +82,11 @@ pub fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
             );
             previous = Some(*bucket);
         }
-        push32(
-            &mut out,
-            entry
-                .offset
-                .checked_add(1)
-                .context("PDB symbol offset overflow")?,
-        );
-        push32(&mut out, 1);
+        let offset = entry
+            .offset
+            .checked_add(1)
+            .context("PDB symbol offset overflow")?;
+        out.extend_from_slice(&(u64::from(offset) | (1u64 << 32)).to_le_bytes());
     }
     finish_hash_stream(out, bitmap, buckets)
 }
@@ -97,6 +102,7 @@ pub fn finish_hash_stream(
     let record_size = u32::try_from(out.len() - 16)?;
     put32(&mut out, 8, record_size);
     put32(&mut out, 12, u32::try_from(516 + buckets.len())?);
+    out.reserve(516 + buckets.len());
     for word in bitmap {
         push32(&mut out, word);
     }

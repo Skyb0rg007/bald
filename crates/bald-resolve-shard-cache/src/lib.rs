@@ -21,7 +21,7 @@ pub fn key(
     options: [bool; 3],
 ) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"elf-resolution-shard-v3");
+    key.bytes(b"elf-resolution-shard-v4");
     key.word(shard as u64);
     for option in options {
         key.word(option as u64);

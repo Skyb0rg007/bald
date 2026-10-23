@@ -159,6 +159,7 @@ impl Demands {
     pub fn absolute_word_or_canonical(&mut self, site: &Site<'_>) {
         self.absolute_word(site);
         if !site.shared()
+            && !site.cx.common.notext_words
             && let Some(g) = site.dso()
             && site.cx.obj.sections[site.shndx].sh_flags & SHF_WRITE == 0
         {
@@ -210,7 +211,7 @@ impl Demands {
         pic: bool,
         name: fn(u32) -> String,
     ) -> Result<()> {
-        if pic && site.moves() {
+        if pic && (site.moves() || site.cx.common.lld && site.interposable().is_some()) {
             return Err(pic_error(
                 name,
                 site.cx.obj,

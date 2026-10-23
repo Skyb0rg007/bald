@@ -195,8 +195,8 @@ pub mod undefined;
 
 /// Locate the regular input owning a definition for a DSO diagnostic.
 /// COMMON ownership is needed only on the non-exported diagnostic path.
-pub fn definition_file<'a, 'link>(
-    files: &'a [bald_input_types::FileRef<'link>],
+pub fn definition_file<'link>(
+    files: &[bald_input_types::FileRef<'link>],
     resolution: &bald_resolve_types::Resolution<'link>,
     id: bald_input_types::GlobalId,
 ) -> Option<bald_input_types::FileRef<'link>> {

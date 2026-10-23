@@ -1200,6 +1200,7 @@ dependencies = [
  "bald-llvm-deplibs",
  "bald-parallel-write",
  "bald-performance-policy",
+ "bald-resolve-defsym",
  "bald-resolve-extract",
  "bald-resolve-types",
  "bald-symbol-pattern",
@@ -3278,6 +3279,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-flags",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-layout-zero-to-bss",
@@ -4044,9 +4046,11 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-input-origin",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -10649,6 +10653,7 @@ dependencies = [
 name = "bald-resolve-group-passes"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
@@ -10775,6 +10780,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-name",
  "bald-input-types",
+ "bald-resolve-defsym",
  "bald-resolve-types",
  "bytemuck",
 ]
@@ -12477,6 +12483,7 @@ dependencies = [
  "bald-input-archive",
  "bald-wasm-archive",
  "bald-wasm-binary",
+ "bald-wasm-load-order",
  "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",

@@ -31,6 +31,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let execstack = opts.notes.execstack();
     let relocatable = opts.mode.relocatable();
     let script = opts.script;
+    let orphan_classes =
+        script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
     let naming = OrphanNaming::of(opts.keep_text_section_prefix, script, opts.mode.lld());
     let mut outsecs = OutSecs::default();
     let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
@@ -258,13 +260,23 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     Some(command) => {
                         outsecs.get_script_sec(name, shdr.sh_flags, shdr.sh_type, command)
                     }
-                    None => outsecs.get_sec_for(name, shdr.sh_flags, shdr.sh_type, opts.mode.lld()),
+                    None => match &orphan_classes {
+                        Some(classes) => classes.section(
+                            &mut outsecs,
+                            name,
+                            shdr.sh_flags,
+                            shdr.sh_type,
+                            opts.mode.lld(),
+                        ),
+                        None => {
+                            outsecs.get_sec_for(name, shdr.sh_flags, shdr.sh_type, opts.mode.lld())
+                        }
+                    },
                 }
             };
             let osec = &mut outsecs.secs[idx.index()];
             osec.inputs |= 1;
-            // Merge flags; a NOBITS output section becomes PROGBITS if any
-            // contributor has file contents.
+            // Merge flags and promote NOBITS when a contributor has contents.
             osec.flags |= shdr.sh_flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);
             if relocatable || shdr.sh_flags & SHF_MERGE != 0 || osec.entsize != 0 {
                 // Retain contributor flags and entsize for the final link,
@@ -334,9 +346,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
         }
         placements.push(file_placements);
     }
-    // The walk laid every output section out in input order. Where a script
-    // named the section, its input specs decide the order instead: replay
-    // the section's body over the contributions it collected.
+    // Replay script bodies over contributions packed in input order.
     let script_plans = match script {
         Some(sc) => apply_script_order(
             sc,

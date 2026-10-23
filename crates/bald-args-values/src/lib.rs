@@ -789,8 +789,14 @@ pub fn push_defsym(
     state: &mut bald_args_state::ElfDynamicState,
     text: &str,
     lld: bool,
+    position: usize,
 ) -> Result<()> {
     use bald_args_state::DefsymKind;
+    if !lld && let Some((name, _)) = text.split_once('=') {
+        state
+            .extraction_definitions
+            .push((name.trim().to_string(), position, false));
+    }
     match parse_defsym(text, lld)? {
         (n, DefsymRhs::Abs(v)) => {
             record_defsym(state, DefsymKind::Absolute, state.defsyms.len());

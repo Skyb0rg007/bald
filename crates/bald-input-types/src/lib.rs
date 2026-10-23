@@ -942,6 +942,8 @@ const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<RawIn
 /// archive groups. Routing can consume this without walking the flat vector a
 /// second time.
 pub struct ExpandedInputs<'link> {
+    /// Expanded-unit offset for each original command-line input.
+    pub input_positions: Vec<u32>,
     pub units: Vec<RawInput<'link>>,
     pub object_bytes: u64,
     /// Input files that turned out to be linker scripts, in link order.
