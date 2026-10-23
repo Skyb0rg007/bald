@@ -433,3 +433,20 @@ or with `gh workflow run`. Pushes, pull requests and schedules run nothing.
   invocation captured by `wasm-emscripten-measure.py`.
 - `wasm-lto-archive-corpus.py`: prepare a mostly-unused bitcode archive for
   memory and performance checks.
+
+The advanced LTO control tests need an on-disk LLVM helper for their installation,
+discovery, and failure fixtures, even when the linker has an embedded helper.
+`test-wasm.py` checks `BALD_LTO_ADAPTER` first, then the helper beside the tested
+binary. To enable these tests for a Linux release build:
+
+```sh
+cargo build --release --locked -p bald-wasm
+cargo run --locked -p bald-lto-build -- --output target/release/libbald-lto.so
+uv run --managed-python --script scripts/test-wasm.py target/release/bald-wasm
+```
+
+Use the tested binary's actual directory when selecting a custom target directory
+or profile; the helper builder otherwise defaults to `target/ci-test`. macOS uses
+`libbald-lto.dylib`, and Windows uses `bald-lto.dll`. A run without an available
+helper reports the advanced tests as skipped; check the skip count when recording
+validation results.
