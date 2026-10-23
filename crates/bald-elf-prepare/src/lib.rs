@@ -40,10 +40,10 @@ pub fn prepare_link_expanded<'link>(
         && !args.elf.checks_shlib_undefined();
     let keep_commons = !linking.fortran_common.unwrap_or(!linking.ld_lld);
     let lto_output_kind = match args.elf.output_kind {
-        ElfOutputKind::Executable => lto::OutputKind::Executable,
-        ElfOutputKind::Pie => lto::OutputKind::Pie,
-        ElfOutputKind::Shared => lto::OutputKind::Shared,
-        ElfOutputKind::Relocatable => lto::OutputKind::Relocatable,
+        ElfOutputKind::Executable => bald_link_lto_plugin::OutputKind::Executable,
+        ElfOutputKind::Pie => bald_link_lto_plugin::OutputKind::Pie,
+        ElfOutputKind::Shared => bald_link_lto_plugin::OutputKind::Shared,
+        ElfOutputKind::Relocatable => bald_link_lto_plugin::OutputKind::Relocatable,
     };
     let mut raw = copy_needed(input_context, args, raw)?;
     // What GNU ld loads for the shared libraries' DT_NEEDED, before the
@@ -89,8 +89,9 @@ pub fn prepare_link_expanded<'link>(
             raw,
             lto::RunOptions {
                 check_targets: check_bitcode_targets,
-                plugin: lto::PluginOptions {
+                plugin: bald_link_lto_plugin::PluginOptions {
                     path: args.elf.linking.plugin.as_deref(),
+                    previous: &args.elf.linking.plugins,
                     arguments: &args.elf.linking.plugin_opts,
                     output: &args.common.output_name,
                     kind: lto_output_kind,

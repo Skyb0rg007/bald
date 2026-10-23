@@ -207,3 +207,47 @@ fn lld_keeps_shared_beside_no_pie_and_refuses_it_with_pie() {
         OutputKind::Shared
     );
 }
+
+#[test]
+fn gnu_plugin_options_stay_with_the_plugin_they_follow() {
+    let args = parse_as(
+        "ld",
+        &[
+            "-plugin",
+            "gcc.so",
+            "-plugin-opt=first",
+            "-plugin",
+            "llvm.so",
+            "--plugin-opt",
+            "second",
+            "a.o",
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        args.elf.linking.plugins,
+        [("gcc.so".to_string(), vec!["first".to_string()])]
+    );
+    assert_eq!(args.elf.linking.plugin.as_deref(), Some("llvm.so"));
+    assert_eq!(args.elf.linking.plugin_opts, ["second"]);
+}
+
+#[test]
+fn lld_ignores_collect2_plugin_routing_but_keeps_llvm_options() {
+    let args = parse_as(
+        "ld.lld",
+        &[
+            "-plugin",
+            "gcc.so",
+            "-plugin-opt=/gcc/lto-wrapper",
+            "-plugin-opt=-fresolution=x",
+            "-plugin-opt=-pass-through=-lgcc",
+            "-plugin-opt=O2",
+            "a.o",
+        ],
+    )
+    .unwrap();
+    assert!(args.elf.linking.plugins.is_empty());
+    assert!(args.elf.linking.plugin.is_none());
+    assert_eq!(args.elf.linking.plugin_opts, ["O2"]);
+}

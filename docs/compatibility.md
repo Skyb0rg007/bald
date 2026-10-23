@@ -1431,7 +1431,13 @@ their own sections below.
 
 `-flto` inputs are linked through the compiler's linker plugin
 (`ld-plugin.h`: GCC's `liblto_plugin`, LLVM's `LLVMgold`); bald drives the
-plugin and splices in the result. `--plugin-opt` passes plugin options.
+plugin and splices in the result. In GNU mode multiple `-plugin` entries
+are tried in order, and each `--plugin-opt` belongs to the preceding plugin.
+GCC and LLVM IR may coexist; references between their generated objects keep
+the original definitions visible. Repeating the same plugin is diagnosed.
+In ld.lld mode compiler-driver `-plugin` selection and GCC collect2's
+`lto-wrapper`, `-fresolution=` and `-pass-through=` options are ignored;
+LLVM LTO tuning options still apply.
 With no `-plugin`, bald finds the compiler's plugin itself (GCC's for GCC IR,
 LLVMgold for bitcode) only when an input is IR with no machine code; fat
 (`-ffat-lto-objects`) objects otherwise link from their machine code, as in
@@ -1472,12 +1478,16 @@ drivers pass their own plugin anyway.
   ld (lld appends them), so `.init_array` and other section contents follow
   GNU ld's order. References that code generation adds (library calls such
   as `memset`) are read after every input, as GNU ld's rescan and lld read
-  them: they bind to a shared library defining the name, one linked
+  them, after the original IR references have completed extraction. They
+  bind to a shared library defining the name, one linked
   `--as-needed` included (as in lld, which then needs it), rather than
   extracting an earlier archive's member; the IR's own references extract
   what they did before the plugin ran, even those code generation removed
   or made weak. In GNU mode a reference codegen made weak stays WEAK in
   the output, as with GNU ld; ld.lld mode restores its strong binding.
+- GNU mode keeps a shared library needed by strong IR references before
+  optimization, even if optimization eliminates those references. ld.lld
+  mode determines as-needed liveness from the generated objects.
 - An IR definition a shared library on the line references (strongly or
   weakly) stays exported, as in GNU ld and lld: the plugin is told it
   prevails non-IR-only, and the definition goes to `.dynsym`.
