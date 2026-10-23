@@ -390,6 +390,19 @@ class WasmTests(unittest.TestCase):
                     output = self.link([output], '--export=result', linker=LLD)
                     self.assertEqual(self.execute(output, 'e.result()'), 42)
 
+    def test_z7_stdout_staged_data(self):
+        obj = self.obj('stdout_large', 'unsigned char payload[2*1024*1024]={1};'
+                       'int result(void){return payload[0]+41;}')
+        for linker in [BINARY, LLD]:
+            result = subprocess.run([str(linker), '--no-entry', '--export=result',
+                                     str(obj), '-o', '-'], cwd=self.dir, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            output = self.dir/'stdout-large.wasm'
+            output.write_bytes(result.stdout)
+            self.assertGreater(len(result.stdout), 2*1024*1024)
+            self.assertEqual(self.execute(output, 'e.result()'), 42)
+            self.assertFalse((self.dir/'-').exists())
+
     def test_z7_print_map_overrides_map_file_in_either_order(self):
         obj = self.obj('map_precedence', 'int result(void){return 42;}')
         for linker in [BINARY, LLD]:
@@ -458,6 +471,60 @@ class WasmTests(unittest.TestCase):
         for linker in [BINARY, LLD]:
             output = self.link([obj, stub, archive], '--export=result', linker=linker)
             self.assertEqual(self.execute(output, 'e.glue()', '{env:{host:()=>0}}'), 42)
+
+    def test_z7_partial_legacy_indirect_and_explicit_table_symbols(self):
+        table = self.assembled('explicit_table',
+            '.tabletype tab, externref\n.globl tab\ntab:\n', '-mreference-types')
+        # MVP objects have no explicit indirect-table symbol.
+        caller = self.obj('legacy_table', 'int plus(int x){return x+1;}'
+                          'int (*volatile ptr)(int)=plus; int result(void){return ptr(41);}',
+                          '-mno-reference-types')
+        # New assemblers emit table symbols and table-number relocations even
+        # with reference-types disabled. Strip both to model the old MVP ABI.
+        yaml = run('obj2yaml', caller).stdout
+        yaml = re.sub(r'      - Type: +R_WASM_TABLE_NUMBER_LEB\n'
+                      r'        Index: +\d+\n        Offset: +[^\n]+\n', '', yaml)
+        yaml = re.sub(r'      - Index: +3\n        Kind: +TABLE\n'
+                      r'        Name: +__indirect_function_table\n'
+                      r'        Flags: +[^\n]+\n        Table: +0\n', '', yaml)
+        legacy = self.dir/'legacy.yaml'
+        legacy.write_text(yaml)
+        run('yaml2obj', legacy, '-o', caller)
+        for producer in [BINARY, LLD]:
+            partial = self.partial([table, caller], linker=producer)
+            for consumer in [BINARY, LLD]:
+                output = self.link([partial], '--export=result', linker=consumer)
+                self.assertEqual(self.execute(output, 'e.result()'), 42)
+
+    def test_z7_pic_relative_relocations_with_dynamic_got(self):
+        for wide in [False, True]:
+            pointer = 'i64' if wide else 'i32'
+            source = '.functype target () -> (i32)\n.globl target\ntarget:\n'
+            source += '.functype target () -> (i32)\ni32.const 42\nend_function\n'
+            for name, instruction in [('mem_offset', f'{pointer}.const value@MBREL'),
+                                      ('mem_got', 'global.get value@GOT'),
+                                      ('table_offset', f'{pointer}.const target@TBREL'),
+                                      ('table_got', 'global.get target@GOT'),
+                                      ('tls_offset', f'{pointer}.const tls_value@TLSREL'),
+                                      ('tls_got', 'global.get tls_value@GOT@TLS')]:
+                source += (f'.section .text.{name},"",@\n.globl {name}\n{name}:\n'
+                           f'.functype {name} () -> ({pointer})\n{instruction}\nend_function\n')
+            source += ('.section .data.value,"",@\n.globl value\n.p2align 2\nvalue:\n'
+                       '.int32 42\n.size value, 4\n.section .tdata.tls_value,"T",@\n'
+                       '.globl tls_value\n.p2align 2\ntls_value:\n.int32 21\n.size tls_value, 4\n')
+            obj = self.assembled('relative_got', source,
+                                 *(['--target=wasm64'] if wide else []), '-matomics', '-mbulk-memory')
+            for linker in [BINARY, LLD]:
+                output = self.link([obj], '--shared', '--export-all', '--extra-features=atomics,bulk-memory',
+                                   *(['-mwasm64'] if wide else []), linker=linker)
+                self.assertEqual(self.shared_execute(output,
+                    '[Number(a.mem_got())-Number(a.mem_offset()),'
+                    ' Number(b.mem_got())-Number(b.mem_offset()),'
+                    ' Number(a.tls_offset())===Number(a.tls_value.value),'
+                    ' Number(b.tls_offset())===Number(b.tls_value.value),'
+                    ' Number(a.table_offset()), Number(b.table_offset()),'
+                    ' table.get(tableIndex(Number(a.table_got())))()]', memory64=wide),
+                    [4096,8192,True,True,0,0,42])
 
     def setUp(self):
         self.node_flags = []

@@ -240,7 +240,9 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             ensure!(
                 debug
                     || !target.is_some_and(|r| dynamic_got.contains_key(&r))
-                    || matches!(r.kind, 0 | 7 | 13 | 20),
+                    || matches!(r.kind, 0 | 7 | 13 | 20)
+                    || (matches!(r.kind, 11 | 12 | 17 | 21 | 23 | 24 | 25)
+                        && target.is_some_and(|r| !objects[r.0].symbols[r.1].undefined())),
                 "dynamic data import requires a GOT relocation; compile input with -fPIC"
             );
             if matches!(r.kind, 7 | 13) && target.is_some_and(|r| got.contains_key(&r)) {
