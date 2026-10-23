@@ -58,19 +58,29 @@ identity is checked against libLTO. Explicit helper paths (`--lto-adapter`,
 to load, or whose recorded SHA-256 differs, is an error. `--verbose` reports
 the selected manifest.
 
-A libLTO that bald found rather than was given (the one beside Clang, or a
-newer LLVM's for newer bitcode) usually has no helper. When that LLVM's
-development files are installed (`llvm-config`, headers and a shared
+A selected libLTO may have no matching helper, including one selected with
+`--lto-library`. When that LLVM's development files are installed
+(`llvm-config`, headers and a shared
 libLLVM, as in Debian's `llvm-<major>-dev`) with its `clang++`, bald builds
 the helper from the sources it carries into `$XDG_CACHE_HOME/bald/lto/built`,
 the first time a link needs it (about ten seconds), and later links load
 it. A lock makes concurrent links build it once; it is published by an
 atomic rename after it compiles and is checked against the loaded LLVM. The
 entry is keyed by the LLVM runtime, libLTO's path and the helper sources.
-Without those files the link fails naming libLTO, the reason, the
+A cached helper is checked and reused before looking for development files;
+later links need the LLVM runtime, but no longer need the SDK or `clang++`.
+With neither a matching helper nor those files, the link fails naming libLTO, the reason, the
 `bald-lto-build` command that installs a helper in the linker's directory, and
-the `cargo install` command for `bald-lto-build` itself. A named
-`--lto-library` gets no helper built.
+the `cargo install` command for `bald-lto-build` itself. An explicit
+`--lto-library` remains the selected runtime; building its helper does not
+substitute another LLVM installation.
+
+Automatic selection cannot make an older LLVM read newer or incompatible
+vendor bitcode. Such inputs still need a compatible runtime. A standalone
+Cargo-installed bald also needs that runtime installed; if no matching helper
+is available, its first link needs the development files described above.
+The packaged installations below carry both the runtime and its helper and
+avoid those setup requirements, within the packaged LLVM's bitcode support.
 
 ## Building from source
 

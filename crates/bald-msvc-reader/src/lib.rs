@@ -604,6 +604,15 @@ impl Reader<'_, '_> {
         self.charge(n?)
     }
     fn symbol_inner(&mut self) -> Result<Name> {
+        if self.eat(b".?") {
+            let cv = self.cv()?;
+            let ty = self.ty()?;
+            if self.pos != self.full_len {
+                return None;
+            }
+            let ty = self.state.arena.qualify(ty, cv);
+            return self.render(ty, Name::Static("`RTTI Type Descriptor Name'"));
+        }
         self.expect(b"?")?;
         if self.eat(b"?@") {
             let start = self.pos - 3;

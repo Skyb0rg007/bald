@@ -317,7 +317,7 @@ fn relocatable_output_gc_icf_and_emit_relocs() {
     let text = |path: &str| {
         let out = format!("{path}.text");
         t.tool("objcopy", &["-O", "binary", "-j", ".text", path, &out]);
-        std::fs::read(&out).unwrap()
+        std::fs::read(t.path(&out)).unwrap()
     };
     assert_eq!(text("r.o"), text("gnu.o"));
     t.cc(&["-pthread", "-o", "linked", "r.o"]);

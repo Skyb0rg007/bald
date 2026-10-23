@@ -45,6 +45,7 @@ pub fn allocate(objects: &mut [MachoObject], demangle: bool) -> Result<()> {
                     offset: 0,
                     align_pow2: 0,
                     flags: S_ZEROFILL,
+                    alignment_offset: 0,
                     input_section: InputSectionId::from_usize_unchecked(index),
                     relocs: Vec::new(),
                     rewritten: None,

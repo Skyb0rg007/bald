@@ -4,7 +4,7 @@ use bald_macho_types::CPU_TYPE_ARM64;
 use bald_relink_reuse::Key;
 pub fn key(objects: &[MachoObject<'_>], policy: &[u8], contents: bool) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"macho-atom-graph-v4");
+    key.bytes(b"macho-atom-graph-v5");
     key.bytes(policy);
     key.word(u64::from(contents));
     key.word(objects.len() as u64);
@@ -26,6 +26,7 @@ pub fn key(objects: &[MachoObject<'_>], policy: &[u8], contents: bool) -> [u8; 1
             key.word(section.addr);
             key.word(section.size);
             key.word(section.align_pow2 as u64);
+            key.word(section.alignment_offset);
             key.word(section.flags as u64);
             key.bytes(bytemuck::cast_slice(&section.relocs));
             if contents || matches!(section.sectname.as_str(), "__eh_frame" | "__compact_unwind") {

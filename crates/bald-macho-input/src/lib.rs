@@ -127,6 +127,8 @@ pub struct MachoSection {
     pub offset: u32,
     /// Alignment as a power-of-two exponent (e.g. 4 ⇒ 16-byte).
     pub align_pow2: u32,
+    /// Atom offset within its original input section, for alignment congruence.
+    pub alignment_offset: u64,
     pub flags: u32,
     /// Original section identity, preserved when this section splits into atoms.
     /// Atoms from one original section share an output segment and section name.
@@ -139,16 +141,14 @@ pub struct MachoSection {
     pub rewritten: Option<Vec<u8>>,
 }
 
-// The original-section identity occupies existing padding on 64-bit hosts.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 128] = [(); std::mem::size_of::<MachoSection>()];
+const _: [(); 136] = [(); std::mem::size_of::<MachoSection>()];
 
 #[derive(Clone, Copy, Debug)]
 pub struct MachoLoh {
     pub kind: u8,
     pub args: [u64; 3],
 }
-
 impl MachoSection {
     /// Padding needed to preserve this atom's original alignment modulus.
     /// Input exponents have already been checked to be below 32.
@@ -158,7 +158,7 @@ impl MachoSection {
         {
             0
         } else {
-            self.addr
+            self.alignment_offset
         };
         modulus.wrapping_sub(address) & ((1u64 << self.align_pow2) - 1)
     }
@@ -301,6 +301,7 @@ impl MachoObject<'_> {
             offset: 0,
             align_pow2: 0,
             flags: S_ATTR_PURE_INSTRUCTIONS,
+            alignment_offset: 0,
             input_section: InputSectionId::from_u32(0),
             relocs: Vec::new(),
             rewritten: None,
@@ -538,6 +539,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                             _ => sc.align,
                         },
                         flags: sc.flags,
+                        alignment_offset: 0,
                         input_section: InputSectionId::from_u32(
                             u32::try_from(sections.len()).context("too many Mach-O sections")?,
                         ),

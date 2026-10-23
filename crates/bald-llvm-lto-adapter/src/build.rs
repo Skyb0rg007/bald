@@ -1,6 +1,6 @@
 //! Build the helper for an installed LLVM the first time a link needs it.
 //!
-//! A libLTO that discovery found (say, for bitcode from a newer LLVM than
+//! A selected libLTO (say, for bitcode from a newer LLVM than
 //! the build SDK) has no helper beside it unless someone built one. When
 //! that LLVM's development files are installed (llvm-config, headers and a
 //! shared libLLVM) with its clang++, bald compiles the helper from the
@@ -60,6 +60,35 @@ pub(crate) fn helper(
     let release = version.strip_prefix("LLVM version ").unwrap_or(version);
     let major = crate::adapter::llvm_major(version).context("cannot determine libLTO version")?;
     let library = library.canonicalize()?;
+    let mut key = format!("{version}\0{}\0", library.display()).into_bytes();
+    for (name, text) in bald_lto_build_lib::sources::SOURCES {
+        key.extend_from_slice(name.as_bytes());
+        key.push(0);
+        key.extend_from_slice(text.as_bytes());
+    }
+    let hash: String = bald_sha256::sha256(&key)[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let name = format!(
+        "{}bald-lto-{major}{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    // Defer cache errors until an SDK is available: Mach-O can use libLTO
+    // without a helper when neither a cached helper nor an SDK is available.
+    let path = (|| -> Result<PathBuf> {
+        let cache = bald_lto_built::builtin::private_directory()?.join("built");
+        bald_lto_built::builtin::create_private(&cache)?;
+        let directory = cache.join(format!("llvm-{major}-{hash}"));
+        bald_lto_built::builtin::create_private(&directory)?;
+        Ok(directory.join(name))
+    })();
+    if let Ok(path) = &path {
+        if path.is_file() && Compiler::open(path, runtime).is_ok() {
+            return Ok(Ok(path.clone()));
+        }
+    }
     let Some(prefix) = library.parent().and_then(Path::parent) else {
         return Ok(Err(format!(
             "{} has no installation prefix",
@@ -78,35 +107,12 @@ pub(crate) fn helper(
         Ok(cxx) => cxx,
         Err(why) => return Ok(Err(why)),
     };
-    let mut key = format!("{version}\0{}\0", library.display()).into_bytes();
-    for (name, text) in bald_lto_build_lib::sources::SOURCES {
-        key.extend_from_slice(name.as_bytes());
-        key.push(0);
-        key.extend_from_slice(text.as_bytes());
-    }
-    let hash: String = bald_sha256::sha256(&key)[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let cache = bald_lto_built::builtin::private_directory()?.join("built");
-    bald_lto_built::builtin::create_private(&cache)?;
-    let directory = cache.join(format!("llvm-{major}-{hash}"));
-    bald_lto_built::builtin::create_private(&directory)?;
-    let name = format!(
-        "{}bald-lto-{major}{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
-    let path = directory.join(name);
-    let ready = || path.is_file() && Compiler::open(&path, runtime).is_ok();
-    if ready() {
-        return Ok(Ok(path));
-    }
-    // One link builds; the others wait here, then load what it published.
+    let path = path?;
+    let directory = path.parent().unwrap();
     let lock = std::fs::File::create(directory.join("lock"))?;
     lock.lock()
         .with_context(|| format!("locking {}", directory.display()))?;
-    if ready() {
+    if path.is_file() && Compiler::open(&path, runtime).is_ok() {
         return Ok(Ok(path));
     }
     eprintln!(

@@ -521,7 +521,7 @@ fn i386_dynamic_executable_runs_against_glibc() {
 }
 
 /// A non-PIC object's R_386_32 in `.text` needs a text relocation in a PIE:
-/// refused by default, as ld.lld does, and loaded with DT_TEXTREL under
+/// refused under `-z text`, and loaded with DT_TEXTREL under
 /// `-z notext`.
 #[test]
 fn i386_text_relocations_need_z_notext() {
@@ -552,7 +552,7 @@ fn i386_text_relocations_need_z_notext() {
     object32(&main_src, &main, &["-fPIE"]);
 
     let exe = t.path("textrel");
-    for options in [&[][..], &["-z", "notext", "-z", "text"]] {
+    for options in [&["-z", "text"][..], &["-z", "notext", "-z", "text"]] {
         let out = try_link_glibc32(&glibc, &exe, true, options, &[&main, &get]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
@@ -2204,7 +2204,7 @@ fn i386_pc_relative_references_to_ifuncs_are_refused_in_pic() {
 /// which only PIC callers set up, so the call cannot go there (bald once
 /// linked it silently, and the program crashed). As GNU ld and lld do, the
 /// loader fills the call instead, with a dynamic R_386_PC32: a text
-/// relocation, refused unless `-z notext`. The same code links and runs as
+/// relocation, refused under `-z text`. The same code links and runs as
 /// a position-dependent executable, and -fPIE code as a PIE.
 #[test]
 fn i386_non_pic_calls_into_a_shared_library_are_text_relocations_in_a_pie() {
@@ -2228,7 +2228,7 @@ fn i386_non_pic_calls_into_a_shared_library_are_text_relocations_in_a_pie() {
     object32(&src, &nopie, &["-O1", "-fno-pie"]);
     object32(&src, &pie, &["-O1", "-fPIE"]);
 
-    let out = try_link_glibc32(&glibc, &t.path("bad"), true, &[], &[&nopie]);
+    let out = try_link_glibc32(&glibc, &t.path("bad"), true, &["-z", "text"], &[&nopie]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         !out.status.success()

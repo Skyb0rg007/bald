@@ -635,7 +635,7 @@ their own sections below.
 - Undefined weak references are left for the loader (in `.dynsym`) whenever
   there is one, as GNU ld does; a word in writable data naming one is a
   symbolic relocation the loader fills, as in lld (ppc64's `.toc` words for
-  crtstuff's `_ITM_*` hooks among them). An x86-64 or RISC-V
+  crtstuff's `_ITM_*` hooks among them). An x86-64, RISC-V or LoongArch
   position-dependent executable is the exception: there the words and code
   that name one take 0 (plus the addend) with no dynamic relocation, and
   only GOT entries and calls stay the loader's, as in GNU ld and LLD 23
@@ -2641,10 +2641,12 @@ and data exports, rebasing).
   helper together; put its `bin` first on `PATH`.
   It is searched beside libLTO, in its adjacent `bin`, beside bald and on
   `PATH`, then tries the Cargo-built embedded helper from a private content-hashed
-  cache; `--lto-adapter PATH` overrides. For a libLTO bald found itself (such
-  as a newer LLVM's for newer bitcode) with none of these, bald builds the
+  cache; `--lto-adapter PATH` overrides. For a selected libLTO (including an
+  explicit `--lto-library`) with none of these, bald builds the
   helper once into that cache when the LLVM's development files and
-  `clang++` are installed, and otherwise says how to build it. A discovered
+  `clang++` are installed, and otherwise says how to build it. A previously
+  built helper is reused without those development files; its LLVM runtime
+  must still be installed. A discovered
   helper that does not load with libLTO (built for another LLVM, or for
   another build of the same release so that libLLVM lacks a symbol it
   needs) is skipped; `--verbose` reports each one, and the error when

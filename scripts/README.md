@@ -7,6 +7,17 @@ tools and managed interpreter; `scripts/setup.sh` provisions them.
 The directory is flat: scripts call one another by stable `scripts/<name>`
 paths, and the filename prefixes are the catalog (see [Families](#families)).
 
+The Linux test toolchains serve different roles. The pinned Rust toolchain
+supplies LLD 23.1.1 for reference comparisons. Clang/LLVM 18 supplies the native
+LTO development SDK and profiling runtime, while selected fixtures need Clang
+and LLVM tools 22 (LoongArch PCADD and CFGuard). Exact GNU
+script-layout comparisons use binutils 2.44; Ubuntu 24.04's `ld` is 2.42 and
+has different layout rules. `scripts/provision-test-env.sh` provisions these
+tools. `scripts/nightly.sh OUT suite llvm22` selects the matching tools for each
+stage, using its provisioned `env.sh` and `BALD_REFERENCE_GNU_LD` override.
+Build the test binaries with the native SDK before running the LLVM 22 stage;
+the runner changes PATH only while executing those fixtures.
+
 ## Main entry points
 
 | Task | Command | Purpose |

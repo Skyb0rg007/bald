@@ -152,6 +152,7 @@ mod tests {
             offset: 0,
             align_pow2: 3,
             flags,
+            alignment_offset: 0,
             input_section: InputSectionId::from_usize_unchecked(0),
             relocs: Vec::new(),
             rewritten: None,

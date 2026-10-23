@@ -94,7 +94,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
     }
 
     /// Record every discovery probe so installing an adapter defeats null reuse.
-    /// With `build_missing` (libLTO was found, not named), a missing helper
+    /// With `build_missing`, a missing helper
     /// is built with libLTO's own LLVM when its development files allow.
     /// `verbose` reports each discovered helper skipped.
     pub fn adapter(

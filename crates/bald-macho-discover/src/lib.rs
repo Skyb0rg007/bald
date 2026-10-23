@@ -651,6 +651,7 @@ mod tests {
                     .sym_sect
                     .push(InputSectionId::from_usize_unchecked(0));
                 object.sections.push(MachoSection {
+                    alignment_offset: 0,
                     input_section: InputSectionId::from_usize_unchecked(object.sections.len()),
                     segname: "__DATA".into(),
                     sectname: "__data".into(),
@@ -757,6 +758,7 @@ mod tests {
             })
             .collect();
         object.sections.push(MachoSection {
+            alignment_offset: 0,
             input_section: InputSectionId::from_usize_unchecked(object.sections.len()),
             segname: "__DATA".into(),
             sectname: "__data".into(),
@@ -826,6 +828,7 @@ mod tests {
         header[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
         let mut object = parse_bytes("unwind-counts.o".into(), &header).unwrap();
         let section = |name: &str, size, flags, relocs| MachoSection {
+            alignment_offset: 0,
             input_section: InputSectionId::from_u32(0),
             segname: "__TEXT".into(),
             sectname: name.into(),

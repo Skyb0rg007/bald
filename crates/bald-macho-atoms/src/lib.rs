@@ -460,6 +460,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
                 },
                 align_pow2: align,
                 flags: sec.flags,
+                alignment_offset: sec.alignment_offset + start,
                 input_section: sec.input_section,
                 relocs: Vec::new(),
             });
@@ -588,6 +589,7 @@ mod tests {
                     offset: 0,
                     align_pow2: 0,
                     flags: 0,
+                    alignment_offset: 0,
                     input_section: InputSectionId::from_u32(0),
                     relocs: vec![],
                     rewritten: None,
@@ -640,6 +642,7 @@ mod tests {
                 offset: 32,
                 align_pow2: 2,
                 flags: S_ATTR_PURE_INSTRUCTIONS,
+                alignment_offset: 0,
                 input_section: InputSectionId::from_u32(0),
                 relocs: vec![RelocationInfo {
                     r_address: 8,

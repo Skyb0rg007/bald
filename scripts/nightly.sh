@@ -63,13 +63,12 @@ fi
 stages=("$@")
 [ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld gnu-ld-cross gold ld64-cross rad mold wild fuzz)
 
-# Cases whose inputs need clang 22 (LoongArch PCADD and s390x GOTENT
-# relocations, CFGuard feature symbols); clang 22 in turn lacks the clang 18
+# Cases whose inputs need clang 22 (LoongArch PCADD and
+# CFGuard feature symbols); clang 22 in turn lacks the clang 18
 # profiling runtime the rest assume.
 llvm22_tests=(
   loongarch32_runtime_weak_tls_pcadd_pairs_reach_their_got_slots
   loongarch_pcadd_checks_high_part_carry_before_truncation
-  s390x_absolute_globals_keep_their_got_load_in_moving_images
   x64_guard_entry_metadata
   arm64_guard_entry_metadata
   i386_guard_entry_metadata

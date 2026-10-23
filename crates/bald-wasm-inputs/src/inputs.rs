@@ -93,18 +93,6 @@ pub const PARSE_MIN_BYTES: usize = 256 * 1024;
 mod archive_pool_tests {
     #[test]
     fn serial_archive_expansion_keeps_parallel_identities_and_first_error() {
-        let storage = bald_input_storage::LinkStorage::default();
-        let context = bald_input_load::InputContext::new(
-            &storage,
-            bald_input_cache_state::CacheHandles::new(None).recorder(),
-            false,
-            false,
-            None,
-        );
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(8)
-            .build()
-            .unwrap();
         let mut bytes = bald_ar::ARCHIVE_MAGIC.to_vec();
         let mut offsets = Vec::new();
         for index in 0..80u8 {
@@ -117,6 +105,22 @@ mod archive_pool_tests {
             bytes.extend_from_slice(header.as_bytes());
             bytes.extend_from_slice(&[index, 0, 1, b'\n']);
         }
+        let mut damaged = bytes.clone();
+        for index in [1, 70] {
+            damaged[offsets[index] + 58] = b'!';
+        }
+        let storage = bald_input_storage::LinkStorage::default();
+        let context = bald_input_load::InputContext::new(
+            &storage,
+            bald_input_cache_state::CacheHandles::new(None).recorder(),
+            false,
+            false,
+            None,
+        );
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(8)
+            .build()
+            .unwrap();
         let parallel = pool
             .install(|| {
                 bald_input_archive::parse_archive_with_unique_names(
@@ -140,10 +144,6 @@ mod archive_pool_tests {
             assert_eq!(serial.data, parallel.data);
             assert_eq!(serial.data[0], index as u8);
             assert!(serial.name.contains(&format!("at {}:", offsets[index])));
-        }
-        let mut damaged = bytes.clone();
-        for index in [1, 70] {
-            damaged[offsets[index] + 58] = b'!';
         }
         let parallel = pool
             .install(|| {

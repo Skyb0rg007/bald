@@ -746,7 +746,7 @@ fn exidx_entries_merge_as_gnu_ld_merges_them() {
         let mut entries: Vec<String> = unwind
             .lines()
             .filter(|line| line.starts_with("0x"))
-            .map(|line| line.split_once(' ').unwrap().1.to_string())
+            .map(|line| line.split_once(": ").unwrap().1.to_string())
             .collect();
         entries.dedup();
         entries
@@ -1493,10 +1493,9 @@ fn cortex_a8_scan_follows_calls_through_the_plt() {
         t.bald_ok(&args);
         let site = (t.symbol("a8r", "_start").unwrap() & !1) + 0xffe;
         let insn = text_word(&t, "a8r", site);
-        // The call stays a `bl`, as GNU ld keeps it: to g's PLT entry, to g,
-        // or to a stub that goes on to g.
-        assert_eq!(insn & 0xd000_f800, 0xd000_f000, "{flags:?}: {insn:#x}");
-        let target = thumb_bl_target(insn, site);
+        // Calls to the ARM PLT use BLX; calls to Thumb code or a stub use BL.
+        assert_eq!(insn & 0xc000_f800, 0xc000_f000, "{flags:?}: {insn:#x}");
+        let target = thumb_call_target(insn, site);
         let plt = t.readelf(&["-SW"], "a8r").lines().find_map(|line| {
             let fields: Vec<&str> = line.split_once(']')?.1.split_whitespace().collect();
             (*fields.first()? == ".plt").then_some(())?;
@@ -1509,13 +1508,18 @@ fn cortex_a8_scan_follows_calls_through_the_plt() {
     }
 }
 
-/// Where the Thumb `bl` read by `text_word` at `at` goes.
-fn thumb_bl_target(word: u32, at: u64) -> u64 {
+/// Where the Thumb BL or BLX read by `text_word` at `at` goes.
+fn thumb_call_target(word: u32, at: u64) -> u64 {
     let (first, second) = (word & 0xffff, word >> 16);
     let s = (first >> 10) & 1;
     let (i1, i2) = (!((second >> 13) & 1 ^ s) & 1, !((second >> 11) & 1 ^ s) & 1);
     let raw = s << 24 | i1 << 23 | i2 << 22 | (first & 0x3ff) << 12 | (second & 0x7ff) << 1;
-    (at + 4).wrapping_add_signed(i64::from((raw << 7) as i32 >> 7))
+    let pc = if second & 0x1000 == 0 {
+        (at + 4) & !3
+    } else {
+        at + 4
+    };
+    pc.wrapping_add_signed(i64::from((raw << 7) as i32 >> 7))
 }
 
 #[test]
@@ -2373,7 +2377,7 @@ fn thunks_open_at_boundaries_off_a_word() {
     t.tool("as", &["th.s", "-o", "th.o"]);
     t.write(
         "th.ld",
-        "MEMORY { ROM (rx) : ORIGIN = 0x10000, LENGTH = 64M }\n\
+        "ENTRY(_start)\nMEMORY { ROM (rx) : ORIGIN = 0x10000, LENGTH = 64M }\n\
          SECTIONS {\n  .text : { *(.text.a) *(.text.big1) *(.text.mid) *(.text.big2) \
          *(.text.b) . = ALIGN(0x1000); _etext = .; } > ROM\n  .rodata : { LONG(7) } > ROM\n}\n",
     );

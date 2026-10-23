@@ -75,7 +75,6 @@ impl T {
                 CLANG_TARGET,
                 "-mfpu=64",
                 "-mabi=ilp32d",
-                "-mtls-dialect=trad",
                 "-O2",
                 "-ffreestanding",
                 "-fno-builtin",

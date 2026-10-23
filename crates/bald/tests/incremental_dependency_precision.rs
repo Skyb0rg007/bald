@@ -95,10 +95,12 @@ fn chroot_rename_checks_the_actual_input_kind() {
         );
     }
     // A genuine rooted object rename remains eligible for a null link even
-    // when neither logical path exists on the host.
-    let old = dir.join("old.o");
-    let new = dir.join("new.o");
+    // when neither logical path exists on the host. Keep the basename so
+    // the synthesized FILE symbol does not itself require an output edit.
+    let old = dir.join("old/start.o");
+    let new = dir.join("new/start.o");
     for object in [&old, &new] {
+        std::fs::create_dir_all(rooted(object).parent().unwrap()).unwrap();
         std::fs::copy(dir.join("start.o"), rooted(object)).unwrap();
     }
     for (step, object) in [&old, &new].into_iter().enumerate() {

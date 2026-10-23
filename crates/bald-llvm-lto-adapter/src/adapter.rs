@@ -111,8 +111,8 @@ pub struct Options {
     /// Native resolution may keep the first of duplicate strong definitions.
     pub force_multiple: bool,
     pub helper: Option<PathBuf>,
-    /// libLTO was found rather than named: when no helper matches it, build
-    /// one with its LLVM's development files (see `build`).
+    /// When no helper matches libLTO, build one with the selected LLVM's
+    /// development files (see `build`), including for an explicit library.
     pub build_missing: bool,
     /// Report each discovered helper that is skipped, and why.
     pub verbose: bool,

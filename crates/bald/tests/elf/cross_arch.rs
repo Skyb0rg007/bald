@@ -367,7 +367,7 @@ fn local_exec_tls_against_a_library_thread_local_is_refused() {
 /// reference to its symbol, on the targets whose scanners once missed it
 /// (and panicked writing its record).
 #[test]
-fn weak_undefined_words_are_bound_at_run_time() {
+fn weak_undefined_words_follow_target_runtime_binding_defaults() {
     if !x86_64_host() {
         return;
     }
@@ -400,7 +400,16 @@ fn weak_undefined_words_are_bound_at_run_time() {
         build(&["-O1", "-fPIC", "-shared", "hook.c", "-o", "libhook.so"]);
         for flags in [["-no-pie", "-fno-pie"], ["-pie", "-fPIE"]] {
             build(&[flags[0], flags[1], "-O1", "m.c", "-o", "m"]);
-            for (preload, expected) in [(None, "0 0\n"), (Some(t.path("libhook.so")), "42 5\n")] {
+            // GNU-mode non-PIE words bind to zero on x86-64, RISC-V and LoongArch,
+            // even when a preloaded library supplies the weak symbols.
+            let preloaded = if flags[0] == "-no-pie"
+                && matches!(cc, "gcc" | "riscv64-linux-gnu-gcc" | LOONGARCH64_GCC)
+            {
+                "0 0\n"
+            } else {
+                "42 5\n"
+            };
+            for (preload, expected) in [(None, "0 0\n"), (Some(t.path("libhook.so")), preloaded)] {
                 let mut command = if qemu.is_empty() {
                     std::process::Command::new(t.path("m"))
                 } else {

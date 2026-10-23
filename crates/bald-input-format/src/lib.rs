@@ -59,7 +59,13 @@ enum HeaderEvidence {
 fn header_evidence(data: &[u8]) -> HeaderEvidence {
     if bald_macho_read::is_macho(data) || bald_macho_fat::is_fat(data) {
         HeaderEvidence::Recognized(InputFormat::Macho)
-    } else if coff::is_coff(data) || coff::is_resource(data) {
+    } else if (coff::is_coff(data)
+        // A machine-neutral header with no sections or symbols is also just
+        // zero-filled binary data. Let another input establish the backend;
+        // an explicitly selected PE backend can still accept the empty object.
+        && !(data.get(..4) == Some(&[0; 4]) && data.get(8..16) == Some(&[0; 8])))
+        || coff::is_resource(data)
+    {
         HeaderEvidence::Recognized(InputFormat::Coff)
     } else if data.starts_with(&bald_elf_types::ELF_MAGIC) {
         HeaderEvidence::Recognized(InputFormat::Elf)
@@ -395,6 +401,7 @@ mod input_format_tests {
             HeaderEvidence::Recognized(InputFormat::Coff)
         );
         assert_eq!(header_evidence(b"not an object"), HeaderEvidence::Unknown);
+        assert_eq!(header_evidence(&[0; 64]), HeaderEvidence::Unknown);
         assert_eq!(header_evidence(b"BC\xc0\xde"), HeaderEvidence::Bitcode);
     }
 

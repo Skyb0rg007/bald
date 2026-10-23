@@ -1396,7 +1396,7 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
 /// 32-bit data word, has no dynamic relocation to move it: a PIE or a
 /// shared library that points one at its own data is refused, as lld
 /// refuses it ("recompile with -fPIC"), instead of being written with the
-/// unrelocated address. An absolute symbol and a low fixed-position
+/// unrelocated address. A local absolute symbol and a low fixed-position
 /// executable are fine.
 #[test]
 fn absolute_addresses_of_movable_symbols_are_refused_in_pic_output() {
@@ -1410,7 +1410,7 @@ fn absolute_addresses_of_movable_symbols_are_refused_in_pic_output() {
             &format!("{name}.s"),
             &format!(
                 ".text\n.globl f\nf:\n{text}\nret\n.data\nvar: .word 42\n{data}\n\
-                 .globl abs1\nabs1 = 0x5000\n"
+                 .local abs1\nabs1 = 0x5000\n"
             ),
         );
         let obj = la.path(&format!("{name}.o"));

@@ -58,7 +58,7 @@ fn s390x_absolute_globals_keep_their_got_load_in_moving_images() {
     let t = TestDir::new();
     let object = clang_object(
         &t.path("get.s"),
-        ".text\n.globl _start\n_start: lgrl %r2,value@GOTENT\n br %r14\n",
+        ".text\n.globl _start\n_start: lgrl %r2,value@GOT\n br %r14\n",
         &["--target=s390x-linux-gnu"],
     );
     for absolute in [true, false] {

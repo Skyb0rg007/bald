@@ -61,6 +61,24 @@ fn executable_oracle_compatibility() {
 }
 
 #[test]
+fn rtti_type_descriptor_names_and_rejected_suffixes() {
+    check_pairs(concat!(
+        ".?AVfoo@@\tclass foo `RTTI Type Descriptor Name'\n",
+        ".?AUbar@@\tstruct bar `RTTI Type Descriptor Name'\n",
+        ".?ATitem@@\tunion item `RTTI Type Descriptor Name'\n",
+        ".?AW4Colour@@\tenum Colour `RTTI Type Descriptor Name'\n",
+        ".?AH\tint `RTTI Type Descriptor Name'\n",
+        ".?BVfoo@@\tclass foo const `RTTI Type Descriptor Name'\n",
+    ));
+    let mut state = Demangler::new();
+    for input in [b".?A".as_slice(), b".?AVfoo", b".?AVfoo@@junk"] {
+        let mut output = b"prefix".to_vec();
+        assert!(!state.demangle(input, &mut output));
+        assert_eq!(output, b"prefix");
+    }
+}
+
+#[test]
 fn final_output_limit_applies_to_every_success() {
     let large = "a".repeat(8000);
     let mut state = Demangler::new();

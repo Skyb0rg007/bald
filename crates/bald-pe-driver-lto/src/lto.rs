@@ -397,7 +397,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         );
         let worker = compilation.adapter(
             self.worker.as_deref(),
-            self.library.is_none(),
+            true,
             self.context.verbose(),
             |path| bald_input_load::record_file_probe(self.context, path),
         )?;
