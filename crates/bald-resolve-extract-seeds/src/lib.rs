@@ -27,7 +27,7 @@ pub struct DefinitionSeed<'table> {
 }
 
 impl<'table> DefinitionSeed<'table> {
-    fn new(target: LazyMatch<'table>, state: u8) -> Self {
+    pub fn new(target: LazyMatch<'table>, state: u8) -> Self {
         Self {
             target: target.state,
             state,
@@ -56,6 +56,9 @@ impl<'table> DefinitionSeed<'table> {
 #[derive(Default)]
 pub struct FileSeed<'link, 'table> {
     pub definitions: Vec<DefinitionSeed<'table>>,
+    pub weak_undefined: Vec<EntryRef<'table>>,
+    /// Collect weak-undefined state only for LLD links with DSOs.
+    pub track_weak: bool,
     pub queue: Vec<QueueEntry<'table>>,
     /// Lockstep with `queue`, and populated only under --why-extract.
     pub names: Vec<&'link [u8]>,
@@ -101,11 +104,18 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let lld = lazy.order().is_lld();
+    let track_weak = lld
+        && files
+            .iter()
+            .any(|file| matches!(file.extraction_view(), ExtractionView::Dso(_)));
     let mut seeds: Vec<_> = files
         .par_iter()
         .enumerate()
         .map(|(file_index, file)| {
-            let mut seed = FileSeed::default();
+            let mut seed = FileSeed {
+                track_weak,
+                ..Default::default()
+            };
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
                     collect_object_seed(
@@ -187,6 +197,28 @@ where
             seed
         })
         .collect();
+    if track_weak {
+        let weak: rustc_hash::FxHashSet<_> = seeds
+            .iter()
+            .flat_map(|seed| seed.weak_undefined.iter().map(|entry| entry.key()))
+            .collect();
+        for seed in seeds.iter_mut().filter(|seed| seed.dso) {
+            let mut index = 0;
+            let mut kept = 0;
+            seed.queue.retain(|entry| {
+                let keep = !weak.contains(&entry.entry.key());
+                if keep && want_why {
+                    seed.names[kept] = seed.names[index];
+                }
+                index += 1;
+                kept += usize::from(keep);
+                keep
+            });
+            if want_why {
+                seed.names.truncate(kept);
+            }
+        }
+    }
     if !lazy.order().upgrades_commons() {
         // Each late common shadows its provider like any later definition.
         for seed in &mut seeds {
@@ -498,6 +530,8 @@ fn record_object_hit<'link, 'table>(
             if want_why {
                 seed.names.push(name);
             }
+        } else if seed.track_weak && file_index < target.as_match(lazy).member.index() {
+            seed.weak_undefined.push(target);
         }
     } else if symbol.is_common() {
         common(lazy, file_index, target, name, want_why, seed);
@@ -615,7 +649,15 @@ fn collect_summary_seed<'link, 'table, R>(
         }
         let (name, state, upgrade) = match *symbol {
             LazySym::StrongUndef(name) => (name, NO_DEF, false),
-            LazySym::WeakUndef(_) => continue,
+            LazySym::WeakUndef(name) => {
+                if seed.track_weak
+                    && let Some(target) = lazy.entry(meta.h, meta.c, name.len())
+                    && file_index < target.as_match(lazy).member.index()
+                {
+                    seed.weak_undefined.push(target);
+                }
+                continue;
+            }
             LazySym::Common(name) => (name, COMMON_DEF, true),
             LazySym::Def(name) => (name, WEAK_DEF, false),
             LazySym::StrongDef(name) => (name, REAL_DEF, false),

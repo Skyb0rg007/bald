@@ -18,6 +18,8 @@ pub struct Selection {
 pub struct Roots<'a> {
     /// `-u` and the other command-line roots.
     pub undefined: &'a [String],
+    /// GNU assignments: name, expanded input position and PROVIDE flag.
+    pub definitions: &'a [(String, usize, bool)],
     /// Explicit -u names, read before the inputs in LLD mode.
     pub forced: &'a [String],
     pub wrap: &'a [String],

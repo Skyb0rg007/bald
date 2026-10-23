@@ -105,12 +105,85 @@ class Resolution(unittest.TestCase):
                 if observed:
                     self.assertEqual(*observed, (order, multiple))
 
+    def test_Z4_3_assignments_before_archive_prevent_extraction(self):
+        main = self.obj('main', '.data\n.quad value\n')
+        archive = self.archive('provider', self.obj('provider', '.data\n.globl value, extracted\nvalue: .quad 99\nextracted: .quad 1\n'))
+        for kind in ['defsym', 'defsym_separate', 'assignment', 'provide', 'implicit_assignment', 'implicit_provide']:
+            text = 'PROVIDE(value = 42);' if kind.endswith('provide') else 'value = 42;'
+            (self.root / 'script').write_text(text + ' SECTIONS { .text : { *(.text) } .data : { *(.data) } }')
+            opts = ['--defsym=value=42'] if kind == 'defsym' else (['--defsym', 'value=42'] if kind == 'defsym_separate' else (['script'] if kind.startswith('implicit') else ['-T', 'script']))
+            for before in [True, False]:
+                for linker in [base.GNU, self.root / 'bald']:
+                    with self.subTest(kind=kind, before=before, linker=str(linker)):
+                        inputs = opts + [archive] if before else [archive] + opts
+                        self.run_tool([linker, '-o', 'out', 'entry.o', main, *inputs])
+                        self.assertEqual(' extracted' in self.read('-sW'), not before or kind.startswith('implicit'))
+                        if (before and not kind.startswith('implicit')) or not kind.endswith('provide'):
+                            self.assertEqual(int(self.symbol('value')[1], 16), 42)
 
+    def test_Z4_3_provide_leaves_earlier_common_eligible(self):
+        common = self.obj('common', '.comm value,4,4\n')
+        provider = self.obj('provider', '.data\n.globl value, extracted\nvalue: .long 42\nextracted: .long 1\n')
+        archive = self.archive('provider', provider)
+        (self.root / 'script').write_text('PROVIDE(value = 99); SECTIONS { .text : { *(.text) } .data : { *(.data) } .bss : { *(COMMON) } }')
+        for before in [False, True]:
+            for linker in [base.GNU, self.root / 'bald']:
+                inputs = [common, '-T', 'script'] if before else ['-T', 'script', common]
+                self.run_tool([linker, '-o', 'out', 'entry.o', *inputs, archive])
+                self.assertIn(' extracted', self.read('-sW'))
 
+    def test_Z4_4_needed_dso_retains_later_as_needed_provider(self):
+        archive = self.archive('early', self.obj('early', '.data\n.globl value, extracted\nvalue: .quad 99\nextracted: .quad 1\n'))
+        user = self.dso('user', '.data\n.globl anchor\nanchor: .quad value\n')
+        provider = self.dso('provider', '.data\n.globl value\nvalue: .quad 42\n')
+        main = self.obj('main', '.data\n.quad anchor\n')
+        for linker in [base.GNU, self.root / 'bald']:
+            self.run_tool([linker, '-o', 'out', 'entry.o', main, archive, user, '--as-needed', provider])
+            self.assertIn('provider.so', self.read('-dW'))
+            self.assertNotIn(' extracted', self.read('-sW'))
 
+    def test_Z4_5_weak_to_common_does_not_repeat_group(self):
+        weak = self.obj('weak', '.data\n.weak value\n.quad value\n')
+        common = self.obj('common', '.comm value,4,4\n')
+        for wide in [False, True]:
+            padding = ''.join(f'.globl unused{i}\n.set unused{i},1\n' for i in range(16384)) if wide else ''
+            provider = self.obj('provider', '.data\n.globl value, extracted\nvalue: .long 42\nextracted: .long 1\n' + padding)
+            archive = self.archive('provider-wide' if wide else 'provider-small', provider)
+            for linker in [base.GNU, self.root / 'bald']:
+                self.run_tool([linker, '-o', 'out', 'entry.o', weak, '--start-group', archive, common, '--end-group'])
+                self.assertNotIn(' extracted', self.read('-sW'))
 
+    def test_Z4_6_common_upgrade_obeys_archive_map_order(self):
+        common = self.obj('common', '.data\n.quad other\n.comm value,4,4\n')
+        first = self.obj('first', '.data\n.globl value, first\nvalue: .long 11\nfirst: .long 1\n')
+        second = self.obj('second', '.data\n.globl value, other\nvalue: .long 22\nother: .long 2\n')
+        archive = self.archive('provider', first, second)
+        for linker in [base.GNU, self.root / 'bald']:
+            result = self.run_tool([linker, '-o', 'out', 'entry.o', common, archive], success=False)
+            self.assertNotEqual(result.returncode, 0, str(linker))
+            self.assertIn('value', result.stderr)
+            self.run_tool([linker, '-o', 'out', '-z', 'muldefs', 'entry.o', common, archive])
+            self.assertIn(' first', self.read('-sW'))
 
+    def test_Z4_9_lld_wrap_follows_extraction(self):
+        main = self.obj('main', '.data\n.quad value\n')
+        archive = self.archive('provider', self.obj('provider', '.data\n.globl value, extracted\nvalue: .quad 42\nextracted: .quad 1\n'))
+        wrapper = self.obj('wrapper', '.data\n.globl __wrap_value\n__wrap_value: .quad 11\n')
+        for linker in [base.LLD, self.root / 'ld.lld']:
+            self.run_tool([linker, '-o', 'out', '--wrap=value', 'entry.o', main, wrapper, archive])
+            self.assertIn(' extracted', self.read('-sW'))
 
+    def test_Z4_10_lld_dso_reference_preserves_prior_weak_undefined(self):
+        weak = self.obj('weak', '.data\n.weak value\n.quad value\n')
+        user = self.dso('user', '.data\n.quad value\n')
+        archive = self.archive('provider', self.obj('provider', '.data\n.globl value, extracted\nvalue: .quad 42\nextracted: .quad 1\n'))
+        for inputs, extracted in [([weak, user, archive], False), ([user, weak, archive], False),
+                                  ([user, archive, weak], True), ([archive, weak, user], True),
+                                  ([archive, user, weak], True)]:
+            for linker in [base.LLD, self.root / 'ld.lld']:
+                self.run_tool([linker, '-o', 'out', '--why-extract=why', 'entry.o', *inputs])
+                self.assertEqual(' extracted' in self.read('-sW'), extracted, (linker, inputs))
+                self.assertEqual('value' in (self.root / 'why').read_text(), extracted)
 
 if __name__ == '__main__':
     unittest.main()

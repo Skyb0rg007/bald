@@ -30,6 +30,7 @@ pub struct PipelineOptions {
 #[derive(Clone, Copy)]
 pub struct Roots<'a> {
     pub undefined: &'a [String],
+    pub definitions: &'a [(String, usize, bool)],
     pub undefined_glob: &'a [String],
     /// Names that extract members like `-u` but are not `-u` symbols: the
     /// entry and what `--defsym` and script expressions read.
@@ -274,6 +275,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             storage,
             resolve::Roots {
                 undefined: &roots,
+                definitions: options.roots.definitions,
                 forced: options.roots.undefined,
                 wrap: options.roots.wrap,
                 lto: options.roots.lto,

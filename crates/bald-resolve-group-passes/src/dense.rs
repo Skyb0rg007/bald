@@ -89,7 +89,9 @@ impl<'link> DensePasses<'link> {
                 *flags |= DEFINED;
             } else if *flags & (SEEN | DEFINED) == 0 {
                 *flags |= SEEN;
-                self.changed.insert(at.group_pass());
+                if kind != 3 {
+                    self.changed.insert(at.group_pass());
+                }
             }
             self.read += 1;
         }
@@ -111,6 +113,14 @@ impl<'link> DensePasses<'link> {
                 .get(index)
                 .map_or_else(|| name_confirm(keys, name), |meta| meta.c)
         };
+        for symbol in symbols {
+            if let LazySym::WeakUndef(name) = symbol {
+                let name = rename(name).unwrap_or(name);
+                if let Some(id) = self.find(name_confirm(keys, name), name) {
+                    self.states[id].flags |= SEEN;
+                }
+            }
+        }
         for (index, (symbol, entry)) in symbols.iter().zip(entries).enumerate() {
             let (name, renamed) = match symbol {
                 LazySym::StrongUndef(name) => {
@@ -170,6 +180,9 @@ impl<'link> DensePasses<'link> {
             self.extracted(lazy, visit, symbols, metadata, entries, rename);
             return;
         };
+        for &id in &actions.weak {
+            self.states[id].flags |= SEEN;
+        }
         let mut grew = false;
         for &(id, symbol, common) in &actions.references {
             if let Some(entry) = entries.get(symbol) {

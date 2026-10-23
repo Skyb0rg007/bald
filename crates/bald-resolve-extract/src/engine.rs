@@ -49,6 +49,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     let Roots {
         undefined,
+        definitions,
         forced,
         wrap,
         lto,
@@ -57,7 +58,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward,
         skip_backward_from_dsos,
     } = roots;
-    let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
+    let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
+    if ld_lld {
+        for name in wrap {
+            wrap_rename.remove(name.as_bytes());
+        }
+    }
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -158,13 +164,45 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .map(|seed| std::mem::take(&mut seed.demand_hits));
         scan.absorb(hits, &live);
     }
-    let shadows = dso_shadows(
+    let mut shadows = dso_shadows(
         name_hash_keys,
         &lazy,
         &file_seeds,
         (lto.start..lto.start + lto.count, lto.references),
         &rename,
     );
+    if !ld_lld {
+        for (name, position, provide) in definitions {
+            let Some(target) = lazy.entry_by_name(name_hash_keys, name.as_bytes()) else {
+                continue;
+            };
+            let prior_definition = *provide
+                && files.iter().take(target.as_match(&lazy).member.index()).any(|file| {
+                    match file.extraction_view() {
+                        ExtractionView::Object(object) => object.symbols[object.first_global..]
+                            .iter().any(|symbol| !symbol.is_undef() && object.sym_name(symbol) == name.as_bytes()),
+                        ExtractionView::Summary { syms, lazy: false, .. } => syms.iter().any(|symbol| {
+                            matches!(symbol, LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) if *n == name.as_bytes())
+                        }),
+                        _ => false,
+                    }
+                });
+            if prior_definition {
+                continue;
+            }
+            if *position <= target.as_match(&lazy).member.index() {
+                if let Some(seed) = file_seeds.get_mut(*position) {
+                    seed.definitions
+                        .push(bald_resolve_extract_seeds::DefinitionSeed::new(
+                            target.as_match(&lazy),
+                            bald_resolve_extract_queue::REAL_DEF,
+                        ));
+                }
+            } else if *position < files.len() {
+                shadows.regular_definition(target.key(), *position);
+            }
+        }
+    }
     let resolved = resolve_lazy_members(
         files,
         MemberResolver {

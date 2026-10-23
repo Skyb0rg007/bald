@@ -409,7 +409,7 @@ fn link_full<'arg: 'link, 'link>(
     bald_fast_relink_probe::veto_rename_for_script(input_context.cache_recorder(), script);
     let args = scripted.as_ref().unwrap_or(args);
     let mut raw = expanded.units;
-    append_implied_inputs(input_context, args, &mut raw)?;
+    append_implied_inputs(input_context, args, &mut raw, &mut expanded.input_positions)?;
     if let Some(post_workers) = pool::expanded_refinement_workers(
         runtime.workers,
         args.common.threads,
@@ -436,7 +436,7 @@ fn link_full<'arg: 'link, 'link>(
                 output_transaction,
                 args,
                 timer,
-                raw,
+                (raw, &expanded.input_positions),
                 layout_prepopulate,
             )?;
             finish_link_expanded(
@@ -456,7 +456,7 @@ fn link_full<'arg: 'link, 'link>(
             output_transaction,
             args,
             timer,
-            raw,
+            (raw, &expanded.input_positions),
             layout_prepopulate,
         )?;
         finish_link_expanded(
@@ -470,7 +470,6 @@ fn link_full<'arg: 'link, 'link>(
         )
     }
 }
-
 /// Where a two-stage link runs its fast-relink check, if it still has one.
 #[derive(Clone, Copy)]
 enum FastRelinkCheck {
@@ -488,7 +487,6 @@ struct TwoStageExecution<'a> {
     plan: TwoStagePlan,
     fast_relink_check: FastRelinkCheck,
 }
-
 /// Two-stage ELF execution for the automatic router.
 ///
 /// The bootstrap pool is dropped before post-expand work begins when the
@@ -637,7 +635,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     timer.phase("expand");
 
     let mut raw = expanded.units;
-    append_implied_inputs(input_context, args, &mut raw)?;
+    append_implied_inputs(input_context, args, &mut raw, &mut expanded.input_positions)?;
     let (post_pool, refined) = if let Some(late) = plan
         .late_post
         .filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
@@ -679,7 +677,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             output_transaction,
             args,
             timer,
-            raw,
+            (raw, &expanded.input_positions),
             layout_prepopulate,
         )?;
         if !refined {
@@ -699,7 +697,6 @@ fn link_full_two_stage<'arg: 'link, 'link>(
 
 #[cfg(test)]
 mod tests;
-
 /// What both link routes add after the command line's inputs: `.deplibs`
 /// requests, and ppc64's `-Os` save/restore routines (a member, taken if
 /// named).
@@ -707,8 +704,16 @@ fn append_implied_inputs<'link>(
     input_context: &InputContext<'link>,
     args: &LinkArgs<'_, '_>,
     raw: &mut Vec<bald_input_types::RawInput<'link>>,
+    positions: &mut [u32],
 ) -> Result<()> {
+    let original_len = raw.len();
     bald_elf_driver_inputs::append_startup(input_context, args, raw)?;
+    let shift = (raw.len() - original_len) as u32;
+    if shift != 0 {
+        for position in positions {
+            *position += shift;
+        }
+    }
     append_dependent_libraries(
         input_context,
         args.elf.linking.dependent_libraries,

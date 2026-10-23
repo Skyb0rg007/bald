@@ -256,6 +256,9 @@ struct FinalizedPaths {
 fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
     // STARTUP(file) in a script is an input, and the first one of all.
     if let Some(file) = state.script.startup_file.take() {
+        for (_, position, _) in &mut state.elf_dynamic.extraction_definitions {
+            *position = position.saturating_add(1);
+        }
         if let Some(position) = &mut state.script.script_position {
             *position += 1;
         }
@@ -618,6 +621,7 @@ fn build_elf_args(
         wrap,
         defsyms,
         defsym_aliases,
+        extraction_definitions,
         defsym_exprs: _,
         defsym_order: _,
         defsyms_before_script: _,
@@ -802,6 +806,7 @@ fn build_elf_args(
             wrap,
             defsyms,
             defsym_aliases,
+            extraction_definitions,
             bsymbolic,
             undefined,
             require_defined,

@@ -10585,6 +10585,7 @@ dependencies = [
 name = "bald-resolve-group-passes"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",

@@ -114,9 +114,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("-init=") => state.common.init = Some(s["-init=".len()..].to_string()),
         s if s.starts_with("-fini=") => state.elf_link.fini = Some(s["-fini=".len()..].to_string()),
-        s if s.starts_with("--defsym=") => {
-            push_defsym(state.elf_dynamic, &s["--defsym=".len()..], state.common.lld)?
-        }
+        s if s.starts_with("--defsym=") => push_defsym(
+            state.elf_dynamic,
+            &s["--defsym=".len()..],
+            state.common.lld,
+            state.input.inputs.len(),
+        )?,
         // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib,
         // and zlib-gabi is GNU ld's name for the same SHF_COMPRESSED format.
         // Refuse unsupported algorithms instead of silently changing the
@@ -255,6 +258,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 /// can set its optional-header version in one form.
 /// `default`: `-dT`, which ld reads only after the whole command line.
 fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()> {
+    let position = if default {
+        usize::MAX
+    } else {
+        state.input.inputs.len()
+    };
     apply_linker_script(
         path,
         LinkerScriptState {
@@ -293,6 +301,16 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             lazy: state.input.lazy_objects,
         },
     )?;
+    if !state.common.lld
+        && let Some(script) = &state.script.script_sections
+    {
+        state.elf_dynamic.extraction_definitions.extend(
+            script
+                .symbols()
+                .into_iter()
+                .map(|(name, provide, _)| (name.to_string(), position, provide)),
+        );
+    }
     if !default && state.script.script_position.is_none() && state.script.script_sections.is_some()
     {
         state.script.script_position = Some(state.input.inputs.len());

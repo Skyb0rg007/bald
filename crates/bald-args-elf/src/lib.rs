@@ -1,7 +1,6 @@
-use std::path::{Path, PathBuf};
-
 use bald_args_common::CommonArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
+use std::path::{Path, PathBuf};
 
 /// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
 /// order of input sections inside their output section. A debugging aid —
@@ -533,6 +532,8 @@ pub struct DynamicArgs {
     pub defsyms: Vec<(String, u64)>,
     /// --defsym name=other: define `name` as an alias of symbol `other`.
     pub defsym_aliases: Vec<(String, String)>,
+    /// GNU assignment name, command-line input position and PROVIDE flag.
+    pub extraction_definitions: Vec<(String, usize, bool)>,
     /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
     pub bsymbolic: Bsymbolic,
     /// -u/--undefined/--require-defined: enter these as strong undefined

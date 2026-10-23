@@ -8,6 +8,7 @@ use rayon::prelude::*;
 pub(super) struct Actions {
     pub(super) references: Vec<(usize, usize, bool)>,
     pub(super) definitions: Vec<usize>,
+    pub(super) weak: Vec<usize>,
 }
 
 pub(super) fn collect<
@@ -35,15 +36,16 @@ pub(super) fn collect<
             let mut actions = Actions {
                 references: Vec::new(),
                 definitions: Vec::new(),
+                weak: Vec::new(),
             };
             for (index, symbol) in syms.iter().enumerate() {
                 let (name, reference, common) = match symbol {
                     LazySym::StrongUndef(name) => (*name, true, false),
                     LazySym::Common(name) => (*name, true, true),
                     LazySym::Def(name) | LazySym::StrongDef(name) => (*name, false, false),
-                    LazySym::WeakUndef(_) => continue,
+                    LazySym::WeakUndef(name) => (*name, false, false),
                 };
-                let renamed = if matches!(symbol, LazySym::StrongUndef(_)) {
+                let renamed = if matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_)) {
                     rename(name)
                 } else {
                     None
@@ -56,7 +58,9 @@ pub(super) fn collect<
                         .map_or_else(|| name_confirm(keys, name), |meta| meta.c)
                 };
                 if let Some(id) = dense.find(hash, name) {
-                    if reference {
+                    if matches!(symbol, LazySym::WeakUndef(_)) {
+                        actions.weak.push(id);
+                    } else if reference {
                         actions.references.push((id, index, common));
                     } else {
                         actions.definitions.push(id);
