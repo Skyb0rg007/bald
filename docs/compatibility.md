@@ -130,8 +130,11 @@ their own sections below.
   at GNU ld's addresses, in final and `-r` links. The wrapper object has no
   machine, so it is not an architecture mismatch in a cross link.
 - `.deplibs` (`#pragma comment(lib, ...)`) names resolve like `-l`, are
-  appended before extraction, and are skipped when already on the command
-  line. `--no-dependent-libraries` disables this.
+  appended before LTO and final extraction, and are skipped when already on
+  the command line. Requests in LLVM bitcode and selected native/bitcode archive
+  members participate too; newly selected members can add further libraries.
+  An unselected member's requests are ignored. `--no-dependent-libraries`
+  disables this.
 - COMDAT group deduplication; `.gnu.linkonce.*` deduplicates by name, and,
   as in GNU ld, against a single-member COMDAT group signed with its key
   (`.gnu.linkonce.t.thunk` and group `thunk`), the first copy winning. lld
@@ -1226,6 +1229,8 @@ their own sections below.
 ### Process and wrapper options
 
 - **Threads.** Worker counts are chosen from input sizes and counts.
+  Explicit `--threads=N` accepts 1–4096 workers; larger counts are rejected
+  before pool allocation. Environment and embedding counts are capped at 4096.
   `--threads=N`, `--no-threads` and `RAYON_NUM_THREADS` override the
   post-expansion pool; input loading may use a narrower pool. Automatic
   counts stay within a cgroup CPU quota. See [architecture](../DESIGN.md)
@@ -1514,6 +1519,14 @@ drivers pass their own plugin anyway.
   `get_wrap_symbols` (no inlining), and calls full LTO bound inside the merged
   module are redirected to `__wrap_` too. GCC's plugin has no such interface,
   so its output is wrapped as GNU ld wraps it (undefined references only).
+- ELF ld.lld `--thinlto-emit-index-files` writes per-module `.thinlto.bc`
+  indexes and still links the image; `--thinlto-emit-imports-files` adds imports
+  lists. `--thinlto-index-only[=FILE]` writes indexes without an image and can
+  list the backend objects in FILE. `--thinlto-prefix-replace=old;new[;native]`
+  puts indexes under `new` and uses the optional `native` prefix in that object
+  list. An empty native prefix keeps the default; repeated options use the last
+  setting. LLVMgold requires a separate index backend pass when indexes are
+  requested. Ordinary links run only the normal backend.
 - Same-named archive members get distinct module names (`lib.a(x.o)#2`), so
   ThinLTO can link them.
 - A link of nothing but bitcode is an ELF link under an ELF `-m` emulation

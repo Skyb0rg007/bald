@@ -1,9 +1,4 @@
-//! PE32+ executable and DLL writer for AMD64 and ARM64 COFF inputs.
-//!
-//! It resolves symbols and archives, deduplicates COMDATs, applies COFF
-//! relocations, and emits imports, exports, SEH metadata, TLS, base
-//! relocations, CodeView/PDB debugging information, and MinGW-compatible
-//! import-library side outputs.
+//! Shared PE32/PE32+ writer options, layouts, symbol roots and import plans.
 
 use bald_pe_guid::{GuidHash, GuidImports};
 
@@ -80,7 +75,6 @@ pub fn validate_options<'a>(
             );
         }
     }
-    bald_coff::validate_fail_if_mismatch(objects)?;
     let file_align = opts.file_alignment as u64;
     let sect_align = opts.section_alignment as u64;
     // lld-link takes a file alignment below 512 when the section alignment

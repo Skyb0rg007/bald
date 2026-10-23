@@ -137,6 +137,63 @@ class Lto(unittest.TestCase):
         self.link(False, entry, ir, 'first.a', 'later.a')
         self.tool(self.root / 'out', code=7)
 
+    def test_Z5_10_dependent_libraries(self):
+        library = self.source('lib.c', 'int value(void){return 0;}\n')
+        self.tool('ar', 'rcs', 'libvalue.a', library)
+        dead = self.source('dead.c', '#pragma comment(lib, "does-not-exist")\nint dead(void){return 0;}\n', flags=['-fms-extensions'])
+        entry = self.source('entry.s', '.text\n.globl _start\n_start: call value\nret\n')
+        for flag in [None, '-flto=full', '-flto=thin']:
+            caller = self.source('caller.c', '#pragma comment(lib, "value")\nint value(void); int call(void){return value();}\n', flags=['-O2', '-fms-extensions', *([flag] if flag else [])])
+            for archive in [False, True]:
+                # Only an extracted member's metadata may add a library.
+                with self.subTest(flag=flag, archive=archive):
+                    if archive:
+                        self.tool('ar', 'rcs', 'libcaller.a', caller, dead)
+                        caller = 'libcaller.a'
+                    self.link(True, entry, '-u', 'call', '-L.', caller)
+                    self.assertIn('value', self.symbols())
+
+    def test_Z5_8_prefix_replace_has_separate_native_directory(self):
+        (self.root / 'old').mkdir()
+        ir = self.source('old/ir.c', 'int value(void){return 1;}\n', flags=['-flto=thin'])
+        self.link(True, '-shared', ir, '--thinlto-index-only=objects.list', '--thinlto-prefix-replace=old;new;native')
+        self.assertTrue((self.root / 'new/ir.c.o.thinlto.bc').is_file())
+        self.assertFalse((self.root / 'new;native').exists())
+        self.assertEqual((self.root / 'objects.list').read_text(), 'native/ir.c.o\n')
+        self.assertFalse((self.root / 'out').exists())
+        self.link(True, '-shared', ir, '--thinlto-index-only=unused.list',
+                  '--thinlto-index-only=objects.list', '--thinlto-prefix-replace=old;new;native',
+                  '--thinlto-prefix-replace=old;last')
+        self.assertEqual((self.root / 'objects.list').read_text(), 'last/ir.c.o\n')
+        self.link(True, '-shared', ir, '--thinlto-index-only=objects.list',
+                  '--thinlto-prefix-replace=old;last;')
+        self.assertEqual((self.root / 'objects.list').read_text(), 'last/ir.c.o\n')
+
+    def test_Z5_11_emit_indexes_and_link(self):
+        ir = self.source('ir.c', 'int value(void){return 1;}\n', flags=['-flto=thin'])
+        self.link(True, '-shared', ir, '--thinlto-emit-index-files', '--thinlto-emit-imports-files')
+        self.assertTrue((self.root / (ir + '.thinlto.bc')).read_bytes().startswith(b'BC'))
+        self.assertTrue((self.root / (ir + '.imports')).is_file())
+        self.assertTrue((self.root / 'out').read_bytes().startswith(b'\x7fELF'))
+    def test_Z5_4_cross_plugin_weak_definition_stays_visible(self):
+        entry = self.source('entry.s', '.text\n.globl _start\n_start: call gcc_func\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        gcc = self.tool('gcc', '-print-file-name=liblto_plugin.so').strip()
+        llvm = Path(self.tool(os.environ.get('LLVM_CONFIG', 'llvm-config'), '--libdir').strip()) / 'LLVMgold.so'
+        a = self.source('gcc.c', '__attribute__((weak,noinline)) int llvm_func(void){return 1;} int gcc_func(void){return llvm_func()+10;}\n', 'gcc', ['-flto', '-O2'])
+        b = self.source('llvm.c', 'int llvm_func(void){return 7;}\n', flags=['-flto', '-O2'])
+        self.link(False, entry, a, b, '-plugin', gcc, '-plugin', llvm)
+        self.tool(self.root / 'out', code=17)
+
+    def test_Z5_10_elf32_archive_metadata(self):
+        flags = ['--target=i386-linux-gnu', '-fms-extensions']
+        library = self.source('value.c', 'int value(void){return 0;}\n', flags=flags)
+        self.tool('ar', 'rcs', 'libvalue32.a', library)
+        caller = self.source('caller.c', '#pragma comment(lib, "value32")\nint value(void); int call(void){return value();}\n', flags=flags)
+        self.tool('ar', 'rcs', 'libcaller32.a', caller)
+        entry = self.source('entry.c', 'int call(void); int _start(void){return call();}\n', flags=flags)
+        self.link(True, '-L.', entry, 'libcaller32.a')
+        self.assertIn('ELF32', self.tool('readelf', '-h', 'out'))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -176,11 +176,8 @@ pub trait Env {
     fn data_segment_page_size(&self) -> u64 {
         self.max_page_size()
     }
-    /// How long the RELRO region turned out to be on the previous pass,
-    /// and the largest alignment of a section in it.
-    /// With it, `DATA_SEGMENT_ALIGN` can start the data segment so the
-    /// region ends exactly on a page boundary, which is the whole point of
-    /// the command and what saves the padding ld's output does not have.
+    /// Previous-pass RELRO length and largest section alignment, used to
+    /// make the region end on a page boundary without extra padding.
     fn relro_len(&self) -> Option<(u64, u64)> {
         None
     }
@@ -194,16 +191,8 @@ pub trait Env {
     fn note_assert(&self, _msg: &str) -> bool {
         true
     }
-    /// Whether a name the script itself assigns LATER may read as zero now.
-    ///
-    /// A script may use a symbol above the assignment that defines it — the
-    /// kernel's `setup.ld` computes `pecompat_fsize` from a `setup_size`
-    /// defined three descriptions further down — and ld resolves that, since
-    /// it finishes the whole script before anyone reads a value. bald walks
-    /// the script to a fixed point instead, so an early pass answers zero
-    /// and a later one sees the real value. Only for names the script does
-    /// assign somewhere: a misspelling has to stay an error rather than
-    /// quietly becoming zero.
+    /// A forward script assignment may read as zero before the layout
+    /// fixpoint settles it. Misspelled names must remain errors.
     fn defers(&self, _name: &str) -> bool {
         false
     }
@@ -227,40 +216,49 @@ pub mod eval;
 use bald_arithmetic::wrapping_align_up_pow2 as align_up;
 
 /// Evaluate an expression outside every output section: the address it
-/// yields. Errors name the script construct that failed, not the
-/// arithmetic: a script author needs to know *which* symbol was undefined.
+/// yields, with errors naming the script construct that failed.
 pub fn eval(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
     eval::eval_absolute(e, env).map_err(|diagnostic| {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
     })
 }
 
-/// `DATA_SEGMENT_ALIGN` and `DATA_SEGMENT_RELRO_END`, which only make sense
-/// outside every section and yield absolute addresses.
+/// DATA_SEGMENT commands yield absolute addresses outside output sections.
 fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
     Ok(match e {
         Expr::DataSegmentAlign(max, common) => {
             let max = eval::eval_absolute(max, env)?.max(1);
             let _common = eval::eval_absolute(common, env)?.max(1);
             let dot = env.dot();
-            let base = match env.relro_len() {
-                // The region's length is known from the last pass: start the
-                // data segment on a fresh page, then push it just far enough
-                // that the region ends flush against a page boundary.
-                // Rounded down to the region's largest alignment, so the
-                // sections inside lie exactly as they did, and the length
-                // holds: ld moves each section back by a multiple of its
-                // alignment for the same reason. Pushed by an amount the
-                // alignment absorbs, the region would creep a few bytes a
-                // pass until it spilled onto the next page, and back.
-                Some((len, align)) => {
-                    let start = align_up(dot, max);
-                    let flush = start + (max - (start.wrapping_add(len) & (max - 1))) % max;
-                    start + ((flush - start) & !(align.clamp(1, max) - 1))
+            // GNU rounds arbitrary page sizes arithmetically. LLD uses its
+            // bit-mask alignTo formula even for non-power-of-two operands.
+            let round = |value| {
+                if max.is_power_of_two() {
+                    align_up(value, max)
+                } else {
+                    eval::align_n(value, max)
                 }
-                // Nothing known yet: ld's plain form keeps the page offset,
-                // so the file offset does not move.
-                None => align_up(dot, max) + (dot & (max - 1)),
+            };
+            let base = if env.lld() && !max.is_power_of_two() {
+                dot.wrapping_add(max - 1) & !(max - 1)
+            } else {
+                match env.relro_len() {
+                    // Preserve section padding while moving RELRO to end on a page boundary.
+                    Some((len, align)) => {
+                        let start = round(dot);
+                        let start = if max.is_power_of_two() {
+                            start
+                        } else {
+                            align_up(start, align.max(1))
+                        };
+                        let end = start.wrapping_add(len);
+                        let bump = (end.wrapping_add(max - 1) & !(max - 1)).wrapping_sub(end);
+                        start.wrapping_add(bump & !(align.max(1) - 1))
+                    }
+                    // Keep the page offset until the RELRO length is known.
+                    None if !max.is_power_of_two() && env.relro_enabled() => round(dot),
+                    None => round(dot).wrapping_add(dot & (max - 1)),
+                }
             };
             env.note_data_segment(base, max);
             base
@@ -276,7 +274,9 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
             let raw = exp.wrapping_add(off);
             // Match GNU ld >= 2.39: protect the final page on every kernel
             // page size up to DATA_SEGMENT_ALIGN's maximum, not just common.
-            let end = align_up(raw, env.data_segment_page_size().max(1));
+            let page = env.data_segment_page_size().max(1);
+            // BFD and LLD use mask rounding here, even for odd page sizes.
+            let end = raw.wrapping_add(page - 1) & !(page - 1);
             env.note_relro_end(raw, end);
             // The region ends `off` bytes into what follows (`.got.plt`'s head).
             end.wrapping_sub(off)

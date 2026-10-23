@@ -45,13 +45,12 @@ pub struct OneHop<'r> {
 
 /// `one_hop`: apply `/ALTERNATENAME` as lld-link does (see
 /// [`one_hop_alternate_names`]) rather than following every chain.
-/// `lld_link`: align commons as lld-link and link.exe do (up to 32 bytes)
-/// rather than as GNU ld does (up to 16).
+/// `stdcall`: select the driver's common alignment and MinGW list policy.
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
     sections: &mut SectionPlan<'a>,
     one_hop: Option<OneHop<'_>>,
-    lld_link: bool,
+    stdcall: bald_pe_write_types::StdcallExports,
     prefer_nonzero_weak: bool,
 ) -> Result<SymbolPlan<'a>> {
     let (mut defined, references_ctor_list, references_dtor_list, absolute_names) =
@@ -81,21 +80,28 @@ pub fn plan<'a>(
         (b"__CTOR_LIST__", b"__DTOR_LIST__")
     };
     let width = if i386 { 4 } else { 8 };
-    // Keep Bald's GNU-list compatibility for otherwise undefined names,
-    // while MSVC-style links preserve explicit input definitions.
-    let ctor_list_out = (references_ctor_list
-        && (!lld_link || !(defined.contains_key(ctor) || absolute_names.contains(ctor))))
+    // MinGW's lists are linker-defined, ahead of libgcc's .bss fallbacks.
+    // MSVC links retain explicit definitions; GNU scripts supply the lists.
+    let linker_lists = stdcall.msvc && stdcall.mingw;
+    let ctor_needed = references_ctor_list || linker_lists && defined.contains_key(ctor);
+    let dtor_needed = references_dtor_list || linker_lists && defined.contains_key(dtor);
+    let ctor_list_out = (ctor_needed
+        && (linker_lists
+            || !stdcall.msvc
+            || !(defined.contains_key(ctor) || absolute_names.contains(ctor))))
     .then(|| synthesize_runtime_list(sections, &mut defined, b".ctors", ctor, width))
     .flatten();
-    let dtor_list_out = (references_dtor_list
-        && (!lld_link || !(defined.contains_key(dtor) || absolute_names.contains(dtor))))
+    let dtor_list_out = (dtor_needed
+        && (linker_lists
+            || !stdcall.msvc
+            || !(defined.contains_key(dtor) || absolute_names.contains(dtor))))
     .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", dtor, width))
     .flatten();
     let (common_place, common_out, common_spans) = allocate_commons(
         objects,
         sections,
         &mut defined,
-        if lld_link { 32 } else { 16 },
+        if stdcall.msvc { 32 } else { 16 },
     )?;
     if let Some(one_hop) = one_hop {
         one_hop_alternate_names(

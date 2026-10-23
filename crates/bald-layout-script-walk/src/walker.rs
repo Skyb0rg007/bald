@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
-use bald_layout_bin_script::power_of_two;
+use bald_layout_bin_script::{output_alignment, power_of_two};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_body_index::BodyAssignment;
@@ -12,7 +12,7 @@ use bald_layout_script_state::{
     RelroBounds, Replayed, declared_region, is_tbss, layout_regions, region_index,
 };
 use bald_layout_script_types::{
-    LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, region_slot,
+    LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, ScriptSecPlan, region_slot,
 };
 use bald_script_eval_reuse::eval_in_section;
 use bald_script_expr::eval::SymbolSection;
@@ -25,6 +25,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     placements: &'out mut [&'link mut [Placement]],
     inputs: &'pass PassInputs<'script>,
     body_assignments: FxHashMap<AssignId, BodyAssignment<'script>>,
+    plan_indices: Vec<usize>,
     symbols: FxHashMap<Vec<u8>, u64>,
     symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
     dot_sections: DotSections,
@@ -66,6 +67,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             regions,
             region_checks: RegionChecks::default(),
             body_assignments,
+            plan_indices: bald_layout_script_body_index::plan_indices(
+                inputs.plans.iter().map(|p| p.out_sec.index()),
+                outsecs.len(),
+            ),
             symbols: FxHashMap::default(),
             symbol_sections: FxHashMap::default(),
             dot_sections: DotSections::default(),
@@ -97,6 +102,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             placements,
             inputs,
         })
+    }
+    fn plan(&self, section: usize) -> Option<&'script ScriptSecPlan> {
+        self.inputs.plans.get(self.plan_indices[section])
     }
     pub fn run(mut self) -> Result<PassResult> {
         let events = events(
@@ -333,11 +341,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
         self.place_lma(section, command, declared_align, vma_region, padding)?;
-        let plan = self
-            .inputs
-            .plans
-            .iter()
-            .find(|p| p.out_sec.index() == section);
+        let plan = self.plan(section);
         if self
             .inputs
             .restore_empty_cursor(section, &self.outsecs[section], |id| {
@@ -367,11 +371,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let script = self.inputs.layout.sections;
         let mut align = self.outsecs[section].align.max(1);
         if self.inputs.relocatable
-            && let Some(plan) = self
-                .inputs
-                .plans
-                .iter()
-                .find(|p| p.out_sec.index() == section && p.subalign.is_some())
+            && let Some(plan) = self.plan(section).filter(|p| p.subalign.is_some())
         {
             align = plan.natural_alignment(self.inputs.linker_made);
         }
@@ -423,7 +423,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = self.eval(address, self.dot)?;
             }
             if let Some(expression) = &output.align {
-                declared_align = power_of_two(self.eval(expression, self.dot)?);
+                declared_align =
+                    output_alignment(self.eval(expression, self.dot)?, self.inputs.lld)?;
             }
             align = align.max(declared_align);
             self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
@@ -452,7 +453,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 || (output.overlay.is_some() && self.overlay.group == output.overlay))
         {
             align = match &output.align {
-                Some(expression) => power_of_two(self.eval(expression, self.dot)?),
+                Some(_) => declared_align,
                 None => align.min(1u64 << self.dot.trailing_zeros().min(63)),
             };
         } else if start.is_some() {
@@ -500,11 +501,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let output = &self.outsecs[section];
         if self.regions.is_empty()
             || (output.flags & SHF_ALLOC == 0
-                && !self
-                    .inputs
-                    .plans
-                    .iter()
-                    .any(|p| p.out_sec.index() == section && p.memory_eligible))
+                && !self.plan(section).is_some_and(|p| p.memory_eligible))
         {
             return Ok(None);
         }
@@ -519,10 +516,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         region_index(self.inputs.layout.sections, &self.regions, name).map(Some)
     }
     fn replay_body(&mut self, section: usize) -> Result<()> {
-        let Some(plan) = self.inputs.plans.iter().find(|plan| {
-            plan.out_sec.index() == section
-                && (self.inputs.assign_addresses || plan.address_sensitive)
-        }) else {
+        let Some(plan) = self
+            .plan(section)
+            .filter(|plan| self.inputs.assign_addresses || plan.address_sensitive)
+        else {
             return Ok(());
         };
         let section_address = self.outsecs[section].addr;

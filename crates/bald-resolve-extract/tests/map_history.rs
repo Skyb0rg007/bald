@@ -24,6 +24,7 @@ fn map_history_includes_commons_in_unselected_members() {
     let common = [LazySym::Common(names[0])];
     let members = [
         MemberUnit {
+            has_deplibs: false,
             name: "a.a(def.o)",
             archive_name_len: 4,
             rank: 0,
@@ -33,6 +34,7 @@ fn map_history_includes_commons_in_unselected_members() {
             meta: &metadata,
         },
         MemberUnit {
+            has_deplibs: false,
             name: "a.a(common.o)",
             archive_name_len: 4,
             rank: 0,

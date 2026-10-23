@@ -67,10 +67,17 @@ pub(super) fn plan(
         let data = add_output_section(
             sections,
             b".didat",
-            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
+            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
             8,
             imports.delay.size,
             true,
+        );
+        let (writable, writable_off) = reserve(
+            sections,
+            b".data",
+            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
+            8,
+            imports.delay.writable_size,
         );
         let (text, text_off) = reserve(
             sections,
@@ -102,6 +109,8 @@ pub(super) fn plan(
         };
         Some(crate::DelayLayout {
             data,
+            writable,
+            writable_off,
             text,
             text_off,
             pdata,
