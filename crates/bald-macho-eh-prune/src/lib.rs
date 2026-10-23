@@ -4,7 +4,6 @@ use bald_macho_types::{
     ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
 };
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 
 pub mod implicit;
 
@@ -96,11 +95,21 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             })
             .collect();
         let mut function_relocs = vec![None; entries.len()];
-        for r in &relocs {
+        for (r, &entry) in relocs.iter().zip(&reloc_entries) {
             if let Some(start) = (r.r_address as usize).checked_sub(8)
                 && r.r_type() != subtractor
-                && let Ok(k) = entries.binary_search_by_key(&start, |&(start, _, _)| start)
             {
+                let k = match entries.get(entry) {
+                    Some(&(record_start, _, _)) if record_start == start => entry,
+                    // An interior offset cannot start a different record.
+                    Some(&(record_start, _, _)) if start > record_start => continue,
+                    // +8 can lie outside an unexpectedly short record, even
+                    // in the terminator. Preserve the exact-field match there.
+                    _ => match entries.binary_search_by_key(&start, |&(start, _, _)| start) {
+                        Ok(k) => k,
+                        Err(_) => continue,
+                    },
+                };
                 // Match the exact field even for a short unexpected record.
                 function_relocs[k].get_or_insert(r);
             }
@@ -139,12 +148,15 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
 
         // Rebuild, recording where each entry moved.
         let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-        let mut moved: FxHashMap<usize, usize> = FxHashMap::default();
+        // Relocations already identify entries by index. Keep their new offsets
+        // in that same order instead of hashing the old offset for each use.
+        // Dropped entries have a slot too; only kept entries may use it.
+        let mut moved = Vec::with_capacity(entries.len());
         for (k, &(start, end, _)) in entries.iter().enumerate() {
+            moved.push(out.len());
             if !keep[k] {
                 continue;
             }
-            moved.insert(start, out.len());
             out.extend_from_slice(&bytes[start..end]);
         }
         // Layout padding after a section whose size is no longer aligned
@@ -154,14 +166,9 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         let align = 1usize << obj.sections[si].align_pow2.max(2);
         let pad = (align - out.len() % align) % align;
         if pad != 0
-            && let Some(&(last_start, _, _)) = entries
-                .iter()
-                .zip(&keep)
-                .rev()
-                .find(|(_, k)| **k)
-                .map(|(e, _)| e)
-            && let Some(&new_start) = moved.get(&last_start)
+            && let Some(last) = keep.iter().rposition(|&kept| kept)
         {
+            let new_start = moved[last];
             let len = u32::from_le_bytes(out[new_start..new_start + 4].try_into().unwrap());
             let grown = len + pad as u32;
             out[new_start..new_start + 4].copy_from_slice(&grown.to_le_bytes());
@@ -182,9 +189,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         adjustments.sort_by_key(|(_, k)| **k);
         for (r, &k) in adjustments {
             let (start, _, _) = entries[k];
-            let Some(&new_start) = moved.get(&start) else {
-                continue;
-            };
+            let new_start = moved[k];
             let delta = new_start as i64 - start as i64;
             if delta == 0 {
                 continue;
@@ -210,16 +215,18 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             if is_cie || !keep[k] {
                 continue;
             }
-            let Some(&new_start) = moved.get(&start) else {
-                continue;
-            };
+            let new_start = moved[k];
             let old_ptr = u32::from_le_bytes(bytes[start + 4..start + 8].try_into().unwrap());
             let Some(old_cie) = (start + 4).checked_sub(old_ptr as usize) else {
                 continue;
             };
-            let Some(&new_cie) = moved.get(&old_cie) else {
+            let Ok(cie) = entries.binary_search_by_key(&old_cie, |&(start, _, _)| start) else {
                 continue;
             };
+            if !keep[cie] {
+                continue;
+            }
+            let new_cie = moved[cie];
             let new_ptr = ((new_start + 4) - new_cie) as u32;
             out[new_start + 4..new_start + 8].copy_from_slice(&new_ptr.to_le_bytes());
         }
@@ -231,9 +238,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
                 continue;
             }
             let (start, _, _) = entries[k];
-            let Some(&new_start) = moved.get(&start) else {
-                continue;
-            };
+            let new_start = moved[k];
             r.r_address = (new_start + (r.r_address as usize - start)) as i32;
             kept_relocs.push(r);
         }
