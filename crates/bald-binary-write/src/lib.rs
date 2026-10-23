@@ -22,30 +22,30 @@ pub fn write_u64_le(out: &mut [u8], offset: usize, value: u64) {
 /// Append the shortest unsigned LEB128 encoding of `value`.
 #[inline]
 pub fn write_uleb128(out: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let mut byte = (value & 0x7f) as u8;
-        value >>= 7;
-        if value != 0 {
-            byte |= 0x80;
-        }
-        out.push(byte);
-        if value == 0 {
-            break;
-        }
+    // At least three bytes remain: both bytes appended here continue.
+    // One fixed-size append halves capacity checks and length updates.
+    while value >= 1 << 14 {
+        out.extend_from_slice(&[value as u8 | 0x80, (value >> 7) as u8 | 0x80]);
+        value >>= 14;
+    }
+    if value >= 0x80 {
+        out.extend_from_slice(&[value as u8 | 0x80, (value >> 7) as u8]);
+    } else {
+        out.push(value as u8);
     }
 }
 
 /// Append the shortest signed LEB128 encoding of `value`.
 #[inline]
 pub fn write_sleb128(out: &mut Vec<u8>, mut v: i64) {
-    loop {
-        let byte = (v & 0x7f) as u8;
-        v >>= 7;
-        let done = (v == 0 && byte & 0x40 == 0) || (v == -1 && byte & 0x40 != 0);
-        out.push(if done { byte } else { byte | 0x80 });
-        if done {
-            break;
-        }
+    while !(-8192..8192).contains(&v) {
+        out.extend_from_slice(&[v as u8 | 0x80, (v >> 7) as u8 | 0x80]);
+        v >>= 14;
+    }
+    if (-64..64).contains(&v) {
+        out.push((v as u8) & 0x7f);
+    } else {
+        out.extend_from_slice(&[v as u8 | 0x80, ((v >> 7) as u8) & 0x7f]);
     }
 }
 

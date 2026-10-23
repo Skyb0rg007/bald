@@ -5000,6 +5000,7 @@ dependencies = [
  "bald-macho-types",
  "bald-rayon",
  "bald-relink-reuse",
+ "libc",
 ]
 
 [[package]]
@@ -6870,6 +6871,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-dwarf-read",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 

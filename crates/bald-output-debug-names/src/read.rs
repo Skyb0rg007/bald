@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 struct Abbrev {
     tag: u64,
     attrs: Vec<(u64, u64)>,
+    implicit_cu: bool,
 }
 
 fn take<'a>(reader: &mut Reader<'a>, count: usize) -> Result<&'a [u8]> {
@@ -47,8 +48,18 @@ fn abbrevs(bytes: &[u8]) -> Result<FxHashMap<u64, Abbrev>> {
             );
             attrs.push((index, form));
         }
+        let implicit_cu = !attrs.iter().any(|&(index, _)| index == 1);
         ensure!(
-            result.insert(code, Abbrev { tag, attrs }).is_none(),
+            result
+                .insert(
+                    code,
+                    Abbrev {
+                        tag,
+                        attrs,
+                        implicit_cu
+                    }
+                )
+                .is_none(),
             "duplicate .debug_names abbreviation"
         );
     }
@@ -157,7 +168,10 @@ pub(super) fn unit<'a>(
             let abbrev = abbreviations
                 .get(&code)
                 .context("unknown .debug_names abbreviation")?;
-            let mut attrs = Vec::new();
+            // The abbreviation determines the exact attribute count, including
+            // the CU attribute supplied below for single-CU input indexes.
+            let mut attrs =
+                Vec::with_capacity(abbrev.attrs.len() + usize::from(abbrev.implicit_cu));
             let mut parent = None;
             let mut cu = None;
             for &(index, form) in &abbrev.attrs {
