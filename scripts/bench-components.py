@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Compare frozen c3/digest component benches; build and copy binaries first.
+"""Compare frozen component benches; build and copy binaries first.
 
-Each directory must contain executables named c3 and digest. Graph construction
-and process startup are outside the Rust timers. The fixed matrix uses seeded,
+Each directory must contain the chosen suite's executables (c3 and digest for
+core, raw_profile for temporal). Input construction and process startup are
+outside the Rust timers. The fixed matrix uses seeded,
 balanced before/after order, checks output identity, and records every sample.
 These are component diagnostics, not end-to-end linker qualification.
 """
@@ -31,6 +32,11 @@ CASES = [
     ("digest", "1048576", 512),
 ]
 
+TEMPORAL_CASES = [
+    ("raw_profile", case, 20)
+    for case in ("short", "mangled", "long", "compressed", "repeated")
+]
+
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -43,6 +49,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
+    parser.add_argument("--suite", choices=("core", "temporal"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -50,8 +57,10 @@ def main():
         parser.error("output already exists; use a fresh evidence file")
     if args.cpu is not None:
         os.sched_setaffinity(0, {args.cpu})
+    cases = CASES if args.suite == "core" else TEMPORAL_CASES
+    names = sorted({name for name, _, _ in cases})
     binaries = {
-        arm: {name: (directory / name).resolve() for name in ("c3", "digest")}
+        arm: {name: (directory / name).resolve() for name in names}
         for arm, directory in (("A", args.before), ("B", args.after))
     }
     report = {
@@ -64,9 +73,10 @@ def main():
             for arm, paths in binaries.items()
         },
         "rounds": args.rounds,
+        "suite": args.suite,
         "cases": [],
     }
-    for name, case, iterations in CASES:
+    for name, case, iterations in cases:
         samples = {"A": [], "B": []}
         orders = balanced_pair_orders(args.rounds, f"component-audit:{name}:{case}")
         identity = None
