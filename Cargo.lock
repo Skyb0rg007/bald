@@ -2436,6 +2436,7 @@ dependencies = [
  "bald-binary-read",
  "bald-binary-write",
  "bald-input-name",
+ "rustc-hash",
 ]
 
 [[package]]
