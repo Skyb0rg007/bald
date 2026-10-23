@@ -46,6 +46,7 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         };
     }
     match arg {
+        "--appcontainer" if lld => pe.app_container = true,
         // ---- PE/COFF options.
         "--lto-cache-dir" => pe.lto_cache = Some(PathBuf::from(next(arg)?)),
         s if s.starts_with("--lto-cache-dir=") => pe.lto_cache = Some(PathBuf::from(&s[16..])),

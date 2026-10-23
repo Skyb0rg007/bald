@@ -21,8 +21,21 @@ impl AutoExportFilter<'_> {
             && self.version_script.is_none()
     }
     pub fn allows(self, object: &str, symbol: &[u8]) -> bool {
-        if self.symbols.iter().any(|name| name.as_bytes() == symbol)
-            || (!self.no_default_excludes && !bald_pe_auto_export::default_allows(object, symbol))
+        let excluded = self.symbols.iter().any(|name| name.as_bytes() == symbol)
+            || self.i386 && !self.symbols.is_empty() && {
+                let c_name = symbol.strip_prefix(b"_").unwrap_or(symbol);
+                let plain = c_name
+                    .iter()
+                    .rposition(|&c| c == b'@')
+                    .filter(|&at| at > 0 && c_name[at + 1..].iter().all(u8::is_ascii_digit))
+                    .map_or(c_name, |at| &c_name[..at]);
+                self.symbols
+                    .iter()
+                    .any(|name| [c_name, plain].contains(&name.as_bytes()))
+            };
+        if excluded
+            || (!self.no_default_excludes
+                && !bald_pe_auto_export::default_allows(object, symbol, self.i386))
             || symbol.starts_with(b"__imp_")
         {
             return false;

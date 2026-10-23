@@ -1,6 +1,7 @@
 pub mod inputs;
 pub mod machine;
 pub mod overlay;
+pub mod scripts;
 use anyhow::{Context, Result, bail};
 use bald_input_storage::par_collect_ok;
 use bald_pe_extract_types::ParsedCoff;
@@ -223,8 +224,13 @@ pub fn next_pe_default_library(
     cache: &mut DefaultLibraryCache,
     dirs: &[PathBuf],
     suppress_all: bool,
+    lld_link: bool,
     recorder: bald_input_cache_state::CacheRecorder<'_>,
 ) -> Result<Option<(PathBuf, String)>> {
+    // GNU ld ignores MSVC's default-library directives.
+    if !lld_link {
+        return Ok(None);
+    }
     let mut visited_names: FxHashSet<Vec<u8>> = Default::default();
     let mut suppressed: FxHashSet<String> = Default::default();
     // lld-link reads the command line's `/DEFAULTLIB`s only after the inputs
