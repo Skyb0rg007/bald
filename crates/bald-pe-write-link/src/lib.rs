@@ -1,15 +1,14 @@
 //! PE link orchestration and image construction.
 
 mod image;
+use anyhow::{Result, bail};
+use bald_coff::CoffObject;
+use bald_coff_archive::ShortImport;
 use bald_pe_image_layout::{layout, section_attributes, symbols};
 use bald_pe_image_metadata::metadata;
 use bald_pe_image_relocations::{pseudo_reloc, relocations};
 use bald_pe_incremental::incremental;
 use bald_pe_security as security;
-
-use anyhow::{Result, bail};
-use bald_coff::CoffObject;
-use bald_coff_archive::ShortImport;
 use bald_pe_write_exports::ExportOptions;
 use bald_pe_write_headers::{HeaderInputs, write_headers};
 use bald_pe_write_plan::{LinkOutput, PeOptions};
@@ -100,6 +99,7 @@ fn link_output<'a>(
     let prepare_options = PrepareOptions {
         reuse: opts.replan.as_deref(),
         one_hop_alternates: opts.stdcall.msvc,
+        gnu_ld: opts.gnu_ld,
         duplicate_weak: opts.duplicate_weak,
         entry: &opts.entry,
         slotted: opts
