@@ -587,6 +587,86 @@ fn riscv64_preemptible_ifunc_word_with_addend_is_refused_in_gnu_mode() {
     );
     success(link_as(&t, false, &image, &[&local], &["-shared"]));
 }
+/// GNU ld's RISC-V position-dependent executable points a writable word at
+/// a library's IFUNC through a canonical PLT entry: a symbolic record with
+/// an addend would have glibc call the resolver plus it (Y33-1). ld.lld
+/// mode keeps lld's symbolic record.
+#[test]
+fn riscv64_gnu_nopie_word_naming_library_ifunc_uses_canonical_plt() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "riscv64-linux-gnu";
+    let lib = cross_object(
+        &t,
+        target,
+        "lib.s",
+        ".text\n.globl i\n.type i,@gnu_indirect_function\ni: ret\n\
+         .globl f\n.type f,@function\nf: ret\n",
+    );
+    let library = t.path("libdef.so");
+    success(link(
+        &library,
+        &[&lib],
+        &["-shared", "-soname", "libdef.so"],
+    ));
+    let object = cross_object(
+        &t,
+        target,
+        "word.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.globl word\nword: .dword i+8\n.dword f+8\n",
+    );
+    let image = t.path("image");
+    success(link_as(
+        &t,
+        false,
+        &image,
+        &[&object, &library],
+        &["-no-pie"],
+    ));
+    let symbolic = records(&image, "R_RISCV_64");
+    assert_eq!(symbolic.len(), 1, "{symbolic:?}");
+    assert!(symbolic[0].contains(" f + 8"), "{symbolic:?}");
+    assert_eq!(records(&image, "R_RISCV_JUMP_SLOT").len(), 1);
+    let word = le_words(&image, "word", 1)[0].wrapping_sub(8);
+    let plt = section_range(&image, ".plt");
+    assert!(plt.contains(&word), "{word:#x} not in .plt {plt:x?}");
+    success(link_as(
+        &t,
+        true,
+        &image,
+        &[&object, &library],
+        &["-no-pie"],
+    ));
+    assert_eq!(records(&image, "R_RISCV_64").len(), 2);
+}
+/// ld.lld checks R_RISCV_SET32 as a signed 32-bit field, as LLD 23 does;
+/// GNU ld writes the low 32 bits (Y33-5).
+#[test]
+fn riscv64_lld_set32_is_range_checked() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = cross_object(
+        &t,
+        "riscv64-linux-gnu",
+        "set.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.globl word\n\
+         word: .reloc word, R_RISCV_SET32, a+0x7fffffff\n.word 0\n\
+         .reloc ., R_RISCV_SET32, a-0x80001234\n.word 0\n.globl a\n.set a, 0x1234\n",
+    );
+    let image = t.path("image");
+    success(link_as(&t, false, &image, &[&object], &["-static"]));
+    assert_eq!(
+        read_at_va(&image, sym_addr(&image, "word"), 8),
+        [0x33, 0x12, 0, 0x80, 0, 0, 0, 0x80]
+    );
+    let out = link_as(&t, true, &image, &[&object], &["-static"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("out of range: 0x80001233"));
+}
 /// ld.lld's `-z notext` leaves a PIE's `.text` word naming an undefined
 /// weak symbol to the loader, as a writable one is (Y29-2); GNU ld's x86-64
 /// writes 0 with no record.
@@ -711,15 +791,27 @@ fn aarch64_riscv64_notext_text_words_stay_symbolic() {
             assert!(records(&image, "COPY").is_empty(), "{target} lld={lld}");
         }
         // A position-dependent executable: lld's records again, GNU ld's
-        // copy (which protected data refuses).
+        // copy of `d`. GNU ld's AArch64 refuses the protected `pd`, its
+        // RISC-V keeps that word a symbolic text relocation (Y33-3).
         let flags = ["-no-pie", "-z", "notext"];
         success(link_as(&t, true, &image, &[&object, &library], &flags));
         assert_eq!(records(&image, record).len(), 2, "{target}");
-        assert!(
-            !link_as(&t, false, &image, &[&object, &library], &flags)
-                .status
-                .success()
+        let out = link_as(&t, false, &image, &[&object, &library], &flags);
+        assert_eq!(
+            out.status.success(),
+            target.starts_with("riscv64"),
+            "{target}"
         );
+        if out.status.success() {
+            let symbolic = records(&image, record);
+            assert_eq!(symbolic.len(), 1, "{symbolic:?}");
+            assert!(symbolic[0].contains(" pd"), "{symbolic:?}");
+            assert_eq!(records(&image, "R_RISCV_COPY").len(), 1);
+            // Under -z text the protected word is refused again.
+            let flags = ["-no-pie", "-z", "text"];
+            let out = link_as(&t, false, &image, &[&object, &library], &flags);
+            assert!(!out.status.success());
+        }
     }
 }
 /// GNU ld's AArch64 PIE under `-z notext`: a `.text` word naming library
@@ -967,10 +1059,31 @@ fn riscv64_label_difference_against_import_is_unresolvable() {
          .reloc x, R_RISCV_SUB64, x\n.dword 0\n",
     );
     let image = t.path("image");
-    let out = link_as(&t, false, &image, &[&object, &library], &["-pie"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("unresolvable R_RISCV_ADD64"));
-    success(link_as(&t, true, &image, &[&object, &library], &["-pie"]));
+    // ld.lld refuses it too, where LLD 23 writes a meaningless value (Y33-2).
+    for lld in [false, true] {
+        let out = link_as(&t, lld, &image, &[&object, &library], &["-pie"]);
+        assert!(!out.status.success(), "lld={lld}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("unresolvable R_RISCV_ADD64"));
+    }
+    // So is one naming a shared library's preemptible IFUNC, in both modes.
+    let ifunc = cross_object(
+        &t,
+        "riscv64-linux-gnu",
+        "ifunc.s",
+        ".text\n.globl f\n.type f,@gnu_indirect_function\nf: ret\n.data\n\
+         x: .reloc x, R_RISCV_ADD32, f\n.reloc x, R_RISCV_SUB32, x\n.word 0\n",
+    );
+    for lld in [false, true] {
+        let out = link_as(&t, lld, &t.path("lib.so"), &[&ifunc], &["-shared"]);
+        assert!(!out.status.success(), "lld={lld}");
+    }
+    success(link_as(
+        &t,
+        true,
+        &t.path("lib.so"),
+        &[&ifunc],
+        &["-shared", "-Bsymbolic"],
+    ));
     // A weak name nothing defines is no import: its field is 0, as in GNU ld.
     let weak = cross_object(
         &t,
@@ -1178,20 +1291,65 @@ fn loongarch64_gnu_label_difference_to_preemptible_ifunc_uses_its_plt() {
          .reloc word, R_LARCH_SUB64, word\n.dword 0\n",
     );
     let image = t.path("lib.so");
-    success(link_as(&t, false, &image, &[&object], &["-shared"]));
-    assert_eq!(records(&image, "R_LARCH_JUMP_SLOT").len(), 1);
-    let target = sym_addr(&image, "word").wrapping_add(le_words(&image, "word", 1)[0]);
-    let plt = readelf_stdout(&["-SW"], &image)
+    // ld.lld mode too, where LLD 23 uses a stand-in address (Y33-2).
+    for lld in [false, true] {
+        success(link_as(&t, lld, &image, &[&object], &["-shared"]));
+        assert_eq!(records(&image, "R_LARCH_JUMP_SLOT").len(), 1);
+        let target = sym_addr(&image, "word").wrapping_add(le_words(&image, "word", 1)[0]);
+        let plt = section_range(&image, ".plt");
+        assert!(
+            plt.contains(&target),
+            "lld={lld}: {target:#x} not in .plt {plt:x?}"
+        );
+    }
+}
+/// A LoongArch label difference naming a shared library's symbol has no
+/// address to measure from: both modes refuse it, where GNU ld 2.44 and LLD
+/// 23 write a meaningless value (Y33-2). An undefined weak one is 0.
+#[test]
+fn loongarch64_label_difference_against_import_is_unresolvable() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "loongarch64-linux-gnu";
+    let library = cross_library(&t, target);
+    let object = cross_object(
+        &t,
+        target,
+        "diff.s",
+        ".text\n.globl _start\n_start: ret\n.data\nx: .reloc x, R_LARCH_ADD64, d\n\
+         .reloc x, R_LARCH_SUB64, x\n.dword 0\n",
+    );
+    let weak = cross_object(
+        &t,
+        target,
+        "weak.s",
+        ".data\ny: .reloc y, R_LARCH_ADD32, w\n.reloc y, R_LARCH_SUB32, y\n.word 0\n.weak w\n",
+    );
+    let image = t.path("image");
+    for lld in [false, true] {
+        for output in ["-pie", "-shared"] {
+            let out = link_as(&t, lld, &image, &[&object, &library], &[output]);
+            assert!(!out.status.success(), "lld={lld} {output}");
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(error.contains("unresolvable R_LARCH_ADD64"), "{error}");
+        }
+        success(link_as(&t, lld, &t.path("lib.so"), &[&weak], &["-shared"]));
+    }
+}
+/// The address range of `image`'s section `name`.
+fn section_range(image: &Path, name: &str) -> std::ops::Range<u64> {
+    readelf_stdout(&["-SW"], image)
         .lines()
-        .find(|line| line.contains(" .plt "))
+        .find(|line| line.contains(&format!(" {name} ")))
         .map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            let at = fields.iter().position(|f| *f == ".plt").unwrap();
+            let at = fields.iter().position(|f| *f == name).unwrap();
             let start = u64::from_str_radix(fields[at + 2], 16).unwrap();
             start..start + u64::from_str_radix(fields[at + 4], 16).unwrap()
         })
-        .unwrap();
-    assert!(plt.contains(&target), "{target:#x} not in .plt {plt:x?}");
+        .unwrap()
 }
 /// lld's one-instruction TLS descriptor address (`pcaddi`,
 /// R_LARCH_TLS_DESC_PCREL20_S2): kept in a shared library, rewritten to
@@ -1277,6 +1435,108 @@ fn ppc64_gnu_thread_local_words_take_loader_records() {
     success(link_as(&t, false, &image, &[&exe, &shared], &["-no-pie"]));
     assert_eq!(records(&image, "R_PPC64_TPREL64").len(), 1);
     assert_eq!(records(&image, "R_PPC64_DTPREL64").len(), 1);
+}
+/// ld.lld refuses a DTPREL64 word naming another module's thread-local,
+/// where LLD 23 writes a stand-in value; GNU ld leaves it to a record
+/// (Y33-2).
+#[test]
+fn ppc64_lld_dtprel64_against_imported_thread_local_is_refused() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "powerpc64le-linux-gnu";
+    let library = cross_object(
+        &t,
+        target,
+        "lib.s",
+        ".abiversion 2\n.section .tdata,\"awT\",@progbits\n.globl tg\ntg: .quad 3\n",
+    );
+    let shared = t.path("libtls.so");
+    success(link_as(&t, false, &shared, &[&library], &["-shared"]));
+    let exe = cross_object(
+        &t,
+        target,
+        "exe.s",
+        ".abiversion 2\n.globl _start\n_start: blr\n.data\n.quad tg@dtprel\n",
+    );
+    let image = t.path("image");
+    success(link_as(&t, false, &image, &[&exe, &shared], &["-no-pie"]));
+    assert_eq!(records(&image, "R_PPC64_DTPREL64").len(), 1);
+    for output in ["-no-pie", "-pie", "-shared"] {
+        let out = link_as(&t, true, &image, &[&exe, &shared], &[output]);
+        assert!(!out.status.success(), "{output}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("R_PPC64_DTPREL64 against `tg`"));
+    }
+    // The library's own thread-local is fine in both modes.
+    success(link_as(
+        &t,
+        true,
+        &t.path("own.so"),
+        &[&library],
+        &["-shared"],
+    ));
+}
+/// GNU ld 2.44's ppc64 position-dependent executable gives a writable
+/// narrow or PC-relative field naming a weak reference the loader may bind
+/// a record of its own type, as it does a pointer, so a definition the
+/// loader finds is seen; ld.lld mode writes the link-time value (Y33-4).
+#[test]
+fn ppc64_gnu_nopie_weak_fields_take_loader_records() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "powerpc64le-linux-gnu";
+    let lib = cross_object(
+        &t,
+        target,
+        "lib.s",
+        ".abiversion 2\n.data\n.globl d\nd: .quad 1\n",
+    );
+    let library = t.path("libdef.so");
+    success(link(
+        &library,
+        &[&lib],
+        &["-shared", "-soname", "libdef.so"],
+    ));
+    let object = cross_object(
+        &t,
+        target,
+        "weak.s",
+        ".abiversion 2\n.globl _start\n_start: blr\n.data\n.weak w\n\
+         .reloc ., R_PPC64_ADDR32, w+8\n.long 0\n.reloc ., R_PPC64_ADDR16, w\n.short 0\n\
+         .balign 8\n.reloc ., R_PPC64_REL64, w+8\n.quad 0\n.reloc ., R_PPC64_REL32, w\n.long 0\n\
+         .reloc ., R_PPC64_ADDR64, w\n.quad 0\n",
+    );
+    let image = t.path("image");
+    success(link_as(
+        &t,
+        false,
+        &image,
+        &[&object, &library],
+        &["-no-pie"],
+    ));
+    for (record, count) in [
+        ("R_PPC64_ADDR32", 1),
+        ("R_PPC64_ADDR16 ", 1),
+        ("R_PPC64_REL64", 1),
+        ("R_PPC64_REL32", 1),
+        ("R_PPC64_ADDR64", 1),
+    ] {
+        let found = records(&image, record);
+        assert_eq!(found.len(), count, "{record}: {found:?}");
+        assert!(found.iter().all(|r| r.contains(" w")), "{found:?}");
+    }
+    success(link_as(
+        &t,
+        true,
+        &image,
+        &[&object, &library],
+        &["-no-pie"],
+    ));
+    assert!(records(&image, "R_PPC64_ADDR32").is_empty());
+    assert!(records(&image, "R_PPC64_REL64").is_empty());
 }
 /// In ld.lld mode a narrow absolute ppc64 field cannot name a symbol the
 /// loader may bind (lld refuses); GNU ld links it (Y30-13).

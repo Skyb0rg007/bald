@@ -3,7 +3,7 @@
 //! every type bald does not carry out. Also the symbol and instruction
 //! predicates the relaxation planner and the relocation writer must agree on.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
     R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ABS_HI20, R_LARCH_ABS_LO12,
@@ -211,6 +211,37 @@ pub fn tlsdesc_form(shared: bool, interposable: bool) -> TlsDescForm {
     }
 }
 
+/// The label-difference (ADD/SUB) relocations.
+fn label_difference(rtype: u32) -> bool {
+    matches!(
+        rtype,
+        R_LARCH_ADD6
+            | R_LARCH_ADD8
+            | R_LARCH_ADD16
+            | R_LARCH_ADD32
+            | R_LARCH_ADD64
+            | R_LARCH_SUB6
+            | R_LARCH_SUB8
+            | R_LARCH_SUB16
+            | R_LARCH_SUB32
+            | R_LARCH_SUB64
+            | R_LARCH_ADD_ULEB128
+            | R_LARCH_SUB_ULEB128
+    )
+}
+
+/// Whether the site names a shared library's definition.
+#[cold]
+#[inline(never)]
+fn import(s: &Site<'_>) -> bool {
+    s.dso().is_some_and(|g| {
+        matches!(
+            s.cx.common.resolution.globals[g.index()].def,
+            Definition::Dynamic { source, .. } if source.dso().is_some()
+        )
+    })
+}
+
 fn name(rtype: u32) -> String {
     bald_elf_loongarch::rtype_name(rtype).to_owned()
 }
@@ -286,7 +317,14 @@ impl RelocScan for LoongArch<'_> {
             }
             return Ok((cx.has_ifuncs || self.short_needed.get()).then_some(rtype));
         }
-        if !cx.common.has_ifuncs && inert(rtype) {
+        if !cx.common.has_ifuncs
+            && inert(rtype)
+            // A label difference naming a library's symbol is refused.
+            && !(alloc
+                && cx.common.has_interposable
+                && label_difference(rtype)
+                && rela.sym() as usize >= cx.obj.first_global)
+        {
             return Ok(None);
         }
         if !alloc {
@@ -439,11 +477,23 @@ impl RelocScan for LoongArch<'_> {
                     out.loader_word(s, g);
                 }
             }
-            // GNU ld measures a shared library's label difference naming
-            // its preemptible IFUNC to the IFUNC's PLT entry.
+            // A shared library's symbol has no address to measure from:
+            // GNU ld and LLD 23 write a meaningless value, bald refuses (as
+            // GNU ld does on RISC-V).
+            t if label_difference(t) && s.dso().is_some() && import(s) => {
+                bail!(
+                    "{}: unresolvable {} relocation against symbol `{}`, which the loader binds",
+                    obj.name,
+                    name(rtype),
+                    s.symbol_name()
+                )
+            }
+            // A shared library's label difference naming its preemptible
+            // IFUNC measures to the IFUNC's PLT entry, as GNU ld does (LLD
+            // 23 uses a stand-in address).
             R_LARCH_ADD6 | R_LARCH_ADD8 | R_LARCH_ADD16 | R_LARCH_ADD32 | R_LARCH_ADD64
             | R_LARCH_SUB6 | R_LARCH_SUB8 | R_LARCH_SUB16 | R_LARCH_SUB32 | R_LARCH_SUB64
-                if shared && !s.cx.common.lld && s.interposable().is_some() =>
+                if shared && s.interposable().is_some() =>
             {
                 let g = s.interposable();
                 out.import_if(

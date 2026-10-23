@@ -96,6 +96,8 @@ pub struct ScanOptions<'a> {
     /// `-z notext` keeps read-only absolute words dynamic
     /// (`bald_reloc_scan::notext_words`).
     pub notext_words: bool,
+    /// `bald_reloc_scan::notext_protected_words`.
+    pub notext_protected: bool,
     pub no_copy_reloc: bool,
     /// x86-64 and AArch64 GOT-load relaxation (off under `--no-relax`).
     pub x86_relax: bool,
@@ -659,6 +661,7 @@ pub fn scan_pre(
                 lld: opts.prepare.lld_exports,
                 no_copy_reloc: opts.no_copy_reloc,
                 notext_words: opts.notext_words,
+                notext_protected: opts.notext_protected,
             },
         },
         x86: X86ScanOptions {

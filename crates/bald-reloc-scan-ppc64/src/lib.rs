@@ -45,12 +45,14 @@ use bald_elf_ppc64::{
     R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34, R_PPC64_TPREL64, STO_PPC64_LOCAL_MASK, rtype_name,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
-use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
+use bald_elf_types::{SHF_WRITE, STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error};
+use bald_reloc_scan::{
+    GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error,
+};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 use bald_resolve_types::{Definition, Resolution};
@@ -365,6 +367,23 @@ pub fn record_local_entries(files: &[FileRef], resolution: &Resolution, flags: &
     }
 }
 
+/// GNU ld 2.44's position-dependent executable: a writable narrow or
+/// PC-relative field naming a weak reference the loader may bind takes a
+/// record of its own type, as a pointer does (`nopie_weak_words`), so a
+/// definition the loader finds is seen; lld writes the link-time zero.
+#[cold]
+#[inline(never)]
+fn loader_weak_field(s: &Site<'_>, rtype: u32) -> bool {
+    !s.cx.common.pic
+        && !s.cx.common.lld
+        && s.flags() & GF_UNDEFINED_WEAK != 0
+        && matches!(
+            rtype,
+            R_PPC64_ADDR32 | R_PPC64_ADDR16 | R_PPC64_REL32 | R_PPC64_REL64
+        )
+        && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0
+}
+
 /// A TP- or DTP-relative offset is a link-time constant only for a variable
 /// in this module's own TLS block: like GNU ld and lld, refuse one against a
 /// shared library's.
@@ -477,8 +496,10 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         }
         // Only GNU links bind an allocated DTPREL64 word dynamically: a
         // shared library's, or an executable's naming a library's variable.
+        // ld.lld checks one naming a global.
         if rtype == R_PPC64_DTPREL64
-            && (cx.common.lld || !cx.shared && (rela.sym() as usize) < cx.obj.first_global)
+            && (rela.sym() as usize) < cx.obj.first_global
+            && (cx.common.lld || !cx.shared)
         {
             return Ok(None);
         }
@@ -511,6 +532,9 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             // or a weak reference left to it (crtstuff's `_ITM_*` hooks),
             // as on every other target.
             R_PPC64_ADDR64 | R_PPC64_TOC => out.absolute_word(s),
+            // ld.lld refuses one naming another module's thread-local,
+            // which GNU ld leaves to a record (LLD 23 writes a stand-in).
+            R_PPC64_DTPREL64 if s.cx.common.lld => tls_not_in_dso(s, rtype)?,
             R_PPC64_DTPREL64 => {
                 if let Some(global) = s.interposable() {
                     out.loader_word(s, global);
@@ -558,6 +582,10 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     // Data: the executable keeps a copy in its own image.
                     out.import(g, ImportKind::AbsRef);
                     out.import(g, ImportKind::Direct);
+                } else if let Some(g) = s.interposable()
+                    && loader_weak_field(s, rtype)
+                {
+                    out.loader_word(s, g);
                 }
             }
             R_PPC64_REL24 | R_PPC64_REL24_NOTOC => {

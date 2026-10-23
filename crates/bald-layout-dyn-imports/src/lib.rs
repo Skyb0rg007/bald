@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_elf_types::{Arch, STT_NOTYPE, STT_OBJECT};
+use bald_elf_types::{Arch, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
 use bald_layout_types::{CopyRelocation, GlobalSet, PltSlotId};
@@ -69,7 +69,26 @@ pub fn classify(
     let outcomes: Vec<Result<Outcome>> = import_order
         .par_iter()
         .map(|&global_index| {
-            let flags = import_flags[&global_index];
+            let mut flags = import_flags[&global_index];
+            if flags.0 & RefFlags::NOTEXT_DIRECT != 0
+                && protected_dso(dsos, resolution, effective, global_index).is_none()
+            {
+                // `ImportKind::NotextDirect`: a copy or canonical PLT entry
+                // but for a protected symbol, whose word stays symbolic.
+                flags.set(RefFlags::DIRECT);
+            }
+            if !policy.shared
+                && !policy.pie
+                && !policy.lld
+                && policy.arch.is_riscv()
+                && flags.0 & (RefFlags::ABS_REF | RefFlags::DIRECT) == RefFlags::ABS_REF
+                && dso_ifunc(dsos, resolution, effective, global_index)
+            {
+                // GNU ld's RISC-V executable points a writable word at a
+                // library's IFUNC through a canonical PLT entry: glibc's
+                // loader would call the resolver plus the word's addend.
+                flags.set(RefFlags::DIRECT);
+            }
             let global = &resolution.globals[global_index.index()];
             // A weak reference that no retained library answers (the
             // --as-needed one defining it was left out) is unbound. A
@@ -257,11 +276,7 @@ fn refuse_protected_text_word(
     global_index: GlobalId,
 ) -> Result<()> {
     let name = resolution.globals[global_index.index()].name;
-    if let Some(dso) = dynamic_metadata(global_index, resolution, effective)
-        .and_then(|metadata| metadata.source.dso())
-        .map(|dso| &dsos[dso.index()])
-        .filter(|dso| dso.defs.get(name).is_some_and(|symbol| symbol.protected))
-    {
+    if let Some(dso) = protected_dso(dsos, resolution, effective, global_index) {
         bail!(
             "copy relocation against non-copyable protected symbol `{}' in {}",
             String::from_utf8_lossy(name),
@@ -269,6 +284,49 @@ fn refuse_protected_text_word(
         );
     }
     Ok(())
+}
+
+/// The shared library defining `global_index`, and its definition there.
+#[cold]
+fn dso_def<'d, 'link>(
+    dsos: &'d [bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+    global_index: GlobalId,
+) -> Option<(
+    &'d bald_dynamic::SharedObject<'link>,
+    &'link bald_dynamic::DsoSym<'link>,
+)> {
+    let name = resolution.globals[global_index.index()].name;
+    let source = dynamic_metadata(global_index, resolution, effective)?.source;
+    let dso = &dsos[source.dso()?.index()];
+    Some((dso, *dso.defs.get(name)?))
+}
+
+/// The shared library defining `global_index` if it defines it protected.
+#[cold]
+fn protected_dso<'d, 'link>(
+    dsos: &'d [bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+    global_index: GlobalId,
+) -> Option<&'d bald_dynamic::SharedObject<'link>> {
+    dso_def(dsos, resolution, effective, global_index)
+        .filter(|(_, symbol)| symbol.protected)
+        .map(|(dso, _)| dso)
+}
+
+/// Whether a shared library defines `global_index` as an IFUNC it does
+/// not bind locally.
+#[cold]
+fn dso_ifunc(
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    resolution: &Resolution,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+    global_index: GlobalId,
+) -> bool {
+    dso_def(dsos, resolution, effective, global_index)
+        .is_some_and(|(_, symbol)| symbol.sym_type == STT_GNU_IFUNC && !symbol.protected)
 }
 
 /// A canonical PLT entry gives a function its process-wide address, which
@@ -285,11 +343,7 @@ fn canonical_unless_protected(
     policy: ImportPolicy<'_>,
 ) -> Result<Slot> {
     let name = resolution.globals[global_index.index()].name;
-    let Some(dso) = dynamic_metadata(global_index, resolution, effective)
-        .and_then(|metadata| metadata.source.dso())
-        .map(|dso| &dsos[dso.index()])
-        .filter(|dso| dso.defs.get(name).is_some_and(|symbol| symbol.protected))
-    else {
+    let Some(dso) = protected_dso(dsos, resolution, effective, global_index) else {
         return Ok(Slot::Plt { canonical: true });
     };
     if !takes_address(flags, policy.arch) {

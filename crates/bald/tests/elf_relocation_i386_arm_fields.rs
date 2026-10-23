@@ -377,6 +377,28 @@ fn arm_notext_text_words_stay_symbolic() {
         assert_eq!(symbolic.len(), 4, "lld={lld} {output}: {symbolic:?}");
         assert!(records(&image, "COPY").is_empty(), "lld={lld} {output}");
     }
+    // GNU ld's position-dependent executable copies `d` and gives `f` a
+    // canonical PLT entry, but keeps the protected `pd` and `pf` words
+    // symbolic, which neither could stand for (Y30-8).
+    success(link_as(
+        &t,
+        false,
+        &image,
+        &[&object, &library],
+        &["-no-pie", "-z", "notext"],
+    ));
+    let symbolic = records(&image, "R_ARM_ABS32");
+    assert_eq!(symbolic.len(), 2, "{symbolic:?}");
+    assert!(
+        symbolic
+            .iter()
+            .all(|r| r.contains(" pd") || r.contains(" pf"))
+    );
+    assert_eq!(records(&image, "R_ARM_COPY").len(), 1);
+    // Under -z text a word naming a protected symbol is refused.
+    let flags = ["-no-pie", "-z", "text"];
+    let out = link_as(&t, false, &image, &[&object, &library], &flags);
+    assert!(!out.status.success());
 }
 
 /// R_ARM_TLS_LDO32 against another module's thread-local is refused, as by
@@ -398,6 +420,36 @@ fn arm_ldo32_against_imported_thread_local_is_refused() {
         let out = link_as(&t, lld, &image, &[&object, &library], &["-pie"]);
         refused(out, "unresolvable R_ARM_TLS_LDO32");
     }
+}
+
+/// ld.lld refuses R_ARM_TLS_LDO32 against a shared library's preemptible
+/// thread-local, as LLD 23 does; GNU ld binds it to the library's own block
+/// (Y33-5).
+#[test]
+fn arm_lld_ldo32_against_preemptible_thread_local_is_refused() {
+    if !arm_ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = arm_object(
+        &t,
+        "ldo.s",
+        ".text\n.long g(tlsldo)\n.long h(tlsldo)\n\
+         .section .tdata,\"awT\",%progbits\n.globl g\n.type g,%object\ng: .long 1\n\
+         .globl h\n.hidden h\n.type h,%object\nh: .long 2\n",
+    );
+    let library = t.path("lib.so");
+    success(link_as(&t, false, &library, &[&object], &["-shared"]));
+    let out = link_as(&t, true, &library, &[&object], &["-shared"]);
+    refused(out, "R_ARM_TLS_LDO32 against `g`");
+    // Bound locally, the offset is the library's own again.
+    success(link_as(
+        &t,
+        true,
+        &library,
+        &[&object],
+        &["-shared", "-Bsymbolic"],
+    ));
 }
 
 /// Absolute MOVW/MOVT (ARM and Thumb) in a PIC output against a global the

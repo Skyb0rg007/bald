@@ -280,16 +280,16 @@ ref = "missed relaxation (not a correctness issue)"
 # ---- reference bugs and GNU strictness
 
 [[rule]]
-id = "REF-gnu-dynlist-leaves-ifunc-tls-interposable"
-class = "reference-bug"
+id = "DOC-gnu-dynlist-binds-ifunc-tls-locally"
+class = "documented"
 kind = ["run", "shape"]
 opt = "dynlist"
 sym = ["if_o", "tg_o"]
 out = "shared"
 personality = "ld"
 ref_sig = ["ok", "val"]
-reason = "GNU ld --dynamic-list binds unlisted definitions locally except IFUNCs and thread-locals: their records stay symbolic and an interposing executable's definition wins; LLD and bald bind them like every unlisted name"
-ref = "ld(1) --dynamic-list (unlisted references are bound to the library's definition); +ipos cells"
+reason = "GNU ld --dynamic-list binds unlisted definitions locally except IFUNCs and thread-locals: their records stay symbolic and an interposing executable's definition wins; bald binds them like every unlisted name in both modes, as LLD does"
+ref = "docs/compatibility.md#dynamic-linking-and-symbols (Dynamic lists: unlisted IFUNCs and thread-locals); +ipos cells"
 
 [[rule]]
 id = "REF-gnu-ipos-ifunc-unsupported"
@@ -327,8 +327,8 @@ reason = "REF-lld-ifunc-size-zero, with GNU mode held to LLD under an LLD-only o
 ref = "LLD quirk"
 
 [[rule]]
-id = "VER-opt-gnu-pc32-undef-weak-nodynuw"
-class = "version"
+id = "DOC-opt-gnu-pc32-undef-weak-nodynuw"
+class = "documented"
 arch = "x86_64"
 opt = "nodynuw"
 sym = "wu"
@@ -337,7 +337,7 @@ personality = "ld"
 ref_sig = "ref"
 gnu_msg = "can not be used when making a"
 reason = "Under -z nodynamic-undefined-weak the weak reference is settled to 0 at link time; GNU ld still refuses a read-only PC32 to it in a PIE or DSO (\"recompile with -fPIE\"), LLD and bald link it"
-ref = "GNU ld strictness"
+ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
 
 # ---- harness
 
@@ -358,22 +358,10 @@ ref = "README.md (options axis)"
 # ======================================================================
 
 [[rule]]
-id = "RG-3"
-class = "bug"
-arch = ["aarch64", "riscv64"]
-type = ["ABS32", "ABS16", "movw_uabs*", "movw_sabs*", "32", "hi_lo*"]
-sym = ["wu", "abs_sym"]
-out = ["pie", "shared"]
-ref_sig = "ref"
-bald_sig = ["ok", "val"]
-reason = "aarch64: ABS32/ABS16/MOVW_UABS/MOVW_SABS against a symbol the loader may bind (undefined weak in a PIE, a preemptible absolute symbol in a DSO) are resolved at link time; GNU ld and LLD refuse (x86-64 refuses since Y28-2)"
-ref = "repros/RG3-aarch64-abs32-loader-bound.sh; bald-reloc-scan-loop/src/demands.rs:213"
-
-[[rule]]
 id = "RG-4"
 class = "bug"
 kind = ["run", "shape"]
-arch = ["aarch64", "riscv64"]
+arch = "aarch64"
 type = ["ABS64", "64"]
 place = "text"
 sym = ["dso_*", "wu"]
@@ -392,18 +380,17 @@ reason = "riscv64: a SET_ULEB128/SUB_ULEB128 value that does not fit the bytes t
 ref = "repros/RG5-riscv-uleb128-overflow.sh; bald-output-apply-riscv64/src/lib.rs:793-802, bald-binary-write/src/lib.rs:56"
 
 [[rule]]
-id = "RG-6c"
-class = "bug"
+id = "REF-lld-riscv-add-sub-loader-bound"
+class = "reference-bug"
 arch = "riscv64"
-type = "ADD*"
-sym = "if_*"
-out = "shared"
+type = ["ADD*", "SET*"]
+sym = ["dso_*", "if_*"]
 personality = "lld"
 gnu = "ref"
-lld = "val"
-bald_sig = "val"
-reason = "RG-6 in ld.lld mode: ADD/SUB against a preemptible IFUNC in a DSO; LLD 23 also writes a meaningless value, bald a different one; GNU ld refuses"
-ref = "repros/RG6-riscv-add-sub-import.sh"
+lld = ["val", "SIG*"]
+bald_sig = "ref"
+reason = "LLD 23 computes an ADD/SUB/SET label difference naming a shared library's symbol or a DSO's preemptible IFUNC from a stand-in address (a meaningless value or a crash); bald refuses it in both modes, as GNU ld does"
+ref = "docs/compatibility.md#risc-v-elf (ADD/SUB/SET fields naming an import are refused); CORRECTNESS-BACKLOG.md Y33-2"
 
 [[rule]]
 id = "I386-2"
@@ -426,78 +413,6 @@ out = ["pie", "shared"]
 addend = ["small", "extreme"]
 reason = "Fixed in bald (Y30-3: RELATIVE to the .iplt stub + A, as LLD). What remains: GNU ld 2.44's own output for a PIC word naming its IFUNC with an addend crashes or is wrong, plus GNU's extra JUMP_SLOT for a library's global IFUNC"
 ref = "repros/I386-3-ifunc-word-addend.sh; bald-output-dyn-relocs/src/lib.rs:610-621"
-
-[[rule]]
-id = "ARM-1"
-class = "bug"
-kind = ["run", "shape"]
-arch = "arm"
-type = ["ABS32", "TARGET1"]
-sym = "dso_*"
-place = "text"
-out = ["nopie", "pie"]
-reason = "arm ignores -z notext for an executable's read-only ABS32/TARGET1 word naming an import: canonical PLT or COPY instead of GNU ld's and LLD's symbolic text relocation, and a protected import is refused (aarch64/riscv64: Y29-4, fixed; i386: I386-7)"
-ref = "repros/ARM-1-notext-abs32-import.sh; bald-reloc-scan-arm/src/lib.rs:93 (absolute_word_or_canonical)"
-
-[[rule]]
-id = "Y28-1"
-class = "backlog"
-arch = "x86_64"
-type = "PC16"
-personality = "ld"
-ref_sig = "ref"
-bald_sig = "!ref"
-reason = "GNU mode applies no overflow check to R_X86_64_PC16"
-ref = "CORRECTNESS-BACKLOG.md Y28-1"
-
-[[rule]]
-id = "Y28-2"
-class = "backlog"
-arch = "x86_64"
-type = ["32", "32S", "16", "8"]
-sym = "wu"
-out = "pie"
-ref_sig = "ref"
-bald_sig = ["ok", "val"]
-reason = "R_X86_64_32/32S/16/8 against an undefined weak symbol accepted in a PIE"
-ref = "CORRECTNESS-BACKLOG.md Y28-2"
-
-[[rule]]
-id = "Y28-3"
-class = "backlog"
-arch = "x86_64"
-type = ["SIZE32", "SIZE64"]
-sym = "wu"
-out = "pie"
-place = "data"
-personality = "ld"
-gnu = "ok"
-reason = "GNU mode: SIZE against an undefined weak symbol in a PIE's data emits a dynamic SIZE record that crashes glibc"
-ref = "CORRECTNESS-BACKLOG.md Y28-3"
-
-[[rule]]
-id = "Y28-4"
-class = "backlog"
-arch = "x86_64"
-type = ["16", "8"]
-personality = "ld"
-ref_sig = "ok"
-bald_sig = "ref"
-reason = "GNU mode uses LLD's range for R_X86_64_16/8 (GNU's bitfield check is wider)"
-ref = "CORRECTNESS-BACKLOG.md Y28-4"
-
-[[rule]]
-id = "Y28-5"
-class = "backlog"
-arch = "x86_64"
-type = "64"
-sym = ["dso_pd", "dso_pf"]
-place = "text"
-personality = "lld"
-ref_sig = "ok"
-bald_sig = "ref"
-reason = "ld.lld mode with -z notext makes a COPY/canonical PLT for an absolute word in .text where LLD writes a text relocation"
-ref = "CORRECTNESS-BACKLOG.md Y28-5"
 
 # ======================================================================
 # x86-64: reference bugs and version differences
@@ -564,27 +479,27 @@ reason = "GNU ld refuses an absolute word to the output's own protected symbol w
 ref = "GNU ld quirk"
 
 [[rule]]
-id = "VER-gnu-pde-32bit-copy"
-class = "version"
+id = "DOC-gnu-pde-32bit-copy"
+class = "documented"
 arch = "x86_64"
 type = ["32", "32S"]
 sym = "dso_*"
 out = "nopie"
 personality = "ld"
 gnu_msg = "PDE"
-reason = "GNU ld refuses a 32-bit absolute reference to a library symbol in a PDE"
-ref = "GNU ld strictness"
+reason = "GNU ld 2.44 refuses a 32-bit absolute reference to a library symbol in a PDE; GNU mode links it (a copy or canonical PLT entry fits), with correct output"
+ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
 
 [[rule]]
-id = "VER-gnu-global-absolute-pie"
-class = "version"
+id = "DOC-gnu-global-absolute-pie"
+class = "documented"
 sym = "abs_sym"
 out = "pie"
 personality = "ld"
 gnu = "ref"
 bald_sig = "ok"
-reason = "GNU ld refuses some references to a global absolute symbol in a PIE that LLD and bald resolve"
-ref = "GNU ld strictness"
+reason = "GNU ld 2.44 refuses some references to a global absolute symbol in a PIE; GNU mode resolves them as LLD does, with correct output"
+ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
 
 [[rule]]
 id = "REF-gnu-ifunc-unsupported"
@@ -606,6 +521,29 @@ personality = "lld"
 lld = "val"
 reason = "LLD 23 resolves SIZE32/SIZE64 of an IFUNC to 0 (its canonical PLT stand-in); bald uses st_size"
 ref = "LLD quirk"
+
+[[rule]]
+id = "REF-loongarch-add-sub-import"
+class = "reference-bug"
+arch = "loongarch64"
+type = ["ADD*", "SUB*"]
+sym = "dso_*"
+ref_sig = ["val", "SIG*"]
+bald_sig = "ref"
+reason = "GNU ld 2.44 and LLD 23 compute an ADD/SUB label difference naming a shared library's symbol from a stand-in address (a meaningless value or a crash); bald refuses it in both modes, as GNU ld does on RISC-V"
+ref = "docs/compatibility.md#loongarch-elf (ADD/SUB naming a shared library's symbol); CORRECTNESS-BACKLOG.md Y33-2"
+
+[[rule]]
+id = "REF-lld-ppc64-dtprel64-imported"
+class = "reference-bug"
+kind = ["run", "shape"]
+arch = ["ppc64le", "ppc64"]
+type = "DTPREL64"
+sym = "dso_tls"
+personality = "lld"
+bald_sig = "ref"
+reason = "LLD writes a link-time value with no record for a DTPREL64 word naming another module's thread-local (a stand-in: the cell has no expected value); ld.lld mode refuses it"
+ref = "docs/compatibility.md#ppc64le-elf (DTPREL64 naming another module's thread-local); GNU mode writes the record (Y30-14); CORRECTNESS-BACKLOG.md Y33-2"
 
 [[rule]]
 id = "REF-gnu-output-broken"
@@ -951,7 +889,7 @@ arch = "aarch64"
 type = ["ABS32", "ABS16"]
 personality = "ld"
 gnu_msg = "relocation truncated to fit"
-reason = "GNU ld 2.44 refuses ABS32/ABS16 values the psABI allows (-2^(n-1) <= X < 2^n); bald and LLD accept (the cell's zero-extending read makes negative values look wrong)"
+reason = "GNU ld 2.44 refuses ABS32/ABS16 values the psABI allows (-2^(n-1) <= X < 2^n), in any output (an absolute symbol's in a PIE or DSO too, where it does not move); bald and LLD accept (the cell's zero-extending read makes negative values look wrong)"
 ref = "AArch64 ELF psABI overflow ranges"
 
 [[rule]]
@@ -992,18 +930,6 @@ ref = "PLT bookkeeping"
 # ======================================================================
 
 [[rule]]
-id = "REF-lld-riscv-ifunc-word"
-class = "reference-bug"
-arch = "riscv64"
-type = "64"
-sym = "dso_if"
-out = "nopie"
-personality = "ld"
-lld = "SIG*"
-reason = "A position-dependent executable's word naming a library IFUNC plus an addend: GNU ld uses a canonical PLT entry; a symbolic record (bald, LLD) crashes under glibc 2.39's riscv loader"
-ref = "LLD and bald agree; see RG-1"
-
-[[rule]]
 id = "EQ-riscv-gd-dtpmod"
 class = "equivalent"
 kind = "shape"
@@ -1037,6 +963,20 @@ reason = "Symbolic vs RELATIVE records, or the IRELATIVE slot's placement, for a
 ref = "docs/compatibility.md#dynamic-linking-and-symbols"
 
 [[rule]]
+id = "DOC-notext-protected-text-word-symbolic"
+class = "documented"
+kind = "shape"
+arch = ["riscv64", "arm"]
+type = ["64", "ABS32", "TARGET1"]
+sym = ["dso_pd", "dso_pf"]
+place = "text"
+out = "nopie"
+personality = "ld"
+shape_diff = "^\\+SYM:S@text -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$"
+reason = "Under -z notext a position-dependent executable's read-only word naming a library's protected symbol stays a symbolic text relocation, as in LLD; GNU ld 2.44 copies the protected object or gives the protected function a canonical PLT entry, splitting it from the library's own"
+ref = "docs/compatibility.md#relocations-and-tls-x86-64 (Text relocations: protected symbol); CORRECTNESS-BACKLOG.md Y33-3, Y30-8"
+
+[[rule]]
 id = "DOC-riscv-symbolic-function-pointer"
 class = "documented"
 kind = "shape"
@@ -1047,16 +987,6 @@ personality = "ld"
 shape_diff = "^\\+SYM:S@data -CANON_PLT:S -JUMP_SLOT:S@got$"
 reason = "On RISC-V an executable's writable pointer to a library function is a symbolic record, as in LLD; GNU ld makes a canonical PLT entry"
 ref = "docs/compatibility.md#core-linking (writable pointer is symbolic too)"
-
-[[rule]]
-id = "VER-lld-riscv-set32-range"
-class = "version"
-arch = "riscv64"
-type = "SET32"
-personality = "lld"
-lld_msg = "out of range"
-reason = "LLD 23 range-checks R_RISCV_SET32 as signed 32-bit; GNU ld and bald write the low 32 bits"
-ref = "LLD 23 strictness"
 
 [[rule]]
 id = "REF-gnu-jal-ifunc-static"
@@ -1151,16 +1081,16 @@ reason = "R_386_GOT32X without a base register is refused in PIC output as by GN
 ref = "docs/compatibility.md#32-bit-x86 (claim about lld is stale for LLD 23)"
 
 [[rule]]
-id = "VER-i386-size32-absolute-pie"
-class = "version"
+id = "DOC-i386-size32-absolute-pie"
+class = "documented"
 arch = "i386"
 type = "SIZE32"
 sym = "abs_sym"
 out = "pie"
 gnu = "ref"
 bald_sig = "ok"
-reason = "GNU ld refuses R_386_SIZE32 against a global absolute symbol in a PIE; bald writes its size (0)"
-ref = "GNU ld strictness"
+reason = "GNU ld 2.44 refuses R_386_SIZE32 against a global absolute symbol in a PIE; bald writes its size (0), correct output"
+ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
 
 [[rule]]
 id = "REF-gnu-noncanonical-protected"
@@ -1296,19 +1226,6 @@ reason = "GNU ld reads an R_ARM_ABS16 field's implicit addend unsigned, so a neg
 ref = "AAELF32 (REL addends are sign-extended)"
 
 [[rule]]
-id = "VER-arm-ldo32-preemptible-dso"
-class = "version"
-arch = "arm"
-type = ["TLS_LDO32", "ld"]
-sym = ["tg_s", "tg_o"]
-out = "shared"
-personality = "lld"
-lld = "ref"
-bald_sig = "ok"
-reason = "LLD refuses R_ARM_TLS_LDO32 against a preemptible thread-local in a shared library; bald binds it to the library's own block in both modes, as GNU ld does"
-ref = "LLD strictness"
-
-[[rule]]
 id = "H-arm-prel31-undef-weak"
 class = "harness"
 arch = "arm"
@@ -1346,17 +1263,6 @@ ref = "docs/compatibility.md#core-linking (writable pointer is symbolic too)"
 # ======================================================================
 # ppc64le / ppc64
 # ======================================================================
-
-[[rule]]
-id = "REF-lld-ppc64-dtprel64-imported"
-class = "reference-bug"
-kind = ["run", "shape"]
-arch = ["ppc64le", "ppc64"]
-type = "DTPREL64"
-sym = "dso_tls"
-personality = "lld"
-reason = "LLD writes a link-time value with no record for a DTPREL64 word naming another module's thread-local (bald-as-ld.lld does the same); the cell's value is meaningless (no expected value)"
-ref = "LLD laxity; GNU mode writes the record (Y30-14, repros/PPC64-3-dtprel64-imported-tls.sh)"
 
 [[rule]]
 id = "H-ppc64-dtprel64-imported-shared"
@@ -1497,18 +1403,6 @@ reason = "A PIE refuses PC-relative words to an undefined weak symbol the loader
 ref = "docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references)"
 
 [[rule]]
-id = "EQ-ppc64-undef-weak-word"
-class = "equivalent"
-kind = "shape"
-arch = ["ppc64le", "ppc64"]
-sym = "wu"
-out = "nopie"
-personality = "ld"
-shape_diff = "^-SYM:S@data$"
-reason = "A position-dependent executable's word naming an undefined weak symbol is 0 with no record (as GNU 2.42 and LLD); GNU ld 2.44 leaves a symbolic record the loader fills with 0"
-ref = "CORRECTNESS-BACKLOG.md Y22-4 (non-PIE weak undefined words resolve to 0)"
-
-[[rule]]
 id = "EQ-ppc64-copy-vs-dynamic"
 class = "equivalent"
 kind = "shape"
@@ -1596,8 +1490,8 @@ arch = "loongarch64"
 type = ["ADD64+SUB64", "ADD32+SUB32", "ADD16+SUB16", "ADD8+SUB8", "ADD_ULEB128+SUB_ULEB128"]
 personality = "lld"
 lld = "val"
-reason = "LLD 23 computes ADD/SUB label differences against imports, preemptible IFUNCs and loader-bound symbols from a stand-in address (a meaningless value, as RG-6c on riscv64); bald writes another"
-ref = "LLD laxity; GNU mode measures to the PLT entry (Y30-19, repros/LA-4-add-sub-preemptible-ifunc.sh)"
+reason = "LLD 23 computes ADD/SUB label differences against loader-bound symbols (an undefined weak or absolute one in a PIC image) from a stand-in address; bald writes another value (a preemptible IFUNC measures to its PLT entry in both modes, as GNU ld does; REF-lld-output-broken)"
+ref = "LLD laxity; repros/LA-4-add-sub-preemptible-ifunc.sh; CORRECTNESS-BACKLOG.md Y30-19, Y33-2"
 
 [[rule]]
 id = "H-loongarch-gas-dtprel-global-addend"

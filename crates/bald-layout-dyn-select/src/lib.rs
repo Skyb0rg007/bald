@@ -20,6 +20,7 @@ impl RefFlags {
     pub const ABS_REF: u8 = 16;
     pub const SIZE: u8 = 32;
     pub const TEXT_WORD: u8 = 64;
+    pub const NOTEXT_DIRECT: u8 = 128;
 
     pub fn set(&mut self, bit: u8) {
         self.0 |= bit;

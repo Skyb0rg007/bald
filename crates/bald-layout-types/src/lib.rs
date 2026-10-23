@@ -227,6 +227,10 @@ pub enum ImportKind {
     /// stays a symbolic text relocation (an AbsRef too, never a copy), which
     /// GNU ld refuses for a library's protected symbol as it would a copy.
     TextWord,
+    /// GNU ld's position-dependent RISC-V or ARM executable under `-z
+    /// notext`: Direct, except that a word naming a library's protected
+    /// symbol stays a symbolic text relocation (AbsRef alone).
+    NotextDirect,
 }
 
 /// Precomputed loader hashes for one non-null dynamic symbol.

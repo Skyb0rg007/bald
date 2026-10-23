@@ -453,7 +453,6 @@ pub fn apply_section<'link>(
         };
         let mut sa = s.wrapping_add_signed(a);
         if layout.shared
-            && !layout.lld
             && sym >= obj.first_global
             && matches!(
                 rtype,

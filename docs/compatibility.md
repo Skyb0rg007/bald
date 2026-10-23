@@ -201,7 +201,10 @@ their own sections below.
   executable's function pointer in writable data to an import stays a
   symbolic dynamic relocation and a call gets a plain PLT entry (canonical PLT entries only
   for address-taking code; on i386, AArch64, RISC-V, LoongArch, ARM, s390x,
-  SPARC, m68k and SH-4 a writable pointer is symbolic too, as in lld, and holds
+  SPARC, m68k and SH-4 a writable pointer is symbolic too, as in lld (but
+  for GNU mode's RISC-V position-dependent executable, whose pointer to a
+  library's IFUNC takes a canonical PLT entry, as in GNU ld: glibc would
+  call the resolver plus a symbolic record's addend), and holds
   only its addend on the REL targets even when the import also has a PLT
   entry for calls; m68k and SH-4 non-PIC code, which calls through absolute
   words, takes a protected function's canonical entry with GNU ld's
@@ -347,6 +350,16 @@ their own sections below.
   (lld 23). SIZE32 is range-checked as signed, as in lld
   (GNU ld: unsigned). A `--defsym` alias has its own size zero, including
   through alias chains; SIZE relocations do not inherit its target's size.
+- GNU mode links a few references GNU ld 2.44 refuses, with correct
+  output (the value LLD writes): references to a global absolute symbol
+  from a PIE (narrow absolute words, SIZE and GOT forms; GNU ld: "can not
+  be used when making a PIE object", "against absolute symbol ... is
+  disallowed", on i386, ARM and ppc64 too), an x86-64 position-dependent
+  executable's 32-bit absolute word naming a shared library's symbol (its
+  copy or canonical PLT entry fits; GNU ld: "... making a PDE object"), and
+  under `-z nodynamic-undefined-weak` a read-only PC-relative reference to
+  an undefined weak symbol from a PIE or shared library, which is settled to
+  0 at link time.
 - TLS: LE/IE, GD/LD relaxed to LE, TLSDESC (`-mtls-dialect=gnu2`) relaxed to
   LE/IE, PT_TLS. Executable initial-exec access to its own thread-local
   becomes local-exec (`mov` to `mov $imm`, `add` to `lea`, or `add $imm` for
@@ -387,7 +400,11 @@ their own sections below.
   in writable data does, rather than a copy, a canonical PLT entry or a
   link-time zero: in ld.lld mode on every target, as lld does, and in GNU
   mode in a PIE or shared library on targets other than x86-64, as GNU ld
-  does. Under `-z text` such a weak-reference word is refused as a text
+  does (a GNU-mode position-dependent RISC-V or ARM executable keeps one
+  naming a library's protected symbol symbolic too, as lld does, where its
+  other imports take a copy or canonical PLT entry: GNU ld 2.44 copies the
+  protected object or gives the protected function a canonical entry,
+  splitting it from the library's own). Under `-z text` such a weak-reference word is refused as a text
   relocation (where `-z notext` would keep it) rather than settled to 0, as
   the references do. GNU mode's `-z nocopyreloc` also keeps an
   executable's read-only word naming a library's object symbolic on x86-64
@@ -489,7 +506,10 @@ their own sections below.
   `--export-dynamic-symbol[-list]`, with `extern "C++"` entries matched
   against demangled names. A library binds unlisted exports directly
   and keeps listed ones interposable; an executable adds exactly the listed
-  symbols to `.dynsym`.
+  symbols to `.dynsym`. This includes unlisted IFUNCs and thread-locals,
+  which GNU ld leaves interposable (their records stay symbolic, so an
+  executable's definition wins); bald binds them like every other unlisted
+  name in both modes, as lld does.
 - Symbol versioning: verneed/`.gnu.version` imports; `.symver` definitions
   (`@@` default and `@` non-default) exported under the base name with correct
   versym/verdef, an executable's `foo@@V` satisfying a shared library's
@@ -2768,11 +2788,14 @@ BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
   fill and default script give no pattern) and ld.lld write it.
 - A SET_ULEB128/SUB_ULEB128 pair's difference that the bytes the assembler
   reserved cannot hold, or a negative one, is refused, as by GNU ld and
-  lld. ADD/SUB/SET fields naming an import are refused in GNU mode
-  ("unresolvable", as GNU ld), as is one naming a shared library's
-  preemptible IFUNC, or a pointer word naming one with a non-zero addend
-  (glibc would add it to the resolver); ld.lld mode refuses a ULEB128 field
-  naming a symbol the loader binds, as lld. In a PIC output R_RISCV_32
+  lld. ADD/SUB/SET fields naming an import are refused ("unresolvable", as
+  GNU ld), as is one naming a shared library's preemptible IFUNC, in both
+  modes (LLD 23 writes a meaningless value from a stand-in address); GNU
+  mode also refuses a pointer word naming such an IFUNC with a non-zero
+  addend (glibc would add it to the resolver), and ld.lld mode a ULEB128
+  field naming a symbol the loader binds, as lld. ld.lld mode range-checks
+  R_RISCV_SET32 as a signed 32-bit field, as LLD 23 does (GNU ld writes the
+  low 32 bits). In a PIC output R_RISCV_32
   refuses an undefined weak reference and HI20 any global symbol (GNU ld),
   and in ld.lld mode either one any symbol the loader may bind (lld).
   GNU mode applies `R_RISCV_TLS_DTPREL32`/`64` in allocated sections too,
@@ -2893,11 +2916,14 @@ including for `-r` and `--emit-relocs`.
   undefined weak symbol in a PIE, a library's preemptible absolute symbol)
   are refused in PIC output, as by GNU ld (against any global) and lld, and
   `TLS_LDO32` against another module's thread-local is refused
-  ("unresolvable"), as by both. An executable's `ABS32`/`TARGET1` word in
+  ("unresolvable"), as by both; ld.lld mode also refuses one against a
+  shared library's preemptible thread-local, as lld does (GNU ld binds it
+  to the library's own block). An executable's `ABS32`/`TARGET1` word in
   read-only bytes naming an import stays a symbolic text relocation under
   `-z notext` in a PIE or in ld.lld mode, as with GNU ld and lld (GNU mode's
-  position-dependent executable still gives it a canonical PLT entry or a
-  copy, so a protected import is refused there). `R_ARM_TLS_DESCSEQ`-style relaxation
+  position-dependent executable gives it a canonical PLT entry or a copy,
+  but keeps one naming a protected import symbolic, as lld does, where GNU
+  ld copies it or makes its entry canonical anyway). `R_ARM_TLS_DESCSEQ`-style relaxation
   hints and pre-EABI relocations are refused.
 - **Interworking.** Calls become BL or BLX to match the target state. State-
   changing B/B.W and branches beyond their reach (±16 MiB for Thumb, ±32 MiB
@@ -3003,6 +3029,10 @@ shared libraries, `-r`, `--emit-relocs`, `--gc-sections`, `--icf`.
   32_PCREL/64_PCREL, ADD/SUB 6/8/16/32/64 and ULEB128, PCREL20_S2 (and TLS
   GD/LD forms), ALIGN, RELAX, MARK_LA, MARK_PCREL. Refused by name: pre-2.40
   `R_LARCH_SOP_*`, absolute TLS descriptor forms, 24-bit ADD/SUB.
+  An ADD/SUB field naming a shared library's symbol is refused
+  ("unresolvable") in both modes, where GNU ld 2.44 and LLD 23 write a
+  meaningless value; in a shared library one naming its preemptible IFUNC
+  measures to the IFUNC's PLT entry in both modes, as GNU ld does.
   ABS_HI20/LO12/64_* and (on LA64) `R_LARCH_32` against a movable symbol are
   refused in a PIE or shared library ("recompile with -fPIC"), as in lld.
   On LA64 a `pcalau12i` high part (PCALA, GOT_PC, TLS IE/GD/LD) must reach
@@ -3164,7 +3194,13 @@ object claiming ELFv1 is refused.
   forms against a shared library's function. Fields are range-checked as
   lld checks them: `@ha`/`@h` values (plus 0x8000 for `@ha`) must fit 32
   signed bits, 16-bit fields 16 signed bits (`ADDR16` signed or unsigned);
-  the `_HIGH*` forms are unchecked.
+  the `_HIGH*` forms are unchecked. GNU mode's position-dependent
+  executable gives a writable `ADDR32`, `ADDR16`, `REL32` or `REL64` field
+  naming a weak reference the loader may bind a dynamic record of the same
+  type, as GNU ld 2.44 does (ld.lld mode writes the link-time value, as
+  lld). ld.lld mode refuses a `DTPREL64` word naming another module's
+  thread-local, where LLD 23 writes a stand-in value (GNU mode writes the
+  record GNU ld writes).
 - **Options.** GNU ld's PowerPC tuning options (`--[no-]tls-get-addr-optimize`,
   `--[no-]toc-optimize`, `--[no-]plt-align`, `--no-multi-toc`,
   `--emit-stub-syms`, ...) are accepted and change nothing;

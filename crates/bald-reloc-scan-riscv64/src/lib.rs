@@ -20,7 +20,7 @@ use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult,
-    absolute_global, absolute_pc_error, check_narrow_field, pic_error,
+    absolute_global, absolute_pc_error, check_narrow_field, pic_error, readonly_word_import,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -236,7 +236,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                 }
                 out.absolute_word(s);
                 if !shared && !*writable {
-                    out.import_if(dso, ImportKind::Direct);
+                    out.import_if(dso, readonly_word_import(s.cx.common));
                 }
             }
             // GOT-relative address load: the code reads the symbol's
@@ -378,8 +378,9 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<'_, RV32, PIC
     }
 
     /// A label difference or SET field naming a global the loader binds has
-    /// no dynamic form. GNU ld refuses an import ("unresolvable") or a
-    /// preemptible IFUNC; lld a ULEB128 field against any.
+    /// no dynamic form. Both modes refuse an import ("unresolvable") or a
+    /// preemptible IFUNC, as GNU ld does (LLD 23 computes either from a
+    /// stand-in address); ld.lld refuses a ULEB128 field against any.
     #[cold]
     #[inline(never)]
     fn label_difference(&self, s: &Site<'_>, rtype: u32) -> Result<()> {
@@ -390,11 +391,9 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<'_, RV32, PIC
                 Definition::Dynamic { source, .. } if source.dso().is_some()
             )
         });
-        let refused = if s.cx.common.lld {
-            matches!(rtype, R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128)
-        } else {
-            import || s.shared() && self.ifunc(s)
-        };
+        let refused = import
+            || s.shared() && self.ifunc(s)
+            || s.cx.common.lld && matches!(rtype, R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128);
         if !refused {
             Ok(())
         } else if import {

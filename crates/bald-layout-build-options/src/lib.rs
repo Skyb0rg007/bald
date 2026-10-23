@@ -262,6 +262,12 @@ where
         arm: opts.target.arm,
         x86_no_reloc_overflow: opts.target.x86_no_reloc_overflow,
         notext_words,
+        notext_protected: bald_reloc_scan::notext_protected_words(
+            opts.target.arch,
+            !opts.dynamic.text,
+            opts.dynamic.lld_exports,
+            pic,
+        ),
         no_copy_reloc: opts.dynamic.no_copy_reloc,
         x86_relax: opts.target.relax,
         x86_far_got: None,

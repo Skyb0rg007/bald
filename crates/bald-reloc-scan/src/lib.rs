@@ -230,6 +230,10 @@ pub struct ScanCommonInputs<'a> {
     pub no_copy_reloc: bool,
     /// `-z notext` keeps read-only absolute words dynamic ([`notext_words`]).
     pub notext_words: bool,
+    /// GNU ld's position-dependent executable under `-z notext` keeps a
+    /// read-only word naming a library's protected symbol a symbolic text
+    /// relocation ([`notext_protected_words`]).
+    pub notext_protected: bool,
 }
 
 /// Under `-z notext`, whether an absolute pointer word in a read-only section
@@ -241,6 +245,27 @@ pub struct ScanCommonInputs<'a> {
 #[inline]
 pub fn notext_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
     notext && (lld || (pic || arch.is_loongarch()) && arch != Arch::X86_64)
+}
+
+/// GNU ld's position-dependent RISC-V or ARM executable under `-z notext`:
+/// a read-only word naming a shared library's symbol takes a copy or a
+/// canonical PLT entry ([`notext_words`] is false), except one naming a
+/// protected symbol, which neither can stand for: that stays a symbolic
+/// text relocation, as in lld (`ImportKind::NotextDirect`).
+#[inline]
+pub fn notext_protected_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
+    notext && !lld && !pic && (arch.is_riscv() || arch.is_arm())
+}
+
+/// What an executable's read-only absolute word asks of the shared library
+/// symbol it names: a copy or canonical PLT entry ([`notext_protected_words`]).
+#[inline(always)]
+pub fn readonly_word_import(common: &ScanCommonInputs<'_>) -> ImportKind {
+    if common.notext_protected {
+        ImportKind::NotextDirect
+    } else {
+        ImportKind::Direct
+    }
 }
 
 /// GNU ld under `-z nocopyreloc`: an executable's read-only absolute word
@@ -266,14 +291,27 @@ pub fn nopie_weak_words(arch: Arch) -> bool {
     ) && !arch.is_loongarch()
 }
 
-/// A thread-local word the loader fills with a record of its own type when
-/// the scan lists it as an absolute site: ppc64's DTPREL64 and TPREL64,
-/// LoongArch's TLS_DTPREL32/64.
+/// A field the loader fills with a record of its own type when the scan
+/// lists it as an absolute site: ppc64's DTPREL64 and TPREL64, and its
+/// narrow or PC-relative fields naming a loader-bound weak reference (GNU
+/// ld's position-dependent executable), LoongArch's TLS_DTPREL32/64.
 #[inline]
-pub fn loader_tls_word(arch: Arch, rtype: u32) -> bool {
+pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
     use bald_elf_loongarch::{R_LARCH_TLS_DTPREL32, R_LARCH_TLS_DTPREL64};
-    use bald_elf_ppc64::{R_PPC64_DTPREL64, R_PPC64_TPREL64};
-    arch.is_ppc64() && matches!(rtype, R_PPC64_DTPREL64 | R_PPC64_TPREL64)
+    use bald_elf_ppc64::{
+        R_PPC64_ADDR16, R_PPC64_ADDR32, R_PPC64_DTPREL64, R_PPC64_REL32, R_PPC64_REL64,
+        R_PPC64_TPREL64,
+    };
+    arch.is_ppc64()
+        && matches!(
+            rtype,
+            R_PPC64_DTPREL64
+                | R_PPC64_TPREL64
+                | R_PPC64_ADDR32
+                | R_PPC64_ADDR16
+                | R_PPC64_REL32
+                | R_PPC64_REL64
+        )
         || arch.is_loongarch() && matches!(rtype, R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64)
 }
 

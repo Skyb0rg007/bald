@@ -249,8 +249,7 @@ pub fn apply_section<'link, const BE: bool>(
     // are answered from the same per-section record.
     let gp = layout.gp_addr.unwrap_or(0) as i64;
     let set_rs1 = |insn: u32, reg: u8| (insn & !(0x1f << 15)) | ((reg as u32) << 15);
-    // RV32 computes every address modulo 2^32, so nothing can overflow
-    // there; RV64 checks each 32-bit field, as GNU ld and lld do.
+    // RV64 checks each 32-bit field, as GNU ld and lld do (RV32 wraps).
     let rv64 = !layout.arch.is_32bit();
     // GNU ld, lld and mold all truncate R_RISCV_32 silently; refuse that
     // only where the program would run with the wrong value, and leave
@@ -546,9 +545,7 @@ pub fn apply_section<'link, const BE: bool>(
             R_RISCV_32 => {
                 let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(tls_base(rela.sym()));
                 if check_word && !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) {
-                    return Err(err(&format!(
-                        "is out of range: {v:#x} does not fit 32 bits"
-                    )));
+                    return Err(err(&format!("is out of range: {v:#x} is not in i32")));
                 }
                 put32::<BE>(&mut dst[off..], v as u32);
             }
@@ -764,7 +761,12 @@ pub fn apply_section<'link, const BE: bool>(
                 put16::<BE>(&mut dst[off..], out);
             }
             R_RISCV_ADD32 | R_RISCV_SUB32 | R_RISCV_SET32 => {
-                let v = sa(rela.sym(), rela.r_addend)? as u32;
+                let v = sa(rela.sym(), rela.r_addend)?;
+                // LLD 23 checks SET32 as a signed field; GNU ld truncates.
+                if rtype == R_RISCV_SET32 && layout.lld && i32::try_from(v).is_err() {
+                    return Err(err(&format!("is out of range: {v:#x} is not in i32")));
+                }
+                let v = v as u32;
                 let cur = get32::<BE>(&dst[off..]);
                 let out = match rtype {
                     R_RISCV_ADD32 => cur.wrapping_add(v),
@@ -783,13 +785,9 @@ pub fn apply_section<'link, const BE: bool>(
                 };
                 put64::<BE>(&mut dst[off..], out);
             }
-            // ULEB128 label differences (GCC's `.gcc_except_table` call-site
-            // and action tables on recent toolchains). A SET_ULEB128 seeds the
-            // field with S+A; a later SUB_ULEB128 against the region-start label
-            // subtracts, leaving the difference. The field width is fixed at
-            // assembly time — re-encode in place across exactly those bytes,
-            // never growing; a pair's difference (from the SET's whole value)
-            // they cannot hold, or a negative one, is refused, as by GNU ld.
+            // ULEB128 label differences (`.gcc_except_table`): SET seeds S+A, a
+            // later SUB subtracts, re-encoded in the assembler's bytes; a pair's
+            // difference they cannot hold, or a negative one, is refused (GNU ld).
             R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => {
                 let (cur, len) = read_uleb128(dst, off)?;
                 let v = sa(rela.sym(), rela.r_addend)? as u64;
