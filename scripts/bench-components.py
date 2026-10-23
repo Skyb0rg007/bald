@@ -112,6 +112,15 @@ LEB_CASES = [
 ] + [("leb", case, 500) for case in ("umixed", "smixed", "ugrow", "sgrow")]
 
 
+DEBUG_NAMES_CASES = [
+    ("merge", case, iterations)
+    for case, iterations in (
+        ("short", 20), ("rich", 20), ("diverse", 20),
+        ("unique", 200), ("small", 2000), ("big", 20),
+    )
+]
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -123,7 +132,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -135,7 +144,7 @@ def main():
              "gdb": GDB_CASES, "rewrite": REWRITE_CASES, "relr": RELR_CASES,
              "partition": PARTITION_CASES, "android": ANDROID_CASES,
              "pdb-index": PDB_INDEX_CASES, "base-reloc": BASE_RELOC_CASES,
-             "leb": LEB_CASES, "export-trie": EXPORT_TRIE_CASES}[args.suite]
+             "leb": LEB_CASES, "export-trie": EXPORT_TRIE_CASES, "debug-names": DEBUG_NAMES_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}

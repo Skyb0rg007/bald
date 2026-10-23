@@ -1,7 +1,9 @@
-use super::{Attr, Entry, Index};
+use super::{Attr, Index};
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
-use rustc_hash::FxHashMap;
+use hashbrown::HashTable;
+use rustc_hash::FxHasher;
+use std::hash::{Hash, Hasher};
 
 type Schema = (u64, Vec<(u64, u64)>);
 
@@ -46,15 +48,10 @@ fn field(out: &mut Vec<u8>, attr: &Attr, value: u64, endian: Endian) -> Result<(
     Ok(())
 }
 
-fn schema(entry: &Entry) -> Schema {
-    (
-        entry.tag,
-        entry
-            .attrs
-            .iter()
-            .map(|attr| (attr.index, attr.form))
-            .collect(),
-    )
+fn shape_hash(shape: &Schema) -> u64 {
+    let mut hash = FxHasher::default();
+    shape.hash(&mut hash);
+    hash.finish()
 }
 
 pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
@@ -67,9 +64,10 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     } else {
         0x0b
     };
-    let mut codes = Vec::new();
-    let mut schemas = Vec::new();
-    let mut by_schema = FxHashMap::default();
+    let mut codes = Vec::with_capacity(index.entries.len());
+    let mut schemas: Vec<Schema> = Vec::new();
+    let mut by_schema: HashTable<usize> = HashTable::new();
+    let mut shape: Schema = (0, Vec::new());
     for entry in &mut index.entries {
         let cu = entry
             .attrs
@@ -79,11 +77,22 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
         let mut attr = entry.attrs.remove(cu);
         attr.form = cu_form;
         entry.attrs.push(attr);
-        let shape = schema(entry);
-        let code = *by_schema.entry(shape.clone()).or_insert_with(|| {
-            schemas.push(shape);
-            schemas.len() as u64
-        });
+        // Reuse one lookup key. Only a new abbreviation allocates a shape;
+        // the hash index retains its encounter-order ID, not another copy.
+        shape.0 = entry.tag;
+        shape.1.clear();
+        shape
+            .1
+            .extend(entry.attrs.iter().map(|a| (a.index, a.form)));
+        let hash = shape_hash(&shape);
+        let code = if let Some(&id) = by_schema.find(hash, |&id| schemas[id] == shape) {
+            id as u64 + 1
+        } else {
+            let id = schemas.len();
+            schemas.push(shape.clone());
+            by_schema.insert_unique(hash, id, |&id| shape_hash(&schemas[id]));
+            id as u64 + 1
+        };
         codes.push(code);
     }
     let mut abbreviations = Vec::new();
@@ -192,3 +201,6 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     out[..4].copy_from_slice(&endian.bytes32(length));
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests;

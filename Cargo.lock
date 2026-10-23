@@ -6871,6 +6871,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-dwarf-read",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 
