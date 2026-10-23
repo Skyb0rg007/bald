@@ -238,6 +238,7 @@ mod tests {
             current_version: 0x1_0000,
             own_exports: 0,
             inlined: Vec::new(),
+            allowable_clients: Vec::new(),
         };
         let weak = DylibUse {
             weak: true,

@@ -21,12 +21,19 @@ use std::path::{Path, PathBuf};
 pub fn load<'link>(
     input_context: &InputContext<'link>,
     request: LoadRequest<'_, '_>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     phase: &mut dyn FnMut(&str),
 ) -> Result<LoadedInputs<'link>> {
     let paths = resolve_input_paths(input_context, &request)?;
     let target = macho_target_cputype(request.options.arch.as_deref(), &paths);
     let target_cputype = target.0;
-    let loaded = load_resolved_inputs(input_context, &paths, target, request.options.objc_load)?;
+    let loaded = load_resolved_inputs(
+        input_context,
+        &paths,
+        target,
+        request.options.objc_load,
+        diagnostics,
+    )?;
     let mut duplicate_archives = Vec::new();
     if request.options.warn_duplicate_libraries {
         let mut seen = FxHashSet::default();
@@ -56,8 +63,14 @@ pub fn load<'link>(
         &mut foreign_objects,
     );
 
-    let missing_autolinks =
-        add_autolinked_libraries(input_context, &mut state, &request, &paths, target)?;
+    let missing_autolinks = add_autolinked_libraries(
+        input_context,
+        &mut state,
+        &request,
+        &paths,
+        target,
+        diagnostics,
+    )?;
     // Apple ld orders auto-linked dylibs by path, after the explicit ones;
     // imports bind to the first that exports them.
     state.dylibs[explicit_dylibs..].sort_by(|a, b| a.0.cmp(&b.0));
@@ -65,7 +78,7 @@ pub fn load<'link>(
     let entries = if request.shared || request.options.bundle || request.relocatable {
         Vec::new()
     } else {
-        bald_macho_core::entry_candidates(request.entry)
+        bald_macho_core::entry_candidates(request.entry, request.options.static_executable)
     };
     let mut roots = archive_link_roots(&entries, request.init, &request.options.aliases);
     roots.extend(request.undefined.iter().map(|name| name.as_bytes()));
@@ -311,11 +324,20 @@ fn load_resolved_inputs<'link>(
     paths: &[(PathBuf, bool, bool)],
     target: (i32, Option<i32>),
     objc_load: bool,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<Vec<LoadedInput<'link>>> {
     // Collection remains ordered: first definition wins and section layout
     // follows command-line order even though parsing happens in parallel.
     par_collect_ok(paths.par_iter().map(|(path, whole, weak)| {
-        load_resolved_input(input_context, path, *whole, *weak, target, objc_load)
+        load_resolved_input(
+            input_context,
+            path,
+            *whole,
+            *weak,
+            target,
+            objc_load,
+            diagnostics,
+        )
     }))
 }
 
@@ -326,6 +348,7 @@ fn load_resolved_input<'link>(
     weak: bool,
     (target_cputype, target_subtype): (i32, Option<i32>),
     objc_load: bool,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<LoadedInput<'link>> {
     let data = mmap_input_meta(input_context, path)?.0;
     let data = if is_fat(data) {
@@ -350,7 +373,10 @@ fn load_resolved_input<'link>(
             data,
         ));
     }
-    if bald_macho_read::filetype(data) == macho::MH_DYLIB {
+    if matches!(
+        bald_macho_read::filetype(data),
+        macho::MH_DYLIB | macho::MH_DYLIB_STUB
+    ) {
         return Ok(LoadedInput::Dylib(
             path.to_path_buf(),
             DylibKind::Binary,
@@ -359,7 +385,14 @@ fn load_resolved_input<'link>(
         ));
     }
     if data.starts_with(bald_ar::ARCHIVE_MAGIC) || data.starts_with(bald_ar::THIN_MAGIC) {
-        return load_archive(input_context, path, data, whole_archive, objc_load);
+        return load_archive(
+            input_context,
+            path,
+            data,
+            whole_archive,
+            objc_load,
+            diagnostics,
+        );
     }
 
     Ok(LoadedInput::Object(
@@ -431,6 +464,7 @@ fn add_autolinked_libraries<'link>(
     request: &LoadRequest<'_, '_>,
     paths: &[(PathBuf, bool, bool)],
     target: (i32, Option<i32>),
+    diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<Vec<String>> {
     // Every command-line input, archives too: as in ld64, a library already
     // loaded is not loaded again, which for one loaded whole (as
@@ -493,6 +527,7 @@ fn add_autolinked_libraries<'link>(
                 false,
                 target,
                 request.options.objc_load,
+                diagnostics,
             )?;
             add_loaded_input(state, loaded);
         }

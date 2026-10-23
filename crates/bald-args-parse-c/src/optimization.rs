@@ -144,11 +144,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // other format name is the ELF bald already writes, and a name for
         // another target is an error rather than a surprise.
         "--oformat" => {
-            state.optimization.oformat = check_oformat(next("--oformat")?)?;
+            let name = next("--oformat")?;
+            state.optimization.oformat = check_oformat(if state.common.lld && name == "elf" {
+                "default"
+            } else {
+                name
+            })?;
             state.optimization.oformat_explicit = true;
         }
         s if s.starts_with("--oformat=") => {
-            state.optimization.oformat = check_oformat(&s["--oformat=".len()..])?;
+            let name = &s["--oformat=".len()..];
+            state.optimization.oformat = check_oformat(if state.common.lld && name == "elf" {
+                "default"
+            } else {
+                name
+            })?;
             state.optimization.oformat_explicit = true;
         }
         "--print-memory-usage" => state.optimization.print_memory_usage = true,

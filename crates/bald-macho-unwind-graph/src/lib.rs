@@ -85,6 +85,9 @@ fn index_eh_frame(
     let subtractor = subtractor_type(object);
     let ordered = ordered_relocations(&section.relocs);
     let mut remaining = ordered.as_ref();
+    // Most FDEs have only a function and an LSDA. Reuse their reference storage
+    // across the section instead of allocating and freeing it for every FDE.
+    let mut references = Vec::new();
     for entry in bald_eh_frame_read::records(bytes) {
         let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
             break;
@@ -93,10 +96,10 @@ fn index_eh_frame(
             break;
         }
         let relocs = take_before(&mut remaining, record.end() as u64);
-        if record.is_fde() {
-            let references = frame_references(object, relocs, subtractor);
-            if let Some(&function) = references.first() {
-                for &other in &references[1..] {
+        if record.is_fde() && !relocs.is_empty() {
+            frame_references(object, relocs, subtractor, &mut references);
+            if let Some(&(_, function)) = references.first() {
+                for &(_, other) in &references[1..] {
                     if object
                         .sections
                         .get(other.index())
@@ -114,14 +117,16 @@ fn frame_references(
     object: &MachoObject,
     relocs: &[RelocationInfo],
     subtractor: u8,
-) -> Vec<InputSectionId> {
-    let mut references: Vec<_> = relocs
-        .iter()
-        .filter(|reloc| reloc.r_type() != subtractor)
-        .filter_map(|reloc| atom(object, reloc).map(|target| (reloc.r_address, target)))
-        .collect();
+    references: &mut Vec<(i32, InputSectionId)>,
+) {
+    references.clear();
+    references.extend(
+        relocs
+            .iter()
+            .filter(|reloc| reloc.r_type() != subtractor)
+            .filter_map(|reloc| atom(object, reloc).map(|target| (reloc.r_address, target))),
+    );
     references.sort_unstable();
-    references.into_iter().map(|(_, atom)| atom).collect()
 }
 
 /// Keep the source relocation list intact: relocation application depends on

@@ -108,12 +108,14 @@ uv run --managed-python --script scripts/test-second-cataloged-ten.py target/rel
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-z5-lto.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fifth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-third-open-y-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-open-y.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z9.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-y-first-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-remaining-x.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-z1.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
 echo
 
@@ -139,6 +141,7 @@ uv run --managed-python --script scripts/test-macho-link-regressions.py target/r
 uv run --managed-python --script scripts/test-macho-link-audit.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-macho-link-followup.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-macho-backlog.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-z6-macho.py target/release/bald || exit 1
 echo
 
 echo "== PE relocation verifier =="

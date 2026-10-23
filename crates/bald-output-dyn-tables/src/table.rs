@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use bald_elf_abi::{Dyn, Dyn32};
+use bald_elf_abi::{Dyn, Dyn32, Sym};
 use bald_elf_ppc32::DT_PPC_GOT;
 use bald_elf_types::{
     Arch, DF_TEXTREL, DT_ANDROID_RELR, DT_ANDROID_RELRENT, DT_ANDROID_RELRSZ, DT_AUDIT,
@@ -11,7 +11,7 @@ use bald_elf_types::{
     DT_RELRENT, DT_RELRSZ, DT_RELSZ, DT_RUNPATH, DT_SONAME, DT_STRSZ, DT_STRTAB, DT_SYMENT,
     DT_SYMTAB, DT_TEXTREL, DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM,
 };
-use bald_input_types::GlobalId;
+use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::DynStringOffset;
 use bald_resolve_types::Resolution;
@@ -58,6 +58,7 @@ pub struct Lifecycle {
 
 #[derive(Clone, Copy)]
 pub struct TableLayout<'a> {
+    pub sparc_registers: &'a [(DynamicSymbolId, Sym)],
     pub sections: TableSections,
     pub names: LoaderNames<'a>,
     pub lifecycle: Lifecycle,
@@ -341,6 +342,9 @@ pub fn write(
             0x7000_0001
         };
         push(&mut entries, tag, 0);
+    }
+    for (index, _) in layout.sparc_registers {
+        push(&mut entries, 0x7000_0001, u64::from(index.get())); // DT_SPARC_REGISTER
     }
     push(&mut entries, DT_NULL, 0);
     while (entries.len() as u64) < layout.dyn_count {

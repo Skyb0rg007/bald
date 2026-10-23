@@ -22,20 +22,23 @@ use bald_elf_sparc64::{
     R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10, R_SPARC_LOX10, R_SPARC_M44,
     R_SPARC_NONE, R_SPARC_OLO10, R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22, R_SPARC_PC10,
     R_SPARC_PC22, R_SPARC_PCPLT10, R_SPARC_PCPLT22, R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64,
-    R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_SIZE64, R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL,
-    R_SPARC_TLS_GD_HI22, R_SPARC_TLS_GD_LO10, R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22,
-    R_SPARC_TLS_IE_LD, R_SPARC_TLS_IE_LDX, R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD,
-    R_SPARC_TLS_LDM_CALL, R_SPARC_TLS_LDM_HI22, R_SPARC_TLS_LDM_LO10, R_SPARC_TLS_LDO_ADD,
-    R_SPARC_TLS_LDO_HIX22, R_SPARC_TLS_LDO_LOX10, R_SPARC_TLS_LE_HIX22, R_SPARC_TLS_LE_LOX10,
-    R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64, R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22,
-    R_SPARC_WDISP30, R_SPARC_WPLT30, r_type, rtype_name,
+    R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_SIZE64, R_SPARC_TLS_DTPOFF32, R_SPARC_TLS_DTPOFF64,
+    R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL, R_SPARC_TLS_GD_HI22, R_SPARC_TLS_GD_LO10,
+    R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22, R_SPARC_TLS_IE_LD, R_SPARC_TLS_IE_LDX,
+    R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD, R_SPARC_TLS_LDM_CALL, R_SPARC_TLS_LDM_HI22,
+    R_SPARC_TLS_LDM_LO10, R_SPARC_TLS_LDO_ADD, R_SPARC_TLS_LDO_HIX22, R_SPARC_TLS_LDO_LOX10,
+    R_SPARC_TLS_LE_HIX22, R_SPARC_TLS_LE_LOX10, R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64,
+    R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22, R_SPARC_WDISP30, R_SPARC_WPLT30, r_type,
+    rtype_name,
 };
 use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{GF_INTERPOSABLE, ScanInputs, ScanResult, TlsForm, pic_error};
+use bald_reloc_scan::{
+    GF_INTERPOSABLE, NarrowField, ScanInputs, ScanResult, TlsForm, check_narrow_field, pic_error,
+};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
@@ -143,6 +146,7 @@ impl RelocScan for Sparc64 {
         let shared = s.shared();
         let pic = shared || self.pie;
         match rtype {
+            R_SPARC_64 | R_SPARC_UA64 if s.cx.common.notext_words => out.absolute_word(s),
             R_SPARC_64 | R_SPARC_UA64 => out.absolute_word_or_canonical(s),
             // Narrower absolute fields and the pieces `sethi`/`or`
             // sequences build an address from.
@@ -150,7 +154,28 @@ impl RelocScan for Sparc64 {
             | R_SPARC_13 | R_SPARC_16 | R_SPARC_22 | R_SPARC_32 | R_SPARC_UA16 | R_SPARC_UA32
             | R_SPARC_REGISTER | R_SPARC_OLO10 | R_SPARC_LO10 | R_SPARC_HI22 | R_SPARC_LOX10
             | R_SPARC_HIX22 | R_SPARC_HH22 | R_SPARC_HM10 | R_SPARC_LM22 | R_SPARC_H44
-            | R_SPARC_M44 | R_SPARC_L44 => out.absolute_field(s, pic, rtype_name)?,
+            | R_SPARC_M44 | R_SPARC_L44 => {
+                if pic
+                    && !s.cx.common.lld
+                    && let Some(global) = s.interposable()
+                {
+                    out.loader_word(s, global);
+                } else {
+                    if pic && s.cx.common.lld {
+                        check_narrow_field(
+                            rtype_name,
+                            (s.cx.obj, rtype, s.si()),
+                            s.flags(),
+                            true,
+                            NarrowField::Accept,
+                        )?;
+                    }
+                    out.absolute_field(s, pic, rtype_name)?;
+                }
+            }
+            R_SPARC_TLS_DTPOFF32 | R_SPARC_TLS_DTPOFF64 => {
+                s.module_tls_offset(|| rtype_name(rtype))?;
+            }
             // PC-relative. `R_SPARC_GOTDATA_HIX22`/`LOX10` are relative to
             // the GOT, which moves with the code just the same.
             R_SPARC_DISP8

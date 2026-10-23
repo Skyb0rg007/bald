@@ -79,6 +79,7 @@ pub fn write_dynamic<'link>(
             dynstr_sec: sections.dynstr_sec,
             dynstr: &metadata.dynstr,
             dynsyms: &metadata.dynsyms,
+            sparc_registers: &metadata.sparc_registers,
             dynsym_name_offs: &metadata.dynsym_name_offs,
             dynsym_undef_overrides: &metadata.dynsym_undef_overrides,
             copies: &metadata.copies,
@@ -198,6 +199,7 @@ pub fn write_dynamic<'link>(
         layout.shared,
         layout.android_relr_tags,
         table::TableLayout {
+            sparc_registers: &metadata.sparc_registers,
             variant_cc: matches!(
                 layout.arch.e_machine(),
                 bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV

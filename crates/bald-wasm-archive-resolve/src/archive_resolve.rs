@@ -129,6 +129,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     .then(|| Vec::with_capacity(names.symbol_count()));
     let mut duplicate_definitions = false;
     let mut referenced = Vec::new();
+    let mut weak_stubs = HashSet::new();
+    let mut ctors_used = false;
+    let mut dtors_checked = false;
     // Before code generation, definitions only accumulate until closure. Keep
     // the unresolved frontier instead of rebuilding it from every historical
     // reference after each member, adding each wrap's names when it is
@@ -203,6 +206,10 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     .map(|index: usize| member_definitions[index].iter().copied());
                 symbol_ids.start(i);
                 for (si, s) in o.symbols.iter().enumerate() {
+                    ctors_used |= !s.local() && s.name == "__wasm_call_ctors";
+                    if s.undefined() && s.weak() && stubs.contains_key(s.name) {
+                        weak_stubs.insert(names.intern(s.name));
+                    }
                     if s.undefined() && !s.weak() {
                         let id = names.intern(s.name);
                         symbol_ids.push(i, load_order::Symbol::new(id, si, false));
@@ -285,33 +292,16 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 });
                 queue.rebuild(&extraction, &needed);
             }
-            // Empty stub tables cannot activate dependencies. Do not rescan the
-            // unresolved frontier merely to repeat unsuccessful spelling lookups.
-            while !stubs.is_empty() {
-                let mut dependencies = Vec::new();
-                for name in &needed {
-                    if let Some(pending) = stubs.get_mut(names.get(*name)) {
-                        // Dependencies become permanent roots below, including
-                        // across LTO retirement. Activate each list only once;
-                        // retain its key to keep allowing the corresponding import.
-                        dependencies.append(pending);
-                    }
-                }
-                let mut changed = false;
-                for name in dependencies {
-                    if !roots.contains(&name) {
-                        roots.push(name.clone());
-                    }
-                    let id = names.intern(&name);
-                    if !native.is_defined(id) && needed.insert(id) {
-                        queue.push(&extraction, id);
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
-                }
-            }
+            bald_wasm_archive_lto::stubs::activate(
+                &mut stubs,
+                &weak_stubs,
+                &mut roots,
+                &mut names,
+                &native,
+                &mut needed,
+                &extraction,
+                &mut queue,
+            );
             let forced = std::iter::from_fn(|| unselected.pop())
                 .find(|&(member, _)| extraction.select_member(member));
             let selected_member = match forced {
@@ -403,6 +393,13 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     }
                 }
                 reports::record(opts, &mut report_order, index, selected_for[index]);
+            } else if !dtors_checked {
+                dtors_checked = true;
+                if opts.command_dtors(ctors_used || lto.has_symbol("__wasm_call_ctors"))
+                    && names.find("__wasm_call_dtors").is_some()
+                {
+                    roots.push("__wasm_call_dtors".into());
+                }
             } else if wraps.next(opts, |name| {
                 names.find(name).is_some_and(|id| {
                     needed.contains(&id) || extraction.first_unselected_provider(&id).is_some()

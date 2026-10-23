@@ -20,6 +20,7 @@ pub struct AddressRequest<'a> {
 
 pub struct AddressOptions<'a> {
     pub dylib: bool,
+    pub static_executable: bool,
     pub entry: &'a str,
     pub demangle: bool,
     pub stub_size: usize,
@@ -73,6 +74,7 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
         options:
             AddressOptions {
                 dylib,
+                static_executable,
                 entry,
                 demangle,
                 stub_size,
@@ -180,7 +182,7 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
     let entry = if dylib {
         0
     } else {
-        let candidates = bald_macho_core::entry_candidates(entry);
+        let candidates = bald_macho_core::entry_candidates(entry, static_executable);
         let definition = candidates
             .iter()
             .find_map(|candidate| {

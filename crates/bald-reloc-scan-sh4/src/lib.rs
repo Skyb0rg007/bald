@@ -16,7 +16,7 @@ use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{ScanInputs, ScanResult};
+use bald_reloc_scan::{GF_UNDEFINED_WEAK, ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, Ifunc, RelocScan, Site, scan_eh_frame, scan_file};
 
@@ -77,7 +77,18 @@ impl RelocScan for Sh4 {
     fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
         match rtype {
-            R_SH_NONE | R_SH_GOTPC | R_SH_TLS_LDO_32 => {}
+            R_SH_NONE | R_SH_GOTPC => {}
+            R_SH_TLS_LDO_32 => s.module_tls_offset(|| rtype_name(rtype))?,
+            R_SH_REL32
+                if self.pic
+                    && !shared
+                    && !s.cx.common.lld
+                    && s.flags() & GF_UNDEFINED_WEAK != 0 =>
+            {
+                if let Some(global) = s.interposable() {
+                    out.loader_word(s, global);
+                }
+            }
             // Relative to the GOT or the PC, both of which move with a PIC
             // image: an absolute symbol is out of their reach there, and a
             // preemptible one out of a shared library's. Mold refuses REL32

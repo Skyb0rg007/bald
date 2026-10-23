@@ -92,6 +92,7 @@ pub struct SymbolOptions<'a> {
     /// `--defsym` and script expressions read.
     pub undefined: &'a [String],
     pub wrap: &'a [String],
+    pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
     /// The link's script, `--defsym` expressions included: what it reads.
     pub script: Option<&'a bald_script_sections::Sections>,
@@ -541,8 +542,14 @@ fn claim_inputs<'link: 'names, 'names>(
     for name in (symbol_options.script.iter()).flat_map(|script| script.symbol_refs()) {
         native.references.insert(name.as_bytes());
     }
-    // ld.lld's `--defsym` and script assignments replace an IR definition.
-    if symbol_options.extraction.ld_lld {
+    // Explicit linker definitions preempt IR in both GNU ld and ld.lld.
+    {
+        native.redefined.extend(
+            symbol_options
+                .defsyms
+                .iter()
+                .map(|(name, _)| name.as_bytes()),
+        );
         let aliases = symbol_options.defsym_aliases.iter();
         native
             .redefined
@@ -816,7 +823,7 @@ pub fn run<'link: 'options, 'options>(
     }
     drop(gcc_wrapper);
     drop(resolution_file);
-    let out = integrate_generated(
+    let mut out = integrate_generated(
         input_context,
         kept,
         generated_at,
@@ -831,9 +838,14 @@ pub fn run<'link: 'options, 'options>(
             } else {
                 options.symbols.wrap
             },
-            &lto_undefined.iter().copied().collect(),
+            &if options.symbols.extraction.ld_lld {
+                lto_undefined.iter().copied().collect()
+            } else {
+                FxHashSet::default()
+            },
         ),
     )?;
+    bald_lto_symbols::apply_visibility(storage, &mut out, &resolutions.visibility)?;
     // Only now that every generated object is mapped: under -save-temps GCC
     // can place a generated `.debug.temp.o` beside an extracted archive
     // member.

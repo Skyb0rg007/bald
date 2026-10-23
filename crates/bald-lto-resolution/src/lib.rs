@@ -18,6 +18,7 @@ use bald_lto_abi::{
     LDPR_PREEMPTED_REG, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_RESOLVED_DYN,
     LDPR_RESOLVED_EXEC, LDPR_RESOLVED_IR, LDPR_UNDEF, PluginSym,
 };
+use bald_resolve_types::merge_visibility;
 
 const RANK_WEAK: u8 = 1;
 const RANK_COMMON: u8 = 2;
@@ -75,7 +76,7 @@ pub struct NativeSymbols<'a> {
     definitions: FxHashMap<&'a [u8], NativeDefinition<'a>>,
     pub dynamic: FxHashSet<&'a [u8]>,
     pub references: FxHashSet<&'a [u8]>,
-    /// Names the linker defines over any input's definition (ld.lld's
+    /// Names the linker defines over any input's definition (GNU ld and ld.lld's
     /// `--defsym` and script assignments): they preempt IR.
     pub redefined: FxHashSet<&'a [u8]>,
 }
@@ -242,6 +243,7 @@ fn settle(
 pub struct Resolutions {
     /// The LDPR_* answer for every claimed symbol, by plugin handle.
     pub values: Vec<(usize, Vec<c_int>)>,
+    pub visibility: FxHashMap<Vec<u8>, u8>,
 }
 
 /// Answer the plugin's resolution query for every claimed symbol.
@@ -251,6 +253,13 @@ pub fn build_resolutions(
     options: ResolutionOptions<'_>,
 ) -> Result<Resolutions> {
     let winners = settle(claimed, native, options)?;
+    let mut visibility = FxHashMap::default();
+    for symbol in claimed.iter().flat_map(|file| &file.symbols) {
+        if symbol.visibility != 0 {
+            let current = visibility.entry(symbol.name.clone()).or_insert(0);
+            *current = merge_visibility(*current, symbol.visibility);
+        }
+    }
     let values = claimed
         .iter()
         .enumerate()
@@ -261,13 +270,13 @@ pub fn build_resolutions(
                 .enumerate()
                 .map(|(index, symbol)| {
                     let at = (claim, index, file.excluded);
-                    resolve_one(symbol, at, &winners, native, options)
+                    resolve_one(symbol, at, &winners, native, options, &visibility)
                 })
                 .collect();
             (file.handle, values)
         })
         .collect();
-    Ok(Resolutions { values })
+    Ok(Resolutions { values, visibility })
 }
 
 /// `at` is the symbol's (claim, index), and whether its file is excluded.
@@ -277,6 +286,7 @@ fn resolve_one(
     winners: &FxHashMap<Vec<u8>, Winner>,
     native: &NativeSymbols<'_>,
     options: ResolutionOptions<'_>,
+    visibility: &FxHashMap<Vec<u8>, u8>,
 ) -> c_int {
     let name = symbol.name.as_slice();
     let winner = winners.get(name).copied();
@@ -299,7 +309,10 @@ fn resolve_one(
                 // original symbol. Dynamic roots apply only to symbols the
                 // output can export.
                 let exportable = !excluded
-                    && !matches!(symbol.visibility, 1 | 2)
+                    && !matches!(
+                        visibility.get(name).copied().unwrap_or(symbol.visibility),
+                        1 | 2
+                    )
                     && options
                         .version_script
                         .is_none_or(|script| script.classify(name).is_some());

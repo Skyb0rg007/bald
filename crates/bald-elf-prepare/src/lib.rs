@@ -104,6 +104,7 @@ pub fn prepare_link_expanded<'link>(
                     ],
                     undefined: &lto_roots,
                     wrap: &args.elf.dynamic.wrap,
+                    defsyms: &args.elf.dynamic.defsyms,
                     defsym_aliases: &args.elf.dynamic.defsym_aliases,
                     script: args.elf.script.script_sections.as_deref(),
                     exclude_libs: &args.elf.dynamic.exclude_libs,

@@ -1,5 +1,3 @@
-//! Build symbol-table records in parallel, then emit them in object order.
-
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 
@@ -30,9 +28,7 @@ pub(crate) enum Event<'data> {
         n_desc: u16,
         n_value: u64,
     },
-    /// A name interned for a symbol that is then left out.
     Intern(Name<'data>),
-    /// Where a defined name landed, for alias emission.
     Defined(&'data [u8], Nlist64),
 }
 
@@ -46,7 +42,6 @@ fn symbol<'data>(name: Name<'data>, n_type: u8, n_sect: u8, n_value: u64) -> Eve
     }
 }
 
-/// Each object's events, in object order.
 pub(crate) fn per_object<'data, S: Send>(
     input: &SymtabInputs<'data>,
     init: impl Fn() -> S + Sync + Send,
@@ -153,23 +148,29 @@ fn debug_object<'data>(
         n_desc: 1,
         n_value: 0,
     });
-
-    // Each section's symbols by address, sections in order. Split atoms
-    // hold a symbol or two each, so one sort beats a list per section.
-    let mut symbols: Vec<(InputSectionId, u64, SymbolId)> = (object.symbols.iter().enumerate())
-        .filter(|(_, symbol)| {
-            !symbol.is_stab()
-                && symbol.is_defined_sect()
-                && !is_temporary_name(object.sym_name(symbol))
-        })
-        .map(|(index, symbol)| {
-            (
-                object.sym_sect[index],
-                symbol.n_value,
-                SymbolId::from_usize_unchecked(index),
-            )
-        })
-        .collect();
+    let mut symbols = Vec::new();
+    for (index, sym) in object
+        .symbols
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.is_stab())
+    {
+        let id = InputSymbolId::from_indices_unchecked(object_id.index(), index);
+        if sym.is_common() {
+            if let Some(Def::Common { addr }) = input.globals.get(&input.object_names.get(id))
+                && let Some(allocated) = input.common_syms.first()
+            {
+                events.push(symbol(
+                    Name::Named(input.object_names.get(id)),
+                    N_GSYM,
+                    allocated.section,
+                    *addr,
+                ));
+            }
+        } else if sym.is_defined_sect() && !is_temporary_name(object.sym_name(sym)) {
+            symbols.push((object.sym_sect[index], sym.n_value, id.symbol()));
+        }
+    }
     symbols.sort_unstable();
     for section in symbols.chunk_by(|a, b| a.0 == b.0) {
         debug_section(input, object_id, object, section, &mut events)?;
@@ -194,7 +195,6 @@ fn debug_section<'data>(
     };
     let is_code = input_section.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
     for (position, &(_, value, symbol_id)) in symbols.iter().enumerate() {
-        // `-x` keeps the debug map, as ld64.lld does, for the symbols kept.
         let sym = &object.symbols[symbol_id.index()];
         let kept = sym.is_ext() && !is_hidden(input, object_id, symbol_id.index());
         if input.discard_locals && !(kept && is_exported(input, object.sym_name(sym))) {
@@ -220,7 +220,6 @@ fn debug_section<'data>(
                 end.saturating_sub(value),
             ));
         } else {
-            // File-static data is N_STSYM, so dsymutil keeps its variables.
             let n_type = if object.symbols[symbol_id.index()].is_ext() {
                 N_GSYM
             } else {

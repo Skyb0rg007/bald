@@ -107,7 +107,10 @@ pub fn prepare<'link>(
         total_sections,
         total_symbols,
         dylib_exports,
-        opts.aliases.len(),
+        opts.aliases
+            .len()
+            .checked_add(opts.undefined.len())
+            .context("Mach-O command-line name count exceeds usize")?,
         dylibs.len(),
     )?;
     let arch = validate_architecture(
@@ -141,7 +144,8 @@ pub fn prepare<'link>(
         icf: opts.icf,
         flat_namespace: opts.flat_namespace && dylib,
         dead_strip: opts.dead_strip,
-        entry: opts.entry,
+        entry: (!dylib).then_some(opts.entry),
+        static_executable: opts.static_executable,
         init: opts.init,
         aliases: opts.aliases,
         why_live: opts.why_live,
@@ -178,13 +182,14 @@ pub fn prepare<'link>(
         names.intern_unchecked(alias.as_bytes());
     }
     for name in opts.undefined {
+        let id = names.intern_unchecked(name.as_bytes());
         if name.starts_with("section$") || name.starts_with("segment$") {
-            boundary_names.push((names.intern_unchecked(name.as_bytes()), name.as_bytes()));
+            boundary_names.push((id, name.as_bytes()));
         }
     }
     names.intern_unchecked(b"___dso_handle");
     names.intern_unchecked(opts.kind.header_symbol());
-    let dylib_plan = bald_macho_dylib_plan::plan(
+    let mut dylib_plan = bald_macho_dylib_plan::plan(
         dylibs,
         dylib_uses,
         (opts.loader_exports, opts.dynamic_lookup),
@@ -249,16 +254,23 @@ pub fn prepare<'link>(
     }
     let section_boundaries =
         bald_macho_link_synthetics::boundaries::plan(&boundary_names, &mut out_secs, &mut globals)?;
-    // ld64 fails a `-u` name nothing defines, as an initial undefine.
+    // Initial undefined names follow the same policy as object references.
     for name in opts.undefined {
-        let id = names.find(name.as_bytes());
-        if !id.is_some_and(|id| {
-            globals.contains_key(&id)
-                || commons.contains_key(&id)
-                || dylib_plan.import_ordinal.contains_key(&id)
-                || import_aliases.contains_key(&id)
-        }) {
-            anyhow::bail!("undefined symbol {name}, referenced from -u");
+        let id = names.find(name.as_bytes()).unwrap();
+        if globals.contains_key(&id)
+            || commons.contains_key(&id)
+            || import_aliases.contains_key(&id)
+        {
+            continue;
+        }
+        if let std::collections::hash_map::Entry::Vacant(slot) = dylib_plan.import_ordinal.entry(id)
+        {
+            if !opts.undefined_dynamic {
+                anyhow::bail!("undefined symbol {name}, referenced from -u");
+            }
+            slot.insert(DylibOrdinal::from_raw(i64::from(
+                bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP,
+            )));
         }
     }
     for name in
