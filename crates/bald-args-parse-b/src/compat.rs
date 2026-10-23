@@ -21,7 +21,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // on: a.out archive selection, SunOS assertions, the small-data
         // threshold on architectures with no small data, the driver's own
         // -fuse-ld/-flto leaking through, debug flags ld also ignores.
-        | "-g" | "-Qy"
+        | "-g" | "-Qy" | "-qmagic"
         | "--map-whole-files" | "--no-map-whole-files"
         | "--no-ctf-variables"
         | "--no-print-map-locals"
@@ -37,7 +37,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             => {}
         "--ctf-share-types" | "--ctf-variables"
         | "--print-map-locals" | "--print-map-discarded"
-        | "-qmagic" | "--support-old-code" => bail!(
+        | "--support-old-code" => bail!(
             "{arg} is not implemented: silently accepting it would change output layout or requested diagnostics"
         ),
         "--error-handling-script" => bail!(

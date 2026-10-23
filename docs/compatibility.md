@@ -1134,9 +1134,10 @@ their own sections below.
   other RELA target, 32-bit included. The latter is refused on sparc64.
 - `--zero-to-bss` and `--no-apply-dynamic-relocs` disable the incremental
   patch path.
-- `--package-metadata` writes a validated JSON `.note.package`.
-- `--retain-symbols-file` keeps only listed symbols (matches GNU ld); as
-  ld.lld, it is the version script `{ global: NAMES; local: *; };`.
+- `--package-metadata=JSON` writes a validated JSON `.note.package`. In GNU mode,
+  bare `--package-metadata` clears the request without consuming an input.
+- `--retain-symbols-file` keeps only listed symbols in `.symtab`, preserving
+  dynamic exports in both GNU ld and LLD 23 modes.
 
 ### Diagnostics and reports
 
@@ -1225,6 +1226,8 @@ their own sections below.
 ### Process and wrapper options
 
 - **Threads.** Worker counts are chosen from input sizes and counts.
+  Explicit `--threads=N` accepts 1–4096 workers; larger counts are rejected
+  before pool allocation. Environment and embedding counts are capped at 4096.
   `--threads=N`, `--no-threads` and `RAYON_NUM_THREADS` override the
   post-expansion pool; input loading may use a narrower pool. Automatic
   counts stay within a cgroup CPU quota. See [architecture](../DESIGN.md)
@@ -1430,7 +1433,13 @@ their own sections below.
 
 `-flto` inputs are linked through the compiler's linker plugin
 (`ld-plugin.h`: GCC's `liblto_plugin`, LLVM's `LLVMgold`); bald drives the
-plugin and splices in the result. `--plugin-opt` passes plugin options.
+plugin and splices in the result. In GNU mode multiple `-plugin` entries
+are tried in order, and each `--plugin-opt` belongs to the preceding plugin.
+GCC and LLVM IR may coexist; references between their generated objects keep
+the original definitions visible. Repeating the same plugin is diagnosed.
+In ld.lld mode compiler-driver `-plugin` selection and GCC collect2's
+`lto-wrapper`, `-fresolution=` and `-pass-through=` options are ignored;
+LLVM LTO tuning options still apply.
 With no `-plugin`, bald finds the compiler's plugin itself (GCC's for GCC IR,
 LLVMgold for bitcode) only when an input is IR with no machine code; fat
 (`-ffat-lto-objects`) objects otherwise link from their machine code, as in
@@ -1462,17 +1471,25 @@ drivers pass their own plugin anyway.
   a `duplicate symbol` error unless `--allow-multiple-definition` is given.
   On a weak/weak tie the first in command-line order wins, counting an IR
   file at its own position, as in GNU ld and lld; between two extracted
-  archive members, the one extracted first. As ld.lld, a `--defsym` or
-  script assignment replaces an IR definition of its name.
+  archive members, the one extracted first. As GNU ld and ld.lld, a numeric or symbolic `--defsym` or
+  script assignment preempts an IR definition of its name. GCC may still
+  inline its body, as it does with GNU ld's PREEMPTED_REG resolution.
+  Visibility constraints from IR declarations and preempted definitions
+  survive even when optimization removes every reference carrying them.
 - The plugin's objects take the place of the first claimed IR file, as in GNU
   ld (lld appends them), so `.init_array` and other section contents follow
   GNU ld's order. References that code generation adds (library calls such
   as `memset`) are read after every input, as GNU ld's rescan and lld read
-  them: they bind to a shared library defining the name, one linked
+  them, after the original IR references have completed extraction. They
+  bind to a shared library defining the name, one linked
   `--as-needed` included (as in lld, which then needs it), rather than
   extracting an earlier archive's member; the IR's own references extract
   what they did before the plugin ran, even those code generation removed
-  or made weak, and one made weak stays strong.
+  or made weak. In GNU mode a reference codegen made weak stays WEAK in
+  the output, as with GNU ld; ld.lld mode restores its strong binding.
+- GNU mode keeps a shared library needed by strong IR references before
+  optimization, even if optimization eliminates those references. ld.lld
+  mode determines as-needed liveness from the generated objects.
 - An IR definition a shared library on the line references (strongly or
   weakly) stays exported, as in GNU ld and lld: the plugin is told it
   prevails non-IR-only, and the definition goes to `.dynsym`.
@@ -1629,7 +1646,11 @@ its address.
 
 - arm64 and x86-64 executables, dylibs and relocatable objects. Stubs/GOT,
   non-lazy binds, compact unwind, ad-hoc code signatures. Universal inputs
-  select the target slice.
+  select the target slice. `MH_DYLIB_STUB` libraries are accepted as dependencies.
+- Dynamic executables enter `_main` by default; `-static` enters `start`.
+  `-e` overrides the entry. Dylibs and bundles have no implicit entry roots.
+- `-segprot` applies to `__TEXT` and custom segments as well as data segments;
+  changing `__LINKEDIT` protections is an error.
 - With `-arch`, an object built for another architecture is skipped with a
   warning, as ld64 and ld64.lld skip it; what it defines is then undefined.
   `-arch_errors_fatal` makes it an error, as in ld64.
@@ -1692,7 +1713,20 @@ its address.
   diagnostics.
 - `-demangle` applies to undefined and duplicate C++ symbols in final and
   partial links.
-- Text stubs (`.tbd`) are read in TAPI versions 1 to 4 (YAML) and 5 (JSON).
+- Text stubs (`.tbd`) are read in TAPI versions 1 to 4 (YAML, including block
+  sequences) and 5 (JSON). An arm64 link also accepts arm64e text-stub targets.
+  Allowable clients in stubs and binary `LC_SUB_CLIENT` commands restrict direct
+  linkage. `-client_name` sets the client; otherwise its name is inferred from
+  the output basename, removing `lib` and the suffix beginning with `.` or `_`.
+  As in LLD 23, a permitted client must begin with the inferred or explicit name.
+- Non-object archive members, including Rust metadata and 32-bit objects, are
+  skipped. `-all_load` and `-force_load` warn about them.
+- Dylib identity versions default to 0.0.0. Version options require `-dylib`,
+  and exported and unexported symbol lists cannot be combined.
+- Missing `-u` roots obey `-undefined` treatment and remain undefined symbols
+  in dynamic-lookup output. Unreferenced thread-local variables can be stripped;
+  live TLV descriptors retain their initializer data through their relocations.
+  Common definitions carrying DWARF receive `N_GSYM` debug-map records.
 - A public library (`/usr/lib/<name>`, or a top-level framework binary in
   `/System/Library/Frameworks`) that a linked dylib re-exports, inlined in
   its stub or found under `-syslibroot`, is linked directly as ld64 and
@@ -2780,7 +2814,8 @@ none is written over another.
   output PAC (GNU ld does not). `-z
   force-bti` marks the output BTI and warns for each input lacking it;
   `-z bti-report[=none|warning|error]` reports those inputs (bare means
-  `warning`, as in GNU ld). `-z gcs=always|never|implicit` forces, clears
+  `warning`); GNU mode reports only with `-z force-bti`, while LLD 23
+  reports independently of forcing the output feature. `-z gcs=always|never|implicit` forces, clears
   or merges the GCS bit. As in GNU ld (not lld or mold), `-z gcs-report=`
   reports objects lacking it only under `-z gcs=always`, where it defaults
   to `warning`; `-z gcs-report-dynamic=` reports shared libraries lacking

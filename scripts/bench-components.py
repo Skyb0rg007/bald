@@ -143,6 +143,49 @@ WINDOW_CASES = [
 ]
 
 
+PRUNE_CASES = [
+    ("prune", case, iterations)
+    for case, iterations in (
+        ("single", 50_000), ("small", 10_000), ("live", 50),
+        ("dead", 50), ("mixed", 50), ("sparse", 50), ("reverse", 50),
+        ("mostly-live", 50),
+    )
+]
+
+
+MSF_CASES = [
+    ("pages", f"{size}-{shape}", iterations)
+    for size in (512, 4096, 32768)
+    for shape, iterations in (
+        ("single", 500_000), ("short", 100_000),
+        ("medium", 2000), ("large", 100),
+    )
+] + [("pages", f"{size}-image", 20) for size in (4096, 32768)]
+
+
+UNWIND_GRAPH_CASES = [
+    ("edges", case, iterations)
+    for case, iterations in (
+        ("single", 50_000), ("small", 10_000), ("large", 50),
+        ("no-lsda", 50), ("no-relocations", 100), ("reversed", 50),
+        ("many-refs", 50),
+    )
+]
+
+
+GNU_CSTR_CASES = [
+    ("gnu_cstr", case, iterations)
+    for case, iterations in (
+        ("empty", 5000), ("0", 5000), ("1", 5000), ("3", 5000),
+        ("2", 5000), ("4", 5000), ("6", 2000), ("8", 2000),
+        ("15", 1000), ("16", 1000), ("17", 1000), ("20", 1000),
+        ("24", 1000), ("32", 500), ("64", 250),
+        ("96", 250), ("256", 100), ("mixed", 500),
+        ("unterminated", 250), ("unaligned", 1000),
+    )
+]
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -154,7 +197,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -167,7 +210,7 @@ def main():
              "partition": PARTITION_CASES, "android": ANDROID_CASES,
              "pdb-index": PDB_INDEX_CASES, "base-reloc": BASE_RELOC_CASES,
              "leb": LEB_CASES, "export-trie": EXPORT_TRIE_CASES, "debug-names": DEBUG_NAMES_CASES, "cu-vector": CU_VECTOR_CASES,
-             "windows": WINDOW_CASES}[args.suite]
+             "windows": WINDOW_CASES, "eh-prune": PRUNE_CASES, "msf": MSF_CASES, "unwind-graph": UNWIND_GRAPH_CASES, "gnu-cstr": GNU_CSTR_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}

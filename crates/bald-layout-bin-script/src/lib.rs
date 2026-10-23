@@ -52,7 +52,6 @@ impl ContribRank {
         }
     }
 }
-
 /// GNU ld's order between the files of two sections under `SORT(*)`: by
 /// archive name (or file name), then by member name.
 #[inline]
@@ -68,7 +67,6 @@ fn compare_files(
         files.get(b.section.file().index()).copied(),
     )
 }
-
 /// Replay every script section once, at offset zero: an INSERT script keeps
 /// exactly these offsets (the ordinary layout aligns the section itself),
 /// and a replacing script re-runs the same replay against the address it
@@ -105,7 +103,6 @@ pub fn replay_all(
     }
     Ok(all)
 }
-
 /// Stateless splitmix64 for reproducible shuffling.
 pub fn splitmix64(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -113,7 +110,6 @@ pub fn splitmix64(x: u64) -> u64 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
 }
-
 /// Complete bucket assignment for one immutable contribution set.
 ///
 /// Construction validates every contribution's spec and gives every orphan
@@ -123,7 +119,6 @@ struct ScriptBuckets {
     orphan: Vec<Option<NonZeroUsize>>,
     orphan_count: usize,
 }
-
 impl ScriptBuckets {
     fn new(spec_count: usize, output_count: usize, contribs: &[Contrib<'_>]) -> Result<Self> {
         let mut orphan = vec![None; output_count];
@@ -277,8 +272,6 @@ pub fn apply_script_order(
             _ => None,
         }
     };
-    // Unmatched COMMON follows the default description's complete body,
-    // even though binning used that description's rank to bind its identity.
     let mut contributions = std::borrow::Cow::Borrowed(contribs);
     if allocated_common
         && files.iter().any(|file| {
@@ -300,10 +293,7 @@ pub fn apply_script_order(
         }
     }
     let contribs = contributions.as_ref();
-    // Group the contributions by the spec that claimed them. Every spec is
-    // one bucket and every output section one more for the sections no spec
-    // named, so this is a counting sort over a few hundred buckets rather
-    // than a comparison sort over every input section in the link.
+    // Counting-sort contributions by their named spec or orphan output bucket.
     let nspecs = sc.spec_count();
     let buckets = ScriptBuckets::new(nspecs, outsecs.secs.len(), contribs)?;
     let nbuckets = buckets.count();
@@ -383,8 +373,6 @@ pub fn apply_script_order(
         }
     }
     let contribs = sorted;
-    // The range of `contribs` a spec owns, and the one an output section's
-    // unnamed sections do.
     let spec_range = |rank: InputSpecId| {
         let rank = rank.index();
         ends[rank] as usize..ends[rank + 1] as usize
@@ -412,8 +400,6 @@ pub fn apply_script_order(
             bald_script_sections::Place::Discard => None,
         })
         .collect();
-    // A linker-made section no pattern claims is an orphan, which ld and lld
-    // put at the end of the (first) description of its own name.
     let mut own_orphans: Vec<&(&'static [u8], u64)> = if relocatable || sc.insert().is_some() {
         Vec::new()
     } else {
@@ -421,6 +407,11 @@ pub fn apply_script_order(
             .filter(|&&(name, flags)| sc.place(sc.linker_file(), name, flags).is_none())
             .collect()
     };
+    let mut fed = vec![false; outsecs.secs.len()];
+    for input in &contribs {
+        fed[input.out_sec.index()] = true;
+    }
+    let mut inherited_flags = SHF_ALLOC;
     for (ci, cmd) in sc.commands.iter().enumerate() {
         let Command::Output(os) = cmd else {
             continue;
@@ -436,19 +427,12 @@ pub fn apply_script_order(
             .map(|at| own_orphans.swap_remove(at))
             .filter(|_| !os.body.iter().any(|c| matches!(c, SecCommand::Data(_))));
         let writes_bytes = os.body.iter().any(|c| matches!(c, SecCommand::Data(_)));
-        // A body that only moves the location counter reserves space: the
-        // kernel's `.orc_lookup` is `{ orc_lookup = .; . += <expr>;
-        // orc_lookup_end = .; }` and nothing else, and ld gives it a NOBITS
-        // section of that size. Without one the two symbols come out equal
-        // and the kernel's unwinder divides by the zero that leaves.
         let reserves = os
             .body
             .iter()
             .any(|c| matches!(c, SecCommand::Assign(a) if a.is_dot()));
         let flags = if os.overwrite_orphan || lld {
-            bald_layout_script_flags::overwrite_flags(sc, &outsecs.secs, ci, |oi| {
-                contribs.iter().any(|input| input.out_sec.index() == oi)
-            })
+            inherited_flags
         } else {
             bald_layout_script_flags::script_only_flags(
                 os,
@@ -525,8 +509,14 @@ pub fn apply_script_order(
         outsecs.by_command.insert(ci, idx);
         let memory_eligible = outsecs.secs[idx.index()].flags & SHF_ALLOC != 0;
         bald_layout_script_flags::apply(&mut outsecs.secs[idx.index()], os, writes_bytes);
-        // SUBALIGN and `: ALIGN(n)` are alignments, which ld rounds up to a
-        // power of two: SUBALIGN(12) aligns every input to 16.
+        let output = &outsecs.secs[idx.index()];
+        if fed.get(idx.index()) == Some(&true)
+            || output.backend_metadata != 0
+            || output.inputs & 2 != 0
+        {
+            inherited_flags = output.flags & (SHF_ALLOC | SHF_WRITE);
+        }
+        // GNU rounds SUBALIGN up to a power of two.
         let subalign = match &os.subalign {
             Some(e) => Some(power_of_two(
                 bald_script_expr::eval(e, &cenv)
@@ -538,16 +528,15 @@ pub fn apply_script_order(
             .filter(|&align| align < 8)
             .map_or(0, |align| (align.trailing_zeros() as u8 + 1) << 6);
         let mut sec_align = subalign.map_or(outsecs.secs[idx.index()].align, |_| 1);
-        // `: ALIGN(n)` raises the output section's own alignment. The
-        // `.name ALIGN(n) :` spelling only rounds the address, as in ld,
-        // unless an INSERT script's ordinary layout has nothing else to go by.
+        // `: ALIGN(n)` raises section alignment; `.name ALIGN(n) :` sets
+        // only its address, except under INSERT's ordinary layout.
         let declared = os
             .align
             .iter()
             .chain(os.alignments().filter(|_| insert_mode));
         for e in declared {
             if let Ok(a) = bald_script_expr::eval(e, &cenv) {
-                sec_align = sec_align.max(power_of_two(a));
+                sec_align = sec_align.max(output_alignment(a, lld)?);
             }
         }
         // Body commands plus everything its specs claimed: one allocation.
@@ -980,6 +969,14 @@ pub fn apply_backend_inputs(
                 .any(|item| matches!(item, ScriptItem::Data { .. })),
         );
     }
+}
+
+/// GNU rounds output alignment; LLD rejects non-power-of-two values.
+pub fn output_alignment(value: u64, lld: bool) -> Result<u64> {
+    if lld && value != 0 && !value.is_power_of_two() {
+        anyhow::bail!("linker script: alignment must be power of 2");
+    }
+    Ok(power_of_two(value))
 }
 
 #[cfg(test)]

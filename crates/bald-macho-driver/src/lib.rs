@@ -91,7 +91,6 @@ fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) 
 #[cfg(unix)]
 fn ensure_executable(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-
     let metadata = std::fs::metadata(path)
         .with_context(|| format!("cannot inspect output permissions for {}", path.display()))?;
     let mut permissions = metadata.permissions();
@@ -155,8 +154,7 @@ fn link_inner(
         stats,
         incremental,
     } = request;
-
-    bald_macho_driver_ld64::validate_namespace(macho_args)?;
+    bald_macho_driver_ld64::validate_namespace(macho_args, shared)?;
     let rpaths = &bald_macho_driver_ld64::rpaths(diagnostics, macho_args, rpaths)[..];
     // LLD's LTO options are checked whether or not an input is bitcode.
     let lto = bald_macho_driver_lto::settings::settings(macho_args)?.adapter;
@@ -267,7 +265,7 @@ fn link_inner(
                 };
                 let entry = (!shared && !macho_args.bundle).then_some(entry);
                 let entries = entry
-                    .map(bald_macho_core::entry_candidates)
+                    .map(|entry| bald_macho_core::entry_candidates(entry, static_executable))
                     .unwrap_or_default();
                 let required: Vec<&str> = entries
                     .iter()
@@ -323,6 +321,7 @@ fn link_inner(
                                 !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
                                 macho_args.platform_version.0,
                             ),
+                            static_executable,
                             required: &required,
                             entry,
                             init,
@@ -381,7 +380,6 @@ fn link_inner(
             _ => {}
         }
     }
-
     // The stored notes describe the inputs of the link that wrote them; a
     // full link re-records them all, or a later link proves itself null
     // against the notes of an output this one replaced.
@@ -413,9 +411,9 @@ fn link_inner(
             options: macho_args,
             undefined,
         },
+        diagnostics,
         &mut |phase| timer.phase(phase),
     )?;
-
     // As ld64.lld: the index files, or the bitcode, are the output.
     if index_only {
         return Ok(());
@@ -439,7 +437,6 @@ fn link_inner(
         &missing_autolinks,
         &objects,
     )?;
-
     for (path, bytes) in &lto_objects {
         // Refuse an input alias before opening the side output for writing.
         if let Ok(existing) = std::fs::canonicalize(path) {
@@ -457,7 +454,6 @@ fn link_inner(
         write_artifact(path, bytes, output_transaction)
             .with_context(|| format!("cannot write -object_path_lto {}", path.display()))?;
     }
-
     bald_macho_coalesce::merge_objc_image_info(&mut objects).map_err(anyhow::Error::msg)?;
     // Partial links use their own writer.
     if relocatable {
@@ -492,7 +488,6 @@ fn link_inner(
         timer.phase("write");
         return Ok(());
     }
-
     // An incremental layout gives every function room to grow and has no
     // branch islands: code it would spread past an arm64 branch's reach, or
     // an image past the size the writer takes, is laid out as a plain link.
@@ -533,7 +528,18 @@ fn link_inner(
             .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
             .collect::<Vec<_>>(),
     })?;
-
+    bald_macho_driver_ld64::validate_clients(
+        macho_args,
+        output,
+        &parsed_dylibs.dylibs[..explicit_dylibs],
+    )?;
+    bald_macho_driver_ld64::warn_undefined_roots(
+        diagnostics,
+        macho_args,
+        undefined,
+        &objects,
+        &parsed_dylibs.dylibs,
+    );
     paths.extend(parsed_dylibs.dependency_paths);
     let (dylibs, implicit_parents) = (parsed_dylibs.dylibs, parsed_dylibs.implicit_parents);
     bald_macho_driver_ld64::commons(
@@ -585,9 +591,7 @@ fn link_inner(
             }
         }
     }
-
     let sectcreate = macho_args.created_sections();
-
     // ld64 reads `-oso_prefix .` as the working directory and its slash.
     let oso_prefix = match macho_args.oso_prefix.as_deref() {
         Some(".") => Some(format!(
@@ -598,7 +602,6 @@ fn link_inner(
         )),
         other => other.map(str::to_string),
     };
-
     // Opened before linking so that emission can write the segments while
     // the symbol table is still being built. A failed link rolls the
     // transaction back, which removes it.
@@ -680,6 +683,7 @@ fn link_inner(
             no_pie: ld64.no_pie,
             no_data_in_code: macho_args.no_data_in_code,
             string_commands: ld64.string_commands,
+            segment_protections: macho_args.segprot.clone(),
             data_const: macho_args.data_const,
             data_const_default: bald_macho_driver_ld64::data_const_by_default(
                 macho_args.platform_version,
@@ -711,7 +715,6 @@ fn link_inner(
             IcfArg::All => IcfMode::All,
         },
     };
-
     options.record_patch &= options.icf == IcfMode::None && options.header.patchable();
     write_dependency_info(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
@@ -823,7 +826,6 @@ fn link_inner(
 mod tests {
     use super::ensure_executable;
     use std::os::unix::fs::PermissionsExt;
-
     #[test]
     fn executable_repair_preserves_other_permission_bits() {
         let path = std::env::temp_dir().join(format!(
@@ -833,7 +835,6 @@ mod tests {
         ));
         std::fs::write(&path, b"output").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
-
         ensure_executable(&path).unwrap();
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -841,7 +842,6 @@ mod tests {
         );
         std::fs::remove_file(path).unwrap();
     }
-
     #[test]
     fn executable_repair_reports_missing_output() {
         let path = std::env::temp_dir().join(format!(

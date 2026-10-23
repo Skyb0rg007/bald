@@ -75,7 +75,11 @@ fn initial_dropped(objects: &[MachoObject], demoted: &[InputSymbolId]) -> Ragged
     let mut lost = definitions.clone();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_defined_sect() {
+            if symbol.is_stab()
+                || !symbol.is_defined_sect()
+                || (!symbol.is_ext()
+                    && matches!(object.sym_name(symbol).first(), Some(b'l' | b'L')))
+            {
                 continue;
             }
             if let Some(count) = object

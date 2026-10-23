@@ -18,6 +18,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
+    let input_format = |name: &str| {
+        check_input_format(if state.common.lld && name == "elf" {
+            "default"
+        } else {
+            name
+        })
+    };
     match arg {
         "-o" | "--output" => {
             state.common.output = PathBuf::from(next("-o")?);
@@ -57,7 +64,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // embeds the file; every other name is the ELF this linker
         // reads anyway, and a name for another target is refused rather
         // than silently ignored.
-        "-b" | "--format" => state.input.binary_format = check_input_format(next(arg)?)?,
+        "-b" | "--format" => state.input.binary_format = input_format(next(arg)?)?,
         // This exact ld64 option must precede the joined `-bFORMAT`
         // spelling below, or `-bundle` is misread as `-b undle`.
         "-bundle" => {
@@ -65,10 +72,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.macho.bundle = true;
         }
         s if s.starts_with("--format=") => {
-            state.input.binary_format = check_input_format(&s["--format=".len()..])?
+            state.input.binary_format = input_format(&s["--format=".len()..])?
         }
         s if s.starts_with("-b") && s.len() > 2 => {
-            state.input.binary_format = check_input_format(&s[2..])?
+            state.input.binary_format = input_format(&s[2..])?
         }
         "-l" | "--library" => state.input.push(InputKind::Lib(next("-l")?.to_string())),
         "--stats" => state.common.stats = true,
@@ -98,8 +105,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--threads=") => {
             let v = &s["--threads=".len()..];
             match v.parse::<usize>() {
-                Ok(n) if n > 0 => state.common.threads = Some(n),
-                _ => bail!("--threads: expected a positive count, got {v}"),
+                Ok(n) if (1..=bald_pool_policy::MAX_THREADS).contains(&n) => {
+                    state.common.threads = Some(n)
+                }
+                _ => bail!(
+                    "--threads: expected a count in 1..={}, got {v}",
+                    bald_pool_policy::MAX_THREADS
+                ),
             }
         }
         "--version" => return Ok(ParseAction::Print(PrintRequest::Version)),

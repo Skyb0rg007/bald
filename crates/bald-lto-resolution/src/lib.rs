@@ -18,6 +18,7 @@ use bald_lto_abi::{
     LDPR_PREEMPTED_REG, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_RESOLVED_DYN,
     LDPR_RESOLVED_EXEC, LDPR_RESOLVED_IR, LDPR_UNDEF, PluginSym,
 };
+use bald_resolve_types::merge_visibility;
 
 const RANK_WEAK: u8 = 1;
 const RANK_COMMON: u8 = 2;
@@ -75,7 +76,7 @@ pub struct NativeSymbols<'a> {
     definitions: FxHashMap<&'a [u8], NativeDefinition<'a>>,
     pub dynamic: FxHashSet<&'a [u8]>,
     pub references: FxHashSet<&'a [u8]>,
-    /// Names the linker defines over any input's definition (ld.lld's
+    /// Names the linker defines over any input's definition (GNU ld and ld.lld's
     /// `--defsym` and script assignments): they preempt IR.
     pub redefined: FxHashSet<&'a [u8]>,
 }
@@ -124,6 +125,7 @@ impl<'a> NativeSymbols<'a> {
 /// One file the plugin claimed.
 pub struct ClaimedFile<'a> {
     pub handle: usize,
+    pub plugin: usize,
     pub name: &'a str,
     /// The input's place in link order, on the same scale as native inputs.
     pub position: Place,
@@ -242,6 +244,7 @@ fn settle(
 pub struct Resolutions {
     /// The LDPR_* answer for every claimed symbol, by plugin handle.
     pub values: Vec<(usize, Vec<c_int>)>,
+    pub visibility: FxHashMap<Vec<u8>, u8>,
 }
 
 /// Answer the plugin's resolution query for every claimed symbol.
@@ -251,6 +254,13 @@ pub fn build_resolutions(
     options: ResolutionOptions<'_>,
 ) -> Result<Resolutions> {
     let winners = settle(claimed, native, options)?;
+    let mut visibility = FxHashMap::default();
+    for symbol in claimed.iter().flat_map(|file| &file.symbols) {
+        if symbol.visibility != 0 {
+            let current = visibility.entry(symbol.name.clone()).or_insert(0);
+            *current = merge_visibility(*current, symbol.visibility);
+        }
+    }
     let values = claimed
         .iter()
         .enumerate()
@@ -261,22 +271,24 @@ pub fn build_resolutions(
                 .enumerate()
                 .map(|(index, symbol)| {
                     let at = (claim, index, file.excluded);
-                    resolve_one(symbol, at, &winners, native, options)
+                    resolve_one(symbol, at, claimed, &winners, native, options, &visibility)
                 })
                 .collect();
             (file.handle, values)
         })
         .collect();
-    Ok(Resolutions { values })
+    Ok(Resolutions { values, visibility })
 }
 
 /// `at` is the symbol's (claim, index), and whether its file is excluded.
 fn resolve_one(
     symbol: &PluginSym,
     (claim, index, excluded): (usize, usize, bool),
+    claimed: &[ClaimedFile<'_>],
     winners: &FxHashMap<Vec<u8>, Winner>,
     native: &NativeSymbols<'_>,
     options: ResolutionOptions<'_>,
+    visibility: &FxHashMap<Vec<u8>, u8>,
 ) -> c_int {
     let name = symbol.name.as_slice();
     let winner = winners.get(name).copied();
@@ -284,6 +296,9 @@ fn resolve_one(
         LDPK_UNDEF | LDPK_WEAKUNDEF => match winner {
             Some(Winner::Native) => LDPR_RESOLVED_EXEC,
             None if native.redefined.contains(name) => LDPR_RESOLVED_EXEC,
+            Some(Winner::Ir(owner, _)) if claimed[owner].plugin != claimed[claim].plugin => {
+                LDPR_RESOLVED_EXEC
+            }
             Some(Winner::Ir(..)) => LDPR_RESOLVED_IR,
             None if native.definitions.contains_key(name) => LDPR_RESOLVED_EXEC,
             None if native.dynamic.contains(name) => LDPR_RESOLVED_DYN,
@@ -299,7 +314,10 @@ fn resolve_one(
                 // original symbol. Dynamic roots apply only to symbols the
                 // output can export.
                 let exportable = !excluded
-                    && !matches!(symbol.visibility, 1 | 2)
+                    && !matches!(
+                        visibility.get(name).copied().unwrap_or(symbol.visibility),
+                        1 | 2
+                    )
                     && options
                         .version_script
                         .is_none_or(|script| script.classify(name).is_some());
@@ -317,6 +335,9 @@ fn resolve_one(
                 } else {
                     LDPR_PREVAILING_DEF_IRONLY
                 }
+            }
+            Some(Winner::Ir(owner, _)) if claimed[owner].plugin != claimed[claim].plugin => {
+                LDPR_PREEMPTED_REG
             }
             _ => LDPR_PREEMPTED_IR,
         },
@@ -352,6 +373,7 @@ mod tests {
     fn resolve(kind: u8, native: Option<LazySym<'static>>) -> Result<c_int> {
         let claimed = [ClaimedFile {
             handle: 0,
+            plugin: 0,
             name: "ir.o",
             position: Place::at(1),
             symbols: vec![symbol("x", kind)],
@@ -368,6 +390,7 @@ mod tests {
     fn undefined_ir_symbol_reports_dynamic_resolution() {
         let claimed = [ClaimedFile {
             handle: 0,
+            plugin: 0,
             name: "ir.o",
             position: Place::at(1),
             symbols: vec![symbol("from_dso", LDPK_UNDEF)],
@@ -399,6 +422,7 @@ mod tests {
     fn native_weak_references_keep_ir_definitions() {
         let claimed = [ClaimedFile {
             handle: 0,
+            plugin: 0,
             name: "ir.o",
             position: Place::at(1),
             symbols: vec![symbol("x", LDPK_DEF)],
@@ -414,6 +438,7 @@ mod tests {
     fn unloaded_archive_definitions_do_not_preempt_ir() {
         let claimed = [ClaimedFile {
             handle: 0,
+            plugin: 0,
             name: "ir.o",
             position: Place::at(1),
             symbols: vec![symbol("x", LDPK_DEF)],
@@ -435,6 +460,7 @@ mod tests {
         let claimed = [
             ClaimedFile {
                 handle: 0,
+                plugin: 0,
                 name: "a.o",
                 position: Place::at(0),
                 symbols: vec![symbol("x", LDPK_DEF)],
@@ -442,6 +468,7 @@ mod tests {
             },
             ClaimedFile {
                 handle: 1,
+                plugin: 0,
                 name: "b.o",
                 position: Place::at(1),
                 symbols: vec![symbol("x", LDPK_DEF)],
@@ -467,6 +494,7 @@ mod tests {
     fn equal_weak_definitions_go_to_the_earlier_input() {
         let claimed = [ClaimedFile {
             handle: 0,
+            plugin: 0,
             name: "ir.o",
             position: Place::at(1),
             symbols: vec![symbol("x", LDPK_WEAKDEF)],
@@ -490,6 +518,7 @@ mod tests {
         let claimed = [
             ClaimedFile {
                 handle: 0,
+                plugin: 0,
                 name: "lib.a(f0.o)",
                 position: member(1, 2),
                 symbols: vec![symbol("x", LDPK_WEAKDEF)],
@@ -497,6 +526,7 @@ mod tests {
             },
             ClaimedFile {
                 handle: 1,
+                plugin: 0,
                 name: "lib.a(f1.o)",
                 position: member(2, 1),
                 symbols: vec![symbol("x", LDPK_WEAKDEF)],
@@ -525,6 +555,7 @@ mod tests {
     fn linker_redefined_names_preempt_ir() {
         let claimed = [ClaimedFile {
             handle: 0,
+            plugin: 0,
             name: "ir.o",
             position: Place::at(0),
             symbols: vec![symbol("x", LDPK_DEF), symbol("y", LDPK_UNDEF)],
@@ -543,6 +574,7 @@ mod tests {
     fn excluded_archive_definitions_are_not_exported() {
         let mut claimed = [ClaimedFile {
             handle: 0,
+            plugin: 0,
             name: "lib.a(x.o)",
             position: Place::at(0),
             symbols: vec![symbol("x", LDPK_DEF)],

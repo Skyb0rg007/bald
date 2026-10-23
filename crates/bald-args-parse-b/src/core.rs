@@ -138,10 +138,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             check_package_metadata(json)?;
             state.elf_layout.package_metadata = Some(json.to_string());
         }
+        // GNU's optional JSON argument requires `=`.
+        "--package-metadata" if !state.common.lld => state.elf_layout.package_metadata = None,
         "--package-metadata" => {
-            let json = next("--package-metadata")?.to_string();
-            check_package_metadata(&json)?;
-            state.elf_layout.package_metadata = Some(json);
+            let json = next("--package-metadata")?;
+            check_package_metadata(json)?;
+            state.elf_layout.package_metadata = Some(json.to_string());
         }
         "--eh-frame-hdr" | "--no-eh-frame-hdr" => {
             state.elf_layout.eh_frame_hdr = arg == "--eh-frame-hdr";
@@ -221,7 +223,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-r" | "--relocatable" | "-i" | "-Ur" => state.common.relocatable = true,
         "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
         "--defsym" => push_defsym(state.elf_dynamic, next(arg)?, state.common.lld)?,
-        "-plugin" => state.elf_link.plugin = Some(next("-plugin")?.to_string()),
+        "-plugin" => state
+            .elf_link
+            .set_plugin(next("-plugin")?.to_string(), state.common.lld),
         "--sysroot" => state.elf_link.sysroot = Some(PathBuf::from(next(arg)?)),
         "-dynamic-linker" | "--dynamic-linker" => {
             state.elf_layout.dynamic_linker = next(arg)?.to_string();

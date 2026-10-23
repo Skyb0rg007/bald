@@ -15,5 +15,7 @@ bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-types = { path = "../bald-macho-types" }
 
+bald-macho-dylib = { path = "../bald-macho-dylib" }
+
 [lints]
 workspace = true

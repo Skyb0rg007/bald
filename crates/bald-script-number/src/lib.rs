@@ -17,7 +17,9 @@ pub fn scan_for(src: &[u8], lld: bool) -> Result<Option<(u64, usize)>, String> {
     }
     let end = src.iter().take_while(|b| b.is_ascii_alphanumeric()).count();
     let text = &src[..end];
-    let value = if text.starts_with(b"0x") || text.starts_with(b"0X") {
+    let value = if matches!(text.last(), Some(b'h' | b'H')) {
+        digits(&text[..end - 1], 16)?
+    } else if text.starts_with(b"0x") || text.starts_with(b"0X") {
         if text.len() == 2 {
             return Err("hex number has no digits".into());
         }

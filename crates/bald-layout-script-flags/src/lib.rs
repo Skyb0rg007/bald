@@ -198,21 +198,22 @@ pub fn overwrite_flags(
     command: usize,
     fed: impl Fn(usize) -> bool,
 ) -> u64 {
-    script.commands[..command]
+    outsecs
         .iter()
         .enumerate()
-        .filter_map(|(ci, description)| {
-            if !matches!(description, Command::Output(_)) {
-                return None;
-            }
-            outsecs.iter().enumerate().find_map(|(oi, output)| {
-                (output.script_index() == Some(ci)
-                    && (fed(oi) || output.backend_metadata != 0 || output.inputs & 2 != 0))
-                    .then_some(output.flags & (SHF_ALLOC | SHF_WRITE))
-            })
+        .filter_map(|(oi, output)| {
+            let ci = output.script_index()?;
+            (ci < command
+                && matches!(script.commands.get(ci), Some(Command::Output(_)))
+                && (fed(oi) || output.backend_metadata != 0 || output.inputs & 2 != 0))
+                .then_some((
+                    ci,
+                    std::cmp::Reverse(oi),
+                    output.flags & (SHF_ALLOC | SHF_WRITE),
+                ))
         })
-        .next_back()
-        .unwrap_or(SHF_ALLOC)
+        .max_by_key(|&(ci, oi, _)| (ci, oi))
+        .map_or(SHF_ALLOC, |(_, _, flags)| flags)
 }
 
 #[cfg(test)]
