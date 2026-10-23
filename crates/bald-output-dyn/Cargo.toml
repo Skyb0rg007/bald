@@ -12,20 +12,12 @@ bald-got-types = { path = "../bald-got-types" }
 bald-output-dyn-relocs = { path = "../bald-output-dyn-relocs" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-android-relocs = { path = "../bald-android-relocs" }
-bald-output-record-copy = { path = "../bald-output-record-copy" }
-bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-output-dyn-tables = { path = "../bald-output-dyn-tables" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
-bald-parallel-write = { path = "../bald-parallel-write" }
-bytemuck.workspace = true
-rayon.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
@@ -33,8 +25,6 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-output-dyn-meta = { path = "../bald-output-dyn-meta" }
 bald-output-dyn-symbols = { path = "../bald-output-dyn-symbols" }
 bald-output-plt = { path = "../bald-output-plt" }
-bald-reloc = { path = "../bald-reloc" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
 
 [lints]
 workspace = true

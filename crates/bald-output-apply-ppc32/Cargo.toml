@@ -16,7 +16,6 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
 bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }

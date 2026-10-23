@@ -9,7 +9,6 @@ edition.workspace = true
 
 [dependencies]
 bald-ar = { path = "../bald-ar" }
-bald-chroot = { path = "../bald-chroot" }
 anyhow.workspace = true
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }

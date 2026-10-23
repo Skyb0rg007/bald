@@ -18,7 +18,6 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-relocations = { path = "../bald-input-relocations" }
 bald-resolve-types = { path = "../bald-resolve-types" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-section-class = { path = "../bald-section-class" }
 

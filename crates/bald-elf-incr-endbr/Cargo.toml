@@ -10,29 +10,23 @@ edition.workspace = true
 [dependencies]
 bald-elf-incr-loader = { path = "../bald-elf-incr-loader" }
 bald-elf-incr-endbr-scalar = { path = "../bald-elf-incr-endbr-scalar" }
-bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-image-headers = { path = "../bald-elf-image-headers" }
 bald-elf-incr-endbr-codec = { path = "../bald-elf-incr-endbr-codec" }
 bald-elf64-view = { path = "../bald-elf64-view" }
-bald-elf-incr-route = { path = "../bald-elf-incr-route" }
 bald-elf-incr-cet-state = { path = "../bald-elf-incr-cet-state" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-relink-state-map = { path = "../bald-relink-state-map" }
 bald-elf-incr-geometry = { path = "../bald-elf-incr-geometry" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-types = { path = "../bald-input-types" }
-bald-ar = { path = "../bald-ar" }
-bald-cache-codec = { path = "../bald-cache-codec" }
 bald-code-rewrite = { path = "../bald-code-rewrite" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 memmap2.workspace = true
-rustc-hash.workspace = true
 
 [lints]
 workspace = true

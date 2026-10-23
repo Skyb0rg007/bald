@@ -19,7 +19,6 @@ bald-args-elf-formats = { path = "../bald-args-elf-formats" }
 bald-join = { path = "../bald-join" }
 bald-layout-common-storage = { path = "../bald-layout-common-storage" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-script-relocatable = { path = "../bald-layout-script-relocatable" }
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-output-unmap = { path = "../bald-output-unmap" }
@@ -33,7 +32,6 @@ bald-resolve-shards = { path = "../bald-resolve-shards" }
 bald-elf-common-policy = { path = "../bald-elf-common-policy" }
 bald-elf-finish-resolution = { path = "../bald-elf-finish-resolution" }
 bald-resolve-comdat = { path = "../bald-resolve-comdat" }
-bald-resolve-run = { path = "../bald-resolve-run" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-output-rel-compress = { path = "../bald-output-rel-compress" }
@@ -68,10 +66,8 @@ bald-output-build = { path = "../bald-output-build" }
 bald-output-image-edits = { path = "../bald-output-image-edits" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-rel = { path = "../bald-output-rel" }
-bald-output-rel-plan = { path = "../bald-output-rel-plan" }
 bald-relative-report = { path = "../bald-relative-report" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
-bald-performance-policy = { path = "../bald-performance-policy" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 

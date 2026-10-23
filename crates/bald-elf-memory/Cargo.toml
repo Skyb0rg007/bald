@@ -23,7 +23,6 @@ bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-output-io = { path = "../bald-output-io" }
 bald-pool-policy = { path = "../bald-pool-policy" }
-bald-performance-policy = { path = "../bald-performance-policy" }
 rayon.workspace = true
 
 [lints]

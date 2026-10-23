@@ -22,7 +22,6 @@ bald-output-content-tables = { path = "../bald-output-content-tables" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 rayon.workspace = true
-rustc-hash.workspace = true
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-error = { path = "../bald-error" }
@@ -36,12 +35,9 @@ bald-output-apply = { path = "../bald-output-apply" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }
 bald-output-code-fill = { path = "../bald-output-code-fill" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-patch = { path = "../bald-output-patch" }
 bald-output-digest = { path = "../bald-output-digest" }
 bald-output-synthetic = { path = "../bald-output-synthetic" }
 bald-parallel-write = { path = "../bald-parallel-write" }
-bald-performance-policy = { path = "../bald-performance-policy" }
 
 [lints]
 workspace = true

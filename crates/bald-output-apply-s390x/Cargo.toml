@@ -11,9 +11,7 @@ edition.workspace = true
 bald-got-types = { path = "../bald-got-types" }
 bald-reloc-records = { path = "../bald-reloc-records" }
 bald-resolve-types = { path = "../bald-resolve-types" }
-bald-reloc = { path = "../bald-reloc" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-layout-types = { path = "../bald-layout-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 anyhow.workspace = true

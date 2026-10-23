@@ -15,7 +15,6 @@ bald-output-stage = { path = "../bald-output-stage" }
 bald-arena-counter = { path = "../bald-arena-counter" }
 bald-special-output = { path = "../bald-special-output" }
 bald-driver-reports = { path = "../bald-driver-reports" }
-bald-pool-policy = { path = "../bald-pool-policy" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-pool = { path = "../bald-pool" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }

@@ -20,7 +20,6 @@ bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-layout-assign-values = { path = "../bald-layout-assign-values" }
 bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-types = { path = "../bald-layout-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 rayon.workspace = true
 rustc-hash.workspace = true

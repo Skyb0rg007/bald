@@ -28,19 +28,15 @@ bald-arithmetic = { path = "../bald-arithmetic" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bytemuck.workspace = true
 libc.workspace = true
 rayon.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-eh = { path = "../bald-output-apply-eh" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
@@ -54,9 +50,6 @@ bald-output-digest = { path = "../bald-output-digest" }
 bald-output-prepare = { path = "../bald-output-prepare" }
 bald-output-tail = { path = "../bald-output-tail" }
 bald-parallel-write = { path = "../bald-parallel-write" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-
-[target.'cfg(windows)'.dependencies]
 
 [lints]
 workspace = true

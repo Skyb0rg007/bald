@@ -11,10 +11,8 @@ edition.workspace = true
 bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
 bald-elf-image-headers = { path = "../bald-elf-image-headers" }
 bald-code-rewrite = { path = "../bald-code-rewrite" }
-bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bytemuck.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }

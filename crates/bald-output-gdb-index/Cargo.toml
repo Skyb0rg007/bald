@@ -18,7 +18,6 @@ bald-output-gdb-symbols = { path = "../bald-output-gdb-symbols" }
 bald-dwarf-read = { path = "../bald-dwarf-read" }
 bald-binary-read = { path = "../bald-binary-read" }
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
 rayon.workspace = true
 rustc-hash.workspace = true
 

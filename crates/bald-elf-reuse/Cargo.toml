@@ -25,7 +25,6 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 bald-elf-types = { path = "../bald-elf-types" }
 
 bald-reloc = { path = "../bald-reloc" }
-bald-layout-types = { path = "../bald-layout-types" }
 
 [lints]
 workspace = true

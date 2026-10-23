@@ -11,7 +11,6 @@ edition.workspace = true
 bald-merge-eligibility = { path = "../bald-merge-eligibility" }
 anyhow.workspace = true
 rustc-hash.workspace = true
-bytemuck.workspace = true
 hashbrown.workspace = true
 memchr.workspace = true
 rayon.workspace = true
@@ -20,7 +19,6 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-error = { path = "../bald-error" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }

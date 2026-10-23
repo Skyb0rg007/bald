@@ -19,7 +19,6 @@ rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-types = { path = "../bald-layout-types" }

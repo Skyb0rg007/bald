@@ -18,7 +18,6 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bytemuck.workspace = true
 rayon.workspace = true
-rustc-hash.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }

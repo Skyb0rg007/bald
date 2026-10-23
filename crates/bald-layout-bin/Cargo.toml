@@ -13,20 +13,17 @@ bald-args-elf-formats = { path = "../bald-args-elf-formats" }
 bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }
 bald-layout-script-pass = { path = "../bald-layout-script-pass" }
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }
-bald-layout-records = { path = "../bald-layout-records" }
 rayon.workspace = true
 bald-ppc32-attributes = { path = "../bald-ppc32-attributes" }
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-arm-attributes = { path = "../bald-arm-attributes" }
 bald-arm-exidx = { path = "../bald-arm-exidx" }
 bald-layout-bin-ordering = { path = "../bald-layout-bin-ordering" }
-bald-sframe = { path = "../bald-sframe" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
-rustc-hash.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }

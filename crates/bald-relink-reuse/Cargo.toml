@@ -11,7 +11,6 @@ edition.workspace = true
 bald-relink-store = { path = "../bald-relink-store" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-name = { path = "../bald-input-name" }
-bald-output-retain = { path = "../bald-output-retain" }
 twox-hash.workspace = true
 
 [lints]

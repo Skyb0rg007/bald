@@ -35,13 +35,5 @@ bald-input-prefetch = { path = "../bald-input-prefetch" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 
-[target.'cfg(windows)'.dependencies]
-getrandom = "0.4.3"
-windows-sys = { version = "0.61.2", features = [
-    "Win32_Foundation",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Memory",
-] }
-
 [lints]
 workspace = true

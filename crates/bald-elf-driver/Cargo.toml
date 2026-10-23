@@ -13,7 +13,6 @@ bald-relink-artifact = { path = "../bald-relink-artifact" }
 bald-input-arena-seed = { path = "../bald-input-arena-seed" }
 bald-native-types = { path = "../bald-native-types" }
 bald-output-policy = { path = "../bald-output-policy" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-elf-prepare = { path = "../bald-elf-prepare" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
@@ -27,10 +26,8 @@ bald-elf-finish = { path = "../bald-elf-finish" }
 bald-elf-memory = { path = "../bald-elf-memory" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
-bald-fast-relink = { path = "../bald-fast-relink" }
 bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-input = { path = "../bald-input" }
 bald-ppc64-save-restore = { path = "../bald-ppc64-save-restore" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
@@ -39,14 +36,11 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-output-io = { path = "../bald-output-io" }
 bald-pool = { path = "../bald-pool" }
-bald-parallel-write = { path = "../bald-parallel-write" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
-
-[dev-dependencies]
 
 [lints]
 workspace = true

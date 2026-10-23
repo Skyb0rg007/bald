@@ -21,15 +21,12 @@ bald-output-apply-routing = { path = "../bald-output-apply-routing" }
 bald-i386-tls = { path = "../bald-i386-tls" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-output-apply-arm = { path = "../bald-output-apply-arm" }
-bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
 bald-output-apply-aarch64-site = { path = "../bald-output-apply-aarch64-site" }
 bald-output-apply-i386 = { path = "../bald-output-apply-i386" }
@@ -39,7 +36,6 @@ bald-output-apply-riscv64 = { path = "../bald-output-apply-riscv64" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-output-apply-x86-64 = { path = "../bald-output-apply-x86-64" }
-bald-reloc = { path = "../bald-reloc" }
 
 [lints]
 workspace = true

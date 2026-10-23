@@ -17,8 +17,6 @@ bald-cardinality = { path = "../bald-cardinality" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 anyhow.workspace = true
 rayon.workspace = true
-hashbrown.workspace = true
-bytemuck.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-name = { path = "../bald-input-name" }

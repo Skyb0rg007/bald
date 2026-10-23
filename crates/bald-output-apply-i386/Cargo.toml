@@ -15,7 +15,6 @@ bald-error = { path = "../bald-error" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-i386 = { path = "../bald-elf-i386" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-apply-routing = { path = "../bald-output-apply-routing" }
 bald-reloc = { path = "../bald-reloc" }

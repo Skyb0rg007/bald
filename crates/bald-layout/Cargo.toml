@@ -10,7 +10,6 @@ edition.workspace = true
 [dependencies]
 bald-got-types = { path = "../bald-got-types" }
 bald-join = { path = "../bald-join" }
-bald-arm-a8 = { path = "../bald-arm-a8" }
 bald-arm-exidx = { path = "../bald-arm-exidx" }
 bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-veneer-calls = { path = "../bald-veneer-calls" }
@@ -27,13 +26,11 @@ bald-eh-frame = { path = "../bald-eh-frame" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-layout-dyn-refs = { path = "../bald-layout-dyn-refs" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-bin-core = { path = "../bald-layout-bin-core" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-assign = { path = "../bald-layout-assign" }
-bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
 bald-layout-dyn-inputs = { path = "../bald-layout-dyn-inputs" }
 bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }

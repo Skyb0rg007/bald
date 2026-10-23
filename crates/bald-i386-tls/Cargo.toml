@@ -10,7 +10,6 @@ edition.workspace = true
 [dependencies]
 bald-reloc-records = { path = "../bald-reloc-records" }
 bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
 
 [lints]
 workspace = true

@@ -27,7 +27,6 @@ bald-input-types = { path = "../bald-input-types" }
 bald-comdat-twins = { path = "../bald-comdat-twins" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-types = { path = "../bald-layout-types" }
 
 bald-script-rejected = { path = "../bald-script-rejected" }
 

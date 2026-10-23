@@ -13,7 +13,6 @@ bald-output-stage = { path = "../bald-output-stage" }
 anyhow.workspace = true
 libc.workspace = true
 memmap2.workspace = true
-bald-output-populate = { path = "../bald-output-populate" }
 bald-error = { path = "../bald-error" }
 bald-special-output = { path = "../bald-special-output" }
 
@@ -23,7 +22,6 @@ rayon.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rayon.workspace = true
-bald-input-name = { path = "../bald-input-name" }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",
     "Wdk_System_SystemServices",

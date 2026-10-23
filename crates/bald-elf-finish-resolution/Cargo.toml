@@ -10,7 +10,6 @@ edition.workspace = true
 [dependencies]
 bald-resolve-dso-commons = { path = "../bald-resolve-dso-commons" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-elf-absolute-assignments = { path = "../bald-elf-absolute-assignments" }
 bald-elf-gc-reuse = { path = "../bald-elf-gc-reuse" }

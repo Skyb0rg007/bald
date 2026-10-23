@@ -17,7 +17,6 @@ rayon.workspace = true
 rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-binary-read = { path = "../bald-binary-read" }
-bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-store = { path = "../bald-input-cache-store" }
 bald-input-storage = { path = "../bald-input-storage" }
