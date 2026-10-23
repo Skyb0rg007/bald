@@ -209,6 +209,10 @@ pub fn apply_section<'link>(
     let dtp = layout.tls_vaddr;
     let got = layout.got_base;
     let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
+    let gnu_bitfield = u32::from(!layout.lld);
+    let bias8 = 1u64 << (7 + gnu_bitfield);
+    let bias16 = 1u64 << (15 + gnu_bitfield);
+    let bias32 = if layout.lld { 0 } else { 1u64 << 32 };
 
     for rela in relas.iter().rev() {
         let rela = &rela;
@@ -283,16 +287,13 @@ pub fn apply_section<'link>(
         };
         let field = |v: i64, n: u32| check(v, fits_field(v, n));
         let absolute_field = |v: i64, n: u32| {
-            let fits = if layout.lld {
-                if n == 32 {
-                    (0..(1i64 << n)).contains(&v)
-                } else {
-                    fits_signed(v, n)
-                }
-            } else {
-                (-(1i64 << n)..(1i64 << n)).contains(&v)
+            let (bias, width) = match n {
+                8 => (bias8, 2 * bias8),
+                16 => (bias16, 2 * bias16),
+                32 => (bias32, (1u64 << 32) + bias32),
+                _ => unreachable!("not an absolute data field"),
             };
-            check(v, fits)
+            check(v, (v as u64).wrapping_add(bias) < width)
         };
         let signed = |v: i64, n: u32| check(v, fits_signed(v, n));
         let insn = if width(rtype) >= 4 {

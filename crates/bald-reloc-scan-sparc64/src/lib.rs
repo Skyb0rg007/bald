@@ -153,8 +153,9 @@ impl RelocScan for Sparc64 {
             | R_SPARC_REGISTER | R_SPARC_OLO10 | R_SPARC_LO10 | R_SPARC_HI22 | R_SPARC_LOX10
             | R_SPARC_HIX22 | R_SPARC_HH22 | R_SPARC_HM10 | R_SPARC_LM22 | R_SPARC_H44
             | R_SPARC_M44 | R_SPARC_L44 => {
-                if pic
-                    && !s.cx.common.lld
+                if !pic {
+                    out.absolute_field(s, false, rtype_name)?;
+                } else if !s.cx.common.lld
                     && let Some(global) = s.interposable()
                 {
                     out.loader_word(s, global);
