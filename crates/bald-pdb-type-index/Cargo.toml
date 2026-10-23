@@ -16,3 +16,7 @@ rayon.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "type_index"
+harness = false

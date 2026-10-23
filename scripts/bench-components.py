@@ -74,6 +74,23 @@ PARTITION_CASES = [
     )
 ]
 
+PDB_INDEX_CASES = [
+    ("type_index", case, iterations)
+    for case, iterations in (
+        ("1-small", 2000), ("1-medium", 100), ("1-large", 10),
+        ("4-medium", 100), ("4-large", 10), ("1-long", 50),
+        ("4-long", 50), ("1-fallback", 100),
+    )
+]
+
+BASE_RELOC_CASES = [
+    ("base_reloc", case, iterations)
+    for case, iterations in (
+        ("dense", 100), ("clustered", 100), ("sparse", 50),
+        ("shuffled", 50), ("duplicates", 100), ("single", 500_000),
+    )
+]
+
 
 ANDROID_CASES = [
     ("aps2", case, 20)
@@ -92,7 +109,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -102,7 +119,8 @@ def main():
         os.sched_setaffinity(0, {args.cpu})
     cases = {"core": CASES, "temporal": TEMPORAL_CASES, "elf": ELF_CASES,
              "gdb": GDB_CASES, "rewrite": REWRITE_CASES, "relr": RELR_CASES,
-             "partition": PARTITION_CASES, "android": ANDROID_CASES}[args.suite]
+             "partition": PARTITION_CASES, "android": ANDROID_CASES,
+             "pdb-index": PDB_INDEX_CASES, "base-reloc": BASE_RELOC_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}

@@ -855,10 +855,10 @@ pub fn build_reloc(sites: &[(u64, u16)]) -> Result<Vec<u8>> {
     let mut sorted = sites.to_vec();
     sorted.sort_by_key(|&(rva, _)| rva);
     let mut out = Vec::new();
-    let mut i = 0;
+    let (mut i, mut entries) = (0, Vec::<u16>::new());
     while i < sorted.len() {
         let page = sorted[i].0 & !0xFFF;
-        let mut entries: Vec<u16> = Vec::new();
+        entries.clear();
         while i < sorted.len() && (sorted[i].0 & !0xFFF) == page {
             let (rva, kind) = sorted[i];
             if kind > 0xf {
@@ -882,7 +882,7 @@ pub fn build_reloc(sites: &[(u64, u16)]) -> Result<Vec<u8>> {
             u32::try_from(block_size).context("PE base-relocation block size exceeds u32")?;
         out.extend_from_slice(&page.to_le_bytes());
         out.extend_from_slice(&block_size.to_le_bytes());
-        for e in entries {
+        for &e in &entries {
             out.extend_from_slice(&e.to_le_bytes());
         }
     }
