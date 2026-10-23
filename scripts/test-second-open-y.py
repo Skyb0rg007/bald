@@ -24,7 +24,7 @@ class SecondOpenY(unittest.TestCase):
         blob.write_bytes(b'first-payload')
         self.env['BALD_CACHE'] = str(self.root / 'cache')
         args = [self.root / 'bald', '-arch', 'x86_64', '-platform_version', 'macos',
-                '11.0', '11.0', '-static', '-o', 'out', 'mac.o', '-sectcreate', '__DATA',
+                '11.0', '11.0', '-static', '-e', '_main', '-o', 'out', 'mac.o', '-sectcreate', '__DATA',
                 '__payload', 'payload', '--dependency-file=deps']
         for payload in [b'first-payload', b'other-payload']:
             blob.write_bytes(payload)
