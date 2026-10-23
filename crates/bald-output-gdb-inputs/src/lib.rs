@@ -5,6 +5,9 @@
 //! relocated header field, so the units can be taken from the input sections
 //! instead of being written to the output and read back.
 
+#[cfg(test)]
+mod tests;
+
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
@@ -132,7 +135,22 @@ fn section_units<'link>(
     arch: Arch,
     out: &mut Vec<PubUnit<'link>>,
 ) -> Result<()> {
-    let sorted = relas.is_sorted_by_key(|rela| rela.r_offset);
+    if relas.is_sorted_by_key(|rela| rela.r_offset) {
+        read_units::<true>(obj, bytes, relas, values, arch, out)
+    } else {
+        read_units::<false>(obj, bytes, relas, values, arch, out)
+    }
+}
+
+fn read_units<'link, const SORTED: bool>(
+    obj: &ObjectFile<'link>,
+    bytes: &'link [u8],
+    relas: &Relocations<'_>,
+    values: &[SymbolValue],
+    arch: Arch,
+    out: &mut Vec<PubUnit<'link>>,
+) -> Result<()> {
+    let mut first = 0;
     let mut start = 0usize;
     while bytes.len().saturating_sub(start) >= 14 {
         let word = |at: usize, width: usize| -> Result<u64> {
@@ -161,7 +179,7 @@ fn section_units<'link>(
         // The version precedes the `.debug_info` offset.
         let field = start + header + 2;
         let raw = word(field, width)?;
-        let unit_offset = match find(relas, sorted, field as u64) {
+        let unit_offset = match find(relas, SORTED, &mut first, field as u64) {
             Some(rela) => relocated(obj, &rela, values, arch, width)?,
             None => raw,
         };
@@ -174,13 +192,47 @@ fn section_units<'link>(
     Ok(())
 }
 
-fn find(relas: &Relocations<'_>, sorted: bool, offset: u64) -> Option<Rela> {
+#[inline]
+fn find(relas: &Relocations<'_>, sorted: bool, first: &mut usize, offset: u64) -> Option<Rela> {
     if sorted {
-        let first = relas.partition_point(|rela| rela.r_offset < offset);
-        relas.get(first).filter(|rela| rela.r_offset == offset)
+        // Unit header fields advance through the section. Keep the first
+        // possible relocation instead of restarting a binary search per unit.
+        // Do not consume a match: duplicates still resolve to the first row.
+        while let Some(rela) = relas.get(*first) {
+            if rela.r_offset >= offset {
+                return (rela.r_offset == offset).then_some(rela);
+            }
+            *first += 1;
+        }
+        None
     } else {
-        relas.iter().find(|rela| rela.r_offset == offset)
+        find_unsorted(relas, offset)
     }
+}
+
+#[inline(never)]
+fn find_unsorted(relas: &Relocations<'_>, offset: u64) -> Option<Rela> {
+    let index = match relas {
+        Relocations::Full(rows) => find_position(rows, offset, |row| row.r_offset),
+        Relocations::Compact(rows) => find_position(rows, offset, |row| row.decode().r_offset),
+    }?;
+    relas.get(index)
+}
+
+fn find_position<T>(rows: &[T], offset: u64, key: impl Fn(&T) -> u64) -> Option<usize> {
+    let (groups, tail) = rows.as_chunks::<4>();
+    for (index, group) in groups.iter().enumerate() {
+        let matches = u32::from(key(&group[0]) == offset)
+            | (u32::from(key(&group[1]) == offset) << 1)
+            | (u32::from(key(&group[2]) == offset) << 2)
+            | (u32::from(key(&group[3]) == offset) << 3);
+        if matches != 0 {
+            return Some(index * 4 + matches.trailing_zeros() as usize);
+        }
+    }
+    tail.iter()
+        .position(|row| key(row) == offset)
+        .map(|index| groups.len() * 4 + index)
 }
 
 fn relocated(

@@ -10,6 +10,17 @@ fn encode_relr(addrs: &mut [u64]) -> Vec<u64> {
 /// four bytes, so each bitmap covers 31 words rather than 63. The returned
 /// values fit in `word` bytes.
 pub fn encode_relr_words(addrs: &mut [u64], word: u64) -> Vec<u64> {
+    match word {
+        4 => encode(addrs, 4),
+        8 => encode(addrs, 8),
+        _ => encode(addrs, word),
+    }
+}
+
+// Specialize the two ELF word sizes so bitmap slot calculation uses a shift
+// rather than integer division for each address. Retain the general fallback.
+#[inline(always)]
+fn encode(addrs: &mut [u64], word: u64) -> Vec<u64> {
     let bits = word * 8 - 1;
     addrs.sort_unstable();
     let mut out: Vec<u64> = Vec::new();

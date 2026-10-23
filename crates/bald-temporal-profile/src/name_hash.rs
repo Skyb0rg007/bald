@@ -11,25 +11,101 @@ const K: [u32; 64] = [
     0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
 ];
 
-fn block(state: &mut [u32; 4], bytes: &[u8]) {
+fn block(state: &mut [u32; 4], bytes: &[u8; 64]) {
     let words: [u32; 16] =
         std::array::from_fn(|i| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()));
     let [mut a, mut b, mut c, mut d] = *state;
-    for (i, &constant) in K.iter().enumerate() {
-        let (f, g, shifts) = match i / 16 {
-            0 => ((b & c) | (!b & d), i, [7, 12, 17, 22]),
-            1 => ((d & b) | (!d & c), (5 * i + 1) % 16, [5, 9, 14, 20]),
-            2 => (b ^ c ^ d, (3 * i + 5) % 16, [4, 11, 16, 23]),
-            _ => (c ^ (b | !d), (7 * i) % 16, [6, 10, 15, 21]),
+    // A fixed MD5 schedule avoids selecting the Boolean function, message
+    // word and variable rotate count in every round of every symbol name.
+    macro_rules! mix {
+        (f) => {
+            d ^ (b & (c ^ d))
         };
-        let next = b.wrapping_add(
-            a.wrapping_add(f)
-                .wrapping_add(constant)
-                .wrapping_add(words[g])
-                .rotate_left(shifts[i % 4]),
-        );
-        (a, b, c, d) = (d, next, b, c);
+        (g) => {
+            c ^ (d & (b ^ c))
+        };
+        (h) => {
+            b ^ c ^ d
+        };
+        (i) => {
+            c ^ (b | !d)
+        };
     }
+    macro_rules! round {
+        ($mix:ident, $k:literal, $word:literal, $shift:literal) => {{
+            let next = b.wrapping_add(
+                a.wrapping_add(mix!($mix))
+                    .wrapping_add(K[$k])
+                    .wrapping_add(words[$word])
+                    .rotate_left($shift),
+            );
+            (a, b, c, d) = (d, next, b, c);
+        }};
+    }
+    round!(f, 0, 0, 7);
+    round!(f, 1, 1, 12);
+    round!(f, 2, 2, 17);
+    round!(f, 3, 3, 22);
+    round!(f, 4, 4, 7);
+    round!(f, 5, 5, 12);
+    round!(f, 6, 6, 17);
+    round!(f, 7, 7, 22);
+    round!(f, 8, 8, 7);
+    round!(f, 9, 9, 12);
+    round!(f, 10, 10, 17);
+    round!(f, 11, 11, 22);
+    round!(f, 12, 12, 7);
+    round!(f, 13, 13, 12);
+    round!(f, 14, 14, 17);
+    round!(f, 15, 15, 22);
+    round!(g, 16, 1, 5);
+    round!(g, 17, 6, 9);
+    round!(g, 18, 11, 14);
+    round!(g, 19, 0, 20);
+    round!(g, 20, 5, 5);
+    round!(g, 21, 10, 9);
+    round!(g, 22, 15, 14);
+    round!(g, 23, 4, 20);
+    round!(g, 24, 9, 5);
+    round!(g, 25, 14, 9);
+    round!(g, 26, 3, 14);
+    round!(g, 27, 8, 20);
+    round!(g, 28, 13, 5);
+    round!(g, 29, 2, 9);
+    round!(g, 30, 7, 14);
+    round!(g, 31, 12, 20);
+    round!(h, 32, 5, 4);
+    round!(h, 33, 8, 11);
+    round!(h, 34, 11, 16);
+    round!(h, 35, 14, 23);
+    round!(h, 36, 1, 4);
+    round!(h, 37, 4, 11);
+    round!(h, 38, 7, 16);
+    round!(h, 39, 10, 23);
+    round!(h, 40, 13, 4);
+    round!(h, 41, 0, 11);
+    round!(h, 42, 3, 16);
+    round!(h, 43, 6, 23);
+    round!(h, 44, 9, 4);
+    round!(h, 45, 12, 11);
+    round!(h, 46, 15, 16);
+    round!(h, 47, 2, 23);
+    round!(i, 48, 0, 6);
+    round!(i, 49, 7, 10);
+    round!(i, 50, 14, 15);
+    round!(i, 51, 5, 21);
+    round!(i, 52, 12, 6);
+    round!(i, 53, 3, 10);
+    round!(i, 54, 10, 15);
+    round!(i, 55, 1, 21);
+    round!(i, 56, 8, 6);
+    round!(i, 57, 15, 10);
+    round!(i, 58, 6, 15);
+    round!(i, 59, 13, 21);
+    round!(i, 60, 4, 6);
+    round!(i, 61, 11, 10);
+    round!(i, 62, 2, 15);
+    round!(i, 63, 9, 21);
     for (out, value) in state.iter_mut().zip([a, b, c, d]) {
         *out = out.wrapping_add(value);
     }
@@ -72,3 +148,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod vectors;

@@ -49,11 +49,11 @@ fn read_sleb(bytes: &[u8], cursor: &mut usize) -> Result<i64> {
 }
 
 fn word(bytes: &[u8], at: usize, width: usize) -> u64 {
-    let mut value = 0;
-    for i in 0..width {
-        value |= u64::from(bytes[at + i]) << (i * 8);
+    match width {
+        4 => u64::from(u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())),
+        8 => u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()),
+        _ => unreachable!("APS2 input words are four or eight bytes"),
     }
-    value
 }
 
 /// The ordinary writer supplies little-endian ELF records, before its
@@ -166,8 +166,10 @@ pub fn pack_into(
         packed.len() as u64 <= reservation,
         "APS2 reservation exceeded"
     );
-    image[start..start + reservation as usize].fill(0);
-    image[start..start + packed.len()].copy_from_slice(&packed);
+    let destination = &mut image[start..start + reservation as usize];
+    let (encoded, padding) = destination.split_at_mut(packed.len());
+    encoded.copy_from_slice(&packed);
+    padding.fill(0);
     Ok(packed.len() as u64)
 }
 

@@ -9,5 +9,9 @@ edition.workspace = true
 
 [dependencies]
 
+[[bench]]
+name = "sysv_hash"
+harness = false
+
 [lints]
 workspace = true

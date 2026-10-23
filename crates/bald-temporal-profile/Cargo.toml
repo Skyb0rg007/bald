@@ -13,5 +13,9 @@ rustc-hash.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 miniz_oxide.workspace = true
 
+[[bench]]
+name = "raw_profile"
+harness = false
+
 [lints]
 workspace = true

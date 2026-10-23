@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Compare frozen component benches; build and copy binaries first.
+
+Each directory must contain the chosen suite's executables, named in the case
+matrices below. Input construction and process startup are outside the Rust
+timers. The fixed matrix uses seeded, balanced before/after order, checks output
+identity, and records every sample. These are component diagnostics, not
+end-to-end linker qualification.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import statistics
+import subprocess
+from pathlib import Path
+
+from bench_stats import balanced_pair_orders, paired_ratio
+
+
+CASES = [
+    ("c3", "mixed", 10),
+    ("c3", "chain", 50),
+    ("c3", "isolated", 30),
+    ("c3", "sparse", 100),
+    ("digest", "0", 2_000_000),
+    ("digest", "64", 2_000_000),
+    ("digest", "4096", 100_000),
+    ("digest", "16384", 32_768),
+    ("digest", "1048576", 512),
+]
+
+TEMPORAL_CASES = [
+    ("raw_profile", case, 20)
+    for case in ("short", "mangled", "long", "compressed", "repeated")
+]
+
+ELF_CASES = [
+    ("sysv_hash", str(length), iterations)
+    for length, iterations in (
+        (0, 10_000), (1, 10_000), (6, 1000), (24, 250), (96, 100), (256, 50)
+    )
+]
+
+GDB_CASES = [
+    ("pubnames", case, iterations)
+    for case, iterations in (
+        ("single", 100_000), ("medium", 500), ("large", 50),
+        ("unsorted", 100), ("shuffled", 100),
+    )
+]
+
+REWRITE_CASES = [
+    ("rewrite", case, iterations)
+    for case, iterations in (
+        ("u32", 200), ("i32", 200), ("u64", 200), ("i64", 200),
+        ("mixed", 200), ("single", 200_000), ("growth", 200),
+    )
+]
+
+RELR_CASES = [
+    ("relr", f"{word}-{shape}", 100)
+    for word in (4, 8)
+    for shape in ("dense", "clustered", "sparse", "shuffled", "duplicates")
+]
+
+PARTITION_CASES = [
+    ("partition", case, iterations)
+    for case, iterations in (
+        ("families", 20), ("temporal", 10), ("overlap", 10),
+        ("disjoint", 20), ("uniform", 200), ("tiny", 10_000),
+    )
+]
+
+PDB_INDEX_CASES = [
+    ("type_index", case, iterations)
+    for case, iterations in (
+        ("1-small", 2000), ("1-medium", 100), ("1-large", 10),
+        ("4-medium", 100), ("4-large", 10), ("1-long", 50),
+        ("4-long", 50), ("1-fallback", 100),
+    )
+]
+
+BASE_RELOC_CASES = [
+    ("base_reloc", case, iterations)
+    for case, iterations in (
+        ("dense", 100), ("clustered", 100), ("sparse", 50),
+        ("shuffled", 50), ("duplicates", 100), ("single", 500_000),
+    )
+]
+
+
+ANDROID_CASES = [
+    ("aps2", case, 20)
+    for case in ("rel32", "rela32", "rel64", "rela64", "pack32", "pack64")
+]
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--before", required=True, type=Path)
+    parser.add_argument("--after", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--cpu", type=int)
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc"), default="core")
+    args = parser.parse_args()
+    if args.rounds < 2 or args.rounds % 2:
+        parser.error("rounds must be even and at least two")
+    if args.output.exists():
+        parser.error("output already exists; use a fresh evidence file")
+    if args.cpu is not None:
+        os.sched_setaffinity(0, {args.cpu})
+    cases = {"core": CASES, "temporal": TEMPORAL_CASES, "elf": ELF_CASES,
+             "gdb": GDB_CASES, "rewrite": REWRITE_CASES, "relr": RELR_CASES,
+             "partition": PARTITION_CASES, "android": ANDROID_CASES,
+             "pdb-index": PDB_INDEX_CASES, "base-reloc": BASE_RELOC_CASES}[args.suite]
+    names = sorted({name for name, _, _ in cases})
+    binaries = {
+        arm: {name: (directory / name).resolve() for name in names}
+        for arm, directory in (("A", args.before), ("B", args.after))
+    }
+    report = {
+        "host": platform.platform(),
+        "affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
+        "rustc": subprocess.check_output(["rustc", "-Vv"], text=True),
+        "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        "binaries": {
+            arm: {name: {"path": str(path), "sha256": sha256(path)} for name, path in paths.items()}
+            for arm, paths in binaries.items()
+        },
+        "rounds": args.rounds,
+        "suite": args.suite,
+        "cases": [],
+    }
+    for name, case, iterations in cases:
+        samples = {"A": [], "B": []}
+        orders = balanced_pair_orders(args.rounds, f"component-audit:{name}:{case}")
+        identity = None
+        for order in orders:
+            for arm in order:
+                sample = json.loads(subprocess.check_output(
+                    [str(binaries[arm][name]), case, str(iterations)], text=True
+                ))
+                samples[arm].append(sample.pop("ns") / iterations)
+                if identity is not None and identity != sample:
+                    raise RuntimeError(f"output mismatch in {name}:{case}: {identity} != {sample}")
+                identity = sample
+        ratio = paired_ratio(samples["A"], samples["B"])
+        report["cases"].append({
+            "bench": name, "case": case, "identity": identity, "orders": orders,
+            "ns_per_op": samples, "after_over_before_95ci": ratio,
+        })
+        print(f"{name}:{case} {statistics.median(samples['A']):.0f} -> "
+              f"{statistics.median(samples['B']):.0f} ns/op; "
+              f"B/A={ratio[0]:.4f} [95% {ratio[1]:.4f}, {ratio[2]:.4f}]", flush=True)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

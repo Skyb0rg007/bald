@@ -9,3 +9,7 @@ edition.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "relr"
+harness = false

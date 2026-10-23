@@ -11,5 +11,9 @@ edition.workspace = true
 anyhow.workspace = true
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 
+[[bench]]
+name = "aps2"
+harness = false
+
 [lints]
 workspace = true
