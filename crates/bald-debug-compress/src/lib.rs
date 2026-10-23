@@ -16,6 +16,7 @@
 
 pub mod reuse;
 mod store;
+mod stored;
 
 use miniz_oxide::deflate::core::{
     CompressorOxide, TDEFLFlush, TDEFLStatus, compress_to_output, create_comp_flags_from_zip_params,
@@ -63,6 +64,11 @@ pub fn zstd(data: &[u8]) -> Vec<u8> {
 }
 
 fn compress_frame(shard: &[u8]) -> Vec<u8> {
+    if shard.is_empty() {
+        // The encoder's empty frame, including its content checksum. Avoid
+        // initializing a full compressor when there are no input bytes.
+        return vec![40, 181, 47, 253, 4, 56, 1, 0, 0, 153, 233, 216, 81];
+    }
     ruzstd::encoding::compress_to_vec(shard, ruzstd::encoding::CompressionLevel::Fastest)
 }
 
@@ -75,6 +81,10 @@ fn raw_deflate(shard: &[u8], level: u8, finish: bool) -> Vec<u8> {
 }
 
 fn raw_deflate_into(shard: &[u8], level: u8, finish: bool, out: &mut Vec<u8>) {
+    if level == 0 {
+        stored::encode_into(shard, finish, out);
+        return;
+    }
     let flags = create_comp_flags_from_zip_params(level.into(), -15, 0);
     let mut compressor = CompressorOxide::new(flags);
     let flush = if finish {
