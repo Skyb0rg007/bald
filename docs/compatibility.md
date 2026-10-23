@@ -1463,8 +1463,11 @@ drivers pass their own plugin anyway.
   a `duplicate symbol` error unless `--allow-multiple-definition` is given.
   On a weak/weak tie the first in command-line order wins, counting an IR
   file at its own position, as in GNU ld and lld; between two extracted
-  archive members, the one extracted first. As ld.lld, a `--defsym` or
-  script assignment replaces an IR definition of its name.
+  archive members, the one extracted first. As GNU ld and ld.lld, a numeric or symbolic `--defsym` or
+  script assignment preempts an IR definition of its name. GCC may still
+  inline its body, as it does with GNU ld's PREEMPTED_REG resolution.
+  Visibility constraints from IR declarations and preempted definitions
+  survive even when optimization removes every reference carrying them.
 - The plugin's objects take the place of the first claimed IR file, as in GNU
   ld (lld appends them), so `.init_array` and other section contents follow
   GNU ld's order. References that code generation adds (library calls such
@@ -1473,7 +1476,8 @@ drivers pass their own plugin anyway.
   `--as-needed` included (as in lld, which then needs it), rather than
   extracting an earlier archive's member; the IR's own references extract
   what they did before the plugin ran, even those code generation removed
-  or made weak, and one made weak stays strong.
+  or made weak. In GNU mode a reference codegen made weak stays WEAK in
+  the output, as with GNU ld; ld.lld mode restores its strong binding.
 - An IR definition a shared library on the line references (strongly or
   weakly) stays exported, as in GNU ld and lld: the plugin is told it
   prevails non-IR-only, and the definition goes to `.dynsym`.

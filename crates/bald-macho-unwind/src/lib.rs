@@ -55,13 +55,13 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
     if entries.is_empty() {
         return Ok(Vec::new());
     }
-    let lsda_entries: Vec<(u32, u32)> = entries
-        .iter()
-        .filter_map(|e| e.lsda_off.map(|l| (e.func_off, l)))
-        .collect();
-
     let mut out = Vec::with_capacity(layout.total);
     let w32 = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
+    // Both wire tables contain little-endian u32 pairs. Append each pair
+    // together, with one capacity check rather than one per word.
+    let pair = |out: &mut Vec<u8>, low: u32, high: u32| {
+        out.extend_from_slice(&(u64::from(low) | (u64::from(high) << 32)).to_le_bytes());
+    };
 
     // Header.
     w32(&mut out, 1); // version
@@ -116,9 +116,10 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
     w32(&mut out, layout.pages_off_u32);
 
     // LSDA index array.
-    for (func, lsda) in &lsda_entries {
-        w32(&mut out, *func);
-        w32(&mut out, *lsda);
+    for entry in entries {
+        if let Some(lsda) = entry.lsda_off {
+            pair(&mut out, entry.func_off, lsda);
+        }
     }
 
     // Regular second-level pages.
@@ -132,8 +133,7 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
                 .to_le_bytes(),
         );
         for e in page.iter() {
-            w32(&mut out, e.func_off);
-            w32(&mut out, e.encoding);
+            pair(&mut out, e.func_off, e.encoding);
         }
     }
 

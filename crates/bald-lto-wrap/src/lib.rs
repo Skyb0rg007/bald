@@ -165,6 +165,31 @@ pub fn strengthen_references(data: &[u8], strong: impl Fn(&[u8]) -> bool) -> Opt
     out
 }
 
+/// Preserve visibility constraints from eliminated IR symbols. Copies bytes
+/// only when a global's visibility actually changes, retaining ABI-specific
+/// bits in st_other and supporting both ELF classes and byte orders.
+pub fn constrain_visibility(data: &[u8], visibility: impl Fn(&[u8], u8) -> u8) -> Option<Vec<u8>> {
+    let Table {
+        layout, sections, ..
+    } = read_sections(data)?;
+    let symtab = sections.iter().find(|s| s.kind == SHT_SYMTAB)?;
+    let strtab = sections.get(symtab.link)?;
+    let strings = data.get(strtab.offset..strtab.offset.checked_add(strtab.size)?)?;
+    let (symbol_size, other_at) = if layout.wide { (24, 5) } else { (16, 13) };
+    let mut out: Option<Vec<u8>> = None;
+    for index in symtab.info..symtab.size / symbol_size {
+        let symbol = symtab.offset.checked_add(index * symbol_size)?;
+        let other = *data.get(symbol + other_at)?;
+        let name = strings.get(layout.get(data, symbol, 4)? as usize..)?;
+        let name = &name[..name.iter().position(|&byte| byte == 0)?];
+        let merged = (other & !3) | visibility(name, other & 3);
+        if merged != other {
+            out.get_or_insert_with(|| data.to_vec())[symbol + other_at] = merged;
+        }
+    }
+    out
+}
+
 /// Rewrite `data` so that its relocations against a defined symbol named in
 /// `wrap` refer to `__wrap_<name>` instead. Returns `None` when there is
 /// nothing to redirect or the object is not one this understands.
@@ -291,7 +316,7 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
 
 #[cfg(test)]
 mod tests {
-    use super::{Layout, redirect_wrapped_references, strengthen_references};
+    use super::{Layout, constrain_visibility, redirect_wrapped_references, strengthen_references};
 
     const LE64: Layout = Layout {
         big: false,
@@ -374,5 +399,19 @@ mod tests {
         let data = strengthen_references(&original, |name| name == b"f").unwrap();
         assert_eq!(data[symbols + 24 + 4], 0x12);
         assert_eq!(data.len(), original.len());
+    }
+
+    #[test]
+    fn visibility_rewrite_preserves_processor_bits_and_unrelated_symbols() {
+        let mut original = object();
+        let (symbols, _) = section(&original, 2);
+        original[symbols + 24 + 5] = 0x80;
+        assert!(constrain_visibility(&original, |_, old| old).is_none());
+        let rewritten =
+            constrain_visibility(&original, |name, old| if name == b"f" { 2 } else { old })
+                .unwrap();
+        assert_eq!(rewritten[symbols + 24 + 5], 0x82);
+        original[symbols + 24 + 5] = 0x82;
+        assert_eq!(rewritten, original);
     }
 }
