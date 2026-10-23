@@ -18,5 +18,13 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 rayon.workspace = true
 
+[dev-dependencies]
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-storage = { path = "../bald-input-storage" }
+
+[[bench]]
+name = "pubnames"
+harness = false
+
 [lints]
 workspace = true

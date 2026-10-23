@@ -7071,6 +7071,8 @@ dependencies = [
  "bald-elf-loongarch",
  "bald-elf-reloc-names",
  "bald-elf-types",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-rayon",
