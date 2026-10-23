@@ -223,13 +223,20 @@ class Contracts(unittest.TestCase):
                       f'.reloc .,R_{prefix}_SUB64,.Lbegin\n.quad 0\n')
             a = self.obj('a', source, f'{arch}-linux-gnu')
             b = self.obj('b', source, f'{arch}-linux-gnu')
+            # Clang 18's LoongArch assembler folds temporary locals into the
+            # section symbol. Both encodings must retain the same target.
+            inputs = self.read(a, '-rW')
+            target = (r'0*4\s+\.Llocal \+ 5' if '.Llocal' in inputs
+                      else r'0+\s+\.text.foo \+ 9')
+            relocation = rf'R_{prefix}_64\s+{target}'
+            self.assertEqual(len(re.findall(relocation, inputs)), 1, inputs)
             self.link(BINARY, 'partial.o', '-r', a, b)
             rows = self.read('partial.o', '-rW')
             self.assertNotIn(f'R_{prefix}_NONE', rows)
             self.assertEqual(len(re.findall(f'R_{prefix}_64 ', rows)), 2, rows)
             self.assertEqual(len(re.findall(f'R_{prefix}_ADD64 ', rows)), 2, rows)
             self.assertEqual(len(re.findall(f'R_{prefix}_SUB64 ', rows)), 2, rows)
-            self.assertEqual(len(re.findall(r'R_\w+_64\s+0*4\s+\.Llocal \+ 5', rows)), 2, rows)
+            self.assertEqual(len(re.findall(relocation, rows)), 2, rows)
 
     def test_F8_F9_canonical_plt_policy(self):
         for arch, call, ret in [('riscv64', 'call foo', 'ret'),
@@ -246,14 +253,19 @@ class Contracts(unittest.TestCase):
                         continue  # Absolute read-only pointers require a text relocation in PIE.
                     for lld in [False, True]:
                         linker = self.root / 'ld.lld' if lld else BINARY
-                        self.link(linker, 'image', '-pie' if pie else '-no-pie', consumer, 'provider.so')
+                        # Canonical addresses are required when read-only words
+                        # cannot be filled by the loader; GNU defaults to notext.
+                        self.link(linker, 'image', '-pie' if pie else '-no-pie',
+                                  '-z', 'text', consumer, 'provider.so')
                         rows = self.read('image', '--dyn-syms', '-W')
                         value = re.search(r'([0-9a-f]+)\s+\d+\s+FUNC\s+GLOBAL\s+DEFAULT\s+UND\s+foo', rows)
                         self.assertIsNotNone(value, rows)
-                        self.assertEqual(int(value[1], 16) != 0, address or (not lld and not pie), rows)
+                        self.assertEqual(int(value[1], 16) != 0, address or (not lld and not pie),
+                                         (arch, address, pie, lld, rows))
                         reference_linker = REFERENCE if lld else shutil.which(f'{arch}-linux-gnu-ld')
                         if reference_linker:
-                            self.link(reference_linker, 'reference', '-pie' if pie else '-no-pie', consumer, 'provider.so')
+                            self.link(reference_linker, 'reference', '-pie' if pie else '-no-pie',
+                                      '-z', 'text', consumer, 'provider.so')
                             ref = re.search(r'([0-9a-f]+)\s+\d+\s+FUNC\s+GLOBAL\s+DEFAULT\s+UND\s+foo',
                                             self.read('reference', '--dyn-syms', '-W'))
                             self.assertEqual(int(value[1], 16) != 0, int(ref[1], 16) != 0)

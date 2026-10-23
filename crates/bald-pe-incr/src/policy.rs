@@ -1,5 +1,6 @@
 //! Validate image-wide properties before emitting changed contributions.
 use bald_coff::CoffObject;
+use bald_pe_incr_model::permission_routing_changed;
 use bald_pe_incr_place::place::{Layout, output_named};
 use bald_pe_incr_refs::policy::{combined_flags, flags_preserved, section_flags};
 use bald_pe_incr_state::state::State;
@@ -24,7 +25,11 @@ pub fn check(
             Some((out, object.sections[si].characteristics))
         });
         let now = section_flags(sections.chain(pdata));
-        if now != state.objects[*index].section_flags {
+        let old = &state.objects[*index].section_flags;
+        if permission_routing_changed(&state.outputs, old.as_slice(), now.as_slice()) {
+            return Err("changed permissions alter physical output section routing".into());
+        }
+        if now != *old {
             changed.insert(*index, now);
         }
     }
@@ -39,10 +44,11 @@ pub fn check(
             .enumerate()
             .map(|(i, o)| changed.get(&i).unwrap_or(&o.section_flags).as_slice()),
     );
-    let valid = before == after
-        || flags_preserved(before.as_slice(), after.as_slice(), |out| {
-            state.outputs.get(out as usize).map(|o| o.chars)
-        });
+    let valid = !permission_routing_changed(&state.outputs, before.as_slice(), after.as_slice())
+        && (before == after
+            || flags_preserved(before.as_slice(), after.as_slice(), |out| {
+                state.outputs.get(out as usize).map(|o| o.chars)
+            }));
     if !valid
         && !bald_pe_incr_ordered::content::repair(
             state,

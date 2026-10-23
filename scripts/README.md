@@ -10,7 +10,7 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 The Linux test toolchains serve different roles. The pinned Rust toolchain
 supplies LLD 23.1.1 for reference comparisons. Clang/LLVM 18 supplies the native
 LTO development SDK and profiling runtime, while selected fixtures need Clang
-and LLVM tools 22 (LoongArch PCADD and CFGuard). Exact GNU
+and LLVM tools 22 (LoongArch PCADD, authenticated-pointer assembly and CFGuard). Exact GNU
 script-layout comparisons use binutils 2.44; Ubuntu 24.04's `ld` is 2.42 and
 has different layout rules. `scripts/provision-test-env.sh` provisions these
 tools. `scripts/nightly.sh OUT suite llvm22` selects the matching tools for each

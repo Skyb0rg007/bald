@@ -220,7 +220,7 @@ fn removing_a_permission_donor_refreshes_surviving_contributions() {
 }
 
 #[test]
-fn a_surviving_permission_donor_keeps_replacement_patchable() {
+fn permission_edits_rebuild_same_named_physical_sections() {
     if !tools() {
         return;
     }
@@ -236,7 +236,7 @@ fn a_surviving_permission_donor_keeps_replacement_patchable() {
         );
         let out = equal(&t, &[&entry, &edited, &donor]);
         if step > 0 {
-            assert!(stderr(&out).contains("patch-link"), "{}", stderr(&out));
+            assert!(!stderr(&out).contains("patch-link"), "{}", stderr(&out));
         }
     }
 }

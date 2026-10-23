@@ -335,6 +335,9 @@ impl RelocScan for X86<'_> {
                         && !section.writable
                         && s.flags() & GF_DYNAMIC != 0 =>
                 {
+                    // Keep SIZE demand so as-needed selection can settle a
+                    // discarded provider's size before relocation application.
+                    out.import(global, ImportKind::Size);
                     out.import(global, ImportKind::Direct);
                 }
                 RK_SIZE => loader_sized(out, s.shndx, s.index, global),

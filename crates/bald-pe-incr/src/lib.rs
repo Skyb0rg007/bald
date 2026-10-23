@@ -12,10 +12,9 @@ use bald_pe_incr_directories::{guid, imports};
 use bald_pe_incr_expand as expand;
 use bald_pe_incr_guard as guard;
 use bald_pe_incr_image::image;
+use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place;
 use bald_pe_incr_pull as pull;
-
-use bald_pe_incr_model::Resolved;
 use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_incr_tables::headers::Headers;
 use std::collections::BTreeMap;
@@ -396,7 +395,6 @@ fn once<D: AsRef<[u8]>>(
             miss
         })
 }
-
 /// What `finish` needs besides the state and objects: the image's headers,
 /// its chunk hashes (`image::chunk_hashes`), and the names the patch
 /// retires.
@@ -409,7 +407,6 @@ struct Tables<'a> {
     chunks: &'a [u128],
     retired: rustc_hash::FxHashSet<u128>,
 }
-
 /// Lay the changed objects out, emit them, and rebuild the image's tables
 /// and the PDB.
 fn finish(
@@ -798,7 +795,6 @@ fn finish(
         state: state.tail(),
     })
 }
-
 impl From<bald_relink_reason::Decline> for Miss {
     fn from(reason: bald_relink_reason::Decline) -> Self {
         Self {

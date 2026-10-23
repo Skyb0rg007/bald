@@ -543,7 +543,7 @@ fn section_is_droppable(section: &SectionHeader, name: &[u8]) -> bool {
     section.characteristics & IMAGE_SCN_LNK_REMOVE != 0
         || matches!(
             name,
-            b".gfids$y" | b".giats$y" | b".gljmp$y" | b".gehcont$y"
+            b".gfids$y" | b".giats$y" | b".gljmp$y" | b".gehcont$y" | b".sxdata"
         )
         || name == b".llvm_addrsig"
         || name == b".llvm.call-graph-profile"

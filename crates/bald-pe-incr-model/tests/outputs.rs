@@ -1,4 +1,36 @@
-use bald_pe_incr_model::{OutputState, output_for};
+use bald_pe_incr_model::{OutputState, output_for, permission_routing_changed};
+
+#[test]
+fn permission_edits_cannot_hide_behind_another_owners_flags() {
+    let outputs = [output(b".custom", 0xc0000040, 0x1000)];
+    assert!(permission_routing_changed(
+        &outputs,
+        &[0x40000040],
+        &[0xc0000040]
+    ));
+    assert!(permission_routing_changed(
+        &outputs,
+        &[0xc0000040],
+        &[0x40000040]
+    ));
+    assert!(!permission_routing_changed(
+        &outputs,
+        &[0xc0000040],
+        &[0xc0000040]
+    ));
+}
+
+#[test]
+fn retiring_a_permission_variant_changes_same_named_output_routing() {
+    let outputs = [
+        output(b".custom", 0x40000040, 0x1000),
+        output(b".custom", 0xc0000040, 0x2000),
+    ];
+    let both = [0x40000040, (1u64 << 32) | 0xc0000040];
+    assert!(permission_routing_changed(&outputs, &both, &both[..1]));
+    assert!(!permission_routing_changed(&outputs, &both, &both));
+    assert!(!permission_routing_changed(&outputs, &both, &[]));
+}
 
 fn output(name: &[u8], chars: u32, rva: u64) -> OutputState {
     OutputState {

@@ -86,7 +86,8 @@ class SecondOpenY(unittest.TestCase):
                 self.assertNotIn('TEXTREL', dynamic)
                 self.run_tool(['llvm-objcopy', '--dump-section', '.rodata=size.bin', 'out'])
                 size = 16 if linker in [base.LLD, self.root / 'ld.lld'] else 0
-                self.assertEqual((self.root / 'size.bin').read_bytes(), struct.pack('<QI', size, size + 4))
+                self.assertEqual((self.root / 'size.bin').read_bytes(), struct.pack('<QI', size, size + 4),
+                                 (str(linker), keep))
 
     def test_i386_nocopyreloc(self):
         target = 'i386-linux-gnu'

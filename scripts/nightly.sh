@@ -63,10 +63,11 @@ fi
 stages=("$@")
 [ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld gnu-ld-cross gold ld64-cross rad mold wild fuzz)
 
-# Cases whose inputs need clang 22 (LoongArch PCADD and
+# Cases whose inputs need clang 22 (LoongArch PCADD, authenticated pointers and
 # CFGuard feature symbols); clang 22 in turn lacks the clang 18
 # profiling runtime the rest assume.
 llvm22_tests=(
+  authenticated_pointer_addends_retain_their_literal
   loongarch32_runtime_weak_tls_pcadd_pairs_reach_their_got_slots
   loongarch_pcadd_checks_high_part_carry_before_truncation
   x64_guard_entry_metadata
@@ -75,7 +76,7 @@ llvm22_tests=(
 )
 skip_llvm22=()
 for name in "${llvm22_tests[@]}"; do skip_llvm22+=(--skip "$name"); done
-cargo_test=(cargo test --locked --profile ci-test -p bald --no-fail-fast)
+cargo_test=(cargo test --locked --profile ci-test -p bald -p bald-macho --no-fail-fast)
 fuzz_seconds=${BALD_FUZZ_SECONDS:-300}
 fuzz_seed=${BALD_FUZZ_SEED:-$(date +%j)}
 

@@ -1,7 +1,9 @@
 //! A function-entry thunk cannot stand in for an interior code address.
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::export_rva as export;
-use bald_test_support_pe::pe::{P, assert_ok, pe_section_bytes, read_at_rva, stderr, tools};
+use bald_test_support_pe::pe::{
+    P, assert_ok, header_field, pe_section_bytes, read_at_rva, stderr, tools,
+};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -186,10 +188,36 @@ fn a_moved_objects_own_interior_reference_keeps_the_body_address() {
         let caller = entry(&t, arm, 0);
         let callee = helper(&t, arm, 0, true);
         link(&t, &[&caller, &callee], false);
-        helper(&t, arm, 300, true);
-        let out = link(&t, &[&caller, &callee], false);
-        check_target(&t, arm);
-        assert!(!stderr(&out).contains("patch-link"), "{}", stderr(&out));
+        helper(&t, arm, 8192, true);
+        let source = std::fs::read_to_string(t.path("helper.s"))
+            .unwrap()
+            .replace("42", "43");
+        let callee = t.cc_flags(
+            if arm {
+                "aarch64-pc-windows-msvc"
+            } else {
+                "x86_64-pc-windows-msvc"
+            },
+            "helper.s",
+            &source,
+            &[],
+        );
+        link(&t, &[&caller, &callee], false);
+        let image = t.path("app.exe");
+        let body = export(&image, "helper") + 8;
+        check_code(&image, arm, body, 43);
+        let base = u64::from_str_radix(
+            header_field(&image, "ImageBase").trim_start_matches("0x"),
+            16,
+        )
+        .unwrap();
+        let pointer =
+            u64::from_le_bytes(pe_section_bytes(&image, b".rdata")[..8].try_into().unwrap());
+        assert_eq!(
+            pointer,
+            base + body,
+            "own interior pointer must address the current body"
+        );
     }
 }
 

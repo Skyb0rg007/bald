@@ -206,10 +206,9 @@ fn merged_directory_section_relocations_use_physical_numbers_and_offsets() {
 .secidx {prefix}payload
 .text
 .globl {prefix}entry
-{prefix}entry:
+{prefix}entry: ret
 "#
         );
-        // Metadata relocation checks do not execute this deliberately empty entry.
         std::fs::write(t.path("section.s"), asm).unwrap();
         run(Command::new("clang")
             .arg(format!("--target={target}"))

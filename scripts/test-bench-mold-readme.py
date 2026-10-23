@@ -525,6 +525,7 @@ class MoldReadmeTests(unittest.TestCase):
                     "assert_no_compilers": lambda: None,
                     "assert_output_space": lambda *a: {},
                     "validate_crel_support": lambda *a: {"status": "passed"},
+                    "validate_icf_support": lambda *a: {"status": "passed"},
                     "output_controls": lambda *a: {},
                     "paired_ratio": lambda *a, **k: aa_ratio if measuring_aa else ratio,
                     "one_sided_p": lambda *a, **k: {

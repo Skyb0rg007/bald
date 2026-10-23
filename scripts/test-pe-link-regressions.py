@@ -156,7 +156,7 @@ class Linking(unittest.TestCase):
             struct.pack_into('<H', data, at + 24, 0x8000)
             obj.write_bytes(data)
             self.link('debug', [obj], '/debug:full', '/pdb:debug.pdb')
-            dump = self.run_tool(['llvm-pdbutil', 'dump', '-symbols', 'debug.pdb']).stdout
+            dump = self.run_tool(['llvm-pdbutil', 'dump', '-globals', 'debug.pdb']).stdout
             self.assertRegex(dump, r'addr = 32769:4294967295')
 
     def test_missing_symbol_sections_are_diagnosed_before_ordering(self):
@@ -175,7 +175,8 @@ class Linking(unittest.TestCase):
 
     def test_long_associative_comdat_chains_do_not_use_the_stack(self):
         count = 100000
-        symbols = 56 + 40 * count
+        code = 56 + 40 * count
+        symbols = code + 1
         data = bytearray(symbols + 20 * (2 * count + 1) + 4)
         struct.pack_into('<HHHH', data, 0, 0, 0xffff, 2, 0x8664)
         data[12:28] = bytes.fromhex('c7a1bad1eebaa94baf20faf66aa4dcb8')
@@ -199,6 +200,9 @@ class Linking(unittest.TestCase):
         data[at:at + 5] = b'entry'
         struct.pack_into('<I', data, at + 12, count)
         data[at + 18] = 2
+        # Give the entry's section an actual contribution to the image.
+        struct.pack_into('<II', data, 56 + 40 * (count - 1) + 16, 1, code)
+        data[code] = 0xc3
         struct.pack_into('<I', data, len(data) - 4, 4)
         obj = self.directory / 'deep.obj'
         obj.write_bytes(data)

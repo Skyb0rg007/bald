@@ -5,8 +5,8 @@ use bald_input_types::{GlobalId, InputSectionId, SectionRelocationId};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, PlacementTarget};
 use bald_layout_types::{
-    DynamicPlt, IPLT_ENTRY_SIZE, IpltSlotId, Layout, LinkWarning, MetadataSection, PLT_ENTRY_SIZE,
-    PltSections, PltSlotId, X86JumpFlip,
+    DynStringOffset, DynamicPlt, IPLT_ENTRY_SIZE, IpltSlotId, Layout, LinkWarning, MetadataSection,
+    PLT_ENTRY_SIZE, PltSections, PltSlotId, X86JumpFlip,
 };
 use rustc_hash::FxHashMap;
 
@@ -46,6 +46,15 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         + std::mem::size_of::<Option<u64>>()
         - std::mem::size_of::<u64>()
         + std::mem::size_of::<Vec<(String, u64)>>()
+        + 3 * std::mem::size_of::<bool>() // target.lld, dynamic.lld, version readonly
+        + 2 * std::mem::size_of::<u64>() // android_reloc_count, ppc64_toc
+        + std::mem::size_of::<Option<String>>() // script assertion_failure
+        + std::mem::size_of::<Vec<DynStringOffset>>()
+        - std::mem::size_of::<Option<DynStringOffset>>() // version parent names
+        + 2 * std::mem::size_of::<Option<GlobalId>>()
+        - 2 * std::mem::size_of::<Option<OutputSectionId>>()
+        - 2 * std::mem::size_of::<Option<Vec<u8>>>() // init/fini names became symbols
+        + std::mem::size_of::<Option<Box<bald_got_types::GotAddends>>>()
         + std::mem::size_of::<DynamicPlt>()
         - std::mem::size_of::<Option<PltSections>>()
         - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>(); // icf_folded

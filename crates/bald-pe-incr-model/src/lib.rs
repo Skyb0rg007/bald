@@ -31,6 +31,25 @@ pub struct OutputState {
     pub cursor: u64,
 }
 
+/// A permission edit must not merge or split same-named physical outputs.
+/// Compare individual owners too: another owner's flags can hide the edit
+/// in the image-wide OR summary.
+pub fn permission_routing_changed(outputs: &[OutputState], before: &[u64], after: &[u64]) -> bool {
+    let permissions = bald_coff_types::IMAGE_SCN_MEM_READ
+        | bald_coff_types::IMAGE_SCN_MEM_WRITE
+        | bald_coff_types::IMAGE_SCN_MEM_EXECUTE;
+    before.iter().filter(|old| !after.contains(old)).any(|old| {
+        let Some(source) = outputs.get((old >> 32) as usize) else {
+            return true;
+        };
+        after.iter().any(|new| {
+            outputs.get((new >> 32) as usize).is_some_and(|target| {
+                source.name == target.name && (*old as u32 ^ *new as u32) & permissions != 0
+            })
+        })
+    })
+}
+
 /// One placed input section of a hot object.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SectionState {
