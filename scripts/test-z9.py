@@ -53,6 +53,26 @@ class Z9(unittest.TestCase):
                                     (self.root / 'fresh-line').read_bytes()))
             self.env['BALD_CACHE'] = str(self.root / 'icf-cache')
 
+    def test_z9_2_absent_debug_indexes_shrink_reused_outputs(self):
+        self.obj('large', '.data\n.space 262144\n')
+        for cache in ['0', str(self.root / 'cache')]:
+            self.env['BALD_CACHE'] = cache
+            for flags in [['--gdb-index', '--debug-names'], ['--gdb-index'],
+                          ['--debug-names']]:
+                with self.subTest(cache=cache, flags=flags):
+                    self.run_tool([self.root / 'bald', '-o', 'out', 'entry.o', 'large.o'])
+                    large_size = (self.root / 'out').stat().st_size
+                    args = [self.root / 'bald', *flags, 'entry.o']
+                    self.run_tool([*args, '-o', 'out'])
+                    reused = (self.root / 'out').read_bytes()
+                    self.run_tool([*args, '-o', 'fresh'])
+                    fresh = (self.root / 'fresh').read_bytes()
+                    self.assertLess(len(fresh), large_size)
+                    self.assertEqual(len(reused), len(fresh), 'old output tail survived')
+                    self.assertEqual(reused, fresh)
+                    self.run_tool([*args, '-o', 'out'])
+                    self.assertEqual((self.root / 'out').read_bytes(), fresh)
+
 
 if __name__ == '__main__':
     unittest.main()
