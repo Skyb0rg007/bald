@@ -108,6 +108,7 @@ uv run --managed-python --script scripts/test-second-cataloged-ten.py target/rel
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-z5-lto.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fifth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-third-open-y-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-open-y.py target/release/bald || exit 1
