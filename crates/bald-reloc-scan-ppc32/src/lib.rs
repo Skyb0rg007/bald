@@ -120,20 +120,19 @@ impl RelocScan for Ppc32 {
             | R_PPC_ADDR24 => {
                 out.absolute_field(s, self.pic, name)?;
             }
-            R_PPC_REL32
-                if self.pic
-                    && !shared
-                    && !s.cx.common.lld
-                    && s.flags() & GF_UNDEFINED_WEAK != 0 =>
-            {
-                if let Some(global) = s.interposable() {
-                    out.loader_word(s, global);
-                }
-            }
             // ADDR30 is (S + A - P) >> 2: PC-relative, like REL32.
             R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN | R_PPC_REL16
             | R_PPC_REL16_LO | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL32 | R_PPC_ADDR30 => {
-                if let Some(global) = s.pc_relative_dso(name)? {
+                if rtype == R_PPC_REL32
+                    && self.pic
+                    && !shared
+                    && !s.cx.common.lld
+                    && s.flags() & GF_UNDEFINED_WEAK != 0
+                {
+                    if let Some(global) = s.interposable() {
+                        out.loader_word(s, global);
+                    }
+                } else if let Some(global) = s.pc_relative_dso(name)? {
                     if matches!(
                         s.rtype(),
                         R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN
