@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod stubs;
 use anyhow::Result;
 use bald_wasm_archive::archive::Lazy;
 use bald_wasm_inputs::inputs::ArchivePool;

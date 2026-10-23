@@ -161,13 +161,20 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
                 && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 16 * 1024
         })
         .map(|pool| resolution_cache.prefill(pool, |r| resolve(&objects, &defs, r)));
+    let mut ctors_used = false;
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-        for (si, s) in o
-            .symbols
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !s.local() && matches!(s.kind, 2 | 4 | 5))
-        {
+        for (si, s) in o.symbols.iter().enumerate() {
+            if !s.local() && s.name == "__wasm_call_ctors" {
+                ensure!(
+                    s.undefined() || s.weak() || opts.allow_multiple_definition,
+                    "duplicate symbol: __wasm_call_ctors in {} and <internal>",
+                    member(&o.name)
+                );
+                ctors_used = true;
+            }
+            if s.local() || !matches!(s.kind, 2 | 4 | 5) {
+                continue;
+            }
             let target = resolution_cache.resolve((i, si), || resolve(&objects, &defs, (i, si)));
             let other = &objects[target.0].symbols[target.1];
             ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
@@ -242,7 +249,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     let mut runtime_exports = BTreeSet::new();
     let mut exports: BTreeMap<String, Ref> = BTreeMap::new();
     // --export-all exports __wasm_call_ctors, which wasm-ld always defines.
-    let mut want_ctors = opts.pic() || opts.export_all;
+    let mut want_ctors = opts.pic() || opts.export_all || ctors_used;
     // Undefined runtime entry points are synthesized instead of exported.
     let mut synthesized = |name: &str| {
         if defs.contains_key(name) {
@@ -428,7 +435,10 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     // As in wasm-ld, -u only extracts archive members: it does not keep the
     // symbol alive for garbage collection.
     let mut queue: Vec<Ref> = exports.values().copied().chain(wrapped_entry).collect();
-    let dtors = defs.get("__wasm_call_dtors").copied();
+    let dtors = opts
+        .command_dtors(ctors_used)
+        .then(|| defs.get("__wasm_call_dtors").copied())
+        .flatten();
     if let Some(r) = dtors {
         ensure!(
             function_signature_is(&objects, r, &[])?,
