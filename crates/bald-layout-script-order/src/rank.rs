@@ -77,7 +77,12 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
             } else if sh_type == SHT_NOBITS {
                 // Large-model zero data goes after all small data, as in
                 // GNU ld and lld.
-                if name == b".lbss" { 42 } else { 40 }
+                match name {
+                    // Keep the zero-filled RELRO tail ahead of writable data.
+                    b".bss.rel.ro" => 34,
+                    b".lbss" => 42,
+                    _ => 40,
+                }
             } else {
                 match name {
                     // The RELRO sections must stay contiguous and lead the
@@ -90,7 +95,7 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
                     b".init_array" => 32,
                     b".fini_array" => 33,
                     b".dynamic" => 34,
-                    b".data.rel.ro" => 34,
+                    b".data.rel.ro" | b".bss.rel.ro" => 34,
                     b".got" => 34, // writable in dynamic executables
                     // ppc64's TOC data, reached from r2 = .got + 0x8000 with a
                     // 16-bit displacement: it must follow .got (the name

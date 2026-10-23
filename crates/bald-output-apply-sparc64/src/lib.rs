@@ -282,6 +282,11 @@ pub fn apply_section<'link>(
             }
         };
         let field = |v: i64, n: u32| check(v, fits_field(v, n));
+        let small_field = |v: i64, n: u32| {
+            let low = -(1i64 << (n - u32::from(layout.lld)));
+            let high = 1i64 << (n - u32::from(layout.lld));
+            check(v, (low..high).contains(&v))
+        };
         let signed = |v: i64, n: u32| check(v, fits_signed(v, n));
         let insn = if width(rtype) >= 4 {
             read32_be(dst, off)
@@ -303,10 +308,10 @@ pub fn apply_section<'link>(
                 write32_be(dst, off, field(sa as i64, 32)? as u32);
             }
             R_SPARC_16 | R_SPARC_UA16 => {
-                let v = field(sa as i64, 16)?;
+                let v = small_field(sa as i64, 16)?;
                 dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
             }
-            R_SPARC_8 => dst[off] = field(sa as i64, 8)? as u8,
+            R_SPARC_8 => dst[off] = small_field(sa as i64, 8)? as u8,
             R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11 | R_SPARC_13
             | R_SPARC_22 => {
                 let n = match rtype {

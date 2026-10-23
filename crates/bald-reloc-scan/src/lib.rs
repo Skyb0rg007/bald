@@ -244,7 +244,7 @@ pub struct ScanCommonInputs<'a> {
 /// on targets other than x86-64, and in any LoongArch executable.
 #[inline]
 pub fn notext_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
-    notext && (lld || (pic || arch.is_loongarch()) && arch != Arch::X86_64)
+    notext && (lld || (pic || arch.is_loongarch() || arch == Arch::Ppc32) && arch != Arch::X86_64)
 }
 
 /// GNU ld's position-dependent RISC-V or ARM executable under `-z notext`:
@@ -254,7 +254,7 @@ pub fn notext_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
 /// text relocation, as in lld (`ImportKind::NotextDirect`).
 #[inline]
 pub fn notext_protected_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
-    notext && !lld && !pic && (arch.is_riscv() || arch.is_arm())
+    notext && !lld && !pic && (arch.is_riscv() || arch.is_arm() || arch == Arch::S390x)
 }
 
 /// What an executable's read-only absolute word asks of the shared library
@@ -298,10 +298,49 @@ pub fn nopie_weak_words(arch: Arch) -> bool {
 #[inline]
 pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
     use bald_elf_loongarch::{R_LARCH_TLS_DTPREL32, R_LARCH_TLS_DTPREL64};
+    use bald_elf_m68k::{R_68K_8, R_68K_16, R_68K_PC32};
+    use bald_elf_ppc32::{R_PPC_DTPREL32, R_PPC_REL32, R_PPC_TPREL32};
     use bald_elf_ppc64::{
         R_PPC64_ADDR16, R_PPC64_ADDR32, R_PPC64_DTPREL64, R_PPC64_REL32, R_PPC64_REL64,
         R_PPC64_TPREL64,
     };
+    use bald_elf_sh4::R_SH_REL32;
+    use bald_elf_sparc64 as sparc;
+    match arch {
+        Arch::Ppc32 => return matches!(rtype, R_PPC_DTPREL32 | R_PPC_TPREL32 | R_PPC_REL32),
+        Arch::M68k => return matches!(rtype, R_68K_8 | R_68K_16 | R_68K_PC32),
+        Arch::Sh4 | Arch::Sh4Be => return rtype == R_SH_REL32,
+        Arch::Sparc64 => {
+            return matches!(
+                sparc::r_type(rtype),
+                sparc::R_SPARC_8
+                    | sparc::R_SPARC_16
+                    | sparc::R_SPARC_32
+                    | sparc::R_SPARC_UA16
+                    | sparc::R_SPARC_UA32
+                    | sparc::R_SPARC_5
+                    | sparc::R_SPARC_6
+                    | sparc::R_SPARC_7
+                    | sparc::R_SPARC_10
+                    | sparc::R_SPARC_11
+                    | sparc::R_SPARC_13
+                    | sparc::R_SPARC_22
+                    | sparc::R_SPARC_OLO10
+                    | sparc::R_SPARC_LO10
+                    | sparc::R_SPARC_HI22
+                    | sparc::R_SPARC_LOX10
+                    | sparc::R_SPARC_HIX22
+                    | sparc::R_SPARC_HH22
+                    | sparc::R_SPARC_HM10
+                    | sparc::R_SPARC_LM22
+                    | sparc::R_SPARC_H44
+                    | sparc::R_SPARC_M44
+                    | sparc::R_SPARC_L44
+                    | sparc::R_SPARC_REGISTER
+            );
+        }
+        _ => {}
+    }
     arch.is_ppc64()
         && matches!(
             rtype,
@@ -321,6 +360,7 @@ pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
 #[inline(always)]
 pub fn tp_word(arch: Arch, rtype: u32) -> bool {
     rtype == bald_elf_ppc64::R_PPC64_TPREL64 && arch.is_ppc64()
+        || rtype == bald_elf_ppc32::R_PPC_TPREL32 && arch == Arch::Ppc32
 }
 
 /// GNU ld's policy for a narrow absolute field (no dynamic record fills it)

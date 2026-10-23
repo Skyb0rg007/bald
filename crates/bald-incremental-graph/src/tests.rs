@@ -92,21 +92,38 @@ fn graph_update_scaling() {
             .collect();
         let roots: Vec<_> = (0..count).map(|i| i % 32 == 0).collect();
         let (previous, _) = update(&[], &ids, &edges, &roots);
-        for case in ["cold", "unchanged", "edit"] {
+        for case in ["cold", "unchanged", "edit", "middle", "late", "reordered"] {
             let mut changed = edges.clone();
-            if case == "edit" {
-                changed[0].clear();
+            let edited = matches!(case, "edit" | "middle" | "late");
+            if edited {
+                let root = match case {
+                    "middle" => count / 2,
+                    "late" => count - 32,
+                    _ => 0,
+                };
+                changed[root].clear();
+            }
+            let mut current_ids = ids.clone();
+            let mut current_roots = roots.clone();
+            if case == "reordered" {
+                current_ids.reverse();
+                current_roots.reverse();
+                changed = edges
+                    .iter()
+                    .rev()
+                    .map(|out| out.iter().map(|&j| count - 1 - j).collect())
+                    .collect();
             }
             let old = if case == "cold" { &[][..] } else { &previous };
-            let (nodes, reused) = update(old, &ids, &changed, &roots);
+            let (nodes, reused) = update(old, &current_ids, &changed, &current_roots);
             let live = nodes.iter().filter(|n| n.live).count();
-            assert_eq!(live, if case == "edit" { count - 31 } else { count });
+            assert_eq!(live, if edited { count - 31 } else { count });
             assert_eq!(
                 reused,
                 match case {
                     "cold" => 0,
-                    "unchanged" => count,
-                    _ => count - 32,
+                    "edit" | "middle" | "late" => count - 32,
+                    _ => count,
                 }
             );
             let iterations = if count >= 65_536 { 5 } else { 20 };
@@ -114,9 +131,9 @@ fn graph_update_scaling() {
             for _ in 0..iterations {
                 black_box(update(
                     black_box(old),
-                    black_box(&ids),
+                    black_box(&current_ids),
                     black_box(&changed),
-                    black_box(&roots),
+                    black_box(&current_roots),
                 ));
             }
             println!(
@@ -151,4 +168,58 @@ fn duplicate_current_ids_disable_reuse_and_repeated_updates_keep_bytes() {
         assert_eq!(reused, 0);
         assert_eq!(serde_json::to_vec(&again).unwrap(), expected);
     }
+}
+
+#[test]
+fn unchanged_graph_reuses_identity_state_across_order_and_edge_duplicates() {
+    let ids: Vec<_> = (0..4).map(|i| identity(b"unchanged", i)).collect();
+    let (old, _) = update(
+        &[],
+        &ids,
+        &[vec![1, 2], vec![0], vec![], vec![]],
+        &[true, false, false, false],
+    );
+    let (next, reused) = update(
+        &old,
+        &[ids[3], ids[2], ids[1], ids[0]],
+        &[vec![], vec![], vec![3], vec![1, 2, 1]],
+        &[false, false, false, true],
+    );
+    assert_eq!(reused, 4);
+    assert_eq!(
+        next.iter().map(|n| n.live).collect::<Vec<_>>(),
+        [false, true, true, true]
+    );
+    assert_eq!(next[3].edges, old[0].edges);
+    let mut stale = old;
+    stale[0].live = false;
+    let (next, reused) = update(
+        &stale,
+        &ids,
+        &[vec![1, 2], vec![0], vec![], vec![]],
+        &[true, false, false, false],
+    );
+    assert_eq!(reused, 4);
+    assert!(next[0].live);
+}
+
+#[test]
+fn cold_graphs_walk_disconnected_cycles_and_duplicate_ids() {
+    let id = identity(b"cold", 0);
+    let ids = [id; 6];
+    let edges = [vec![1, 1], vec![0, 2], vec![], vec![4], vec![3], vec![5]];
+    let (nodes, reused) = update(
+        &[],
+        &ids,
+        &edges,
+        &[true, false, false, false, false, false],
+    );
+    assert_eq!(reused, 0);
+    assert_eq!(
+        nodes.iter().map(|n| n.live).collect::<Vec<_>>(),
+        [true, true, true, false, false, false]
+    );
+    let (empty, reused) = update(&[], &[], &[], &[]);
+    assert_eq!(reused, 0);
+    assert!(empty.is_empty());
 }

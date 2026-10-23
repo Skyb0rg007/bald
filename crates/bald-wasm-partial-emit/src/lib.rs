@@ -470,11 +470,21 @@ pub fn emit(
         linking.push(7);
         blob(&mut linking, &p);
     }
-    // Do not invent table symbols for the legacy LLVM ABI: older call_indirect
-    // instructions have no table-number relocation and rely on implicit table
-    // reachability. Adding a table symbol would incorrectly select the new ABI.
+    // Preserve the legacy implicit-table ABI when there are no table symbols.
+    // Once another table has a symbol, readers require one for the indirect
+    // table too. Append it so existing relocation symbol indices stay valid.
+    let implicit_table = tables.indirect.filter(|_| {
+        refs.iter().any(|r| objects[r.0].symbols[r.1].kind == 5)
+            && !refs.iter().any(|r| {
+                let s = &objects[r.0].symbols[r.1];
+                s.kind == 5 && s.name == "__indirect_function_table"
+            })
+    });
     p.clear();
-    uint(&mut p, refs.len() as u32);
+    uint(
+        &mut p,
+        refs.len() as u32 + u32::from(implicit_table.is_some()),
+    );
     // Ordinary objects never need a common-size index. Build it lazily
     // once, instead of rescanning all live symbols for each output symbol.
     let common_sizes = std::cell::OnceCell::new();
@@ -548,6 +558,11 @@ pub fn emit(
             ),
             _ => unreachable!(),
         }
+    }
+    if let Some(index) = implicit_table {
+        p.push(5);
+        uint(&mut p, 0x90); // Undefined, no-strip: legacy calls have no table relocation.
+        uint(&mut p, index);
     }
     // LLVM validates constructor symbol indices while reading the subsection.
     // Put the symbol table before constructors and COMDAT metadata.

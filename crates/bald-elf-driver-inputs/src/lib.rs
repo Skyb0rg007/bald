@@ -453,7 +453,9 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     known_lengths: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
     let (inputs, lib_dirs) = (&args.common.inputs, &args.common.lib_dirs);
-    let static_mode = args.elf.linking.static_mode;
+    // LLD's -static is positional, just like -Bstatic. Keep the leading
+    // switch separately for plugin policy and GNU's static-output selection.
+    let static_mode = args.elf.linking.static_mode && !args.elf.linking.ld_lld;
     let expanded = if known_lengths {
         bald_input::expand_inputs_known_lengths_with_stats(
             input_context,
@@ -506,7 +508,7 @@ pub fn append_startup<'link>(
         context,
         &[input],
         &args.common.lib_dirs,
-        args.elf.linking.static_mode,
+        args.elf.linking.static_mode && !args.elf.linking.ld_lld,
     )?;
     let shift = expanded
         .units

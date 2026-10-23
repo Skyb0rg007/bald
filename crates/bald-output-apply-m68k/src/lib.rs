@@ -7,7 +7,7 @@
 //! by its offset from it.
 //!
 //! The narrow fields are range-checked the way GNU ld checks them: an
-//! absolute 16- or 8-bit field may hold a signed or an unsigned value, every
+//! absolute n-bit field accepts -2^n through 2^n-1, every
 //! other one is a signed displacement (mold checks some unsigned, which
 //! refuses a local-exec offset below the thread pointer).
 
@@ -108,9 +108,9 @@ pub(crate) fn apply(
         // 0xfffffffe, the 32-bit quantity a narrow field reads as -2.
         let value = i64::from(value as i32);
         let bits = 8 * width as u32;
-        let low = -(1i64 << (bits - 1));
-        // Absolute fields also take the unsigned values (GNU ld's
-        // complain_overflow_bitfield); displacements are signed.
+        let low = -(1i64 << (bits - u32::from(op != Op::Abs)));
+        // GNU bitfields accept the whole negative n-bit magnitude too;
+        // displacements remain signed.
         let high = if op == Op::Abs {
             1i64 << bits
         } else {
@@ -173,6 +173,8 @@ mod tests {
         assert_eq!(dst[..2], [0xff, 0xfe]);
         apply(&mut dst, input(R_68K_8, 0xffff_ff80, None), &err).unwrap();
         assert_eq!(dst[0], 0x80);
-        assert!(apply(&mut dst, input(R_68K_8, 0xffff_ff7f, None), &err).is_err());
+        apply(&mut dst, input(R_68K_8, 0xffff_ff00, None), &err).unwrap();
+        assert_eq!(dst[0], 0);
+        assert!(apply(&mut dst, input(R_68K_8, 0xffff_feff, None), &err).is_err());
     }
 }

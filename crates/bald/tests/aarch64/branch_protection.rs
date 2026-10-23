@@ -269,7 +269,15 @@ fn force_bti_and_reports_name_unmarked_inputs() {
         ".text\nhelper:\n    bti c\n    ret\n",
     );
     let failed = Command::new(bald_test_support_base::bald_executable())
-        .args(["--no-fork", "-no-pie", "-z", "bti-report=error", "-o"])
+        .args([
+            "--no-fork",
+            "-no-pie",
+            "-z",
+            "force-bti",
+            "-z",
+            "bti-report=error",
+            "-o",
+        ])
         .arg(t.path("refused"))
         .args([&plain, &marked, &so])
         .output()

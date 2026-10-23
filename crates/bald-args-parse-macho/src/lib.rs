@@ -220,6 +220,12 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let seg = next(arg)?.to_string();
             let mx = parse_prot(next(arg)?)?;
             let ip = parse_prot(next(arg)?)?;
+            if seg == "__LINKEDIT" {
+                bail!("-segprot cannot be used to change __LINKEDIT's protections");
+            }
+            if ip & !mx != 0 {
+                bail!("-segprot: init must not be more permissive than max");
+            }
             state.macho.segprot.push((seg, mx, ip));
         }
         // -sectcreate <segment> <section> <file>: put a file's bytes in the

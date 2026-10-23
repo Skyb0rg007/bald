@@ -29,5 +29,7 @@ anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+
 [lints]
 workspace = true

@@ -17,3 +17,7 @@ bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "edges"
+harness = false
