@@ -29,7 +29,7 @@ use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error};
+use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
@@ -92,15 +92,6 @@ impl RelocScan for S390x {
             R_390_64 if s.cx.common.notext_words => out.absolute_word(s),
             R_390_64 => out.absolute_word_or_canonical(s),
             R_390_8 | R_390_12 | R_390_16 | R_390_20 | R_390_32 => {
-                if pic && s.cx.common.lld {
-                    check_narrow_field(
-                        rtype_name,
-                        (s.cx.obj, rtype, s.si()),
-                        s.flags(),
-                        true,
-                        NarrowField::Accept,
-                    )?;
-                }
                 out.absolute_field(s, pic, rtype_name)?;
             }
             // `larl %rN, f` (or `f@PLT`, which GCC emits for a function's

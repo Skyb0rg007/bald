@@ -14,9 +14,14 @@ import tempfile
 import unittest
 
 BINARY = Path(sys.argv.pop(1)).resolve()
-TOOLS = Path(os.environ.get('RELOC_GRID_BINUTILS', '/tmp/reloc-grid/binutils-2.44'))
+WORK = Path(os.environ.get('RELOC_GRID_WORK', str(Path(tempfile.gettempdir()) / 'reloc-grid')))
+TOOLS = Path(os.environ.get('RELOC_GRID_BINUTILS', str(WORK / 'binutils-2.44')))
+RUSTUP = Path(os.environ.get('RUSTUP_HOME', str(Path.home() / '.rustup')))
 LLD = Path(os.environ.get('RELOC_GRID_LLD',
-    '/workspace/tooling/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld'))
+    str(RUSTUP / 'toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld')))
+SPARC_SYSROOT = Path(os.environ.get('RELOC_GRID_SYSROOT_SPARC64',
+    '/usr/sparc64-linux-gnu' if Path('/usr/sparc64-linux-gnu/lib/libc.so.6').exists()
+    else str(WORK / 'sysroots/usr/sparc64-linux-gnu')))
 TARGETS = {'s390x': ('s390x', 'elf64_s390', 'br %r14'),
            'sparc64': ('sparc64', 'elf64_sparc', 'retl\nnop'),
            'ppc32': ('powerpc', 'elf32ppclinux', 'blr'),
@@ -25,6 +30,13 @@ TARGETS = {'s390x': ('s390x', 'elf64_s390', 'br %r14'),
 
 
 class Z2(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        required = [TOOLS / f'usr/bin/{triple}-linux-gnu-{tool}'
+                    for triple, _, _ in TARGETS.values() for tool in ('as', 'ld', 'readelf')]
+        if not LLD.exists() or any(not path.exists() for path in required):
+            raise unittest.SkipTest('fetch the relocation-grid binutils and configure RELOC_GRID_LLD')
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='bald-z2-')
         self.addCleanup(temporary.cleanup)
@@ -97,9 +109,10 @@ class Z2(unittest.TestCase):
                             self.assertIn(record, self.read(arch, out, '-r'))
 
     def test_gnu_bitfield_range(self):
-        for arch, reloc, width in [('s390x', 'R_390_16', 16), ('s390x', 'R_390_32', 32),
+        for arch, reloc, width in [('s390x', 'R_390_8', 8), ('s390x', 'R_390_16', 16), ('s390x', 'R_390_32', 32),
                                    ('sparc64', 'R_SPARC_8', 8), ('sparc64', 'R_SPARC_16', 16),
-                                   ('sparc64', 'R_SPARC_UA16', 16), ('m68k', 'R_68K_8', 8),
+                                   ('sparc64', 'R_SPARC_UA16', 16), ('sparc64', 'R_SPARC_32', 32),
+                                   ('sparc64', 'R_SPARC_UA32', 32), ('m68k', 'R_68K_8', 8),
                                    ('m68k', 'R_68K_16', 16)]:
             for value in (-(1 << width), -(1 << (width - 1)) - 1, (1 << width) - 1,
                           -(1 << width) - 1, 1 << width):
@@ -229,6 +242,8 @@ class Z2(unittest.TestCase):
                     self.link('sparc64', 'gnu', caller, out)
 
     def test_sparc_ifunc_word_addend(self):
+        if not (SPARC_SYSROOT / 'lib/libc.so.6').exists():
+            self.skipTest('SPARC glibc sysroot unavailable')
         library = self.obj('sparc64', '.text\n.balign 4\n.globl v\n.type v,@gnu_indirect_function\n'
                            'v: rd %pc,%g5\nsethi %pc22(impl+4),%g1\nor %g1,%pc10(impl+8),%g1\n'
                            'retl\nadd %g5,%g1,%o0\nimpl:retl\nmov 42,%o0\n')
@@ -238,7 +253,7 @@ class Z2(unittest.TestCase):
                        '_start:save %sp,-192,%sp\nsethi %hi(w),%o0\nor %o0,%lo(w),%o0\n'
                        'ldx [%o0],%o0\nsub %o0,8,%o0\ncall %o0\nnop\nmov 188,%g1\nta 0x6d\n'
                        '.data\n.balign 8\nw:.xword v+8\n')
-        sysroot = Path('/tmp/reloc-grid/sysroots/usr/sparc64-linux-gnu')
+        sysroot = SPARC_SYSROOT
         for mode in ('gnu', 'ld', 'ld.lld'):
             with self.subTest(mode=mode):
                 out = self.link('sparc64', mode, '-no-pie', '--dynamic-linker', '/lib64/ld-linux.so.2',
@@ -251,6 +266,29 @@ class Z2(unittest.TestCase):
                 if qemu:
                     result = self.tool([qemu, '-L', sysroot, out], ok=False)
                     self.assertEqual(result.returncode, 42, result.stderr)
+
+    def test_sparc_instruction_fields_keep_opcodes_when_loader_bound(self):
+        if not (SPARC_SYSROOT / 'lib/libc.so.6').exists():
+            self.skipTest('SPARC glibc sysroot unavailable')
+        library = self.obj('sparc64', '.register %g7,__thread_self\n.text\n.globl f\n.type f,@function\n'
+                           'f:sethi %hi(value),%o0\nretl\nor %o0,%lo(value),%o0\n.globl value\nvalue=0x1234\n')
+        caller = self.obj('sparc64', '.register %g7,__thread_self\n.text\n.globl _start\n'
+                          '_start:save %sp,-192,%sp\ncall f\nnop\nmov 188,%g1\nta 0x6d\n'
+                          '.globl value\nvalue=0x2345\n')
+        sysroot = SPARC_SYSROOT
+        for mode in ('gnu', 'ld'):
+            with self.subTest(mode=mode):
+                dso = self.root / 'libfields.so'
+                shutil.copyfile(self.link('sparc64', mode, '-shared', '-z', 'notext',
+                                          '-soname', dso.name, library), dso)
+                self.assertIn('R_SPARC_HI22', self.read('sparc64', dso, '-r'))
+                out = self.link('sparc64', 'gnu', '-no-pie', '--export-dynamic',
+                                '--dynamic-linker', '/lib64/ld-linux.so.2', '-rpath', self.root,
+                                caller, dso, sysroot / 'lib/libc.so.6', sysroot / 'lib/ld-linux.so.2')
+                qemu = shutil.which('qemu-sparc64-static') or shutil.which('qemu-sparc64')
+                if qemu:
+                    result = self.tool([qemu, '-L', sysroot, out], ok=False)
+                    self.assertEqual(result.returncode, 0x45, result.stderr)
 
 
 if __name__ == '__main__':

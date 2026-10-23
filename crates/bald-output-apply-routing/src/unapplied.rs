@@ -20,6 +20,22 @@ pub fn clear_dynamic_places(
     layout: &RelocationLayout<'_, '_>,
     unapplied: bald_output_apply_types::UnappliedPlaces<'_>,
 ) -> Result<()> {
+    match layout.arch {
+        Arch::Sparc64 => clear::<true, false>(job, dst, obj, resolution, layout, unapplied),
+        Arch::M68k => clear::<false, true>(job, dst, obj, resolution, layout, unapplied),
+        _ => clear::<false, false>(job, dst, obj, resolution, layout, unapplied),
+    }
+}
+
+#[cold]
+fn clear<const SPARC: bool, const M68K: bool>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    unapplied: bald_output_apply_types::UnappliedPlaces<'_>,
+) -> Result<()> {
     let Some(dynamic) = &layout.dynamic else {
         return Ok(());
     };
@@ -73,7 +89,15 @@ pub fn clear_dynamic_places(
                     && bald_reloc::irelative_site(obj, resolution, layout.global_flags, target)
                         .is_some())
         };
-        if recorded && layout.arch == Arch::Sparc64 {
+        if recorded
+            && SPARC
+            && !matches!(
+                bald_elf_sparc64::r_type(rela.rtype()),
+                bald_elf_sparc64::R_SPARC_64
+                    | bald_elf_sparc64::R_SPARC_UA64
+                    | bald_elf_sparc64::R_SPARC_REGISTER
+            )
+        {
             let (width, keep) = bald_elf_sparc64::icf_field(rela.rtype());
             if let Some(place) = dst.get_mut(offset as usize..offset as usize + width) {
                 let mut word = [0u8; 8];
@@ -85,8 +109,14 @@ pub fn clear_dynamic_places(
         }
         // `-z noreloc-overflow`'s R_X86_64_32 and R_X86_64_SIZE32 are the
         // narrower words, and LoongArch's TLS_DTPREL32.
-        let width = if layout.arch == Arch::M68k {
-            bald_elf_m68k::classify(rela.rtype()).map_or(4, |(_, width)| width)
+        let width = if M68K {
+            match rela.rtype() {
+                bald_elf_m68k::R_68K_8 => 1,
+                bald_elf_m68k::R_68K_16 => 2,
+                _ => 4,
+            }
+        } else if SPARC {
+            8
         } else if layout.arch == Arch::X86_64
             && matches!(rela.rtype(), R_X86_64_32 | R_X86_64_SIZE32)
             || layout.arch.is_loongarch()

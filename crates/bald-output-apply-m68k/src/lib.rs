@@ -108,14 +108,15 @@ pub(crate) fn apply(
         // 0xfffffffe, the 32-bit quantity a narrow field reads as -2.
         let value = i64::from(value as i32);
         let bits = 8 * width as u32;
-        let low = -(1i64 << (bits - u32::from(op != Op::Abs)));
         // GNU bitfields accept the whole negative n-bit magnitude too;
         // displacements remain signed.
+        let magnitude = 1i64 << bits;
         let high = if op == Op::Abs {
-            1i64 << bits
+            magnitude
         } else {
-            1i64 << (bits - 1)
+            magnitude >> 1
         };
+        let low = -high;
         if value < low || value >= high {
             return Err(err(&format!(
                 "is out of range: {value} is not in [{low}, {high})"
