@@ -75,6 +75,12 @@ PARTITION_CASES = [
 ]
 
 
+ANDROID_CASES = [
+    ("aps2", case, 20)
+    for case in ("rel32", "rela32", "rel64", "rela64", "pack32", "pack64")
+]
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -86,7 +92,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -96,7 +102,7 @@ def main():
         os.sched_setaffinity(0, {args.cpu})
     cases = {"core": CASES, "temporal": TEMPORAL_CASES, "elf": ELF_CASES,
              "gdb": GDB_CASES, "rewrite": REWRITE_CASES, "relr": RELR_CASES,
-             "partition": PARTITION_CASES}[args.suite]
+             "partition": PARTITION_CASES, "android": ANDROID_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}
