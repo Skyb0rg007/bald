@@ -181,8 +181,11 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                     .map(|entry| entry.key())
             })
             .collect();
-        for index in lto.start..lto.start + lto.count {
-            let seed = &mut file_seeds[index];
+        for (offset, seed) in file_seeds[lto.start..lto.start + lto.count]
+            .iter_mut()
+            .enumerate()
+        {
+            let index = lto.start + offset;
             let names = std::mem::take(&mut seed.names);
             let entries = std::mem::take(&mut seed.queue);
             for (slot, mut entry) in entries.into_iter().enumerate() {

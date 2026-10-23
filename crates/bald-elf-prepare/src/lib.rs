@@ -45,6 +45,23 @@ pub fn prepare_link_expanded<'link>(
         ElfOutputKind::Shared => bald_link_lto_plugin::OutputKind::Shared,
         ElfOutputKind::Relocatable => bald_link_lto_plugin::OutputKind::Relocatable,
     };
+    let (extract_only, entry_root) = extraction_roots(args);
+    let mut raw = raw;
+    bald_elf_driver_inputs::append_dependent_libraries(
+        input_context,
+        args,
+        bald_resolve_extract::Roots {
+            undefined: &extract_only,
+            forced: &args.elf.dynamic.undefined,
+            wrap: &args.elf.dynamic.wrap,
+            ld_lld: args.elf.linking.ld_lld,
+            keep_commons,
+            skip_backward,
+            skip_backward_from_dsos,
+            lto: Default::default(),
+        },
+        &mut raw,
+    )?;
     let mut raw = copy_needed(input_context, args, raw)?;
     // What GNU ld loads for the shared libraries' DT_NEEDED, before the
     // plugin runs: their references keep IR definitions exported.
@@ -58,7 +75,6 @@ pub fn prepare_link_expanded<'link>(
     drop(line);
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
-    let (extract_only, entry_root) = extraction_roots(args);
     if args.elf.linking.fat_lto_objects {
         lto::fat::extract(input_context.storage(), &mut raw)?;
     }

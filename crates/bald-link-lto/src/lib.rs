@@ -344,6 +344,9 @@ fn claim_inputs<'link: 'names, 'names>(
                         claim_name.clone()
                     };
                     if let Some(handle) = setup.plugin.claim(&name, unit.data)? {
+                        if let Some(index) = &mut setup.index {
+                            index.inputs.push((handle, name, unit.data));
+                        }
                         claim = Some((owner, handle, setup.plugin.take_symbols(handle)));
                         break;
                     }
@@ -581,10 +584,9 @@ pub fn run<'link: 'options, 'options>(
             .collect();
         for file in &claimed {
             for symbol in &file.symbols {
-                if [LDPK_UNDEF, bald_lto_abi::LDPK_WEAKUNDEF].contains(&symbol.kind)
-                    && definitions
-                        .get(symbol.name.as_slice())
-                        .is_some_and(|&owner| owner != file.plugin)
+                if definitions
+                    .get(symbol.name.as_slice())
+                    .is_some_and(|&owner| owner != file.plugin)
                 {
                     native
                         .references
@@ -627,6 +629,12 @@ pub fn run<'link: 'options, 'options>(
     for (setup, values) in plugins.iter_mut().zip(by_plugin) {
         if values.is_empty() {
             continue;
+        }
+        if let Some(index) = &setup.index {
+            index.emit(&values)?;
+            if index.only {
+                std::process::exit(0);
+            }
         }
         let shape = BackendShape {
             claimed_units: values.len(),
