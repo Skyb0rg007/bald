@@ -218,3 +218,25 @@ pub fn image_path(address: *const c_void) -> Result<std::path::PathBuf> {
         Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(&name[..len])).canonicalize()?)
     }
 }
+
+/// A plugin's globals serialize uses of that library image. Distinct compiler
+/// plugins can coexist in one GNU link; a process-wide session lock deadlocks
+/// when the second plugin loads before the first has finished.
+pub fn plugin_session(path: std::path::PathBuf) -> std::sync::MutexGuard<'static, ()> {
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, OnceLock};
+    static SESSIONS: OnceLock<Mutex<BTreeMap<std::path::PathBuf, &'static Mutex<()>>>> =
+        OnceLock::new();
+    let path = path.canonicalize().unwrap_or(path);
+    let lock = {
+        let mut sessions = SESSIONS
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *sessions
+            .entry(path)
+            .or_insert_with(|| Box::leak(Box::new(Mutex::new(()))))
+    };
+    lock.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

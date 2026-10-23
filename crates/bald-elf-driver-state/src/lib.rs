@@ -32,7 +32,7 @@ pub struct PreparedLink<'link> {
     pub needed: bald_layout_dyn_common::needed::NeededLibraries<'link>,
     pub merge_pipeline: Option<bald_layout_bin_merge_scan::MergePipeline<'link>>,
     pub gc_pipeline: Option<bald_gc_pre::GcPipeline<'link>>,
-    pub lto: Option<bald_lto::LtoPlugin<'link>>,
+    pub lto: Option<bald_link_lto_plugin::Plugins<'link>>,
     /// Symbols an --exclude-libs archive contributed as IR; the plugin's
     /// objects no longer carry the archive name the ordinary check needs.
     pub excluded_lto_symbols: lto::ExcludedLtoSymbols,

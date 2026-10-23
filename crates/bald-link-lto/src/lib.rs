@@ -7,7 +7,7 @@
 
 pub mod fat;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
@@ -15,27 +15,22 @@ use std::path::{Path, PathBuf};
 
 use bald_args_common::{Input, InputKind};
 use bald_dynamic::DsoRefKind;
-use bald_gcc_lto_route::{
-    GccLtoWrapper, route_gcc_lto_options, route_gcc_lto_tunables, route_gcc_relocatable_options,
-};
 use bald_input::expand_inputs;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
-use bald_input_scan::{is_slim_lto, scan_lazy_symbols};
+use bald_input_scan::scan_lazy_symbols;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
-use bald_lto::{GeneratedInputs, InputFdPolicy, LtoPlugin};
-use bald_lto_abi::{
-    LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL,
-    OnloadFailed,
+use bald_link_lto_plugin::{
+    BackendShape, OutputKind, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins,
 };
+use bald_lto::GeneratedInputs;
+use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF};
 use bald_lto_resolution::{
     ClaimedFile, NativeSymbols, Place, ResolutionOptions, build_resolutions,
 };
 use bald_lto_wrap::{redirect_wrapped_references, strengthen_references};
-
-use bald_gcc_lto_discovery::{default_llvm_plugin, default_lto_wrapper, default_plugin};
 
 /// Symbol names an --exclude-libs archive defined in IR.
 ///
@@ -45,42 +40,6 @@ use bald_gcc_lto_discovery::{default_llvm_plugin, default_lto_wrapper, default_p
 /// stops applying. Recording the names while the members are still
 /// identifiable is what keeps it working across LTO.
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
-
-#[derive(Clone, Copy)]
-pub enum OutputKind {
-    Executable,
-    Pie,
-    Shared,
-    Relocatable,
-}
-
-impl OutputKind {
-    fn plugin_type(self) -> c_int {
-        match self {
-            Self::Executable => LDPO_EXEC,
-            Self::Pie => LDPO_PIE,
-            Self::Shared => LDPO_DYN,
-            Self::Relocatable => LDPO_REL,
-        }
-    }
-
-    fn is_relocatable(self) -> bool {
-        matches!(self, Self::Relocatable)
-    }
-
-    fn is_final_executable(self) -> bool {
-        matches!(self, Self::Executable | Self::Pie)
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct PluginOptions<'a> {
-    pub path: Option<&'a str>,
-    pub arguments: &'a [String],
-    pub output: &'a Path,
-    pub kind: OutputKind,
-    pub save_temps: bool,
-}
 
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
@@ -170,166 +129,6 @@ fn select_archive_ir<'link>(
     Ok((kept, Some(kept_selection)))
 }
 
-struct PluginSetup<'link> {
-    plugin: LtoPlugin<'link>,
-    gcc: bool,
-    resolution_file: Option<tempfile::NamedTempFile>,
-    gcc_wrapper: Option<GccLtoWrapper>,
-}
-
-/// Configure and load the selected linker plugin, including the GCC wrapper
-/// environment that compiler drivers normally supply on our behalf. `None`
-/// when no plugin was named and every IR input also has machine code, or
-/// the plugin found for it declined to load.
-fn load_plugin<'link>(
-    input_context: &InputContext<'link>,
-    raw: &[RawInput<'link>],
-    config: PluginOptions<'_>,
-    wrap: &[String],
-) -> Result<Option<PluginSetup<'link>>> {
-    let storage = input_context.storage();
-    // Without -plugin, only slim IR requires a plugin; fat objects retain native code.
-    if config.path.is_none()
-        && !raw.iter().any(|unit| {
-            matches!(unit, RawInput::Lto(unit) if is_slim_lto(storage, unit.name, unit.data))
-        })
-    {
-        return Ok(None);
-    }
-    anyhow::ensure!(
-        bald_lto::ENABLED,
-        "this Bald was built without LTO support; reinstall with the default `lto` feature"
-    );
-    if bald_execution::embedded() {
-        return Err(bald_error::unsupported(
-            "GNU LTO plugins require LinkOptions::with_isolated_linker for embedded linking",
-        ));
-    }
-    let llvm = raw
-        .iter()
-        .any(|unit| matches!(unit, RawInput::Lto(unit) if bald_input_scan::is_bitcode(unit.data)));
-    let default = || {
-        if llvm {
-            let bitcode = raw.iter().filter_map(|unit| match unit {
-                RawInput::Lto(unit) => Some(unit.data),
-                _ => None,
-            });
-            default_llvm_plugin(bitcode, input_context.verbose())
-        } else {
-            Ok(default_plugin())
-        }
-    };
-    let plugin_path = match config.path {
-        Some(path) => Some(path.to_owned()),
-        None => default()?,
-    };
-    let Some(plugin_path) = plugin_path else {
-        bail!(
-            "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so> \
-             or -plugin <LLVMgold.so>, or recompile without -flto / with -ffat-lto-objects)"
-        );
-    };
-    LtoPlugin::prepare_runtime()?;
-    let gcc = Path::new(&plugin_path)
-        .file_name()
-        .and_then(|file| file.to_str())
-        .is_some_and(|file| file.contains("lto_plugin"));
-    let mut options = config.arguments.to_vec();
-    let mut resolution_file = None;
-    let mut gcc_wrapper = None;
-    if gcc {
-        let wrapper_option = options
-            .iter()
-            .position(|option| option.ends_with("lto-wrapper"));
-        let explicit_wrapper = wrapper_option.map(|index| PathBuf::from(&options[index]));
-        let real_wrapper = match explicit_wrapper {
-            Some(path) => path.is_file().then_some(path),
-            None => Path::new(&plugin_path)
-                .parent()
-                .map(|directory| directory.join("lto-wrapper"))
-                .filter(|path| path.is_file())
-                .or_else(default_lto_wrapper),
-        };
-        let Some(real_wrapper) = real_wrapper else {
-            bail!("GCC LTO plugin {plugin_path} has no usable lto-wrapper");
-        };
-        let wrapper = GccLtoWrapper::create(&real_wrapper).with_context(|| {
-            format!(
-                "cannot create child environment proxy for {}",
-                real_wrapper.display()
-            )
-        })?;
-        let proxy = wrapper.plugin_path().display().to_string();
-        if let Some(index) = wrapper_option {
-            options[index] = proxy;
-        } else {
-            options.insert(0, proxy);
-        }
-        gcc_wrapper = Some(wrapper);
-        let have_resolution = options
-            .iter()
-            .any(|option| option.starts_with("-fresolution="));
-        if !have_resolution {
-            let file = tempfile::Builder::new()
-                .prefix("bald-lto-")
-                .suffix(".res")
-                .tempfile()
-                .context("cannot create GCC LTO resolution control file")?;
-            options.push(format!("-fresolution={}", file.path().display()));
-            resolution_file = Some(file);
-        }
-        let has_regular = raw
-            .iter()
-            .any(|unit| matches!(unit, RawInput::Object(_) | RawInput::Member(_)));
-        if config.kind.is_relocatable()
-            && let Some(wrapper) = &mut gcc_wrapper
-            && let Some(current) = wrapper.collect_gcc_options()
-            && let Some(routed) = route_gcc_relocatable_options(current, has_regular)
-        {
-            if !options
-                .iter()
-                .any(|option| option == "-linker-output-known")
-            {
-                options.push("-linker-output-known".to_string());
-            }
-            wrapper
-                .set_collect_gcc_options(routed)
-                .context("cannot configure GCC relocatable LTO wrapper")?;
-        }
-    }
-    if config.save_temps && !gcc {
-        options.push("save-temps".to_owned()); // As ld.lld: LLVM's stages beside the output.
-    }
-    let fd_policy = if gcc {
-        InputFdPolicy::ReleaseAfterClaim
-    } else {
-        InputFdPolicy::RetainThroughFinish
-    };
-    let mut plugin = match LtoPlugin::load(
-        &plugin_path,
-        &options,
-        &config.output.display().to_string(),
-        config.kind.plugin_type(),
-        fd_policy,
-        wrap,
-    ) {
-        Ok(plugin) => plugin,
-        // A plugin nobody named may decline the link, as GCC's does under
-        // -fno-use-linker-plugin; GNU ld then links what machine code there is.
-        Err(error) if config.path.is_none() && error.is::<OnloadFailed>() => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if config.save_temps {
-        plugin.preserve_temporaries_on_drop();
-    }
-    Ok(Some(PluginSetup {
-        plugin,
-        gcc,
-        resolution_file,
-        gcc_wrapper,
-    }))
-}
-
 /// Parse code-generated objects into the final raw input stream at
 /// `generated_at`, and materialize non-relocatable pass-through libraries
 /// after it.
@@ -344,7 +143,7 @@ fn integrate_generated<'link>(
     generated: GeneratedInputs,
     output_kind: OutputKind,
     library_options: LibraryOptions<'_>,
-    (redirect_wrap, strong): (&[String], &FxHashSet<&[u8]>),
+    (redirect_wrap, strong, gcc_objects): (&[String], &FxHashSet<&[u8]>, &FxHashSet<PathBuf>),
 ) -> Result<Vec<RawInput<'link>>> {
     let GeneratedInputs {
         objects,
@@ -355,7 +154,9 @@ fn integrate_generated<'link>(
     let parse_generated = |path: &PathBuf| -> Result<RawInput<'link>> {
         let mut data = mmap_input(input_context, path)
             .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
-        if let Some(rewritten) = redirect_wrapped_references(data, redirect_wrap) {
+        if !gcc_objects.contains(path)
+            && let Some(rewritten) = redirect_wrapped_references(data, redirect_wrap)
+        {
             data = storage.retain(rewritten).as_slice();
         }
         if !strong.is_empty()
@@ -429,62 +230,13 @@ struct ClaimedInputs<'link, 'names> {
     temporary_directory: Option<tempfile::TempDir>,
 }
 
-struct BackendShape {
-    claimed_units: usize,
-    claimed_bytes: usize,
-}
-
-fn finish_plugin(
-    plugin: &mut LtoPlugin<'_>,
-    resolutions: Vec<(usize, Vec<c_int>)>,
-    final_executable: bool,
-    shape: BackendShape,
-    gcc_wrapper: Option<&mut GccLtoWrapper>,
-) -> Result<GeneratedInputs> {
-    let BackendShape {
-        claimed_units,
-        claimed_bytes,
-    } = shape;
-    let mut options_routed = false;
-    if let Some(wrapper) = gcc_wrapper {
-        if final_executable && let Some(options) = wrapper.collect_gcc_options() {
-            let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-            if let Some(routed) = route_gcc_lto_options(options, cpus, claimed_units, claimed_bytes)
-            {
-                options_routed = true;
-                wrapper
-                    .set_collect_gcc_options(routed)
-                    .context("cannot configure GCC LTO child options")?;
-            }
-        }
-        if final_executable
-            && let Some(tunables) =
-                route_gcc_lto_tunables(std::env::var_os("GLIBC_TUNABLES").as_deref(), claimed_bytes)
-        {
-            wrapper
-                .set_glibc_tunables(tunables)
-                .context("cannot configure GCC LTO child allocator")?;
-        }
-        wrapper
-            .configure_ltrans_route(
-                options_routed,
-                final_executable,
-                claimed_units,
-                claimed_bytes,
-            )
-            .context("cannot configure GCC LTRANS child routing")?;
-    }
-    plugin.finish(resolutions)
-}
-
 /// Offer IR to the plugin while collecting the regular and dynamic symbol
 /// context needed for the resolution callback.
 fn claim_inputs<'link: 'names, 'names>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
     selection: Option<&ArchiveSelection>,
-    plugin: &mut LtoPlugin<'link>,
-    gcc: bool,
+    plugins: &mut [PluginSetup<'link>],
     symbol_options: SymbolOptions<'names>,
     lto_count: usize,
 ) -> Result<ClaimedInputs<'link, 'names>> {
@@ -577,20 +329,26 @@ fn claim_inputs<'link: 'names, 'names>(
         };
         match unit {
             RawInput::Lto(unit) => {
-                let handle = if gcc {
-                    let name = extract(unit.name, unit.data, index)?;
-                    plugin.claim(&name, unit.data)?
+                let seen = claim_names.entry(unit.name).or_default();
+                *seen += 1;
+                let claim_name = if *seen == 1 {
+                    unit.name.to_owned()
                 } else {
-                    let seen = claim_names.entry(unit.name).or_default();
-                    *seen += 1;
-                    if *seen == 1 {
-                        plugin.claim(unit.name, unit.data)?
-                    } else {
-                        plugin.claim(&format!("{}#{seen}", unit.name), unit.data)?
-                    }
+                    format!("{}#{seen}", unit.name)
                 };
-                if let Some(handle) = handle {
-                    let symbols = plugin.take_symbols(handle);
+                let mut claim = None;
+                for (owner, setup) in plugins.iter_mut().enumerate() {
+                    let name = if setup.gcc {
+                        extract(unit.name, unit.data, index)?
+                    } else {
+                        claim_name.clone()
+                    };
+                    if let Some(handle) = setup.plugin.claim(&name, unit.data)? {
+                        claim = Some((owner, handle, setup.plugin.take_symbols(handle)));
+                        break;
+                    }
+                }
+                if let Some((owner, handle, symbols)) = claim {
                     let excluded = archive_member_is_excluded(
                         unit.name,
                         unit.archive_name_len,
@@ -606,7 +364,8 @@ fn claim_inputs<'link: 'names, 'names>(
                     claimed_bytes = claimed_bytes.saturating_add(unit.data.len());
                     claimed_member |= claimed.is_empty() && unit.archive_name_len != 0;
                     claimed.push(ClaimedFile {
-                        handle,
+                        handle: handle * plugins.len() + owner,
+                        plugin: owner,
                         name: unit.name,
                         position: place,
                         symbols,
@@ -671,7 +430,7 @@ fn dso_references<'a>(dso: &bald_dynamic::SharedObject<'a>) -> impl Iterator<Ite
 
 pub struct RunOutput<'link> {
     pub raw_inputs: Vec<RawInput<'link>>,
-    pub plugin: Option<LtoPlugin<'link>>,
+    pub plugin: Option<Plugins<'link>>,
     pub excluded_symbols: ExcludedLtoSymbols,
     pub lto_objects: GeneratedObjects,
 }
@@ -739,7 +498,7 @@ pub fn run<'link: 'options, 'options>(
     // extraction pass over the generated objects. Only IR whose symbol table
     // cannot be read makes the selector return None, dropping nothing.
     let storage = input_context.storage();
-    let (raw, selection) = select_archive_ir(storage, raw, options.symbols.extraction)?;
+    let (mut raw, selection) = select_archive_ir(storage, raw, options.symbols.extraction)?;
     let archive_live = selection
         .as_ref()
         .map(|selection| selection.live.as_slice());
@@ -750,18 +509,37 @@ pub fn run<'link: 'options, 'options>(
     if lto_count == 0 {
         return Ok(RunOutput::unchanged(raw));
     }
-    let Some(setup) = load_plugin(input_context, &raw, options.plugin, options.symbols.wrap)?
-    else {
+    let mut plugins = load_plugins(input_context, &raw, options.plugin, options.symbols.wrap)?;
+    if plugins.is_empty() {
         return Ok(RunOutput::unchanged(raw));
-    };
-    // Declare the scoped resources before the plugin so error-path drop order
-    // tears the plugin down while its child proxy and resolution file are
-    // still available. Successful finish drops them explicitly below.
-    let mut gcc_wrapper = setup.gcc_wrapper;
-    let resolution_file = setup.resolution_file;
-    let is_gcc_plugin = setup.gcc;
-    let mut plugin = setup.plugin;
-
+    }
+    if !options.symbols.extraction.ld_lld {
+        let libraries: Vec<usize> = raw
+            .iter()
+            .enumerate()
+            .filter_map(|(index, unit)| {
+                matches!(unit, RawInput::Dso(dso) if dso.as_needed).then_some(index)
+            })
+            .collect();
+        if !libraries.is_empty() {
+            let live = selection
+                .as_ref()
+                .map(|s| s.live.clone())
+                .unwrap_or_else(|| vec![true; raw.len()]);
+            let demanded = bald_resolve_extract_demand::as_needed_libraries_demanded(
+                storage.name_hash().keys(),
+                &raw,
+                &libraries,
+                &live,
+                &mut None,
+            );
+            for (index, keep) in libraries.into_iter().zip(demanded) {
+                if keep && let RawInput::Dso(dso) = &mut raw[index] {
+                    dso.as_needed = false;
+                }
+            }
+        }
+    }
     let ClaimedInputs {
         kept,
         kept_positions,
@@ -769,24 +547,52 @@ pub fn run<'link: 'options, 'options>(
         claimed_member,
         excluded_symbols,
         claimed_bytes,
-        native,
+        mut native,
         temporary_directory,
     } = claim_inputs(
         storage,
         raw,
         selection.as_ref(),
-        &mut plugin,
-        is_gcc_plugin,
+        &mut plugins,
         options.symbols,
         lto_count,
     )?;
     if claimed.is_empty() {
         // Fat LTO objects the plugin declined, or a false positive: nothing
         // to do. (The plugin is dropped; its onload state is torn down.)
-        plugin.cleanup()?;
+        for setup in &mut plugins {
+            setup.plugin.cleanup()?;
+        }
         return Ok(RunOutput::unchanged(kept));
     }
 
+    if plugins.len() > 1 {
+        // Another plugin's IR becomes native code before this link resolves.
+        // Keep cross-plugin definitions visible without penalizing ordinary
+        // one-plugin links or blocking their internalization.
+        let definitions: FxHashMap<&[u8], usize> = claimed
+            .iter()
+            .flat_map(|file| {
+                file.symbols
+                    .iter()
+                    .filter(|s| [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON].contains(&s.kind))
+                    .map(move |symbol| (symbol.name.as_slice(), file.plugin))
+            })
+            .collect();
+        for file in &claimed {
+            for symbol in &file.symbols {
+                if [LDPK_UNDEF, bald_lto_abi::LDPK_WEAKUNDEF].contains(&symbol.kind)
+                    && definitions
+                        .get(symbol.name.as_slice())
+                        .is_some_and(|&owner| owner != file.plugin)
+                {
+                    native
+                        .references
+                        .insert(storage.retain(symbol.name.clone()).as_slice());
+                }
+            }
+        }
+    }
     let (lto_references, lto_undefined) = strong_references(&claimed);
     let resolutions = build_resolutions(
         &claimed,
@@ -807,22 +613,47 @@ pub fn run<'link: 'options, 'options>(
     // a later native one by coming first ahead of it.
     let generated_at =
         kept_positions.partition_point(|&position| position < claimed[0].position.index);
-    let generated = finish_plugin(
-        &mut plugin,
-        resolutions.values,
-        options.plugin.kind.is_final_executable(),
-        BackendShape {
-            claimed_units: claimed.len(),
+    let mut generated = GeneratedInputs {
+        objects: Vec::new(),
+        libraries: Vec::new(),
+        library_paths: Vec::new(),
+    };
+    let mut gcc_objects = FxHashSet::default();
+    let count = plugins.len();
+    let mut by_plugin: Vec<Vec<(usize, Vec<c_int>)>> = (0..count).map(|_| Vec::new()).collect();
+    for (handle, values) in resolutions.values {
+        by_plugin[handle % count].push((handle / count, values));
+    }
+    for (setup, values) in plugins.iter_mut().zip(by_plugin) {
+        if values.is_empty() {
+            continue;
+        }
+        let shape = BackendShape {
+            claimed_units: values.len(),
             claimed_bytes,
-        },
-        gcc_wrapper.as_mut(),
-    )?;
+        };
+        let output = finish_plugin(
+            &mut setup.plugin,
+            values,
+            options.plugin.kind.is_final_executable(),
+            shape,
+            setup.gcc_wrapper.as_mut(),
+        )?;
+        if setup.gcc {
+            gcc_objects.extend(output.objects.iter().cloned());
+        }
+        generated.objects.extend(output.objects);
+        generated.libraries.extend(output.libraries);
+        generated.library_paths.extend(output.library_paths);
+    }
     let generated_count = generated.objects.len();
     if generated_count != 0 || !generated.libraries.is_empty() {
         bald_input_rank::rescan_after_plugin(&kept, generated_at, claimed_member);
     }
-    drop(gcc_wrapper);
-    drop(resolution_file);
+    for setup in &mut plugins {
+        setup.gcc_wrapper = None;
+        setup.resolution_file = None;
+    }
     let mut out = integrate_generated(
         input_context,
         kept,
@@ -833,16 +664,13 @@ pub fn run<'link: 'options, 'options>(
         // GCC ignores get_wrap_symbols and may already have inlined the
         // wrapped function, so only LLVM's output is redirected.
         (
-            if is_gcc_plugin {
-                &[]
-            } else {
-                options.symbols.wrap
-            },
+            options.symbols.wrap,
             &if options.symbols.extraction.ld_lld {
                 lto_undefined.iter().copied().collect()
             } else {
                 FxHashSet::default()
             },
+            &gcc_objects,
         ),
     )?;
     bald_lto_symbols::apply_visibility(storage, &mut out, &resolutions.visibility)?;
@@ -852,7 +680,9 @@ pub fn run<'link: 'options, 'options>(
     drop(temporary_directory);
     Ok(RunOutput {
         raw_inputs: out,
-        plugin: Some(plugin),
+        plugin: Some(Plugins(
+            plugins.into_iter().map(|setup| setup.plugin).collect(),
+        )),
         excluded_symbols,
         lto_objects: GeneratedObjects {
             start: generated_at,
@@ -866,6 +696,7 @@ pub fn run<'link: 'options, 'options>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_gcc_lto_discovery::{default_lto_wrapper, default_plugin};
 
     #[test]
     fn temporary_resources_are_unique_and_clean_up_on_drop() {

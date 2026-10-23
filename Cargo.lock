@@ -1019,6 +1019,7 @@ dependencies = [
  "bald-layout-bin-merge-scan",
  "bald-layout-bin-names",
  "bald-link-lto",
+ "bald-link-lto-plugin",
  "bald-lto",
  "bald-output-io",
  "bald-output-prepopulate",
@@ -1211,6 +1212,7 @@ dependencies = [
  "bald-layout-bin-merge-scan",
  "bald-layout-dyn-common",
  "bald-link-lto",
+ "bald-link-lto-plugin",
  "bald-lto",
  "bald-output-prepopulate",
  "bald-pool-policy",
@@ -1676,6 +1678,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-link-lto",
+ "bald-link-lto-plugin",
  "bald-llvm-irsymtab",
  "bald-output-io",
  "bald-output-prepopulate",
@@ -4451,6 +4454,7 @@ dependencies = [
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
+ "bald-link-lto-plugin",
  "bald-lto",
  "bald-lto-abi",
  "bald-lto-resolution",
@@ -4459,9 +4463,27 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-extract",
+ "bald-resolve-extract-demand",
  "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-link-lto-plugin"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "bald-execution",
+ "bald-gcc-lto-discovery",
+ "bald-gcc-lto-route",
+ "bald-input-load",
+ "bald-input-scan",
+ "bald-input-types",
+ "bald-lto",
+ "bald-lto-abi",
  "tempfile",
 ]
 
