@@ -20,8 +20,15 @@ fn target(k: &mut Key, target: GotTarget) {
 }
 pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-relocation-state-v7");
+    k.bytes(b"elf-relocation-state-v8");
     k.bytes(&scope.metadata);
+    let unallocated = l.files[scope.file].sections[scope.section.section().index()].sh_flags
+        & bald_elf_types::SHF_ALLOC
+        == 0;
+    if unallocated {
+        // LLD's debug TLS offsets and ICF tombstones differ from GNU mode.
+        k.word(l.lld as u64);
+    }
     for n in [
         l.arch as u64,
         l.shared as u64,
@@ -61,6 +68,11 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
         k.word(id.section().get() as u64);
         k.bytes(format!("{:?}", p.out_sec).as_bytes());
         k.word(p.offset);
+        if unallocated && l.lld {
+            // Folding can change without moving the target's runtime address.
+            // Scope includes both local targets and selected global definitions.
+            k.word(l.icf_folded.contains(&id) as u64);
+        }
         k.word(l.deletions.ranges(id).len() as u64);
         for &(start, count) in l.deletions.ranges(id) {
             k.word(start as u64);

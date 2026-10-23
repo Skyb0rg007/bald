@@ -779,19 +779,9 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
         }
         if gnu && (is_keyword(&tokens[0], "CODE") || is_keyword(&tokens[0], "DATA")) {
             (in_exports, in_sections) = (false, false);
-            let mut section = tokens;
-            section[0] = Token::Word {
-                text: if is_keyword(&section[0], "CODE") {
-                    ".text"
-                } else {
-                    ".data"
-                }
-                .into(),
-                quoted: false,
-            };
-            result
-                .directives
-                .push(section_spec(source, line_number, &section)?);
+            // GNU ld records these in its .def metadata but never applies
+            // them to PE output sections. Validate the grammar only.
+            section_spec(source, line_number, &tokens)?;
             continue;
         }
         for directive in ["IMPORTS", "CODE", "DATA", "STUB", "EXETYPE"] {
