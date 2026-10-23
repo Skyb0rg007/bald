@@ -16,3 +16,7 @@ bald-ragged-table = { path = "../bald-ragged-table" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "rewrite"
+harness = false

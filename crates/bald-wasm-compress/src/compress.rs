@@ -2,7 +2,7 @@
 pub mod locations;
 
 use anyhow::{Context, Result, ensure};
-use bald_wasm_binary::binary::{Reader, sint, uint_bytes};
+use bald_wasm_binary::binary::{Reader, uint_bytes};
 use bald_wasm_object::object::Reloc;
 
 #[derive(Default)]
@@ -35,10 +35,12 @@ fn body(bytes: &[u8], relocs: &[Reloc]) -> Result<(Vec<u8>, Location)> {
 
 pub type Edit = (usize, usize, Vec<u8>);
 
-// Keep decoded ULEB32 values inline until emission. Other edits retain their
-// existing byte representation, including signed/memory64 and index growth.
+// Keep decoded relocation values inline until emission, avoiding a temporary
+// allocation per signed or memory64 operand. Caller-supplied edits own bytes.
 enum Encoding {
     U32(u32),
+    U64(u64),
+    Signed(i64),
     Bytes(Vec<u8>),
 }
 
@@ -66,18 +68,14 @@ pub fn rewrite(
         let mut reader = Reader::new(input);
         let encoded = if r.width() != 10 && !r.signed() {
             Encoding::U32(reader.u32()?)
-        } else {
-            let mut encoded = vec![];
-            if r.width() == 10 {
-                if r.signed() {
-                    bald_binary_write::write_sleb128(&mut encoded, reader.i64()?);
-                } else {
-                    bald_binary_write::write_uleb128(&mut encoded, reader.u64()?);
-                }
+        } else if r.width() == 10 {
+            if r.signed() {
+                Encoding::Signed(reader.i64()?)
             } else {
-                sint(&mut encoded, reader.i32()?);
+                Encoding::U64(reader.u64()?)
             }
-            Encoding::Bytes(encoded)
+        } else {
+            Encoding::Signed(i64::from(reader.i32()?))
         };
         reader.finish()?;
         edits.push((r.offset, end, encoded));
@@ -97,6 +95,8 @@ pub fn rewrite(
                 let (bytes, len) = uint_bytes(value);
                 out.extend_from_slice(&bytes[..len]);
             }
+            Encoding::U64(value) => bald_binary_write::write_uleb128(&mut out, value),
+            Encoding::Signed(value) => bald_binary_write::write_sleb128(&mut out, value),
             Encoding::Bytes(bytes) => out.extend_from_slice(&bytes),
         }
         previous = end;

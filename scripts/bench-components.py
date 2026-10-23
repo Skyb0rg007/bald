@@ -52,6 +52,20 @@ GDB_CASES = [
     )
 ]
 
+REWRITE_CASES = [
+    ("rewrite", case, iterations)
+    for case, iterations in (
+        ("u32", 200), ("i32", 200), ("u64", 200), ("i64", 200),
+        ("mixed", 200), ("single", 200_000), ("growth", 200),
+    )
+]
+
+RELR_CASES = [
+    ("relr", f"{word}-{shape}", 100)
+    for word in (4, 8)
+    for shape in ("dense", "clustered", "sparse", "shuffled", "duplicates")
+]
+
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -64,7 +78,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -72,7 +86,8 @@ def main():
         parser.error("output already exists; use a fresh evidence file")
     if args.cpu is not None:
         os.sched_setaffinity(0, {args.cpu})
-    cases = {"core": CASES, "temporal": TEMPORAL_CASES, "elf": ELF_CASES, "gdb": GDB_CASES}[args.suite]
+    cases = {"core": CASES, "temporal": TEMPORAL_CASES, "elf": ELF_CASES,
+             "gdb": GDB_CASES, "rewrite": REWRITE_CASES, "relr": RELR_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}
