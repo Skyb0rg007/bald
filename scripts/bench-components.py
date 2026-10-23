@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Compare frozen component benches; build and copy binaries first.
 
-Each directory must contain the chosen suite's executables (c3 and digest for
-core, raw_profile for temporal, sysv_hash for elf, pubnames for gdb). Input
-construction and process startup are outside the Rust timers. The fixed matrix uses seeded,
-balanced before/after order, checks output identity, and records every sample.
-These are component diagnostics, not end-to-end linker qualification.
+Each directory must contain the chosen suite's executables, named in the case
+matrices below. Input construction and process startup are outside the Rust
+timers. The fixed matrix uses seeded, balanced before/after order, checks output
+identity, and records every sample. These are component diagnostics, not
+end-to-end linker qualification.
 """
 
 import argparse
@@ -66,6 +66,14 @@ RELR_CASES = [
     for shape in ("dense", "clustered", "sparse", "shuffled", "duplicates")
 ]
 
+PARTITION_CASES = [
+    ("partition", case, iterations)
+    for case, iterations in (
+        ("families", 20), ("temporal", 10), ("overlap", 10),
+        ("disjoint", 20), ("uniform", 200), ("tiny", 10_000),
+    )
+]
+
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -78,7 +86,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -87,7 +95,8 @@ def main():
     if args.cpu is not None:
         os.sched_setaffinity(0, {args.cpu})
     cases = {"core": CASES, "temporal": TEMPORAL_CASES, "elf": ELF_CASES,
-             "gdb": GDB_CASES, "rewrite": REWRITE_CASES, "relr": RELR_CASES}[args.suite]
+             "gdb": GDB_CASES, "rewrite": REWRITE_CASES, "relr": RELR_CASES,
+             "partition": PARTITION_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}
