@@ -3363,6 +3363,27 @@ symbolic dynamic relocations; IFUNC; `-Os` routines; `-r` relinked by both;
 GC and ICF; clang-compiled C++ exceptions; LD_PRELOAD interposition; copy
 relocations; range thunks; a freestanding static PIE.
 
+### Third-round cross-target relocation policies
+
+GNU mode accepts full negative bitfield magnitudes for s390x 8/16/32-bit,
+SPARC 8/16/UA16/32/UA32 and m68k 8/16-bit absolute fields: an n-bit field accepts
+`-2^n .. 2^n-1`. LLD mode retains its narrower checked ranges on supported
+targets. Its narrow absolute fields also reject loader-bound weak and
+preemptible absolute symbols. GNU SPARC address pieces and m68k narrow
+fields use symbolic records when the loader must bind them; SPARC instruction
+records preserve opcode and register bits. GNU PIE PC32 words naming a
+loader-bound undefined weak symbol on PowerPC32, m68k and SH4 likewise keep
+their own relocation types.
+
+PowerPC32 GNU `TPREL32` words can be loader-filled, including symbol-less
+records for a library's own TLS block; `DTPREL32` imports and preemptible
+definitions keep symbolic records. LLD mode diagnoses imported DTP offsets
+instead of writing a stand-in value. m68k and SH4 local-dynamic offsets to
+another module's TLS are diagnosed. SPARC `TLS_DTPOFF32/64` words also work
+in allocated sections. A non-PIE SPARC executable uses a canonical PLT for
+an imported IFUNC even from writable data, so an addend is applied to the
+function address rather than to its resolver.
+
 ## s390x ELF (big-endian)
 
 z/Architecture 64-bit (`-m elf64_s390`, or inferred from `EM_S390`): static,
@@ -3396,8 +3417,12 @@ from glibc C and C++, following mold's `arch-s390x.cc`.
   `PC24DBL`/`PLT24DBL` fill the last three bytes of `bprp`.
   In a fixed-position executable, a PC-relative reference to a library's
   function other than a `brasl`/`brcl` call (`larl f` or `larl f@PLT`)
-  publishes a canonical PLT entry, as GNU ld does, so function pointers
-  compare equal across the library boundary.
+  publishes a canonical PLT entry for ordinary functions. A protected
+  function reached through `f@PLT` keeps an ordinary callable entry, as in
+  LLD, without claiming to preempt that function. Under `-z notext`, PIC
+  read-only words stay symbolic. GNU non-PIE mode keeps COPY/canonical PLT
+  for ordinary imports; protected words stay symbolic to preserve pointer
+  equality (GNU ld 2.44 instead permits dangerous protected copies).
 - **PLT/GOT.** mold's 48-byte PLT0 and 16-byte entries; lazy slots point at
   PLT0. `.got` has three reserved words with `_DYNAMIC` first
   (`_GLOBAL_OFFSET_TABLE_`); `.got.plt[0]` is `_DYNAMIC`. COPY, canonical PLT,
@@ -3592,10 +3617,12 @@ RELA inputs.
 - `.eh_frame` (`R_SPARC_DISP32`/`DISP64`/`64`/`UA64`/`32`/`UA32`) rebuild,
   `--gc-sections`, `--icf`, `--emit-relocs`, `--build-id`, `--hash-style`,
   `--compress-debug-sections` work; GNU ld links bald's `-r` output.
-- **Not done**: static PIE (no sparc64 `rcrt1.o`). Undefined
-  `STT_SPARC_REGISTER` symbols (crt1's `__thread_self`) go to `.dynsym` with
-  value 0 and no `DT_SPARC_REGISTER` (GNU ld writes both; nothing reads them;
-  mold writes neither). Unaligned `R_SPARC_64` in PIC gets `R_SPARC_64` or
+- **Application registers.** `STT_SPARC_REGISTER` entries retain the register
+  number in `.dynsym` and each has a `DT_SPARC_REGISTER` index, including
+  distinct nameless scratch reservations. Reservations in shared libraries
+  are ABI metadata, not unresolved data references. GNU ld can consume the
+  resulting libraries.
+- **Not done**: static PIE (no sparc64 `rcrt1.o`). Unaligned `R_SPARC_64` in PIC gets `R_SPARC_64` or
   `R_SPARC_RELATIVE` (mold), not `R_SPARC_UA64` (GNU ld).
 
 Tests (`crates/bald/tests/sparc64.rs`) run glibc C programs under
