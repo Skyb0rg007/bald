@@ -188,10 +188,15 @@ impl<'link> SharedObject<'link> {
     /// with file contents does. A weak or function one, or one in NOBITS (a
     /// "dynamic common"), leaves the COMMON the output's own.
     pub fn displaces_common(&self, symbol: &DsoSym<'_>) -> bool {
-        !symbol.weak
-            && !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC)
+        self.enlarges_common(symbol)
             && (self.sections.get(usize::from(symbol.shndx)))
                 .is_none_or(|section| section.sh_type != SHT_NOBITS)
+    }
+
+    /// GNU dynamic commons enlarge regular COMMON storage without taking
+    /// over its definition. Weak and function definitions do neither.
+    pub fn enlarges_common(&self, symbol: &DsoSym<'_>) -> bool {
+        !symbol.weak && !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC)
     }
 }
 

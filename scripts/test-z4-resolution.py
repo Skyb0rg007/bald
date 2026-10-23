@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Z4 resolution regressions against GNU ld 2.44 and pinned LLD 23."""
-import re
+import platform
 import sys
 import unittest
 from script_support import load_script
 
 base = load_script('test-cataloged-options.py', 'z4_support')
 
+@unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
+                     'requires x86-64 Linux and GNU ld and pinned LLD references')
 class Resolution(unittest.TestCase):
     setUp = base.CatalogedOptions.setUp
     run_tool = base.CatalogedOptions.run_tool
@@ -28,6 +30,41 @@ class Resolution(unittest.TestCase):
         self.assertTrue(rows, name)
         return rows[-1]
 
+    def test_Z4_1_shared_definitions_enlarge_common(self):
+        common = self.obj('common', '.data\n.quad value\n.comm value,4,4\n.comm neighbour,4,4\n')
+        for section in ['.bss', '.data']:
+            for weak in [False, True]:
+                library = self.dso('provider', f'{section}\n.globl value\n' +
+                                   ('.weak value\n' if weak else '') +
+                                   '.type value,@object\n.size value,64\nvalue: .zero 64\n')
+                for pair in self.elf_linkers():
+                    observations = []
+                    for linker in pair:
+                        self.run_tool([linker, '-o', 'out', 'entry.o', common, library])
+                        observations.append(int(self.symbol('value')[2]))
+                    self.assertEqual(*observations, (section, weak, pair))
+
+    def test_Z4_1_as_needed_common_size(self):
+        common = self.obj('common', '.data\n.quad value\n.comm value,4,4\n')
+        library = self.dso('provider', '.bss\n.globl value\n.type value,@object\n.size value,64\nvalue: .zero 64\n')
+        for pair in self.elf_linkers():
+            observed = []
+            for linker in pair:
+                self.run_tool([linker, '-o', 'out', 'entry.o', common, '--as-needed', library])
+                observed.append((int(self.symbol('value')[2]), 'provider.so' in self.read('-dW')))
+            self.assertEqual(*observed)
+
+    def test_Z4_1_nondefault_common_visibility(self):
+        library = self.dso('provider', '.bss\n.globl value\n.type value,@object\n.size value,64\nvalue: .zero 64\n')
+        for visibility in ['hidden', 'protected', 'internal']:
+            common = self.obj('common', f'.comm value,4,4\n.{visibility} value\n')
+            for pair in self.elf_linkers():
+                observed = []
+                for linker in pair:
+                    self.run_tool([linker, '-o', 'out', 'entry.o', common, library])
+                    observed.append(int(self.symbol('value')[2]))
+                self.assertEqual(*observed, (visibility, pair))
+
     def test_Z4_2_hidden_common_referenced_by_dso(self):
         common = self.obj('common', '.comm value,4,4\n.hidden value\n')
         library = self.dso('user', '.data\n.quad value\n')
@@ -36,6 +73,15 @@ class Resolution(unittest.TestCase):
                 result = self.run_tool([linker, '-o', 'out', 'entry.o', common, library], success=False)
                 self.assertNotEqual(result.returncode, 0, str(linker))
                 self.assertIn('value', result.stderr)
+
+
+
+
+
+
+
+
+
 
 if __name__ == '__main__':
     unittest.main()

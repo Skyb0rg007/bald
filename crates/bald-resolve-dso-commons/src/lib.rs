@@ -1,4 +1,4 @@
-//! GNU binding of regular COMMON symbols to initialized shared data.
+//! Shared definitions can bind or enlarge regular COMMON storage.
 use bald_dynamic::SharedObject;
 use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_layout_dyn_select::{ImportFlags, InputOrder, SelectionOptions, UnresolvedPolicy};
@@ -9,7 +9,22 @@ pub fn bind(
     dsos: &[SharedObject<'_>],
     files: &[FileRef<'_>],
     (file_positions, dso_positions): (&[usize], &[usize]),
+    lld: bool,
 ) -> anyhow::Result<()> {
+    if lld {
+        // LLD only grows regular COMMON storage, including for dropped DSOs.
+        // Stream those updates without allocating the GNU binding candidates.
+        for global in &mut resolution.globals {
+            if let Definition::Common { size, .. } = &mut global.def {
+                for dso in dsos {
+                    if let Some(symbol) = dso.defs.get(global.name) {
+                        *size = (*size).max(symbol.size);
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
     let mut candidates = Vec::new();
     for (index, global) in resolution.globals.iter().enumerate() {
         if global.visibility == 0 && matches!(global.def, Definition::Common { .. }) {
@@ -17,7 +32,7 @@ pub fn bind(
                 if dso
                     .defs
                     .get(global.name)
-                    .is_some_and(|symbol| dso.displaces_common(symbol))
+                    .is_some_and(|symbol| dso.enlarges_common(symbol))
                 {
                     candidates.push((index, provider));
                 }
@@ -66,7 +81,14 @@ pub fn bind(
         {
             continue;
         }
-        let symbol = &dsos[provider].defs[global.name];
+        let dso = &dsos[provider];
+        let symbol = &dso.defs[global.name];
+        if !dso.displaces_common(symbol) {
+            if let Definition::Common { size, .. } = &mut global.def {
+                *size = (*size).max(symbol.size);
+            }
+            continue;
+        }
         let index = GlobalId::from_usize_unchecked(index);
         resolution
             .positional_history

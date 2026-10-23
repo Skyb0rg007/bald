@@ -199,16 +199,13 @@ pub fn run<'link>(
                     standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),
                 },
             )?;
-            if result.has_common
-                && !dsos.is_empty()
-                && !resolve.symbols.ld_lld
-                && !resolve.relocatable
-            {
+            if result.has_common && !dsos.is_empty() && !resolve.relocatable {
                 bald_resolve_dso_commons::bind(
                     &mut result,
                     dsos,
                     files,
                     (file_indices, dso_indices),
+                    resolve.symbols.ld_lld,
                 )?;
             }
             if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
