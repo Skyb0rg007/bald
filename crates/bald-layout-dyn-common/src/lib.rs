@@ -192,3 +192,26 @@ mod filter_tests {
 }
 
 pub mod undefined;
+
+/// Locate the regular input owning a definition for a DSO diagnostic.
+/// COMMON ownership is needed only on the non-exported diagnostic path.
+pub fn definition_file<'a, 'link>(
+    files: &'a [bald_input_types::FileRef<'link>],
+    resolution: &bald_resolve_types::Resolution<'link>,
+    id: bald_input_types::GlobalId,
+) -> Option<bald_input_types::FileRef<'link>> {
+    use bald_resolve_types::Definition;
+    match resolution.globals[id.index()].def {
+        Definition::Section(reference) => Some(files[reference.file.index()]),
+        Definition::Common { .. } => files.iter().enumerate().find_map(|(index, file)| {
+            resolution.file_globals[index]
+                .iter()
+                .enumerate()
+                .any(|(local, &global)| {
+                    global == id && file.symbols[file.first_global + local].is_common()
+                })
+                .then_some(*file)
+        }),
+        _ => None,
+    }
+}

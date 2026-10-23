@@ -60,20 +60,21 @@ pub fn check_excluded_references(
             // what --exclude-libs hides is the check below. A version
             // script's `local:` gives "local symbol" instead.
             if !reference.versioned
-                && let Definition::Section(r) = g.def
+                && (matches!(g.visibility(), 1 | 2) || opts.version_script.is_some())
+                && let Some(file) = bald_layout_dyn_common::definition_file(files, resolution, gidx)
                 && let Some(kind) = if matches!(g.visibility(), 1 | 2) {
                     Some(bald_resolve_types::visibility_name(g.visibility()))
                 } else {
-                    version_local(opts, &files[r.file.index()], g.name).then_some("local")
+                    version_local(opts, &file, g.name).then_some("local")
                 }
-                && !excluded(&&files[r.file.index()])
+                && !excluded(&&file)
                 && !opts.excluded_lto_symbols.contains(g.name)
                 && !defined_by_library(reference.name)
             {
                 anyhow::bail!(
                     "{kind} symbol `{}' in {} is referenced by DSO",
                     String::from_utf8_lossy(g.name),
-                    files[r.file.index()].name
+                    file.name
                 );
             }
             if !check_excluded || defined_by_library(reference.name) {
