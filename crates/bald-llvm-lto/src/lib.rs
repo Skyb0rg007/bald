@@ -62,6 +62,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// Reject LTO before drivers probe or load an explicitly selected backend.
+    pub fn require_support() -> Result<()> {
+        bald_lto_built::require_lto()
+    }
+
     /// Prepare the selected native bitcode inputs for resolution LTO.
     pub fn native_link<'session, 'input>(
         &'session self,

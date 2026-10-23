@@ -16,8 +16,14 @@ path = "src/main.rs"
 [[bin]]
 name = "bald-wasm-lto"
 path = "src/lto_main.rs"
+required-features = ["lto"]
+
+[features]
+default = ["lto"]
+lto = ["bald-lto-built/lto"]
 
 [dependencies]
+bald-lto-built = { path = "../bald-lto-built", default-features = false }
 bald-wasm-frontend = { path = "../bald-wasm-frontend" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 anyhow.workspace = true

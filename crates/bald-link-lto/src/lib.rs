@@ -195,6 +195,10 @@ fn load_plugin<'link>(
     {
         return Ok(None);
     }
+    anyhow::ensure!(
+        bald_lto::ENABLED,
+        "this Bald was built without LTO support; reinstall with the default `lto` feature"
+    );
     if bald_execution::embedded() {
         return Err(bald_error::unsupported(
             "GNU LTO plugins require LinkOptions::with_isolated_linker for embedded linking",

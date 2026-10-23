@@ -211,6 +211,17 @@ fn failed_builds_and_verification_leave_the_installed_helper_untouched() {
 
 #[test]
 fn rejects_conflicting_options_and_reports_missing_tools() {
+    for pair in [
+        ["--output", "--bundle-dir"],
+        ["--install-dir", "--bundle-dir"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_bald-lto-build"))
+            .args([pair[0], "out", pair[1], "dir"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("mutually exclusive"));
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_bald-lto-build"))
         .args(["--output", "out", "--install-dir", "dir"])
         .output()
@@ -251,6 +262,8 @@ fn cargo_reports_missing_sdk_with_installation_instructions() {
             "--offline",
             "-p",
             "bald-lto-built",
+            "--features",
+            "lto",
             "--manifest-path",
         ])
         .arg(manifest)
@@ -264,19 +277,44 @@ fn cargo_reports_missing_sdk_with_installation_instructions() {
     for text in [
         "cannot build Bald's LLVM LTO helper",
         "missing-llvm-config",
-        "sudo apt-get install clang llvm-dev",
-        "brew install llvm",
-        "scripts/setup-windows.ps1",
         "LLVM_CONFIG",
+        "--no-default-features",
     ] {
         assert!(error.contains(text), "missing {text}: {error}");
+    }
+    for (platform, text) in [
+        ("linux", "sudo apt-get install clang llvm-dev"),
+        ("macos", "brew install llvm"),
+        ("windows", "pacman -S --needed"),
+        (
+            "windows",
+            "$env:LLVM_CONFIG = 'C:/msys64/clang64/bin/llvm-config.exe'",
+        ),
+    ] {
+        assert_eq!(
+            error.contains(text),
+            std::env::consts::OS == platform,
+            "unexpected guidance for {platform}: {error}"
+        );
+    }
+    for redundant in [
+        "C++17",
+        "CXX to its C++ compiler",
+        "scripts/setup-windows.ps1",
+    ] {
+        assert!(!error.contains(redundant), "{error}");
     }
 }
 
 /// `cargo check -p bald-lto-built` with only Rust, a C toolchain for build
 /// scripts and `extra` on PATH (no host LLVM), in `target`.
 #[cfg(unix)]
-fn check_without_host_llvm(target: &Path, extra: Option<&Path>, cxx: Option<&Path>) -> Output {
+fn check_without_host_llvm(
+    target: &Path,
+    extra: Option<&Path>,
+    cxx: Option<&Path>,
+    lto: bool,
+) -> Output {
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let sysroot = Command::new(rustc).arg("--print=sysroot").output().unwrap();
     assert!(sysroot.status.success(), "{sysroot:?}");
@@ -324,39 +362,41 @@ fn check_without_host_llvm(target: &Path, extra: Option<&Path>, cxx: Option<&Pat
     if let Some(cxx) = cxx {
         command.env("CXX", cxx);
     }
+    if lto {
+        command.args(["--features", "lto"]);
+    }
     command.output().unwrap()
 }
 
-/// `cargo install` must work where LLVM is not installed, or only as a static
-/// SDK (LLVM's release tarballs), as the helper only serves non-ELF LTO.
+/// The default linkers enable LTO explicitly. Disabling it must skip SDK
+/// detection even with a broken compiler; enabling it must fail with advice.
 #[cfg(unix)]
 #[test]
-fn cargo_builds_without_a_usable_sdk_unless_one_is_named() {
+fn cargo_requires_a_usable_sdk_only_when_lto_is_enabled() {
     let directory = TempDir::new().unwrap();
-    // PATH isolation cannot hide Homebrew's absolute fallback locations.
-    // The empty candidate search is tested independently in sdk's unit tests.
-    if [
+    if ![
         "/opt/homebrew/opt/llvm/bin/llvm-config",
         "/usr/local/opt/llvm/bin/llvm-config",
     ]
     .iter()
     .any(|path| Path::new(path).is_file())
     {
-        eprintln!("skipping: no-SDK Cargo fixture; absolute Homebrew SDK is installed");
-    } else {
-        let output = check_without_host_llvm(directory.path(), None, None);
-        assert!(output.status.success(), "{output:?}");
-        let warnings = String::from_utf8_lossy(&output.stderr);
-        for text in [
-            "no LLVM development SDK found",
-            "without an embedded LTO helper",
-            "bald-lto-build",
-        ] {
-            assert!(warnings.contains(text), "missing {text}: {warnings}");
-        }
+        let output = check_without_host_llvm(directory.path(), None, None, true);
+        assert!(!output.status.success(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("error: LLVM development files were not found."),
+            "{error}"
+        );
+        assert!(error.contains("--no-default-features"), "{error}");
     }
+    let missing = directory.path().join("missing-cxx");
+    let output = check_without_host_llvm(directory.path(), None, Some(&missing), false);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("LLVM development files were not found.")
+    );
 
-    // An SDK on PATH whose helper cannot be built: a static LLVM.
     let sdk = Sdk::new();
     let bin = sdk.config.parent().unwrap();
     std::fs::write(
@@ -368,28 +408,55 @@ fn cargo_builds_without_a_usable_sdk_unless_one_is_named() {
         b"",
     )
     .unwrap();
-    let output = check_without_host_llvm(directory.path(), Some(bin), None);
-    assert!(output.status.success(), "{output:?}");
-    let warnings = String::from_utf8_lossy(&output.stderr);
-    for text in [
-        "cannot build the LTO helper",
-        "use a shared LLVM SDK",
-        "without an embedded LTO helper",
-    ] {
-        assert!(warnings.contains(text), "missing {text}: {warnings}");
-    }
-
-    // Naming the compiler makes the same failure an error.
-    let output = check_without_host_llvm(
-        directory.path(),
-        Some(bin),
-        Some(&bin.join(format!("clang++{}", std::env::consts::EXE_SUFFIX))),
-    );
+    let output = check_without_host_llvm(directory.path(), Some(bin), None, true);
     assert!(!output.status.success(), "{output:?}");
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("use a shared LLVM SDK"), "{error}");
     assert!(
         error.contains("cannot build Bald's LLVM LTO helper"),
         "{error}"
+    );
+    let output = check_without_host_llvm(directory.path(), Some(bin), Some(&missing), false);
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn the_llvm_sdk_abi_selects_the_compiler_flags() {
+    let sdk = Sdk::new();
+    for host in ["x86_64-w64-windows-gnu", "x86_64-pc-windows-msvc"] {
+        success(
+            sdk.command()
+                .env("BALD_MOCK_HOST", host)
+                .arg("--output")
+                .arg(sdk.dir.path().join("adapter"))
+                .output()
+                .unwrap(),
+        );
+        let flags = std::fs::read_to_string(&sdk.log).unwrap();
+        let msvc = host.ends_with("msvc");
+        assert_eq!(
+            flags.lines().any(|flag| flag == "-fms-runtime-lib=dll"),
+            msvc,
+            "{flags}"
+        );
+        assert_eq!(flags.contains("LLVM-23.lib"), msvc, "{flags}");
+        assert_eq!(
+            flags.lines().any(|flag| flag == "-lLLVM-23"),
+            !msvc,
+            "{flags}"
+        );
+        assert!(!flags.lines().any(|flag| flag == "-rpath"), "{flags}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn msys2_liblto_is_found_in_the_sdk_bin_directory() {
+    let sdk = Sdk::new();
+    let library = sdk.config.parent().unwrap().join("libLTO.dll");
+    std::fs::copy(&sdk.helper, &library).unwrap();
+    assert_eq!(
+        bald_lto_build_lib::sdk::library(&sdk.config.clone().into_os_string()).unwrap(),
+        library.canonicalize().unwrap()
     );
 }

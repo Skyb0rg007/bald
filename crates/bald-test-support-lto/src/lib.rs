@@ -66,7 +66,11 @@ pub fn llvm_config(arg: &str) -> String {
 pub fn llvm_toolchain() -> (PathBuf, PathBuf) {
     let bin = PathBuf::from(llvm_config("--bindir"));
     let lib = if cfg!(windows) {
-        bin.join("LTO.dll")
+        ["LTO.dll", "libLTO.dll"]
+            .iter()
+            .map(|name| bin.join(name))
+            .find(|path| path.is_file())
+            .expect("SDK has neither LTO.dll nor libLTO.dll")
     } else {
         PathBuf::from(llvm_config("--libdir")).join(if cfg!(target_os = "macos") {
             "libLTO.dylib"

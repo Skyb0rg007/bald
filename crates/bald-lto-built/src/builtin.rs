@@ -124,10 +124,14 @@ pub fn create_private(path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "lto")]
     use super::{HELPER, helper, library, materialize};
+    #[cfg(feature = "lto")]
     use bald_dynamic_library::library::DynamicLibrary;
+    #[cfg(feature = "lto")]
     use std::ffi::c_char;
 
+    #[cfg(feature = "lto")]
     #[test]
     fn extracts_and_reuses_the_compiled_helper_and_matches_llvm() -> anyhow::Result<()> {
         assert!(helper("LLVM version 0.0.0").unwrap().is_none());

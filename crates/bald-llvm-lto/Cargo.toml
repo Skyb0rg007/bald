@@ -7,7 +7,12 @@ description.workspace = true
 version = "1.0.0"
 edition = "2021"
 
+[features]
+default = []
+lto = ["bald-lto-built/lto"]
+
 [dependencies]
+bald-lto-built = { path = "../bald-lto-built" }
 bald-llvm-lto-capi = { path = "../bald-llvm-lto-capi" }
 bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
 bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }

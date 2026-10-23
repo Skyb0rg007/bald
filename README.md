@@ -40,22 +40,64 @@ cargo install --locked --git https://github.com/kevinheavey/bald bald
 | `bald-wasm` | `bald-wasm` and `bald-wasm-lto` | WebAssembly |
 | `bald-lto-build` (internal tooling) | `bald-lto-build` | Builds the LTO helper (below) |
 
-**No LLVM is needed** to build or to link objects: the build needs only Rust
-and the C toolchain Rust links with. Without an LLVM development SDK the
-build warns that it embeds no LTO helper. That matters only for LTO:
+The default `lto` feature enables link-time optimization. For `bald`,
+`bald-macho`, `bald-pe` and `bald-wasm`, install a shared LLVM development SDK
+and a C++17 compiler before running Cargo:
 
-- ELF LTO loads the compiler's plugin, as GNU ld does: LLVMgold for clang
-  (`llvm-<N>-linker-tools` on Debian and Ubuntu), `liblto_plugin` for GCC.
-- WebAssembly, PE/COFF and Mach-O LTO load the compiler's libLTO and a helper
-  built against the same LLVM. A build that finds a shared LLVM SDK and
-  clang++ (`sudo apt-get install clang llvm-dev`, `brew install llvm`) embeds
-  one. Otherwise, the first LTO link builds one into the user's cache when
-  that LLVM's development files and clang++ are installed; failing that, the
-  error gives the `bald-lto-build --llvm-config ... --install-dir ...`
-  command to run (install it with `cargo install --locked --git
-  https://github.com/kevinheavey/bald bald-lto-build`). Mach-O without a
-  helper uses libLTO alone, as Xcode's ld does. See
-  [LTO.md](crates/bald-wasm/LTO.md).
+- Debian/Ubuntu: `sudo apt-get install clang llvm-dev`.
+- macOS: `brew install llvm`; Xcode alone does not supply the required SDK.
+- Windows: install [MSYS2](https://www.msys2.org/) and its CLANG64 SDK as shown
+  below. These are prebuilt packages; Bald compiles only its small adapter.
+
+Cargo builds and embeds the matching LTO helper from source. A missing or
+unusable SDK fails the build with installation instructions. `LLVM_CONFIG`
+selects its `llvm-config`; `CXX` overrides the C++ compiler.
+
+On Windows, run this in the MSYS2 CLANG64 terminal:
+
+```sh
+pacman -S --needed mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-llvm
+```
+
+Then select the SDK in PowerShell and install Bald with the usual Rust toolchain
+(including the MSVC host):
+
+```powershell
+$env:LLVM_CONFIG = 'C:/msys64/clang64/bin/llvm-config.exe'
+cargo install --locked --git https://github.com/kevinheavey/bald bald
+```
+
+Adjust the prefix for your MSYS2 installation. Cargo finds that SDK's `clang++`
+automatically; a `CXX` override must match the SDK's C++ ABI. Bald uses MSYS2's
+shared LLVM and `libLTO.dll`, which must remain installed for LTO. The standard
+LLVM Windows installer alone does not supply this SDK. The existing
+`scripts/setup-windows.ps1` source-built MSVC SDK remains an alternative for
+development hosts.
+
+For ordinary object linking without LTO, no LLVM installation is needed:
+
+```sh
+cargo install --locked --git https://github.com/kevinheavey/bald bald --no-default-features
+```
+
+`--no-default-features` disables both LLVM LTO and ELF's GNU linker-plugin LTO
+(including GCC). Bitcode inputs and attempts to run LTO plugins report that
+the linker was built without LTO support. This feature controls LTO inputs;
+it does not change Rust's optimization settings when compiling Bald itself.
+The opt-out also omits the `bald-wasm-lto` worker
+when installing `bald-wasm`. The embedding libraries expose the same default
+`lto` feature; use `default-features = false` in their Cargo dependency entries
+to disable it. As with other Cargo features, another dependency requesting
+`lto` enables it for that build.
+
+The standalone `bald-elf` linker is an exception to the SDK requirement: its
+LTO support loads the compiler's GNU linker plugin (LLVMgold for Clang or
+`liblto_plugin` for GCC), and does not build the C++ helper. Its default `lto`
+feature therefore needs no LLVM development SDK.
+
+For Wasm, PE and Mach-O LTO, LLVM's runtime remains an external dependency.
+The embedded helper serves the build SDK; using another LLVM may require
+building a matching helper. See [LTO.md](crates/bald-wasm/LTO.md).
 
 `bald` and the standalone native linkers are dynamically linked and load
 LLVM libraries and GNU linker plugins in their own processes.
@@ -188,21 +230,20 @@ development SDK with a C++17 compiler first:
 
 - Debian/Ubuntu: `sudo apt-get install clang llvm-dev`.
 - macOS: `brew install llvm` (Cargo also detects Homebrew's keg-only LLVM).
-- Windows: run `scripts/setup-windows.ps1`, then load `scripts/windows-env.ps1`.
-  The standard LLVM installer alone does not expose the shared runtime required
-  by our helper; setup builds a suitable SDK.
+- Windows: use the prebuilt MSYS2 CLANG64 SDK described under
+  [Installing](#installing), or run `scripts/setup-windows.ps1` and load
+  `scripts/windows-env.ps1` to build a pinned MSVC SDK for development.
 
 Set `LLVM_CONFIG=/path/to/llvm-config` to select an SDK and `CXX=/path/to/clang++`
-to override its compiler. Without an SDK, or with one the helper cannot be
-built against (a static LLVM such as LLVM's release archives, or no clang++),
-the build warns and embeds no helper; ELF LTO, which loads the compiler's
-plugin, is unaffected. Setting `LLVM_CONFIG` or `CXX` makes such a failure an
-error with installation instructions instead. Cargo compiles the helper automatically and embeds
-it in the linker; no separate helper build command is needed. LLVM's shared
-libraries remain runtime dependencies. Build Bald natively on its host; it can
-still link programs for other supported targets. A cross build (or a
-`cargo check --target` for another host) embeds no helper and warns; that
-Bald finds an installed helper or takes `--lto-adapter`.
+to override its compiler. With the default `lto` feature, missing development
+files, a static-only LLVM installation, or a helper build failure stops the
+build with prerequisite instructions. `--no-default-features` skips LLVM SDK
+discovery and helper compilation, including when those environment variables
+are set. Cargo compiles the helper automatically and embeds it in the linker;
+no separate helper build command is needed. LLVM's shared libraries remain
+runtime dependencies. Build Bald natively on its host; it can still link
+programs for other supported targets. Cross-compiling Bald itself requires
+`--no-default-features`; an LTO-enabled linker must be built on its host.
 
 Python, CMake and Ninja are not required by `cargo build` against an installed
 SDK. Building LLVM itself and running the broader developer tooling have

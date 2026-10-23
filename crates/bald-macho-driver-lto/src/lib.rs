@@ -21,6 +21,7 @@ pub fn run_lto<'link>(
     if state.bitcode.is_empty() && state.bitcode_members.is_empty() {
         return Ok(());
     }
+    Session::require_support()?;
     let settings = settings::settings(request.options)?;
     let index_only = settings.adapter.index_only;
     let mut unsupported_apple = None;

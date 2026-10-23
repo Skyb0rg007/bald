@@ -29,8 +29,7 @@ use std::{cell::Cell, ptr};
 #[cfg(windows)]
 struct OwnedFd;
 
-// --- plugin-api.h constants -------------------------------------------------
-
+pub const ENABLED: bool = cfg!(feature = "lto");
 const LDPS_OK: c_int = 0;
 const LDPS_NO_SYMS: c_int = 1;
 const LDPS_ERR: c_int = 3;
@@ -58,8 +57,6 @@ const LDPT_GET_VIEW: c_int = 18;
 const LDPT_GET_SYMBOLS_V2: c_int = 25;
 const LDPT_GET_SYMBOLS_V3: c_int = 28;
 const LDPT_GET_WRAP_SYMBOLS: c_int = 32;
-
-// --- ABI structs -------------------------------------------------------------
 
 #[repr(C)]
 struct LdPluginInputFile {
@@ -499,8 +496,6 @@ fn report_message(level: c_int, text: String) -> c_int {
     LDPS_OK
 }
 
-// --- host API ------------------------------------------------------------------
-
 #[cfg(all(test, unix))]
 use bald_lto_input_fd::anon_fd;
 #[cfg(unix)]
@@ -574,6 +569,11 @@ impl<'link> LtoPlugin<'link> {
         input_fd_policy: InputFdPolicy,
         wrap: &[String],
     ) -> Result<LtoPlugin<'link>> {
+        if !ENABLED {
+            bail!(
+                "this Bald was built without LTO support; reinstall with the default `lto` feature"
+            );
+        }
         if bald_execution::embedded() {
             return Err(bald_error::unsupported(
                 "GNU LTO plugins require an isolated linker process for embedded linking",
@@ -591,7 +591,6 @@ impl<'link> LtoPlugin<'link> {
         if dl.is_null() {
             bail!("cannot dlopen LTO plugin {path}");
         }
-        // Own the handle immediately so every subsequent `?` path closes it.
         let mut plugin = LtoPlugin {
             dl,
             claims: Claims::default(),
@@ -607,7 +606,7 @@ impl<'link> LtoPlugin<'link> {
             _session: session,
         };
         let onload_name = CString::new("onload")?;
-        // SAFETY: `dl` is live and `onload_name` is NUL-terminated.
+        // SAFETY: both the library and the NUL-terminated name are live.
         let onload = unsafe { libc::dlsym(dl, onload_name.as_ptr()) };
         if onload.is_null() {
             bail!("{path}: no onload entry point");

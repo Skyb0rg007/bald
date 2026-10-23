@@ -8,6 +8,7 @@ version = "1.0.0"
 edition = "2021"
 
 [dependencies]
+bald-lto-built = { path = "../bald-lto-built" }
 bald-execution = { path = "../bald-execution" }
 bald-error = { path = "../bald-error" }
 bald-sha256 = { path = "../bald-sha256" }

@@ -6,6 +6,8 @@ pub struct Options {
     pub cxx: Option<OsString>,
     pub output: Option<PathBuf>,
     pub install_dir: Option<PathBuf>,
+    /// Publish a helper-only catalog for an installed Bald release.
+    pub bundle_dir: Option<PathBuf>,
     /// A directory of helper sources; `None` writes out the ones carried in
     /// this program, so an installed tool needs no source checkout.
     pub sources: Option<PathBuf>,
@@ -25,6 +27,7 @@ impl Options {
             cxx: None,
             output: None,
             install_dir: None,
+            bundle_dir: None,
             sources: None,
             quiet: false,
         };
@@ -40,7 +43,7 @@ impl Options {
             ensure!(
                 matches!(
                     name,
-                    "--llvm-config" | "--cxx" | "--output" | "--install-dir"
+                    "--llvm-config" | "--cxx" | "--output" | "--install-dir" | "--bundle-dir"
                 ),
                 "unknown option {name}"
             );
@@ -53,12 +56,21 @@ impl Options {
                 "--cxx" => options.cxx = Some(value),
                 "--output" => options.output = Some(value.into()),
                 "--install-dir" => options.install_dir = Some(value.into()),
+                "--bundle-dir" => options.bundle_dir = Some(value.into()),
                 _ => bail!("unknown option {name}"),
             }
         }
         ensure!(
-            options.output.is_none() || options.install_dir.is_none(),
-            "--output and --install-dir are mutually exclusive"
+            [
+                options.output.is_some(),
+                options.install_dir.is_some(),
+                options.bundle_dir.is_some()
+            ]
+            .into_iter()
+            .filter(|selected| *selected)
+            .count()
+                <= 1,
+            "--output, --install-dir and --bundle-dir are mutually exclusive"
         );
         Ok(Action::Build(options))
     }
