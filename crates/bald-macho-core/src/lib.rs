@@ -188,15 +188,14 @@ pub fn chained_fixups_by_default(arch: Arch, (platform, minos, _): (u32, u32, u3
     }
 }
 
-/// The symbols an executable's entry may be, best first. `-e` names one
-/// exactly, as ld64 reads it, or else as a C name. Without it, a C
-/// `_start`, `_main`, or their assembly spellings. An explicit entry never
-/// falls back to these.
-pub fn entry_candidates(entry: &str) -> Vec<String> {
+/// Entry spellings, in preference order. Defaults name the ABI entry exactly.
+pub fn entry_candidates(entry: &str, static_executable: bool) -> Vec<String> {
     if entry.is_empty() {
-        ["__start", "_main", "_start", "main"]
-            .map(String::from)
-            .to_vec()
+        vec![String::from(if static_executable {
+            "start"
+        } else {
+            "_main"
+        })]
     } else {
         vec![entry.to_string(), format!("_{entry}")]
     }
@@ -257,6 +256,8 @@ pub struct HeaderOptions {
     /// Commands holding only a string, as (cmd, string): LC_SUB_CLIENT,
     /// LC_DYLD_ENVIRONMENT.
     pub string_commands: Vec<(u32, String)>,
+    /// Segment protection overrides, including the header-bearing __TEXT.
+    pub segment_protections: Vec<(String, i32, i32)>,
     /// `-data_const` (lld's sections move to __DATA_CONST) or
     /// `-no_data_const` (nothing does); without either, `data_const_default`.
     pub data_const: Option<bool>,

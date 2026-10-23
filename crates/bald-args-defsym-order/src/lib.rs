@@ -114,7 +114,7 @@ fn prepend_assignments(sections: &mut Sections, preceding: Vec<Assign>) {
     let count = preceding.len();
     let mut commands: Vec<_> = preceding.into_iter().map(Command::Assign).collect();
     commands.append(&mut sections.commands);
-    sections.commands = commands;
+    sections.replace_commands(commands);
     for insert in &mut sections.inserts {
         insert.end += count;
     }
@@ -278,6 +278,10 @@ mod tests {
         assert_eq!(assignments[0], ("x", &Expr::Num(0x800)));
         assert_eq!(assignments[1].0, "x");
         assert_ne!(assignments[1].1, &Expr::Num(0x900));
+        assert!(matches!(
+            sections.place("input.o", b".text", 6),
+            Some(bald_script_sections::Place::Into { name: b".text", .. })
+        ));
     }
 
     #[test]

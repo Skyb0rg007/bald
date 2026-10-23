@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-state = { path = "../bald-layout-script-state" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-error = { path = "../bald-error" }

@@ -404,6 +404,7 @@ fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> M
         compatibility_version: inlined.compatibility_version,
         current_version: inlined.current_version,
         inlined: Vec::new(),
+        allowable_clients: Vec::new(),
     }
 }
 
@@ -560,6 +561,7 @@ mod tests {
             current_version: 0x1_0000,
             own_exports: exports.len(),
             inlined: Vec::new(),
+            allowable_clients: Vec::new(),
         }
     }
 

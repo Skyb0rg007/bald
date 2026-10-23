@@ -76,6 +76,14 @@ fn run(
     // null-link fast path).
     let arguments = bald_response::Arguments::load()?;
     let argv: Vec<&str> = arguments.iter().collect();
+    if let Some(result) = bald_lto_index::maybe_run_worker(&argv) {
+        if let Err(error) = result {
+            eprintln!("bald: ThinLTO index backend: {error:#}");
+            std::process::exit(1);
+        }
+        std::process::exit(0);
+    }
+
     // mold's `bald -run COMMAND...`: does not return when it runs.
     bald_run_wrapper::exec_if_requested(argv.first().copied())
         .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;

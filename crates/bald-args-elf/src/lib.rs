@@ -480,6 +480,7 @@ pub struct LinkingArgs {
     pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
     /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
     /// or LLVM's LLVMgold.so).
+    pub plugins: Vec<(String, Vec<String>)>,
     pub plugin: Option<String>,
     /// Plugin options in command-line order, including `-mllvm` and `--lto-O` aliases.
     pub plugin_opts: Vec<String>,

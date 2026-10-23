@@ -396,7 +396,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     let combined_data = if pic_templates || opts.pie {
         output_segments
             .iter()
-            .any(|s| s.runtime.index.is_some() && !s.runtime.tls)
+            .any(|s| s.runtime.index.is_some() && !(pic_templates && s.runtime.tls))
     } else {
         data_end != 0
     };

@@ -13,5 +13,9 @@ edition.workspace = true
 name = "sysv_hash"
 harness = false
 
+[[bench]]
+name = "gnu_cstr"
+harness = false
+
 [lints]
 workspace = true

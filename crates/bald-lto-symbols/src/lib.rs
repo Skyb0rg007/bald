@@ -52,6 +52,7 @@ pub fn apply_visibility<'link>(
                     // SAFETY: member bytes and summary belong to link storage.
                     RawInput::Member(unsafe {
                         arena.boxed_borrowed(MemberUnit {
+                            has_deplibs: summary.has_deplibs,
                             name,
                             data,
                             syms: summary.symbols,

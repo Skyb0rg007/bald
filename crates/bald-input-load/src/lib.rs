@@ -7,7 +7,6 @@ use bald_memory_advice::pages::input_discard_chunks;
 use memmap2::Mmap;
 #[cfg(target_os = "linux")]
 use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -39,7 +38,7 @@ pub struct InputContext<'a> {
     lld: bool,
     storage: &'a LinkStorage,
     cache: cache::CacheRecorder<'a>,
-    dependencies: Mutex<Vec<PathBuf>>,
+    dependencies: bald_input_cache_notes::dependencies::Ledger,
     record_dependencies: bool,
     /// The `SEARCH_DIR`s of the scripts read as inputs, by the script's
     /// rank: GNU ld adds them to its path, for DT_NEEDED entries too.
@@ -80,7 +79,7 @@ impl<'a> InputContext<'a> {
             lld: false,
             storage,
             cache,
-            dependencies: Mutex::new(Vec::new()),
+            dependencies: bald_input_cache_notes::dependencies::Ledger::new(record_dependencies),
             record_dependencies,
             search_dirs: Mutex::new(Vec::new()),
             verbose,
@@ -373,9 +372,7 @@ impl<'a> InputContext<'a> {
     /// Restore dependency reporting when a backend reuses a cached input ledger.
     pub fn record_cached_dependency(&self, path: &Path) {
         if self.record_dependencies {
-            self.dependencies
-                .lock_ignoring_poison()
-                .push(path.to_path_buf());
+            self.dependencies.record(path);
         }
     }
 
@@ -387,14 +384,7 @@ impl<'a> InputContext<'a> {
         }
     }
     pub fn record_dependency_notes(&self, data: &[u8], at: usize) {
-        if !self.record_dependencies {
-            return;
-        }
-        if let Some(notes) = bald_input_cache_notes::DecodedCacheNotes::decode(data, at) {
-            for note in notes.into_notes() {
-                self.record_cached_dependency(Path::new(note.path));
-            }
-        }
+        self.dependencies.restore(data, at);
     }
 
     /// Drop `paths` from the dependencies: files a plugin generated during
@@ -402,21 +392,27 @@ impl<'a> InputContext<'a> {
     /// are gone once it ends. GNU ld leaves them out too.
     pub fn forget_dependencies(&self, paths: &[PathBuf]) {
         if self.record_dependencies && !paths.is_empty() {
-            self.dependencies
-                .lock_ignoring_poison()
-                .retain(|path| !paths.contains(path));
+            self.dependencies.forget(paths);
         }
     }
 
-    /// Every path opened by this invocation, first occurrence only.
+    /// Start an ordered batch; a parallel input's index orders its expansions.
+    pub fn begin_dependency_batch(&self) -> usize {
+        self.dependencies.begin_batch()
+    }
+
+    #[inline]
+    pub fn note_dependency_order(&self, path: &Path, group: (usize, usize)) {
+        if self.record_dependencies {
+            let mapped = self.remap.as_ref().and_then(|remap| remap(path));
+            self.dependencies
+                .note(mapped.as_deref().unwrap_or(path), group);
+        }
+    }
+
+    /// Every opened path once, in input order followed by other discovered paths.
     pub fn dependencies(&self) -> Vec<PathBuf> {
-        let mut seen = FxHashSet::default();
-        self.dependencies
-            .lock_ignoring_poison()
-            .iter()
-            .filter(|path| seen.insert((*path).clone()))
-            .cloned()
-            .collect()
+        self.dependencies.snapshot()
     }
 
     pub fn verbose(&self) -> bool {
@@ -676,10 +672,7 @@ fn mmap_opened_hinted<'link>(
     size_hint: Option<usize>,
 ) -> Result<(&'link [u8], Option<u64>)> {
     if context.record_dependencies {
-        context
-            .dependencies
-            .lock_ignoring_poison()
-            .push(path.to_path_buf());
+        context.dependencies.record(path);
     }
     if context.verbose {
         eprintln!("bald: attempt to open {} succeeded", path.display());

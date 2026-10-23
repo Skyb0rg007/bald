@@ -209,6 +209,7 @@ dependencies = [
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
+ "bald-pool-policy",
 ]
 
 [[package]]
@@ -950,6 +951,7 @@ dependencies = [
  "bald-binary-read",
  "bald-binary-write",
  "bald-input-name",
+ "rustc-hash",
 ]
 
 [[package]]

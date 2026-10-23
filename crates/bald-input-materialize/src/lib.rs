@@ -69,6 +69,7 @@ fn materialize_one<'link>(
                 // SAFETY: metadata teardown does not read borrowed input.
                 Ok(LoadedFile::Lazy(storage.with_arena(|arena| unsafe {
                     arena.boxed_borrowed(MemberUnit {
+                        has_deplibs: scan.has_deplibs,
                         name,
                         archive_name_len: u.archive_name_len,
                         rank: u.rank,

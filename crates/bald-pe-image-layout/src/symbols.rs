@@ -404,7 +404,7 @@ pub fn import_addresses(prepared: &Prepared<'_>) -> ImportAddresses {
         .map(|(name, &offset)| (name.clone(), idata_rva + offset))
         .collect();
     if let Some(layout) = prepared.delay_layout {
-        let rva = prepared.outsecs[layout.data.index()].rva;
+        let rva = prepared.outsecs[layout.writable.index()].rva + layout.writable_off;
         slots.extend(
             prepared
                 .delay_plan

@@ -22,7 +22,7 @@ fn demangle_renders_cpp_symbols_in_diagnostics() {
         "int missing(int);\nint main(){ return missing(42); }\n",
     );
 
-    let (_, raw) = t.link_to("missing-raw.out", &[&missing], &["-static"]);
+    let (_, raw) = t.link_to("missing-raw.out", &[&missing], &["-static", "-e", "_main"]);
     assert!(!raw.status.success(), "an undefined C++ symbol linked");
     let raw = String::from_utf8_lossy(&raw.stderr);
     assert!(
@@ -33,7 +33,7 @@ fn demangle_renders_cpp_symbols_in_diagnostics() {
     let (_, readable) = t.link_to(
         "missing-readable.out",
         &[&missing],
-        &["-demangle", "-static"],
+        &["-demangle", "-static", "-e", "_main"],
     );
     assert!(!readable.status.success(), "an undefined C++ symbol linked");
     let readable = String::from_utf8_lossy(&readable.stderr);
@@ -45,7 +45,7 @@ fn demangle_renders_cpp_symbols_in_diagnostics() {
     let a = t.cc("duplicate-a.cpp", "int duplicate(int x){ return x + 1; }\n");
     let b = t.cc("duplicate-b.cpp", "int duplicate(int x){ return x + 2; }\n");
     for (label, extra) in [
-        ("final", &["-demangle", "-static"][..]),
+        ("final", &["-demangle", "-static", "-e", "_main"][..]),
         ("partial", &["-r", "-demangle"][..]),
     ] {
         let (_, output) = t.link_to(&format!("duplicate-{label}.out"), &[&a, &b], extra);
@@ -489,7 +489,7 @@ fn ld64_map_and_demangle_reach_the_macho_link() {
     let (_, output) = t.link_to(
         "mapped.out",
         &[&program],
-        &["-map", &map_arg, "-demangle", "-static"],
+        &["-map", &map_arg, "-demangle", "-static", "-e", "_main"],
     );
     assert!(
         output.status.success(),
@@ -506,7 +506,7 @@ fn ld64_map_and_demangle_reach_the_macho_link() {
     let (_, output) = t.link_to(
         "missing-mapped.out",
         &[&missing],
-        &["-map", &map_arg, "-demangle", "-static"],
+        &["-map", &map_arg, "-demangle", "-static", "-e", "_main"],
     );
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "an undefined C++ symbol linked");
@@ -535,9 +535,13 @@ fn misaligned_scaled_pageoff12_is_an_error() {
         )
     };
     let aligned = t.cc("aligned.s", &source(8));
-    t.link_to_ok("aligned.out", &[&aligned], &["-static"]);
+    t.link_to_ok("aligned.out", &[&aligned], &["-static", "-e", "_main"]);
     let misaligned = t.cc("misaligned.s", &source(3));
-    let (_, output) = t.link_to("misaligned.out", &[&misaligned], &["-static"]);
+    let (_, output) = t.link_to(
+        "misaligned.out",
+        &[&misaligned],
+        &["-static", "-e", "_main"],
+    );
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
         !output.status.success() && error.contains("is not 8-byte aligned"),
