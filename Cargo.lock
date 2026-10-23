@@ -2296,6 +2296,7 @@ name = "bald-incremental-graph"
 version = "1.0.0"
 dependencies = [
  "bald-relink-reuse",
+ "rustc-hash",
  "serde",
  "serde_json",
 ]

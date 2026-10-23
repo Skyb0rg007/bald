@@ -1,8 +1,8 @@
 //! Persistent monotone reachability, including deletion of edges and cycles.
 //! Recompute the downstream cone in the union of the previous/current graph.
 use bald_relink_reuse::{Key, Session};
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 pub type Id = [u8; 16];
 #[derive(Serialize, Deserialize)]
 struct Node {
@@ -42,12 +42,7 @@ pub fn solve(
 ) -> Result {
     assert_eq!(ids.len(), edges.len());
     assert_eq!(ids.len(), roots.len());
-    let indices: BTreeMap<_, _> = ids
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(i, id)| (id, i))
-        .collect();
+    let indices: FxHashSet<_> = ids.iter().copied().collect();
     // Duplicate identities must never inherit an unrelated node's state.
     let unique = indices.len() == ids.len();
     let mut key = Key::default();
@@ -59,7 +54,7 @@ pub fn solve(
         .and_then(|s| s.probe(key))
         .and_then(|b| serde_json::from_slice::<Vec<Node>>(&b).ok())
         .unwrap_or_default();
-    let (nodes, reused) = update(&previous, ids, edges, roots);
+    let (nodes, reused) = update_indexed(&previous, ids, edges, roots, &indices);
     let live = nodes.iter().map(|n| n.live).collect();
     if let Some(session) = session.filter(|_| unique)
         && let Ok(bytes) = serde_json::to_vec(&nodes)
@@ -74,15 +69,28 @@ pub fn solve(
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 fn update(
     previous: &[Node],
     ids: &[Id],
     edges: &[Vec<usize>],
     roots: &[bool],
 ) -> (Vec<Node>, usize) {
-    let indices: BTreeMap<_, _> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let indices = ids.iter().copied().collect();
+    update_indexed(previous, ids, edges, roots, &indices)
+}
+
+// These indexes are queried only by ID; no iteration order contributes to
+// the result. Nodes and edges retain their explicit input/canonical order.
+fn update_indexed(
+    previous: &[Node],
+    ids: &[Id],
+    edges: &[Vec<usize>],
+    roots: &[bool],
+    indices: &FxHashSet<Id>,
+) -> (Vec<Node>, usize) {
     let unique = indices.len() == ids.len();
-    let old: BTreeMap<_, _> = previous.iter().map(|node| (node.id, node)).collect();
+    let old: FxHashMap<_, _> = previous.iter().map(|node| (node.id, node)).collect();
     let mut nodes: Vec<_> = ids
         .iter()
         .enumerate()
@@ -98,11 +106,11 @@ fn update(
             }
         })
         .collect();
-    let mut union = BTreeMap::<Id, Vec<Id>>::new();
+    let mut union = FxHashMap::<Id, Vec<Id>>::default();
     let mut changed = Vec::new();
     for node in previous {
         union.entry(node.id).or_default().extend(&node.edges);
-        if !indices.contains_key(&node.id) {
+        if !indices.contains(&node.id) {
             changed.push(node.id);
         }
     }
@@ -115,7 +123,7 @@ fn update(
             changed.push(node.id);
         }
     }
-    let mut dirty = BTreeSet::new();
+    let mut dirty = FxHashSet::default();
     while let Some(id) = changed.pop() {
         if dirty.insert(id) {
             changed.extend(union.get(&id).into_iter().flatten().copied());
