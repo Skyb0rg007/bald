@@ -191,8 +191,10 @@ pub fn parse(
                 "invalid response-file quoting"
             ),
             "--Map" | "-Map" => {
-                opts.map = Some(value()?.into());
-                opts.print_map = false;
+                let path = value()?;
+                if !opts.print_map {
+                    opts.map = Some(path.into());
+                }
             }
             "--print-map" | "-M" => {
                 opts.print_map = true;
@@ -311,13 +313,12 @@ pub fn parse(
             "--lto-obj-path" => opts.lto_object = Some(value()?.into()),
             "--thinlto-jobs" => {
                 let jobs = value()?;
-                opts.lto_threads = Some(if jobs == "all" {
-                    std::thread::available_parallelism()?.get()
+                opts.lto_threads = if jobs == "all" {
+                    Some(std::thread::available_parallelism()?.get())
                 } else {
                     let n = jobs.parse().context("invalid ThinLTO job count")?;
-                    ensure!(n > 0, "ThinLTO job count must be positive");
-                    n
-                });
+                    (n != 0).then_some(n)
+                };
             }
             "--lto-library" => opts.lto_library = Some(value()?.into()),
             "--lto-backend" => opts.lto_backend = Some(value()?.into()),
