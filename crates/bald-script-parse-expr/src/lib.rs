@@ -635,7 +635,6 @@ impl<'a> ExprParser for Parser<'a> {
         }
         match self.peek() {
             Some(b) if b.is_ascii_digit() => return self.number(),
-            // `$1f` is hex; `$name` is a symbol.
             Some(b'$')
                 if bald_script_number::scan_for(&self.src[self.pos..], self.st.lld)?.is_some() =>
             {
@@ -649,6 +648,16 @@ impl<'a> ExprParser for Parser<'a> {
             return Ok(Expr::Dot);
         }
         if self.peek() != Some(b'(') {
+            if self.st.lld
+                && name.len() > 1
+                && matches!(name.as_bytes().last(), Some(b'h' | b'H'))
+                && name.as_bytes()[..name.len() - 1]
+                    .iter()
+                    .all(u8::is_ascii_hexdigit)
+                && let Some((value, _)) = bald_script_number::scan_for(name.as_bytes(), true)?
+            {
+                return Ok(Expr::Num(value));
+            }
             return Ok(match name.as_str() {
                 "SIZEOF_HEADERS" | "sizeof_headers" => Expr::SizeOfHeaders,
                 _ => Expr::Sym(name),
@@ -657,9 +666,7 @@ impl<'a> ExprParser for Parser<'a> {
         self.call(name)
     }
 
-    /// `name(...)`, a built-in function. Apart from `primary` so that the
-    /// many temporaries of its arms stay out of the frame every level of
-    /// parenthesis nesting pays for.
+    /// Built-in calls stay out of the frame each parenthesis level pays for.
     #[inline(never)]
     fn call(&mut self, name: String) -> Result<Expr> {
         match name.as_str() {
