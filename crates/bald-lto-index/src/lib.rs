@@ -57,6 +57,12 @@ impl<'link> Plan<'link> {
         if !emit && !only {
             return None;
         }
+        // Keep existing index-only links on the plugin's direct exit path.
+        // A separate host is needed only to rewrite a native-prefix file list
+        // or to continue linking after the index backend exits.
+        if only && (native.is_none() || list.is_none()) {
+            return None;
+        }
         let mut worker_options = options.clone();
         if !only {
             worker_options.push("thinlto-index-only".to_owned());
@@ -188,6 +194,7 @@ fn worker(path: &Path) -> Result<()> {
         kind,
         InputFdPolicy::RetainThroughFinish,
         &wrap,
+        None,
     )?;
     let mut resolutions = Vec::new();
     for _ in 0..request.number()? {

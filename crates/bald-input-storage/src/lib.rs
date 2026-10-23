@@ -18,6 +18,7 @@ pub struct LinkStorage {
 #[derive(Default)]
 struct ParsePolicy {
     gc_names: AtomicBool,
+    dependent_libraries: AtomicBool,
 }
 
 impl LinkStorage {
@@ -53,6 +54,15 @@ impl LinkStorage {
     #[inline]
     pub fn gc_names_enabled(&self) -> bool {
         self.parse.gc_names.load(Ordering::Relaxed)
+    }
+
+    pub fn note_dependent_libraries(&self) {
+        self.parse
+            .dependent_libraries
+            .store(true, Ordering::Relaxed);
+    }
+    pub fn has_dependent_libraries(&self) -> bool {
+        self.parse.dependent_libraries.load(Ordering::Relaxed)
     }
 }
 

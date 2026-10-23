@@ -423,13 +423,11 @@ pub fn append_dependent_libraries<'link>(
     raw: &mut Vec<RawInput<'link>>,
 ) -> Result<()> {
     if !args.elf.linking.dependent_libraries
-        || !raw.iter().any(|unit| match unit {
-            RawInput::Object(object) => object.has_deplibs,
-            RawInput::Member(member) => member.has_deplibs,
-            RawInput::Lto(unit) => bald_llvm_deplibs::dependent_libraries(unit.data)
-                .is_some_and(|names| !names.is_empty()),
-            _ => false,
-        })
+        || !(input_context.storage().has_dependent_libraries()
+            || raw.iter().any(|unit| match unit {
+                RawInput::Object(object) => object.has_deplibs,
+                _ => false,
+            }))
     {
         return Ok(());
     }

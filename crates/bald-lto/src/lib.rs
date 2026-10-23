@@ -524,7 +524,7 @@ pub struct LtoPlugin<'link> {
     /// those pointers to their real Rust owner without changing their layout.
     _input_lifetime: std::marker::PhantomData<&'link [u8]>,
     /// This link's turn with the plugin; released after teardown.
-    _session: std::sync::MutexGuard<'static, ()>,
+    _session: std::rc::Rc<std::sync::MutexGuard<'static, ()>>,
 }
 
 impl<'link> LtoPlugin<'link> {
@@ -563,6 +563,7 @@ impl<'link> LtoPlugin<'link> {
         output_type: c_int,
         input_fd_policy: InputFdPolicy,
         wrap: &[String],
+        session: Option<std::rc::Rc<std::sync::MutexGuard<'static, ()>>>,
     ) -> Result<LtoPlugin<'link>> {
         if !ENABLED {
             bail!(
@@ -576,7 +577,7 @@ impl<'link> LtoPlugin<'link> {
         }
         Self::prepare_runtime()?;
         bald_lto_input_fd::raise_fd_limit(); // Claimed descriptors stay open.
-        let session = bald_dynamic_library::library::plugin_session(PathBuf::from(path));
+        let session = session.unwrap_or_else(bald_dynamic_library::library::plugin_session);
         let cpath = CString::new(path)?;
         // SAFETY: `cpath` is a live NUL-terminated path; the successful handle
         // is immediately installed in `LtoPlugin` for teardown on every path.
@@ -713,6 +714,7 @@ impl<'link> LtoPlugin<'link> {
         _output_type: c_int,
         input_fd_policy: InputFdPolicy,
         _wrap: &[String],
+        _session: Option<std::rc::Rc<std::sync::MutexGuard<'static, ()>>>,
     ) -> Result<LtoPlugin<'link>> {
         let _ = input_fd_policy;
         bail!("GNU LTO plugin {path} is unavailable on Windows")

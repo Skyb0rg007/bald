@@ -127,7 +127,10 @@ fn scan_bitcode_symbols<'link>(
     name_hash_keys: &NameHashKeys,
     data: &'link [u8],
 ) -> Option<(&'link [LazySym<'link>], &'link [GsymMeta])> {
-    let symbols = bald_llvm_irsymtab::linker_symbols(data)?;
+    let (symbols, dependencies) = bald_llvm_irsymtab::linker_symbols_with_dependencies(data)?;
+    if dependencies {
+        storage.note_dependent_libraries();
+    }
     let summary = retain_summary(
         storage,
         name_hash_keys,
@@ -242,7 +245,11 @@ pub fn scan_member_retained<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<MemberScan<'link>> {
-    scan_member_impl(storage, name, data, true)
+    let scan = scan_member_impl(storage, name, data, true)?;
+    if scan.has_deplibs {
+        storage.note_dependent_libraries();
+    }
+    Ok(scan)
 }
 
 /// Scan the proxy ELF symbols of a fat LTO object that the plugin declined,

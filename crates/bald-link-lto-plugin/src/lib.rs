@@ -67,6 +67,7 @@ pub fn load_plugin<'link>(
     raw: &[RawInput<'link>],
     config: PluginOptions<'_>,
     wrap: &[String],
+    session: std::rc::Rc<std::sync::MutexGuard<'static, ()>>,
 ) -> Result<Option<PluginSetup<'link>>> {
     let storage = input_context.storage();
     // Without -plugin, only slim IR requires a plugin; fat objects retain native code.
@@ -205,6 +206,7 @@ pub fn load_plugin<'link>(
         config.kind.plugin_type(),
         fd_policy,
         wrap,
+        Some(session),
     ) {
         Ok(plugin) => plugin,
         // A plugin nobody named may decline the link, as GCC's does under
@@ -290,21 +292,24 @@ pub fn load_plugins<'link>(
     config: PluginOptions<'_>,
     wrap: &[String],
 ) -> Result<Vec<PluginSetup<'link>>> {
-    let mut seen = std::collections::HashSet::new();
-    for path in config
-        .previous
-        .iter()
-        .map(|(path, _)| path.as_str())
-        .chain(config.path)
-    {
-        let path = PathBuf::from(path);
-        let path = path.canonicalize().unwrap_or(path);
-        anyhow::ensure!(
-            seen.insert(path.clone()),
-            "LTO plugin {} is already loaded",
-            path.display()
-        );
+    if !config.previous.is_empty() {
+        let mut seen = std::collections::HashSet::new();
+        for path in config
+            .previous
+            .iter()
+            .map(|(path, _)| path.as_str())
+            .chain(config.path)
+        {
+            let path = PathBuf::from(path);
+            let path = path.canonicalize().unwrap_or(path);
+            anyhow::ensure!(
+                seen.insert(path.clone()),
+                "LTO plugin {} is already loaded",
+                path.display()
+            );
+        }
     }
+    let session = bald_dynamic_library::library::plugin_session();
     let mut plugins = Vec::new();
     for (path, arguments) in config.previous {
         if let Some(plugin) = load_plugin(
@@ -317,11 +322,12 @@ pub fn load_plugins<'link>(
                 ..config
             },
             wrap,
+            session.clone(),
         )? {
             plugins.push(plugin);
         }
     }
-    if let Some(plugin) = load_plugin(input_context, raw, config, wrap)? {
+    if let Some(plugin) = load_plugin(input_context, raw, config, wrap, session)? {
         plugins.push(plugin);
     }
     Ok(plugins)

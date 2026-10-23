@@ -4484,6 +4484,7 @@ name = "bald-link-lto-plugin"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic-library",
  "bald-error",
  "bald-execution",
  "bald-gcc-lto-discovery",

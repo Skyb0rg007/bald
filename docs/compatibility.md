@@ -1525,8 +1525,9 @@ drivers pass their own plugin anyway.
   list the backend objects in FILE. `--thinlto-prefix-replace=old;new[;native]`
   puts indexes under `new` and uses the optional `native` prefix in that object
   list. An empty native prefix keeps the default; repeated options use the last
-  setting. LLVMgold requires a separate index backend pass when indexes are
-  requested. Ordinary links run only the normal backend.
+  setting. A separate index process allows linking an image after LLVMgold's
+  index backend exits, or rewriting a native-prefix object list. Other index-only
+  links use the direct backend path; ordinary links run only the normal backend.
 - Same-named archive members get distinct module names (`lib.a(x.o)#2`), so
   ThinLTO can link them.
 - A link of nothing but bitcode is an ELF link under an ELF `-m` emulation

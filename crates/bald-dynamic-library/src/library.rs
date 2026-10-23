@@ -219,24 +219,13 @@ pub fn image_path(address: *const c_void) -> Result<std::path::PathBuf> {
     }
 }
 
-/// A plugin's globals serialize uses of that library image. Distinct compiler
-/// plugins can coexist in one GNU link; a process-wide session lock deadlocks
-/// when the second plugin loads before the first has finished.
-pub fn plugin_session(path: std::path::PathBuf) -> std::sync::MutexGuard<'static, ()> {
-    use std::collections::BTreeMap;
-    use std::sync::{Mutex, OnceLock};
-    static SESSIONS: OnceLock<Mutex<BTreeMap<std::path::PathBuf, &'static Mutex<()>>>> =
-        OnceLock::new();
-    let path = path.canonicalize().unwrap_or(path);
-    let lock = {
-        let mut sessions = SESSIONS
-            .get_or_init(Mutex::default)
+/// Serialize plugin globals across links. Plugins in one link share this token
+/// until every backend and cleanup hook has finished.
+pub fn plugin_session() -> std::rc::Rc<std::sync::MutexGuard<'static, ()>> {
+    static SESSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    std::rc::Rc::new(
+        SESSION
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *sessions
-            .entry(path)
-            .or_insert_with(|| Box::leak(Box::new(Mutex::new(()))))
-    };
-    lock.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }

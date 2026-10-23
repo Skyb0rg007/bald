@@ -1,10 +1,6 @@
 //! LLVM bitcode's IR symbol table ("irsymtab"), read without LLVM.
-//!
-//! Since LLVM 5 every bitcode file carries a SYMTAB_BLOCK beside its module:
-//! a little-endian table of the module's linker-visible symbols, with names
-//! in the file's STRTAB_BLOCK. It is what lld reads to decide which bitcode
-//! archive members to extract, and it is enough to give bitcode the same
-//! archive semantics as native members before any plugin sees the IR.
+//! LLVM 5+ embeds linker symbols beside each module, with names in STRTAB_BLOCK.
+//! Reading them before plugins gives bitcode native archive selection semantics.
 
 use anyhow::{Context, Result};
 
@@ -75,8 +71,14 @@ pub enum SymbolKind {
 /// names borrowed from it. `None` when the file carries no symbol table this
 /// reader understands: callers must then treat the module as opaque.
 pub fn linker_symbols(data: &[u8]) -> Option<Vec<Symbol<'_>>> {
+    linker_symbols_with_dependencies(data).map(|(symbols, _)| symbols)
+}
+
+/// Decode symbols and dependent-library presence in one bitstream traversal.
+pub fn linker_symbols_with_dependencies(data: &[u8]) -> Option<(Vec<Symbol<'_>>, bool)> {
     let tables = bitstream::extract(data).ok()?;
-    read_symbols(tables.symbols, tables.strings, tables.modules).ok()?
+    let symbols = read_symbols(tables.symbols, tables.strings, tables.modules).ok()??;
+    Some((symbols, word(tables.symbols, 72).ok()? != 0))
 }
 
 /// The target triple bitcode `data` was compiled for, from its symbol table
