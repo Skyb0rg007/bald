@@ -202,6 +202,10 @@ impl VersionScript {
         if self.nodes.len() > 1 && self.nodes.iter().any(|node| node.name.is_none()) {
             return Err("anonymous version tag cannot be combined with other version tags".into());
         }
+        // LLD 23 accepts repeated tags and forward parent dependencies too.
+        if self.lld {
+            return Ok(());
+        }
         // Validate dependencies in linear time, including large scripts.
         let mut earlier: FxHashSet<&str> = FxHashSet::default();
         for node in &self.nodes {
@@ -214,10 +218,6 @@ impl VersionScript {
                 }
             }
             earlier.extend(node.name.as_deref());
-        }
-        // LLD warns about a name both global and local instead.
-        if self.lld {
-            return Ok(());
         }
         // A pattern's identity: its text, wildcard-ness and language. GNU ld
         // compares each node with the nodes before it, so a name may be

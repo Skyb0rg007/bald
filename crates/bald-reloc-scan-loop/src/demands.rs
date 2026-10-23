@@ -7,7 +7,7 @@ use bald_elf_types::SHF_WRITE;
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{GlobalId, SectionRelocationId};
 use bald_layout_types::ImportKind;
-use bald_reloc_scan::{ScanResult, TlsForm, pic_error, tls_form};
+use bald_reloc_scan::{ScanResult, TlsForm, pic_error, readonly_word_import, tls_form};
 use std::mem::MaybeUninit;
 
 /// One file's demands, in relocation order.
@@ -162,7 +162,7 @@ impl Demands {
             && let Some(g) = site.dso()
             && site.cx.obj.sections[site.shndx].sh_flags & SHF_WRITE == 0
         {
-            self.import(g, ImportKind::Direct);
+            self.import(g, readonly_word_import(site.cx.common));
         }
     }
 

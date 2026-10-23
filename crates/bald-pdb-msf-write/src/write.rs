@@ -52,15 +52,69 @@ pub fn choose_block_size(sizes: &[usize]) -> Result<usize> {
 /// MSF reserves two free-page-map slots in every block-size interval,
 /// including intervals whose FPM data is not needed yet.
 pub fn allocate_blocks(next: &mut u32, count: u32, block_size: usize) -> Result<Vec<u32>> {
+    let block_size = block_size as u32;
+    if count > 16 && block_size >= 512 {
+        return allocate_runs(next, count, block_size);
+    }
     let mut blocks = Vec::with_capacity(count as usize);
+    if block_size.is_power_of_two() {
+        // Supported MSF sizes are powers of two. Tiny page lists need no
+        // division either, while arbitrary public-API inputs keep modulo.
+        allocate_small(next, count, &mut blocks, |page| page & (block_size - 1))?;
+    } else {
+        allocate_small(next, count, &mut blocks, |page| page % block_size)?;
+    }
+    Ok(blocks)
+}
+
+#[inline]
+fn allocate_small(
+    next: &mut u32,
+    count: u32,
+    blocks: &mut Vec<u32>,
+    residue: impl Fn(u32) -> u32,
+) -> Result<()> {
     for _ in 0..count {
-        if matches!(*next % block_size as u32, 1 | 2) {
+        let residue = residue(*next);
+        if matches!(residue, 1 | 2) {
             *next = next
-                .checked_add(3 - *next % block_size as u32)
+                .checked_add(3 - residue)
                 .context("PDB block count overflow")?;
         }
         blocks.push(*next);
         *next = next.checked_add(1).context("PDB block count overflow")?;
+    }
+    Ok(())
+}
+
+// Extend whole consecutive runs between the two reserved FPM slots. Keep
+// small allocations on their existing path, without the run-planning setup.
+#[inline(never)]
+fn allocate_runs(next: &mut u32, count: u32, block_size: u32) -> Result<Vec<u32>> {
+    let mut blocks = Vec::with_capacity(count as usize);
+    let mut left = count;
+    while left != 0 {
+        let mut residue = *next % block_size;
+        if matches!(residue, 1 | 2) {
+            *next = next
+                .checked_add(3 - residue)
+                .context("PDB block count overflow")?;
+            residue = 3;
+        }
+        // Slot zero belongs to the preceding run; slots one and two are gaps.
+        let available = if residue == 0 {
+            1
+        } else {
+            block_size - residue + 1
+        };
+        let run = left.min(available).min(u32::MAX - *next);
+        // On overflow the old page loop advances next to MAX before failing.
+        // Its final unreturnable page need not be appended to this temporary.
+        ensure!(run != 0, "PDB block count overflow");
+        let end = *next + run;
+        blocks.extend(*next..end);
+        *next = end;
+        left -= run;
     }
     Ok(blocks)
 }

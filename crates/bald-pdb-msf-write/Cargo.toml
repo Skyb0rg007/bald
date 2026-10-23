@@ -13,5 +13,9 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 bald-pdb-model = { path = "../bald-pdb-model" }
 rayon.workspace = true
 
+[[bench]]
+name = "pages"
+harness = false
+
 [lints]
 workspace = true
