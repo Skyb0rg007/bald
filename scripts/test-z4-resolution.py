@@ -74,7 +74,36 @@ class Resolution(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, str(linker))
                 self.assertIn('value', result.stderr)
 
+    def test_Z4_7_ignored_duplicate_visibility(self):
+        public = self.obj('public', '.data\n.globl value\nvalue: .quad 42\n')
+        hidden = self.obj('hidden', '.data\n.globl value\n.hidden value\nvalue: .quad 99\n')
+        library = self.dso('user', '.data\n.quad value\n')
+        for linker in [base.GNU, self.root / 'bald']:
+            self.run_tool([linker, '-o', 'out', '-z', 'muldefs', '-E', 'entry.o', public, hidden, library])
+            self.assertEqual(self.symbol('value')[4:6], ['GLOBAL', 'DEFAULT'])
 
+    def test_Z4_8_unique_weak_precedence(self):
+        objects = {}
+        for binding in ['unique', 'weak', 'global']:
+            value = {'unique': 11, 'weak': 22, 'global': 33}[binding]
+            objects[binding] = self.obj(binding, '.data\n' +
+                ('.weak value\n' if binding == 'weak' else '.globl value\n') +
+                ('.type value,@gnu_unique_object\n' if binding == 'unique' else '') +
+                f'value: .quad {value}\n')
+        for order in [('weak', 'unique'), ('unique', 'weak'), ('unique', 'global'), ('global', 'unique')]:
+            for multiple in [False, True]:
+                observed = []
+                for linker in [base.LLD, self.root / 'ld.lld']:
+                    result = self.run_tool([linker, '-o', 'out', 'entry.o', *(objects[b] for b in order),
+                                            *(['-z', 'muldefs'] if multiple else [])], success=False)
+                    if 'global' in order and not multiple:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('value', result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        observed.append((self.symbol('value')[4], int(self.symbol('value')[1], 16) - int(self.symbol('datum')[1], 16)))
+                if observed:
+                    self.assertEqual(*observed, (order, multiple))
 
 
 

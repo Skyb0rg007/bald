@@ -671,7 +671,14 @@ pub fn resolve_mid<'link>(
                     // Incoming DEFAULT cannot relax an existing constraint,
                     // and is by far the common case. Keep both the Global
                     // load and the merge work off that hot path.
-                    if visibility != 0 {
+                    if visibility != 0
+                        && !(!lld_duplicates
+                            && allow_multiple_def
+                            && g.rank == RANK_STRONG
+                            && !sym.is_undef()
+                            && !sym.is_common()
+                            && sym.binding() != STB_WEAK)
+                    {
                         g.visibility = merge_visibility(g.visibility, visibility);
                     }
 
@@ -766,12 +773,22 @@ pub fn resolve_mid<'link>(
                         continue;
                     }
 
-                    let rank = if sym.binding() == STB_WEAK {
+                    let rank = if sym.binding() == STB_WEAK
+                        || (lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE)
+                    {
                         RANK_WEAK
                     } else {
                         RANK_STRONG
                     };
-                    if rank == RANK_STRONG && g.rank == RANK_STRONG {
+                    let unique_collision = lld_duplicates
+                        && matches!(
+                            (rank, g.rank),
+                            (RANK_STRONG, RANK_WEAK) | (RANK_WEAK, RANK_STRONG)
+                        )
+                        && unique_global_collision(files, g.def, sym.binding());
+                    if (rank == RANK_STRONG && g.rank == RANK_STRONG || unique_collision)
+                        && !(allow_multiple_def && unique_collision && rank > g.rank)
+                    {
                         if allow_multiple_def
                             || same_absolute(files, g.def, obj, sym_idx, lld_duplicates)
                         {
@@ -918,4 +935,19 @@ fn record_tls_definition(
     } else {
         global.tls |= TLS_PLAIN_REFERENCE;
     }
+}
+
+/// LLD still diagnoses GLOBAL/UNIQUE collisions, but with muldefs the
+/// GLOBAL definition replaces UNIQUE rather than keeping the first.
+#[cold]
+fn unique_global_collision(files: &[FileRef<'_>], previous: Definition, binding: u8) -> bool {
+    let Definition::Section(previous) = previous else {
+        return false;
+    };
+    let previous = files[previous.file.index()].symbols[previous.sym.index()].binding();
+    matches!(
+        (previous, binding),
+        (bald_elf_types::STB_GLOBAL, bald_elf_types::STB_GNU_UNIQUE)
+            | (bald_elf_types::STB_GNU_UNIQUE, bald_elf_types::STB_GLOBAL)
+    )
 }
