@@ -571,7 +571,11 @@ pub fn scan_prepare(
     // chains this replaces.
     // A weak reference nothing defines is the loader's to bind when there
     // is a loader — unless `-z nodynamic-undefined-weak` settles it to zero.
-    let loader_present = shared || !dsos.is_empty() || pie_loader;
+    // LLD binds weak references to zero when only an interpreter is present.
+    // Preserve an explicit request for dynamic weak binding in that case.
+    let loader_present = shared
+        || !dsos.is_empty()
+        || pie_loader && (!lld_exports || dynamic_undefined_weak == Some(true));
     let loader_weak = if !loader_present || dynamic_undefined_weak == Some(false) {
         0
     } else if notext_weak_words {

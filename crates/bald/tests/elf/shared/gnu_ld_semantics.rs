@@ -1124,7 +1124,8 @@ fn pie_refuses_32_bit_absolute_reference_to_dso_data() {
 /// A library's default-visibility absolute symbol is preemptible: the
 /// loader may bind it elsewhere, and no dynamic record fills an 8-, 16- or
 /// 32-bit field, so GNU ld and lld refuse those references (bald wrote the
-/// link-time value and a meaningless PLT entry). A hidden one stays put.
+/// link-time value and a meaningless PLT entry). A hidden one stays put,
+/// but GNU mode still refuses the 8- and 16-bit fields in PIC output.
 #[test]
 fn shared_refuses_narrow_absolute_references_to_preemptible_absolute_symbols() {
     if !elf_x86_64_host() {
@@ -1149,7 +1150,7 @@ fn shared_refuses_narrow_absolute_references_to_preemptible_absolute_symbols() {
                 .output()
                 .unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);
-            if hidden {
+            if hidden && matches!(rtype, "R_X86_64_32" | "R_X86_64_32S") {
                 assert!(out.status.success(), "{rtype}: {stderr}");
             } else {
                 assert!(

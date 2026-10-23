@@ -701,7 +701,8 @@ impl X86<'_> {
                 }
             }
         };
-        if base_relative {
+        // GNU ld refuses even absolute constants in these narrow PIC fields.
+        if base_relative || !s.cx.common.lld && matches!(s.rtype, R_X86_64_16 | R_X86_64_8) {
             bail!(
                 "{}: absolute relocation {} against `{}` cannot be used in a \
                  position-independent output (recompile with -fPIC or -fPIE)",

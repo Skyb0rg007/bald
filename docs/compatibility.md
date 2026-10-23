@@ -350,9 +350,13 @@ their own sections below.
   (lld 23). SIZE32 is range-checked as signed, as in lld
   (GNU ld: unsigned). A `--defsym` alias has its own size zero, including
   through alias chains; SIZE relocations do not inherit its target's size.
+- GNU mode refuses x86-64 `R_X86_64_8`/`16` in a PIE or shared library,
+  even against an absolute constant, as GNU ld does. LLD mode permits an
+  in-range absolute constant, as LLD does; non-PIC and partial links permit
+  these fields in both modes.
 - GNU mode links a few references GNU ld 2.44 refuses, with correct
   output (the value LLD writes): references to a global absolute symbol
-  from a PIE (narrow absolute words, SIZE and GOT forms; GNU ld: "can not
+  from a PIE (32-bit absolute words, SIZE and GOT forms; GNU ld: "can not
   be used when making a PIE object", "against absolute symbol ... is
   disallowed", on i386, ARM and ppc64 too), an x86-64 position-dependent
   executable's 32-bit absolute word naming a shared library's symbol (its
@@ -640,8 +644,12 @@ their own sections below.
   that name one take 0 (plus the addend) with no dynamic relocation, and
   only GOT entries and calls stay the loader's, as in GNU ld and LLD 23
   (glibc's RISC-V loader would leave a symbolic record's word 0). `-z nodynamic-undefined-weak` resolves them to
-  zero (mold's executable default); `-z dynamic-undefined-weak` requests the
-  default explicitly.
+  zero (mold's executable default); `-z dynamic-undefined-weak` explicitly
+  requests loader binding. In ld.lld mode, a PIE with an interpreter but no
+  DSO inputs instead resolves undefined weak references to zero by default,
+  as LLD 23 does. Offered DSOs count even if `--as-needed` drops them, and
+  shared output still allows loader binding. Explicit weak-binding options
+  override this ld.lld-mode default.
 - Undefined references: error by default; warning under
   `--warn-unresolved-symbols` (a shared library's too); written anyway
   under `--noinhibit-exec`. gold's `--weak-unresolved-symbols` makes a reference nothing
