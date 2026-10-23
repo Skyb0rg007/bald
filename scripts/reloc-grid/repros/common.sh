@@ -1,7 +1,7 @@
 # Sourced by the repro scripts: the four linkers for one target, a scratch
 # directory, and `each`, which links with all four and prints the outcome.
-#   ARCH=x86_64|aarch64|riscv64|i386|arm|ppc64le|loongarch64 (set by the
-#   script before sourcing)
+#   ARCH=x86_64|aarch64|riscv64|i386|arm|ppc64le|loongarch64|s390x|sparc64|
+#   ppc32|m68k|sh4 (set by the script before sourcing)
 # Linkers come from the same variables as the grid (README.md): BALD,
 # RELOC_GRID_LLD, RELOC_GRID_BINUTILS (or RELOC_GRID_WORK/binutils-2.44).
 # The architectures added later also pass -m <emulation> ($EMUL) to every
@@ -23,6 +23,11 @@ case $ARCH in
   ppc64le) TRIPLE=powerpc64le-linux-gnu; EMUL="-m elf64lppc" ;;
   ppc64) TRIPLE=powerpc64-linux-gnu; EMUL="-m elf64ppc" ;;
   loongarch64) TRIPLE=loongarch64-linux-gnu; EMUL="-m elf64loongarch" ;;
+  s390x) TRIPLE=s390x-linux-gnu; EMUL="-m elf64_s390" ;;
+  sparc64) TRIPLE=sparc64-linux-gnu; EMUL="-m elf64_sparc" ;;
+  ppc32) TRIPLE=powerpc-linux-gnu; EMUL="-m elf32ppclinux" ;;
+  m68k) TRIPLE=m68k-linux-gnu; EMUL="-m m68kelf" ;;
+  sh4) TRIPLE=sh4-linux-gnu; EMUL="-m shlelf_linux" ;;
   *) TRIPLE=$ARCH-linux-gnu ;;
 esac
 BLIB=$BINUTILS/usr/lib/x86_64-linux-gnu
@@ -44,9 +49,14 @@ case $ARCH in
   arm) LDSO=/lib/ld-linux-armhf.so.3; AS="$AS -march=armv7-a -mfloat-abi=hard" ;;
   ppc64le) LDSO=/lib64/ld64.so.2; RUN="qemu-ppc64le-static -cpu power10" ;;
   loongarch64) LDSO=/lib64/ld-linux-loongarch-lp64d.so.1 ;;
+  s390x) LDSO=/lib/ld64.so.1 ;;
+  sparc64) LDSO=/lib64/ld-linux.so.2 ;;
+  ppc32) LDSO=/lib/ld.so.1; RUN=qemu-ppc-static ;;
+  m68k) LDSO=/lib/ld.so.1; AS="$AS -m68020" ;;
+  sh4) LDSO=/lib/ld-linux.so.2 ;;
 esac
 case $ARCH in
-  arm|ppc64le|loongarch64)
+  arm|ppc64le|loongarch64|s390x|sparc64|ppc32|m68k|sh4)
     SYSROOT=/usr/$TRIPLE
     [ -e "$SYSROOT/lib/libc.so.6" ] || SYSROOT=$WORK/sysroots/usr/$TRIPLE ;;
 esac

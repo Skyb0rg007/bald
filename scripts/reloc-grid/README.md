@@ -2,7 +2,9 @@
 
 An enumerated four-way differential test of bald's ELF relocation handling
 on x86-64, aarch64, riscv64, i386, 32-bit ARM (ARM and Thumb), ppc64le
-(and big-endian ELFv2 ppc64) and loongarch64. Every cell (relocation type or instruction
+(and big-endian ELFv2 ppc64) and loongarch64, and (the third round, see
+"Third round" below) s390x, sparc64, ppc32, m68k, sh4, riscv32 and the
+big-endian aarch64_be and armeb. Every cell (relocation type or instruction
 form × target kind × output kind × addend × placement) is assembled once
 and linked by bald as `ld`, bald as `ld.lld` (the personality comes from
 the argv[0] symlink name), GNU ld and LLD; each output is run (natively or
@@ -318,7 +320,8 @@ fixed: Y28-1…5 match nothing on bald built after 14:03 on 2026-10-22.
 
 `repros/` holds one script per confirmed bug: `RG*` for findings of this
 grid, `WARM-<n>-*` for the warm mode (none so far), `Y28-*` for the prototype's backlog items, and `<ARCH>-<n>-*` (I386,
-ARM, PPC64, LA) for the findings on the later architectures, and `OPT-<n>-*`
+ARM, PPC64, LA) for the findings on the later architectures, `Z2-<arch>-<n>-*`
+for the third round's (s390x, sparc64, ppc32, m68k, sh4), and `OPT-<n>-*`
 for the options axis (`ARCH=aarch64` selects the aarch64 form where the
 script has one). Each script sources
 `repros/common.sh`, which finds the same four linkers as the grid
@@ -534,6 +537,100 @@ whose seed left no usable cache once and null-linked in six reruns. With
 `RELOC_GRID_WARM_SELFTEST=1` (x86_64, 21 cells, 940 relinks) 684 relinks
 diverge, every edit kind that changes `t.o` or `other.o`: the comparison
 and the run step catch a wrong output.
+
+## Third round (2026-10-23, debug bald built 16:57, GNU ld 2.44, LLD 23.1.1)
+
+Eight more ELF targets, from the crates `bald-reloc-scan-*` and
+`bald-output-apply-*` the earlier grid did not reach:
+
+    RELOC_GRID_TRIPLES="s390x-linux-gnu sparc64-linux-gnu powerpc-linux-gnu m68k-linux-gnu sh4-linux-gnu" \
+        scripts/reloc-grid/fetch-binutils.sh     # 37 MB binutils + 34 MB glibc (libc6-<arch>-cross)
+    scripts/reloc-grid/run.sh --arch s390x,sparc64,ppc32,m68k,sh4,riscv32,aarch64_be,armeb
+
+(riscv32, aarch64_be and armeb use the riscv64, aarch64 and arm binutils of
+the first rounds; `fetch-binutils.sh` without `RELOC_GRID_TRIPLES` fetches
+all thirteen.) The new cell modules share `cellkit.py` (target catalogue,
+magic words, addends, enumeration, definitions):
+
+- **s390x** (`cells_s390x.py`; qemu-s390x, glibc 2.41): words 64/32/16/8,
+  PC64/32/16, GOTOFF64/32, GOTPC, GOT64/32/16, GOTPLT64, PLT64/32,
+  PLTOFF64/32/16, TLS_LE64, LDO64, IE64, GOTIE64, NONE; `larl` (PC32DBL and
+  @PLT), `brasl`/`jg`/`bras`/`j` calls, `lgrl`, GOTENT, GOTPLTENT, GOT12/20,
+  GOTPLT20, the 12- and 20-bit displacements (`la`, `lay`), TLS LE, IE
+  (IEENT, GOTIE with the TLS_LOAD marker, GOTIE20, absolute IE64), GD and LD
+  with their call markers. LLD is the second reference.
+- **sparc64** (`cells_sparc64.py`; qemu-sparc64): words 64/32/16/8,
+  UA64/32/16, DISP64..8, PLT64/32, PCPLT32, SIZE64/32, TLS_DTPOFF64/32,
+  NONE; HI22/LO10, H44/M44/L44, HH22/HM10/LM22, PC22/PC10 and the 64-bit
+  PC forms, PCPLT22/10, HIPLT22/LOPLT10, the 13/22-bit immediates, GOT22/10
+  and GOT13 (`-K PIC`), GOTDATA_OP, WDISP30/WPLT30/WDISP22/19/16 and every
+  TLS model. GNU as 2.44 cannot install the PCPLT/HIPLT/LOPLT `.reloc`s:
+  the cell writes a placeholder at a label `rt<n>_<NAME>` and
+  `cellkit.retype` rewrites it. LLD 23 links nothing dynamic here, so every
+  form is `GNU_ONLY`.
+- **ppc32** (`cells_ppc32.py`, secure PLT; qemu-ppc): words ADDR32/UADDR32,
+  ADDR16/UADDR16, REL32, PLTREL32, TPREL32, DTPREL32, NONE; ADDR16 HA/HI/LO
+  and plain, REL16 HA/LO, GOT16 (plain and HA/LO), REL24/PLTREL24 calls,
+  REL14, inline PLT, TLS LE, IE (with the marker), GD/LD (with and without
+  markers). r30 holds the GOT, as GNU's PIC PLT stubs need. The forms LLD
+  lacks are `GNU_ONLY`, PLTREL32 (both refuse) `NO_ORACLE`.
+- **m68k** (`cells_m68k.py`; qemu-m68k) and **sh4** (`cells_sh4.py`;
+  qemu-sh4): GNU ld is the only reference. m68k: 32/16/8, PC32/16/8, GOT32,
+  GOT32O, PLT32, PLT32O, TLS words; absolute and PC-relative addresses,
+  `bsr`/`jsr`, GOT8O/16O/32O loads and every TLS model in 16- and 32-bit
+  offsets (narrow forms as raw words with a `.reloc`). sh4 relocations are
+  all words with their addend in place, written with GNU as's operators
+  (`.reloc` would put the addend in r_addend): DIR32, REL32, PLT32, GOT32,
+  GOTOFF, GOTPC, TLS words, and GCC's TLS sequences, which GNU ld relaxes by
+  pattern. Neither target has IFUNC, so those targets are left out.
+- **riscv32** (`cells_riscv32.py`): `cells_riscv64.py` rewritten at 32 bits
+  (no glibc: static outputs run under qemu-riscv32, the rest only link).
+- **aarch64_be** and **armeb** (`cells_aarch64_be.py`, `cells_armeb.py`):
+  the little-endian cells assembled big-endian (`-EB`; armeb links `--be8`,
+  the `link_extra` of `config.Arch`), static outputs run under qemu.
+
+Harness additions: `ccgas.py` builds the start objects that need GNU as
+(sparc64: clang's assembly plus `.register %g7, __thread_self`, as crt1.o
+names it, assembled `-K PIC`; m68k and sh4: `start_<arch>.c` is assembly
+run through cpp); a cell module's `assembler()` may return extra GNU as
+options; `SHAPE_WITHOUT_LLD` (sparc64, m68k, sh4) compares dynamic shapes
+against GNU's alone; `triage.TWIN_RULES` lets riscv32, aarch64_be and armeb
+take their twin's rules where no twin cell answers. The first eight
+architectures' cells, links and stored results triage exactly as before.
+
+| arch | cells | open signatures after rules | findings |
+|---|---|---|---|
+| s390x | 7,851 | 42 | Z2-s390x-1…5 |
+| sparc64 | 8,385 | 87 | Z2-sparc64-1…7 (1, 2 outside the grid) |
+| ppc32 | 4,531 | 19 | Z2-ppc32-1…5 |
+| m68k | 4,119 | 16 | Z2-m68k-1…4 |
+| sh4 | 2,444 | 3 | Z2-sh4-1, 2 |
+| riscv32 | 6,167 | 1 | (riscv64's RG-5 again) |
+| aarch64_be | 7,861 | 1 | (aarch64's RG-4 again) |
+| armeb | 7,861 | 0 | — |
+
+No bald panics. Every open signature is a confirmed bug with a repro in
+`repros/` (`Z2-<arch>-<n>-*.sh`; their rules in `known-differences.toml`
+give the summary and the source line). Most are siblings of bugs fixed on
+the first targets: narrow absolute fields against loader-bound symbols
+(Y29-3: s390x-1, sparc64-6, ppc32-5, m68k-1), GNU's bitfield range (Y28-4:
+s390x-2, sparc64-4, m68k-2), `-z notext` words naming imports (Y29-4:
+s390x-3, ppc32-1, sparc64-7), PC-relative words to undefined weak symbols in
+a PIE (I386-4: ppc32-2, m68k-3, sh4-1), LDO32 naming another module's
+thread-local (ARM-2: m68k-4, sh4-2), IFUNC words with addends (Y30-3:
+sparc64-3), DTP/TP words needing loader records (PPC64-1/3: ppc32-3/4,
+sparc64-5). New: s390x-4 (a non-PIE PC64 word naming an import is written
+as 0), s390x-5 (`larl f@PLT` to a protected function refused), sparc64-1
+(the libraries' undefined STT_REGISTER `__thread_self` is reported as an
+undefined reference) and sparc64-2 (bald writes .dynsym register symbols
+with value 0, so GNU ld refuses to link against bald's libraries).
+
+Limitations of this round: LLD is a reference only on s390x, ppc32 and
+riscv32 (and the twins); sparc64, m68k and sh4 shapes compare against GNU
+ld's, which adds records of its own (the `EQ-*-gnu-extra-records` rules).
+riscv32, aarch64_be and armeb have no glibc, so their dynamic outputs only
+link. ppc32's R_PPC_PLT32 (an inline-PLT slot address, r30-relative in PIC
+output) has no cells.
 
 ## Limitations
 

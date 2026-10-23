@@ -17,8 +17,10 @@ MIRROR=${DEBIAN_MIRROR:-https://deb.debian.org/debian}
 V=2.44-3
 DL=$(mktemp -d)
 trap 'rm -rf "$DL"' EXIT
-TRIPLES="x86-64-linux-gnu aarch64-linux-gnu riscv64-linux-gnu i686-linux-gnu \
-  arm-linux-gnueabihf powerpc64le-linux-gnu powerpc64-linux-gnu loongarch64-linux-gnu"
+# RELOC_GRID_TRIPLES narrows the set (say, to the later big-endian ones).
+TRIPLES=${RELOC_GRID_TRIPLES:-"x86-64-linux-gnu aarch64-linux-gnu riscv64-linux-gnu i686-linux-gnu \
+  arm-linux-gnueabihf powerpc64le-linux-gnu powerpc64-linux-gnu loongarch64-linux-gnu \
+  s390x-linux-gnu sparc64-linux-gnu powerpc-linux-gnu m68k-linux-gnu sh4-linux-gnu"}
 for t in $TRIPLES; do
   curl -fsS -o "$DL/binutils-$t.deb" "$MIRROR/pool/main/b/binutils/binutils-${t}_${V}_amd64.deb"
 done
@@ -44,13 +46,30 @@ mkdir -p "$SYS"
 for spec in armhf:cross-toolchain-base:arm-linux-gnueabihf \
             ppc64el:cross-toolchain-base:powerpc64le-linux-gnu \
             ppc64:cross-toolchain-base-ports:powerpc64-linux-gnu \
-            loong64:cross-toolchain-base-ports:loongarch64-linux-gnu; do
+            loong64:cross-toolchain-base-ports:loongarch64-linux-gnu \
+            s390x:cross-toolchain-base:s390x-linux-gnu \
+            sparc64:cross-toolchain-base-ports:sparc64-linux-gnu \
+            powerpc:cross-toolchain-base-ports:powerpc-linux-gnu \
+            m68k:cross-toolchain-base-ports:m68k-linux-gnu \
+            sh4:cross-toolchain-base-ports:sh4-linux-gnu; do
   a=${spec%%:*}; rest=${spec#*:}; src=${rest%%:*}; triple=${rest#*:}
   [ -e "/usr/$triple/lib/libc.so.6" ] && continue  # the host has it
+  [ -e "$SYS/usr/$triple/lib/libc.so.6" ] && continue  # fetched before
+  case " $TRIPLES " in *" $triple "*) ;; *) continue ;; esac  # not asked for
   curl -fsS -o "$DL/libc6-$a-cross.deb" "$MIRROR/pool/main/c/$src/libc6-$a-cross_${GLIBC}_all.deb"
   dpkg-deb -x "$DL/libc6-$a-cross.deb" "$SYS"
   rm -f "$DL/libc6-$a-cross.deb"
   [ -e "$SYS/usr/$triple/lib64" ] || ln -s lib "$SYS/usr/$triple/lib64"
+  # sparc64 keeps its loader in lib64 and libc in lib: make both reachable
+  # from either (the grid links $sysroot/lib/<loader>; the loader searches lib64).
+  if [ ! -L "$SYS/usr/$triple/lib64" ]; then
+    for f in "$SYS/usr/$triple/lib64"/*; do
+      [ -e "$SYS/usr/$triple/lib/${f##*/}" ] || ln -s "../lib64/${f##*/}" "$SYS/usr/$triple/lib/"
+    done
+    for f in "$SYS/usr/$triple/lib"/*.so*; do
+      [ -e "$SYS/usr/$triple/lib64/${f##*/}" ] || ln -s "../lib/${f##*/}" "$SYS/usr/$triple/lib64/"
+    done
+  fi
   echo "sysroot: $SYS/usr/$triple"
 done
 rm -rf "$SYS/usr/share"

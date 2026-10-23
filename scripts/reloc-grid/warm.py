@@ -253,7 +253,7 @@ def build(ctx, st, d, prev=None):
         if which == "llvm-mc":
             rc, _, e = grid.sh(a.llvm_mc() + ["t.s", "-o", "t.o"], d)
         else:
-            rc, _, e = ctx.asm("t.s", "t.o", d)
+            rc, _, e = ctx.asm("t.s", "t.o", d, which)
         if rc:
             return False, "t.s: " + grid.first_line(e)
         post = getattr(ctx.mod, "post_assemble", None)

@@ -8,7 +8,8 @@
 # "!" negates:
 #
 #   arch         x86_64 | aarch64 | riscv64 | i386 | arm | ppc64le | ppc64 |
-#                loongarch64
+#                loongarch64 | s390x | sparc64 | ppc32 | m68k | sh4 | riscv32 |
+#                aarch64_be | armeb
 #   kind         run (default) | shape | selfcheck | panic | harness
 #   type         relocation type label (rtype) or instruction form (form)
 #   sym          target (loc_d gs_d hs_d ps_d go_d ho_d po_d dso_d dso_pd,
@@ -42,7 +43,10 @@
 # version difference), equivalent (a shape difference with the same run-time
 # meaning), harness (the cell cannot judge this). Order matters: put narrow
 # rules first. A ppc64 (big-endian) mismatch no rule matches takes the rule
-# of its ppc64le twin cell (triage.TWIN), shown as "ppc64le:<id>".
+# of its ppc64le twin cell (triage.TWIN), shown as "ppc64le:<id>"; so do
+# aarch64_be, armeb and riscv32 (twins aarch64, arm, riscv64), which also
+# take their twin architecture's rules where no twin cell answers
+# (triage.TWIN_RULES).
 
 # ======================================================================
 # Options axis (options.py; grid.py --options). These rules match option
@@ -642,6 +646,18 @@ gnu_msg = "may bind externally|unresolvable|can not be used when making a PIE ob
 bald_sig = "ok"
 reason = "An executable's direct reference to a library symbol gets a copy or a canonical PLT entry, as in LLD (GNU ld refuses: may bind externally / unresolvable)"
 ref = "docs/compatibility.md#core-linking (canonical PLT entry)"
+
+[[rule]]
+id = "Z2-sparc64-7"
+class = "bug"
+kind = ["run", "shape"]
+arch = "sparc64"
+type = ["64", "UA64"]
+place = "text"
+sym = ["dso_*", "wu"]
+out = "pie"
+reason = "-z notext: a PIE's read-only R_SPARC_64 word naming an import gets a COPY or canonical PLT entry instead of the symbolic text relocation GNU ld 2.44 writes, so a protected library object or function is refused (sibling of Y29-4/RG-4, Z2-s390x-3). Listed here, ahead of DOC-protected-function-address, because LLD is no sparc64 reference"
+ref = "repros/Z2-sparc64-7-notext-abs64-import.sh; bald-reloc-scan-sparc64/src/lib.rs:146 (absolute_word_or_canonical without a notext_words case)"
 
 [[rule]]
 id = "DOC-protected-function-address"
@@ -1589,3 +1605,1194 @@ reason = "A PLT32/PLTOFF64 to an undefined weak or absolute symbol resolves to a
 ref = "README.md (limitations)"
 
 
+
+# ======================================================================
+# Third round (Z2): s390x, sparc64, ppc32, m68k, sh4 (cellkit.py), and the
+# big-endian twins aarch64_be and armeb. Every rule names its arch.
+# ======================================================================
+
+# ---- s390x
+
+[[rule]]
+id = "Z2-s390x-1"
+class = "bug"
+kind = ["run", "shape"]
+arch = "s390x"
+type = ["16", "32", "8", "la12", "lay20"]
+sym = ["abs_sym", "wu"]
+out = ["pie", "shared"]
+personality = "lld"
+lld = "ref"
+reason = "ld.lld mode resolves an R_390_16/R_390_32/R_390_8 field naming a symbol the loader may bind at link time (undefined weak in a PIE, a preemptible absolute symbol in a DSO); LLD refuses, as bald does on aarch64/riscv64/loongarch64/ppc64 (sibling of Y29-3)"
+ref = "repros/Z2-s390x-1-lld-narrow-loader-bound.sh; bald-reloc-scan-s390x/src/lib.rs:93-95 (no check_narrow_field)"
+
+[[rule]]
+id = "Z2-s390x-2"
+class = "bug"
+arch = "s390x"
+type = ["16", "32", "8"]
+personality = "ld"
+gnu = "ok"
+bald_sig = "ref"
+bald_msg = "is out of range"
+reason = "GNU mode range-checks R_390_8/16/32 as lld does (-2^(n-1)..2^n-1); GNU ld 2.44 checks them as bitfields (-2^n..2^n-1) and links (sibling of Y28-4)"
+ref = "repros/Z2-s390x-2-gnu-bitfield-range.sh; bald-output-apply-s390x/src/lib.rs:168-176 (`either`)"
+
+[[rule]]
+id = "Z2-s390x-3"
+class = "bug"
+kind = ["run", "shape"]
+arch = "s390x"
+type = ["64"]
+place = "text"
+sym = ["dso_*", "wu"]
+out = ["nopie", "pie"]
+reason = "-z notext: an executable's read-only R_390_64 word naming an import gets a COPY or canonical PLT entry instead of the symbolic text relocation GNU ld and LLD write, so a protected library symbol is refused (sibling of Y29-4/RG-4/LA-3)"
+ref = "repros/Z2-s390x-3-notext-abs64-import.sh; bald-reloc-scan-s390x/src/lib.rs:92 (absolute_word_or_canonical without the notext_words case loongarch64 has)"
+
+[[rule]]
+id = "Z2-s390x-4"
+class = "bug"
+kind = ["run", "shape"]
+arch = "s390x"
+type = "PC64"
+sym = ["dso_*", "wu"]
+out = "nopie"
+reason = "-no-pie: an R_390_PC64 word naming an import or an undefined weak symbol is written as 0 with no dynamic record (the Y18-5 loader-filled PC64 is taken for PIC output only), so the program reads the wrong value or crashes; a protected import is refused"
+ref = "repros/Z2-s390x-4-nopie-pc64-import.sh; bald-output-apply-s390x/src/site.rs:140 (loader_pc64 without the scan's `pic` condition, bald-reloc-scan-s390x/src/lib.rs:116); bald-reloc/src/lib.rs:431"
+
+[[rule]]
+id = "DOC-s390x-narrow-pic"
+class = "documented"
+arch = "s390x"
+type = ["16", "8", "32", "12", "20", "la12", "lay20"]
+sym = ["wu", "site", "loc_*", "go_*", "gs_*", "hs_*", "dso_*", "po_*", "if_*"]
+out = ["pie", "shared"]
+bald_msg = "cannot be used in a position-independent output"
+reason = "A PIC output refuses narrow absolute fields against a movable symbol or one the loader may bind, as LLD does (GNU ld writes a truncated or zero value)"
+ref = "docs/compatibility.md#s390x-elf-big-endian (narrow absolute fields against movable targets are refused in PIC output)"
+
+[[rule]]
+id = "EQ-s390x-got0-dynamic"
+class = "equivalent"
+kind = "shape"
+arch = "s390x"
+shape_diff = '^\+RELATIVE@got$'
+reason = "bald (as GNU ld) gives a PIE's .got[0] (_DYNAMIC) a RELATIVE record; LLD leaves it link-time. glibc does not read it"
+ref = "docs/compatibility.md#s390x-elf-big-endian (.got has three reserved words with _DYNAMIC first)"
+
+[[rule]]
+id = "EQ-s390x-gnu-absolute-symbolic"
+class = "equivalent"
+kind = "shape"
+arch = "s390x"
+sym = "abs_sym"
+shape_diff = '^-SYM@(text|data)$'
+reason = "GNU ld writes a symbol-less R_390_16/32 record for a PIE's absolute-symbol field (the loader adds nothing); bald resolves it at link time"
+ref = "GNU ld 2.44 elf64-s390.c"
+
+[[rule]]
+id = "DOC-s390x-writable-pointer-symbolic"
+class = "documented"
+kind = "shape"
+arch = "s390x"
+type = ["64"]
+place = "data"
+sym = ["dso_f", "dso_if", "dso_pf"]
+out = "nopie"
+personality = "ld"
+shape_diff = '^\+SYM:S@data -CANON_PLT:S -JUMP_SLOT:S@got$'
+reason = "An executable's writable pointer to a library function is a symbolic record, as in lld; GNU ld makes a canonical PLT entry"
+ref = "docs/compatibility.md (on ... s390x ... a writable pointer is symbolic too, as in lld)"
+
+[[rule]]
+id = "EQ-s390x-protected-local"
+class = "equivalent"
+kind = "shape"
+arch = "s390x"
+sym = ["po_*", "ps_*"]
+out = "shared"
+personality = "ld"
+shape_diff = '^\+RELATIVE@(text|data) -SYM:S@(text|data)$'
+reason = "A DSO's word naming its own protected symbol: bald writes RELATIVE, GNU ld a symbolic record that binds to the same definition"
+ref = "ELF gABI (protected symbols are not preemptible)"
+
+[[rule]]
+id = "REF-gnu-s390x-r-local-ifunc"
+class = "reference-bug"
+arch = "s390x"
+sym = "if_l"
+out = "r"
+gnu = "ref"
+gnu_msg = "final link failed"
+reason = "GNU ld 2.44 fails to final-link its own -r output with a word naming a local IFUNC, and crashes the outputs made from LLD's and bald's -r too"
+ref = "GNU ld 2.44 (elf64-s390.c local IFUNC handling)"
+
+[[rule]]
+id = "DOC-s390x-pcrel-import-pie"
+class = "documented"
+arch = "s390x"
+sym = ["dso_*", "wu"]
+out = "pie"
+personality = "ld"
+gnu_msg = "non-PLT reloc for symbol defined in shared library"
+bald_sig = "ok"
+reason = "A PIE's PC-relative reference to a library symbol takes a copy or canonical PLT entry, as in lld; GNU ld refuses it"
+ref = "docs/compatibility.md (an executable's PC-relative reference to a shared library's function that is not a call ... GNU ld refuses it in a PIE)"
+
+[[rule]]
+id = "REF-lld-s390x-got-ifunc-range"
+class = "reference-bug"
+arch = "s390x"
+type = ["GOT16", "GOT32", "GOT12", "GOT20", "got12", "got20"]
+sym = "if_*"
+lld = "ref"
+lld_msg = "out of range: 42949"
+reason = "LLD 23 computes a GOT offset near 2^32 for an IFUNC's slot and refuses the GOT16/GOT32 field; GNU ld and bald write the slot offset"
+ref = "LLD 23 SystemZ"
+
+[[rule]]
+id = "DOC-s390x-gotplt-as-got"
+class = "documented"
+kind = "shape"
+arch = "s390x"
+type = ["GOTPLT*", "gotplt*"]
+shape_diff = '^(\+RELATIVE@got )?\+GLOB_DAT:S@got( \+RELATIVE@got)?( -CANON_PLT:S)? -JUMP_SLOT:S@got$'
+reason = "R_390_GOTPLT* load the symbol's GOT address slot (GLOB_DAT), as mold does; GNU ld and LLD use the lazily bound .got.plt slot (JUMP_SLOT), which holds the same address once bound"
+ref = "docs/compatibility.md#s390x-elf-big-endian (GOTPLT* (as GOT); R_390_GOTPLTENT loads the address slot)"
+
+[[rule]]
+id = "EQ-s390x-gnu-nopie-got-relative"
+class = "equivalent"
+kind = "shape"
+arch = "s390x"
+out = "nopie"
+personality = "ld"
+shape_diff = '^-RELATIVE@got$'
+reason = "GNU ld gives a position-dependent executable's GOT slots RELATIVE records (adding a zero load bias); bald writes them at link time"
+ref = "GNU ld 2.44 elf64-s390.c"
+
+[[rule]]
+id = "EQ-s390x-plt-word-no-canonical"
+class = "equivalent"
+kind = "shape"
+arch = "s390x"
+type = ["PLT64", "PLT32", "PLTOFF64", "PLTOFF32", "PLTOFF16"]
+out = "nopie"
+shape_diff = '^-CANON_PLT:S$'
+reason = "A PLT-relative word does not take the function's address; GNU ld still publishes the PLT entry as canonical, bald does not"
+ref = "s390x ELF ABI (PLT32/PLT64/PLTOFF are L-relative)"
+
+[[rule]]
+id = "H-s390x-plt-word-undef-weak"
+class = "harness"
+arch = "s390x"
+type = ["PLT64", "PLT32", "PLTOFF64", "PLTOFF32", "PLTOFF16"]
+sym = ["wu", "abs_sym"]
+reason = "A PLT-relative word to an undefined weak symbol resolves to a PLT entry or 0, by linker: layout-dependent"
+ref = "README.md (limitations)"
+
+[[rule]]
+id = "DOC-s390x-gotoff-preemptible-dso"
+class = "documented"
+arch = "s390x"
+type = ["GOTOFF64", "GOTOFF32", "GOTOFF16"]
+out = "shared"
+personality = "ld"
+bald_msg = "cannot bind to a preemptible symbol in a shared library"
+reason = "A GOT-relative reference to a preemptible symbol is refused in a shared library, as by LLD (GNU ld binds it locally)"
+ref = "docs/compatibility.md#s390x-elf-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
+
+[[rule]]
+id = "DOC-s390x-le-in-dso"
+class = "documented"
+arch = "s390x"
+type = ["TLS_LE64", "TLS_LE32", "le"]
+out = "shared"
+bald_msg = "cannot be used in a shared library"
+reason = "TLS_LE32/64 are refused in a shared library, as by LLD (GNU ld writes a TP offset only an executable can use)"
+ref = "docs/compatibility.md#s390x-elf-big-endian (TLS_LE32/64 (not in shared libraries))"
+
+[[rule]]
+id = "H-s390x-dtp-import"
+class = "harness"
+arch = "s390x"
+sym = "dso_tls"
+type = ["TLS_LDO64", "TLS_LDO32"]
+expected = "none"
+reason = "A DTP offset naming another module's variable has no value to check"
+ref = "README.md (limitations)"
+
+[[rule]]
+id = "DOC-s390x-ie-abs-pic"
+class = "documented"
+arch = "s390x"
+type = ["TLS_IE64", "TLS_IE32", "ie_abs"]
+out = ["pie", "shared"]
+bald_msg = "cannot be used in a position-independent output"
+reason = "R_390_TLS_IE32/64 (the slot's absolute address) are refused in PIC output; LLD links a PIE with them"
+ref = "docs/compatibility.md#s390x-elf-big-endian (TLS_IE32/64 (not in PIC))"
+
+[[rule]]
+id = "Z2-s390x-5"
+class = "bug"
+kind = ["run", "shape"]
+arch = "s390x"
+type = "larl_plt"
+sym = "dso_pf"
+out = "nopie"
+bald_sig = "ref"
+reason = "-no-pie: `larl f@PLT` naming a library's protected function is refused (\"cannot preempt symbol\"); GNU ld (canonical PLT entry, with a warning) and LLD (the PLT entry's address) both link and run"
+ref = "repros/Z2-s390x-5-larl-plt-protected.sh; bald-reloc-scan-s390x/src/lib.rs:107-114 (PLT32DBL taking the address demands Direct+AbsRef)"
+
+[[rule]]
+id = "DOC-s390x-pcrel-preemptible-dso"
+class = "documented"
+arch = "s390x"
+type = ["larl", "brasl_pc", "bras", "j16", "lgrl", "PC64", "PC32", "PC16"]
+out = "shared"
+personality = "ld"
+bald_msg = "cannot bind to a preemptible symbol in a shared library"
+reason = "A PC-relative reference to a preemptible symbol is refused in a shared library, as by LLD (GNU ld binds it)"
+ref = "docs/compatibility.md#s390x-elf-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
+
+[[rule]]
+id = "EQ-s390x-call-no-canonical"
+class = "equivalent"
+kind = "shape"
+arch = "s390x"
+type = ["brasl", "jg", "brasl_pc"]
+out = "nopie"
+shape_diff = '^-CANON_PLT:S$'
+reason = "A call does not take the function's address; GNU ld still publishes the PLT entry as canonical, bald does not"
+ref = "s390x ELF ABI"
+
+[[rule]]
+id = "DOC-s390x-larl-plt-canonical"
+class = "documented"
+kind = "shape"
+arch = "s390x"
+type = "larl_plt"
+out = "nopie"
+personality = "lld"
+shape_diff = '^\+CANON_PLT:S$'
+reason = "In a fixed-position executable `larl f@PLT` takes f's address and publishes a canonical PLT entry, as GNU ld does (LLD uses the entry without publishing it)"
+ref = "docs/compatibility.md#s390x-elf-big-endian (larl f or larl f@PLT publishes a canonical PLT entry, as GNU ld does)"
+
+[[rule]]
+id = "H-s390x-branch-to-undef-weak"
+class = "harness"
+arch = "s390x"
+sym = "wu"
+type = ["brasl", "brasl_pc", "jg", "bras", "j16", "larl_plt"]
+expected = "none"
+reason = "A branch to an undefined weak symbol has no layout-independent outcome"
+ref = "README.md (limitations)"
+
+[[rule]]
+id = "EQ-s390x-tls-get-offset-plt"
+class = "equivalent"
+kind = "shape"
+arch = "s390x"
+type = ["gd", "ld"]
+out = ["nopie", "pie"]
+shape_diff = '^\+JUMP_SLOT:__tls_get_offset@got( \+RELATIVE@got)?$'
+reason = "An executable keeps __tls_get_offset's PLT entry after relaxing every call to it (as GNU ld keeps __tls_get_addr's elsewhere); LLD drops it"
+ref = "elfshape.py (records against __tls_get_addr are ignored for the same reason)"
+
+# ---- sparc64 (GNU ld is the only reference: LLD 23's SPARC V9 port links
+# nothing dynamic here)
+
+[[rule]]
+id = "Z2-sparc64-3"
+class = "bug"
+kind = ["run", "shape"]
+arch = "sparc64"
+type = ["64", "UA64", "32", "UA32"]
+sym = ["if_*", "dso_if"]
+addend = ["small", "extreme"]
+bald_sig = ["val", "SIG*", "EXIT*"]
+reason = "A writable word naming an IFUNC with a non-zero addend becomes a symbolic R_SPARC_64 f+A (or a record with the addend folded into the resolver); glibc calls resolver+A, so the word is garbage and the program crashes (sibling of Y29-1/Y30-3)"
+ref = "repros/Z2-sparc64-3-ifunc-word-addend.sh; bald-reloc-scan-sparc64/src/lib.rs:146 (absolute_word_or_canonical); cf. the Y30-3 fix in bald-output-dyn-relocs"
+
+[[rule]]
+id = "Z2-sparc64-4"
+class = "bug"
+arch = "sparc64"
+type = ["8", "16", "UA16", "32", "UA32"]
+sym = "abs_sym"
+personality = "ld"
+gnu = "ok"
+bald_sig = "ref"
+bald_msg = "is out of range"
+addend = [-37429, -4789, -2147488309]
+reason = "GNU mode range-checks R_SPARC_8/16/UA16 as signed-or-unsigned (-2^(n-1)..2^n-1); GNU ld 2.44 checks them as bitfields (-2^n..2^n-1) and links (sibling of Y28-4)"
+ref = "repros/Z2-sparc64-4-gnu-bitfield-range.sh; bald-output-apply-sparc64/src/lib.rs:70-75 (fits_field is not GNU's bitfield rule)"
+
+[[rule]]
+id = "REF-gnu-sparc64-narrow-pic-unchecked"
+class = "reference-bug"
+arch = "sparc64"
+type = ["8", "16", "UA16"]
+sym = "abs_sym"
+out = ["pie", "shared"]
+gnu = "ok"
+bald_msg = "is out of range"
+reason = "In PIC output GNU ld 2.44 writes an absolute symbol's R_SPARC_8/16 field truncated without the overflow check it applies elsewhere (0x1234 in 8 bits)"
+ref = "GNU ld 2.44 elfxx-sparc.c"
+
+[[rule]]
+id = "DOC-sparc64-narrow-pic"
+class = "documented"
+arch = "sparc64"
+out = ["pie", "shared"]
+bald_msg = "cannot be used in a position-independent output"
+reason = "A PIC output refuses narrow absolute fields against a movable symbol or one the loader may bind, as LLD does (GNU ld writes a truncated or zero value)"
+ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (narrow absolute fields against movable targets are refused in PIC output)"
+
+[[rule]]
+id = "REF-gnu-sparc64-ifunc-unaligned-word"
+class = "reference-bug"
+arch = "sparc64"
+sym = ["if_*", "dso_if"]
+gnu = "ref"
+gnu_msg = "against STT_GNU_IFUNC symbol .* isn't handled"
+reason = "GNU ld 2.44 refuses R_SPARC_UA64/UA32 (and other) words against an IFUNC"
+ref = "GNU ld 2.44 elfxx-sparc.c (_bfd_sparc_elf_relocate_section)"
+
+[[rule]]
+id = "Z2-sparc64-5"
+class = "bug"
+arch = "sparc64"
+type = ["TLS_DTPOFF64", "TLS_DTPOFF32"]
+bald_msg = "is not supported for sparc64"
+reason = "R_SPARC_TLS_DTPOFF64/32 words in allocated sections are refused; GNU ld 2.44 writes the DTP offset (sibling of RG8/LA-1)"
+ref = "repros/Z2-sparc64-5-dtpoff-alloc.sh; bald-reloc-scan-sparc64/src/lib.rs:228-235 (no arm for TLS_DTPOFF32/64; bald-output-apply-sparc64/src/lib.rs:536 applies them)"
+
+[[rule]]
+id = "DOC-sparc64-pcrel-preemptible-dso"
+class = "documented"
+arch = "sparc64"
+out = "shared"
+personality = "ld"
+bald_msg = "cannot bind to a preemptible symbol in a shared library"
+reason = "A PC-relative reference to a preemptible symbol is refused in a shared library, as by LLD (GNU ld binds it)"
+ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
+
+[[rule]]
+id = "REF-gnu-sparc64-silent-failure"
+class = "reference-bug"
+arch = "sparc64"
+gnu = "ref"
+gnu_msg = '^$|assertion fail'
+bald_sig = "ok"
+reason = "GNU ld 2.44 exits non-zero with no message (PLT64/PLT32 words to a local function in a fixed-position image, %pc22 of a local IFUNC) or fails an assertion (PCPLT32); bald's output is correct"
+ref = "GNU ld 2.44 elfxx-sparc.c"
+
+[[rule]]
+id = "H-sparc64-layout-reach"
+class = "harness"
+arch = "sparc64"
+type = ["DISP16", "DISP8", "WDISP16", "WDISP19", "brz16", "ba19"]
+gnu = "ref"
+gnu_msg = "relocation truncated to fit"
+reason = "GNU ld aligns sparc64 segments to 1 MiB, bald to 8 KiB (documented): whether a 16-bit distance from text to data reaches depends on that"
+ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (Layout: 8 KiB alignment; GNU ld uses 1 MiB)"
+
+[[rule]]
+id = "EQ-sparc64-plt-word-no-canonical"
+class = "equivalent"
+kind = "shape"
+arch = "sparc64"
+type = ["PLT64", "PLT32", "PCPLT32", "wplt30", "call", "hiplt", "pcplt"]
+out = "nopie"
+shape_diff = '^-CANON_PLT:S( -SYM:S@(text|data))?$'
+reason = "A PLT word or call names the PLT entry without taking the function's address; GNU ld also publishes the entry as canonical (and adds a symbolic record for the word)"
+ref = "SPARC psABI (PLT32/PLT64 are L + A)"
+
+[[rule]]
+id = "H-sparc64-plt-undef-weak"
+class = "harness"
+kind = ["run", "shape"]
+arch = "sparc64"
+type = ["PLT64", "PLT32", "PCPLT32", "hiplt", "pcplt"]
+sym = ["wu", "abs_sym"]
+reason = "A PLT-relative word to an undefined weak symbol resolves to a PLT entry or 0, by linker: layout-dependent"
+ref = "README.md (limitations)"
+
+[[rule]]
+id = "Z2-sparc64-6"
+class = "bug"
+kind = ["run", "shape"]
+arch = "sparc64"
+type = ["hi_lo", "h44", "abs64", "imm13", "imm22", "8", "16", "UA16", "32", "UA32"]
+sym = ["abs_sym", "wu"]
+out = ["shared", "pie"]
+shape_diff = '^-SYM:S@(text|data)$'
+reason = "A shared library's %hi/%lo, %h44.. and %hh.. pieces and narrow (8/16/32-bit) data words naming a preemptible absolute symbol are resolved at link time with no record (GNU ld writes symbolic HI22/LO10.. text relocations, LLD refuses); interposition is lost (sibling of Y29-3/LA-2)"
+ref = "repros/Z2-sparc64-6-abs-pieces-preemptible.sh; bald-reloc-scan-sparc64/src/lib.rs:148-152 -> bald-reloc-scan-loop/src/demands.rs:207 (absolute_field checks only moving targets; no check_narrow_field)"
+
+[[rule]]
+id = "EQ-sparc64-gnu-absolute-symbolic"
+class = "equivalent"
+kind = "shape"
+arch = "sparc64"
+sym = "abs_sym"
+out = "pie"
+shape_diff = '^-SYM@(text|data)$'
+reason = "GNU ld writes a symbol-less record for a PIE's absolute-symbol field (the loader adds nothing); bald resolves it at link time"
+ref = "GNU ld 2.44 elfxx-sparc.c"
+
+[[rule]]
+id = "EQ-sparc64-call-plt-in-dso"
+class = "equivalent"
+kind = "shape"
+arch = "sparc64"
+type = ["call", "wplt30"]
+out = "shared"
+shape_diff = '^\+JUMP_SLOT:S@got -SYM:S@text$'
+reason = "A shared library's `call f` to a preemptible function goes through a PLT entry; GNU ld writes a symbolic R_SPARC_WDISP30 text relocation instead (-z notext)"
+ref = "SPARC psABI"
+
+[[rule]]
+id = "REF-gnu-sparc64-internal-error"
+class = "reference-bug"
+arch = "sparc64"
+gnu = "ref"
+gnu_msg = "internal error|assertion fail"
+reason = "GNU ld 2.44 aborts (_bfd_sparc_elf_relocate_section internal error, e.g. GOT13 of a local IFUNC)"
+ref = "GNU ld 2.44 elfxx-sparc.c"
+
+[[rule]]
+id = "DOC-sparc64-le-in-dso"
+class = "documented"
+arch = "sparc64"
+type = "le"
+out = "shared"
+bald_msg = "cannot be used in a shared library"
+reason = "TLS local-exec is refused in a shared library, as by LLD; GNU ld writes TP offsets only an executable can use"
+ref = "docs/compatibility.md (local-exec TLS in shared libraries is refused)"
+
+[[rule]]
+id = "H-sparc64-imm-wrap"
+class = "harness"
+kind = ["run", "shape"]
+arch = "sparc64"
+type = ["imm13", "imm22"]
+sym = "abs_sym"
+gnu = "EXIT*"
+reason = "The out-of-field addends of the 13/22-bit immediate cells wrap as GNU ld writes them in fixed-position output (no overflow check for R_SPARC_13/22); in PIC output GNU's dynamic R_SPARC_13/22 record does not load"
+ref = "README.md (limitations)"
+
+[[rule]]
+id = "EQ-sparc64-ifunc-jump-slot"
+class = "equivalent"
+kind = "shape"
+arch = "sparc64"
+sym = ["if_o", "if_s"]
+out = "shared"
+shape_diff = '^-JUMP_SLOT:S@got$'
+reason = "GNU ld adds a JUMP_SLOT (a PLT entry) for a library's global IFUNC its GOT slot already names"
+ref = "GNU ld 2.44"
+
+[[rule]]
+id = "EQ-sparc64-gdop-slot"
+class = "equivalent"
+kind = "shape"
+arch = "sparc64"
+type = "gdop"
+out = "shared"
+shape_diff = '^\+RELATIVE@got$'
+reason = "bald allocates (and relocates) a GOT slot for every GOTDATA_OP target, relaxed or not; GNU ld leaves the slot of a relaxed load unrelocated"
+ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (Every GOTDATA_OP target therefore gets a GOT slot)"
+
+[[rule]]
+id = "EQ-sparc64-ld-module-symbolless"
+class = "equivalent"
+kind = "shape"
+arch = "sparc64"
+type = "ld"
+shape_diff = '^\+DTPMOD@got -DTPMOD:S@got$'
+reason = "A local-dynamic module slot needs no symbol (it names the module); GNU ld names the first variable"
+ref = "ELF TLS ABI"
+
+[[rule]]
+id = "H-sparc64-branch-to-undef-weak"
+class = "harness"
+kind = ["run", "shape"]
+arch = "sparc64"
+sym = "wu"
+type = ["call", "wplt30", "ba22", "ba19", "brz16"]
+expected = "none"
+reason = "A call to an undefined weak symbol has no layout-independent outcome"
+ref = "README.md (limitations)"
+
+# ---- ppc32
+
+[[rule]]
+id = "Z2-ppc32-1"
+class = "bug"
+kind = ["run", "shape"]
+arch = "ppc32"
+type = ["ADDR32", "UADDR32"]
+place = "text"
+sym = ["dso_*", "wu"]
+out = ["nopie"]
+reason = "-z notext: a position-dependent executable's read-only R_PPC_ADDR32 word naming an import gets a COPY or canonical PLT entry instead of the symbolic text relocation GNU ld and LLD write, so a protected library symbol is refused (sibling of Y29-4/RG-4/LA-3, Z2-s390x-3)"
+ref = "repros/Z2-ppc32-1-notext-addr32-import.sh; bald-reloc-scan-ppc32/src/lib.rs:108 (absolute_word_or_canonical without a notext_words case)"
+
+[[rule]]
+id = "REF-gnu-ppc32-ifunc-textrel"
+class = "reference-bug"
+arch = "ppc32"
+sym = "if_*"
+gnu = "ref"
+gnu_msg = "text relocations and GNU indirect functions"
+reason = "GNU ld 2.44 refuses a PIC text word naming an IFUNC (it would need a text relocation the loader applies after IRELATIVE); bald points the word at the IFUNC's stub with a RELATIVE record"
+ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (IFUNC stubs)"
+
+[[rule]]
+id = "H-ppc32-ifunc-word-addend"
+class = "harness"
+kind = ["run", "shape"]
+arch = "ppc32"
+sym = ["if_*", "dso_if"]
+addend = ["small", "extreme"]
+ref_sig = ["SIG*", "EXIT*"]
+bald_sig = ["SIG*", "EXIT*"]
+reason = "A word naming an IFUNC with an addend: glibc's ppc32 loader calls resolver+A for a symbolic record, so no linker's output runs"
+ref = "glibc sysdeps/powerpc/powerpc32/dl-machine.h"
+
+[[rule]]
+id = "DOC-ppc32-narrow-pic"
+class = "documented"
+arch = "ppc32"
+out = ["pie", "shared"]
+bald_msg = "cannot be used in a position-independent output"
+reason = "A PIC output refuses narrow absolute fields against a movable symbol or one the loader may bind, as LLD does (GNU ld writes a truncated or zero value)"
+ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (Narrow absolute fields against movable targets are refused in PIC output)"
+
+[[rule]]
+id = "EQ-ppc32-ifunc-word-stub"
+class = "equivalent"
+kind = "shape"
+arch = "ppc32"
+sym = "if_*"
+shape_diff = '^\+IRELATIVE@got \+RELATIVE@data -IRELATIVE@data$'
+reason = "A PIC word naming an IFUNC points at its stub (RELATIVE), whose GOT slot takes the IRELATIVE; GNU ld puts the IRELATIVE on the word"
+ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (IFUNC stubs are 36 bytes with R_PPC_IRELATIVE in .rela.dyn)"
+
+[[rule]]
+id = "Z2-ppc32-2"
+class = "bug"
+arch = "ppc32"
+type = "REL32"
+sym = "wu"
+out = "pie"
+personality = "ld"
+bald_msg = "loader-bound weak symbol"
+reason = "GNU mode refuses an R_PPC_REL32 word naming an undefined weak symbol in a PIE; GNU ld 2.44 links it with a dynamic R_PPC_REL32 and the program reads w - . (sibling of I386-4)"
+ref = "repros/Z2-ppc32-2-rel32-undef-weak-pie.sh; bald-reloc-scan-ppc32/src/lib.rs:122-124 (pc_relative_dso refuses; i386 takes a loader_word)"
+
+[[rule]]
+id = "Z2-ppc32-3"
+class = "bug"
+arch = "ppc32"
+type = "TPREL32"
+personality = "ld"
+gnu = "ok"
+bald_sig = "ref"
+reason = "GNU mode refuses an R_PPC_TPREL32 word that needs a loader record (in a shared library, or naming a library's thread-local in an executable); GNU ld 2.44 writes a dynamic R_PPC_TPREL32 (sibling of PPC64-1)"
+ref = "repros/Z2-ppc32-3-tprel32-dynamic.sh; bald-reloc-scan-ppc32/src/lib.rs:187-197 (only the executable, link-time case is handled)"
+
+[[rule]]
+id = "Z2-ppc32-4"
+class = "bug"
+kind = ["run", "shape"]
+arch = "ppc32"
+type = "DTPREL32"
+sym = ["dso_tls", "tg_s", "tg_o"]
+personality = "ld"
+shape_diff = '-DTPOFF:S@'
+reason = "GNU mode writes an R_PPC_DTPREL32 word naming a thread-local another module may define (an executable's import, a library's preemptible export) at link time with no record; GNU ld 2.44 writes a dynamic R_PPC_DTPREL32 (siblings of Y17-9/PPC64-3)"
+ref = "repros/Z2-ppc32-4-dtprel32-dynamic.sh; bald-reloc-scan-ppc32/src/lib.rs:183-184 (DTPREL32 demands nothing)"
+
+[[rule]]
+id = "Z2-ppc32-4-run"
+class = "bug"
+arch = "ppc32"
+type = "DTPREL32"
+sym = "dso_tls"
+out = "nopie"
+personality = ["ld", "lld"]
+bald_sig = ["SIG*", "val"]
+reason = "As Z2-ppc32-4: an executable's DTPREL32 word naming a library's thread-local is 0 - 0x8000, not the library variable's offset (the cell reads through it)"
+ref = "repros/Z2-ppc32-4-dtprel32-dynamic.sh"
+
+[[rule]]
+id = "Z2-ppc32-5"
+class = "bug"
+kind = ["run", "shape"]
+arch = "ppc32"
+type = ["abs_ha", "abs_hi", "li", "ADDR16", "UADDR16"]
+sym = ["abs_sym", "wu"]
+out = ["pie", "shared"]
+personality = "lld"
+lld = "ref"
+lld_msg = "cannot be used against symbol"
+reason = "ld.lld mode resolves R_PPC_ADDR16_HA/HI/LO pieces naming a symbol the loader may bind (undefined weak in a PIE, a preemptible absolute symbol in a DSO) at link time; LLD 23 refuses (sibling of Y29-3/PPC64-2, Z2-s390x-1)"
+ref = "repros/Z2-ppc32-5-lld-narrow-loader-bound.sh; bald-reloc-scan-ppc32/src/lib.rs:112-120 -> bald-reloc-scan-loop/src/demands.rs:207 (absolute_field; no check_narrow_field)"
+
+[[rule]]
+id = "EQ-ppc32-pc-word-import"
+class = "equivalent"
+kind = "shape"
+arch = "ppc32"
+type = "REL32"
+sym = ["dso_d", "dso_f", "dso_if", "wu"]
+out = ["nopie", "pie"]
+personality = "ld"
+shape_diff = '^(\+CANON_PLT:S \+JUMP_SLOT:S@got|\+COPY:S@data)? ?-SYM:S@(data|text)$'
+reason = "An executable's REL32 word naming an import uses the copy or canonical PLT address (link-time value); GNU ld writes a dynamic R_PPC_REL32 the loader fills with the same address"
+ref = "docs/compatibility.md (an executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry)"
+
+[[rule]]
+id = "EQ-ppc32-gnu-local-dtprel-record"
+class = "equivalent"
+kind = "shape"
+arch = "ppc32"
+type = "DTPREL32"
+sym = ["tl_loc", "th_o", "tg_s", "tg_o"]
+out = ["pie", "shared"]
+shape_diff = '^-DTPOFF@(text|data)$'
+reason = "GNU ld writes a symbol-less dynamic R_PPC_DTPREL32 for a non-preemptible thread-local's DTP offset, which the loader fills with the link-time value bald writes"
+ref = "GNU ld 2.44 elf32-ppc.c"
+
+[[rule]]
+id = "H-ppc32-dtprel-import"
+class = "harness"
+arch = "ppc32"
+sym = "dso_tls"
+type = "DTPREL32"
+ref_sig = "val"
+bald_sig = "val"
+reason = "A DTP offset naming another module's variable has no expected value in a PIE or DSO (the module base the cell computes is its own)"
+ref = "README.md (limitations)"
+
+[[rule]]
+id = "REF-gnu-ppc32-internal-error"
+class = "reference-bug"
+arch = "ppc32"
+gnu = "ref"
+gnu_msg = "internal error|assertion fail"
+reason = "GNU ld 2.44 aborts in ppc_elf_relocate_section (GOT_TPREL16_HA/LO initial-exec in an executable)"
+ref = "GNU ld 2.44 elf32-ppc.c"
+
+[[rule]]
+id = "EQ-ppc32-call-plt-in-dso"
+class = "equivalent"
+kind = "shape"
+arch = "ppc32"
+type = ["call", "call_plt"]
+out = ["pie", "shared"]
+shape_diff = '^\+JUMP_SLOT:S@got -SYM:S@text$'
+reason = "A `bl f` to a preemptible or imported function goes through a PLT entry; GNU ld writes a symbolic R_PPC_REL24 text relocation instead (-z notext)"
+ref = "PowerPC SysV ABI"
+
+[[rule]]
+id = "DOC-ppc32-tls-not-rewritten"
+class = "documented"
+kind = "shape"
+arch = "ppc32"
+type = ["gd", "gd_ha", "gd_nomark", "ld", "ld16"]
+out = ["nopie", "pie"]
+shape_diff = '^\+DTPMOD@got$'
+reason = "Executables keep general- and local-dynamic sequences (no TLS rewriting, as mold), so they need a module slot; GNU ld relaxes them"
+ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (TLS: No sequences are rewritten (as mold))"
+
+[[rule]]
+id = "DOC-ppc32-pcrel-preemptible-dso"
+class = "documented"
+arch = "ppc32"
+out = "shared"
+personality = "ld"
+bald_msg = "cannot bind to a preemptible symbol in a shared library"
+reason = "A PC-relative reference to a preemptible symbol is refused in a shared library, as by LLD (GNU ld binds it)"
+ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
+
+[[rule]]
+id = "DOC-ppc32-le-in-dso"
+class = "documented"
+arch = "ppc32"
+type = ["le", "le16"]
+out = "shared"
+bald_msg = "cannot be used in a shared library"
+reason = "TPREL16* (local-exec) are refused in a shared library, as by LLD"
+ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (TPREL16* (not in shared libraries))"
+
+[[rule]]
+id = "EQ-ppc32-got-import-jump-slot"
+class = "equivalent"
+kind = "shape"
+arch = "ppc32"
+sym = ["dso_f", "dso_if", "dso_pf"]
+out = "nopie"
+shape_diff = '^-JUMP_SLOT:S@got$'
+reason = "GNU ld also gives a GOT-addressed library function a PLT entry; bald only the GOT slot"
+ref = "GNU ld 2.44"
+
+[[rule]]
+id = "EQ-ppc32-gnu-tls-records"
+class = "equivalent"
+kind = "shape"
+arch = "ppc32"
+type = ["gd", "gd_ha", "gd_nomark", "ld", "ld16"]
+out = "shared"
+shape_diff = '^(\+DTPMOD@got )?(-DTPMOD:S@got )?(-DTPOFF@got )?-JUMP_SLOT:__tls_get_addr_opt@got$'
+reason = "GNU ld calls __tls_get_addr_opt through its own PLT entry (bald has no __tls_get_addr_opt fast path), writes a symbol-less DTPOFF record for a local variable's GD slot (bald: the link-time offset) and names the first variable in a local-dynamic module slot"
+ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (TLS: no sequences are rewritten); ELF TLS ABI"
+
+[[rule]]
+id = "DOC-ppc32-gd-kept"
+class = "documented"
+kind = "shape"
+arch = "ppc32"
+type = ["gd", "gd_ha", "gd_nomark"]
+sym = "dso_tls"
+out = ["nopie", "pie"]
+shape_diff = '^\+DTPMOD:S@got \+DTPOFF:S@got -TPOFF:S@got$'
+reason = "Executables keep general-dynamic sequences (no rewriting to initial-exec, as mold)"
+ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (TLS: No sequences are rewritten (as mold))"
+
+[[rule]]
+id = "DOC-ppc32-le-import"
+class = "documented"
+arch = "ppc32"
+type = ["le", "le16"]
+sym = "dso_tls"
+bald_msg = "cannot reach a thread-local another module defines"
+reason = "Local-exec forms naming a shared library's thread-local are refused, as by LLD (GNU ld writes TPREL16 text relocations)"
+ref = "docs/compatibility.md#ppc64le-elf (TP- and DTP-relative forms against a shared library's variable are refused; ppc32 shares the policy)"
+
+# ---- m68k (GNU ld is the only reference; shapes compare against GNU's)
+
+[[rule]]
+id = "Z2-m68k-1"
+class = "bug"
+kind = ["run", "shape"]
+arch = "m68k"
+type = ["16", "8"]
+sym = ["abs_sym", "wu"]
+out = ["pie", "shared"]
+shape_diff = '^-SYM:S@(text|data)$'
+reason = "An R_68K_16/R_68K_8 field naming a symbol the loader may bind (undefined weak in a PIE, a preemptible absolute symbol in a DSO) is resolved at link time with no record; GNU ld 2.44 writes a symbolic R_68K_16/8 (sibling of Y29-3)"
+ref = "repros/Z2-m68k-1-narrow-loader-bound.sh; bald-reloc-scan-m68k/src/lib.rs:112 -> bald-reloc-scan-loop/src/demands.rs:207 (absolute_field)"
+
+[[rule]]
+id = "Z2-m68k-2"
+class = "bug"
+arch = "m68k"
+type = ["16", "8"]
+sym = "abs_sym"
+gnu = "ok"
+bald_sig = "ref"
+bald_msg = "is out of range"
+addend = [-37429, -4789]
+reason = "R_68K_16/R_68K_8 are range-checked -2^(n-1)..2^n-1; GNU ld 2.44's bitfield check accepts -2^n..2^n-1 (sibling of Y28-4)"
+ref = "repros/Z2-m68k-2-gnu-bitfield-range.sh; bald-output-apply-m68k/src/lib.rs:110-117 (low bound)"
+
+[[rule]]
+id = "Z2-m68k-3"
+class = "bug"
+arch = "m68k"
+type = ["PC32", "PC16", "PC8", "lea_pc32", "lea_pc16"]
+sym = "wu"
+out = "pie"
+bald_msg = "loader-bound weak symbol"
+reason = "An R_68K_PC32 word or `lea w,%pc` naming an undefined weak symbol in a PIE is refused; GNU ld 2.44 links it with a dynamic R_68K_PC32 (sibling of I386-4)"
+ref = "repros/Z2-m68k-3-pc32-undef-weak-pie.sh; bald-reloc-scan-m68k/src/lib.rs:113 (pc_relative refuses a loader-bound weak symbol)"
+
+[[rule]]
+id = "Z2-m68k-4"
+class = "bug"
+arch = "m68k"
+type = "TLS_LDO32"
+sym = "dso_tls"
+gnu = "ref"
+gnu_msg = "unresolvable R_68K_TLS_LDO32"
+reason = "R_68K_TLS_LDO32 naming another module's thread-local is linked with a meaningless offset; GNU ld 2.44 refuses (sibling of ARM-2/I386-6)"
+ref = "repros/Z2-m68k-4-ldo32-imported-tls.sh; bald-reloc-scan-m68k/src/lib.rs:130 (`Op::TlsLdo => {}`, no module_tls_offset check as s390x has)"
+
+[[rule]]
+id = "REF-gnu-m68k-narrow-pic-unchecked"
+class = "reference-bug"
+arch = "m68k"
+type = ["8", "16"]
+sym = "abs_sym"
+out = ["pie", "shared"]
+gnu = "ok"
+bald_msg = "is out of range"
+reason = "In PIC output GNU ld 2.44 writes an absolute symbol's R_68K_8/16 as a dynamic record without the overflow check it applies elsewhere"
+ref = "GNU ld 2.44 elf32-m68k.c"
+
+[[rule]]
+id = "REF-gnu-m68k-internal"
+class = "reference-bug"
+arch = "m68k"
+gnu = "ref"
+gnu_msg = "assertion fail|internal error|undefined reference to"
+bald_sig = ["ok", "val", "SIG*"]
+type = ["PLT32O", "plt32o"]
+reason = "GNU ld 2.44 fails an assertion on R_68K_PLT32O (or, statically, does not define _GLOBAL_OFFSET_TABLE_ for it)"
+ref = "GNU ld 2.44 elf32-m68k.c"
+
+[[rule]]
+id = "H-m68k-plt-undef-weak"
+class = "harness"
+kind = ["run", "shape"]
+arch = "m68k"
+type = ["PLT32", "PLT32O", "plt32o", "bsr_plt", "bsr_plt16"]
+sym = ["wu", "abs_sym"]
+reason = "A PLT-relative word or call to an undefined weak symbol has no layout-independent value"
+ref = "README.md (limitations)"
+
+[[rule]]
+id = "DOC-m68k-narrow-pic"
+class = "documented"
+arch = "m68k"
+out = ["pie", "shared"]
+bald_msg = "cannot be used in a position-independent output"
+reason = "A PIC output refuses narrow absolute fields against a movable symbol or one the loader may bind (GNU ld writes a dynamic record)"
+ref = "docs/compatibility.md#m68k-elf-big-endian-32-bit (Narrow absolute fields against movable targets are refused in PIC output)"
+
+[[rule]]
+id = "DOC-m68k-pcrel-preemptible-dso"
+class = "documented"
+arch = "m68k"
+out = "shared"
+personality = "ld"
+bald_msg = "cannot bind to a preemptible symbol in a shared library"
+reason = "A PC-relative reference to a preemptible symbol is refused in a shared library (GNU ld binds it)"
+ref = "docs/compatibility.md#m68k-elf-big-endian-32-bit (PC-relative references to preemptible symbols from shared libraries are refused)"
+
+[[rule]]
+id = "DOC-m68k-pcrel-import-copy"
+class = "documented"
+kind = ["run", "shape"]
+arch = "m68k"
+sym = ["dso_d", "dso_f", "dso_pf", "dso_pd"]
+out = ["nopie", "pie"]
+reason = "An executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry (GNU ld refuses it for data in a position-dependent executable, \"unresolvable R_68K_PC32\", and writes a dynamic R_68K_PC32 in a PIE)"
+ref = "docs/compatibility.md (an executable's PC-relative reference to a shared library's function ... takes its address)"
+type = ["PC32", "PC16", "lea_pc32", "bsr"]
+
+[[rule]]
+id = "DOC-m68k-writable-pointer-symbolic"
+class = "documented"
+kind = "shape"
+arch = "m68k"
+type = "32"
+place = "data"
+out = "nopie"
+shape_diff = '^\+SYM:S@data -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
+reason = "An executable's writable pointer to a library symbol is a symbolic record, as in lld; GNU ld copies the object or makes a canonical PLT entry"
+ref = "docs/compatibility.md (on ... m68k ... a writable pointer is symbolic too, as in lld)"
+
+[[rule]]
+id = "EQ-m68k-gnu-extra-records"
+class = "equivalent"
+kind = "shape"
+arch = "m68k"
+shape_diff = '^(-CANON_PLT:S )?(-GLOB_DAT:S@got|-JUMP_SLOT:S@got|-TPOFF@got|-TPOFF:S@got|-CANON_PLT:S)$'
+reason = "GNU ld adds records bald does not need: a PLT entry (and canonical address) for a function the code only reaches through the GOT or an absolute word, GLOB_DAT/TPOFF for slots of symbols a position-dependent executable binds itself, a dynamic TPOFF for a PIE's own initial-exec slot"
+ref = "GNU ld 2.44 elf32-m68k.c"
+
+[[rule]]
+id = "EQ-m68k-gnu-absolute-symbolic"
+class = "equivalent"
+kind = "shape"
+arch = "m68k"
+sym = "abs_sym"
+out = "pie"
+shape_diff = '^-SYM@(text|data)$'
+reason = "GNU ld writes a symbol-less record for a PIE's absolute-symbol field; bald resolves it at link time"
+ref = "GNU ld 2.44 elf32-m68k.c"
+
+[[rule]]
+id = "EQ-m68k-protected-local"
+class = "equivalent"
+kind = "shape"
+arch = "m68k"
+sym = ["po_*", "ps_*"]
+out = "shared"
+shape_diff = '^\+RELATIVE@(text|data) -SYM:S@(text|data)$'
+reason = "A DSO's word naming its own protected symbol: RELATIVE, where GNU ld writes a symbolic record binding to the same definition"
+ref = "ELF gABI"
+
+[[rule]]
+id = "DOC-m68k-gd-ld-kept"
+class = "documented"
+kind = "shape"
+arch = "m68k"
+type = ["gd", "gd16", "ld", "ld16"]
+out = "nopie"
+shape_diff = '^\+DTPMOD@got( -DTPMOD:S@got -DTPOFF:S@got)?$'
+reason = "Executables keep general- and local-dynamic sequences (no TLS rewriting, as mold), so they need a module slot; GNU ld relaxes them"
+ref = "docs/compatibility.md#m68k-elf-big-endian-32-bit (TLS: ... static executables keep GD with module 1)"
+
+# ---- sh4 (GNU ld is the only reference; shapes compare against GNU's)
+
+[[rule]]
+id = "Z2-sh4-1"
+class = "bug"
+arch = "sh4"
+type = "REL32"
+sym = "wu"
+out = "pie"
+bald_msg = "loader-bound weak symbol"
+reason = "An R_SH_REL32 word naming an undefined weak symbol in a PIE is refused; GNU ld 2.44 links it with a dynamic R_SH_REL32 (sibling of I386-4)"
+ref = "repros/Z2-sh4-1-rel32-undef-weak-pie.sh; bald-reloc-scan-sh4/src/lib.rs (REL32 -> pc_relative, which refuses a loader-bound weak symbol)"
+
+[[rule]]
+id = "Z2-sh4-2"
+class = "bug"
+arch = "sh4"
+type = "TLS_LDO_32"
+sym = "dso_tls"
+gnu = "ref"
+gnu_msg = "unresolvable R_SH_TLS_LDO_32"
+reason = "R_SH_TLS_LDO_32 naming another module's thread-local is linked with a meaningless offset; GNU ld 2.44 refuses (sibling of ARM-2/I386-6)"
+ref = "repros/Z2-sh4-2-ldo32-imported-tls.sh; bald-reloc-scan-sh4/src/lib.rs (TLS_LDO_32 demands nothing; no module_tls_offset check as s390x has)"
+
+[[rule]]
+id = "REF-gnu-sh4-rel32-signed"
+class = "reference-bug"
+arch = "sh4"
+type = "REL32"
+addend = "extreme"
+gnu = "ref"
+gnu_msg = "relocation truncated to fit: R_SH_REL32"
+reason = "GNU ld 2.44 checks the full-width R_SH_REL32 as a signed value; on a 32-bit target S+A-P wraps (as LLD and bald write it on every 32-bit target)"
+ref = "ELF (a 32-bit PC-relative word on a 32-bit target is computed modulo 2^32)"
+
+[[rule]]
+id = "REF-gnu-sh4-ie-word-outside-sequence"
+class = "reference-bug"
+arch = "sh4"
+type = "TLS_IE_32"
+gnu = "ref"
+gnu_msg = "IE->LE translation is too small"
+reason = "GNU ld 2.44 relaxes every executable TLS_IE_32 word by rewriting the instructions it expects before it, and refuses a word in data; bald writes the GOT offset (no relaxation)"
+ref = "GNU ld 2.44 elf32-sh.c"
+
+[[rule]]
+id = "DOC-sh4-gotoff-import"
+class = "documented"
+arch = "sh4"
+type = ["GOTOFF", "gotoff"]
+sym = "dso_*"
+out = ["nopie", "pie"]
+gnu = "ref"
+gnu_msg = "unresolvable R_SH_GOTOFF"
+reason = "An executable's GOT-relative reference to a library symbol takes a copy or canonical PLT entry (as for PC-relative ones); GNU ld refuses it"
+ref = "docs/compatibility.md (an executable's PC-relative reference to a shared library's function ... takes its address)"
+
+[[rule]]
+id = "DOC-sh4-pcrel-preemptible-dso"
+class = "documented"
+arch = "sh4"
+out = "shared"
+personality = "ld"
+bald_msg = "cannot bind to a preemptible symbol in a shared library"
+reason = "A PC- or GOT-relative reference to a preemptible symbol is refused in a shared library (GNU ld binds it)"
+ref = "docs/compatibility.md#superh-sh-4-elf (Import addresses; PC-relative references to preemptible symbols)"
+
+[[rule]]
+id = "DOC-sh4-writable-pointer-symbolic"
+class = "documented"
+kind = "shape"
+arch = "sh4"
+type = "DIR32"
+place = "data"
+out = "nopie"
+shape_diff = '^\+SYM:S@data -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
+reason = "An executable's writable pointer to a library symbol is a symbolic record, as in lld; GNU ld copies the object or makes a canonical PLT entry"
+ref = "docs/compatibility.md (on ... SH-4 a writable pointer is symbolic too)"
+
+[[rule]]
+id = "EQ-sh4-pc-word-import"
+class = "equivalent"
+kind = "shape"
+arch = "sh4"
+type = "REL32"
+sym = ["dso_d", "dso_f", "dso_pf"]
+out = ["nopie", "pie"]
+shape_diff = '^(\+CANON_PLT:S \+JUMP_SLOT:S@got|\+COPY:S@data) -SYM:S@(data|text)$'
+reason = "An executable's REL32 word naming an import uses the copy or canonical PLT address at link time; GNU ld writes a dynamic R_SH_REL32 the loader fills with the same address"
+ref = "docs/compatibility.md (an executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry)"
+
+[[rule]]
+id = "EQ-sh4-gnu-extra-records"
+class = "equivalent"
+kind = "shape"
+arch = "sh4"
+shape_diff = '^(-GLOB_DAT:S@got|-TPOFF@got|-TPOFF:S@got|-CANON_PLT:S)$'
+reason = "GNU ld adds records bald does not need: GLOB_DAT/TPOFF for slots of symbols an executable binds itself, a canonical PLT address for a function only called"
+ref = "GNU ld 2.44 elf32-sh.c"
+
+[[rule]]
+id = "EQ-sh4-protected-local"
+class = "equivalent"
+kind = "shape"
+arch = "sh4"
+sym = ["po_*", "ps_*"]
+out = "shared"
+shape_diff = '^\+RELATIVE@(text|data) -SYM:S@(text|data)$'
+reason = "A DSO's word naming its own protected symbol: RELATIVE, where GNU ld writes a symbolic record binding to the same definition"
+ref = "ELF gABI"
+
+[[rule]]
+id = "DOC-sh4-gd-ld-kept"
+class = "documented"
+kind = "shape"
+arch = "sh4"
+type = ["gd", "ld"]
+out = ["nopie", "pie"]
+shape_diff = '^\+DTPMOD(:S)?@got( \+DTPOFF:S@got)?( -DTPMOD:S@got -DTPOFF:S@got| -TPOFF:S@got)?$'
+reason = "Executables keep GD/LD sequences (no TLS rewriting); GNU ld relaxes them"
+ref = "docs/compatibility.md#superh-sh-4-elf (TLS: No descriptors; executables keep GD/LD)"
+
+# ---- aarch64_be and armeb (big-endian twins: their dynamic outputs only
+# link; a mismatch no rule names takes its little-endian twin cell's rule)
+
+[[rule]]
+id = "H-be-linked-selfcheck"
+class = "harness"
+kind = "selfcheck"
+arch = ["aarch64_be", "armeb"]
+bald_sig = "linked"
+reason = "A form no reference links is judged by its value, which an output that is only linked (no big-endian glibc) does not have"
+ref = "README.md (aarch64_be/armeb: dynamic outputs are linked, not run)"
+
+[[rule]]
+id = "H-aarch64_be-q-register-lane"
+class = "harness"
+kind = ["selfcheck", "run"]
+arch = "aarch64_be"
+type = ["le_ldst128", "le_ldst128_chk", "ld_ldst128"]
+bald_sig = "val"
+reason = "The 128-bit forms load the variable with `ldr q0` and read `fmov x0, d0`: big-endian, d0 holds the 8 bytes after the variable (0), as LLD's output shows"
+ref = "cells_aarch64.py (le_ldst128/ld_ldst128 read a q register's low lane)"
+
+[[rule]]
+id = "H-armeb-r-be8"
+class = "harness"
+arch = "armeb"
+out = "r"
+ref_sig = "fref"
+ref_msg = "already in final BE8 format"
+reason = "Every armeb link passes --be8, -r included: GNU ld's own -r output is then BE8 and its final link refuses it; bald's -r output stays BE32 (documented) and links"
+ref = "docs/compatibility.md (BE8: -r output stays BE32 without the flag)"
+
+# ---- riscv32 (cells_riscv64.py at 32 bits; the riscv64 cells and rules
+# answer where they apply, triage.TWIN/TWIN_RULES)
+
+[[rule]]
+id = "H-riscv32-extreme-pc-word"
+class = "harness"
+arch = "riscv32"
+type = ["32_PCREL", "PLT32", "GOT32_PCREL", "ADD32+SUB32"]
+addend = "extreme"
+bald_sig = ["linked", "ok", "ref"]
+reason = "On RV32 the 32-bit PC-relative words take the field-width extreme addends for every target (the field is as wide as an address), but whether S+A-P then overflows LLD's signed check, or which records GNU ld wants, depends on layout"
+ref = "cells_riscv32.py (field_addends at 32 bits)"
+
+[[rule]]
+id = "DOC-riscv32-word-import"
+class = "documented"
+kind = "shape"
+arch = "riscv32"
+type = "32"
+sym = ["dso_f", "dso_pf", "dso_pd"]
+out = "nopie"
+shape_diff = '^\+SYM:S@(data|text) -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
+reason = "An executable's word naming a library symbol is a symbolic record (writable data, or read-only data under -z notext), as in lld; GNU ld copies the object or makes a canonical PLT entry"
+ref = "docs/compatibility.md (on ... RISC-V ... a writable pointer is symbolic too, as in lld); Y29-4"
+
+[[rule]]
+id = "H-riscv32-linked-selfcheck"
+class = "harness"
+kind = "selfcheck"
+arch = "riscv32"
+bald_sig = "linked"
+reason = "A form no reference links is judged by its value, which an output that is only linked (no riscv32 glibc) does not have"
+ref = "README.md"
+
+[[rule]]
+id = "REF-gnu-riscv32-ifunc-addend"
+class = "reference-bug"
+arch = "riscv32"
+type = "32"
+sym = "if_*"
+gnu = "ref"
+gnu_msg = "against STT_GNU_IFUNC symbol .* has non-zero addend"
+bald_sig = ["linked", "ok"]
+reason = "GNU ld 2.44 refuses an R_RISCV_32 word naming an IFUNC with an addend; bald (as LLD) writes a RELATIVE record to the IFUNC's PLT stub + A"
+ref = "Y30-3 (RELATIVE to the stub + A, as LLD)"
+
+[[rule]]
+id = "DOC-sparc64-writable-pointer-symbolic"
+class = "documented"
+kind = "shape"
+arch = "sparc64"
+type = ["64", "UA64"]
+place = "data"
+out = "nopie"
+shape_diff = '^\+SYM:S@data -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
+reason = "An executable's writable pointer to a library symbol is a symbolic record, as in lld; GNU ld copies the object or makes a canonical PLT entry"
+ref = "docs/compatibility.md (on ... SPARC ... a writable pointer is symbolic too, as in lld)"
+
+[[rule]]
+id = "EQ-sparc64-pc-word-import"
+class = "equivalent"
+kind = "shape"
+arch = "sparc64"
+type = ["DISP64", "DISP32"]
+sym = ["dso_d", "dso_f", "dso_if", "dso_pf"]
+out = ["nopie", "pie"]
+shape_diff = '^(\+CANON_PLT:S \+JUMP_SLOT:S@got|\+COPY:S@data) -SYM:S@(data|text)$'
+reason = "An executable's PC-relative word naming an import uses the copy or canonical PLT address at link time; GNU ld writes a dynamic R_SPARC_DISP64 the loader fills with the same address"
+ref = "docs/compatibility.md (an executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry)"
+
+[[rule]]
+id = "EQ-sparc64-protected-local"
+class = "equivalent"
+kind = "shape"
+arch = "sparc64"
+sym = ["po_*", "ps_*"]
+out = "shared"
+shape_diff = '^\+RELATIVE@(text|data) -SYM:S@(text|data)$'
+reason = "A DSO's word naming its own protected symbol: RELATIVE, where GNU ld writes a symbolic record binding to the same definition"
+ref = "ELF gABI"
+
+[[rule]]
+id = "DOC-sparc64-pie-undef-weak-word"
+class = "documented"
+kind = "shape"
+arch = "sparc64"
+type = ["64", "UA64"]
+sym = "wu"
+out = "pie"
+shape_diff = '^\+SYM:S@text$'
+reason = "A PIE's word naming an undefined weak symbol keeps a symbolic record the loader may bind (-z dynamic-undefined-weak behaviour, as lld); GNU ld writes 0"
+ref = "docs/compatibility.md (-z dynamic-undefined-weak)"
+
+[[rule]]
+id = "EQ-sparc64-ifunc-word-stub"
+class = "equivalent"
+kind = "shape"
+arch = "sparc64"
+sym = "if_*"
+shape_diff = '^\+RELATIVE@(data|text) -IRELATIVE@(data|text)$'
+reason = "A PIC word naming an IFUNC points at its canonical .iplt stub (RELATIVE); GNU ld puts the IRELATIVE on the word"
+ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (IFUNC: 16-byte canonical .iplt stubs)"

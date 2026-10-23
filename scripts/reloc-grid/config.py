@@ -49,7 +49,7 @@ def find_sysroot(name, triple):
 
 class Arch:
     def __init__(self, name, triple, ldso, sysroot, runner, cflags, emul, cc=None, gas=None,
-                 libdir=None, mc=None, link_m=False, gas_args=()):
+                 libdir=None, mc=None, link_m=False, gas_args=(), link_extra=()):
         self.name = name
         self.triple = triple
         self.ldso = ldso  # PT_INTERP path as seen by the program
@@ -65,7 +65,8 @@ class Arch:
         self._gas = gas
         self._libdir = libdir
         self.mc = mc or [f"-triple={triple}"]
-        self.link_m = ["-m", emul] if link_m else []
+        # link_extra: options every link of the architecture needs (armeb's --be8).
+        self.link_m = (["-m", emul] if link_m else []) + list(link_extra)
         self.gas_args = list(gas_args)
 
     def tool(self, name):
@@ -98,7 +99,7 @@ class Arch:
         return [found or self.tool("as")]
 
     def llvm_mc(self):
-        extra = ["-mattr=+m,+a,+f,+d,+c,+relax"] if self.name == "riscv64" else []
+        extra = ["-mattr=+m,+a,+f,+d,+c,+relax"] if self.name in ("riscv64", "riscv32") else []
         return [LLVM_MC, *self.mc, "-filetype=obj", *extra]
 
     @property
@@ -182,4 +183,42 @@ ARCHES = {
                         ["qemu-loongarch64-static"], ["-mno-relax"], "elf64loongarch",
                         cc=["clang", "--target=loongarch64-linux-gnu"],
                         mc=["-triple=loongarch64-linux-gnu"], link_m=True),
+    # Added in the third round (cellkit.py): big-endian s390x, sparc64,
+    # ppc32 and m68k, and little-endian sh4, against Debian's cross glibc.
+    "s390x": Arch("s390x", "s390x-linux-gnu", "/lib/ld64.so.1",
+                  find_sysroot("s390x", "s390x-linux-gnu"), ["qemu-s390x-static"], [],
+                  "elf64_s390", cc=["clang", "--target=s390x-linux-gnu"],
+                  mc=["-triple=s390x-linux-gnu"], link_m=True),
+    "sparc64": Arch("sparc64", "sparc64-linux-gnu", "/lib64/ld-linux.so.2",
+                    find_sysroot("sparc64", "sparc64-linux-gnu"), ["qemu-sparc64-static"], [],
+                    "elf64_sparc", cc=["python3", os.path.join(HERE, "ccgas.py"), "sparc64"],
+                    mc=["-triple=sparcv9-linux-gnu"], link_m=True),
+    "ppc32": Arch("ppc32", "powerpc-linux-gnu", "/lib/ld.so.1",
+                  find_sysroot("ppc32", "powerpc-linux-gnu"), ["qemu-ppc-static"],
+                  ["-msecure-plt"], "elf32ppclinux", cc=["clang", "--target=powerpc-linux-gnu"],
+                  mc=["-triple=powerpc-linux-gnu"], link_m=True),
+    "m68k": Arch("m68k", "m68k-linux-gnu", "/lib/ld.so.1",
+                 find_sysroot("m68k", "m68k-linux-gnu"), ["qemu-m68k-static"], [], "m68kelf",
+                 cc=["python3", os.path.join(HERE, "ccgas.py"), "m68k"], link_m=True,
+                 gas_args=["-m68020"]),
+    "sh4": Arch("sh4", "sh4-linux-gnu", "/lib/ld-linux.so.2",
+                find_sysroot("sh4", "sh4-linux-gnu"), ["qemu-sh4-static"], [], "shlelf_linux",
+                cc=["python3", os.path.join(HERE, "ccgas.py"), "sh4"], link_m=True),
+    # Big-endian twins of an earlier architecture (no big-endian glibc: only
+    # static outputs run; triage.TWIN lends the little-endian cells' rules).
+    "aarch64_be": Arch("aarch64_be", "aarch64-linux-gnu", "/lib/ld-linux-aarch64_be.so.1", None,
+                       ["qemu-aarch64_be-static"], ["-mbranch-protection=none", "-mbig-endian"],
+                       "aarch64linuxb", gas=["aarch64-linux-gnu-as", "-EB"],
+                       mc=["-triple=aarch64_be-linux-gnu"], link_m=True),
+    "armeb": Arch("armeb", "arm-linux-gnueabihf", "/lib/ld-linux-armhf.so.3", None,
+                  ["qemu-armeb-static"], ["-marm", "-march=armv7-a", "-mfloat-abi=hard"],
+                  "armelfb_linux_eabi", cc=["clang", "--target=armeb-linux-gnueabihf"],
+                  mc=["-triple=armebv7a-linux-gnueabihf"], link_m=True, link_extra=["--be8"],
+                  gas_args=["-EB", "-march=armv7-a", "-mfloat-abi=hard"]),
+    # RV32 with riscv64's GNU binutils (-m elf32lriscv); no riscv32 glibc.
+    "riscv32": Arch("riscv32", "riscv64-linux-gnu", "/lib/ld-linux-riscv32-ilp32d.so.1", None,
+                    ["qemu-riscv32-static"], ["-mno-relax", "-march=rv32gc", "-mabi=ilp32d"],
+                    "elf32lriscv", cc=["clang", "--target=riscv32-linux-gnu"],
+                    mc=["-triple=riscv32-linux-gnu"], link_m=True,
+                    gas_args=["-march=rv32gc", "-mabi=ilp32d"]),
 }

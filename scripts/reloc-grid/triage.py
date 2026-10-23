@@ -177,12 +177,22 @@ def classify(ms, rules, twins=()):
                 r = t["rule"]
                 m["rule"] = dict(r, id=f"{TWIN[m['arch']]}:{r['id']}",
                                  reason="as the little-endian twin cell: " + r["reason"])
+        # The later twins (no cell of the same id, say an RV32 extreme
+        # addend) also take the twin architecture's own rules.
+        if m["rule"] is None and m["arch"] in TWIN_RULES:
+            twin = dict(m, arch=TWIN[m["arch"]])
+            r = next((r for r in rules if rule_matches(r, twin)), None)
+            if r is not None:
+                m["rule"] = dict(r, id=f"{TWIN[m['arch']]}:{r['id']}",
+                                 reason=f"as on {TWIN[m['arch']]}: " + r["reason"])
     return ms
 
 
 # An architecture whose dynamic outputs are only linked (RUN:LINKED) borrows
 # the triage of its twin's cells, which ran.
-TWIN = {"ppc64": "ppc64le"}
+TWIN = {"ppc64": "ppc64le", "aarch64_be": "aarch64", "armeb": "arm", "riscv32": "riscv64"}
+# Those that also take the twin's rules where no twin cell answers.
+TWIN_RULES = {"aarch64_be", "armeb", "riscv32"}
 
 
 def signature(m):

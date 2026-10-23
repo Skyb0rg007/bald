@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Enumerated four-way relocation differential grid (bald as ld and as
-ld.lld, GNU ld, LLD) for x86-64, aarch64, riscv64, i386, arm, ppc64le and
-loongarch64. See README.md.
+ld.lld, GNU ld, LLD) for x86-64, aarch64, riscv64, i386, arm, ppc64le,
+ppc64, loongarch64, s390x, sparc64, ppc32, m68k, sh4, riscv32, aarch64_be
+and armeb. See README.md.
 
   grid.py run    [--arch A,B] [--jobs N] [--filter REGEX] [--limit N] [--keep] [--options P]
   grid.py report [--arch A,B] [-v] [--options P]
@@ -75,8 +76,11 @@ class Ctx:
         self.gas_env = self.arch.gnu_env() if config.BINUTILS != "system" and \
             g.startswith(config.BINUTILS) else {}
 
-    def asm(self, src, obj, cwd):
-        return sh(self.arch.gas + [src, "-o", obj], cwd, env=self.gas_env)
+    def asm(self, src, obj, cwd, extra=()):
+        """extra: assembler options a cell module's assembler() asks for
+        (a list instead of "llvm-mc"; sparc64's `-K PIC` forms)."""
+        extra = list(extra) if isinstance(extra, (list, tuple)) else []
+        return sh(self.arch.gas + extra + [src, "-o", obj], cwd, env=self.gas_env)
 
     def build_common(self, opts=False):
         os.makedirs(self.common, exist_ok=True)
@@ -216,7 +220,7 @@ class Ctx:
         if which == "llvm-mc":
             rc, _, e = sh(self.arch.llvm_mc() + ["t.s", "-o", "t.o"], d)
         else:
-            rc, _, e = self.asm("t.s", "t.o", d)
+            rc, _, e = self.asm("t.s", "t.o", d, which)
         expected = options.adjust_expected(cell, expected, self.mod)
         rec = dict(cell)
         rec["expected"] = None if expected is None else "%016x" % expected
@@ -234,10 +238,18 @@ class Ctx:
                 products[lname] = prod
             rec["res"] = res
             rec["verdict"] = judge(res, rec["expected"], cell, self.mod)
-            if cell["out"] != "r" and all(o.startswith("RUN:") for o, _ in res.values()):
+            # A module whose only reference is GNU ld (SHAPE_WITHOUT_LLD: LLD
+            # lacks the target, or links nothing dynamic) compares shapes
+            # when GNU ld and bald ran, with GNU's shape standing in for LLD's.
+            ran = {k for k, (o, _) in res.items() if o.startswith("RUN:")}
+            standin = getattr(self.mod, "SHAPE_WITHOUT_LLD", False) and \
+                {"gnu", "bald_ld", "bald_lld"} <= ran
+            if cell["out"] != "r" and (len(ran) == len(res) or standin):
                 extra = options.shape_extras(cell)
                 shapes = {k: elfshape.shape(p, cell["sym"], self.mod.DYN_TYPES, extra)
-                          for k, p in products.items()}
+                          for k, p in products.items() if k != "lld" or "lld" in ran}
+                if "lld" not in shapes:
+                    shapes["lld"] = shapes["gnu"]
                 rec["shape_verdict"] = judge_shape(shapes, cell, self.mod)
                 if rec["shape_verdict"] != "shape_agree":
                     rec["shape"] = shapes
