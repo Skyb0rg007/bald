@@ -532,13 +532,42 @@ impl<'a> Reader<'a> {
         };
         // Type and symbol streams run to hundreds of MiB: gather them in parallel.
         if *size >= 4 << 20 {
-            let mut out = vec![0; *size];
-            out.par_chunks_mut(self.block_size)
-                .zip(pages.par_iter())
-                .for_each(|(chunk, &page)| {
-                    let at = page as usize * self.block_size;
-                    chunk.copy_from_slice(&self.bytes[at..at + chunk.len()]);
+            let mut out = Vec::<u8>::with_capacity(*size);
+            // Every block size divides 128 KiB. Schedule bounded runs rather
+            // than one job/copy per page; ordinary PDB streams are contiguous
+            // except at the reserved free-page maps.
+            let group = (128 << 10) / self.block_size;
+            out.spare_capacity_mut()[..*size]
+                .par_chunks_mut(group * self.block_size)
+                .zip(pages.par_chunks(group))
+                .for_each(|(chunk, pages)| {
+                    let mut first = 0;
+                    while first < pages.len() {
+                        let mut end = first + 1;
+                        while end < pages.len() && pages[end] == pages[end - 1] + 1 {
+                            end += 1;
+                        }
+                        let start = first * self.block_size;
+                        let len = (end * self.block_size).min(chunk.len()) - start;
+                        let at = pages[first] as usize * self.block_size;
+                        let source = &self.bytes[at..at + len];
+                        // SAFETY: Reader::new checked every source page. The
+                        // run ends at a gap or this group's last page. Rayon
+                        // lends disjoint destination chunks, and `len` is
+                        // bounded by this chunk, including a partial last page.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                source.as_ptr(),
+                                chunk[start..].as_mut_ptr().cast::<u8>(),
+                                len,
+                            );
+                        }
+                        first = end;
+                    }
                 });
+            // SAFETY: construction checked exactly ceil(size/block_size)
+            // pages. The joined jobs initialized every byte of 0..size once.
+            unsafe { out.set_len(*size) };
             return Ok(Some(out));
         }
         let mut out = Vec::with_capacity(*size);

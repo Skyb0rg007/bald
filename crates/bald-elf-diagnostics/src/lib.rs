@@ -422,7 +422,6 @@ fn check_non_exported(
     dynamic: &DynInfo,
     warn: bool,
 ) -> Result<()> {
-    use bald_resolve_types::Definition;
     let exports: rustc_hash::FxHashSet<_> = dynamic.metadata.exports.iter().copied().collect();
     let mut found = Vec::new();
     for dso in checked {
@@ -438,9 +437,12 @@ fn check_non_exported(
             let Some(gidx) = resolution.lookup_idx(reference.name) else {
                 continue;
             };
-            let file = match resolution.globals[gidx.index()].def {
-                Definition::Section(r) => &files[r.file.index()],
-                _ => continue,
+            if exports.contains(&gidx) {
+                continue;
+            }
+            let Some(file) = bald_layout_dyn_common::definition_file(files, resolution, gidx)
+            else {
+                continue;
             };
             // A `.symver` default exports another spelling of the name.
             if !exports.contains(&gidx) && !file.versioned_globals {
