@@ -358,14 +358,7 @@ fn add_all_symbols(
             if !filter.allows(&object.name, symbol_name) || imported.contains(symbol_name) {
                 continue;
             }
-            // i386 exports the C name, under the C name's exclusions too.
             let c_name = c_name(symbol_name, i386);
-            if i386
-                && (!filter.allows(&object.name, c_name)
-                    || !filter.allows(&object.name, undecorated(c_name)))
-            {
-                continue;
-            }
             let target = String::from_utf8_lossy(symbol_name).into_owned();
             let name = String::from_utf8_lossy(c_name).into_owned();
             requests
@@ -468,15 +461,6 @@ fn c_name(symbol: &[u8], i386: bool) -> &[u8] {
     match symbol.strip_prefix(b"_") {
         Some(name) if i386 && !symbol.starts_with(b"__imp_") => name,
         _ => symbol,
-    }
-}
-
-/// A stdcall C name without its `@N` argument size, for the exclusion
-/// lists' whole-name entries (`DllMain@12` is `DllMain`).
-fn undecorated(name: &[u8]) -> &[u8] {
-    match name.iter().rposition(|&c| c == b'@') {
-        Some(at) if at > 0 && name[at + 1..].iter().all(u8::is_ascii_digit) => &name[..at],
-        _ => name,
     }
 }
 
