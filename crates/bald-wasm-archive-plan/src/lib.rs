@@ -148,6 +148,10 @@ fn apply(state: &ObjectState, object: &mut Object<'_>) {
     object.discarded_tags.clone_from(&state.tags);
 }
 pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Option<Resolved<'a>>> {
+    // Retained closure records do not carry symbol-by-symbol trace events.
+    if input.opts.input_trace.is_some() {
+        return bald_wasm_archive_resolve::archive_resolve::run(input);
+    }
     let Some(session) = input
         .opts
         .archive_order_reuse

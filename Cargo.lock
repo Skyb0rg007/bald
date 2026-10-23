@@ -12447,6 +12447,7 @@ dependencies = [
  "bald-input-archive",
  "bald-wasm-archive",
  "bald-wasm-binary",
+ "bald-wasm-load-order",
  "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",
