@@ -9659,6 +9659,7 @@ dependencies = [
  "anyhow",
  "bald-args-pe",
  "bald-binary-read",
+ "bald-bumpalloc",
  "bald-coff",
  "bald-error",
  "bald-input-cache-state",
