@@ -337,6 +337,11 @@ pub unsafe fn assume_init_mut<T>(slots: &mut [MaybeUninit<T>]) -> &mut [T] {
 pub fn par_flatten<T: Send>(parts: Vec<Vec<T>>) -> Vec<T> {
     use rayon::prelude::*;
     let total = parts.iter().map(Vec::len).sum();
+    // ZST lengths can overflow the sum without allocating; retain the old
+    // rejection path for nonempty parts whose wrapped total is zero.
+    if total == 0 && parts.iter().all(Vec::is_empty) {
+        return Vec::new();
+    }
     let mut out: Vec<T> = Vec::with_capacity(total);
     let mut rest = &mut out.spare_capacity_mut()[..total];
     let mut slots = Vec::with_capacity(parts.len());
