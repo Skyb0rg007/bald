@@ -1,3 +1,4 @@
+mod bench;
 mod reference;
 
 use super::{decode, lookup};
@@ -16,6 +17,8 @@ fn export(name: &[u8], addr: u64, weak: bool) -> Export<'_> {
 
 #[test]
 fn looks_up_and_decodes_what_the_encoder_writes() {
+    assert_eq!(super::flags(&[], b"_missing"), Ok(None));
+    assert!(super::flags(&[0], b"_missing").is_err());
     let trie = bald_macho_dyld::encode_exports(vec![
         export(b"_main", 0x4000, false),
         export(b"_mainly", 0x4010, true),
@@ -157,5 +160,74 @@ fn streaming_edges_match_the_original_on_mutated_and_arbitrary_input() {
                 assert_eq!(lookup(&bytes, name), reference::lookup(&bytes, name));
             }
         }
+    }
+}
+
+#[test]
+fn edge_labels_keep_exact_nul_bounds_at_search_boundaries() {
+    for padding in 0..32 {
+        for len in [
+            0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257, 4096,
+        ] {
+            for child in [0usize, 127, 128, 16384, 0x1fff_ffff] {
+                let label: Vec<_> = (0..len).map(|i| 1 + (i % 255) as u8).collect();
+                let mut bytes = vec![0xff; padding];
+                bytes.push(1);
+                bytes.extend_from_slice(&label);
+                let nul_at = bytes.len();
+                bytes.push(0);
+                let mut value = child;
+                loop {
+                    let byte = (value & 127) as u8;
+                    value >>= 7;
+                    bytes.push(byte | if value == 0 { 0 } else { 128 });
+                    if value == 0 {
+                        break;
+                    }
+                }
+                let mut found = Vec::new();
+                assert_eq!(
+                    super::edges(&bytes, padding, |label, child| {
+                        found.push((label.to_vec(), child));
+                        Some(())
+                    }),
+                    Some(())
+                );
+                assert_eq!(found, [(label, child)]);
+                for cut in [nul_at, bytes.len() - 1] {
+                    let mut visited = false;
+                    assert_eq!(
+                        super::edges(&bytes[..cut], padding, |_, _| {
+                            visited = true;
+                            Some(())
+                        }),
+                        None
+                    );
+                    assert!(!visited);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn decoded_leaf_and_prefix_names_keep_exact_capacity() {
+    let mut names = vec![Vec::new()];
+    for length in [0, 1, 2, 7, 8, 9, 31, 32, 63] {
+        let mut name = b"component::".repeat(24);
+        name.resize(name.len() + length, b'x');
+        names.push(name);
+    }
+    let trie = bald_macho_dyld::encode_exports(
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| export(name, i as u64, i % 2 == 0))
+            .collect(),
+    );
+    let actual = decode(&trie).unwrap();
+    assert_eq!(actual, reference::decode(&trie).unwrap());
+    for (name, _) in actual {
+        assert_eq!(name.capacity(), name.len());
     }
 }

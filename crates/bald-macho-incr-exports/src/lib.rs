@@ -242,6 +242,12 @@ fn decode(trie: &[u8]) -> Option<Vec<(Vec<u8>, Terminal)>> {
             return None;
         }
         let (entry, edges_at) = node(trie, at)?;
+        if trie.get(edges_at) == Some(&0) {
+            if let Some(entry) = entry {
+                out.push((prefix, entry));
+            }
+            continue;
+        }
         if let Some(entry) = entry {
             out.push((prefix.clone(), entry));
         }
@@ -249,7 +255,8 @@ fn decode(trie: &[u8]) -> Option<Vec<(Vec<u8>, Terminal)>> {
             if label.is_empty() {
                 return None;
             }
-            let mut name = prefix.clone();
+            let mut name = Vec::with_capacity(prefix.len() + label.len());
+            name.extend_from_slice(&prefix);
             name.extend_from_slice(label);
             stack.push((child, name));
             Some(())
