@@ -222,15 +222,18 @@ pub fn record(
     // objects share, cannot say which placement is whose: such inputs are
     // left opaque, so a change to one relinks in full.
     let mut seen = HashMap::new();
-    let names =
-        (placed.iter().map(|placed| placed.name.as_str())).chain(files.iter().flat_map(|file| {
-            match &file.kind {
-                InputKind::Archive(members) => members.iter().map(|&(name, _)| name).collect(),
-                _ => vec![file.path.as_str()],
+    for placed in &placed {
+        *seen.entry(placed.name.as_str()).or_insert(0usize) += 1;
+    }
+    for file in files {
+        match &file.kind {
+            InputKind::Archive(members) => {
+                for &(name, _) in members {
+                    *seen.entry(name).or_insert(0usize) += 1;
+                }
             }
-        }));
-    for name in names {
-        *seen.entry(name).or_insert(0usize) += 1;
+            _ => *seen.entry(file.path.as_str()).or_insert(0usize) += 1,
+        }
     }
     let placed_names: HashMap<&str, usize> = placed.iter().fold(HashMap::new(), |mut names, p| {
         *names.entry(p.name.as_str()).or_insert(0) += 1;
@@ -255,9 +258,10 @@ pub fn record(
     // bytes, spread over threads when there are many.
     let archived: Vec<&[u8]> = (files.iter())
         .flat_map(|file| match &file.kind {
-            InputKind::Archive(members) => members.iter().map(|&(_, data)| data).collect(),
-            _ => Vec::new(),
+            InputKind::Archive(members) => members.as_slice(),
+            _ => &[],
         })
+        .map(|&(_, data)| data)
         .collect();
     let mut hashes = bald_wasm_incr_state::hashes::parallel_hashes(&archived).into_iter();
     let mut member = |name: &str, member: String, data: &[u8], content: u64| -> MemberRecord {
