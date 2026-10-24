@@ -44,30 +44,87 @@ def selector_shape(path):
     stubs = image.sections.get(('__TEXT', '__objc_stubs'))
     return set(strings.rstrip(b'\0').split(b'\0')), stubs[1] if stubs else 0
 
-def selector_signature(test, path):
+def dispatcher_body(arch, value):
+    return f'mov w0, #{value}\nret' if arch == 'arm64' else f'movl ${value}, %eax\nret'
+
+
+def defined_address(image, name):
+    at = 32
+    for _ in range(struct.unpack_from('<I', image.data, 16)[0]):
+        command, size = struct.unpack_from('<II', image.data, at)
+        if command == 2:
+            symbols, count, strings = struct.unpack_from('<III', image.data, at+8)
+            for index in range(count):
+                offset, kind, section, desc, value = struct.unpack_from('<IBBHQ', image.data, symbols+index*16)
+                start = strings+offset; end = image.data.index(0, start)
+                if not kind & 0xe0 and image.data[start:end].decode() == name:
+                    return value if kind & 0x0e == 0x0e and section and any(base <= value < base+length for base, length, _ in image.sections.values()) else None
+        at += size
+    return None
+
+def symbol_body(image, name):
+    address = defined_address(image, name)
+    if address is None: return None
+    width = 8 if struct.unpack_from('<I', image.data, 4)[0] == 0x100000c else 6
+    for base, size, offset in image.sections.values():
+        if base <= address and address+width <= base+size:
+            return image.data[offset+address-base:offset+address-base+width]
+    raise AssertionError((name, address, image.sections))
+
+def binding_program(test, path, symbol):
     image = macho.Image(path)
-    dispatcher = image.symbols.get('_objc_msgSend', 0)
-    slots = []
-    for (segment, section), (address, size, offset) in image.sections.items():
-        if section != '__got': continue
-        for at in range(0, size, 8):
-            value = struct.unpack_from('<Q', image.data, offset+at)[0]
-            test.assertIn(value, [0, dispatcher], (path, value, dispatcher))
-            slots.append('zero' if value == 0 else 'dispatcher')
     bindings = []
     for option in ['--bind', '--weak-bind']:
         result = test.tool('llvm-objdump', '--macho', option, path)
         test.assertEqual(result.returncode, 0, result.stderr)
         for line in result.stdout.splitlines():
-            if '_objc_msgSend' not in line or '_objc_msgSend$' in line: continue
+            if symbol not in line.split(): continue
             words = line.split()
             if len(words) > 2 and words[2].startswith('0x'):
-                words = words[1:2] + words[3:]
+                base = image.sections[words[0], words[1]][0]
+                words = words[1:2] + [str(int(words[2], 16)-base)] + words[3:]
             bindings.append((option, tuple(words)))
+    return tuple(sorted(bindings))
+
+
+def dispatcher_reference(test, arch, inputs, flags, native=True):
+    path = test.link(arch, inputs, flags, reference=True)
+    image = macho.Image(path)
+    if native and defined_address(image, '_objc_msgSend') is None:
+        # LLD 23 can discard the local dispatcher and publish its dead-section
+        # tombstone in the symbol/GOT. Preserve export policy, and compare with
+        # the same reference input with GC disabled instead of copying that bug.
+        test.assertIn('-dead_strip', flags)
+        test.assertEqual(image.symbols.get('_objc_msgSend'), 0xf000000000000000)
+        policy = os.environ.get('BALD_CURRENT_FIFTH_ORACLES')
+        if policy:
+            import json
+            with open(policy, 'a') as stream:
+                stream.write(json.dumps({'policy': 'lld-dispatcher-tombstone', 'arch': arch,
+                                         'flags': list(map(str, flags)), 'value': '0xf000000000000000',
+                                         'sections': {str(k): v for k, v in image.sections.items()}})+'\n')
+        path = test.link(arch, inputs, [flag for flag in flags if flag != '-dead_strip'], reference=True)
+        test.assertIsNotNone(defined_address(macho.Image(path), '_objc_msgSend'))
+    return path
+
+
+def selector_signature(test, path):
+    image = macho.Image(path)
+    dispatcher = defined_address(image, '_objc_msgSend')
+    raw = image.symbols.get('_objc_msgSend', 0)
+    bindings = binding_program(test, path, '_objc_msgSend')
+    bound = any(len(row) > 1 and row[0] == '__got' and row[1] == '0' for _, row in bindings)
+    slots = []
+    for (segment, section), (address, size, offset) in image.sections.items():
+        if section != '__got': continue
+        for at in range(0, size, 8):
+            value = struct.unpack_from('<Q', image.data, offset+at)[0]
+            test.assertIn(value, [0, dispatcher, raw], (path, value, dispatcher))
+            slots.append('bound' if at == 0 and bound else 'zero' if value == 0 else 'dispatcher')
     test.assertTrue(slots, path)
     # Incremental images reserve trailing GOT capacity; the dispatcher is
     # the only named slot in these fixtures. Compare its value and bindings.
-    return selector_shape(path), tuple(slots[:1]), tuple(sorted(bindings))
+    return selector_shape(path), tuple(slots[:1]), bindings, symbol_body(image, '_objc_msgSend')
 
 @unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
                      'requires x86-64 Linux reference toolchains')
@@ -127,9 +184,9 @@ class MachoCases(macho.Followup):
                              ''.join(f'{branch} "_objc_msgSend${name}"\n' for name in ['first', 'second'])+
                              'ret\n.subsections_via_symbols\n')
             explicit = self.cc(arch, '.text\n.globl "_objc_msgSend$first"\n"_objc_msgSend$first":ret\n.subsections_via_symbols\n')
-            strong = self.cc(arch, '.text\n.globl _objc_msgSend\n_objc_msgSend:ret\n.subsections_via_symbols\n')
-            weak = self.cc(arch, '.text\n.globl _objc_msgSend\n.weak_definition _objc_msgSend\n_objc_msgSend:ret\n.subsections_via_symbols\n')
-            alias = self.cc(arch, '.text\n.globl _implementation\n_implementation:ret\n.subsections_via_symbols\n')
+            strong = self.cc(arch, '.text\n.globl _objc_msgSend\n_objc_msgSend:'+dispatcher_body(arch, 11)+'\n.subsections_via_symbols\n')
+            weak = self.cc(arch, '.text\n.globl _objc_msgSend\n.weak_definition _objc_msgSend\n_objc_msgSend:'+dispatcher_body(arch, 22)+'\n.subsections_via_symbols\n')
+            alias = self.cc(arch, '.text\n.globl _implementation\n_implementation:'+dispatcher_body(arch, 33)+'\n.subsections_via_symbols\n')
             dylib = self.stub(arch, 'dispatcher', 'exports:\n  - targets: [ '+arch+'-macos ]\n    symbols: [ _objc_msgSend ]\n')
             archive = self.directory/'dispatcher.a'
             archive.unlink(missing_ok=True)
@@ -144,11 +201,15 @@ class MachoCases(macho.Followup):
                         # LLD 23 crashes serializing an archive-provided dispatcher
                         # here. Use the identical direct member as the reference oracle.
                         ref_inputs = [caller, *([strong] if provider == [archive] else provider), *override]
-                        ref = self.link(arch, ref_inputs, flags, reference=True)
+                        ref = dispatcher_reference(self, arch, ref_inputs, flags, native=provider != [dylib])
                         warm = self.link(arch, inputs, [*flags, '--stats'], cache=True)
                         fresh = self.link(arch, inputs, flags)
                         self.assertEqual(selector_signature(self, warm), selector_signature(self, ref), (arch, provider, override, gc))
                         self.assertEqual(selector_signature(self, warm), selector_signature(self, fresh))
+                        if aliasflags:
+                            for linked in [warm, ref, fresh]:
+                                symbols = macho.Image(linked).symbols
+                                self.assertEqual(symbols['_objc_msgSend'], symbols['_implementation'])
                         if override:
                             image = macho.Image(warm)
                             self.assertEqual(image.read(image.symbols['_objc_msgSend$first'], '<I' if arch=='arm64' else '<B'),
@@ -161,10 +222,10 @@ class MachoCases(macho.Followup):
             flags = ['-dead_strip', '-exported_symbol', '_func']
             for weak in [False, True, False]:
                 current = self.cc(arch, '.text\n.globl _objc_msgSend\n'+('.weak_definition _objc_msgSend\n' if weak else '')+
-                                  '_objc_msgSend:ret\n.subsections_via_symbols\n')
+                                  '_objc_msgSend:'+dispatcher_body(arch, 22 if weak else 11)+'\n.subsections_via_symbols\n')
                 provider.write_bytes(current.read_bytes())
                 inputs = [caller, provider]
-                reference = self.link(arch, inputs, flags, reference=True)
+                reference = dispatcher_reference(self, arch, inputs, flags)
                 warm = self.link(arch, inputs, [*flags, '--stats'], cache=True)
                 fresh = self.link(arch, inputs, flags)
                 self.assertEqual(selector_signature(self, warm), selector_signature(self, reference))
@@ -206,7 +267,7 @@ class MachoCases(macho.Followup):
             dylib = self.stub(arch, 'provider', 'exports:\n  - targets: [ '+arch+'-macos ]\n    symbols: [ _provider ]\n')
             for weak in [False, True]:
                 member = self.cc(arch, '.text\n.globl _provider\n'+('.weak_definition _provider\n' if weak else '')+
-                                 '_provider:ret\n.section __TEXT,__swift5_types\n.long 0\n')
+                                 '_provider:'+dispatcher_body(arch, 44 if weak else 55)+'\n.section __TEXT,__swift5_types\n.long 0\n')
                 archive = self.directory/'providers.a'; archive.unlink(missing_ok=True)
                 self.assertEqual(self.tool('llvm-ar', 'rcs', archive, member).returncode, 0)
                 alias = self.directory/'providers-alias.a'; alias.unlink(missing_ok=True); alias.symlink_to(archive)
@@ -224,9 +285,15 @@ class MachoCases(macho.Followup):
                             continue
                         actual = self.link(arch, inputs, [*mode, '--stats'], cache=True)
                         fresh = self.link(arch, inputs, mode)
-                        local = lambda path: macho.Image(path).symbols.get('_provider', 0) > 0
-                        self.assertEqual(local(actual), local(expected), (arch, weak, ordered, mode))
-                        self.assertEqual(local(actual), local(fresh))
+                        def signature(path):
+                            image = macho.Image(path)
+                            address = defined_address(image, '_provider')
+                            pointer = image.read(image.symbols['_pointer'], '<Q')
+                            self.assertIn(pointer, [0, address], (path, pointer, address))
+                            return (address is not None, pointer != 0,
+                                    symbol_body(image, '_provider'), binding_program(self, path, '_provider'))
+                        self.assertEqual(signature(actual), signature(expected), (arch, weak, ordered, mode))
+                        self.assertEqual(signature(actual), signature(fresh))
 
         # Native language metadata activates IR and a transitive autolinked
         # library in the same closure; an unreferenced IR member stays lazy.
