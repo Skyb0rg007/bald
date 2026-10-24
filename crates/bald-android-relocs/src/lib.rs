@@ -1,5 +1,6 @@
 //! APS2 encoding for Android's packed dynamic relocation tables.
 use anyhow::{Context, Result, ensure};
+use bald_binary_write::write_sleb128 as sleb;
 
 pub const SHT_REL: u32 = 0x6000_0001;
 pub const SHT_RELA: u32 = 0x6000_0002;
@@ -13,18 +14,6 @@ pub const DT_RELASZ: i64 = 0x6000_0012;
 /// the encoded prefix is exposed to loaders and section readers.
 pub fn bound(count: u64) -> u64 {
     count * 30 + 44
-}
-
-fn sleb(out: &mut Vec<u8>, mut value: i64) {
-    loop {
-        let byte = (value as u8) & 0x7f;
-        value >>= 7;
-        let done = (value == 0 && byte & 0x40 == 0) || (value == -1 && byte & 0x40 != 0);
-        out.push(byte | if done { 0 } else { 0x80 });
-        if done {
-            break;
-        }
-    }
 }
 
 fn read_sleb(bytes: &[u8], cursor: &mut usize) -> Result<i64> {

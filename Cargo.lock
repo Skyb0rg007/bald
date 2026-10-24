@@ -129,6 +129,7 @@ name = "bald-android-relocs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-layout-merge-types",
 ]
 
