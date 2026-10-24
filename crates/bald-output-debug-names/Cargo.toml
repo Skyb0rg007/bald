@@ -15,6 +15,9 @@ bald-dwarf-read = { path = "../bald-dwarf-read" }
 rustc-hash.workspace = true
 hashbrown.workspace = true
 
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
 [[bench]]
 name = "merge"
 harness = false

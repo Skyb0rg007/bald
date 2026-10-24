@@ -1,5 +1,6 @@
 use super::{Attr, Entry, Index, Name};
 use anyhow::{Context, Result, bail, ensure};
+use bald_binary_read::endian::Endian;
 use bald_dwarf_read::Reader;
 use rustc_hash::FxHashMap;
 
@@ -17,13 +18,21 @@ fn take<'a>(reader: &mut Reader<'a>, count: usize) -> Result<&'a [u8]> {
         .context("truncated .debug_names table")
 }
 
-fn words(reader: &mut Reader<'_>, count: u32) -> Result<Vec<u32>> {
+fn words<'a>(reader: &mut Reader<'a>, count: u32) -> Result<&'a [[u8; 4]]> {
     let count = count as usize;
     ensure!(
         count <= reader.left() / 4,
         ".debug_names count exceeds its unit"
     );
-    (0..count).map(|_| reader.u32()).collect()
+    // The division check also proves the multiplication cannot overflow.
+    Ok(take(reader, count * 4)?.as_chunks::<4>().0)
+}
+
+fn word(bytes: &[u8; 4], endian: Endian) -> u32 {
+    match endian {
+        Endian::Little => u32::from_le_bytes(*bytes),
+        Endian::Big => u32::from_be_bytes(*bytes),
+    }
 }
 
 fn abbrevs(bytes: &[u8]) -> Result<FxHashMap<u64, Abbrev>> {
@@ -127,25 +136,33 @@ pub(super) fn unit<'a>(
     }
     let base_cu =
         u32::try_from(out.units.len()).context("too many .debug_names compilation units")?;
-    out.units.extend(words(reader, cu_count)?);
+    let endian = reader.endian;
+    out.units.extend(
+        words(reader, cu_count)?
+            .iter()
+            .map(|bytes| word(bytes, endian)),
+    );
     let buckets = words(reader, bucket_count)?;
     ensure!(
-        buckets.iter().all(|&value| value <= name_count),
+        buckets
+            .iter()
+            .all(|bytes| word(bytes, endian) <= name_count),
         "invalid .debug_names bucket index"
     );
     let hashes = if bucket_count == 0 {
-        Vec::new()
+        &[][..]
     } else {
         words(reader, name_count)?
     };
     let string_offsets = words(reader, name_count)?;
     let entry_offsets = words(reader, name_count)?;
     let abbreviations = abbrevs(take(reader, abbrev_size as usize)?)?;
-    let endian = reader.endian;
     let pool = take(reader, reader.left())?;
     let mut by_offset = FxHashMap::default();
     let mut parents = Vec::new();
-    for (row, (&string, &offset)) in string_offsets.iter().zip(&entry_offsets).enumerate() {
+    for (row, (string, offset)) in string_offsets.iter().zip(entry_offsets).enumerate() {
+        let string = word(string, endian);
+        let offset = word(offset, endian);
         let tail = strings
             .get(string as usize..)
             .context(".debug_names string offset exceeds .debug_str")?;
@@ -161,9 +178,12 @@ pub(super) fn unit<'a>(
         let hash = if bytes.is_ascii() {
             ascii_hash(bytes)
         } else {
-            *hashes
-                .get(row)
-                .context("--debug-names: a hashless index with non-ASCII names is unsupported")?
+            word(
+                hashes.get(row).context(
+                    "--debug-names: a hashless index with non-ASCII names is unsupported",
+                )?,
+                endian,
+            )
         };
         let name = *out.by_name.entry(bytes).or_insert_with(|| {
             let index = out.names.len();

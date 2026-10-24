@@ -2,6 +2,9 @@ use bald_binary_read::endian::Endian;
 use bald_output_debug_names::merge;
 use std::{hint::black_box, time::Instant};
 
+#[global_allocator]
+static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
+
 fn leb(out: &mut Vec<u8>, mut value: u64) {
     loop {
         let byte = (value & 127) as u8;
@@ -107,10 +110,18 @@ fn input(
 }
 
 fn main() {
+    bald_bumpalloc::configure_one_shot_process();
+    bald_bumpalloc::prefer_huge_pages();
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
     let case = args.get(1).map(String::as_str).unwrap_or("rich");
     let iterations: usize = args.get(2).map(|arg| arg.parse().unwrap()).unwrap_or(20);
     let (count, shapes, rich, endian) = match case {
+        "empty" => (0, 1, false, Endian::Little),
+        "tiny" => (1, 1, false, Endian::Little),
+        "few" => (8, 1, false, Endian::Little),
+        "units" => (64, 4, true, Endian::Little),
+        "nonascii-big" => (16384, 1, false, Endian::Big),
+        "native-small" | "native-large" => (0, 1, false, Endian::Little),
         "short" | "long64" | "long256" | "one" | "nonascii" => (16384, 1, false, Endian::Little),
         "rich" => (16384, 1, true, Endian::Little),
         "diverse" => (16384, 256, true, Endian::Little),
@@ -119,7 +130,19 @@ fn main() {
         "big" => (16384, 16, true, Endian::Big),
         _ => panic!("unknown case: {case}"),
     };
-    let (bytes, strings) = input(count, shapes, rich, endian, case);
+    let spelling = if case == "nonascii-big" {
+        "nonascii"
+    } else {
+        case
+    };
+    let (mut bytes, mut strings) = input(count, shapes, rich, endian, spelling);
+    if case == "units" {
+        bytes = bytes.repeat(256);
+    } else if case.starts_with("native-") {
+        let directory = std::env::var("BALD_DEBUG_WORDS_REPLAY").expect("set replay directory");
+        bytes = std::fs::read(format!("{directory}/{case}.names")).unwrap();
+        strings = std::fs::read(format!("{directory}/{case}.strings")).unwrap();
+    }
     let output = merge(&bytes, &strings, endian).unwrap();
     let size = output.len();
     let fingerprint = output.iter().fold(0u64, |hash, &byte| {

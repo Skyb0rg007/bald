@@ -102,3 +102,44 @@ fn name_scanning_and_hashing_preserve_complete_merged_bytes() {
         assert_eq!(merge(&names, &strings, endian).unwrap(), expected);
     }
 }
+
+#[test]
+fn borrowed_word_tables_match_reference_at_unaligned_offsets_and_truncations() {
+    for endian in [Endian::Little, Endian::Big] {
+        for augmentation in [0, 1, 3] {
+            for strings in [b"\0name\0".as_slice(), b"\0\xc3\x84\0"] {
+                let mut bytes = unit(endian, 12);
+                bytes.splice(36..36, vec![b'X'; augmentation]);
+                bytes[32..36].copy_from_slice(&endian.bytes32(augmentation as u32));
+                let length = bytes.len() as u32 - 4;
+                bytes[..4].copy_from_slice(&endian.bytes32(length));
+                let expected = reference::merge(&bytes, strings, endian).unwrap();
+                let mut unaligned = vec![0x55];
+                unaligned.extend_from_slice(&bytes);
+                assert_eq!(merge(&unaligned[1..], strings, endian).unwrap(), expected);
+                // Update the outer length so each prefix reaches table parsing
+                // rather than failing only the outer section-size check.
+                for end in 4..bytes.len() {
+                    let mut truncated = bytes[..end].to_vec();
+                    truncated[..4].copy_from_slice(&endian.bytes32(end as u32 - 4));
+                    let actual = merge(&truncated, strings, endian);
+                    let expected = reference::merge(&truncated, strings, endian);
+                    assert_eq!(actual.is_ok(), expected.is_ok(), "{endian:?}: {end}");
+                    match (actual, expected) {
+                        (Ok(actual), Ok(expected)) => assert_eq!(actual, expected),
+                        (Err(actual), Err(expected)) => {
+                            assert_eq!(actual.to_string(), expected.to_string());
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                let bucket = 40 + augmentation;
+                bytes[bucket..bucket + 4].copy_from_slice(&endian.bytes32(2));
+                assert_eq!(
+                    merge(&bytes, strings, endian).unwrap_err().to_string(),
+                    "invalid .debug_names bucket index"
+                );
+            }
+        }
+    }
+}

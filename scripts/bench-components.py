@@ -117,6 +117,9 @@ DEBUG_NAMES_CASES = [
     for case, iterations in (
         ("short", 20), ("rich", 20), ("diverse", 20),
         ("unique", 200), ("small", 2000), ("big", 20),
+        ("empty", 50000), ("tiny", 30000), ("few", 10000),
+        ("long64", 30), ("long256", 30), ("one", 50),
+        ("nonascii", 30), ("nonascii-big", 30), ("units", 30),
     )
 ]
 

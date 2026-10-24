@@ -6966,6 +6966,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-bumpalloc",
  "bald-byte-search",
  "bald-dwarf-read",
  "hashbrown 0.15.5",
