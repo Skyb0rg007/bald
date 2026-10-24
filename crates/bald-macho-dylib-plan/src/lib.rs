@@ -254,4 +254,78 @@ mod tests {
         assert_eq!(plan.dylibs.len(), 1);
         assert!(plan.uses[0].weak);
     }
+    #[test]
+    fn duplicate_requests_accumulate_policy_in_every_order_and_keep_distinct_installs() {
+        let dylib = |install: &str| MachoDylib {
+            thread_local_exports: Vec::new(),
+            install_name: install.into(),
+            exports: vec![b"_value".to_vec()],
+            weak_exports: Vec::new(),
+            reexported: Vec::new(),
+            compatibility_version: 0x1_0000,
+            current_version: 0x1_0000,
+            own_exports: 1,
+            inlined: Vec::new(),
+            allowable_clients: Vec::new(),
+        };
+        for bits in 0..32 {
+            for reverse in [false, true] {
+                let requested = DylibUse {
+                    weak: bits & 1 != 0,
+                    needed: bits & 2 != 0,
+                    reexport: bits & 4 != 0,
+                    upward: bits & 8 != 0,
+                    autolinked: bits & 16 != 0,
+                    ..DylibUse::default()
+                };
+                let auto = DylibUse {
+                    autolinked: true,
+                    ..DylibUse::default()
+                };
+                let uses = if reverse {
+                    [requested, auto]
+                } else {
+                    [auto, requested]
+                };
+                let mut names = NameTable::default();
+                let mut result = plan(
+                    vec![dylib("/one"), dylib("/one"), dylib("/two")],
+                    &[uses[0], uses[1], DylibUse::default()],
+                    (&[], &[]),
+                    &mut names,
+                );
+                assert_eq!(result.dylibs.len(), 2);
+                let kept = result.uses[0];
+                assert_eq!(
+                    (
+                        kept.weak,
+                        kept.needed,
+                        kept.reexport,
+                        kept.upward,
+                        kept.autolinked
+                    ),
+                    (
+                        requested.weak,
+                        requested.needed,
+                        requested.reexport,
+                        requested.upward,
+                        requested.autolinked
+                    )
+                );
+                let value = names.find(b"_value").unwrap();
+                assert_eq!(result.import_ordinal[&value].raw(), 1);
+                strip(
+                    &[0, 1],
+                    true,
+                    &mut result.dylibs,
+                    &mut result.uses,
+                    &mut result.import_ordinal,
+                );
+                assert_eq!(
+                    result.dylibs.len(),
+                    usize::from(requested.needed || requested.reexport)
+                );
+            }
+        }
+    }
 }

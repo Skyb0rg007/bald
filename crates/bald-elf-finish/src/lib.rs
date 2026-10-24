@@ -489,7 +489,10 @@ pub fn finish_link_expanded<'link>(
                     lld: args.elf.linking.ld_lld,
                     common_type: args.elf.linking.z_flags.common_type,
                     unique_locals: args.elf.linking.z_flags.unique_locals,
-                    discard_locals: args.common.discard_locals || args.common.strip_all,
+                    discard_locals: args.common.discard_locals
+                        || (args.common.strip_all
+                            && args.common.temporaries
+                                == bald_args_common::Temporaries::OutsideMerge),
                     discard_temps: args.common.temporaries == bald_args_common::Temporaries::None,
                     force_group_allocation: args.elf.script.force_group_allocation,
                 },
