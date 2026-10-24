@@ -144,7 +144,12 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     let word = |rva: u32| reader.bytes(rva).and_then(|bytes| u32_at(bytes, 0));
     let string = |rva: u32| -> Result<&str> {
         let bytes = reader.bytes(rva).context(MALFORMED)?;
-        let end = bytes.iter().position(|&b| b == 0).context(MALFORMED)?;
+        let end = match bytes {
+            [0, ..] => Some(0),
+            [_, 0, ..] => Some(1),
+            _ => bald_byte_search::find(0, bytes),
+        }
+        .context(MALFORMED)?;
         std::str::from_utf8(&bytes[..end])
             .map_err(|_| bald_error::unsupported("a PE export name is not UTF-8"))
     };

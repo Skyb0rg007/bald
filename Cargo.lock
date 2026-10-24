@@ -7983,6 +7983,7 @@ name = "bald-pe-dll-import"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-byte-search",
  "bald-coff-archive",
  "bald-error",
  "bald-pe-definition",
