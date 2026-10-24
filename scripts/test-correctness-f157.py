@@ -59,6 +59,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (d/'warm').read_bytes() == (d/'fresh').read_bytes()
         verified = run(['llvm-dwarfdump','--verify','warm'])
         rows.append(dict(step=step,version=version,route='patch' if 'patch-link:' in result.stderr else 'full',verify=verified))
+    for version in [2,4,5]:
+        (d/'unit.c').write_text('int f(int x) { return x+3; } int main(void) { return f(2); }\n')
+        run(['clang','-c','-O2','-g',f'-gdwarf-{version}','-ffunction-sections','unit.c','-o','unit.o'])
+        run([binary,'--no-fork','-e','main','--strip-debug-gdb','--separate-debug-file=out.debug','unit.o','-o','out'])
+        verified = run(['llvm-dwarfdump','--verify','out.debug'])
+        info = run(['llvm-dwarfdump','--debug-info','out.debug'])
+        assert 'DW_TAG_compile_unit' in info and '"main"' in info
+        rows.append(dict(variant='separate-debug',version=version,verify=verified))
     # Supplementary-object identity is required by DW_FORM_*_sup consumers.
     (d/'sup.s').write_text('.section .debug_sup,""\n.short 5\n.byte 0\n.asciz "supplement.debug"\n.uleb128 0\n.text\n.globl main\nmain: ret\n')
     run(['clang','-c','sup.s','-o','sup.o'])

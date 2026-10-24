@@ -43,8 +43,14 @@ pub const fn sym_size(arch: bald_elf_types::Arch) -> u64 {
 #[inline]
 pub fn symbol_section(index: u32) -> (u16, u32) {
     match u16::try_from(index) {
-        Ok(0) => (bald_elf_types::SHN_ABS, 0),
-        Ok(shndx) if shndx < bald_elf_types::SHN_LORESERVE => (shndx, index),
+        Ok(shndx) if shndx < bald_elf_types::SHN_LORESERVE => (
+            if shndx == 0 {
+                bald_elf_types::SHN_ABS
+            } else {
+                shndx
+            },
+            index,
+        ),
         _ => (bald_elf_types::SHN_XINDEX, index),
     }
 }

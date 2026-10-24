@@ -101,9 +101,8 @@ impl CompactArenaSeed {
     ) -> Option<Self> {
         let (workers, bytes) = compact_arena_size(workers, block_bytes)?;
         let (base, heads) = map_compact_arena(&storage, bytes, workers)?;
-        // Mapping owns the drop heads and is itself retained by storage. Keep
-        // addresses here so this owned initializer can move into a 'static
-        // start handler without borrowing the caller's LinkStorage handle.
+        // Mapping owns the drop heads and storage retains the mapping. Save addresses
+        // so the 'static start handler can move without borrowing LinkStorage.
         let slots = heads
             .iter()
             .map(|head| (AtomicBool::new(false), head as *const DropHead as usize))
@@ -501,8 +500,7 @@ impl<'link> LinkArena<'_, 'link> {
         unsafe { self.slice_uninit_trusted_len_impl(len, bytes) }
     }
 
-    /// Bump-allocate uninitialized slots whose byte length was established by
-    /// the caller from an already-valid input slice or checked aggregate.
+    /// Bump-allocate uninitialized slots sized from a valid input slice or checked aggregate.
     ///
     /// # Safety
     ///
