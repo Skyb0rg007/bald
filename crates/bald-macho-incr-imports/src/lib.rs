@@ -55,7 +55,7 @@ impl<'a> DylibSearch<'a> {
     fn recorded_path(
         &self,
         context: &InputContext<'_>,
-        arch: bald_macho_core::Arch,
+        (arch, subtype): (bald_macho_core::Arch, i32),
         install: &str,
     ) -> Option<PathBuf> {
         let paths = self.recorded.get_or_init(|| {
@@ -93,7 +93,12 @@ impl<'a> DylibSearch<'a> {
                     {
                         continue;
                     }
-                    bald_macho_dylib::parse_dylib_bytes(note.path, data, arch.cputype())
+                    bald_macho_dylib::parse_dylib_bytes(
+                        note.path,
+                        data,
+                        arch.cputype(),
+                        Some(subtype),
+                    )
                 };
                 if let Ok(library) = library {
                     paths
@@ -135,14 +140,14 @@ fn locate(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) -
 }
 
 fn parse(
-    arch: bald_macho_core::Arch,
+    (arch, subtype): (bald_macho_core::Arch, i32),
     context: &InputContext<'_>,
     search: &DylibSearch<'_>,
     install: &str,
     needed: Option<&FxHashSet<&[u8]>>,
 ) -> Option<bald_macho_dylib::MachoDylib> {
     let path = locate(context, search, install)
-        .or_else(|| search.recorded_path(context, arch, install))?;
+        .or_else(|| search.recorded_path(context, (arch, subtype), install))?;
     let data = bald_input_load::mmap_input(context, &path).ok()?;
     let dylib = if bald_macho_dylib::is_tbd(data) {
         bald_macho_dylib::parse_tbd_bytes(
@@ -157,7 +162,13 @@ fn parse(
         )
         .ok()
     } else {
-        bald_macho_dylib::parse_dylib_bytes(&path.display().to_string(), data, arch.cputype()).ok()
+        bald_macho_dylib::parse_dylib_bytes(
+            &path.display().to_string(),
+            data,
+            arch.cputype(),
+            Some(subtype),
+        )
+        .ok()
     }?;
     // `$ld$` directives depend on the deployment target; the full link
     // applies them.
@@ -166,13 +177,13 @@ fn parse(
 
 /// A dylib's exports: its own, and those of the libraries it re-exports.
 fn exports(
-    arch: bald_macho_core::Arch,
+    (arch, subtype): (bald_macho_core::Arch, i32),
     context: &InputContext<'_>,
     search: &DylibSearch<'_>,
     install: &str,
     needed: &FxHashSet<&[u8]>,
 ) -> Option<Exports> {
-    let dylib = parse(arch, context, search, install, Some(needed))?;
+    let dylib = parse((arch, subtype), context, search, install, Some(needed))?;
     let mut tlv: FxHashSet<Vec<u8>> = dylib.thread_local_exports.iter().cloned().collect();
     let strong_own = bald_macho_driver_dylibs::strong_own_exports(&dylib, &dylib.exports);
     let mut excluded_weak = Vec::new();
@@ -229,7 +240,7 @@ fn exports(
         if !seen.insert(name.clone()) {
             continue;
         }
-        if let Some(nested) = parse(arch, context, search, &name, Some(needed)) {
+        if let Some(nested) = parse((arch, subtype), context, search, &name, Some(needed)) {
             let public_here = search.implicit_dylibs
                 && (under_public
                     || (bald_macho_driver_dylibs::is_public_location(&name)
@@ -279,7 +290,7 @@ pub fn weak_exports(
         if !seen.insert(install.clone()) {
             continue;
         }
-        let dylib = parse(image.arch, context, search, &install, None)
+        let dylib = parse(target(image), context, search, &install, None)
             .ok_or_else(|| format!("{install} cannot be read"))?;
         weak.extend(dylib.weak_exports);
         queue.extend(dylib.reexported);
@@ -300,7 +311,7 @@ pub fn unexported(
         .map(|name| name.as_bytes())
         .collect();
     for install in &image.dylibs {
-        let library = exports(image.arch, context, search, install, &names)
+        let library = exports(target(image), context, search, install, &names)
             .ok_or_else(|| format!("{install} cannot be read"))?;
         let exported = |name: &&&[u8]| {
             [&library.own, &library.public, &library.reexported]
@@ -347,7 +358,7 @@ fn find_providers(
         .collect();
     let libraries: Vec<Exports> = (image.dylibs.iter())
         .map(|install| {
-            exports(image.arch, context, search, install, &needed)
+            exports(target(image), context, search, install, &needed)
                 .ok_or_else(|| format!("{install} cannot be read"))
         })
         .collect::<Result<_, String>>()?;
@@ -588,7 +599,7 @@ pub fn validate_types(
             continue;
         };
         if let std::collections::hash_map::Entry::Vacant(entry) = libraries.entry(*ordinal) {
-            let library = exports(image.arch, context, search, install, &needed)
+            let library = exports(target(image), context, search, install, &needed)
                 .ok_or_else(|| format!("{install} cannot be read"))?;
             entry.insert(library);
         }
@@ -600,4 +611,15 @@ pub fn validate_types(
         }
     }
     Ok(())
+}
+
+fn target(image: &OutputImage) -> (bald_macho_core::Arch, i32) {
+    (
+        image.arch,
+        i32::from_le_bytes(
+            image.head[8..12]
+                .try_into()
+                .expect("validated Mach-O header"),
+        ),
+    )
 }

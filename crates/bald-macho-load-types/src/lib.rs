@@ -168,6 +168,7 @@ pub struct LoadedInputs<'link> {
     pub objects: Vec<macho_input::MachoObject<'link>>,
     pub dylib_paths: Vec<(PathBuf, DylibKind, bool, &'link [u8])>,
     pub target_cputype: i32,
+    pub target_subtype: Option<i32>,
     pub explicit_dylibs: usize,
     pub lto_objects: Vec<(PathBuf, &'link [u8])>,
     /// `--lto-emit-llvm`: the optimized bitcode, which is the output.
