@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """ELF symbol metadata through assignment histories and borrowed definitions."""
+import re
 import unittest
 
 from script_support import load_script
@@ -140,6 +141,56 @@ class Metadata(unittest.TestCase):
                                                        '--just-symbols=' + donor, *options, '-o', 'out'])
                                         observations.append(self.metadata(names, addresses=True))
                                     self.assertEqual(*observations)
+
+    def test_borrowed_tls_alias_reassignment_through_partial_link(self):
+        donor = self.obj('tlsdonor', '.section .tdata,"awT",@progbits\n'
+                         '.globl borrowed\n.protected borrowed\n.type borrowed,@tls_object\n'
+                         'borrowed: .quad 42\n.size borrowed,8\n')
+        regular = self.obj('native', '.text\n.globl f\n.type f,@function\nf: ret\n'
+                           '.data\n.quad 1\n.section .tdata,"awT",@progbits\n.quad 1\n')
+        (self.root / 'alias.ld').write_text('SECTIONS { .text : { *(.text) } '
+            '.data : { *(.data) alias = borrowed; } } alias = f; next = alias;')
+        # GNU does not import this borrowed TLS definition into the script
+        # evaluator; keep that rejection distinct from LLD's supported path.
+        rejected = self.run_tool([base.GNU, '-r', regular, '--just-symbols=' + donor,
+                                  '-T', 'alias.ld', '-o', 'out'], success=False)
+        self.assertNotEqual(rejected.returncode, 0)
+        for reference, candidate in [self.elf_linkers()[1]]:
+            observations = []
+            for linker in [reference, candidate]:
+                result = self.run_tool([linker, '-r', regular, '--just-symbols=' + donor,
+                               '-T', 'alias.ld', '-o', 'out'], success=False)
+                if result.returncode:
+                    self.assertNotIn('panicked', result.stderr)
+                    observations.append(('rejected',))
+                    continue
+                partial = self.metadata({'borrowed', 'alias', 'next'})
+                (self.root / 'partial.o').write_bytes((self.root / 'out').read_bytes())
+                self.run_tool([linker, '-shared', 'partial.o', '-o', 'out'])
+                observations.append((partial, self.metadata({'borrowed', 'alias', 'next'})))
+            self.assertEqual(*observations)
+
+    def test_absolute_tls_values_follow_personality(self):
+        obj = self.obj('absolute_tls', '.section .tdata,"awT",@progbits\n.quad 1\n'
+                       '.globl absolute\n.type absolute,@tls_object\n.set absolute,5\n'
+                       '.local local_tls\n.type local_tls,@tls_object\n.set local_tls,7\n')
+        for lld, pair in enumerate(self.elf_linkers()):
+            for linker in pair:
+                for partial in [False, True]:
+                    source = obj
+                    if partial:
+                        self.run_tool([linker, '-r', obj, '-o', 'partial.o'])
+                        source = 'partial.o'
+                    self.run_tool([linker, '-shared', source, '-o', 'out'])
+                    sections = self.run_tool(['readelf', '-SW', 'out']).stdout
+                    tls = int(re.search(r'\.tdata\s+PROGBITS\s+([0-9a-f]+)', sections)[1], 16)
+                    table = self.run_tool(['readelf', '-sW', 'out']).stdout
+                    for name, expected in [('absolute', 5), ('local_tls', 7)]:
+                        row = next(line.split() for line in table.splitlines() if line.split()[-1:] == [name])
+                        self.assertEqual(row[6], 'ABS')
+                        value = int(row[1], 16)
+                        self.assertEqual((value + (0 if lld else tls)) % (1 << 64), expected,
+                                         (linker, partial, name, row))
 
     def test_borrowed_visibility_merges_regular_declarations(self):
         for reference_visibility in ['hidden', 'protected', 'internal']:

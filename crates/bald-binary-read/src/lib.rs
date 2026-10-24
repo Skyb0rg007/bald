@@ -1,7 +1,7 @@
 //! Allocation-free checked reads from untrusted binary input.
 //!
 //! Format parsers attach their own diagnostics; this crate owns the common
-//! overflow, bounds, unaligned-Pod, and endian-decoding contracts. All helpers
+//! overflow, bounds, unaligned-Pod, and endian-decoding contracts. Scalar reads
 //! are inline so using them at hot input boundaries has the same shape as the
 //! hand-written checks they replace.
 
@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod endian;
+pub mod lookup;
 pub mod nul_strings;
 
 pub mod leb128;
