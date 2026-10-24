@@ -19,10 +19,13 @@ pub fn order(
         return Ok(());
     }
     let positions: HashMap<_, _> = globals.iter().enumerate().map(|(i, &r)| (r, i)).collect();
+    // Store all edges together: one small Vec per global otherwise allocates
+    // even for the common single-dependency initializer chain.
     let mut dependencies = Vec::with_capacity(globals.len());
+    let mut starts = Vec::with_capacity(globals.len() + 1);
+    starts.push(0);
     for &(oi, gi) in globals.iter() {
         let object = &objects[oi];
-        let mut row = Vec::new();
         for reference in object.global_refs[gi].iter().filter(|r| r.kind == 2) {
             let si = match object
                 .relocs(&object.defined_globals[gi])
@@ -45,18 +48,18 @@ pub fn order(
                 target.0,
                 symbol.index as usize - objects[target.0].globals.len(),
             );
-            row.push(
+            dependencies.push(
                 *positions
                     .get(&key)
                     .context("global initializer references a discarded global")?,
             );
         }
-        dependencies.push(row);
+        starts.push(dependencies.len());
     }
-    if dependencies
-        .iter()
+    if starts
+        .windows(2)
         .enumerate()
-        .all(|(i, row)| row.iter().all(|&d| d < i))
+        .all(|(i, range)| dependencies[range[0]..range[1]].iter().all(|&d| d < i))
     {
         return Ok(());
     }
@@ -70,7 +73,7 @@ pub fn order(
         state[start] = 1;
         stack.push((start, 0));
         while let Some(&mut (node, ref mut next)) = stack.last_mut() {
-            if let Some(&dependency) = dependencies[node].get(*next) {
+            if let Some(&dependency) = dependencies[starts[node]..starts[node + 1]].get(*next) {
                 *next += 1;
                 ensure!(
                     state[dependency] != 1,
@@ -91,3 +94,6 @@ pub fn order(
     *globals = ordered;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

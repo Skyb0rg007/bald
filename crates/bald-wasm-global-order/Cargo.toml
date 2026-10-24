@@ -15,3 +15,10 @@ hashbrown.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
+
+[[bench]]
+name = "global_order"
+harness = false

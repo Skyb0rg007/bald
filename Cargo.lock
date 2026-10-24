@@ -11890,6 +11890,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-const-expr",
  "bald-wasm-object",
  "hashbrown 0.15.5",
 ]
