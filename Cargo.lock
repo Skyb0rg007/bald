@@ -3769,7 +3769,9 @@ dependencies = [
 name = "bald-layout-dyn-loader"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-dynamic",
+ "bald-input-storage",
  "bald-input-types",
  "bald-resolve-types",
  "rustc-hash",

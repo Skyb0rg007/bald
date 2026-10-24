@@ -676,7 +676,7 @@ pub struct OptimizationState {
     /// `--be8` (true) / `--be32` (false): big-endian ARM's image form.
     pub arm_be8: Option<bool>,
     /// The byte order the `-m` emulation names.
-    pub emulation_big_endian: Option<bool>,
+    pub emulation: Option<String>,
     pub emulation_error: Option<String>,
     pub remap_inputs: Vec<(String, String)>,
     pub android_relr_tags: bool,
@@ -895,7 +895,7 @@ impl Default for OptimizationState {
             fix_cortex_a53_835769: false,
             big_endian: None,
             arm_be8: None,
-            emulation_big_endian: None,
+            emulation: None,
             emulation_error: None,
             remap_inputs: Vec::new(),
             android_relr_tags: false,

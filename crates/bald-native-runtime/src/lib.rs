@@ -298,7 +298,7 @@ fn run(
             } else if parsed.elf.linking.plugin.is_some()
                 // An ELF emulation, or ld.lld's name: ld.lld takes bitcode's
                 // target from the bitcode itself.
-                || parsed.elf.optimization.emulation_big_endian.is_some()
+                || parsed.elf.optimization.emulation.is_some()
                 || invocation.program().is_some_and(bald_args_spelling::names_ld_lld)
             {
                 InputFormat::Elf
