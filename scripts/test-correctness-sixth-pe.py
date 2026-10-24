@@ -94,6 +94,31 @@ class Metadata(compiled['Linking']):
                     self.assertEqual(actual[:len(expected)],expected)
                     self.assertEqual(struct.unpack_from('<II',image.data,image.directories+24)[1],len(payload))
 
+    def test_f141_compiler_unwind_associations(self):
+        for arch in ('x86_64','aarch64'):
+            source=''
+            for name,section in (('entry','B'),('second','A')):
+                source+=f'.section .text${section},"xr"\n.globl {name}\n.seh_proc {name}\n{name}:\n'
+                if arch=='x86_64':source+='push %rbp\n.seh_pushreg %rbp\n.seh_endprologue\npop %rbp\nret\n'
+                else:source+='.seh_endprologue\nret\n'
+                source+='.seh_endproc\n'
+            obj=self.cc('unwind',source,arch)
+            for linker in (binary,compiled['reference_lld']('lld-link')):
+                image,_=self.link('unwind',[obj],'/opt:noref',binary=linker)
+                records=image.section(b'.pdata');width=12 if arch=='x86_64' else 8
+                self.assertEqual(len(records),width*2)
+                starts=[]
+                for at in range(0,len(records),width):
+                    start=struct.unpack_from('<I',records,at)[0];starts.append(start)
+                    text=image.sections[b'.text'];self.assertTrue(text[0]<=start<text[0]+text[2])
+                    if arch=='x86_64':
+                        end,unwind=struct.unpack_from('<II',records,at+4)
+                        self.assertTrue(start<end<=text[0]+text[2])
+                    else:unwind=struct.unpack_from('<I',records,at+4)[0]
+                    if arch=='x86_64' or unwind&3==0:
+                        self.assertTrue(any(name in (b'.rdata',b'.xdata') and sec[0]<=unwind<sec[0]+sec[2] for name,sec in image.sections.items()),image.sections)
+                self.assertEqual(starts,sorted(starts))
+
     def test_f143_every_directory_truncation(self):
         for arch,size in (('i686',24),('x86_64',40),('aarch64',40)):
             for length in range(size+1):
