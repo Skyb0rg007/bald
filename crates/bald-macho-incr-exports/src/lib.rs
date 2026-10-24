@@ -181,19 +181,22 @@ fn node(trie: &[u8], at: usize) -> Option<(Option<Terminal>, usize)> {
 }
 
 /// Each edge of the node whose edges start at `at`: its label and child.
-fn edges(trie: &[u8], at: usize) -> Option<Vec<(&[u8], usize)>> {
+fn edges<'a>(
+    trie: &'a [u8],
+    at: usize,
+    mut visit: impl FnMut(&'a [u8], usize) -> Option<()>,
+) -> Option<()> {
     let count = *trie.get(at)?;
     let mut cursor = at + 1;
-    let mut out = Vec::with_capacity(count.into());
     for _ in 0..count {
         let rest = trie.get(cursor..)?;
         let end = rest.iter().position(|&byte| byte == 0)?;
         let label = &rest[..end];
         cursor += end + 1;
         let child = usize::try_from(uleb(trie, &mut cursor)?).ok()?;
-        out.push((label, child));
+        visit(label, child)?;
     }
-    Some(out)
+    Some(())
 }
 
 /// `name`'s entry in `trie`: `None` if the trie is malformed.
@@ -208,9 +211,14 @@ fn lookup(trie: &[u8], name: &[u8]) -> Option<Option<Terminal>> {
             return Some(entry);
         }
         // Labels are never empty, so each step consumes some of the name.
-        let next = edges(trie, edges_at)?
-            .into_iter()
-            .find(|(label, _)| !label.is_empty() && rest.starts_with(label));
+        let mut next = None;
+        edges(trie, edges_at, |label, child| {
+            if next.is_none() && !label.is_empty() && rest.starts_with(label) {
+                next = Some((label, child));
+            }
+            // Validate all edges, including those after the first match.
+            Some(())
+        })?;
         let Some((label, child)) = next else {
             return Some(None);
         };
@@ -237,59 +245,18 @@ fn decode(trie: &[u8]) -> Option<Vec<(Vec<u8>, Terminal)>> {
         if let Some(entry) = entry {
             out.push((prefix.clone(), entry));
         }
-        for (label, child) in edges(trie, edges_at)? {
+        edges(trie, edges_at, |label, child| {
             if label.is_empty() {
                 return None;
             }
             let mut name = prefix.clone();
             name.extend_from_slice(label);
             stack.push((child, name));
-        }
+            Some(())
+        })?;
     }
     Some(out)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{decode, lookup};
-    use bald_macho_dyld::Export;
-
-    fn export(name: &[u8], addr: u64, weak: bool) -> Export<'_> {
-        Export {
-            name,
-            addr,
-            weak,
-            thread_local: false,
-            absolute: false,
-            reexport: None,
-        }
-    }
-
-    #[test]
-    fn looks_up_and_decodes_what_the_encoder_writes() {
-        let trie = bald_macho_dyld::encode_exports(vec![
-            export(b"_main", 0x4000, false),
-            export(b"_mainly", 0x4010, true),
-            export(b"_other", 0x4020, false),
-        ]);
-        assert_eq!(lookup(&trie, b"_main"), Some(Some((0, 0x4000))));
-        assert_eq!(lookup(&trie, b"_mainly"), Some(Some((4, 0x4010))));
-        assert_eq!(lookup(&trie, b"_mai"), Some(None));
-        assert_eq!(lookup(&trie, b"_absent"), Some(None));
-        let mut all = decode(&trie).unwrap();
-        all.sort();
-        assert_eq!(
-            all,
-            [
-                (b"_main".to_vec(), (0, 0x4000)),
-                (b"_mainly".to_vec(), (4, 0x4010)),
-                (b"_other".to_vec(), (0, 0x4020)),
-            ]
-        );
-        // Cut short, it reads as malformed rather than panicking.
-        for cut in 1..trie.len().min(12) {
-            let _ = lookup(&trie[..cut], b"_other");
-            let _ = decode(&trie[..cut]);
-        }
-    }
-}
+mod tests;
