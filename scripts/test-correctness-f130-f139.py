@@ -59,12 +59,6 @@ class Frontends(catalog.CatalogedOptions):
                 for flags in itertools.product(options, repeat=count):
                     ref = self.run_tool([reference, *flags, '-dynamic-linker', '/lib64/ld-linux-x86-64.so.2', 'entry.o', '-o', 'reference'], False)
                     got = self.run_tool([bald, *flags, '-dynamic-linker', '/lib64/ld-linux-x86-64.so.2', 'entry.o', '-o', 'out'], False)
-                    if ref.returncode and 'PHDR segment not covered' in ref.stderr:
-                        # BFD retains its -r layout defaults after -no-pie. Its
-                        # resulting default script can fail despite valid mode algebra.
-                        self.assertEqual(got.returncode, 0, got.stderr)
-                        self.assertEqual(struct.unpack_from('<H',(self.root/'out').read_bytes(),16)[0],3)
-                        continue
                     self.assertEqual(got.returncode == 0, ref.returncode == 0, (reference, flags, ref.stderr, got.stderr))
                     if ref.returncode == 0:
                         def kind(path):
