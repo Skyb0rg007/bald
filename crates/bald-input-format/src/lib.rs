@@ -194,6 +194,11 @@ fn detect_inner<'input>(
     const SERIAL: usize = 16;
     let mut later: Vec<Option<std::io::Result<Header>>> = Vec::new();
     for (index, input) in inputs.iter().enumerate() {
+        // A binary input's bytes are payload, even when they resemble another
+        // backend. Its lookup (including --remap-inputs) belongs to the loader.
+        if input.binary {
+            continue;
+        }
         let path = match &input.kind {
             InputKind::Framework(_) => return Detection::Recognized(InputFormat::Macho),
             InputKind::Lib(_) => continue,
@@ -280,7 +285,7 @@ fn read_headers(
     pe_definitions: &[PathBuf],
 ) -> Vec<Option<std::io::Result<Header>>> {
     let read = |input: &Input<'_>| match &input.kind {
-        InputKind::File(path) => {
+        InputKind::File(path) if !input.binary => {
             let path = Path::new(path.as_ref());
             (!is_module_definition_input(pe_definitions, path)).then(|| read_header(root, path))
         }
@@ -357,6 +362,44 @@ mod input_format_tests {
             assert!(matches!(detection, Detection::Recognized(InputFormat::Elf)));
             assert_eq!(arch, Some(ElfArch::Riscv64));
         }
+    }
+
+    #[test]
+    fn binary_payloads_do_not_select_a_backend_or_require_unmapped_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("blob");
+        std::fs::write(&raw, macho::MH_MAGIC_64.to_le_bytes()).unwrap();
+        let name = raw.to_str().unwrap();
+        let args = bald_args::parse(["-b", "binary", name].into_iter())
+            .unwrap()
+            .continue_value()
+            .unwrap();
+        assert!(matches!(
+            detect(&args.common.inputs, &[]),
+            Detection::Unknown { path: None }
+        ));
+        // Include the parallel-header tail: the unreadable logical name may
+        // be valid after the loader applies a remap during reproduction.
+        let mut inputs = vec![args.common.inputs[0].clone(); 256];
+        for input in &mut inputs {
+            input.kind = InputKind::File("missing-but-remapped".into());
+        }
+        assert!(matches!(
+            detect(&inputs, &[]),
+            Detection::Unknown { path: None }
+        ));
+        assert!(read_headers(None, &inputs, &[]).iter().all(Option::is_none));
+        let native = dir.path().join("native.o");
+        std::fs::write(&native, bald_elf_types::ELF_MAGIC).unwrap();
+        let args = bald_args::parse([native.to_str().unwrap()].into_iter())
+            .unwrap()
+            .continue_value()
+            .unwrap();
+        inputs.extend(args.common.inputs);
+        assert!(matches!(
+            detect(&inputs, &[]),
+            Detection::Recognized(InputFormat::Elf)
+        ));
     }
 
     fn ar_with_member(body: &[u8]) -> Vec<u8> {
