@@ -258,6 +258,15 @@ PDB_NAMES_CASES = [
 ]
 
 
+PDB_USES_CASES = [
+    ("writeback", f"{kind}-{shape}-{count}", iterations)
+    for kind in ("types", "globals")
+    for count, iterations in ((16, 2000), (4096, 100), (65536, 10))
+    for shape in ("dense", "gaps", "sparse", "append")
+] + [("writeback", "both-unchanged-0", 5000), ("writeback", "both-unchanged-65536", 5000),
+     ("writeback", "types-dense-1", 5000), ("writeback", "globals-dense-1", 5000)]
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -269,7 +278,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr", "sframe", "preview", "debug-compress", "radix", "leb-read", "codeview-replay", "fragment-live", "pdb-names"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr", "sframe", "preview", "debug-compress", "radix", "leb-read", "codeview-replay", "fragment-live", "pdb-names", "pdb-uses"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -282,7 +291,7 @@ def main():
              "partition": PARTITION_CASES, "android": ANDROID_CASES,
              "pdb-index": PDB_INDEX_CASES, "base-reloc": BASE_RELOC_CASES,
              "leb": LEB_CASES, "export-trie": EXPORT_TRIE_CASES, "debug-names": DEBUG_NAMES_CASES, "cu-vector": CU_VECTOR_CASES,
-             "windows": WINDOW_CASES, "eh-prune": PRUNE_CASES, "msf": MSF_CASES, "unwind-graph": UNWIND_GRAPH_CASES, "gnu-cstr": GNU_CSTR_CASES, "sframe": SFRAME_CASES, "preview": PREVIEW_CASES, "debug-compress": DEBUG_COMPRESS_CASES, "radix": RADIX_CASES, "leb-read": LEB_READ_CASES, "codeview-replay": CODEVIEW_REPLAY_CASES, "fragment-live": FRAGMENT_LIVE_CASES, "pdb-names": PDB_NAMES_CASES}[args.suite]
+             "windows": WINDOW_CASES, "eh-prune": PRUNE_CASES, "msf": MSF_CASES, "unwind-graph": UNWIND_GRAPH_CASES, "gnu-cstr": GNU_CSTR_CASES, "sframe": SFRAME_CASES, "preview": PREVIEW_CASES, "debug-compress": DEBUG_COMPRESS_CASES, "radix": RADIX_CASES, "leb-read": LEB_READ_CASES, "codeview-replay": CODEVIEW_REPLAY_CASES, "fragment-live": FRAGMENT_LIVE_CASES, "pdb-names": PDB_NAMES_CASES, "pdb-uses": PDB_USES_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}

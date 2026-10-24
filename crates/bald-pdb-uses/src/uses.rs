@@ -248,8 +248,7 @@ impl<'a> Uses<'a> {
             &self.guid,
             [self.types.len(), self.type_len()],
             self.changed_types.keys().copied().collect(),
-            2,
-            |i| self.type_count(FIRST + i as u32).to_le_bytes().to_vec(),
+            |i| self.type_count(FIRST + i as u32).to_le_bytes(),
         );
         let globals = runs(
             &self.guid,
@@ -258,24 +257,22 @@ impl<'a> Uses<'a> {
                 self.globals.len() + self.new_globals.len(),
             ],
             self.changed_globals.keys().copied().collect(),
-            8,
             |at| {
                 let (offset, count) = self.global(at);
-                [offset.to_le_bytes(), count.to_le_bytes()].concat()
+                (u64::from(offset) | (u64::from(count) << 32)).to_le_bytes()
             },
         );
         [types, globals]
     }
 }
 
-/// One table file's writes: the header for `len` entries of `size` bytes,
+/// One table file's writes: the header for `len` entries of `N` bytes,
 /// the `changed` entries below `read` in runs, and those from `read` on.
-fn runs(
+fn runs<const N: usize>(
     guid: &[u8; 16],
     [read, len]: [usize; 2],
     mut changed: Vec<usize>,
-    size: usize,
-    entry: impl Fn(usize) -> Vec<u8>,
+    entry: impl Fn(usize) -> [u8; N],
 ) -> FileWrites {
     let mut writes = vec![(0, header(guid, len))];
     changed.sort_unstable();
@@ -289,11 +286,15 @@ fn runs(
         }
         at += 1;
         let bytes: Vec<u8> = (start..end).flat_map(&entry).collect();
-        writes.push(((HEADER + start * size) as u64, bytes));
+        writes.push(((HEADER + start * N) as u64, bytes));
     }
-    let tail: Vec<u8> = (read..len).flat_map(&entry).collect();
-    writes.push(((HEADER + read * size) as u64, tail));
-    (writes, (HEADER + len * size) as u64)
+    let tail: Vec<u8> = if read < len {
+        (read..len).flat_map(&entry).collect()
+    } else {
+        Vec::new()
+    };
+    writes.push(((HEADER + read * N) as u64, tail));
+    (writes, (HEADER + len * N) as u64)
 }
 
 #[cfg(test)]

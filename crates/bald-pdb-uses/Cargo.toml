@@ -13,5 +13,9 @@ bald-codeview-types = { path = "../bald-codeview-types" }
 rayon.workspace = true
 rustc-hash.workspace = true
 
+[[bench]]
+name = "writeback"
+harness = false
+
 [lints]
 workspace = true
