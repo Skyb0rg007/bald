@@ -145,8 +145,7 @@ impl CompactArenaSeed {
     }
 }
 
-/// One reservation owned by a link for the compact first blocks of a wide
-/// expansion pool.
+/// Link-owned reservation for a wide expansion pool's compact first blocks.
 pub struct CompactArena<'link> {
     base: usize,
     bytes: usize,

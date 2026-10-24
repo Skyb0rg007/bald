@@ -263,7 +263,7 @@ fn concurrent_lazy_publication_matches_eager_maps_in_both_representations() {
         // SAFETY: the closure only drops references without dereferencing them.
         let lazy = unsafe { storage.retain_borrowed(lazy) };
         let map = FragMap::lazy(&storage, OutputSectionId::from_u32(0), lazy, compact, true);
-        let eager = FragMap::new(&storage, OutputSectionId::from_u32(0), &frags, compact);
+        let eager = FragMap::new(&storage, OutputSectionId::from_u32(0), frags, compact);
         let barrier = std::sync::Barrier::new(8);
         std::thread::scope(|scope| {
             for _ in 0..8 {
