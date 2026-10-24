@@ -81,6 +81,15 @@ fn plan(size: usize, windows: Vec<PatchWindow>) -> PatchPlan {
 }
 
 fn queries(case: &str, count: usize, size: usize) -> Vec<Range<usize>> {
+    if let Some(count) = case.strip_prefix("ops") {
+        let count: usize = count.parse().unwrap();
+        return (0..64)
+            .map(|i| {
+                let start = 0x200 + (i * 811 % count) * 128;
+                start..start + 4
+            })
+            .collect();
+    }
     if matches!(case, "whole" | "whole-empty" | "whole-single" | "covered") {
         return std::iter::once(0x200..0x200 + size).collect();
     }
@@ -101,9 +110,9 @@ fn main() {
     let case = args.get(1).map(String::as_str).unwrap_or("hit");
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(20);
     let count = match case {
-        "single" | "whole-single" | "covered" => 1,
+        "single" | "whole-single" | "covered" | "linear" => 1,
         "small" => 16,
-        "empty" | "whole-empty" => 0,
+        "empty" | "whole-empty" | "ops32" | "ops64" | "ops65" | "ops128" => 0,
         _ => 65_536,
     };
     let size = count.max(65_536) * 16;
@@ -114,9 +123,32 @@ fn main() {
         })
         .collect();
     let image = image(size);
-    let plan = plan(size, windows);
+    let mut plan = plan(size, windows);
+    if let Some(count) = case.strip_prefix("ops") {
+        let count: usize = count.parse().unwrap();
+        plan.files[0].secs = (0..count)
+            .map(|i| PatchSec {
+                out_off: Some(0x200 + i as u64 * 128),
+                size: 128,
+                src_off: i * 128,
+                mode: PatchMode::Window {
+                    windows: Vec::new(),
+                    zero_to: 0,
+                },
+                sechash_field_off: None,
+                new_sechash: 0,
+                winhash_field_off: None,
+                new_winhash: 0,
+            })
+            .collect();
+    }
     let queries = queries(case, count, size);
-    let preview = Preview::for_reads(&image, &plan, queries.len()).unwrap();
+    let preview = Preview::for_reads(
+        &image,
+        &plan,
+        if case == "linear" { 1 } else { queries.len() },
+    )
+    .unwrap();
     let mut elapsed = Duration::ZERO;
     let mut fingerprint = 0u64;
     for _ in 0..iterations {
