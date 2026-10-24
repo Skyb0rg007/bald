@@ -36,11 +36,19 @@ fn main() {
     };
     // Empty pieces are not produced by layout and SREC's width selection expects nonempty ones.
     let pieces: Vec<_> = pieces.into_iter().filter(|p| p.size != 0).collect();
+    let name = match parts[2] {
+        "name0" => "",
+        "name40" => "0123456789012345678901234567890123456789",
+        "name80" => {
+            "01234567890123456789012345678901234567890123456789012345678901234567890123456789"
+        }
+        _ => "fixture.srec",
+    };
     let emit = || {
         if parts[0] == "ihex" {
             ihex(black_box(&input), black_box(&pieces), base).unwrap()
         } else {
-            srec(black_box(&input), black_box(&pieces), base, "fixture.srec").unwrap()
+            srec(black_box(&input), black_box(&pieces), base, name).unwrap()
         }
     };
     let bytes = emit();
@@ -108,9 +116,10 @@ fn main() {
         black_box(emit());
     }
     println!(
-        "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"input_bytes\":{size},\"output_bytes\":{},\"pieces\":{},\"fingerprint\":{fingerprint}}}",
+        "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"input_bytes\":{size},\"output_bytes\":{},\"output_capacity\":{},\"pieces\":{},\"fingerprint\":{fingerprint}}}",
         start.elapsed().as_nanos(),
         bytes.len(),
+        bytes.capacity(),
         pieces.len()
     );
 }
