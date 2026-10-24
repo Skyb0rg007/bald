@@ -236,3 +236,75 @@ fn end_offset_names_the_last_fragment_end_without_accepting_gaps() {
         assert!(map.map_offset(12).is_err());
     }
 }
+
+#[test]
+fn concurrent_lazy_publication_matches_eager_maps_in_both_representations() {
+    for compact in [false, true] {
+        let storage = LinkStorage::new();
+        let frags: Vec<_> = (0..1024)
+            .map(|i| MergeFrag {
+                in_off: i * 8,
+                out_off: (1023 - i) * 8,
+                len: 8,
+                owned: true,
+                shard: 0,
+            })
+            .collect();
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let frags = storage.retain(frags).as_slice();
+        // SAFETY: the nonempty, sorted table contains exactly the declared entries.
+        let lazy = unsafe {
+            LazyFrags::new(frags.len(), frags.first().copied(), move || {
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                (frags, None)
+            })
+        };
+        // SAFETY: the closure only drops references without dereferencing them.
+        let lazy = unsafe { storage.retain_borrowed(lazy) };
+        let map = FragMap::lazy(&storage, OutputSectionId::from_u32(0), lazy, compact, true);
+        let eager = FragMap::new(&storage, OutputSectionId::from_u32(0), &frags, compact);
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let (map, eager, barrier) = (&map, &eager, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    let prepared = map.prepare_offset_map();
+                    for offset in (0..8192).rev() {
+                        // SAFETY: prepared came from this exact map.
+                        assert_eq!(
+                            unsafe { map.map_offset_prepared(prepared, offset) }.unwrap(),
+                            eager.map_offset(offset).unwrap()
+                        );
+                    }
+                });
+            }
+        });
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+}
+
+#[test]
+fn failed_fragment_publication_is_fail_closed_through_prepared_and_ordinary_access() {
+    for compact in [false, true] {
+        let storage = LinkStorage::new();
+        // SAFETY: the initializer cannot return a malformed table.
+        let lazy = unsafe { LazyFrags::new(1, None, || panic!("injected failure")) };
+        // SAFETY: the closure only drops references without dereferencing them.
+        let lazy = unsafe { storage.retain_borrowed(lazy) };
+        let map = FragMap::lazy(&storage, OutputSectionId::from_u32(0), lazy, compact, true);
+        for prepared in [false, true, false, true] {
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if prepared {
+                        map.prepare_offset_map();
+                    } else {
+                        let _ = map.map_offset(1);
+                    }
+                }))
+                .is_err()
+            );
+        }
+    }
+}

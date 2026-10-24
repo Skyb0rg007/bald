@@ -3985,3 +3985,31 @@ fn implicit_script_promotes_shared_defsym_chains_in_dependency_order() {
         assert_eq!(run(&image).status.code(), Some(42));
     }
 }
+
+#[test]
+fn long_comments_preserve_implicit_and_explicit_script_symbols() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("comment.s", ".text\n.globl _start\n_start: mov $comment_value,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    for pattern in ["x", "*", "*x/x"] {
+        let text = format!(
+            "/*{}*/\ncomment_value = 42;\n",
+            pattern.repeat(65536 / pattern.len())
+        );
+        let script = write_file(&t, "long-comments.lds", &text);
+        for args in [
+            vec![script.to_str().unwrap()],
+            vec!["-T", script.to_str().unwrap()],
+        ] {
+            let image = t.link_ok(&args);
+            assert_eq!(symbol_value(&image, "comment_value"), Some(42));
+            assert_eq!(run(&image).status.code(), Some(42));
+        }
+    }
+    let script = write_file(&t, "unclosed.lds", format!(" /*{}", "x".repeat(65536)));
+    let (_, output) = t.link(&["-T", script.to_str().unwrap()]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unclosed comment"));
+}

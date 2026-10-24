@@ -21,6 +21,7 @@ struct TrackedOutput {
 struct DisplacedOutput {
     original: PathBuf,
     aside: PathBuf,
+    identity: Option<bald_output_stage::FileIdentity>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -90,6 +91,7 @@ impl OutputTransaction {
         debug_assert_eq!(state.status, TransactionStatus::Open);
         state.displaced.push(DisplacedOutput {
             original: original.to_owned(),
+            identity: bald_output_stage::entry_identity(&aside).ok(),
             aside,
         });
     }
@@ -186,6 +188,7 @@ impl OutputTransaction {
             match previous {
                 Ok(Some(aside)) => displaced.push(DisplacedOutput {
                     original: output.path.clone(),
+                    identity: bald_output_stage::entry_identity(&aside).ok(),
                     aside,
                 }),
                 Ok(None) => {}
@@ -251,6 +254,16 @@ impl OutputTransaction {
             }
         }
         for old in displaced.into_iter().rev() {
+            if old.identity.is_none()
+                || bald_output_stage::entry_identity(&old.aside).ok() != old.identity
+            {
+                failures.push(format!(
+                    "cannot restore previous output {}: saved entry changed ({})",
+                    old.original.display(),
+                    old.aside.display()
+                ));
+                continue;
+            }
             // A dangling symlink still occupies the name and may belong to
             // another writer. Following it would mistake that name for empty.
             if old.original.symlink_metadata().is_ok() {
@@ -261,7 +274,7 @@ impl OutputTransaction {
                 ));
                 continue;
             }
-            if let Err(error) = std::fs::rename(&old.aside, &old.original) {
+            if let Err(error) = bald_output_stage::restore_absent(&old.aside, &old.original) {
                 failures.push(format!(
                     "cannot restore previous output {} from {}: {error}",
                     old.original.display(),
@@ -316,25 +329,17 @@ fn remove_tracked_output(staging: &Staging, output: &TrackedOutput) -> Result<()
         bald_output_stage::remove_if_same_file(working, output.identity);
         return Ok(());
     }
-    let file = match std::fs::File::open(&output.path) {
-        Ok(file) => file,
+    let identity = match bald_output_stage::entry_identity(&output.path) {
+        Ok(identity) => identity,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(error).with_context(|| {
-                format!("cannot inspect failed output {}", output.path.display())
-            });
-        }
+        Err(error) => return Err(error).context("cannot inspect failed output"),
     };
-    let metadata = file
-        .metadata()
-        .with_context(|| format!("cannot inspect failed output {}", output.path.display()))?;
-    if bald_output_stage::file_identity(&file, &metadata) != Some(output.identity) {
+    if identity != output.identity {
         bail!(
             "cannot remove failed output {}: the path now names a different file",
             output.path.display()
         );
     }
-    drop(file);
     std::fs::remove_file(&output.path)
         .with_context(|| format!("cannot remove failed output {}", output.path.display()))
 }

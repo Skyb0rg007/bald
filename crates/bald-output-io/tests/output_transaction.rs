@@ -318,3 +318,44 @@ fn rollback_preserves_an_unrelated_dangling_symlink() {
     assert_eq!(previous.len(), 1);
     assert_eq!(fs::read(&previous[0]).unwrap(), b"previous report");
 }
+
+#[test]
+fn rollback_does_not_restore_a_replaced_backup() {
+    let dir = TestDirectory::new();
+    let output = dir.path("backup-owner");
+    std::fs::write(&output, b"predecessor").unwrap();
+    let transaction = OutputTransaction::default();
+    bald_output_io::write_fresh_file(&output, b"candidate", &transaction, OutputMode::Regular)
+        .unwrap();
+    transaction.publish().unwrap();
+    let backup = std::fs::read_dir(output.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path != &output)
+        .unwrap();
+    // Retain the original inode so the replacement cannot reuse its number.
+    let retained = std::fs::File::open(&backup).unwrap();
+    std::fs::remove_file(&backup).unwrap();
+    std::fs::write(&backup, b"another actor").unwrap();
+    assert!(transaction.rollback().is_err());
+    assert!(!output.exists());
+    assert_eq!(std::fs::read(&backup).unwrap(), b"another actor");
+    drop(retained);
+}
+
+#[cfg(unix)]
+#[test]
+fn rollback_preserves_a_symlink_to_the_owned_inode() {
+    let dir = TestDirectory::new();
+    let output = dir.path("output");
+    let owned = dir.path("owned");
+    let transaction = OutputTransaction::default();
+    write_file(&output, b"candidate", &transaction, OutputMode::Regular).unwrap();
+    transaction.publish().unwrap();
+    fs::rename(&output, &owned).unwrap();
+    std::os::unix::fs::symlink(&owned, &output).unwrap();
+    assert!(transaction.rollback().is_err());
+    assert!(output.symlink_metadata().unwrap().is_symlink());
+    assert_eq!(fs::read(&owned).unwrap(), b"candidate");
+    transaction.rollback().unwrap();
+}

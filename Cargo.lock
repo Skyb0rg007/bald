@@ -10206,6 +10206,7 @@ dependencies = [
 name = "bald-relink-state-map"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-cache-codec",
  "bald-env",
  "bald-input-cache-state",
@@ -11083,6 +11084,7 @@ dependencies = [
  "bald-script-sections",
  "bald-script-types",
  "bald-symbol-pattern",
+ "memchr",
  "rustc-hash",
 ]
 

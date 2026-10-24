@@ -6,6 +6,31 @@ use bald_script_sections::{
 };
 use bald_script_types::{IncludeLoader, NoCrossRefs, Script};
 
+static COMMENT_END: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"*/"));
+
+// Short comments keep the scalar search and never initialize the SIMD finder.
+#[inline]
+fn comment_end(bytes: &[u8]) -> Option<usize> {
+    const PREFIX: usize = 256;
+    let prefix = bytes.len().min(PREFIX + 1);
+    if let Some(at) = bytes[..prefix].windows(2).position(|w| w == b"*/") {
+        return Some(at);
+    }
+    if bytes.len() <= PREFIX + 1 {
+        return None;
+    }
+    // Retain the prefix's last byte so a terminator crossing the boundary
+    // is searched exactly once.
+    long_comment_end(&bytes[PREFIX..]).map(|at| PREFIX + at)
+}
+
+#[cold]
+#[inline(never)]
+fn long_comment_end(bytes: &[u8]) -> Option<usize> {
+    COMMENT_END.find(bytes)
+}
+
 pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 
 impl Acc {
@@ -347,7 +372,7 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
             }
             if self.src[self.pos..].starts_with(b"/*") {
-                match self.src[self.pos + 2..].windows(2).position(|w| w == b"*/") {
+                match comment_end(&self.src[self.pos + 2..]) {
                     Some(i) => self.pos += 2 + i + 2,
                     None => {
                         self.st.lex_error.get_or_insert_with(|| {
