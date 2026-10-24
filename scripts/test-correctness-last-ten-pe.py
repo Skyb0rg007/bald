@@ -38,6 +38,35 @@ class ImportContracts(edges.Edges):
                     self.assertNotEqual(duplicate.returncode, 0)
                     self.assertIn('duplicate', duplicate.stderr.lower())
 
+    def test_f199_mixed_lto_archive_and_warm_policy(self):
+        for arch in edges.ARCHES:
+            pre = '_' if arch == 'i686' else ''
+            width = 4 if arch == 'i686' else 8
+            directive = '.long' if width == 4 else '.quad'
+            entry = self.entry(arch, f'.data\n{directive} {pre}ir_value,{pre}native_value\n')
+            native = self.cc('native', f'.text\n.globl {pre}native_value\n{pre}native_value:ret\n', arch)
+            source = self.root / 'ir.c'
+            source.write_text('int ir_value(void) { return 42; }')
+            for lto in ('full','thin'):
+                ir = self.root / 'ir.obj'
+                self.tool(['clang','-target',arch+'-windows-msvc','-O2','-flto='+lto,'-c',source,'-o',ir])
+                short = self.imp(pre+'api', 'mixed.dll', arch).with_suffix('.obj')
+                mixed = self.root / 'mixed.lib'
+                if mixed.exists(): mixed.unlink()
+                self.tool(['llvm-ar','rcs',mixed,native,ir,short])
+                for whole, gc in [(False,True),(True,False),(True,True),(False,False),(True,False)]:
+                    flags = (['/wholearchive:'+str(mixed)] if whole else []) + ['/opt:ref' if gc else '/opt:noref']
+                    counts = []
+                    for binary, cached in [(edges.reference_lld('lld-link'),False),(BINARY,False),(BINARY,True)]:
+                        self.env['BALD_CACHE'] = str(self.root / ('mixed-cache-'+arch+'-'+lto)) if cached else '0'
+                        image = self.link('mixed-image', [entry,mixed], *flags, '/incremental', *(['--no-fork','--threads=1'] if binary == BINARY else []), binary=binary)
+                        counts.append(len(image.imports()))
+                        data = image.section(b'.data')
+                        for pointer in struct.unpack('<2I' if width == 4 else '<2Q',data[:2*width]):
+                            self.assertGreater(pointer-image.base,0)
+                    self.assertEqual(counts,[int(whole and not gc)]*3)
+        self.env['BALD_CACHE'] = '0'
+
     def test_f200_absolute_and_alias_delay_helpers(self):
         obj = self.entry(extra='call api\ncall unused\n')
         for definition, flags in [
