@@ -15,3 +15,7 @@ bald-input-name = { path = "../bald-input-name" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "order"
+harness = false

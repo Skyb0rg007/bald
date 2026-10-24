@@ -20,7 +20,10 @@ pub fn sort_notes<T>(
     if dependencies.is_empty() {
         notes.sort_unstable_by(|a, b| path(a).cmp(path(b)));
     } else {
-        let order: std::collections::HashMap<_, _> = dependencies
+        if notes.len() < 2 {
+            return;
+        }
+        let order: rustc_hash::FxHashMap<_, _> = dependencies
             .iter()
             .enumerate()
             .map(|(i, path)| (path.as_path(), i))
