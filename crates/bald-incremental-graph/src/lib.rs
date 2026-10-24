@@ -3,6 +3,7 @@
 use bald_relink_reuse::{Key, Session};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
+use twox_hash::XxHash3_128;
 pub type Id = [u8; 16];
 #[derive(Serialize, Deserialize)]
 struct Node {
@@ -16,10 +17,13 @@ pub struct Result {
     pub reused: usize,
 }
 pub fn identity(origin: &[u8], index: usize) -> Id {
-    let mut key = Key::default();
-    key.bytes(origin);
-    key.word(index as u64);
-    key.finish()
+    // Preserve Key::bytes(origin) followed by Key::word(index), without growing
+    // a heap buffer for this fixed-size persistent identity encoding.
+    let mut key = [0; 32];
+    key[..8].copy_from_slice(&(origin.len() as u64).to_le_bytes());
+    key[8..24].copy_from_slice(&XxHash3_128::oneshot(origin).to_le_bytes());
+    key[24..].copy_from_slice(&(index as u64).to_le_bytes());
+    XxHash3_128::oneshot(&key).to_le_bytes()
 }
 /// Flatten object sections and return each object's starting node offset.
 pub fn section_identities<'a>(
