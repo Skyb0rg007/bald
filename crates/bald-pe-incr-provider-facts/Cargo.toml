@@ -11,3 +11,14 @@ bald-relink-reuse = { path = "../bald-relink-reuse" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
+[[bench]]
+name = "provider"
+harness = false
+
+[[bench]]
+name = "provider_system"
+harness = false

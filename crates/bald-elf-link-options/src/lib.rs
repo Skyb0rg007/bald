@@ -329,7 +329,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             }
             // ld spells the little-endian ELFv2 target "elf64-powerpcle";
             // OUTPUT_ARCH says "powerpc:common64".
-            Arch::Ppc64 => want.contains("powerpc"),
+            Arch::Ppc64 => {
+                want.contains("powerpc") && (!want.starts_with("elf") || want.contains("powerpcle"))
+            }
             // And the big-endian one "elf64-powerpc".
             Arch::Ppc64V1 | Arch::Ppc64Be => {
                 want.contains("powerpc") && !want.contains("powerpcle")

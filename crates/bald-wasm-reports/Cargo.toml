@@ -29,3 +29,7 @@ harness = false
 [[bench]]
 name = "map_rows"
 harness = false
+
+[[bench]]
+name = "extraction"
+harness = false

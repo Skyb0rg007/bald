@@ -201,6 +201,15 @@ impl<'a> LocalImports<'a> {
                 }
             }
         }
+        if prepared
+            .debug_plan
+            .as_ref()
+            .is_some_and(|debug| debug.has_pdb())
+        {
+            symbols
+                .local_import_publics
+                .extend(self.slots.iter().map(|&(name, _)| name));
+        }
         for &(name, offset) in &self.slots {
             symbols.replace_definition(name, Def::synthetic(rva + offset, out));
         }

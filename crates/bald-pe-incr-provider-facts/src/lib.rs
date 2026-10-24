@@ -33,20 +33,20 @@ impl Fact {
     }
 }
 fn head_key(generation: [u8; 16], owner: u32) -> [u8; 16] {
-    let mut key = Key::default();
+    let mut key = Key::with_capacity(56);
     key.bytes(b"pe-provider-index-owner-v1");
     key.bytes(&generation);
     key.word(u64::from(owner));
     key.finish()
 }
 fn node_key(bytes: &[u8]) -> [u8; 16] {
-    let mut key = Key::default();
+    let mut key = Key::with_capacity(48);
     key.bytes(b"pe-provider-index-node-v1");
     key.bytes(bytes);
     key.finish()
 }
 fn page_key(generation: [u8; 16], owner: u32, page: u64) -> [u8; 16] {
-    let mut key = Key::default();
+    let mut key = Key::with_capacity(64);
     key.bytes(b"pe-provider-index-page-v1");
     key.bytes(&generation);
     key.word(u64::from(owner));
@@ -62,6 +62,7 @@ fn build(
 ) -> Option<[u8; 16]> {
     let mut bytes = Vec::new();
     if rows.len() <= PAGE {
+        bytes.reserve_exact(16 + 25 * rows.len());
         bytes.extend_from_slice(LEAF);
         bytes.extend_from_slice(&(rows.len() as u64).to_le_bytes());
         for row in rows {
@@ -80,6 +81,7 @@ fn build(
             owner,
             left_page.checked_add(1)?,
         )?;
+        bytes.reserve_exact(57);
         bytes.extend_from_slice(BRANCH);
         bytes.extend_from_slice(&rows[middle].name.to_le_bytes());
         bytes.push(rows[middle].kind);
@@ -107,7 +109,8 @@ pub fn encode(
     }
     let mut records = Vec::new();
     let root = build(&rows, &mut records, generation, owner, 1)?;
-    let mut head = HEAD.to_vec();
+    let mut head = Vec::with_capacity(32);
+    head.extend_from_slice(HEAD);
     head.extend_from_slice(&guard.to_le_bytes());
     head.extend_from_slice(&root);
     records.push((head_key(generation, owner), head));

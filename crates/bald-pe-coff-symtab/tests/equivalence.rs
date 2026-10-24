@@ -34,7 +34,7 @@ fn object_bytes(names: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-fn compare(count: usize, seed: usize, flags: impl IntoIterator<Item = u16>) {
+fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoIterator<Item = u16>) {
     let names: Vec<_> = (0..count)
         .map(|i| {
             let index = i.wrapping_mul(4051).wrapping_add(seed) % count;
@@ -103,7 +103,12 @@ fn compare(count: usize, seed: usize, flags: impl IntoIterator<Item = u16>) {
         }
     }
     let definitions = NameMap::from_groups(&groups, |_, _| {});
-    let retain: Vec<_> = names.iter().step_by(2).cloned().collect();
+    let retain: Vec<_> = names
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| retain_every != 0 && i % retain_every == 0)
+        .map(|(_, name)| name.clone())
+        .collect();
     let placements = [vec![Placement {
         out: first,
         ..Placement::default()
@@ -160,7 +165,7 @@ fn all_symbol_and_section_filters_match_original_bytes() {
             .install(|| {
                 for count in [0, 1, 2, 17, 64] {
                     for seed in 0..4 {
-                        compare(count, seed, 0..256);
+                        compare(count, seed, 2, 0..256);
                     }
                 }
             });
@@ -175,7 +180,24 @@ fn sharded_definitions_match_original_bytes() {
             .build()
             .unwrap()
             .install(|| {
-                compare(17000, 7, [1, 3, 65, 67, 129, 131]);
+                compare(17000, 7, 2, [1, 3, 65, 67, 129, 131]);
+            });
+    }
+}
+
+#[test]
+fn sparse_empty_and_complete_retention_preserve_duplicate_survivors() {
+    for workers in [1, 4] {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .unwrap()
+            .install(|| {
+                for count in [17, 257, 17000] {
+                    for retain_every in [0, 1, 3, 4, 5, 97] {
+                        compare(count, 11, retain_every, [65, 67, 193, 195]);
+                    }
+                }
             });
     }
 }

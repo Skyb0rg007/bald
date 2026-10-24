@@ -180,3 +180,30 @@ fn unsupported_pointer_forms_do_not_invent_relocation_edges() {
         );
     }
 }
+
+#[test]
+fn native_width_pcrel_offsets_use_address_width_wrapping() {
+    // udata8/native pointers may carry the high bit. Native address arithmetic
+    // must not mistake their bit pattern for a checked signed underflow.
+    for encoding in [0x10, 0x14, 0x1c] {
+        let mut bytes = 13u32.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&[1, b'z', b'R', 0, 1, 0x78, 16, 1, encoding]);
+        let fde = bytes.len();
+        bytes.extend_from_slice(&21u32.to_le_bytes());
+        bytes.extend_from_slice(&((fde + 4) as u32).to_le_bytes());
+        let pc = bytes.len();
+        let delta = 1u64 << 63;
+        bytes.extend_from_slice(&delta.to_le_bytes());
+        bytes.extend_from_slice(&1u64.to_le_bytes());
+        bytes.push(0);
+        let mut object = MachoObject::empty(CPU_TYPE_X86_64);
+        object.sections = vec![
+            section("__eh_frame", 0, bytes),
+            section("__text", delta + pc as u64, vec![0xc3]),
+        ];
+        explicit_frame_pointers(std::slice::from_mut(&mut object));
+        assert_eq!(object.sections[0].relocs.len(), 2, "encoding {encoding:#x}");
+        assert_eq!(object.sections[0].relocs[1].r_info & 0xffffff, 2);
+    }
+}

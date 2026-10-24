@@ -13,6 +13,8 @@ pub struct Symbols<'a> {
     pub definitions: NameMap<'a, Def>,
     pub local_rvas: Vec<Vec<u64>>,
     pub public_sources: Option<Vec<Vec<usize>>>,
+    /// Synthesized local IAT names that need publics but have no input section.
+    pub local_import_publics: Vec<&'a [u8]>,
     /// `/FORCE` diagnostics: duplicates and unresolved roots the link kept.
     pub warnings: Vec<String>,
 }
@@ -218,6 +220,7 @@ pub fn resolve<'a>(
         }
     }
     Ok(Symbols {
+        local_import_publics: Vec::new(),
         absolutes,
         definitions,
         local_rvas,
@@ -486,6 +489,7 @@ mod tests {
     fn replacing_an_input_definition_invalidates_cached_pdb_publics() {
         let out = bald_pe_write_plan::Placement::default().out;
         let mut symbols = Symbols {
+            local_import_publics: Vec::new(),
             absolutes: FxHashMap::default(),
             definitions: NameMap::from_groups(
                 &[vec![(b"input".as_slice(), Def::from_input(1, out, 0, 1))]],
