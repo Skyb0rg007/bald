@@ -124,6 +124,29 @@ class LoadAddresses(unittest.TestCase):
                                     observations += 1
         print(f'validated {observations} candidate links across 96 boundary fixtures')
 
+    def test_relro_repacking_with_last_byte_at_target_limit(self):
+        for bits in [32, 64]:
+            for alignment in [8, 4096, 8192, 8]:
+                source = ('.text\n.globl _start\n_start: ret\n'
+                          f'.section .data.rel.ro,"aw",@progbits\n.balign {alignment}\n.byte 7\n'
+                          '.section .seed,"aw",@progbits\n.byte 0x12,0x34,0x56,0x78\n')
+                (self.root / 'a.s').write_text(source)
+                self.assertEqual(self.tool(['as', *(['--32'] if bits == 32 else []),
+                                           'a.s', '-o', 'a.o']).returncode, 0)
+                for displacement in [0, 1]:
+                    lma = (1 << bits) - 4 + displacement
+                    (self.root / 'script.ld').write_text('SECTIONS { .text 0x10000 : { *(.text) } '
+                        '. = DATA_SEGMENT_ALIGN(4096,4096); '
+                        '.data.rel.ro : { *(.data.rel.ro) } '
+                        '. = DATA_SEGMENT_RELRO_END(0,.); '
+                        f'.a : AT({lma}) {{ *(.seed) }} '
+                        '. = DATA_SEGMENT_END(.); }')
+                    valid = displacement == 0
+                    expected = self.link(GNU, bits, valid)
+                    for cache in ['0', 'combined-cache', 'combined-cache']:
+                        self.assertEqual(self.link(BINARY, bits, valid, 1, cache), expected,
+                                         (bits, alignment, displacement, cache))
+
 
 if __name__ == '__main__':
     unittest.main()

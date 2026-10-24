@@ -68,6 +68,16 @@ class Identity(base.Linking):
                 for binary in (reference_lld('lld-link'), BINARY):
                     image, _ = self.link('lists', [root, fallback, members], '-lldmingw',
                                          '/entry:entry', '/opt:noref', binary=binary)
+                    if binary == BINARY:
+                        cached = self.directory/'lists.cache'
+                        self.env['BALD_CACHE'] = str(cached)
+                        image, stats = self.link('lists', [root, fallback, members], '-lldmingw',
+                                                '/entry:entry', '/opt:noref', '--stats', binary=binary)
+                        warm = (self.directory/'lists.exe').read_bytes()
+                        self.env['BALD_CACHE'] = 'off'
+                        image, _ = self.link('lists', [root, fallback, members], '-lldmingw',
+                                             '/entry:entry', '/opt:noref', binary=binary)
+                        self.assertEqual(warm, (self.directory/'lists.exe').read_bytes())
                     data = image.sections[b'.data']
                     # CoffAudit sections store (RVA, file offset, virtual size, raw size).
                     start = image.at(data[0])
@@ -80,6 +90,36 @@ class Identity(base.Linking):
                         self.assertEqual(len(set(words[1:-1])),count)
                         for address in words[1:-1]:
                             self.assertEqual(image.data[image.at(address-image.base)], 0xc3)
+
+    def test_f29_associative_owners_preserve_equal_entries(self):
+        root = self.cc('assoc-root', '.text\n.globl entry\nentry: ret\n.data\n.quad __CTOR_LIST__, __DTOR_LIST__\n')
+        objects = []
+        for name in ('one','two'):
+            objects.append(self.cc('assoc-'+name, f'.section .text${name},"xr",discard,{name}\n'
+                f'.globl {name}\n{name}: ret\n.section .ctors,"dw",associative,{name}\n.quad entry\n'
+                f'.section .dtors,"dw",associative,{name}\n.quad entry\n'))
+        replacement = self.cc('replacement', '.section .text$one,"xr",discard,one\n.globl one\none: nop\nret\n'
+                '.section .ctors,"dw",associative,one\n.quad entry\n'
+                '.section .dtors,"dw",associative,one\n.quad entry\n')
+        for inputs in (objects, [replacement,*objects], [objects[1]], objects):
+            for binary in (reference_lld('lld-link'),BINARY):
+                self.env['BALD_CACHE'] = str(self.directory/'assoc.cache') if binary == BINARY else 'off'
+                image,_ = self.link('assoc',[root,*inputs],'-lldmingw','/opt:noref',binary=binary)
+                count = 1 if len(inputs)==1 else 2
+                start = image.at(image.sections[b'.data'][0])
+                for offset in (0,8):
+                    address = struct.unpack_from('<Q',image.data,start+offset)[0]
+                    at = image.at(address-image.base)
+                    words = struct.unpack_from('<'+'Q'*(count+2),image.data,at)
+                    self.assertEqual(words[0],(1<<64)-1)
+                    self.assertEqual(words[-1],0)
+                    self.assertEqual(len(set(words[1:-1])),1)
+                self.env['BALD_CACHE']='off'
+                if binary == BINARY:
+                    warm = image.data
+                    fresh,_ = self.link('assoc',[root,*inputs],'-lldmingw','/opt:noref',binary=binary)
+                    self.assertEqual(warm,fresh.data)
+
 
 
 if __name__ == '__main__':

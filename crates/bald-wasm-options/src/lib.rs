@@ -119,6 +119,11 @@ impl Options {
             println!("{line}");
         }
     }
+    pub fn trace_weak_definition(&self, name: &str, weak: bool) {
+        if weak && self.trace_symbols.contains(name) {
+            self.trace_line(format!("<internal>: definition of undefined_weak:{name}"));
+        }
+    }
     pub fn keep_custom(&self, name: &str) -> bool {
         !matches!(name, ".llvmbc" | ".llvmcmd")
             && !((self.strip_all || self.strip_debug) && name.starts_with(".debug_"))

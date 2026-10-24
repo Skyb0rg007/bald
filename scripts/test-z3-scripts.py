@@ -306,6 +306,28 @@ class Scripts(unittest.TestCase):
                     self.run_tool('objcopy', '-O', 'binary', 'image', 'actual.bin')
                     self.assertEqual((self.root / 'actual.bin').read_bytes(), (self.root / 'expected.bin').read_bytes())
 
+    def test_empty_got_load_cursor_transitions(self):
+        script = ('MEMORY { ram (rwx) : ORIGIN = 0x1000, LENGTH = 0x10000 } '
+                  'SECTIONS { .text 0x1000 : { *(.text) } >ram AT>ram '
+                  '.data : { *(.data) } >ram AT>ram '
+                  '.got : { *(.got) } >ram AT>ram '
+                  '.got.plt : { *(.got.plt) } >ram AT>ram '
+                  '.tail : { *(.tail) } >ram AT>ram }')
+        self.obj('data', '.data\n.globl datum\ndatum: .quad 7\n'
+                 '.section .tail,"aw"\n.quad 0x12345678\n')
+        self.env['BALD_CACHE'] = str(self.root / 'cursor-cache')
+        for used in [False, True, False, True]:
+            self.obj('code', '.text\n.globl _start\n_start: ' +
+                     ('mov datum@GOTPCREL(%rip),%rax; ret\n' if used else 'ret\n'))
+            self.link(script, '--no-relax', reference=True, objects=('code.o', 'data.o'))
+            expected = self.lmas()
+            self.run_tool('objcopy', '-O', 'binary', 'image', 'expected.bin')
+            self.link(script, '--no-relax', objects=('code.o', 'data.o'))
+            self.assertEqual(self.lmas(), expected, used)
+            self.run_tool('objcopy', '-O', 'binary', 'image', 'actual.bin')
+            self.assertEqual((self.root / 'actual.bin').read_bytes(),
+                             (self.root / 'expected.bin').read_bytes(), used)
+
 
 if __name__ == '__main__':
     unittest.main()

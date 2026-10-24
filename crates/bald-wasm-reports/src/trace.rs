@@ -17,6 +17,8 @@ pub fn replay(
         return;
     };
     let mut lines = Vec::new();
+    let mut offered = std::collections::HashSet::new();
+    let mut extracted = std::collections::HashSet::new();
     let mut cursors = vec![0; objects.len() + bitcode.len()];
     let file_name = |file: usize| match file.checked_sub(objects.len()) {
         Some(file) => bitcode[file].0,
@@ -26,6 +28,7 @@ pub fn replay(
         let (file, end) = match *event {
             Trace::File(file) => {
                 let name = file_name(file);
+                extracted.insert(name);
                 if opts.trace && !name.starts_with("<LTO object ") && !name.starts_with("<linker-")
                 {
                     lines.push(member(name).into_owned());
@@ -33,6 +36,10 @@ pub fn replay(
                 continue;
             }
             Trace::Lazy(index) => {
+                let name = lazy[index].name;
+                if extracted.contains(name) || !offered.insert(name) {
+                    continue;
+                }
                 for name in lazy[index]
                     .definitions()
                     .filter(|name| opts.trace_symbols.contains(*name))

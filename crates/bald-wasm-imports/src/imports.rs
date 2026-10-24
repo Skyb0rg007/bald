@@ -12,7 +12,6 @@ use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::{add_export, function_signature_is};
 use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
-
 pub struct ImportsInputs<'ctx, 'a> {
     pub active: Vec<bool>,
     pub defs: Definitions<'a>,
@@ -533,6 +532,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
                 let ty = type_maps[r.0][o.imports[s.index as usize].ty as usize];
                 weak_functions.push((*r, ty, weak(s)));
+                opts.trace_weak_definition(s.name, weak(s));
             }
             (0, _)
                 if dynamic

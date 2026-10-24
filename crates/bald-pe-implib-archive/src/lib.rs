@@ -27,11 +27,15 @@ pub fn write_named(
         u32::try_from(index_symbols.len()).context("PE import-library symbol count exceeds u32")?;
     let member_count =
         u32::try_from(members.len()).context("PE import-library member count exceeds u32")?;
-    let names_size = index_symbols.iter().try_fold(0usize, |total, (name, _)| {
-        total
-            .checked_add(name.len() + 1)
-            .context("PE import-library index size overflows usize")
-    })?;
+    let mut max_member = 0;
+    let names_size = index_symbols
+        .iter()
+        .try_fold(0usize, |total, (name, member)| {
+            max_member = max_member.max(*member);
+            total
+                .checked_add(name.len() + 1)
+                .context("PE import-library index size overflows usize")
+        })?;
     let first_size = 4 + 4 * index_symbols.len() + names_size;
     let second_size = 4 + 4 * members.len() + 4 + 2 * index_symbols.len() + names_size;
     // Every member is named for the DLL, as lld-link's are: GNU ld sorts
@@ -72,37 +76,49 @@ pub fn write_named(
             .checked_add(padded(member.len()))
             .context("PE import-library member range overflows usize")?;
     }
-    let mut first = Vec::with_capacity(first_size);
-    first.extend_from_slice(&symbol_count.to_be_bytes());
-    for &(_, member) in index_symbols {
-        first.extend_from_slice(&member_offsets[member].to_be_bytes());
-    }
-    for (name, _) in index_symbols {
-        first.extend_from_slice(name);
-        first.push(0);
+    // One maximum proves both bounds for all valid entries. Invalid offsets
+    // still take the old input-order checks before member-number conversion.
+    if !index_symbols.is_empty() {
+        let member = max_member;
+        if member >= member_offsets.len() {
+            for &(_, member) in index_symbols {
+                let _ = member_offsets[member];
+            }
+        }
+        u16::try_from(member + 1)
+            .context("PE import-library has too many members for its second linker member")?;
     }
     let mut sorted: Vec<&(Vec<u8>, usize)> = index_symbols.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut second = Vec::with_capacity(second_size);
-    second.extend_from_slice(&member_count.to_le_bytes());
-    for offset in &member_offsets {
-        second.extend_from_slice(&offset.to_le_bytes());
-    }
-    second.extend_from_slice(&symbol_count.to_le_bytes());
-    for &(_, member) in &sorted {
-        // One-based member numbers.
-        let number = u16::try_from(member + 1)
-            .context("PE import-library has too many members for its second linker member")?;
-        second.extend_from_slice(&number.to_le_bytes());
-    }
-    for (name, _) in &sorted {
-        second.extend_from_slice(name);
-        second.push(0);
-    }
+    // Both payload sizes are already planned. Write into the final archive
+    // rather than retaining and copying two complete temporary index buffers.
     let mut out = Vec::with_capacity(cursor);
     out.extend_from_slice(b"!<arch>\n");
-    push_member(&mut out, "/", &first, false)?;
-    push_member(&mut out, "/", &second, false)?;
+    push_header(&mut out, "/", first_size, false)?;
+    out.extend_from_slice(&symbol_count.to_be_bytes());
+    for &(_, member) in index_symbols {
+        out.extend_from_slice(&member_offsets[member].to_be_bytes());
+    }
+    for (name, _) in index_symbols {
+        out.extend_from_slice(name);
+        out.push(0);
+    }
+    push_padding(&mut out, first_size);
+    push_header(&mut out, "/", second_size, false)?;
+    out.extend_from_slice(&member_count.to_le_bytes());
+    for offset in &member_offsets {
+        out.extend_from_slice(&offset.to_le_bytes());
+    }
+    out.extend_from_slice(&symbol_count.to_le_bytes());
+    for &(_, member) in &sorted {
+        // One-based member numbers were validated before allocating output.
+        out.extend_from_slice(&((member + 1) as u16).to_le_bytes());
+    }
+    for (name, _) in &sorted {
+        out.extend_from_slice(name);
+        out.push(0);
+    }
+    push_padding(&mut out, second_size);
     if !long_names.is_empty() {
         push_member(&mut out, "//", &long_names, false)?;
     }
@@ -122,6 +138,19 @@ pub fn write_named(
 }
 
 fn push_member(out: &mut Vec<u8>, name: &str, body: &[u8], file: bool) -> Result<()> {
+    push_header(out, name, body.len(), file)?;
+    out.extend_from_slice(body);
+    push_padding(out, body.len());
+    Ok(())
+}
+
+fn push_padding(out: &mut Vec<u8>, size: usize) {
+    if !size.is_multiple_of(2) {
+        out.push(b'\n');
+    }
+}
+
+fn push_header(out: &mut Vec<u8>, name: &str, size: usize, file: bool) -> Result<()> {
     let mut header = [b' '; 60];
     let name = name.as_bytes();
     header[..name.len().min(16)].copy_from_slice(&name[..name.len().min(16)]);
@@ -134,14 +163,10 @@ fn push_member(out: &mut Vec<u8>, name: &str, body: &[u8], file: bool) -> Result
         let mode: &[u8] = if file { b"644" } else { b"0" };
         header[40..40 + mode.len()].copy_from_slice(mode);
     }
-    size_field(&mut header[48..58], body.len())?;
+    size_field(&mut header[48..58], size)?;
     header[58] = b'`';
     header[59] = b'\n';
     out.extend_from_slice(&header);
-    out.extend_from_slice(body);
-    if !body.len().is_multiple_of(2) {
-        out.push(b'\n');
-    }
     Ok(())
 }
 

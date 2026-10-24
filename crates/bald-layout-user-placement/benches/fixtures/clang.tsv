@@ -1,0 +1,29 @@
+# /usr/bin/clang-18 sha256=8ef402d453d1ba4902e4ee0f0f847f6cfa01400c95aa43c24e97818b9c0e3f45
+# name flags type size align; allocated output sections in ELF section-table order
+.interp 2 1 28 1
+.note.gnu.property 2 7 48 8
+.note.ABI-tag 2 7 32 4
+.note.gnu.build-id 2 7 36 4
+.dynsym 2 11 10392 8
+.dynstr 2 3 20751 1
+.gnu.hash 2 1879048182 344 8
+.gnu.version 2 1879048191 866 2
+.gnu.version_r 2 1879048190 208 4
+.rela.dyn 2 4 1200 8
+.rela.plt 66 4 8952 8
+.init 6 1 27 4
+.plt 6 1 11952 16
+.text 6 1 68335 16
+.fini 6 1 13 4
+.rodata 2 1 3228 16
+.eh_frame 2 1879048193 3460 8
+.eh_frame_hdr 2 1879048193 636 4
+.fini_array 3 15 8 8
+.init_array 3 14 16 8
+.data.rel.ro 3 1 176 8
+.dynamic 3 6 560 8
+.got 3 1 168 8
+.got.plt 3 1 3008 8
+.data 3 1 56 8
+.tm_clone_table 3 1 0 8
+.bss 3 8 64 8
