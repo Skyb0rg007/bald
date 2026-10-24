@@ -1082,6 +1082,57 @@ fn new_types_reuse_prefixes_and_reindex_later_modules() {
 }
 
 #[test]
+fn large_type_baselines_survive_repeated_reindexed_patches() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let fields: String = (0..512).map(|i| format!("int field_{i};")).collect();
+    let compile = |extra: &str| {
+        cv(
+            &t,
+            "entry.c",
+            &format!(
+                "struct Baseline {{{fields}}};int entry(void){{\
+                 struct Baseline *baseline=0;int *stable=0;{extra}return 42;}}"
+            ),
+        )
+    };
+    let entry = compile("int *added=0;");
+    let data = fs::read(&entry).unwrap();
+    let object = bald_coff::CoffObject::parse("entry.obj", &data).unwrap();
+    let types = object
+        .sections
+        .iter()
+        .find(|section| object.section_name(section) == b".debug$T")
+        .unwrap();
+    // The recorded baseline includes these raw types, so replay's history
+    // exceeds the direct serializer's 4 KiB base threshold.
+    assert!(object.section_data(types).len() >= 4096);
+    let peer = cv(
+        &t,
+        "peer.c",
+        "int peer(void){struct Peer {double field;};struct Peer *p=0;return p==0;}",
+    );
+    let args = [
+        peer.to_str().unwrap(),
+        "/include:peer",
+        "/pdbaltpath:app.pdb",
+    ];
+    link(&t, &entry, &args);
+    for extra in [
+        "struct Added {int first;};struct Added *added=0;",
+        "struct Added {int first;int second;};struct Added *added=0;",
+        "int *added=0;",
+        "struct Added {int first;};struct Added *added=0;",
+    ] {
+        compile(extra);
+        assert_patched(&link(&t, &entry, &args), "large baseline type replay");
+        equal_to_scratch_retained(&t, &entry, &args);
+    }
+}
+
+#[test]
 fn acquiring_prefix_types_retires_other_modules_private_type_proofs() {
     if !tools() {
         return;

@@ -15,3 +15,14 @@ twox-hash.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
+[[bench]]
+name = "state_encode"
+harness = false
+
+[[bench]]
+name = "state_encode_system"
+harness = false

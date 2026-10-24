@@ -46,21 +46,28 @@ fn name(bytes: &[u8], at: &mut usize) -> Option<Name> {
     Some(Name::String(chars))
 }
 
-/// A resource type or name as lld-link's duplicate diagnostic shows it:
-/// a string quoted, a standard type ID by its name too.
-fn describe(name: &Name, typ: bool) -> String {
+#[inline(never)]
+fn describe_id(id: u16, typ: bool) -> String {
     // Types 1 to 24; `-` has no name.
-    const TYPES: &str = "CURSOR BITMAP ICON MENU DIALOG STRINGTABLE FONTDIR FONT ACCELERATOR \
-        RCDATA MESSAGETABLE GROUP_CURSOR - GROUP_ICON - VERSIONINFO DLGINCLUDE - PLUGPLAY VXD \
-        ANICURSOR ANIICON HTML MANIFEST";
+    #[rustfmt::skip]
+    const TYPES: [&str; 24] = [
+        "CURSOR", "BITMAP", "ICON", "MENU",
+        "DIALOG", "STRINGTABLE", "FONTDIR", "FONT",
+        "ACCELERATOR", "RCDATA", "MESSAGETABLE", "GROUP_CURSOR",
+        "-", "GROUP_ICON", "-", "VERSIONINFO",
+        "DLGINCLUDE", "-", "PLUGPLAY", "VXD",
+        "ANICURSOR", "ANIICON", "HTML", "MANIFEST",
+    ];
+    match TYPES.get(usize::from(id).wrapping_sub(1)) {
+        Some(&known) if typ && known != "-" => format!("{known} (ID {id})"),
+        _ => format!("ID {id}"),
+    }
+}
+
+/// A resource type or name as lld-link's duplicate diagnostic shows it.
+fn describe(name: &Name, typ: bool) -> String {
     match name {
-        Name::Id(id) => match TYPES
-            .split_whitespace()
-            .nth(usize::from(*id).wrapping_sub(1))
-        {
-            Some(known) if typ && known != "-" => format!("{known} (ID {id})"),
-            _ => format!("ID {id}"),
-        },
+        Name::Id(id) => describe_id(*id, typ),
         Name::String(chars) => format!(
             "\"{}\"",
             String::from_utf16(chars)

@@ -5644,6 +5644,7 @@ name = "bald-macho-incr-state"
 version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-bumpalloc",
  "bald-macho-incr-slots-state",
  "rustc-hash",
  "twox-hash",
@@ -7787,10 +7788,12 @@ name = "bald-pdb-incremental-state"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
  "bald-cache-codec",
  "bald-codeview-types",
  "bald-pdb-model",
  "bald-rayon",
+ "mold-mimalloc-sys",
  "rustc-hash",
 ]
 
@@ -9659,6 +9662,7 @@ dependencies = [
  "anyhow",
  "bald-args-pe",
  "bald-binary-read",
+ "bald-bumpalloc",
  "bald-coff",
  "bald-error",
  "bald-input-cache-state",

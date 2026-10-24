@@ -20,30 +20,32 @@ fn index(session: &Session, entries: &[Entry]) -> Id {
 }
 pub(crate) fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>, page: usize) -> Option<Id> {
     let mut entries = Vec::new();
-    let mut pending = Vec::new();
-    let mut size = 17usize;
-    let flush = |pending: &mut Vec<(u128, Vec<u8>)>, entries: &mut Vec<Entry>, size: usize| {
-        let first = pending.first()?.0;
-        let last = pending.last()?.0;
-        let total = size
-            .checked_sub(17)?
-            .checked_sub(pending.len().checked_mul(32)?)?;
-        let chunk = std::mem::take(pending);
-        let child = flat(session, &chunk, total)?;
-        entries.push((first, last, child));
-        Some(())
-    };
-    for (key, value) in items {
-        let added = value.len().checked_add(32)?;
-        if !pending.is_empty() && size.checked_add(added)? > page {
-            flush(&mut pending, &mut entries, size)?;
-            size = 17;
+    let mut items = items.into_iter();
+    while !items.as_slice().is_empty() {
+        let (mut count, mut size) = (0usize, 17usize);
+        for (_, value) in items.as_slice() {
+            let next = size.checked_add(value.len().checked_add(32)?)?;
+            if count > 0 && next > page {
+                break;
+            }
+            count += 1;
+            size = next;
         }
-        size = size.checked_add(added)?;
-        pending.push((key, value));
-    }
-    if !pending.is_empty() {
-        flush(&mut pending, &mut entries, size)?;
+        let chunk = items.as_slice().get(..count)?;
+        let (first, last) = (chunk.first()?.0, chunk.last()?.0);
+        let total = size.checked_sub(17)?.checked_sub(count.checked_mul(32)?)?;
+        let child = if count == items.len() {
+            // Free the large input allocation before encoding the final page.
+            let mut tail = Vec::new();
+            for row in std::mem::take(&mut items) {
+                tail.push(row);
+            }
+            flat(session, &tail, total)?
+        } else {
+            flat(session, chunk, total)?
+        };
+        entries.push((first, last, child));
+        items.by_ref().take(count).for_each(drop);
     }
     // An index also bounds absence queries around a single oversized value.
     while entries.len() > FANOUT {
