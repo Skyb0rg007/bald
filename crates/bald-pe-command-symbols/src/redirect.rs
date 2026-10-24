@@ -100,7 +100,16 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     let mut added: Vec<&[u8]> = targets.values().copied().collect();
     added.sort_unstable();
     added.dedup();
-    let new_index = |name: &[u8]| count + added.iter().position(|n| *n == name).unwrap() as u32;
+    let new_index = |name: &[u8]| {
+        // Linear search has less overhead for small wrapper sets. Large sets
+        // avoid scanning every added name again for each redirected relocation.
+        let rank = if added.len() < 64 {
+            added.iter().position(|n| *n == name).unwrap()
+        } else {
+            added.binary_search(&name).unwrap()
+        };
+        count + rank as u32
+    };
     let mut out = data[..strings].to_vec();
     let mut string_table = if strings_size == 0 {
         4u32.to_le_bytes().to_vec()
