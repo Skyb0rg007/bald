@@ -38,7 +38,7 @@ pub struct MergePipeline<'link> {
     /// Record each fragment's second hash and feed `sketches`: only the
     /// giant-link dedup uses either.
     hash2: bool,
-    sketches: ScanSketches<'link>,
+    sketches: Option<ScanSketches<'link>>,
 }
 
 impl<'link> MergePipeline<'link> {
@@ -51,7 +51,7 @@ impl<'link> MergePipeline<'link> {
             slots: (0..n).map(|_| std::sync::OnceLock::new()).collect(),
             debug,
             hash2,
-            sketches: ScanSketches::default(),
+            sketches: hash2.then(ScanSketches::default),
         }
     }
 
@@ -102,10 +102,15 @@ impl<'link> MergePipeline<'link> {
     }
 
     fn sketch(&self, name: &'link [u8]) -> Option<Sketch<'_, 'link>> {
-        if !self.hash2 {
-            return None;
-        }
-        Some((&self.sketches, self.sketches.slot(name)?))
+        let sketches = self.sketches.as_ref()?;
+        Some((sketches, sketches.slot(name)?))
+    }
+
+    fn estimates(&self) -> Option<bald_layout_bin_merge_core::sketch::NameEstimates<'link>> {
+        // Disabled sketches previously reported a complete, empty name set.
+        self.sketches
+            .as_ref()
+            .map_or_else(|| Some(Vec::new()), ScanSketches::estimates)
     }
 
     fn get(&self, idx: usize, section: SectionId) -> Option<LargeScan<'link>> {
@@ -810,7 +815,7 @@ fn scan_merge_sections_large_pipelined<'link>(
         representatives: (0..merge_inputs.len())
             .map(MergeInputId::from_usize_unchecked)
             .collect(),
-        estimates: pipeline.sketches.estimates(),
+        estimates: pipeline.estimates(),
     })
 }
 
@@ -918,6 +923,28 @@ mod capacity_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipeline_sketches_keep_empty_and_incomplete_estimates_distinct() {
+        for archive_bytes in [0, (1 << 30) - 1, 1 << 30, u64::MAX] {
+            let pipeline = MergePipeline::new(4, DebugOutput::Keep, archive_bytes);
+            let sketch = pipeline.sketch(b".debug_str");
+            if archive_bytes < 1 << 30 {
+                assert!(sketch.is_none());
+                assert!(pipeline.estimates().unwrap().is_empty());
+            } else {
+                let (sketches, slot) = sketch.unwrap();
+                sketches.insert(slot, 0x123456789abcdef0);
+                let estimates = pipeline.estimates().unwrap();
+                assert_eq!(estimates.len(), 1);
+                assert_eq!(estimates[0].0, b".debug_str");
+                assert_eq!(estimates[0].1.len(), LARGE_MERGE_SHARDS);
+                assert!(estimates[0].1.iter().any(|s| s.capacity() != 0));
+                sketches.mark_incomplete();
+                assert!(pipeline.estimates().is_none());
+            }
+        }
+    }
 
     #[test]
     fn fused_merge_string_scan_matches_fxhasher() {

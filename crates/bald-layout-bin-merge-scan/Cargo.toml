@@ -26,5 +26,9 @@ bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 
+[[bench]]
+name = "pipeline"
+harness = false
+
 [lints]
 workspace = true
