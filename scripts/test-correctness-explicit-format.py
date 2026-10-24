@@ -106,6 +106,16 @@ class Audit(AuditBase):
                 late,_=self.link('gnu',[obj],['-T',script,*flag])
                 self.assertEqual(Elf(late).data[4],2 if formats[0].startswith('elf64') else 1) # BFD processes -T at its argv position
 
+    def test_f184_big_endian_alternate_is_explicit(self):
+        obj=self.source('big.s','.text\n.globl _start\n_start:nop\n',['-target','aarch64_be-linux-gnu'])
+        script=self.root/'big.ld'
+        script.write_text('OUTPUT_FORMAT("elf64-littleaarch64", "elf64-bigaarch64", "elf64-littleaarch64")')
+        for flags,accepted in [([],False),(['-EB'],True),(['-EL'],False)]:
+            for driver in ['lld','bald-lld','bald-gnu']:
+                out,r=self.link(driver,[obj],[*flags,'-T',script],ok=False)
+                self.assertEqual(r.returncode==0,accepted,(driver,flags,r.stderr))
+                if accepted: self.assertEqual(Elf(out).data[4:6],b'\x02\x02')
+
     def test_f184_emulation_machine_class_and_input_free_target(self):
         targets=[('x86_64-linux-gnu','elf_x86_64',62,2,1),('i386-linux-gnu','elf_i386',3,1,1),
                  ('aarch64-linux-gnu','aarch64linux',183,2,1),('aarch64_be-linux-gnu','aarch64linuxb',183,2,2),

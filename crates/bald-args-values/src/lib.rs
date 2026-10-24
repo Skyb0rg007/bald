@@ -501,46 +501,26 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
     Ok((major << 16) | (minor << 8) | patch)
 }
 
-/// Accept a linker emulation name for one of bald's supported targets, and
-/// say which byte order it names (`Some(true)`: big-endian), which the
-/// inputs must then have; `i386pep` is not an ELF target.
-pub fn check_emulation(emu: &str) -> Result<Option<bool>> {
+/// Validate an emulation and retain its complete ELF target identity.
+/// PE emulations use their frontend's machine selection instead.
+pub fn check_emulation(emu: &str) -> Result<Option<bald_elf_types::Arch>> {
     match emu {
-        // GNU ld's PE emulations, for MinGW's 64-bit and 32-bit x86, and
-        // ld.lld's MinGW one for ARM64.
         "i386pep" | "i386pe" | "arm64pe" => Ok(None),
-        // ld.lld's other MinGW emulations name targets Bald does not link.
         "thumb2pe" => bail!(
             "unsupported emulation thumb2pe: Bald does not link 32-bit ARM (Thumb-2) PE images"
         ),
         "arm64ecpe" | "arm64xpe" => {
             bail!("unsupported emulation {emu}: Bald does not link ARM64EC or ARM64X PE images")
         }
-        "elf_x86_64" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386"
-        | "elf64loongarch" | "elf32loongarch" | "armelf_linux_eabi" | "armelf" | "armelf_linux"
-        | "elf64lppc" => Ok(Some(false)),
-        "elf64ppc" | "elf64_s390" | "elf64_sparc" => Ok(Some(true)),
-        // GNU ld's RV32 emulations name the float ABI; the objects' e_flags
-        // decide that, and are checked against each other.
-        "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" | "elf64lriscv_lp64f"
-        | "elf64lriscv_lp64" => Ok(Some(false)),
-        // 32-bit PowerPC, as mold and GNU ld name it.
-        "elf32ppc" | "elf32ppclinux" => Ok(Some(true)),
-        // Little-endian SH-4; mold accepts the same two spellings.
-        "shlelf_linux" | "shlelf" => Ok(Some(false)),
-        // GNU ld's and mold's only m68k emulation.
-        "m68kelf" => Ok(Some(true)),
-        // The big-endian forms, as mold names them (and GNU ld's float-ABI
-        // RISC-V variants).
-        "aarch64linuxb" | "aarch64elfb" | "armelfb_linux_eabi" | "armelfb" | "shelf_linux"
-        | "shelf" | "elf64briscv" | "elf64briscv_lp64f" | "elf64briscv_lp64" | "elf32briscv"
-        | "elf32briscv_ilp32f" | "elf32briscv_ilp32" => Ok(Some(true)),
-        other => bail!(
-            "unsupported emulation {other} \
-             (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, sh4, loongarch64, loongarch32, \
-             ppc64le, ppc64, s390x, m68k, sparc64, ppc32; aarch64_be, armeb, riscv64/riscv32 \
-             big-endian, sh4eb)"
-        ),
+        other => match bald_elf_types::Arch::from_emulation(other) {
+            Some(target) => Ok(Some(target)),
+            None => bail!(
+                "unsupported emulation {other} \
+                 (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, sh4, loongarch64, loongarch32, \
+                 ppc64le, ppc64, s390x, m68k, sparc64, ppc32; aarch64_be, armeb, riscv64/riscv32 \
+                 big-endian, sh4eb)"
+            ),
+        },
     }
 }
 

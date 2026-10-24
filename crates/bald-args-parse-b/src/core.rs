@@ -349,8 +349,8 @@ fn opt_level(level: &str) -> Result<u8> {
 /// accepts.
 fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     match check_emulation(emulation) {
-        Ok(endian) => {
-            state.optimization.emulation = endian.map(|_| emulation.to_owned());
+        Ok(target) => {
+            state.optimization.emulation = target;
             state.optimization.emulation_error = None;
         }
         Err(error) => {

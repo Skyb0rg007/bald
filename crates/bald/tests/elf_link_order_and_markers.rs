@@ -245,7 +245,14 @@ fn icf_on_arm_drops_the_unwind_entries_of_folded_functions() {
         "-ffunction-sections",
         "-c",
     ];
-    let built = clang(&[&[target][..], &flags, &["-o", object.to_str().unwrap()]].concat());
+    let built = clang(
+        &[
+            &[target][..],
+            &flags,
+            &[source.to_str().unwrap(), "-o", object.to_str().unwrap()],
+        ]
+        .concat(),
+    );
     if !built.is_ok_and(|output| output.status.success()) {
         eprintln!("skipping: clang cannot target armv7a");
         return;

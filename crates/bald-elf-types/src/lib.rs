@@ -4,6 +4,8 @@
 //! mapped bytes — no parsing into intermediate representations, no copies.
 //! A big-endian or 32-bit input is transcoded into this form first; see
 //! `bald-input-elf32`.
+mod emulation;
+
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 pub const ELFCLASS32: u8 = 1;
 pub const ELFCLASS64: u8 = 2;

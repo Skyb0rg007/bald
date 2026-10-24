@@ -12,8 +12,6 @@ use bald_layout_options::{
     TargetOptions, Tuning,
 };
 
-mod emulation;
-
 pub struct LinkOptionsInputs<'a> {
     pub tuning: Tuning,
     pub args: &'a LinkArgs<'a, 'a>,
@@ -153,13 +151,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             dsos.iter()
                 .find_map(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian))
         })
-        .or_else(|| {
-            args.elf
-                .optimization
-                .emulation
-                .as_deref()
-                .and_then(emulation::target)
-        })
+        .or(args.elf.optimization.emulation)
         .unwrap_or(Arch::X86_64);
     let arch = if arch == Arch::Ppc64V1 {
         let abi = files
@@ -187,12 +179,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             if big { "little-endian" } else { "big-endian" },
         )));
     }
-    if let Some(want) = args
-        .elf
-        .optimization
-        .emulation
-        .as_deref()
-        .and_then(emulation::target)
+    if let Some(want) = args.elf.optimization.emulation
         && (want.e_machine(), want.is_32bit(), want.big_endian())
             != (arch.e_machine(), arch.is_32bit(), arch.big_endian())
     {

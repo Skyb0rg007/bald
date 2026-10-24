@@ -676,7 +676,7 @@ pub struct OptimizationState {
     /// `--be8` (true) / `--be32` (false): big-endian ARM's image form.
     pub arm_be8: Option<bool>,
     /// The byte order the `-m` emulation names.
-    pub emulation: Option<String>,
+    pub emulation: Option<bald_elf_types::Arch>,
     pub emulation_error: Option<String>,
     pub remap_inputs: Vec<(String, String)>,
     pub android_relr_tags: bool,
