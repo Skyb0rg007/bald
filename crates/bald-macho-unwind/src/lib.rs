@@ -273,8 +273,15 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<Fde> {
             let cie_distance = usize::try_from(record.id()).ok();
             let cie_at = cie_distance.and_then(|distance| record.id_offset().checked_sub(distance));
             if let Some(cie_at) = cie_at
-                && let Ok(index) = cie_enc.binary_search_by_key(&cie_at, |&(o, _)| o)
-                && let Some(&(_, enc)) = cie_enc.get(index)
+                // Contributions normally put a CIE directly before its FDEs.
+                // Older CIE references remain valid and use the full lookup.
+                && let Some(&(_, enc)) = cie_enc
+                    .last()
+                    .filter(|&&(offset, _)| offset == cie_at)
+                    .or_else(|| {
+                        cie_enc.binary_search_by_key(&cie_at, |&(o, _)| o)
+                            .ok().map(|index| &cie_enc[index])
+                    })
             {
                 let at = record.id_offset() + 4;
                 if let Some(address) = read_encoded(eh, at, enc, eh_addr) {
