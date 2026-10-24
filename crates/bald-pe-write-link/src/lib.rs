@@ -60,9 +60,7 @@ pub fn link_with_outputs_timed<'a>(
     )
 }
 
-// Keep PDB construction (and its non-Send timing/writer callbacks) on the
-// calling thread. The image task uses this pool rather than a fresh OS thread
-// which would accidentally dispatch parallel copies into Rayon's global pool.
+// Keep PDB callbacks on this thread; image tasks use the supplied Rayon pool.
 fn alongside_image<T>(
     image: impl FnOnce() -> Result<()> + Send,
     pdb: impl FnOnce() -> Result<T>,
@@ -140,7 +138,9 @@ fn link_output<'a>(
                     && objects
                         .iter()
                         .all(|o| o.directive_values(b"export").next().is_none())),
-            filter: bald_pe_write_plan::export_filter::AutoExportFilter {
+            filter: bald_pe_auto_export::filter::AutoExportFilter {
+                lld: !opts.gnu_ld,
+                eager_members: Some(&opts.auto_export_eager_members),
                 symbols: &opts.excluded_symbols,
                 libraries: &opts.excluded_libraries,
                 modules: &opts.excluded_modules,

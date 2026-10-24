@@ -2107,7 +2107,13 @@ ones, from COFF objects, import libraries and static archives.
   definitions as DATA exports (GNU ld), filtered by
   `--exclude-symbols` and `--exclude-libs` (comma- or colon-separated; `ALL`
   excludes every archive) and by `.drectve` `-exclude-symbols:` directives,
-  which rustc emits for MinGW targets. Explicit exports override filters. Archive
+  which rustc emits for MinGW targets. On i386, user exclusions name the C/export
+  spelling (one leading underscore removed), retaining any stdcall suffix; they
+  do not match a raw COFF spelling or every same-base stdcall overload. GNU
+  supports exact fastcall exclusions; lld-link retains its separate fastcall
+  policy. LLD whole-archive members have loose-object automatic-export
+  eligibility even in a runtime-named library; lazy runtime members remain
+  excluded. Explicit exports override filters. Archive
   filtering covers regular and thin archives. LLVM bitcode from an
   excluded archive is exported like the rest, as GNU ld (with GCC's LTO
   plugin) exports it: its definitions reach the export filter in the

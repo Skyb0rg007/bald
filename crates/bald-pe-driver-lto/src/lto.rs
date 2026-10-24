@@ -343,7 +343,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             // GNU ld's export filter meets these definitions in the objects
             // code generation made, in no archive: `--exclude-libs` and
             // `--exclude-modules-for-implib` keep none of them unexported.
-            let filter = bald_pe_write_plan::export_filter::AutoExportFilter {
+            let filter = bald_pe_auto_export::filter::AutoExportFilter {
+                lld: roots.filter.lld,
                 symbols: roots.filter.symbols,
                 version_script: roots.filter.version_script,
                 i386: roots.filter.i386,

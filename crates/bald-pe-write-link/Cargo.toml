@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-auto-export = { path = "../bald-pe-auto-export" }
 bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
 bald-pe-incr-pseudo-record = { path = "../bald-pe-incr-pseudo-record" }
 bald-execution = { path = "../bald-execution" }

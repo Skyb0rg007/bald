@@ -408,6 +408,10 @@ pub fn finish<'link>(
         auto_export_all: dll
             && (!pe_args.lld_link || pe_args.lld_mingw)
             && !pe_args.exclude_all_symbols,
+        auto_export_eager_members: bald_pe_auto_export::filter::eager_members(
+            &paths,
+            pe_args.lld_link || ld_lld,
+        ),
         stdcall: bald_pe_write_types::StdcallExports {
             msvc: pe_args.lld_link,
             ..pe_args.stdcall

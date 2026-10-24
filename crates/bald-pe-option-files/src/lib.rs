@@ -26,7 +26,7 @@ pub fn implib_modules<'a>(
     objects: &[bald_coff::CoffObject<'a>],
     modules: &[String],
 ) -> Vec<bald_pe_implib::ImplibModule<'a>> {
-    let filter = bald_pe_write_plan::export_filter::AutoExportFilter {
+    let filter = bald_pe_auto_export::filter::AutoExportFilter {
         modules,
         ..Default::default()
     };

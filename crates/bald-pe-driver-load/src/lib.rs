@@ -402,6 +402,8 @@ pub fn load<'link>(
             mmap_input(input_context, path)
                 .with_context(|| format!("cannot read thin archive member {}", path.display()))
         })?;
+    let eager_exports =
+        bald_pe_auto_export::filter::eager_members(&paths, pe_args.lld_link || request.ld_lld);
     // `--wrap`: every object's references are renamed before it is read:
     // the inputs' here, archive members' as their archive is indexed.
     // lld-link's `-wrap` also redirects references to an object's own
@@ -754,7 +756,9 @@ pub fn load<'link>(
                         msvc: pe_args.lld_link,
                         ..pe_args.stdcall
                     },
-                    filter: bald_pe_write_plan::export_filter::AutoExportFilter {
+                    filter: bald_pe_auto_export::filter::AutoExportFilter {
+                        lld: pe_args.lld_link || request.ld_lld,
+                        eager_members: Some(&eager_exports),
                         symbols: &pe_args.excluded_symbols,
                         libraries: &pe_args.excluded_libraries,
                         modules: &pe_args.excluded_modules,

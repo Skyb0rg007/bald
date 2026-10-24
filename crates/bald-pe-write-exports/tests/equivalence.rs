@@ -170,7 +170,7 @@ fn keys_flags_diagnostics_and_encoded_tables_match_original() {
                     r.target = format!("target_{}", value % 5);
                 }
                 if value & 2 != 0 {
-                    r.ordinal = Some((value % 17) as u16);
+                    r.ordinal = Some((value % 17 + 1) as u16);
                 }
                 if seed & 1 == 0 {
                     r.ordinal = None;

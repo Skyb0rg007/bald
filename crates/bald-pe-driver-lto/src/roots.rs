@@ -1,7 +1,7 @@
 //! Roots needed by native COFF objects and PE output policy.
 use super::{ParsedCoff, Result};
+use bald_pe_auto_export::filter::AutoExportFilter;
 use bald_pe_export_request::parse_export;
-use bald_pe_write_plan::export_filter::AutoExportFilter;
 use bald_pe_write_types::{StdcallExports, find_mangle, lld_decorated};
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;

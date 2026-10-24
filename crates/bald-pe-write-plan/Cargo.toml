@@ -11,7 +11,6 @@ edition.workspace = true
 bald-pe-guid = { path = "../bald-pe-guid" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-arithmetic = { path = "../bald-arithmetic" }
-bald-pe-auto-export = { path = "../bald-pe-auto-export" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-pe-names = { path = "../bald-pe-names" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }

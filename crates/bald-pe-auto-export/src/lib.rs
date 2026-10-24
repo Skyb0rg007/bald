@@ -2,6 +2,8 @@
 //! automatically: never the runtime libraries', startup objects' or import
 //! machinery's.
 
+pub mod filter;
+
 /// The runtime libraries whose symbols GNU ld (and lld's MinGW driver) never
 /// export automatically, by archive name without its extension.
 const EXCLUDED_LIBRARIES: &[&str] = &[
@@ -97,6 +99,10 @@ const EXCLUDED_I386_SYMBOLS: &[&str] = &[
 /// Match built-in exclusions against the target's raw COFF symbol names.
 /// i386 cdecl startup names are distinct from its excluded stdcall names.
 pub fn default_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
+    default_allows_for(object, symbol, i386, false)
+}
+
+fn default_allows_for(object: &str, symbol: &[u8], i386: bool, eager: bool) -> bool {
     let Ok(symbol) = std::str::from_utf8(symbol) else {
         return true;
     };
@@ -112,15 +118,15 @@ pub fn default_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
     {
         return false;
     }
-    let file_name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    fn file_name(path: &str) -> &str {
+        path.rsplit(['/', '\\']).next().unwrap_or(path)
+    }
     match object.strip_suffix(')').and_then(|o| o.rsplit_once('(')) {
         Some((archive, _)) => {
             let archive = file_name(archive);
-            let library = archive
-                .rsplit_once('.')
-                .map_or(archive.as_str(), |(stem, _)| stem);
-            !EXCLUDED_LIBRARIES.contains(&library)
+            let library = archive.rsplit_once('.').map_or(archive, |(stem, _)| stem);
+            eager || !EXCLUDED_LIBRARIES.contains(&library)
         }
-        None => !EXCLUDED_OBJECTS.contains(&file_name(object).as_str()),
+        None => !EXCLUDED_OBJECTS.contains(&file_name(object)),
     }
 }

@@ -20,7 +20,7 @@ use bald_pe_write_types::{
 pub struct ExportOptions<'a> {
     pub requests: &'a [String],
     pub all_symbols: bool,
-    pub filter: bald_pe_write_plan::export_filter::AutoExportFilter<'a>,
+    pub filter: bald_pe_auto_export::filter::AutoExportFilter<'a>,
     pub dll_name: &'a str,
     pub stdcall: bald_pe_write_types::StdcallExports,
 }
@@ -322,7 +322,7 @@ fn add_all_symbols(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
     commons: &FxHashMap<&[u8], u64>,
-    filter: bald_pe_write_plan::export_filter::AutoExportFilter<'_>,
+    filter: bald_pe_auto_export::filter::AutoExportFilter<'_>,
     i386: bool,
 ) {
     // A symbol an import library defines comes with its `__imp_` pointer:

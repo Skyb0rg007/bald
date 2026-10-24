@@ -20,7 +20,7 @@ use bald_pe_write_types::{
 pub struct ExportOptions<'a> {
     pub requests: &'a [String],
     pub all_symbols: bool,
-    pub filter: bald_pe_write_plan::export_filter::AutoExportFilter<'a>,
+    pub filter: bald_pe_auto_export::filter::AutoExportFilter<'a>,
     pub dll_name: &'a str,
     pub stdcall: bald_pe_write_types::StdcallExports,
 }
@@ -307,7 +307,7 @@ fn add_all_symbols(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
     commons: &FxHashMap<&[u8], u64>,
-    filter: bald_pe_write_plan::export_filter::AutoExportFilter<'_>,
+    filter: bald_pe_auto_export::filter::AutoExportFilter<'_>,
     i386: bool,
 ) {
     // A symbol an import library defines comes with its `__imp_` pointer:
@@ -378,20 +378,15 @@ fn add_all_symbols(
     }
 }
 
-/// `gnu`: number as GNU ld does rather than lld-link. `by_table_name`:
-/// in the order of the names the table lists, as lld-link numbers them and
-/// GNU ld once `--kill-at` has renamed an export, rather than of the
-/// exports' names, as GNU ld otherwise does. (GNU ld also writes its name
-/// table in that order, unsorted when a `name == other` sorts elsewhere;
-/// Bald sorts it, as the loader's binary search needs.)
+/// Match the listed-name ordinal contract repaired in 57035dc0.
 fn assign_ordinals(
     requests: FxHashMap<String, ExportRequest>,
     gnu: bool,
-    by_table_name: bool,
+    _by_table_name: bool,
 ) -> Result<Vec<AssignedExport>> {
     let mut requests: Vec<_> = requests.into_values().collect();
     // Each name, or each pair of a listed name and a name, is unique.
-    if by_table_name && requests.iter().any(|request| request.export_as().is_some()) {
+    if requests.iter().any(|request| request.export_as().is_some()) {
         requests.sort_unstable_by(|left, right| {
             (left.table_name(), &left.name).cmp(&(right.table_name(), &right.name))
         });

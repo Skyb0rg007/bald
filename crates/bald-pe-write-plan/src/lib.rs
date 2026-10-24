@@ -2,7 +2,6 @@
 
 use bald_pe_guid::{GuidHash, GuidImports};
 
-pub mod export_filter;
 pub mod image_base;
 use bald_pe_names::names;
 
@@ -343,6 +342,7 @@ pub struct PeOptions {
     /// `dllexport`, `.def` or `--export`), export every global symbol.
     pub auto_export_all: bool,
     pub stdcall: bald_pe_write_types::StdcallExports,
+    pub auto_export_eager_members: FxHashSet<String>,
     pub excluded_symbols: Vec<String>,
     pub excluded_libraries: Vec<String>,
     pub excluded_modules: Vec<String>,
@@ -457,6 +457,7 @@ impl Default for PeOptions {
             export_all_symbols: false,
             auto_export_all: false,
             stdcall: bald_pe_write_types::StdcallExports::default(),
+            auto_export_eager_members: FxHashSet::default(),
             excluded_symbols: Vec::new(),
             excluded_libraries: Vec::new(),
             excluded_modules: Vec::new(),

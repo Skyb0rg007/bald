@@ -7897,6 +7897,11 @@ dependencies = [
 [[package]]
 name = "bald-pe-auto-export"
 version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-version-script",
+ "rustc-hash",
+]
 
 [[package]]
 name = "bald-pe-auto-import-loader"
@@ -8058,6 +8063,7 @@ dependencies = [
  "bald-input-probe",
  "bald-output-io",
  "bald-pdb-linker",
+ "bald-pe-auto-export",
  "bald-pe-driver-directives",
  "bald-pe-driver-relink-commit",
  "bald-pe-driver-types",
@@ -8095,6 +8101,7 @@ dependencies = [
  "bald-input-probe",
  "bald-input-storage",
  "bald-llvm-lto",
+ "bald-pe-auto-export",
  "bald-pe-command-symbols",
  "bald-pe-definition",
  "bald-pe-dll-import",
@@ -8125,6 +8132,7 @@ dependencies = [
  "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
+ "bald-pe-auto-export",
  "bald-pe-comdat",
  "bald-pe-command-symbols",
  "bald-pe-export-request",
@@ -9487,6 +9495,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-types",
+ "bald-pe-auto-export",
  "bald-pe-implib",
  "bald-pe-write-plan",
 ]
@@ -9633,6 +9642,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-incremental-graph",
+ "bald-pe-auto-export",
  "bald-pe-comdat",
  "bald-pe-export-request",
  "bald-pe-names",
@@ -9652,6 +9662,7 @@ dependencies = [
  "bald-binary-read",
  "bald-coff",
  "bald-coff-types",
+ "bald-pe-auto-export",
  "bald-pe-comdat",
  "bald-pe-export-request",
  "bald-pe-icf-candidates",
@@ -9805,6 +9816,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-pe-auto-export",
  "bald-pe-export",
  "bald-pe-export-request",
  "bald-pe-write-plan",
@@ -9835,6 +9847,7 @@ dependencies = [
  "bald-coff-types",
  "bald-execution",
  "bald-pdb-model",
+ "bald-pe-auto-export",
  "bald-pe-coff-symtab",
  "bald-pe-directory-merge",
  "bald-pe-gnu-symbols",
@@ -9879,7 +9892,6 @@ dependencies = [
  "bald-coff-types",
  "bald-error",
  "bald-input-types",
- "bald-pe-auto-export",
  "bald-pe-guid",
  "bald-pe-import",
  "bald-pe-names",

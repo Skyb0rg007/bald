@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-auto-export = { path = "../bald-pe-auto-export" }
 bald-pe-driver-relink-commit = { path = "../bald-pe-driver-relink-commit" }
 bald-execution = { path = "../bald-execution" }
 bald-pe-incr-files = { path = "../bald-pe-incr-files" }
