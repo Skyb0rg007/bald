@@ -19,3 +19,7 @@ workspace = true
 [[bench]]
 name = "order"
 harness = false
+
+[[bench]]
+name = "forget"
+harness = false
