@@ -121,16 +121,21 @@ pub fn plan(
     }
     let killed = i386 && stdcall_names(&mut requests, opts.stdcall);
     let requests = assign_ordinals(requests, !opts.stdcall.msvc, opts.stdcall.msvc || killed)?;
-    let entries = requests
-        .iter()
-        .map(|request| export::Entry {
-            name: request.table_name().to_owned(),
-            target: (request.target != request.table_name()).then(|| request.target.clone()),
-            ordinal: request.ordinal,
-            noname: request.noname,
-            forwarder: request.forwarder.then(|| request.target.clone()),
-        })
-        .collect::<Vec<_>>();
+    // An input .edata supplies the table, so no temporary entries are needed.
+    let entries = if input_edata {
+        Vec::new()
+    } else {
+        requests
+            .iter()
+            .map(|request| export::Entry {
+                name: request.table_name().to_owned(),
+                target: (request.target != request.table_name()).then(|| request.target.clone()),
+                ordinal: request.ordinal,
+                noname: request.noname,
+                forwarder: request.forwarder.then(|| request.target.clone()),
+            })
+            .collect::<Vec<_>>()
+    };
     // GNU ld lists a `.def` file's `name == other` beside an export of
     // `other`; lld-link merges exports by the name the table lists.
     let edata = (!entries.is_empty() && !input_edata)
