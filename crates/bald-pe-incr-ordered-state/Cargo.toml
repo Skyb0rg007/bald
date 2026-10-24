@@ -13,3 +13,14 @@ twox-hash.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
+[[bench]]
+name = "ordered_blocks"
+harness = false
+
+[[bench]]
+name = "ordered_blocks_system"
+harness = false
