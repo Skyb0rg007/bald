@@ -36,8 +36,13 @@ pub fn read_uleb128(bytes: &[u8], position: &mut usize) -> Result<u64, Leb128Err
 /// Decode an i64 with the same consumption and padding rules as `read_uleb128`.
 #[inline]
 pub fn read_sleb128(bytes: &[u8], position: &mut usize) -> Result<i64, Leb128Error> {
-    let mut value = 0i64;
-    for shift in (0..=63).step_by(7) {
+    let first = byte(bytes, position)?;
+    if first & 0x80 == 0 {
+        // Interpret the seven payload bits as signed without building a mask.
+        return Ok(i64::from((first << 1) as i8 >> 1));
+    }
+    let mut value = i64::from(first & 0x7f);
+    for shift in (7..=63).step_by(7) {
         let b = byte(bytes, position)?;
         let payload = i64::from(b & 0x7f);
         if shift == 63 && payload != 0 && payload != 0x7f {
