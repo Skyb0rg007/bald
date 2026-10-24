@@ -57,6 +57,63 @@ fn separator(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0)
 }
 
+// The caller has checked the first byte is ordinary. Probe nearby delimiters
+// inline, reserving the dispatched search for longer plain spans.
+fn quoted_run(data: &[u8]) -> usize {
+    let prefix = data.len().min(16);
+    if let Some(end) = data[1..prefix]
+        .iter()
+        .position(|&b| matches!(b, b'\\' | b'"'))
+    {
+        return end + 1;
+    }
+    if prefix == data.len() {
+        return prefix;
+    }
+    prefix + memchr::memchr2(b'\\', b'"', &data[prefix..]).unwrap_or(data.len() - prefix)
+}
+
+// Keep quote-state work out of the common borrowed-token scan.
+#[inline(never)]
+fn quoted(data: &[u8], mut at: usize, out: &mut Vec<u8>) -> usize {
+    while at < data.len() {
+        let byte = data[at];
+        if byte == b'\\' {
+            let run = data[at..].iter().take_while(|&&b| b == b'\\').count();
+            if data.get(at + run) == Some(&b'"') {
+                out.resize(out.len() + run / 2, b'\\');
+                at += run;
+                if run % 2 == 1 {
+                    out.push(b'"');
+                    at += 1;
+                }
+            } else {
+                out.extend_from_slice(&data[at..at + run]);
+                at += run;
+            }
+            continue;
+        }
+        if byte == b'"' {
+            if data.get(at + 1) == Some(&b'"') {
+                out.push(b'"');
+                at += 2;
+                continue;
+            }
+            return at + 1;
+        }
+        let run = quoted_run(&data[at..]);
+        // Fixed short copies stay inline instead of calling memcpy per span.
+        match &data[at..at + run] {
+            [a] => out.push(*a),
+            [a, b] => out.extend_from_slice(&[*a, *b]),
+            [a, b, c] => out.extend_from_slice(&[*a, *b, *c]),
+            bytes => out.extend_from_slice(bytes),
+        }
+        at += run;
+    }
+    at
+}
+
 /// The token starting at `start` and where it ends, Windows command-line
 /// quoting undone as LLVM's TokenizeWindowsCommandLine undoes it: quotes
 /// toggle and vanish, `""` inside quotes is one literal quote, an odd run of
@@ -64,11 +121,10 @@ fn separator(byte: u8) -> bool {
 /// quote halve. Most tokens hold no quote and borrow; the rest are copied.
 fn token(data: &[u8], start: usize) -> (usize, Cow<'_, [u8]>) {
     let mut out: Option<Vec<u8>> = None;
-    let mut quoted = false;
     let mut at = start;
     while at < data.len() {
         let byte = data[at];
-        if !quoted && separator(byte) {
+        if separator(byte) {
             break;
         }
         if byte == b'\\' {
@@ -91,12 +147,8 @@ fn token(data: &[u8], start: usize) -> (usize, Cow<'_, [u8]>) {
         }
         if byte == b'"' {
             let out = out.get_or_insert_with(|| data[start..at].to_vec());
-            if quoted && data.get(at + 1) == Some(&b'"') {
-                out.push(b'"');
-                at += 1;
-            } else {
-                quoted = !quoted;
-            }
+            at = quoted(data, at + 1, out);
+            continue;
         } else if let Some(out) = &mut out {
             out.push(byte);
         }
