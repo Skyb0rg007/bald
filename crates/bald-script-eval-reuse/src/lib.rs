@@ -16,7 +16,7 @@ struct Read {
 }
 #[derive(Serialize, Deserialize)]
 enum Effect {
-    Relro(u64, u64),
+    Relro(u64, u64, u64),
     Data(u64, u64),
 }
 #[derive(Serialize, Deserialize)]
@@ -92,8 +92,8 @@ impl Env for Trace<'_> {
     fn data_segment_page_size(&self) -> u64 {
         self.read(11, None, None, self.env.data_segment_page_size())
     }
-    fn relro_len(&self) -> Option<(u64, u64)> {
-        self.read(12, None, None, self.env.relro_len())
+    fn relro_adjustment(&self) -> Option<bald_script_expr::RelroAdjustment> {
+        self.read(12, None, None, self.env.relro_adjustment())
     }
     fn defers(&self, name: &str) -> bool {
         self.read(13, Some(name), None, self.env.defers(name))
@@ -116,9 +116,11 @@ impl Env for Trace<'_> {
     fn relro_enabled(&self) -> bool {
         self.read(19, None, None, self.env.relro_enabled())
     }
-    fn note_relro_end(&self, raw: u64, rounded: u64) {
-        self.env.note_relro_end(raw, rounded);
-        self.effects.borrow_mut().push(Effect::Relro(raw, rounded));
+    fn note_relro_end(&self, raw: u64, rounded: u64, prefix_end: u64) {
+        self.env.note_relro_end(raw, rounded, prefix_end);
+        self.effects
+            .borrow_mut()
+            .push(Effect::Relro(raw, rounded, prefix_end));
     }
     fn note_data_segment(&self, address: u64, page: u64) {
         self.env.note_data_segment(address, page);
@@ -144,7 +146,7 @@ fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
         9 => serde_json::to_value(env.section_lma(read.name.as_deref()?)).ok()?,
         10 => serde_json::to_value(env.region(read.name.as_deref()?)).ok()?,
         11 => serde_json::to_value(env.data_segment_page_size()).ok()?,
-        12 => serde_json::to_value(env.relro_len()).ok()?,
+        12 => serde_json::to_value(env.relro_adjustment()).ok()?,
         13 => serde_json::to_value(env.defers(read.name.as_deref()?)).ok()?,
         14 => serde_json::to_value(env.headers_size()).ok()?,
         15 => serde_json::to_value(env.max_page_size()).ok()?,
@@ -210,7 +212,7 @@ pub fn eval_in_section(
 
 fn apply(effect: &Effect, env: &dyn Env) {
     match *effect {
-        Effect::Relro(raw, rounded) => env.note_relro_end(raw, rounded),
+        Effect::Relro(raw, rounded, prefix_end) => env.note_relro_end(raw, rounded, prefix_end),
         Effect::Data(address, page) => env.note_data_segment(address, page),
     }
 }

@@ -2,7 +2,7 @@ use super::*;
 struct Environment {
     page: Cell<u64>,
     lld: Cell<bool>,
-    relro: Cell<Option<(u64, u64)>>,
+    relro: Cell<Option<(u64, u64, u64)>>,
     version: Cell<u64>,
 }
 impl Env for Environment {
@@ -37,8 +37,8 @@ impl Env for Environment {
     fn note_data_segment(&self, _: u64, page: u64) {
         self.page.set(page);
     }
-    fn note_relro_end(&self, raw: u64, rounded: u64) {
-        self.relro.set(Some((raw, rounded)));
+    fn note_relro_end(&self, raw: u64, rounded: u64, prefix_end: u64) {
+        self.relro.set(Some((raw, rounded, prefix_end)));
     }
     fn data_segment_page_size(&self) -> u64 {
         self.page.get()
@@ -60,7 +60,7 @@ fn reads_after_effects_validate_against_speculative_state_and_roll_back() {
     };
     trace.note_data_segment(64, 4096);
     assert_eq!(trace.data_segment_page_size(), 4096);
-    trace.note_relro_end(63, 64);
+    trace.note_relro_end(63, 64, 47);
     assert_eq!(trace.symbol("version"), Some(3));
     let record = Record {
         reads: trace.reads.into_inner(),
@@ -68,19 +68,19 @@ fn reads_after_effects_validate_against_speculative_state_and_roll_back() {
         result: (64, SymbolSection::Absolute),
     };
     env.page.set(16384);
-    env.relro.set(Some((1, 2)));
+    env.relro.set(Some((1, 2, 0)));
     assert!(validate(&record, &env));
     assert_eq!(env.page.get(), 16384);
-    assert_eq!(env.relro.get(), Some((1, 2)));
+    assert_eq!(env.relro.get(), Some((1, 2, 0)));
     env.version.set(4);
     assert!(!validate(&record, &env));
     assert_eq!(env.page.get(), 16384);
-    assert_eq!(env.relro.get(), Some((1, 2)));
+    assert_eq!(env.relro.get(), Some((1, 2, 0)));
     for effect in &record.effects {
         apply(effect, &env);
     }
     assert_eq!(env.page.get(), 4096);
-    assert_eq!(env.relro.get(), Some((63, 64)));
+    assert_eq!(env.relro.get(), Some((63, 64, 47)));
 }
 
 #[test]

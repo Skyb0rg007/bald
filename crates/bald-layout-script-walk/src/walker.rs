@@ -934,42 +934,45 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 used: region.cursor - region.origin,
             })
             .collect();
-        let (segments, file_offset, image_end, relro) =
-            if self.inputs.assign_addresses && !self.inputs.relocatable {
-                let (segments, offset, image_end) = bald_layout_script_segments::layout(
-                    self.outsecs,
-                    self.inputs.layout.order,
-                    self.inputs.headers_size,
-                    self.inputs.layout.base,
-                    bald_layout_script_segments::SegmentPolicy {
-                        page: self.inputs.layout.page,
-                        separate_code: self.inputs.layout.separate_code,
-                        load_headers: self.inputs.layout.load_headers,
-                        script: self.inputs.layout.sections,
-                        regions: &self.regions,
-                    },
-                )?;
-                let relro = match (self.data_segment.get(), self.relro_end.get()) {
-                    (Some((start, _)), Some((end, pad_end, dot))) if start <= end => {
-                        let inside = (self.outsecs.iter())
-                            .filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
-                        let live = inside.clone().any(|o| o.size > 0 && o.addr < dot);
-                        live.then(|| RelroBounds {
-                            start,
-                            content_end: end,
-                            region_end: pad_end,
-                            align: inside.fold(1, |align, o| align.max(o.align)),
-                        })
-                    }
-                    (_, Some(_)) if !self.inputs.lld => {
-                        bail!("linker script: invalid assignment to location counter")
-                    }
-                    _ => None,
-                };
-                (segments, offset, image_end, relro)
-            } else {
-                (Vec::new(), 0, 0, None)
+        let (segments, file_offset, image_end, relro) = if self.inputs.assign_addresses
+            && !self.inputs.relocatable
+        {
+            let (segments, offset, image_end) = bald_layout_script_segments::layout(
+                self.outsecs,
+                self.inputs.layout.order,
+                self.inputs.headers_size,
+                self.inputs.layout.base,
+                bald_layout_script_segments::SegmentPolicy {
+                    page: self.inputs.layout.page,
+                    separate_code: self.inputs.layout.separate_code,
+                    load_headers: self.inputs.layout.load_headers,
+                    script: self.inputs.layout.sections,
+                    regions: &self.regions,
+                },
+            )?;
+            let adjusted = self.inputs.gnu_relro_adjusted();
+            let relro = match (self.data_segment.get(), self.relro_end.get()) {
+                (Some((start, _)), Some((end, pad_end, prefix))) if start <= end || adjusted => {
+                    let inside = (self.outsecs.iter())
+                        .filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
+                    let live = inside.clone().any(|o| o.size > 0 && o.addr < prefix);
+                    (live || adjusted).then(|| RelroBounds {
+                        start,
+                        content_end: end,
+                        prefix_end: prefix,
+                        region_end: pad_end,
+                        align: inside.fold(1, |align, o| align.max(o.align)),
+                    })
+                }
+                (_, Some(_)) if !self.inputs.lld => {
+                    bail!("linker script: invalid assignment to location counter")
+                }
+                _ => None,
             };
+            (segments, offset, image_end, relro)
+        } else {
+            (Vec::new(), 0, 0, None)
+        };
         bald_layout_script_output::place_absorbed(self.outsecs, absorbed);
         replayed.empty = self.empty;
         Ok(PassResult {

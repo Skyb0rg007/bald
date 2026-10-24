@@ -1,3 +1,11 @@
+/// Previous-pass placement of a script's RELRO prefix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum RelroAdjustment {
+    /// LLD's measured prefix length and alignment.
+    Span(u64, u64),
+    /// GNU's unadjusted base and the chosen replay start.
+    Start(u64, u64),
+}
 /// An expression in a script — addresses, sizes, symbol values.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
@@ -16,8 +24,7 @@ pub enum Expr {
     Align(Option<Box<Expr>>, Box<Expr>),
     /// `ADDR(section)`.
     Addr(String),
-    /// `LOADADDR(section)`: where the section is *loaded*, which differs
-    /// from where it runs when the script gives it an `AT` address.
+    /// `LOADADDR(section)`: the load address.
     LoadAddr(String),
     /// `ORIGIN(region)` / `LENGTH(region)`.
     Origin(String),
@@ -26,7 +33,6 @@ pub enum Expr {
     SizeOf(String),
     /// `ALIGNOF(section)`.
     AlignOf(String),
-    /// `SIZEOF_HEADERS` — ELF header plus program headers.
     SizeOfHeaders,
     /// `DEFINED(symbol)`.
     Defined(String),
@@ -34,15 +40,11 @@ pub enum Expr {
     Constant(ConstantKind),
     Max(Box<Expr>, Box<Expr>),
     Min(Box<Expr>, Box<Expr>),
-    /// LOG2CEIL rounds log2 upward; 0 and 1 both yield 0.
     Log2Ceil(Box<Expr>),
-    /// ABSOLUTE removes an expression's relocation base.
     Absolute(Box<Expr>),
-    /// `SEGMENT_START("name", default)`: what `-Tname=` (`-Ttext-segment=`
-    /// for "text-segment") said, else the default.
+    /// `SEGMENT_START("name", default)`: an explicit base or the default.
     SegmentStart(String, Box<Expr>),
-    /// `ASSERT(cond, "message")` used as an expression; evaluates to the
-    /// condition, failing the link when it is zero.
+    /// `ASSERT(cond, "message")` fails the link when its condition is zero.
     Assert(Box<Expr>, String),
     /// DATA_SEGMENT_ALIGN starts a fresh page, preserving the file offset.
     DataSegmentAlign(Box<Expr>, Box<Expr>),
@@ -127,8 +129,7 @@ pub trait Env {
     fn sane_expr(&self) -> bool {
         false
     }
-    /// `DEFINED(name)`: whether the name has a definition at this point of
-    /// this pass — a script's own symbol counts only below its assignment.
+    /// `DEFINED(name)`: whether the name is defined at this point in the pass.
     fn defined(&self, name: &str) -> bool {
         self.symbol(name).is_some()
     }
@@ -159,26 +160,21 @@ pub trait Env {
     fn region(&self, _name: &str) -> Option<(u64, u64)> {
         None
     }
-    /// Query fields independently when evaluating a region's dependencies.
     fn region_origin(&self, name: &str) -> Option<u64> {
         self.region(name).map(|region| region.0)
     }
     fn region_length(&self, name: &str) -> Option<u64> {
         self.region(name).map(|region| region.1)
     }
-    /// Record where `DATA_SEGMENT_RELRO_END` put the end of the RELRO region
-    /// (evaluation is otherwise pure): `raw` where its contents end, `rounded`
-    /// after the page round-up. Feeding the rounded length back into
-    /// `DATA_SEGMENT_ALIGN` would keep the padding the alignment removes.
-    fn note_relro_end(&self, _raw: u64, _rounded: u64) {}
+    /// Record the raw and rounded ends of the RELRO prefix.
+    fn note_relro_end(&self, _raw: u64, _rounded: u64, _prefix_end: u64) {}
     /// Record where `DATA_SEGMENT_ALIGN` started the data segment.
     fn note_data_segment(&self, _addr: u64, _max_page: u64) {}
     fn data_segment_page_size(&self) -> u64 {
         self.max_page_size()
     }
-    /// Previous-pass RELRO length and largest section alignment, used to
-    /// make the region end on a page boundary without extra padding.
-    fn relro_len(&self) -> Option<(u64, u64)> {
+    /// Previous-pass placement adjustment for the RELRO prefix.
+    fn relro_adjustment(&self) -> Option<RelroAdjustment> {
         None
     }
     /// False under GNU ld's `-z norelro`: `DATA_SEGMENT_RELRO_END` is `exp`.
@@ -242,9 +238,13 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
             let base = if env.lld() && !max.is_power_of_two() {
                 dot.wrapping_add(max - 1) & !(max - 1)
             } else {
-                match env.relro_len() {
-                    // Preserve section padding while moving RELRO to end on a page boundary.
-                    Some((len, align)) => {
+                match env.relro_adjustment() {
+                    // GNU replays a fixed start; LLD retains its measured span.
+                    Some(RelroAdjustment::Start(original, start)) if round(dot) == original => {
+                        start
+                    }
+                    Some(RelroAdjustment::Start(..)) => round(dot),
+                    Some(RelroAdjustment::Span(len, align)) => {
                         let start = round(dot);
                         let start = if max.is_power_of_two() {
                             start
@@ -256,7 +256,7 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
                         start.wrapping_add(bump & !(align.max(1) - 1))
                     }
                     // Keep the page offset until the RELRO length is known.
-                    None if !max.is_power_of_two() && env.relro_enabled() => round(dot),
+                    None if !env.lld() && env.relro_enabled() => round(dot),
                     None => round(dot).wrapping_add(dot & (max - 1)),
                 }
             };
@@ -277,7 +277,7 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
             let page = env.data_segment_page_size().max(1);
             // BFD and LLD use mask rounding here, even for odd page sizes.
             let end = raw.wrapping_add(page - 1) & !(page - 1);
-            env.note_relro_end(raw, end);
+            env.note_relro_end(raw, end, exp);
             // The region ends `off` bytes into what follows (`.got.plt`'s head).
             end.wrapping_sub(off)
         }

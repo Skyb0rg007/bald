@@ -12,6 +12,8 @@
 //! file offsets and LOAD segments, keeping each segment's offset congruent to
 //! its address modulo the page size, which is what the loader requires.
 
+mod relro;
+
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -244,7 +246,8 @@ pub fn assign(
     // layout is finished when a pass reproduces its predecessor exactly.
     let mut prev: FxHashMap<Vec<u8>, SectionSnapshot> = FxHashMap::default();
     let mut last: Option<SettledState> = None;
-    let mut prev_relro_len: Option<(u64, u64)> = None;
+    let mut prev_relro_len = None;
+    let mut relro_adjuster = relro::Adjuster::default();
     let mut common_block = None;
     let (mut previous_requested, mut segment_floor) = (None, 0u64);
     // A symbol an expression names can itself move between passes — the
@@ -303,7 +306,18 @@ pub fn assign(
                 load_address: section.lma,
             })
             .collect();
-        let settled = actual_extras == extras
+        let next_relro = if lld {
+            pass.relro.map(|bounds| {
+                bald_script_expr::RelroAdjustment::Span(
+                    bounds.content_end.saturating_sub(bounds.start),
+                    bounds.align,
+                )
+            })
+        } else {
+            relro_adjuster.next(pass.relro, outsecs, order)
+        };
+        let settled = next_relro == prev_relro_len
+            && actual_extras == extras
             && last.as_ref().is_some_and(|previous| {
                 previous.segment_count == segment_count
                     && previous.sections == sections
@@ -396,13 +410,7 @@ pub fn assign(
         }
         previous_requested = Some(nseg);
         nseg = actual.max(segment_floor);
-        // The CONTENT length, not the padded one.
-        prev_relro_len = pass.relro.map(|bounds| {
-            (
-                bounds.content_end.saturating_sub(bounds.start),
-                bounds.align,
-            )
-        });
+        prev_relro_len = next_relro;
         prev = snapshots(outsecs);
         for (name, &(address, _)) in &pass.replayed.empty.listed {
             let empty = SectionSnapshot::new(

@@ -100,7 +100,7 @@ pub struct LayoutEnv<'a> {
     /// `DATA_SEGMENT_ALIGN` started the data segment; the last pass's length.
     pub relro_end: &'a std::cell::Cell<Option<(u64, u64, u64)>>,
     pub dataseg: &'a std::cell::Cell<Option<(u64, u64)>>,
-    pub prev_relro_len: Option<(u64, u64)>,
+    pub prev_relro_len: Option<bald_script_expr::RelroAdjustment>,
     pub headers_size: u64,
     pub page: u64,
     pub empty: &'a EmptySections,
@@ -427,8 +427,8 @@ impl Env for LayoutEnv<'_> {
             })
             .or(Some(0))
     }
-    fn note_relro_end(&self, raw: u64, rounded: u64) {
-        self.relro_end.set(Some((raw, rounded, self.dot)));
+    fn note_relro_end(&self, raw: u64, rounded: u64, prefix_end: u64) {
+        self.relro_end.set(Some((raw, rounded, prefix_end)));
     }
     fn note_data_segment(&self, addr: u64, max_page: u64) {
         self.dataseg.set(Some((addr, max_page)));
@@ -436,7 +436,7 @@ impl Env for LayoutEnv<'_> {
     fn data_segment_page_size(&self) -> u64 {
         self.dataseg.get().map_or(self.page, |(_, max)| max)
     }
-    fn relro_len(&self) -> Option<(u64, u64)> {
+    fn relro_adjustment(&self) -> Option<bald_script_expr::RelroAdjustment> {
         self.prev_relro_len
     }
     fn region(&self, name: &str) -> Option<(u64, u64)> {
@@ -505,6 +505,7 @@ pub struct ScriptLayoutInputs<'a> {
 pub struct RelroBounds {
     pub start: u64,
     pub content_end: u64,
+    pub prefix_end: u64,
     pub region_end: u64,
     /// The largest alignment of a section in the region.
     pub align: u64,
@@ -608,7 +609,7 @@ pub struct PassInputs<'a> {
     pub anchors: &'a [i64],
     pub dots: &'a FxHashMap<AssignId, u64>,
     pub previous_sections: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
-    pub previous_relro_len: Option<(u64, u64)>,
+    pub previous_relro_len: Option<bald_script_expr::RelroAdjustment>,
     /// The symbols the previous pass assigned, so a name read above the
     /// assignment that defines it has its value, as it does in ld.
     pub previous_symbols: Option<ScriptSymbols<'a>>,
@@ -980,4 +981,14 @@ impl PassInputs<'_> {
 /// `.tbss` occupies no address space in the image, so it does not advance `.`.
 pub fn is_tbss(section: &OutputSection) -> bool {
     section.flags & bald_elf_types::SHF_TLS != 0 && section.sh_type == bald_elf_types::SHT_NOBITS
+}
+
+impl PassInputs<'_> {
+    pub fn gnu_relro_adjusted(&self) -> bool {
+        !self.lld
+            && matches!(
+                self.previous_relro_len,
+                Some(bald_script_expr::RelroAdjustment::Start(..))
+            )
+    }
 }
