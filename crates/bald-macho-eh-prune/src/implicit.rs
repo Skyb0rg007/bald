@@ -64,12 +64,15 @@ fn implicit_pairs(object: &MachoObject, index: usize) -> Vec<RelocationInfo> {
         return Vec::new();
     };
     let mut pairs = Vec::new();
-    let mut add = |at: usize, encoding: u8| {
+    let mut add = |at: usize, encoding: u8, limit: usize| {
         let width = match encoding & 0x0f {
             0x00 | 0x04 | 0x0c => 8usize,
             0x03 | 0x0b => 4,
             _ => return,
         };
+        if at.checked_add(width).is_none_or(|end| end > limit) {
+            return;
+        }
         if encoding & 0x70 != PCREL {
             return;
         }
@@ -145,17 +148,24 @@ fn implicit_pairs(object: &MachoObject, index: usize) -> Vec<RelocationInfo> {
             continue;
         };
         let pc_begin = record.id_offset() + 4;
-        add(pc_begin, fde);
+        let Some(augmentation) = pc_begin
+            .checked_add(2 * width)
+            .filter(|&end| end <= record.end())
+        else {
+            continue;
+        };
+        add(pc_begin, fde, record.end());
         // The augmentation data follows `pc_begin` and `pc_range`; the LSDA
         // pointer opens it.
         let Some(lsda) = encodings.lsda else {
             continue;
         };
-        let mut at = pc_begin + 2 * width;
-        if bald_binary_read::leb128::read_uleb128(bytes, &mut at).is_ok_and(|length| length > 0)
-            && at < record.end()
+        let mut at = augmentation;
+        if let Ok(length) = bald_binary_read::leb128::read_uleb128(&bytes[..record.end()], &mut at)
+            && let Ok(length) = usize::try_from(length)
+            && let Some(end) = at.checked_add(length).filter(|&end| end <= record.end())
         {
-            add(at, lsda);
+            add(at, lsda, end);
         }
     }
     pairs
