@@ -21,11 +21,16 @@ impl Group {
     /// the earlier types it references.
     fn key(&self, ids: &[u32]) -> Vec<u8> {
         let mut key = Vec::new();
-        blob(&mut key, &self.shape);
-        for &dependency in &self.dependencies {
-            uint(&mut key, ids[dependency as usize]);
-        }
+        self.write_key(ids, &mut key);
         key
+    }
+
+    fn write_key(&self, ids: &[u32], key: &mut Vec<u8>) {
+        key.clear();
+        blob(key, &self.shape);
+        for &dependency in &self.dependencies {
+            uint(key, ids[dependency as usize]);
+        }
     }
 }
 
@@ -198,9 +203,11 @@ impl Types {
         Ok(index)
     }
     pub fn intern_input(&mut self, input: &InputTypes) -> Result<Vec<u32>> {
+        // Reuse duplicate lookup keys; only newly interned groups retain a buffer.
+        let mut key = Vec::new();
         let mut map = Vec::with_capacity(input.positions.len());
         for group in &input.groups {
-            let key = group.key(&map);
+            group.write_key(&map, &mut key);
             if let Some(&base) = self.table.get(&key) {
                 map.extend((0..group.members.len() as u32).map(|i| base + i));
             } else {
@@ -222,7 +229,7 @@ impl Types {
                     })?
                 };
                 self.values.push(bytes);
-                self.table.insert(key, base);
+                self.table.insert(std::mem::take(&mut key), base);
                 map.extend((0..group.members.len() as u32).map(|i| base + i));
             }
         }
