@@ -109,7 +109,7 @@ uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/rel
 uv run --managed-python --script scripts/test-z3-scripts.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
-for suite in test-correctness-elf-families.py test-correctness-third-ten-scripts.py \
+for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py test-correctness-third-ten-scripts.py \
              test-elf-memory-attributes.py \
              test-correctness-explicit-format.py test-correctness-f204.py \
              test-correctness-depfiles.py; do
@@ -180,7 +180,7 @@ echo "== Wasm semantic regressions =="
 for suite in test-wasm.py test-wasm-link-regressions.py test-wasm-link-audit.py \
              test-wasm-link-followups.py test-wasm-link-contract.py test-wasm-gc.py \
              test-incremental-wasm-operands.py test-wasm-repeated-partials.py \
-             test-correctness-third-ten-wasm.py; do
+             test-correctness-third-ten-wasm.py test-correctness-fourth-ten-wasm.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald-wasm || exit 1
 done
 echo
