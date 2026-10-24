@@ -43,32 +43,32 @@ pub fn dbi_stream(
     modules: &[DbiModule<'_>],
     extra: &DbiExtra<'_>,
 ) -> Result<Vec<u8>> {
-    let mut modi = Vec::new();
+    let mut out = vec![0u8; 64];
     for module in modules {
-        let start = modi.len();
-        modi.resize(start + 64, 0);
+        let start = out.len();
+        out.resize(start + 64, 0);
         if let Some(first) = &module.first {
-            modi[start + 4..start + 32].copy_from_slice(first);
+            out[start + 4..start + 32].copy_from_slice(first);
         }
-        put16(&mut modi, start + 34, module.stream.unwrap_or(u16::MAX));
-        put32(&mut modi, start + 36, module.symbols_size);
-        put32(&mut modi, start + 44, module.c13_size);
+        put16(&mut out, start + 34, module.stream.unwrap_or(u16::MAX));
+        put32(&mut out, start + 36, module.symbols_size);
+        put32(&mut out, start + 44, module.c13_size);
         put16(
-            &mut modi,
+            &mut out,
             start + 48,
             u16::try_from(module.sources.len())
                 .context("too many source files in one PDB module")?,
         );
-        put32(&mut modi, start + 60, module.ec_name);
-        modi.extend_from_slice(module.module_name.as_bytes());
-        modi.push(0);
-        modi.extend_from_slice(module.obj_name.as_bytes());
-        modi.push(0);
-        pad4(&mut modi);
+        put32(&mut out, start + 60, module.ec_name);
+        out.extend_from_slice(module.module_name.as_bytes());
+        out.push(0);
+        out.extend_from_slice(module.obj_name.as_bytes());
+        out.push(0);
+        pad4(&mut out);
     }
 
     let file_info = build_file_info(modules)?;
-    let mut out = vec![0u8; 64];
+    let modules_size = out.len() - 64;
     put32(&mut out, 0, u32::MAX); // version signature
     put32(&mut out, 4, 19_990_903); // V70 DBI
     put32(&mut out, 8, 1); // age
@@ -81,7 +81,7 @@ pub fn dbi_stream(
     put32(
         &mut out,
         24,
-        u32::try_from(modi.len()).context("PDB module table is too large")?,
+        u32::try_from(modules_size).context("PDB module table is too large")?,
     );
     put32(
         &mut out,
@@ -112,7 +112,13 @@ pub fn dbi_stream(
         u32::try_from(ec_names.len()).context("PDB EC name table is too large")?,
     );
     put16(&mut out, 58, machine);
-    out.extend_from_slice(&modi);
+    out.reserve(
+        extra.section_contributions.len()
+            + extra.section_map.len()
+            + file_info.len()
+            + ec_names.len()
+            + 22,
+    );
     out.extend_from_slice(&extra.section_contributions);
     out.extend_from_slice(&extra.section_map);
     out.extend_from_slice(&file_info);

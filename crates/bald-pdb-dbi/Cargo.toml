@@ -17,3 +17,7 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "stream"
+harness = false
