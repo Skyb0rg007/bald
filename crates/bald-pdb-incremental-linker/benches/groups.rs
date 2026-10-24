@@ -52,12 +52,21 @@ fn main() {
             let key = match shape {
                 "hit" if old != 0 => i * 7919 % old,
                 "duplicates" => i % 128,
+                "newdups" => old + i % 128,
                 "mixed" if old != 0 && i % 2 == 0 => i * 7919 % old,
                 _ => old + i,
             };
             let mut g = group(key, long);
             g.offset += 8;
             g.size = 24;
+            if shape == "newdups" {
+                g.offset += (i / 128 * 8) as u32;
+            } else if shape == "orphan" {
+                g.section = 9;
+            } else if shape == "empty" {
+                g.name.clear();
+                g.characteristics = i as u32;
+            }
             g
         })
         .collect();

@@ -119,3 +119,46 @@ fn indexed_and_small_merges_preserve_first_matches_and_insertion_anchors() {
         }
     }
 }
+
+#[test]
+fn pending_spans_keep_key_fields_and_union_repeated_updates() {
+    let long = b"section".repeat(36);
+    for prefix in [b"".as_slice(), b"\xff\x80", "目录".as_bytes(), &long] {
+        for old_count in [0, 64] {
+            for incoming in [17, 64, 176] {
+                for reversed in [false, true] {
+                    let make = |i: usize, key: usize, period: usize| CoffGroup {
+                        name: if prefix.is_empty() {
+                            Vec::new()
+                        } else {
+                            [prefix, format!("{key:02}").as_bytes()].concat()
+                        },
+                        section: (1 + key % 3) as u16,
+                        characteristics: u32::MAX - (key * 2 + i / period % 2) as u32,
+                        offset: (i * 53 % 257) as u32,
+                        size: (i % 19) as u32,
+                    };
+                    let mut records = vec![section(2), section(1)];
+                    for i in 0..old_count {
+                        let mut record = Vec::new();
+                        bald_pdb_linker::group_record(&mut record, &make(i, i % 7, 7)).unwrap();
+                        records.push(record);
+                    }
+                    if reversed {
+                        records.reverse();
+                    }
+                    let groups: Vec<_> = (0..incoming).map(|i| make(i, i * 5 % 11, 11)).collect();
+                    let mut expected = records.clone();
+                    for group in &groups {
+                        slow(&mut expected, group);
+                    }
+                    merge(&mut records, &groups).unwrap();
+                    assert_eq!(
+                        records, expected,
+                        "prefix={prefix:?} old={old_count} incoming={incoming} reversed={reversed}"
+                    );
+                }
+            }
+        }
+    }
+}
