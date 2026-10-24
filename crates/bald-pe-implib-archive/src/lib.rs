@@ -50,10 +50,15 @@ pub fn write_named(
         }
     };
     let member_name = header_name(dll_name);
-    let own_names: Vec<(usize, String)> = names
+    let mut own_names: Vec<(usize, String)> = names
         .iter()
         .map(|(index, name)| (*index, header_name(name)))
         .collect();
+    // Encode in input order to preserve the long-name table's offsets. A stable
+    // sort then keeps the first override for duplicates while allowing one scan.
+    if !members.is_empty() && !own_names.is_sorted_by_key(|(index, _)| *index) {
+        own_names.sort_by_key(|(index, _)| *index);
+    }
     let padded = |size: usize| 60 + size + (size & 1);
     let mut cursor = 8 + padded(first_size) + padded(second_size);
     if !long_names.is_empty() {
@@ -101,10 +106,14 @@ pub fn write_named(
     if !long_names.is_empty() {
         push_member(&mut out, "//", &long_names, false)?;
     }
+    let mut own = 0;
     for (index, member) in members.iter().enumerate() {
+        while own_names.get(own).is_some_and(|(named, _)| *named < index) {
+            own += 1;
+        }
         let name = own_names
-            .iter()
-            .find(|(own, _)| *own == index)
+            .get(own)
+            .filter(|(named, _)| *named == index)
             .map_or(&member_name, |(_, name)| name);
         push_member(&mut out, name, member, true)?;
     }

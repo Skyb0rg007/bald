@@ -12,3 +12,7 @@ anyhow.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "named_members"
+harness = false
