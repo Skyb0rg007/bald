@@ -78,6 +78,26 @@ fn value(reader: &mut Reader<'_>, form: u64) -> Result<u64> {
     })
 }
 
+// Fold the same case-insensitive DJB polynomial four bytes at a time,
+// shortening the dependency chain without changing arithmetic modulo 2^32.
+fn ascii_hash(bytes: &[u8]) -> u32 {
+    let mut hash = 5381u32;
+    let (groups, tail) = bytes.as_chunks::<4>();
+    for &[a, b, c, d] in groups {
+        let first = u32::from(a.to_ascii_lowercase()) * 33 + u32::from(b.to_ascii_lowercase());
+        let second = u32::from(c.to_ascii_lowercase()) * 33 + u32::from(d.to_ascii_lowercase());
+        hash = hash
+            .wrapping_mul(1_185_921)
+            .wrapping_add(first * 1_089 + second);
+    }
+    for &byte in tail {
+        hash = hash
+            .wrapping_mul(33)
+            .wrapping_add(u32::from(byte.to_ascii_lowercase()));
+    }
+    hash
+}
+
 pub(super) fn unit<'a>(
     out: &mut Index<'a>,
     reader: &mut Reader<'_>,
@@ -129,16 +149,17 @@ pub(super) fn unit<'a>(
         let tail = strings
             .get(string as usize..)
             .context(".debug_names string offset exceeds .debug_str")?;
-        let length = tail
-            .iter()
-            .position(|&byte| byte == 0)
-            .context("unterminated .debug_names string")?;
+        // Empty and one-byte names avoid the library call; longer names use
+        // the existing bounded byte-search dispatch.
+        let length = match tail {
+            [0, ..] => Some(0),
+            [_, 0, ..] => Some(1),
+            _ => bald_byte_search::find(0, tail),
+        }
+        .context("unterminated .debug_names string")?;
         let bytes = &tail[..length];
         let hash = if bytes.is_ascii() {
-            bytes.iter().fold(5381u32, |hash, byte| {
-                hash.wrapping_mul(33)
-                    .wrapping_add(u32::from(byte.to_ascii_lowercase()))
-            })
+            ascii_hash(bytes)
         } else {
             *hashes
                 .get(row)
@@ -226,4 +247,22 @@ pub(super) fn unit<'a>(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod hash_tests {
+    #[test]
+    fn folded_hash_matches_every_byte_tail_alignment_and_wrapping() {
+        let bytes: Vec<u8> = (0..1024).map(|i| (i * 73 + i / 251) as u8).collect();
+        for start in 0..32 {
+            let mut expected = 5381u32;
+            assert_eq!(super::ascii_hash(&[]), expected);
+            for end in start..bytes.len() {
+                expected = expected
+                    .wrapping_mul(33)
+                    .wrapping_add(u32::from(bytes[end].to_ascii_lowercase()));
+                assert_eq!(super::ascii_hash(&bytes[start..=end]), expected);
+            }
+        }
+    }
 }

@@ -1,3 +1,4 @@
+mod reference;
 use bald_binary_read::endian::Endian;
 use bald_output_debug_names::merge;
 
@@ -71,5 +72,33 @@ fn rejects_truncation_bad_counts_and_unsupported_units() {
             );
         }
         assert!(merge(&original, b"\0unterminated", endian).is_err());
+    }
+}
+
+#[test]
+fn name_scanning_and_hashing_preserve_complete_merged_bytes() {
+    for endian in [Endian::Little, Endian::Big] {
+        let mut strings = vec![0];
+        let mut names = Vec::new();
+        for length in 0..512 {
+            let offset = strings.len() as u32;
+            for i in 0..length {
+                strings.push(match (length + i) % 4 {
+                    0 => b'A' + (i % 26) as u8,
+                    1 => b'z' - (i % 26) as u8,
+                    2 => b'0' + (i % 10) as u8,
+                    _ => b'_',
+                });
+            }
+            if length != 0 && length % 13 == 0 {
+                strings.push(0xff);
+            }
+            strings.push(0);
+            let mut input = unit(endian, length as u32 * 17);
+            input[48..52].copy_from_slice(&endian.bytes32(offset));
+            names.extend(input);
+        }
+        let expected = reference::merge(&names, &strings, endian).unwrap();
+        assert_eq!(merge(&names, &strings, endian).unwrap(), expected);
     }
 }
