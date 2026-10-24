@@ -81,7 +81,7 @@ fn plan(size: usize, windows: Vec<PatchWindow>) -> PatchPlan {
 }
 
 fn queries(case: &str, count: usize, size: usize) -> Vec<Range<usize>> {
-    if matches!(case, "whole" | "whole-empty") {
+    if matches!(case, "whole" | "whole-empty" | "whole-single" | "covered") {
         return std::iter::once(0x200..0x200 + size).collect();
     }
     (0..64)
@@ -101,7 +101,7 @@ fn main() {
     let case = args.get(1).map(String::as_str).unwrap_or("hit");
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(20);
     let count = match case {
-        "single" => 1,
+        "single" | "whole-single" | "covered" => 1,
         "small" => 16,
         "empty" | "whole-empty" => 0,
         _ => 65_536,
@@ -110,7 +110,7 @@ fn main() {
     let windows = (0..count)
         .map(|i| PatchWindow {
             start: i * 16,
-            end: i * 16 + 8,
+            end: if case == "covered" { size } else { i * 16 + 8 },
         })
         .collect();
     let image = image(size);

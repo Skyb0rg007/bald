@@ -70,8 +70,7 @@ impl<'a> Preview<'a> {
                     overlay(&range, &mut bytes, write.output().as_range(), write.bytes());
                 }
                 ValidatedPatchOperation::Window(patch) => {
-                    // Validation orders disjoint windows. Bound the restoration
-                    // walk to this read, including reads inside a large window.
+                    // Limit gap planning to disjoint windows intersecting this read.
                     let windows = patch.windows();
                     let windows = if windows.len() > 16 && range.len() < patch.output().len() {
                         let first = windows.partition_point(|w| w.end() <= range.start);
@@ -84,15 +83,25 @@ impl<'a> Preview<'a> {
                     if windows.is_empty() {
                         overlay(&range, &mut bytes, patch.output().as_range(), patch.input());
                     } else {
-                        let before = bytes.clone();
-                        overlay(&range, &mut bytes, patch.output().as_range(), patch.input());
+                        // Copy gaps, preserving window bytes from prior repairs and operations.
+                        let output = patch.output().as_range();
+                        let mut at = output.start;
                         for window in windows {
-                            if let Some(overlap) = overlap(&range, &window.as_range()) {
-                                let relative =
-                                    overlap.start - range.start..overlap.end - range.start;
-                                bytes[relative.clone()].copy_from_slice(&before[relative]);
-                            }
+                            let end = window.as_range().start;
+                            overlay(
+                                &range,
+                                &mut bytes,
+                                at..end,
+                                &patch.input()[at - output.start..end - output.start],
+                            );
+                            at = window.end();
                         }
+                        overlay(
+                            &range,
+                            &mut bytes,
+                            at..output.end,
+                            &patch.input()[at - output.start..],
+                        );
                     }
                     self.fill(&range, &mut bytes, patch.output().end()..patch.slot().end())?;
                 }
