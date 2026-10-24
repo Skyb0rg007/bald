@@ -275,10 +275,17 @@ pub fn write_msf(
             });
         } else {
             for (stream, blocks) in streams.iter().zip(&stream_blocks) {
-                for (chunk, &block) in stream.chunks(block_size).zip(blocks) {
-                    let at =
-                        usize::try_from(block).expect("PDB block index fits usize") * block_size;
+                let mut first = 0;
+                while first < blocks.len() {
+                    let mut end = first + 1;
+                    while end < blocks.len() && blocks[end] == blocks[end - 1] + 1 {
+                        end += 1;
+                    }
+                    let chunk = &stream[first * block_size..(end * block_size).min(stream.len())];
+                    let at = usize::try_from(blocks[first]).expect("PDB block index fits usize")
+                        * block_size;
                     out[at..at + chunk.len()].copy_from_slice(chunk);
+                    first = end;
                 }
             }
         }

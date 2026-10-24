@@ -68,6 +68,7 @@ fn complete_images_match_with_reserved_pages_and_multiple_free_page_maps() {
         let size = match block_size {
             512 => 3 * 1024 * 1024 + 37,
             1024 => 9 * 1024 * 1024 + 17,
+            4096 => 17 * 1024 * 1024 + 19,
             _ => block_size * 2 + 17,
         };
         let streams = [
@@ -76,8 +77,17 @@ fn complete_images_match_with_reserved_pages_and_multiple_free_page_maps() {
             Vec::new(),
             vec![0x7f; block_size + 1],
         ];
-        let actual = build_msf_with_block_size(&streams, block_size).unwrap();
         let expected = reference::build_msf_with_block_size(&streams, block_size).unwrap();
-        assert_eq!(actual, expected, "block_size={block_size}");
+        for workers in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .unwrap();
+            let actual = pool.install(|| build_msf_with_block_size(&streams, block_size).unwrap());
+            assert_eq!(
+                actual, expected,
+                "block_size={block_size}, workers={workers}"
+            );
+        }
     }
 }

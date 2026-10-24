@@ -14,22 +14,33 @@ fn main() {
         "short" => 8,
         "medium" => 1024,
         "large" => 65536,
-        "image" => 0,
+        shape if shape.ends_with("image") => 0,
         _ => panic!("unknown case: {case}"),
     };
-    let streams: Vec<_> = if shape == "image" {
-        (0..8)
-            .map(|i| vec![i as u8; 2 * 1024 * 1024 + i * 37])
-            .collect()
-    } else {
-        Vec::new()
+    let streams: Vec<_> = match shape {
+        "image" => (0..8)
+            .map(|i| {
+                vec![
+                    i as u8;
+                    (if block_size == 512 {
+                        512 * 1024
+                    } else {
+                        2 * 1024 * 1024
+                    }) + i * 37
+                ]
+            })
+            .collect(),
+        "tinyimage" => (0..256).map(|i| vec![i as u8; i % 128]).collect(),
+        "mediumimage" => (0..32).map(|i| vec![i as u8; 64 * 1024 + i * 37]).collect(),
+        "emptyimage" => vec![Vec::new(); 256],
+        _ => Vec::new(),
     };
     rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build_global()
         .unwrap();
     let run = || {
-        if shape == "image" {
+        if shape.ends_with("image") {
             (
                 build_msf_with_block_size(black_box(&streams), block_size).unwrap(),
                 None,
