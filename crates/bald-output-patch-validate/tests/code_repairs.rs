@@ -398,3 +398,61 @@ fn branch_transplants_independently_reject_wrong_machine_relaxation_and_movement
         }
     }
 }
+
+#[test]
+fn scalar_projection_matrix_preserves_endian_signed_limits_and_unaligned_fields() {
+    for big in [false, true] {
+        for width in [2u8, 4, 8] {
+            let bits = u32::from(width) * 8;
+            let min = -(1i128 << (bits - 1));
+            let max = (1i128 << (bits - 1)) - 1;
+            for old in [min, min + 8, -1, 0, 1, max - 8, max] {
+                for new_offset in [0u32, 1, 3, 8] {
+                    let mut map = image(big);
+                    let raw = if big {
+                        (old as i64).to_be_bytes()
+                    } else {
+                        (old as i64).to_le_bytes()
+                    };
+                    let raw = if big {
+                        &raw[8 - width as usize..]
+                    } else {
+                        &raw[..width as usize]
+                    };
+                    map[0x200..0x200 + width as usize].copy_from_slice(raw);
+                    let before = map.clone();
+                    let result =
+                        transplant_from(&map, &[], PatchReloc::Pc(width), new_offset, vec![0; 16]);
+                    let projected = old - i128::from(new_offset);
+                    if width != 8 && !(min..=max).contains(&projected) {
+                        assert!(result.is_err());
+                    } else {
+                        let bytes = result.unwrap();
+                        let mut expanded =
+                            [if bytes[if big { 0 } else { bytes.len() - 1 }] & 128 != 0 {
+                                255
+                            } else {
+                                0
+                            }; 8];
+                        if big {
+                            expanded[8 - bytes.len()..].copy_from_slice(&bytes);
+                        } else {
+                            expanded[..bytes.len()].copy_from_slice(&bytes);
+                        }
+                        let actual = if big {
+                            i64::from_be_bytes(expanded)
+                        } else {
+                            i64::from_le_bytes(expanded)
+                        };
+                        assert_eq!(actual, (old as i64).wrapping_sub(i64::from(new_offset)));
+                    }
+                    assert_eq!(map, before, "validation must not mutate the original image");
+                    assert_eq!(
+                        transplant_to(&map, &[], PatchReloc::Abs(width), new_offset),
+                        raw
+                    );
+                }
+            }
+        }
+    }
+}
