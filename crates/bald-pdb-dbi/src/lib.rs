@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use bald_pdb_model::{pad4, push16, put16, put32};
 use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 
 /// lld-link's first contribution of a module that has none of its own (the
 /// linker module, or an import library's `<dll>` one): no section, size -1,
@@ -188,6 +189,7 @@ fn string_end(bytes: &[u8], at: usize) -> Result<usize> {
     Ok(at + nul + 1)
 }
 
+#[inline(never)]
 fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
     let total = modules.iter().try_fold(0usize, |total, module| {
         total
@@ -228,12 +230,12 @@ fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
     let mut index = 0usize;
     for module in modules {
         for source in module.sources {
-            let offset = match names.get(source.as_str()) {
-                Some(&offset) => offset,
-                None => {
+            let offset = match names.entry(source.as_str()) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) => {
                     let offset =
                         u32::try_from(name_bytes.len()).context("PDB source names exceed 4 GiB")?;
-                    names.insert(source.as_str(), offset);
+                    entry.insert(offset);
                     name_bytes.extend_from_slice(source.as_bytes());
                     name_bytes.push(0);
                     offset

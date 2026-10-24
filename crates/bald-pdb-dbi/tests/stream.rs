@@ -42,7 +42,7 @@ fn expected(machine: u16, modules: &[DbiModule<'_>], extra: &DbiExtra<'_>) -> Ve
     }
     let mut files = Vec::new();
     files.extend_from_slice(&(modules.len() as u16).to_le_bytes());
-    files.extend_from_slice(&(seen.len() as u16).to_le_bytes());
+    files.extend_from_slice(&(seen.len().min(u16::MAX as usize) as u16).to_le_bytes());
     for index in 0..modules.len() {
         files.extend_from_slice(&(index as u16).to_le_bytes());
     }
@@ -167,4 +167,51 @@ fn full_dbi_stream_preserves_module_alignment_headers_and_substreams() {
             }
         }
     }
+}
+
+#[test]
+fn source_names_preserve_first_offsets_and_saturate_the_unique_count() {
+    let names: Vec<_> = (0..65_537)
+        .map(|i| match i {
+            0 => String::new(),
+            1 => "目录/".repeat(100),
+            _ => format!("src/unit{i:08}.cpp"),
+        })
+        .collect();
+    let sources: Vec<_> = names
+        .chunks(32_768)
+        .map(|part| {
+            let mut part = part.to_vec();
+            part.extend([names[1].clone(), names[0].clone(), names[1].clone()]);
+            part
+        })
+        .collect();
+    let modules: Vec<_> = sources
+        .iter()
+        .map(|sources| DbiModule {
+            module_name: "m",
+            obj_name: "o",
+            stream: None,
+            symbols_size: 0,
+            c13_size: 0,
+            sources,
+            first: None,
+            ec_name: 0,
+        })
+        .collect();
+    let extra = DbiExtra {
+        global_index: 4,
+        section_contributions: vec![],
+        section_map: vec![],
+        linker_pdb: None,
+        new_fpo: None,
+        old_fpo: None,
+    };
+    let actual = dbi_stream(0x8664, &modules, &extra).unwrap();
+    assert_eq!(actual, expected(0x8664, &modules, &extra));
+    let modules_size = u32::from_le_bytes(actual[24..28].try_into().unwrap()) as usize;
+    assert_eq!(
+        &actual[64 + modules_size + 2..64 + modules_size + 4],
+        &[0xff, 0xff]
+    );
 }

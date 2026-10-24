@@ -24,10 +24,31 @@ fn main() {
         .collect();
     let sources: Vec<Vec<String>> = (0..count)
         .map(|i| match shape {
-            "files" => (0..32)
-                .map(|j| format!("src/unit{i:08}/header{j:03}.h"))
+            "files" | "fileslong" => (0..32)
+                .map(|j| {
+                    format!(
+                        "{}src/unit{i:08}/header{j:03}.h",
+                        if shape == "fileslong" {
+                            "directory/".repeat(25)
+                        } else {
+                            String::new()
+                        }
+                    )
+                })
                 .collect(),
-            "shared" => (0..32).map(|j| format!("include/header{j:03}.h")).collect(),
+            "shared" | "sharedlong" => (0..32)
+                .map(|j| {
+                    format!(
+                        "{}include/header{j:03}.h",
+                        if shape == "sharedlong" {
+                            "directory/".repeat(25)
+                        } else {
+                            String::new()
+                        }
+                    )
+                })
+                .collect(),
+            "single" => vec![format!("src/unit{i:08}.cpp")],
             _ => Vec::new(),
         })
         .collect();
