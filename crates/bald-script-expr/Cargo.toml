@@ -16,3 +16,7 @@ bald-id = { path = "../bald-id" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "query"
+harness = false
