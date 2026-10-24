@@ -343,7 +343,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 want.contains("powerpc") && !want.contains("64") && !want.ends_with("le")
             }
         };
-        if !ok {
+        let class_ok = if want.starts_with("elf32") {
+            arch.is_32bit()
+        } else if want.starts_with("elf64") {
+            !arch.is_32bit()
+        } else {
+            true // OUTPUT_ARCH names do not specify an ELF class.
+        };
+        if !ok || !class_ok {
             return Err(bald_error::invalid_invocation(format!(
                 "the linker script is written for {want}, but this link is {arch:?}"
             )));

@@ -75,27 +75,42 @@ pub fn pieces(
 
 const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
 
-fn hex(out: &mut Vec<u8>, byte: u8) {
-    out.extend_from_slice(&[
+fn hex(out: &mut [u8], byte: u8) {
+    out.copy_from_slice(&[
         DIGITS[usize::from(byte >> 4)],
         DIGITS[usize::from(byte & 15)],
     ]);
 }
 
-fn ihex_record(out: &mut Vec<u8>, kind: u8, address: u16, data: &[u8]) {
-    out.push(b':');
-    let [high, low] = address.to_be_bytes();
-    let mut sum = data.len() as u8;
-    sum = sum.wrapping_add(high).wrapping_add(low).wrapping_add(kind);
-    for byte in [data.len() as u8, high, low, kind] {
-        hex(out, byte);
+fn append_record(out: &mut Vec<u8>, record: &[u8]) {
+    if out.capacity() - out.len() < record.len() {
+        // Keep the power-of-two capacities of byte-at-a-time growth, without
+        // visiting every intermediate capacity while appending a record.
+        let capacity = (out.len() + record.len()).next_power_of_two();
+        out.reserve(capacity - out.len());
     }
-    for &byte in data {
-        hex(out, byte);
+    out.extend_from_slice(record);
+}
+
+fn ihex_record(out: &mut Vec<u8>, kind: u8, address: u16, data: &[u8]) {
+    // Four header bytes, at most sixteen data bytes, and a checksum.
+    let mut record = [0u8; 45];
+    record[0] = b':';
+    let [high, low] = address.to_be_bytes();
+    let fields = [data.len() as u8, high, low, kind];
+    let mut sum = 0u8;
+    for (digits, byte) in record[1..9].as_chunks_mut::<2>().0.iter_mut().zip(fields) {
+        hex(digits, byte);
         sum = sum.wrapping_add(byte);
     }
-    hex(out, sum.wrapping_neg());
-    out.extend_from_slice(b"\r\n");
+    let end = 9 + 2 * data.len();
+    for (digits, &byte) in record[9..end].as_chunks_mut::<2>().0.iter_mut().zip(data) {
+        hex(digits, byte);
+        sum = sum.wrapping_add(byte);
+    }
+    hex(&mut record[end..end + 2], sum.wrapping_neg());
+    record[end + 2..end + 4].copy_from_slice(b"\r\n");
+    append_record(out, &record[..end + 4]);
 }
 
 /// Intel HEX, as BFD's `ihex_write_object_contents` writes it: 16-byte
@@ -152,27 +167,33 @@ pub fn ihex(elf: &[u8], pieces: &[Piece], entry: u64) -> Result<Vec<u8>> {
 }
 
 fn srec_record(out: &mut Vec<u8>, kind: u8, address: u64, data: &[u8]) {
-    out.push(b'S');
-    out.push(b'0' + kind);
+    // The S0 filename is capped at forty bytes; data records carry sixteen.
+    let mut record = [0u8; 96];
+    record[0] = b'S';
+    record[1] = b'0' + kind;
     let address_bytes = match kind {
         3 | 7 => 4,
         2 | 8 => 3,
         _ => 2,
     };
     let count = (address_bytes + data.len() + 1) as u8;
-    hex(out, count);
+    hex(&mut record[2..4], count);
     let mut sum = count;
+    let mut end = 4;
     for shift in (0..address_bytes).rev() {
         let byte = (address >> (shift * 8)) as u8;
-        hex(out, byte);
+        hex(&mut record[end..end + 2], byte);
+        end += 2;
         sum = sum.wrapping_add(byte);
     }
     for &byte in data {
-        hex(out, byte);
+        hex(&mut record[end..end + 2], byte);
+        end += 2;
         sum = sum.wrapping_add(byte);
     }
-    hex(out, !sum);
-    out.extend_from_slice(b"\r\n");
+    hex(&mut record[end..end + 2], !sum);
+    record[end + 2..end + 4].copy_from_slice(b"\r\n");
+    append_record(out, &record[..end + 4]);
 }
 
 /// Motorola S-records, as BFD's `srec_write_object_contents` writes them:
@@ -252,6 +273,66 @@ pub fn write(
 #[cfg(test)]
 mod tests {
     use super::{Piece, ihex, srec};
+
+    fn reference_record(prefix: &str, fields: &[u8], checksum: u8) -> Vec<u8> {
+        let mut text = prefix.to_owned();
+        for byte in fields.iter().chain(std::iter::once(&checksum)) {
+            text.push_str(&format!("{byte:02X}"));
+        }
+        text.push_str("\r\n");
+        text.into_bytes()
+    }
+
+    #[test]
+    fn record_buffers_match_independent_hex_and_checksum_encoding() {
+        for seed in 0..=255u8 {
+            let data: Vec<_> = (0..40u8)
+                .map(|i| seed.wrapping_add(i.wrapping_mul(73)))
+                .collect();
+            for len in 0..=16 {
+                for kind in 0..=5 {
+                    let address = u16::from(seed) * 257;
+                    let mut fields = vec![len as u8, seed, seed, kind];
+                    fields.extend_from_slice(&data[..len]);
+                    let sum = fields.iter().fold(0u8, |sum, b| sum.wrapping_add(*b));
+                    let mut output = Vec::new();
+                    super::ihex_record(&mut output, kind, address, &data[..len]);
+                    assert_eq!(output, reference_record(":", &fields, sum.wrapping_neg()));
+                }
+            }
+            for kind in [0, 1, 2, 3, 7, 8, 9] {
+                let width = match kind {
+                    3 | 7 => 4,
+                    2 | 8 => 3,
+                    _ => 2,
+                };
+                for len in 0..=if kind == 0 { 40 } else { 16 } {
+                    let address = u64::from(seed) * 0x0101_0101;
+                    let mut fields = vec![(width + len + 1) as u8];
+                    fields.extend_from_slice(&address.to_be_bytes()[8 - width..]);
+                    fields.extend_from_slice(&data[..len]);
+                    let sum = fields.iter().fold(0u8, |sum, b| sum.wrapping_add(*b));
+                    let mut output = Vec::new();
+                    super::srec_record(&mut output, kind, address, &data[..len]);
+                    assert_eq!(output, reference_record(&format!("S{kind}"), &fields, !sum));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn srec_header_truncates_long_names_at_forty_bytes() {
+        for len in [0, 1, 39, 40, 41, 80] {
+            let name = "x".repeat(len);
+            let output = srec(&[], &[], 0, &name).unwrap();
+            let mut fields = vec![(len.min(40) + 3) as u8, 0, 0];
+            fields.extend_from_slice(&name.as_bytes()[..len.min(40)]);
+            let sum = fields.iter().fold(0u8, |sum, b| sum.wrapping_add(*b));
+            let mut expected = reference_record("S0", &fields, !sum);
+            expected.extend_from_slice(b"S9030000FC\r\n");
+            assert_eq!(output, expected);
+        }
+    }
 
     #[test]
     fn records_match_binutils() {

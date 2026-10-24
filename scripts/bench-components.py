@@ -647,6 +647,12 @@ LEDGER_FORGET_CASES = [("forget", f"{count}-{removals}-{shape}-{length}",
      for length in ("short", "long")]
 
 
+# Header-length and capacity controls for complete record serialization.
+RECORD_HEX_CASES += [("records", f"srec-{length}-{shape}", iterations)
+    for length, iterations in ((0, 20000), (16, 20000), (4096, 100))
+    for shape in ("name0", "name40", "name80")]
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
