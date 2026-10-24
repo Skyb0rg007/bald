@@ -13,3 +13,10 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
+[[bench]]
+name = "ranges"
+harness = false

@@ -17,23 +17,23 @@ pub struct AllocatedRanges {
 
 impl AllocatedRanges {
     pub fn new(outsecs: &[OutputSection]) -> Self {
-        let mut starts = Vec::new();
         let mut ends = Vec::new();
         let mut ranges = Vec::new();
         for (index, section) in outsecs.iter().enumerate() {
             let end = section.addr.saturating_add(section.size);
             if section.flags & SHF_ALLOC != 0 && section.addr < end {
-                starts.push(section.addr);
                 ends.push(end);
                 ranges.push((section.addr, end, index));
             }
         }
-        starts.sort_unstable();
+        // The range sort already orders starts; avoid sorting them again.
+        ranges.sort_unstable();
+        let starts = ranges.iter().map(|&(start, _, _)| start).collect();
         ends.sort_unstable();
         Self {
             starts,
             ends,
-            isolated: isolated(ranges, outsecs.len()),
+            isolated: isolated(&ranges, outsecs.len()),
         }
     }
 
@@ -61,8 +61,7 @@ impl AllocatedRanges {
 
 /// For nonempty (start, end, index) ranges, whether each index overlaps no
 /// other range.
-fn isolated(mut ranges: Vec<(u64, u64, usize)>, len: usize) -> Vec<bool> {
-    ranges.sort_unstable();
+fn isolated(ranges: &[(u64, u64, usize)], len: usize) -> Vec<bool> {
     let mut isolated = vec![false; len];
     let mut reach = 0u64;
     for (at, &(start, end, index)) in ranges.iter().enumerate() {
@@ -88,12 +87,12 @@ mod tests {
             (50, 60),
             (50, 60),
         ];
-        let indexed = ranges
+        let indexed: Vec<_> = ranges
             .iter()
             .enumerate()
             .map(|(index, &(start, end))| (start, end, index))
             .collect();
-        let actual = isolated(indexed, ranges.len());
+        let actual = isolated(&indexed, ranges.len());
         for (index, &(start, end)) in ranges.iter().enumerate() {
             let overlaps = ranges
                 .iter()

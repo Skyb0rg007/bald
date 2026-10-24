@@ -11416,6 +11416,7 @@ dependencies = [
 name = "bald-veneer-ranges"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-elf-types",
  "bald-layout-merge-types",
 ]
