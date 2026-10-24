@@ -63,3 +63,41 @@ fn opaque_records_remain_singletons_even_when_their_hashes_collide() {
         firsts.len() + (0..n).filter(|i| i.is_multiple_of(43)).count()
     );
 }
+
+#[test]
+fn numeric_batches_cover_thresholds_and_partial_tails_once_in_input_order() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    for threads in [3, 5] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        for n in [16383, 16384, 16385, 20003] {
+            let mut firsts = BTreeMap::new();
+            let expected: Vec<u32> = (0..n)
+                .map(|i| *firsts.entry(i % 257).or_insert(i as u32))
+                .collect();
+            for initial in [false, true] {
+                let visits: Vec<_> = (0..n).map(|_| AtomicU8::new(0)).collect();
+                let hash = |i: usize| {
+                    visits[i].fetch_add(1, Ordering::Relaxed);
+                    (i as u64 % 257).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                };
+                let equal = |a: usize, b: usize| a % 257 == b % 257;
+                let actual = pool.install(|| {
+                    if initial {
+                        partition(n, hash, equal)
+                    } else {
+                        bald_icf_partition::partition(n, hash, equal)
+                    }
+                });
+                assert_eq!(
+                    actual.0, expected,
+                    "threads={threads} n={n} initial={initial}"
+                );
+                assert_eq!(actual.1, firsts.len());
+                assert!(visits.iter().all(|v| v.load(Ordering::Relaxed) == 1));
+            }
+        }
+    }
+}

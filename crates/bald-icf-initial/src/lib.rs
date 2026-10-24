@@ -19,10 +19,11 @@ pub fn partition(
     let batch = n.div_ceil(rayon::current_num_threads() * 4).max(1024);
     let batches: Vec<_> = (0..n)
         .into_par_iter()
-        .chunks(batch)
-        .map(|nodes| {
+        .step_by(batch)
+        .map(|start| {
             let mut shards: [Vec<(u64, u32)>; SHARDS] = std::array::from_fn(|_| Vec::new());
-            for node in nodes {
+            // Generate this batch's node IDs without a temporary index vector.
+            for node in start..start + (n - start).min(batch) {
                 let value = hash(node);
                 shards[(value >> 56) as usize].push((value, node as u32));
             }
