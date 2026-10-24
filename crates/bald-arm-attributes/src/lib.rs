@@ -158,7 +158,14 @@ fn parse(
 }
 
 /// Merge one input's file attributes into `out`, GNU ld's way.
-fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str) -> Result<()> {
+/// `first_input` tracks minimum-valued promises independently of CPU/FP
+/// declarations: default-only attributes can leave `out` empty.
+fn merge(
+    out: &mut BTreeMap<u64, Value>,
+    input: BTreeMap<u64, Value>,
+    name: &str,
+    first_input: bool,
+) -> Result<()> {
     let first = out.is_empty();
     let (was, theirs) = (int(out, TAG_CPU_ARCH), int(&input, TAG_CPU_ARCH));
     let arch = if first {
@@ -221,7 +228,7 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
         let theirs = int(&input, tag);
         (
             tag,
-            if first {
+            if first_input {
                 theirs
             } else {
                 int(out, tag).min(theirs)
@@ -262,7 +269,7 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
             out.insert(tag, Value::Int(v));
         }
     }
-    let known = !first;
+    let known = !first_input;
     for (tag, v) in [(TAG_ABI_VFP_ARGS, vfp_args)].into_iter().chain(smallest) {
         if known || out.contains_key(&tag) {
             if v == 0 {
@@ -291,10 +298,11 @@ pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<
         if previous == Some(bytes) {
             continue;
         }
+        let first = previous.is_none();
         previous = Some(bytes);
         let parsed = parse(bytes, big, &mut vendors)
             .with_context(|| format!("{}: invalid .ARM.attributes", obj.name))?;
-        merge(&mut file, parsed, obj.name)?;
+        merge(&mut file, parsed, obj.name, first)?;
     }
     // Tag_conformance leads, as the ABI asks.
     let conformance = file.remove(&TAG_CONFORMANCE);
@@ -389,9 +397,34 @@ mod tests {
         let mut out = BTreeMap::new();
         for (index, attrs) in inputs.iter().enumerate() {
             let parsed = parse(&section(attrs), false, &mut BTreeMap::new()).unwrap();
-            merge(&mut out, parsed, &format!("in{index}"))?;
+            merge(&mut out, parsed, &format!("in{index}"), index == 0)?;
         }
         Ok(out)
+    }
+
+    #[test]
+    fn default_only_inputs_do_not_reset_merge_history() {
+        // None of these inputs promises aligned accesses. A later promise
+        // cannot strengthen the weakest-input contract, even if the merged
+        // map happens to have become empty.
+        for tag in SMALLEST {
+            for inputs in [
+                vec![vec![], vec![(tag, 1)]],
+                vec![vec![(tag, 1)], vec![], vec![(tag, 1)]],
+            ] {
+                let refs: Vec<&[(u64, u64)]> = inputs.iter().map(Vec::as_slice).collect();
+                let out = merged(&refs).unwrap();
+                assert_eq!(int(&out, tag), 0, "tag {tag}, inputs {inputs:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn default_only_inputs_do_not_declare_a_cpu_architecture() {
+        for arch in [16, 17, 21] {
+            let out = merged(&[&[], &[(TAG_CPU_ARCH, arch)]]).unwrap();
+            assert_eq!(int(&out, TAG_CPU_ARCH), arch);
+        }
     }
 
     /// As GNU ld: v7-M with v6S-M is v7, not the later-numbered v6S-M, and
@@ -458,6 +491,7 @@ mod tests {
             )
             .unwrap(),
             "a",
+            true,
         )
         .unwrap();
         // No floating-point use at all: compatible with anything.
@@ -465,12 +499,13 @@ mod tests {
             &mut out,
             parse(&section(&[(6, 14), (28, 0)]), false, &mut BTreeMap::new()).unwrap(),
             "b",
+            false,
         )
         .unwrap();
         assert_eq!(int(&out, TAG_CPU_ARCH), 14);
         assert_eq!(int(&out, TAG_ABI_VFP_ARGS), 1);
         let soft = parse(&section(&[(23, 3), (28, 0)]), false, &mut BTreeMap::new()).unwrap();
-        assert!(merge(&mut out, soft, "c").is_err());
+        assert!(merge(&mut out, soft, "c", false).is_err());
     }
 
     /// GNU ld: an input without floating point does not turn a "compatible"

@@ -64,8 +64,82 @@ fn indexed_member_number_limit_keeps_its_error() {
     let error = write_named("t.dll", &members, &names, &symbols).unwrap_err();
     let expected = reference::write_named("t.dll", &members, &names, &symbols).unwrap_err();
     assert_eq!(error.to_string(), expected.to_string());
+    assert!(error.downcast_ref::<std::num::TryFromIntError>().is_some());
+    assert!(
+        expected
+            .downcast_ref::<std::num::TryFromIntError>()
+            .is_some()
+    );
     assert_eq!(
         error.to_string(),
         "PE import-library has too many members for its second linker member"
     );
+}
+
+#[test]
+fn index_payloads_preserve_padding_sort_stability_and_member_offsets() {
+    for (members, symbols) in [
+        (0, 0),
+        (1, 0),
+        (1, 1),
+        (2, 17),
+        (17, 1),
+        (257, 4096),
+        (2048, 8192),
+    ] {
+        let members: Vec<_> = (0..members).map(|i| vec![i as u8; i % 33]).collect();
+        for width in [0, 1, 2, 15, 16, 17, 257] {
+            for seed in [0usize, 1, 7] {
+                let mut symbols: Vec<_> = (0..symbols)
+                    .map(|i| {
+                        let name = (0..width)
+                            .map(|at| 1 + ((i / 3 * 17 + at + seed) % 255) as u8)
+                            .collect();
+                        (name, (i * 37 + seed) % members.len())
+                    })
+                    .collect();
+                if seed != 0 {
+                    symbols.reverse();
+                }
+                for dll in ["x.dll", "long_library_name.dll"] {
+                    assert_eq!(
+                        write(dll, &members, &symbols).unwrap(),
+                        reference::write(dll, &members, &symbols).unwrap()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unreferenced_members_above_the_u16_limit_remain_valid() {
+    let members = vec![Vec::new(); 65536];
+    for symbols in [
+        vec![],
+        vec![
+            (b"last_addressable".to_vec(), 65534),
+            (b"first".to_vec(), 0),
+        ],
+    ] {
+        assert_eq!(
+            write("x.dll", &members, &symbols).unwrap(),
+            reference::write("x.dll", &members, &symbols).unwrap()
+        );
+    }
+}
+
+#[test]
+fn invalid_offsets_still_panic_before_member_number_errors() {
+    let members = vec![Vec::new(); 65536];
+    for invalid in [65536, usize::MAX] {
+        let symbols = vec![
+            (b"number_overflow".to_vec(), 65535),
+            (b"invalid".to_vec(), invalid),
+        ];
+        assert!(std::panic::catch_unwind(|| write("x.dll", &members, &symbols)).is_err());
+        assert!(
+            std::panic::catch_unwind(|| reference::write("x.dll", &members, &symbols)).is_err()
+        );
+    }
 }

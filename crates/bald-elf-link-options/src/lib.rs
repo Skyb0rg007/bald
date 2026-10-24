@@ -796,3 +796,6 @@ mod tests {
         assert_eq!(script_target("elf64-x86-64", None), "elf64-x86-64");
     }
 }
+
+#[cfg(test)]
+mod target_tests;

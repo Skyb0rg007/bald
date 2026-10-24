@@ -455,9 +455,7 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
             whole,
         } => {
             state.objects.extend(forced);
-            state
-                .archive_members
-                .extend(members.into_iter().map(ArchiveMember::Parsed));
+            state.archive_members.extend(members);
             if whole {
                 state.bitcode.extend(
                     bitcode
@@ -476,9 +474,7 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
         LoadedInput::WholeArchive(members) => state.objects.extend(members),
         LoadedInput::ObjcArchive(objc, rest) => {
             state.objects.extend(objc);
-            state
-                .archive_members
-                .extend(rest.into_iter().map(ArchiveMember::Parsed));
+            state.archive_members.extend(rest);
         }
     }
 }

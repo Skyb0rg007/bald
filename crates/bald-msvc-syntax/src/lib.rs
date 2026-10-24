@@ -153,6 +153,7 @@ impl Arena {
             &mut 262144,
         )
     }
+    #[allow(clippy::too_many_arguments)]
     fn render_type(
         &self,
         input: &str,
