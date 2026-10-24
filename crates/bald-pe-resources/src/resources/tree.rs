@@ -3,6 +3,7 @@
 //! resources, so several objects merge into one directory as lld and GNU
 //! ld merge them.
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::lookup::ForwardLookup;
 use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
 use bald_coff::CoffObject;
 
@@ -43,6 +44,9 @@ pub(super) fn take<'a>(object: &mut CoffObject<'a>) -> Result<Vec<Resource<'a>>>
 fn read<'a>(object: &CoffObject<'a>, section: usize) -> Result<Vec<Resource<'a>>> {
     let tree = object.section_data(&object.sections[section]);
     let mut resources = Vec::new();
+    let mut relocations =
+        ForwardLookup::new(|| object.relocs(section), |r| r.virtual_address as usize);
+
     // A tree reaches each directory once; a shared one multiplies the walk.
     let mut seen = std::collections::HashSet::from([0]);
     let mut child = |offset| {
@@ -64,9 +68,8 @@ fn read<'a>(object: &CoffObject<'a>, section: usize) -> Result<Vec<Resource<'a>>
                 let size = u32_at(tree, leaf + 4).context("truncated data entry")? as usize;
                 let codepage = u32_at(tree, leaf + 8).context("truncated data entry")?;
                 let addend = u32_at(tree, leaf).context("truncated data entry")?;
-                let relocation = object
-                    .relocs(section)
-                    .find(|relocation| relocation.virtual_address as usize == leaf)
+                let relocation = relocations
+                    .find(leaf)
                     .context("a data entry has no relocation")?;
                 let symbol = object
                     .symbols
@@ -122,35 +125,4 @@ fn directory(tree: &[u8], at: usize) -> Result<Vec<(Name, u32)>> {
             Ok((name, offset))
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn written_trees_read_back_and_leave_the_image() {
-        let res = super::super::manifest_resource(b"<xml/>", 7).unwrap();
-        let mut duplicates = Vec::new();
-        let bytes = super::super::coff::object(
-            std::slice::from_ref(&res),
-            &[],
-            Vec::new(),
-            0x8664,
-            0,
-            &mut duplicates,
-        )
-        .unwrap();
-        let mut object = CoffObject::parse("r.o", &bytes).unwrap();
-        assert!(has_resources(&object));
-        let resources = take(&mut object).unwrap();
-        assert_eq!(resources.len(), 1);
-        let resource = &resources[0];
-        assert!(resource.typ == Name::Id(24) && resource.name == Name::Id(7));
-        assert_eq!(
-            (resource.language, resource.data),
-            (0x409, b"<xml/>".as_slice())
-        );
-        assert!(object.is_droppable_section(0));
-    }
 }

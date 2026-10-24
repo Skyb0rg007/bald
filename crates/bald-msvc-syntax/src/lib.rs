@@ -140,9 +140,20 @@ impl Arena {
             self.node(t.kind, t.cv | cv)
         }
     }
+    // Each argument expansion creates at most 256 type/declarator frames.
+    // Charge branching in shared graphs rather than each linear frame.
     pub fn render(&self, input: &str, id: Id, name: &str, out: &mut String) -> Option<()> {
-        self.render_type(input, (id, 0), &Decl::Text(name), out, 0, false)
+        self.render_type(
+            input,
+            (id, 0),
+            &Decl::Text(name),
+            out,
+            0,
+            false,
+            &mut 262144,
+        )
     }
+    #[allow(clippy::too_many_arguments)]
     fn render_type(
         &self,
         input: &str,
@@ -151,6 +162,7 @@ impl Arena {
         out: &mut String,
         depth: usize,
         no_call: bool,
+        work: &mut usize,
     ) -> Option<()> {
         if depth > 256 || out.len() > 65536 {
             return None;
@@ -173,7 +185,7 @@ impl Arena {
                     if !no_space {
                         out.push(' ');
                     }
-                    name.emit(self, input, out, depth + 1)?;
+                    name.emit(self, input, out, depth + 1, work)?;
                 }
             }
             Kind::Pointer { inner, .. } => {
@@ -186,6 +198,7 @@ impl Arena {
                         out,
                         depth + 1,
                         true,
+                        work,
                     )?,
                     Kind::Array { .. } => self.render_type(
                         input,
@@ -194,20 +207,21 @@ impl Arena {
                         out,
                         depth + 1,
                         false,
+                        work,
                     )?,
-                    _ => self.render_type(input, (inner, 0), &p, out, depth + 1, false)?,
+                    _ => self.render_type(input, (inner, 0), &p, out, depth + 1, false, work)?,
                 }
             }
             Kind::Array { inner, dims } => {
                 let n = Decl::Array(dims, name);
-                self.render_type(input, (inner, cv), &n, out, depth + 1, false)?;
+                self.render_type(input, (inner, cv), &n, out, depth + 1, false, work)?;
             }
             Kind::Function { ret, .. } => {
                 let n = Decl::Function(id, no_call, name);
                 if let Some(r) = ret {
-                    self.render_type(input, (r, 0), &n, out, depth + 1, false)?;
+                    self.render_type(input, (r, 0), &n, out, depth + 1, false, work)?;
                 } else {
-                    n.emit(self, input, out, depth + 1)?;
+                    n.emit(self, input, out, depth + 1, work)?;
                 }
             }
         }
@@ -275,7 +289,14 @@ impl Decl<'_> {
             }
         }
     }
-    fn emit(&self, a: &Arena, input: &str, out: &mut String, depth: usize) -> Option<()> {
+    fn emit(
+        &self,
+        a: &Arena,
+        input: &str,
+        out: &mut String,
+        depth: usize,
+        work: &mut usize,
+    ) -> Option<()> {
         if depth > 256 || out.len() > 65536 {
             return None;
         }
@@ -312,7 +333,7 @@ impl Decl<'_> {
                     {
                         out.push(' ');
                     }
-                    n.emit(a, input, out, depth + 1)?;
+                    n.emit(a, input, out, depth + 1, work)?;
                 }
             }
             Self::Wrapped(call, n) => {
@@ -323,11 +344,11 @@ impl Decl<'_> {
                 {
                     out.push(' ');
                 }
-                n.emit(a, input, out, depth + 1)?;
+                n.emit(a, input, out, depth + 1, work)?;
                 out.push(')');
             }
             Self::Array(dims, n) => {
-                n.emit(a, input, out, depth + 1)?;
+                n.emit(a, input, out, depth + 1, work)?;
                 for d in &a.dims[dims.range()] {
                     out.push('[');
                     if *d != 0 {
@@ -353,16 +374,30 @@ impl Decl<'_> {
                         out.push(' ');
                     }
                 }
-                n.emit(a, input, out, depth + 1)?;
+                n.emit(a, input, out, depth + 1, work)?;
                 out.push('(');
                 if void {
                     out.push_str("void");
                 }
+                let count = args.range().len();
+                if count > *work {
+                    *work = 0;
+                    return None;
+                }
+                *work -= count;
                 for (i, id) in a.args[args.range()].iter().enumerate() {
                     if i != 0 {
                         out.push_str(", ");
                     }
-                    a.render_type(input, (*id, 0), &Self::Text(""), out, depth + 1, false)?;
+                    a.render_type(
+                        input,
+                        (*id, 0),
+                        &Self::Text(""),
+                        out,
+                        depth + 1,
+                        false,
+                        work,
+                    )?;
                 }
                 out.push(')');
                 out.push_str(cv_text(suffix.cv));
@@ -543,3 +578,6 @@ pub fn operator(code: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests;
