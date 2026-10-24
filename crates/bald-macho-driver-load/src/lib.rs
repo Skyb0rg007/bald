@@ -328,7 +328,7 @@ fn load_resolved_inputs<'link>(
 ) -> Result<Vec<LoadedInput<'link>>> {
     // Collection remains ordered: first definition wins and section layout
     // follows command-line order even though parsing happens in parallel.
-    par_collect_ok(paths.par_iter().map(|(path, whole, weak)| {
+    let mut loaded = par_collect_ok(paths.par_iter().map(|(path, whole, weak)| {
         load_resolved_input(
             input_context,
             path,
@@ -338,7 +338,36 @@ fn load_resolved_inputs<'link>(
             objc_load,
             diagnostics,
         )
-    }))
+    }))?;
+    // A repeated archive denotes the same member inventory. In particular,
+    // -ObjC and force-load must not inject its strong definitions twice.
+    // Ordinary lazy archives retain their existing ordered resolution route.
+    if objc_load || paths.iter().any(|(_, whole, _)| *whole) {
+        let mut seen = FxHashMap::default();
+        for index in 0..loaded.len() {
+            if matches!(
+                loaded[index],
+                LoadedInput::Object(_) | LoadedInput::Bitcode(..) | LoadedInput::Dylib(..)
+            ) {
+                continue;
+            }
+            // LLD keys repeated archives by their resolved spelling: a
+            // distinct symlink path remains a distinct input occurrence.
+            let identity = &paths[index].0;
+            if let Some(&previous) = seen.get(identity) {
+                let duplicate =
+                    std::mem::replace(&mut loaded[index], LoadedInput::Archive(Vec::new()));
+                // A later force_load upgrades the first occurrence in place,
+                // retaining its precedence relative to intervening dylibs.
+                if paths[index].1 {
+                    loaded[previous] = duplicate;
+                }
+            } else {
+                seen.insert(identity, index);
+            }
+        }
+    }
+    Ok(loaded)
 }
 
 fn load_resolved_input<'link>(

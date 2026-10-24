@@ -77,13 +77,39 @@ pub fn extract_archive_members_cached<'link>(
         // could never select a member, and dropping it from the queue keeps
         // the relative order of the rest, so the selection is unchanged.
         let id_of = |name: &ArchiveName<'_>| ids.get(name).copied();
+        let dispatcher = id_of(&ArchiveName::new(b"_objc_msgSend"));
+        // Only archives offering the dispatcher need this synthetic-demand
+        // policy. Explicit selector definitions retain ordinary resolution.
+        let local_selectors: FxHashMap<ArchiveName<'_>, ()> = if dispatcher.is_some() {
+            objects
+                .iter()
+                .flat_map(|object| {
+                    object.symbols.iter().filter_map(|symbol| {
+                        let name = object.sym_name(symbol);
+                        (symbol.is_ext()
+                            && symbol.is_defined_sect()
+                            && name.starts_with(b"_objc_msgSend$"))
+                        .then(|| (ArchiveName::new(name), ()))
+                    })
+                })
+                .collect()
+        } else {
+            FxHashMap::default()
+        };
+        let demand_id = |name: &ArchiveName<'_>| {
+            id_of(name).or_else(|| {
+                dispatcher.filter(|_| {
+                    name.bytes.starts_with(b"_objc_msgSend$") && !local_selectors.contains_key(name)
+                })
+            })
+        };
         let mut member_ids: Vec<Option<bald_archive_providers::Symbols<usize>>> = member_symbols
             .par_iter()
             .zip(member_defined)
             .map(|(symbols, defined)| {
                 Some(bald_archive_providers::Symbols {
                     defined,
-                    undefined: symbols.undefined.iter().filter_map(id_of).collect(),
+                    undefined: symbols.undefined.iter().filter_map(demand_id).collect(),
                 })
             })
             .collect();
@@ -93,12 +119,12 @@ pub fn extract_archive_members_cached<'link>(
                 let symbols = bald_macho_load_types::macho_archive_symbols(object);
                 (
                     symbols.defined.iter().filter_map(id_of).collect(),
-                    symbols.undefined.iter().filter_map(id_of).collect(),
+                    symbols.undefined.iter().filter_map(demand_id).collect(),
                 )
             })
             .collect();
         let roots: Vec<usize> = (link_roots.iter())
-            .filter_map(|&root| id_of(&ArchiveName::new(root)))
+            .filter_map(|&root| demand_id(&ArchiveName::new(root)))
             .chain(
                 object_ids
                     .iter()

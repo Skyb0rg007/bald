@@ -225,6 +225,22 @@ pub fn order(
                         files.get(source_b.0).copied(),
                     )
                     .then_with(|| {
+                        if !group.pattern_order {
+                            return std::cmp::Ordering::Equal;
+                        }
+                        let Some(spec) = &group.patterns else {
+                            return std::cmp::Ordering::Equal;
+                        };
+                        let pattern = |name, source: (usize, usize)| {
+                            let source = files
+                                .get(source.0)
+                                .or_else(|| files.first())
+                                .map_or_else(|| "".into(), |file| file.origin.source(file.name));
+                            bald_script_pattern_order::index(spec, source, name)
+                        };
+                        pattern(an, source_a).cmp(&pattern(bn, source_b))
+                    })
+                    .then_with(|| {
                         let kind = group.patterns.as_ref().map_or(group.kind, |spec| {
                             let source = files
                                 .get(source_a.0)
@@ -242,7 +258,11 @@ pub fn order(
                     SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
                 )
             {
-                tree_order(&mut indices, compare);
+                if group.pattern_order {
+                    indices.sort_by(compare);
+                } else {
+                    tree_order(&mut indices, compare);
+                }
             } else {
                 indices.sort_by(compare);
             }
@@ -438,6 +458,79 @@ pub fn tree_order<T: Copy>(items: &mut [T], order: impl Fn(&T, &T) -> std::cmp::
         node = children[top].1;
     }
     items.copy_from_slice(&out);
+}
+
+/// Classify each LLD pattern once, then sort compact indices instead of
+/// repeatedly matching selectors or moving full contribution records.
+pub fn sort_pattern_contributions<'link, T>(
+    items: &mut [T],
+    spec: &bald_script_sections::InputSpec,
+    file_sort: FileSort,
+    descriptor: impl Fn(&T) -> (FileRef<'link>, &'link [u8], u64),
+) {
+    let mut patterns: Vec<usize> = items
+        .iter()
+        .map(|item| {
+            let (file, name, _) = descriptor(item);
+            bald_script_pattern_order::index(spec, file.origin.source(file.name), name)
+                .unwrap_or(usize::MAX)
+        })
+        .collect();
+    let mut indices: Vec<usize> = (0..items.len()).collect();
+    indices.sort_by(|&a, &b| {
+        let (af, an, aa) = descriptor(&items[a]);
+        let (bf, bn, ba) = descriptor(&items[b]);
+        compare_file_sources(file_sort, Some(af), Some(bf))
+            .then_with(|| patterns[a].cmp(&patterns[b]))
+            .then_with(|| {
+                let kind = spec
+                    .pattern_sorts
+                    .get(patterns[a])
+                    .map_or(spec.sort, |&(kind, _)| kind);
+                compare_sections(kind, (an, aa), (bn, ba))
+            })
+    });
+    // Reuse the classification array as the inverse permutation, applying
+    // it in linear time without a second copy of the large records.
+    for (new, &old) in indices.iter().enumerate() {
+        patterns[old] = new;
+    }
+    for i in 0..items.len() {
+        while patterns[i] != i {
+            let next = patterns[i];
+            items.swap(i, next);
+            patterns.swap(i, next);
+        }
+    }
+}
+
+/// Compare script contributors while preserving each frontend's pattern policy.
+#[inline]
+pub fn compare_contributions(
+    spec: Option<&bald_script_sections::InputSpec>,
+    file_sort: FileSort,
+    pattern_order: bool,
+    kind: SortKind,
+    a: (FileRef<'_>, &[u8], u64),
+    b: (FileRef<'_>, &[u8], u64),
+) -> std::cmp::Ordering {
+    compare_file_sources(file_sort, Some(a.0), Some(b.0))
+        .then_with(|| {
+            if !pattern_order {
+                return std::cmp::Ordering::Equal;
+            }
+            let spec = spec.unwrap();
+            let pattern = |file: FileRef<'_>, name: &[u8]| {
+                bald_script_pattern_order::index(spec, file.origin.source(file.name), name)
+            };
+            pattern(a.0, a.1).cmp(&pattern(b.0, b.1))
+        })
+        .then_with(|| {
+            let kind = spec.map_or(kind, |spec| {
+                bald_script_pattern_order::kind(spec, a.0.origin.source(a.0.name), a.1)
+            });
+            compare_sections(kind, (a.1, a.2), (b.1, b.2))
+        })
 }
 
 #[cfg(test)]

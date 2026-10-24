@@ -30,7 +30,7 @@ pub fn mixed(spec: &InputSpec) -> bool {
         .any(|&(kind, _)| kind != spec.sort)
 }
 
-pub fn kind(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> SortKind {
+pub fn index(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> Option<usize> {
     spec.sections
         .iter()
         .enumerate()
@@ -41,6 +41,11 @@ pub fn kind(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> SortKind {
                     .scopes()
                     .is_none_or(|scope| scope.section_matches(*index, source))
         })
-        .and_then(|(index, _)| spec.pattern_sorts.get(index))
+        .map(|(index, _)| index)
+}
+
+pub fn kind(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> SortKind {
+    index(spec, source, name)
+        .and_then(|index| spec.pattern_sorts.get(index))
         .map_or(spec.sort, |&(kind, _)| kind)
 }

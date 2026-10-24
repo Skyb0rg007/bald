@@ -119,6 +119,15 @@ pub fn definitions(
             }
         }
     }
+    definitions
+}
+
+pub fn add_objc_dispatcher(
+    definitions: &mut Definitions,
+    objects: &[MachoObject],
+    object_names: &ObjectNames,
+    names: &NameTable,
+) {
     // Selector stubs synthesize a call to the dispatcher. When it is defined
     // locally, a live selector call must retain it even with export filtering.
     if let Some(dispatcher) = names.find(b"_objc_msgSend")
@@ -136,7 +145,6 @@ pub fn definitions(
             }
         }
     }
-    definitions
 }
 
 pub fn unwind_edges(objects: &[MachoObject]) -> Edges {

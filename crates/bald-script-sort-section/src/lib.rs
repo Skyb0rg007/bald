@@ -9,6 +9,7 @@ use bald_script_sections::{Command, SecCommand, Sections, SortKind};
 use bald_symbol_pattern::Pattern;
 
 pub fn apply(sections: &mut Sections, by_alignment: bool) {
+    let lld = sections.lld;
     let by = if by_alignment {
         SortKind::ByAlignment
     } else {
@@ -27,8 +28,9 @@ pub fn apply(sections: &mut Sections, by_alignment: bool) {
                 spec.pattern_sorts
                     .resize(spec.sections.len(), (spec.sort, spec.sort_none));
             }
+            let all_none = spec.pattern_sorts.iter().all(|&(_, none)| none);
             for (pattern, (kind, none)) in spec.sections.iter().zip(&mut spec.pattern_sorts) {
-                if *none
+                if *none && (lld || all_none)
                     || matches!(pattern, Pattern::Exact(name) if name == ".init" || name == ".fini")
                 {
                     continue;

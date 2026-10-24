@@ -164,6 +164,7 @@ pub struct SortedInputs {
     pub range: std::ops::Range<usize>,
     pub kind: bald_script_sections::SortKind,
     pub patterns: Option<Box<bald_script_sections::InputSpec>>,
+    pub pattern_order: bool,
     pub files: bald_script_sections::FileSort,
     pub keys: Vec<ScriptInputKey>,
 }

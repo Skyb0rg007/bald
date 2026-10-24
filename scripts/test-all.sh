@@ -114,7 +114,8 @@ for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py
              test-correctness-explicit-format.py test-correctness-f204.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
              test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
-             test-correctness-fifth-search.py test-correctness-fifth-output.py; do
+             test-correctness-fifth-search.py test-correctness-fifth-output.py \
+             test-correctness-current-fifth-ten.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
 done
 uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1

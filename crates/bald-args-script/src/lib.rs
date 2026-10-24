@@ -743,6 +743,7 @@ fn replace_layout(
     if elf.linking.orphan_handling == bald_args_elf::OrphanHandling::Discard {
         layout.set_discard_orphans();
     }
+    layout.lld = elf.linking.ld_lld;
     if let order @ (bald_args_elf::SectionOrder::SortByName
     | bald_args_elf::SectionOrder::SortByAlignment) = &elf.layout.section_order
     {
@@ -751,7 +752,6 @@ fn replace_layout(
             *order == bald_args_elf::SectionOrder::SortByAlignment,
         );
     }
-    layout.lld = elf.linking.ld_lld;
     elf.script.script_sections = Some(std::sync::Arc::new(layout));
     Ok(())
 }

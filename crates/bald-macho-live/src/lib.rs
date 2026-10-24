@@ -69,6 +69,7 @@ pub fn compute_reusing(
 ) -> LiveSections {
     let mut definitions = graph::definitions(objects, object_names, names);
     definitions.add_aliases(aliases, names);
+    graph::add_objc_dispatcher(&mut definitions, objects, object_names, names);
     let (roots, commons, private_common) = roots::collect(
         objects,
         root_candidates,
@@ -115,6 +116,28 @@ pub fn compute_reusing(
             .iter()
             .map(|taken| taken.load(Ordering::Relaxed))
             .collect();
+        // A synthesized selector call demands the dispatcher alias as well as
+        // its atom. Otherwise export filtering drops the alias after GC.
+        if aliases.iter().any(|(_, alias)| alias == "_objc_msgSend")
+            && let Some(dispatcher) = names.find(b"_objc_msgSend")
+            && objects.iter().enumerate().any(|(oi, object)| {
+                object.symbols.iter().enumerate().any(|(si, symbol)| {
+                    if !symbol.is_undef()
+                        || symbol.is_stab()
+                        || !object.sym_name(symbol).starts_with(b"_objc_msgSend$")
+                    {
+                        return false;
+                    }
+                    let name = object_names.get(
+                        bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si),
+                    );
+                    referenced[name.index()]
+                        && definitions.get(name.index()) == definitions.get(dispatcher.index())
+                })
+            })
+        {
+            referenced[dispatcher.index()] = true;
+        }
         // Commons have no atom. Preserve their canonical names, and every
         // intermediate alias, when anything live refers to an alias chain.
         loop {

@@ -6,7 +6,7 @@ use bald_layout_bin_names::{empty_output_type, linker_made_type};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_flags::name_flags;
-use bald_layout_script_input_order::{compare_sections, init_priority_of, tree_order};
+use bald_layout_script_input_order::{init_priority_of, tree_order};
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_types::{
     LinkerMade, OutSecs, ReplayOut, ScriptInputKey, ScriptItem, ScriptOrderGroup, ScriptSecPlan,
@@ -52,22 +52,6 @@ impl ContribRank {
         }
     }
 }
-/// GNU ld's order between the files of two sections under `SORT(*)`: by
-/// archive name (or file name), then by member name.
-#[inline]
-fn compare_files(
-    files: &[FileRef],
-    sort: FileSort,
-    a: &Contrib<'_>,
-    b: &Contrib<'_>,
-) -> std::cmp::Ordering {
-    bald_layout_script_input_order::compare_file_sources(
-        sort,
-        files.get(a.section.file().index()).copied(),
-        files.get(b.section.file().index()).copied(),
-    )
-}
-
 /// Replay bodies at zero, retaining INSERT offsets and deferring replacing
 /// scripts to their address walk. Optionally rebase COMMON onto its block.
 pub fn replay_all(
@@ -332,7 +316,8 @@ pub fn apply_script_order(
     let specs = bald_script_pattern_order::specs(sc);
     for rank in 0..nspecs {
         let spec = InputSpecId::from_usize_unchecked(rank);
-        let mixed = specs[rank].is_some_and(bald_script_pattern_order::mixed);
+        let pattern_order = sc.lld && specs[rank].is_some_and(|spec| spec.sections.len() > 1);
+        let mixed = pattern_order || specs[rank].is_some_and(bald_script_pattern_order::mixed);
         let (kind, file_sort) = (sc.sort_kind(spec), sc.file_sort(spec));
         if !mixed && kind == SortKind::None && file_sort == FileSort::None && !commons {
             continue;
@@ -340,19 +325,14 @@ pub fn apply_script_order(
         let range = ends[rank] as usize..ends[rank + 1] as usize;
         // Sorted files come first; the section order applies within each.
         let order = |a: &Contrib<'_>, b: &Contrib<'_>| {
-            let kind = if mixed {
-                bald_script_pattern_order::kind(
-                    specs[rank].unwrap(),
-                    files[a.section.file().index()]
-                        .origin
-                        .source(files[a.section.file().index()].name),
-                    a.name,
-                )
-            } else {
-                kind
-            };
-            compare_files(files, file_sort, a, b)
-                .then_with(|| compare_sections(kind, (a.name, a.align), (b.name, b.align)))
+            bald_layout_script_input_order::compare_contributions(
+                mixed.then(|| specs[rank].unwrap()),
+                file_sort,
+                pattern_order,
+                kind,
+                (files[a.section.file().index()], a.name, a.align),
+                (files[b.section.file().index()], b.name, b.align),
+            )
         };
         let bucket = &mut sorted[range];
         let priorities_mix = matches!(
@@ -367,7 +347,16 @@ pub fn apply_script_order(
             if commons {
                 bucket.sort_by_key(source_key);
             }
-            tree_order(bucket, order);
+            if pattern_order {
+                bald_layout_script_input_order::sort_pattern_contributions(
+                    bucket,
+                    specs[rank].unwrap(),
+                    file_sort,
+                    |c| (files[c.section.file().index()], c.name, c.align),
+                );
+            } else {
+                tree_order(bucket, order);
+            }
         } else if commons {
             bucket.sort_by(|a, b| order(a, b).then_with(|| source_key(a).cmp(&source_key(b))));
         } else {
@@ -625,7 +614,8 @@ pub fn apply_script_order(
                     if Some(spec.rank) == common_rank {
                         items.push(ScriptItem::Commons { align: 1, size: 0 });
                     }
-                    if sc.sort_kind(spec.rank) == SortKind::None
+                    if !(sc.lld && spec.sections.len() > 1)
+                        && sc.sort_kind(spec.rank) == SortKind::None
                         && sc.file_sort(spec.rank) == FileSort::None
                     {
                         order_groups.push(ScriptOrderGroup::Unsorted(begin..items.len()));
@@ -643,7 +633,9 @@ pub fn apply_script_order(
                         order_groups.push(ScriptOrderGroup::Sorted(Box::new(SortedInputs {
                             range: begin..items.len(),
                             kind: sc.sort_kind(spec.rank),
-                            patterns: bald_script_pattern_order::mixed(spec)
+                            pattern_order: sc.lld,
+                            patterns: (bald_script_pattern_order::mixed(spec)
+                                || sc.lld && spec.sections.len() > 1)
                                 .then(|| Box::new(spec.clone())),
                             files: sc.file_sort(spec.rank),
                             keys,
