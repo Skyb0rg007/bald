@@ -47,3 +47,49 @@ fn concurrent_links_of_one_output_get_their_own_working_files() {
     let third = Staging::default();
     assert_eq!(third.working_path(&path).unwrap(), a);
 }
+
+#[cfg(unix)]
+#[test]
+fn barrier_claims_survive_aliases_failed_claimants_and_clones() {
+    let directory = tempfile::tempdir().unwrap();
+    let alias = directory.path().join("alias");
+    std::os::unix::fs::symlink(directory.path(), &alias).unwrap();
+    let barrier = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let barrier = &barrier;
+                let parent = if i % 2 == 0 {
+                    directory.path().to_owned()
+                } else {
+                    alias.clone()
+                };
+                scope.spawn(move || {
+                    let staging = Staging::default();
+                    let path = parent.join("out");
+                    let working = staging.working_path(&path).unwrap();
+                    assert_eq!(working.parent(), Some(parent.as_path()));
+                    barrier.wait(); // All claims must coexist, including unwritten/failed ones.
+                    (staging, working.file_name().unwrap().to_owned())
+                })
+            })
+            .collect();
+        let held: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let names: std::collections::HashSet<_> = held.iter().map(|(_, name)| name).collect();
+        assert_eq!(names.len(), 8);
+        let survivor = held[0].0.clone();
+        let name = held[0].1.clone();
+        drop(held);
+        let next = Staging::default();
+        let working = next.working_path(&directory.path().join("out")).unwrap();
+        assert_ne!(working.file_name().unwrap(), name);
+        drop(next);
+        drop(survivor);
+    });
+    let next = Staging::default();
+    let path = directory.path().join("out");
+    assert_eq!(
+        next.working_path(&path).unwrap(),
+        crate::working_path_of(&path, std::process::id()).unwrap()
+    );
+}
