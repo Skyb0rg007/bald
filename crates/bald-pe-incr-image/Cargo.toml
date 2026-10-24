@@ -13,3 +13,7 @@ twox-hash.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "read"
+harness = false

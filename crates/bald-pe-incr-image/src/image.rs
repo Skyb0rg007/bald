@@ -88,8 +88,16 @@ impl<'a> Image<'a> {
         }
         let first = at / PAGE;
         let last = end.div_ceil(PAGE);
-        if (first..last).all(|p| !self.pages.contains_key(&p)) && end <= self.base.len() {
-            return Some(Cow::Borrowed(&self.base[at..end]));
+        if end <= self.base.len() {
+            let untouched = self.pages.is_empty()
+                || if last - first <= 1 {
+                    (first..last).all(|p| !self.pages.contains_key(&p))
+                } else {
+                    self.pages.range(first..last).next().is_none()
+                };
+            if untouched {
+                return Some(Cow::Borrowed(&self.base[at..end]));
+            }
         }
         let mut out = Vec::with_capacity(len);
         let mut pos = at;
