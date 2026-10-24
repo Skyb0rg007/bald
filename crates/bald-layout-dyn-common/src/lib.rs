@@ -71,9 +71,7 @@ pub fn dynamic_symbol_hashes(name: &[u8], style: HashStyle) -> (u32, u32) {
             let mut gnu: u32 = 5381;
             for &b in name {
                 elf = (elf << 4).wrapping_add(b as u32);
-                let high = elf & 0xf000_0000;
-                elf ^= high >> 24;
-                elf &= !high;
+                elf = (elf & 0x0fff_ffff) ^ ((elf >> 24) & 0xf0);
                 gnu = gnu.wrapping_mul(33).wrapping_add(b as u32);
             }
             (elf, gnu)
