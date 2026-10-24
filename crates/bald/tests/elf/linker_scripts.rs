@@ -3953,3 +3953,35 @@ fn contents(exe: &Path, section: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+#[test]
+fn implicit_script_promotes_shared_defsym_chains_in_dependency_order() {
+    if !x86_64_host() {
+        return;
+    }
+    for count in [1, 64, 512] {
+        let mut t = TestDir::new();
+        t.compile("read.s", ".globl _start\n_start: mov $readback,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+        let mut text = String::from("root = 42;\nreadback = a0;\n");
+        for i in 0..count {
+            text.push_str(&format!("ASSERT(a{i} == 42, \"alias mismatch\");\n"));
+        }
+        let script = write_file(&t, "aliases.lds", &text);
+        let mut args: Vec<String> = (0..count)
+            .map(|i| {
+                let target = if i + 1 == count {
+                    "root".into()
+                } else {
+                    format!("a{}", i + 1)
+                };
+                format!("--defsym=a{i}={target}")
+            })
+            .collect();
+        args.push(script.to_str().unwrap().into());
+        let refs: Vec<_> = args.iter().map(String::as_str).collect();
+        let image = t.link_ok(&refs);
+        assert_eq!(symbol_value(&image, "a0"), Some(42));
+        assert_eq!(symbol_value(&image, &format!("a{}", count - 1)), Some(42));
+        assert_eq!(run(&image).status.code(), Some(42));
+    }
+}

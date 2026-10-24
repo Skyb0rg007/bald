@@ -41,44 +41,78 @@ pub fn implicit_assignments(
         .into_iter()
         .map(|(name, ..)| name)
         .collect();
+    // One alias cannot have an intermediate dependency. Move its strings into
+    // the assignment instead of building traversal tables and cloning them.
+    if let [(name, target)] = aliases.as_slice() {
+        if !assigned.contains(name.as_str())
+            && assigned.contains(target.as_str())
+            && reads.contains(&name.as_str())
+        {
+            let (name, target) = aliases.pop().unwrap();
+            return vec![Assign {
+                id: AssignId::from_u32(0),
+                name,
+                expr: Expr::Sym(target),
+                provide: false,
+                hidden: false,
+            }];
+        }
+        return Vec::new();
+    }
     let by_name: rustc_hash::FxHashMap<_, _> = aliases
         .iter()
         .enumerate()
         .map(|(i, (name, _))| (name.as_str(), i))
         .collect();
-    let mut needed = rustc_hash::FxHashSet::default();
+    let mut roots = reads
+        .into_iter()
+        .filter(|name| !assigned.contains(*name))
+        .filter_map(|name| by_name.get(name).copied());
+    let Some(first) = roots.next() else {
+        return Vec::new();
+    };
+    // Each alias is visited at most once across all script reads. Visiting
+    // marks detect cycles; completed paths cache both successful promotion
+    // and unresolved/cyclic tails. Reuse the path allocation between roots.
+    // 0: unvisited, 1: visiting, 2: promoted, 3: unresolved.
+    let mut states = vec![0u8; aliases.len()];
+    let mut path = Vec::new();
     let mut assigns = Vec::new();
-    for mut name in reads {
-        let mut path = Vec::new();
-        let mut seen = rustc_hash::FxHashSet::default();
-        while !assigned.contains(name) {
-            let Some(&index) = by_name.get(name) else {
-                break;
-            };
-            if !seen.insert(index) {
-                break;
+    for mut index in std::iter::once(first).chain(roots) {
+        let promote = loop {
+            match states[index] {
+                2 => break true,
+                1 | 3 => break false,
+                _ => {}
             }
+            states[index] = 1;
             path.push(index);
-            name = &aliases[index].1;
-        }
-        if assigned.contains(name) {
-            for index in path.into_iter().rev() {
-                if needed.insert(index) {
-                    let (name, target) = &aliases[index];
-                    assigns.push(Assign {
-                        id: AssignId::from_u32(0),
-                        name: name.clone(),
-                        expr: Expr::Sym(target.clone()),
-                        provide: false,
-                        hidden: false,
-                    });
-                }
+            let target = aliases[index].1.as_str();
+            if assigned.contains(target) {
+                break true;
+            }
+            let Some(&next) = by_name.get(target) else {
+                break false;
+            };
+            index = next;
+        };
+        for index in path.drain(..).rev() {
+            states[index] = if promote { 2 } else { 3 };
+            if promote {
+                let (name, target) = &aliases[index];
+                assigns.push(Assign {
+                    id: AssignId::from_u32(0),
+                    name: name.clone(),
+                    expr: Expr::Sym(target.clone()),
+                    provide: false,
+                    hidden: false,
+                });
             }
         }
     }
     let mut index = 0;
     aliases.retain(|_| {
-        let promote = needed.contains(&index);
+        let promote = states[index] == 2;
         index += 1;
         !promote
     });
