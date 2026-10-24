@@ -168,6 +168,8 @@ uv run --managed-python --script scripts/test-macho-link-audit.py target/release
 uv run --managed-python --script scripts/test-macho-link-followup.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-macho-backlog.py target/release/bald || exit 1
 python3 scripts/test-f112-tuples.py target/release/bald || exit 1
+python3 scripts/test-f109-cache.py target/release/bald || exit 1
+python3 scripts/test-pe-cache-generation.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z6-macho.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-last-ten-macho.py target/release/bald || exit 1
 echo
