@@ -57,7 +57,8 @@ fn utility(next: &mut u32) -> Result<u32> {
 pub fn order(input: Input<'_, '_>) -> Result<Vec<InputSectionId>> {
     let mut nodes = Vec::<Node>::new();
     let mut sections = FxHashMap::default();
-    let mut names = FxHashMap::<Vec<u8>, Vec<usize>>::default();
+    // Input symbol bytes outlive the index; aliases need no owned key copy.
+    let mut names = FxHashMap::<&[u8], Vec<usize>>::default();
     for (fi, file) in input.files.iter().enumerate() {
         for (si, symbol) in file.symbols.iter().enumerate() {
             if symbol.sym_type() == STT_SECTION || file.sym_name(symbol).is_empty() {
@@ -98,7 +99,7 @@ pub fn order(input: Input<'_, '_>) -> Result<Vec<InputSectionId>> {
                 index
             });
             names
-                .entry(root(file.sym_name(symbol)).to_vec())
+                .entry(root(file.sym_name(symbol)))
                 .or_default()
                 .push(index);
         }
