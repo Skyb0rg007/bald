@@ -71,6 +71,7 @@ fn bisect(nodes: &mut [usize], utilities: &[Vec<u32>], costs: &[f64]) {
         Vec::with_capacity(middle),
         Vec::with_capacity(nodes.len() - middle),
     ];
+    let mut next = Vec::with_capacity(nodes.len() - middle);
     loop {
         for bucket in &mut buckets {
             bucket.clear();
@@ -86,16 +87,20 @@ fn bisect(nodes: &mut [usize], utilities: &[Vec<u32>], costs: &[f64]) {
                 .sum();
             buckets[side].push((value, i));
         }
+        // Original node IDs are unique, so the tie break defines a total
+        // order without needing stable sort's temporary allocation.
         for bucket in &mut buckets {
-            bucket
-                .sort_by(|&(a, i), &(b, j)| b.total_cmp(&a).then_with(|| nodes[i].cmp(&nodes[j])));
+            bucket.sort_unstable_by(|&(a, i), &(b, j)| {
+                b.total_cmp(&a).then_with(|| nodes[i].cmp(&nodes[j]))
+            });
         }
         let mut changed = false;
         // Slots are visited in increasing order and only removed. A forward
         // list preserves that order with one allocation and constant-time
         // removal, avoiding a tree rebuild for every refinement round.
         let end = buckets[1].len();
-        let mut next: Vec<usize> = (1..=end).collect();
+        next.clear();
+        next.extend(1..=end);
         let mut head = 0;
         for &(left_gain, left) in &buckets[0] {
             let mut previous = None;
@@ -136,19 +141,25 @@ fn bisect(nodes: &mut [usize], utilities: &[Vec<u32>], costs: &[f64]) {
             break;
         }
     }
-    // Orient both halves by their earliest original input, keeping startup
-    // order meaningful despite the partition objective's symmetric halves.
-    let first = nodes.iter().enumerate().min_by_key(|(_, n)| **n).unwrap().0;
-    let first_side = sides[first];
-    let mut result: Vec<_> = nodes.iter().copied().zip(sides).collect();
-    result.sort_by_key(|&(node, side)| (side != first_side, node));
-    let split = result
-        .iter()
-        .take_while(|(_, side)| *side == first_side)
-        .count();
-    for (destination, (node, _)) in nodes.iter_mut().zip(result) {
-        *destination = node;
+    // Nodes enter in original input order: true at the root, and preserved
+    // by this stable partition for both recursive halves. The first node
+    // therefore orients the halves; no comparison sort is needed.
+    let first_side = sides[0];
+    let mut result = Vec::with_capacity(nodes.len());
+    for side in [first_side, 1 - first_side] {
+        result.extend(
+            nodes
+                .iter()
+                .zip(&sides)
+                .filter_map(|(&node, &bucket)| (bucket == side).then_some(node)),
+        );
     }
+    let split = if first_side == 0 {
+        middle
+    } else {
+        nodes.len() - middle
+    };
+    nodes.copy_from_slice(&result);
     let (left, right) = nodes.split_at_mut(split);
     for half in [left, right] {
         if should_bisect(half, utilities) {
