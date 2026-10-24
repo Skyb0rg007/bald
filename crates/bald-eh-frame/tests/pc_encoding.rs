@@ -13,7 +13,7 @@ fn unsigned_pc_relative_pc_begin_wraps_on_32_bit_targets() {
 fn target_width_and_byte_order_do_not_change_pc_relative_coordinates() {
     for big in [false, true] {
         for word in [4, 8] {
-            for base in [0, 0x10000, 0x7fff_ffff, 0xffff_fff0] {
+            for base in [0u64, 0x10000, 0x7fff_ffff, 0xffff_fff0] {
                 for delta in [0u32, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff] {
                     for signed in [false, true] {
                         let mut bytes = if big {
@@ -28,7 +28,7 @@ fn target_width_and_byte_order_do_not_change_pc_relative_coordinates() {
                         } else {
                             i64::from(delta)
                         };
-                        let expected = (base as u64).wrapping_add_signed(displacement);
+                        let expected = base.wrapping_add_signed(displacement);
                         let expected = if word == 4 {
                             expected & 0xffff_ffff
                         } else {
