@@ -78,7 +78,7 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
             load_thunks.insert(needed.symbol.clone(), thunk);
             text_size += 12;
             entries.push(Import {
-                needed,
+                needed: needed.clone(),
                 name_off,
                 thunk,
             });
@@ -92,7 +92,7 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
             iat,
             int,
             resolver,
-            name,
+            name: name.to_owned(),
             name_off,
             imports: entries,
         });

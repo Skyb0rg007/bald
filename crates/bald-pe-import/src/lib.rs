@@ -79,14 +79,14 @@ struct ImportPlan {
     hint_name_off: u64,
 }
 
-fn group(needed: &[Needed]) -> Vec<(String, Vec<Needed>)> {
-    // Group by DLL, preserving a deterministic (dll, symbol) order.
-    let mut by_dll: FxHashMap<String, Vec<Needed>> = FxHashMap::default();
+fn group(needed: &[Needed]) -> Vec<(&str, Vec<&Needed>)> {
+    // Borrow grouping keys and records; keep deterministic (dll, symbol) order.
+    let mut by_dll: FxHashMap<&str, Vec<&Needed>> = FxHashMap::default();
     for n in needed {
-        by_dll.entry(n.dll.clone()).or_default().push(n.clone());
+        by_dll.entry(n.dll.as_str()).or_default().push(n);
     }
     let mut groups: Vec<_> = by_dll.into_iter().collect();
-    groups.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    groups.sort_unstable_by(|left, right| left.0.cmp(right.0));
     for (_, imports) in &mut groups {
         imports.sort_by(|a, b| a.symbol.cmp(&b.symbol));
     }
@@ -94,7 +94,7 @@ fn group(needed: &[Needed]) -> Vec<(String, Vec<Needed>)> {
 }
 
 fn plan_at(
-    groups: &[(String, Vec<Needed>)],
+    groups: &[(&str, Vec<&Needed>)],
     dir_off: u64,
     dir_size: u64,
     ilt_off: u64,
@@ -115,7 +115,7 @@ fn plan_at(
         }
         iat_cur = add(iat_cur, entry)?; // null terminator
         dlls.push(DllPlan {
-            name: dll.clone(),
+            name: (*dll).to_owned(),
             ilt_off: dll_ilt_off,
             iat_off: dll_iat_off,
             name_rva_off: 0,
