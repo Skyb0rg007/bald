@@ -17,7 +17,7 @@ pub fn repair(
         let at = super::location(state, rva, len).ok_or("TLS directory exceeds the image")?;
         ranges.push((at + len as usize - 4, 4));
     }
-    if let Some(rva) = super::definition(state, &[b"_load_config_used", b"__load_config_used"]) {
+    if let Some(rva) = state.load_config() {
         let at = super::location(state, rva, 4).ok_or("load configuration exceeds the image")?;
         let size = u64::from(super::read32(image, at)?);
         // Fixed placement does not permit Size to read through the next input.

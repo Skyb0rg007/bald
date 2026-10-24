@@ -219,6 +219,23 @@ impl<'proof> State<'proof> {
             .filter(|resolved| *resolved != Resolved::Gone)
     }
 
+    /// Loader roots do not follow weak external fallback bindings.
+    pub fn load_config(&self) -> Option<u64> {
+        let name: &[u8] = if self.machine == 0x14c {
+            b"__load_config_used"
+        } else {
+            b"_load_config_used"
+        };
+        let key = name_key(name);
+        if self.weak_default(key) || self.weak_binding(key) {
+            return None;
+        }
+        match self.resolve_key(key) {
+            Some(Resolved::Defined { rva, .. }) => Some(rva),
+            _ => None,
+        }
+    }
+
     pub fn weak_binding(&self, key: u128) -> bool {
         self.added
             .binary_search_by_key(&key, |row| row.key)

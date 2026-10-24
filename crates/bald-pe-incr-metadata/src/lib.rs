@@ -148,7 +148,7 @@ pub fn rewrite(
     } else {
         directory(image, headers, 9, 0, 0)?;
     }
-    let config = definition(state, &[b"_load_config_used", b"__load_config_used"]);
+    let config = state.load_config();
     let size = if let Some(rva) = config {
         let at = location(state, rva, 4).ok_or("the load configuration is outside the image")?;
         let size = read32(image, at)?;

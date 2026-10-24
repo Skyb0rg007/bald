@@ -394,7 +394,7 @@ fn link_output<'a>(
         &HeaderInputs {
             options: bald_pe_write_headers::header_options(
                 opts,
-                opts.no_seh || security.no_seh(&symbols),
+                opts.no_seh || security.no_seh(load_config[0] != 0),
             ),
             dos_stub: opts.dos_stub.as_deref(),
             output_sections: &prepared.outsecs,
@@ -453,7 +453,7 @@ fn link_output<'a>(
         },
         &mut warnings,
     );
-    image::finish(&mut file, opts, &prepared, &symbols, &mut warnings);
+    image::finish(&mut file, objects, opts, &prepared, &symbols, &mut warnings);
     phase("pe-image");
     let (map, msvc_map) = bald_pe_map::maps(
         objects,
@@ -562,17 +562,11 @@ fn link_output<'a>(
         });
         Ok((pdb, recorded))
     })?;
-    // Load-config Size feeds the optional header, even without /GUARD:CF.
-    // Protect the resolved field, including weak/directive aliases, so changing
-    // it cannot bypass header generation on a data-only patch.
-    let protected = symbols
-        .definitions
-        .get(b"_load_config_used".as_slice())
-        .or_else(|| symbols.definitions.get(b"__load_config_used".as_slice()))
-        .map(|def| {
-            let section = &prepared.outsecs[def.out.index()];
-            (section.file_off + def.rva - section.rva) as usize
-        });
+    // Protect the selected loader root's Size against data-only patches.
+    let protected = security::config_definition(objects, prepared.i386, &symbols).map(|def| {
+        let section = &prepared.outsecs[def.out.index()];
+        (section.file_off + def.rva - section.rva) as usize
+    });
     let pseudo_state = if recorded.is_some() {
         pseudo_relocs.snapshot(&prepared, pseudo_owned)?
     } else {

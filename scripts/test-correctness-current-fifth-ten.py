@@ -37,6 +37,13 @@ macho = support('current_macho_support', 'test-macho-link-followup.py')
 from reference_lld import reference_lld
 from correctness_elf_support import Elf
 
+def selector_shape(path):
+    image = macho.Image(path)
+    methods = image.sections.get(('__TEXT', '__objc_methname'))
+    strings = b'' if methods is None else image.data[methods[2]:methods[2]+methods[1]]
+    stubs = image.sections.get(('__TEXT', '__objc_stubs'))
+    return set(strings.rstrip(b'\0').split(b'\0')), stubs[1] if stubs else 0
+
 @unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
                      'requires x86-64 Linux reference toolchains')
 class Notes(unittest.TestCase):
@@ -102,7 +109,7 @@ class MachoCases(macho.Followup):
             archive = self.directory/'dispatcher.a'
             archive.unlink(missing_ok=True)
             self.assertEqual(self.tool('llvm-ar', 'rcs', archive, strong).returncode, 0)
-            for provider, aliasflags in [([strong], []), ([archive], []), ([weak, strong], []),
+            for provider, aliasflags in [([strong], []), ([weak], []), ([archive], []), ([weak, strong], []),
                                          ([alias], ['-alias', '_implementation', '_objc_msgSend']),
                                          ([dylib], []), ([strong], [])]:
                 for override in [[], [explicit]]:
@@ -115,18 +122,28 @@ class MachoCases(macho.Followup):
                         ref = self.link(arch, ref_inputs, flags, reference=True)
                         warm = self.link(arch, inputs, [*flags, '--stats'], cache=True)
                         fresh = self.link(arch, inputs, flags)
-                        def shape(path):
-                            image = macho.Image(path)
-                            methods = image.sections.get(('__TEXT', '__objc_methname'))
-                            strings = b'' if methods is None else image.data[methods[2]:methods[2]+methods[1]]
-                            stubs = image.sections.get(('__TEXT', '__objc_stubs'))
-                            return set(strings.rstrip(b'\0').split(b'\0')), stubs[1] if stubs else 0
-                        self.assertEqual(shape(warm), shape(ref), (arch, provider, override, gc))
-                        self.assertEqual(shape(warm), shape(fresh))
+                        self.assertEqual(selector_shape(warm), selector_shape(ref), (arch, provider, override, gc))
+                        self.assertEqual(selector_shape(warm), selector_shape(fresh))
                         if override:
                             image = macho.Image(warm)
                             self.assertEqual(image.read(image.symbols['_objc_msgSend$first'], '<I' if arch=='arm64' else '<B'),
                                              0xd65f03c0 if arch=='arm64' else 0xc3)
+
+        for arch in macho.ARCHES:
+            branch = 'bl' if arch == 'arm64' else 'callq'
+            caller = self.cc(arch, '.text\n.globl _func\n_func:'+branch+' "_objc_msgSend$edited"\nret\n.subsections_via_symbols\n')
+            provider = self.directory/'edited-dispatcher.o'
+            flags = ['-dead_strip', '-exported_symbol', '_func']
+            for weak in [False, True, False]:
+                current = self.cc(arch, '.text\n.globl _objc_msgSend\n'+('.weak_definition _objc_msgSend\n' if weak else '')+
+                                  '_objc_msgSend:ret\n.subsections_via_symbols\n')
+                provider.write_bytes(current.read_bytes())
+                inputs = [caller, provider]
+                reference = self.link(arch, inputs, flags, reference=True)
+                warm = self.link(arch, inputs, [*flags, '--stats'], cache=True)
+                fresh = self.link(arch, inputs, flags)
+                self.assertEqual(selector_shape(warm), selector_shape(reference))
+                self.assertEqual(selector_shape(warm), selector_shape(fresh))
 
     def test_f98_metadata_activation_and_archive_order(self):
         for arch in macho.ARCHES:
@@ -315,7 +332,7 @@ class ScriptSort(unittest.TestCase):
                         run([driver, '-T', script, *default, *objects, '-o', out], env)
                         elf = Elf(out); reference.append(elf.section_bytes(elf.sections['.out']))
                     for personality, threads in [(p, t) for p in [0, 1] for t in [1, 4]]:
-                        out = root/'warm'
+                        out = root/('warm-'+str(personality)+'-'+str(threads)+'-'+str(len(default) and default[0]))
                         driver = root/('ld' if personality == 0 else 'ld.lld')
                         result = run([driver, '--no-fork', '--stats', '--incremental',
                                       '--threads='+str(threads), '-T', script, *default,
@@ -586,6 +603,25 @@ class PeCases(pe.Edges):
                         self.assertEqual(image.directory(10)[1], fresh.directory(10)[1])
                         if actual[1]:
                             self.assertEqual(image.bytes(*actual), fresh.bytes(*fresh.directory(10)))
+
+        for arch in pe.ARCHES:
+            good = '__load_config_used' if arch == 'i686' else '_load_config_used'
+            for generation, weak in enumerate([False, True, True, False]):
+                alias = self.cc('aliased-configuration', '.section .rdata,"dr"\n.globl load_target\nload_target:.long 8,'+str(generation)+'\n'+
+                                ('.weak ' if weak else '.globl ')+good+'\n.set '+good+',load_target\n', arch)
+                archive = self.root/'aliased-configuration.lib'; archive.unlink(missing_ok=True)
+                self.tool(['llvm-ar', 'rcs', archive, alias])
+                for provider in [alias, archive]:
+                    objects = [self.entry(arch), provider]
+                    expected = self.link('alias-config-reference', objects, '/opt:ref', binary=reference_lld('lld-link'))
+                    self.env['BALD_CACHE'] = str(self.root/'cache')
+                    image = self.link('alias-config-'+provider.suffix[1:], objects, '/opt:ref', '/incremental', '--stats')
+                    self.env['BALD_CACHE'] = '0'
+                    fresh = self.link('alias-config-fresh', objects, '/opt:ref')
+                    self.assertEqual(image.directory(10)[1], fresh.directory(10)[1])
+                    self.assertEqual(image.directory(10)[1], expected.directory(10)[1], (arch, weak, provider))
+                    if expected.directory(10)[1]:
+                        self.assertEqual(image.bytes(*image.directory(10)), expected.bytes(*expected.directory(10)))
 
         for arch in pe.ARCHES:
             good = '__load_config_used' if arch == 'i686' else '_load_config_used'

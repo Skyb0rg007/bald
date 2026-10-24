@@ -501,11 +501,31 @@ fn named(
 impl Security {
     /// lld-link's IMAGE_DLLCHARACTERISTICS_NO_SEH under `/safeseh`: no
     /// handler, or no load configuration to point the loader at them.
-    pub fn no_seh(&self, symbols: &Symbols<'_>) -> bool {
-        self.safe_seh
-            && (self.tables[SAFE_SEH].values.is_empty()
-                || !symbols.definitions.contains_key(b"__load_config_used"))
+    pub fn no_seh(&self, has_load_config: bool) -> bool {
+        self.safe_seh && (self.tables[SAFE_SEH].values.is_empty() || !has_load_config)
     }
+}
+
+/// Loader configuration requires the ABI name's actual definition. A weak
+/// external fallback resolves ordinary relocations but does not define this root.
+pub fn config_definition<'a>(
+    objects: &[CoffObject<'_>],
+    i386: bool,
+    symbols: &'a Symbols<'_>,
+) -> Option<&'a Def> {
+    let name: &[u8] = if i386 {
+        b"__load_config_used"
+    } else {
+        b"_load_config_used"
+    };
+    let def = symbols.definitions.get(name)?;
+    if let Some((object, symbol)) = def.source() {
+        let object = objects.get(object)?;
+        if object.symbol_name(object.symbols.get(symbol)?) != name {
+            return None;
+        }
+    }
+    Some(def)
 }
 
 pub fn load_config(
@@ -514,13 +534,7 @@ pub fn load_config(
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
 ) -> Result<[u64; 2]> {
-    // i386's C name for it has one more underscore.
-    let name: &[u8] = if prepared.i386 {
-        b"__load_config_used"
-    } else {
-        b"_load_config_used"
-    };
-    let Some(def) = symbols.definitions.get(name) else {
+    let Some(def) = config_definition(objects, prepared.i386, symbols) else {
         return Ok([0, 0]);
     };
     let section = &prepared.outsecs[def.out.index()];
@@ -575,17 +589,12 @@ pub fn config_warning(
     file: &[u8],
     opts: &PeOptions,
     prepared: &Prepared<'_>,
-    symbols: &Symbols<'_>,
+    config: Option<&Def>,
 ) -> Option<String> {
     if !opts.guard_cf {
         return None;
     }
-    let name: &[u8] = if prepared.i386 {
-        b"__load_config_used"
-    } else {
-        b"_load_config_used"
-    };
-    let def = symbols.definitions.get(name)?;
+    let def = config?;
     let section = &prepared.outsecs[def.out.index()];
     let at = usize::try_from(section.file_off + def.rva - section.rva).ok()?;
     let size = u32::from_le_bytes(file.get(at..at.checked_add(4)?)?.try_into().ok()?);

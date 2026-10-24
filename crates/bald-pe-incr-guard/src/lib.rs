@@ -294,9 +294,7 @@ pub fn prepare(
         );
     }
     if guard.active & 16 != 0 {
-        let config = [b"_load_config_used".as_slice(), b"__load_config_used"]
-            .iter()
-            .any(|name| matches!(state.resolve(name), Some(Resolved::Defined { .. })));
+        let config = state.load_config().is_some();
         let no_seh = guard.active & 32 != 0 || guard.tables[4].count == 0 || !config;
         let at = headers.optional + 70;
         let old = u16::from_le_bytes(

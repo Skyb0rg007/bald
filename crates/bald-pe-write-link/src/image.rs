@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write_u32;
+use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_CNT_CODE;
 use bald_pe_import as import;
 use bald_pe_write_plan::{aligned_size, output_range};
@@ -239,25 +240,21 @@ pub fn write_imports(
 /// `/Brepro` timestamps and the `/RELEASE` checksum, which cover the rest.
 pub fn finish(
     file: &mut [u8],
+    objects: &[CoffObject<'_>],
     opts: &bald_pe_write_plan::PeOptions,
     prepared: &Prepared<'_>,
     symbols: &crate::symbols::Symbols<'_>,
     warnings: &mut Vec<String>,
 ) {
-    // /GUARD:CF marks the image, but the loader reads the guard tables from
-    // the load configuration: without one, the protection never starts.
-    // i386's C name for the load configuration has one more underscore.
-    let name: &[u8] = if prepared.i386 {
-        b"__load_config_used"
-    } else {
-        b"_load_config_used"
-    };
-    let load_config = symbols.definitions.get(name);
+    let load_config = bald_pe_security::config_definition(objects, prepared.i386, symbols);
     if opts.guard_cf && load_config.is_none() {
         warnings.push(bald_pe_write_headers::MISSING_GUARD_CONFIG_WARNING.into());
     }
     warnings.extend(bald_pe_security::config_warning(
-        file, opts, prepared, symbols,
+        file,
+        opts,
+        prepared,
+        load_config,
     ));
     if let Some(flags) = opts.dependent_load_flags {
         let load_config = load_config.map(|def| {
