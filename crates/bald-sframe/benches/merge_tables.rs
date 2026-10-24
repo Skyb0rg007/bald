@@ -64,6 +64,13 @@ fn main() {
     let (input, mut offsets) = fixture(&counts, be);
     match case {
         "reversed" => offsets.reverse(),
+        "shuffled" => {
+            let mut seed = 0x12345678u64;
+            for i in (1..offsets.len()).rev() {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                offsets.swap(i, seed as usize % (i + 1));
+            }
+        }
         "no-relocs" => offsets.clear(),
         _ => {}
     }

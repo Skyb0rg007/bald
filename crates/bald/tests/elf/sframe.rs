@@ -275,7 +275,20 @@ fn a_relocatable_output_keeps_tables_a_final_link_merges() {
         .map_while(|line| line.split_whitespace().next())
         .collect();
     assert_eq!(offsets, ["000000000000001c", "0000000000000030"]);
-    let (exe, _) = link(&t, "final", &[&main, &partial], &[]);
+    // A second partial link sees a single merged table, so every descriptor
+    // relocation must retain its coordinate through another rewrite.
+    let repacked = t.path("repacked.o");
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .args(["--no-fork", "-r", "-o"])
+            .arg(&repacked)
+            .arg(&partial),
+        "bald -r again",
+    );
+    let (_, again_offset, again_size) = sframe_section(&repacked).expect("no .sframe");
+    let again = std::fs::read(&repacked).unwrap();
+    assert_eq!(&again[again_offset..again_offset + again_size], table);
+    let (exe, _) = link(&t, "final", &[&main, &repacked], &[]);
     let (_, starts) = fde_starts(&exe);
     for function in ["main", "f", "g"] {
         let address = sym_addr(&exe, function);

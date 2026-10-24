@@ -189,3 +189,43 @@ fn late_abi_failure_leaves_all_inputs_untouched() {
         assert_eq!(relocations, expected);
     }
 }
+
+#[test]
+fn single_table_intervals_match_reference_with_headers_gaps_and_interior_offsets() {
+    for be in [false, true] {
+        for count in [0, 1, 2, 17, 256] {
+            for (auxiliary, gap) in [(0, 0), (8, 0), (0, 12), (8, 12)] {
+                let mut source = input(count, 23, be);
+                source.splice(HEADER..HEADER, std::iter::repeat_n(0xa5, auxiliary + gap));
+                source[7] = auxiliary as u8;
+                put32(&mut source, 20, gap as u32, be);
+                put32(&mut source, 24, (gap + count * FDE) as u32, be);
+                let first = HEADER + auxiliary + gap;
+                let end = first + count * FDE;
+                let interior: Vec<_> = (first..end).rev().map(|at| at as u64).collect();
+                let cases = [
+                    interior.clone(),
+                    vec![],
+                    vec![first as u64],
+                    vec![(first - 1) as u64],
+                    vec![end as u64],
+                    vec![u64::MAX],
+                    interior.into_iter().chain([end as u64]).collect(),
+                ];
+                for offsets in cases {
+                    let mut expected = source.clone();
+                    let mut expected_offsets = offsets.clone();
+                    let expected_status = original(&mut expected, be, &mut expected_offsets);
+                    let mut actual = source.clone();
+                    let mut actual_offsets = offsets;
+                    assert_eq!(
+                        merge_relocatable(&mut actual, be, &mut actual_offsets),
+                        expected_status
+                    );
+                    assert_eq!(actual, expected);
+                    assert_eq!(actual_offsets, expected_offsets);
+                }
+            }
+        }
+    }
+}

@@ -479,6 +479,7 @@ fn header(table: &mut [u8], be: bool, abi: [u8; 3], frame_pointer: bool, counts:
 pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [u64]) -> bool {
     let r = Reader { bytes, big_endian };
     let mut merged: Option<Table> = None;
+    let mut single_table = true;
     let mut start = 0;
     while start < bytes.len() {
         let Ok((table, end)) = table(&r, start, |_, fde| Ok(Some(fde))) else {
@@ -486,6 +487,7 @@ pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [
         };
         let rest = &bytes[end..];
         if let Some(merged) = &mut merged {
+            single_table = false;
             if table.abi != merged.abi {
                 return false;
             }
@@ -515,6 +517,16 @@ pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [
     // Where each FDE moves, by its old offset (ascending: tables and their
     // FDEs are in section order).
     let moved = |offset: u64| {
+        if single_table {
+            // One table's descriptors are contiguous, even with an auxiliary
+            // header or a nonzero FDE offset. Every interior byte moves by
+            // the same delta; relocation order need not be sorted.
+            let first = fdes.first()?.at as u64;
+            let end = fdes.last()?.at as u64 + FDE as u64;
+            return (first..end)
+                .contains(&offset)
+                .then(|| HEADER as u64 + (offset - first));
+        }
         let k = fdes
             .partition_point(|fde| fde.at as u64 <= offset)
             .checked_sub(1)?;
