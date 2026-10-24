@@ -109,6 +109,11 @@ uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/rel
 uv run --managed-python --script scripts/test-z3-scripts.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
+for suite in test-correctness-elf-families.py test-correctness-third-ten-scripts.py \
+             test-correctness-explicit-format.py test-correctness-f204.py \
+             test-correctness-depfiles.py; do
+    uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
+done
 uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
@@ -156,6 +161,7 @@ uv run --managed-python --script scripts/test-macho-link-audit.py target/release
 uv run --managed-python --script scripts/test-macho-link-followup.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-macho-backlog.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z6-macho.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-correctness-last-ten-macho.py target/release/bald || exit 1
 echo
 
 echo "== PE relocation verifier =="
@@ -164,12 +170,15 @@ uv run --managed-python --script scripts/test-pe-link-regressions.py target/rele
 uv run --managed-python --script scripts/test-pe-coff-audit.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-pe-coff-edges.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-pe-coff-symbol-audit.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-correctness-pe-families.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-correctness-last-ten-pe.py target/release/bald || exit 1
 echo
 
 echo "== Wasm semantic regressions =="
 for suite in test-wasm.py test-wasm-link-regressions.py test-wasm-link-audit.py \
              test-wasm-link-followups.py test-wasm-link-contract.py test-wasm-gc.py \
-             test-incremental-wasm-operands.py test-wasm-repeated-partials.py; do
+             test-incremental-wasm-operands.py test-wasm-repeated-partials.py \
+             test-correctness-third-ten-wasm.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald-wasm || exit 1
 done
 echo
