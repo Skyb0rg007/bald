@@ -1,6 +1,6 @@
 //! Named streams and injected source descriptors used by /NATVIS.
 use anyhow::{Context, Result, ensure};
-use bald_pdb_model::{push32, put32};
+use bald_pdb_model::{hash_string_v1, push32, put32};
 use rustc_hash::FxHashSet;
 
 pub fn virtual_name(name: &str) -> String {
@@ -91,5 +91,37 @@ fn table(entries: &[(u32, u32, Vec<u8>)]) -> Result<Vec<u8>> {
         push32(&mut out, entries[index].1);
         out.extend_from_slice(&entries[index].2);
     }
+    Ok(out)
+}
+
+fn named_map(named: &[(String, u32)]) -> Result<Vec<u8>> {
+    let mut strings = Vec::new();
+    let mut entries = Vec::new();
+    for (name, stream) in named {
+        let offset = u32::try_from(strings.len())?;
+        strings.extend_from_slice(name.as_bytes());
+        strings.push(0);
+        // Microsoft's named-stream table truncates to 16 bits before probing.
+        entries.push((
+            u32::from(hash_string_v1(name.as_bytes()) as u16),
+            offset,
+            stream.to_le_bytes().to_vec(),
+        ));
+    }
+    let mut out = Vec::new();
+    push32(&mut out, u32::try_from(strings.len())?);
+    out.extend_from_slice(&strings);
+    out.extend_from_slice(&table(&entries)?);
+    Ok(out)
+}
+
+pub fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    push32(&mut out, 20_000_404);
+    push32(&mut out, 0);
+    push32(&mut out, 1);
+    out.extend_from_slice(&guid);
+    out.extend_from_slice(&named_map(named)?);
+    push32(&mut out, 20140508); // IPI stream present
     Ok(out)
 }

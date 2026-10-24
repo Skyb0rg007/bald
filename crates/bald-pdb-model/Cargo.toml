@@ -20,3 +20,7 @@ workspace = true
 [[bench]]
 name = "injected"
 harness = false
+
+[[bench]]
+name = "info"
+harness = false

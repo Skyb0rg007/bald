@@ -58,3 +58,28 @@ fn descriptor_uses_the_zero_initial_zero_xor_crc_check_value() {
     // check value is 0x2dfd2d88.
     assert_eq!(&streams[7][96..100], &0x2dfd2d88u32.to_le_bytes());
 }
+
+#[test]
+fn inline_stream_ids_preserve_info_bytes_and_collision_order() {
+    for count in [
+        0usize, 1, 2, 3, 7, 8, 9, 16, 31, 32, 33, 64, 1024, 4096, 16384, 32768, 65536,
+    ] {
+        let named: Vec<_> = (0..count)
+            .map(|i| {
+                let name = match i % 5 {
+                    0 if count <= 1024 => String::new(),
+                    1 if count <= 1024 => "/names".to_owned(),
+                    2 => format!("/src/files/Directory/VIEW_{i:08x}.Natvis"),
+                    3 => format!("/多字节/{i}"),
+                    _ => format!("/src/files/scope_{i}/types"),
+                };
+                (name, if i % 2 == 0 { u32::MAX } else { i as u32 })
+            })
+            .collect();
+        assert_eq!(
+            bald_pdb_model::info_stream([0xff; 16], &named).unwrap(),
+            reference::info_stream([0xff; 16], &named).unwrap(),
+            "count={count}"
+        );
+    }
+}

@@ -28,7 +28,7 @@ pub fn add(
             "duplicate injected source: {name}"
         );
         let key = names[virtual_name.as_str()];
-        let mut entry = vec![0; 40];
+        let mut entry = [0; 40];
         put32(&mut entry, 0, 40);
         put32(&mut entry, 4, 19980827);
         // PDB uses the reflected CRC polynomial with both init and xor-out 0.
@@ -69,7 +69,7 @@ pub(crate) fn named_map(named: &[(String, u32)]) -> Result<Vec<u8>> {
         entries.push((
             u32::from(hash_string_v1(name.as_bytes()) as u16),
             offset,
-            stream.to_le_bytes().to_vec(),
+            stream.to_le_bytes(),
         ));
     }
     let mut out = Vec::new();
@@ -79,7 +79,7 @@ pub(crate) fn named_map(named: &[(String, u32)]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn table(entries: &[(u32, u32, Vec<u8>)]) -> Result<Vec<u8>> {
+fn table<T: AsRef<[u8]>>(entries: &[(u32, u32, T)]) -> Result<Vec<u8>> {
     let capacity = entries
         .len()
         .checked_mul(2)
@@ -108,7 +108,7 @@ fn table(entries: &[(u32, u32, Vec<u8>)]) -> Result<Vec<u8>> {
     push32(&mut out, 0); // no deleted buckets
     for index in buckets.into_iter().flatten() {
         push32(&mut out, entries[index].1);
-        out.extend_from_slice(&entries[index].2);
+        out.extend_from_slice(entries[index].2.as_ref());
     }
     Ok(out)
 }
