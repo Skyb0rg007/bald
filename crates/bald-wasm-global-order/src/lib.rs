@@ -26,23 +26,12 @@ pub fn order(
     starts.push(0);
     for &(oi, gi) in globals.iter() {
         let object = &objects[oi];
-        for reference in object.global_refs[gi].iter().filter(|r| r.kind == 2) {
-            let si = match object
-                .relocs(&object.defined_globals[gi])
-                .iter()
-                .find(|r| r.offset == reference.start)
-            {
-                // Mismatched operand/relocation kinds belong to VM validation;
-                // a type relocation's index is never a symbol coordinate.
-                Some(rel) if rel.kind == 6 => continue,
-                Some(rel) => rel.index(),
-                None => object.initializer_symbol(reference)?,
-            };
+        let mut add = |si| -> Result<()> {
             let target = resolve((oi, si));
             let symbol = &objects[target.0].symbols[target.1];
             // GOT relocations address imported linker globals instead.
             if symbol.kind != 2 || symbol.undefined() {
-                continue;
+                return Ok(());
             }
             let key = (
                 target.0,
@@ -53,6 +42,31 @@ pub fn order(
                     .get(&key)
                     .context("global initializer references a discarded global")?,
             );
+            Ok(())
+        };
+        let references = &object.global_refs[gi];
+        if !references.iter().any(|r| r.kind == 2) {
+            starts.push(dependencies.len());
+            continue;
+        }
+        let relocs = object.relocs(&object.defined_globals[gi]);
+        // Short rows keep the original search and avoid all cursor setup scans.
+        if references.len() > 8
+            && relocs.iter().len() > 8
+            && references.is_sorted_by_key(|r| r.start)
+            && relocs.iter().is_sorted_by_key(|r| r.offset)
+        {
+            ordered_dependencies(object, gi, &mut add)?;
+            starts.push(dependencies.len());
+            continue;
+        }
+        for reference in references.iter().filter(|r| r.kind == 2) {
+            let si = match relocs.iter().find(|r| r.offset == reference.start) {
+                Some(rel) if rel.kind == 6 => continue,
+                Some(rel) => rel.index(),
+                None => object.initializer_symbol(reference)?,
+            };
+            add(si)?;
         }
         starts.push(dependencies.len());
     }
@@ -92,6 +106,33 @@ pub fn order(
         }
     }
     *globals = ordered;
+    Ok(())
+}
+
+// Keep cursor state out of the small/unordered search's register allocation.
+#[inline(never)]
+fn ordered_dependencies(
+    object: &Object<'_>,
+    global: usize,
+    mut add: impl FnMut(usize) -> Result<()>,
+) -> Result<()> {
+    let mut remaining = object
+        .relocs(&object.defined_globals[global])
+        .iter()
+        .peekable();
+    for reference in object.global_refs[global].iter().filter(|r| r.kind == 2) {
+        while remaining.peek().is_some_and(|r| r.offset < reference.start) {
+            remaining.next();
+        }
+        // Keep the first match for duplicate relocations and repeated queries.
+        let si = match remaining.peek().filter(|r| r.offset == reference.start) {
+            // A type relocation's index must never become a symbol coordinate.
+            Some(rel) if rel.kind == 6 => continue,
+            Some(rel) => rel.index(),
+            None => object.initializer_symbol(reference)?,
+        };
+        add(si)?;
+    }
     Ok(())
 }
 

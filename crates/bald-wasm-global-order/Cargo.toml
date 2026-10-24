@@ -22,3 +22,7 @@ bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
 [[bench]]
 name = "global_order"
 harness = false
+
+[[bench]]
+name = "global_relocations"
+harness = false
