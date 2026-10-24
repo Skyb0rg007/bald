@@ -76,8 +76,10 @@ pub fn pieces(
 const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
 
 fn hex(out: &mut Vec<u8>, byte: u8) {
-    out.push(DIGITS[usize::from(byte >> 4)]);
-    out.push(DIGITS[usize::from(byte & 15)]);
+    out.extend_from_slice(&[
+        DIGITS[usize::from(byte >> 4)],
+        DIGITS[usize::from(byte & 15)],
+    ]);
 }
 
 fn ihex_record(out: &mut Vec<u8>, kind: u8, address: u16, data: &[u8]) {

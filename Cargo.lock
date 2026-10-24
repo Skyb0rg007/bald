@@ -7436,6 +7436,7 @@ name = "bald-output-records"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-merge-types",
