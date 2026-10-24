@@ -24,8 +24,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        // -Bgroup: the loader resolves this object's references inside
-        // its own dependency group first. GNU ld implies
+        // -Bgroup: the loader resolves this object's references inside its own dependency group first. GNU ld implies
         // --unresolved-symbols=report-all with it.
         "-Bgroup" => {
             state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
@@ -45,8 +44,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--enable-non-contiguous-regions-warnings" => bail!(
             "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
         ),
-        // GNU ld 2.42 links the same ELF objects with and without it: two
-        // equal absolute definitions stay one, unequal ones collide.
+        // GNU ld 2.42 links the same ELF objects with and without it: two equal absolute definitions stay one, unequal ones collide.
         "--disable-multiple-abs-defs" => {}
         // GNU ld's warning for each output section an input's alignment
         // moved: a report on its own layout, which bald does not write.
@@ -215,9 +213,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ELF -Ur is -r: CONSTRUCTORS places no a.out constructor lists here.
         "-r" | "--relocatable" | "-i" | "-Ur" => {
             if !state.common.lld && (state.common.shared || state.elf_layout.pie) {
-                bail!("-r cannot be combined with -shared or -pie");
+                bail!("-r and -shared/-pie may not be used together");
             }
             state.common.relocatable = true;
+            state.common.relocatable_seen = true;
         }
         "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
         "--defsym" => push_defsym(
@@ -344,7 +343,6 @@ fn opt_level(level: &str) -> Result<u8> {
         .map(|level| level.min(3) as u8)
         .map_err(|_| anyhow::anyhow!("-O: expected a number, got {level:?}"))
 }
-
 /// `-m`: check the emulation, and take a PE one's machine (i386, AMD64 or
 /// ARM64), which decides i386 name decoration and which libraries a search
 /// accepts.
@@ -368,7 +366,6 @@ fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     }
     Ok(())
 }
-
 fn z_option(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     value: &str,

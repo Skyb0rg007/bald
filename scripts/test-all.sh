@@ -117,6 +117,7 @@ for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py
              test-correctness-fifth-search.py test-correctness-fifth-output.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
 done
+python3 scripts/test-correctness-third-last-options.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
