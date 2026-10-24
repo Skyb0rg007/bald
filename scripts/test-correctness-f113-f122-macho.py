@@ -203,6 +203,28 @@ class Contracts(unittest.TestCase):
                     self.assertIn('main-executable',text.lower())
                     self.assertEqual(self.nlist_ordinal(self.d/path,name),0xff)
 
+    def test_F120_self_weak_and_ordinary_dylib_sources(self):
+        for arch,chained in itertools.product(('arm64','x86_64'),(False,True)):
+            (self.d/'provider.tbd').write_text(f'--- !tapi-tbd\ntbd-version: 4\ntargets: [ {arch}-macos ]\ninstall-name: /provider\nexports:\n  - targets: [ {arch}-macos ]\n    symbols: [ _external ]\n...\n')
+            for value in (7,8,7):
+                body=f'mov w0,#{value};ret' if arch=='arm64' else f'mov ${value},%eax;ret'
+                self.asm(arch,'sources',f'.text\n.globl _weak,_self\n.weak_definition _weak\n_weak:{body}\n_self:ret\n.data\n.globl _p_self,_p_weak,_p_external\n_p_self:.quad _self\n_p_weak:.quad _weak\n_p_external:.quad _external\n.subsections_via_symbols\n')
+                flags=[] if chained else ['-no_fixup_chains']
+                for ref,fresh in ((True,False),(False,False),(False,True)):
+                    image=self.link(arch,['sources.o','provider.tbd'],flags,ref=ref,fresh=fresh)
+                    path='reference' if ref else 'fresh/out' if fresh else 'out'
+                    self.assertEqual(self.nlist_ordinal(self.d/path,'_external'),1)
+                    if chained:
+                        fixups,_=chains.decoded_chains(image.data)
+                        self.assertEqual(fixups[image.symbols['_p_self']][:2],('rebase',image.symbols['_self']))
+                        self.assertEqual(fixups[image.symbols['_p_external']][1:3],('_external',1))
+                        weak=fixups[image.symbols['_p_weak']]
+                        self.assertEqual(weak[0],'bind')
+                        self.assertEqual(weak[1:3],('_weak',-3))
+                    else:
+                        self.assertIn('_external',self.dump('--bind',path))
+                        self.assertIn('_weak',self.dump('--weak-bind',path))
+
     def test_F121_hint_toggle_and_body_edits(self):
         arch='arm64'
         self.asm(arch,'data','.data\n.globl _value\n_value:.space 16384\n')
@@ -237,18 +259,18 @@ class Contracts(unittest.TestCase):
                     if '-sectalign' in flags:self.assertEqual(image.sections['__CUSTOM','__final'][0]%256,0)
 
     def test_F122_DATA_CONST_alignment_uses_final_name(self):
-        for arch,reverse in itertools.product(('arm64','x86_64'),(False,True)):
-            self.asm(arch,'data','.section __DATA,__original\n.globl _value\n_value:.quad 7\n')
+        for arch,reverse,matching in itertools.product(('arm64','x86_64'),(False,True),(False,True)):
+            self.asm(arch,'data','.section __DATA,__original\n.p2align 3\n.globl _value\n_value:.quad 7\n')
             rename=['-rename_section','__DATA','__original','__DATA','__const']
-            align=['-sectalign','__DATA_CONST','__const','100']
+            align=['-sectalign','__DATA' if matching else '__DATA_CONST','__const','100']
             flags=['-data_const',*(align+rename if reverse else rename+align)]
             for ref,fresh in ((True,False),(False,False),(False,True)):
                 image=self.link(arch,['data.o'],flags,ref=ref,fresh=fresh)
                 self.assertIn(('__DATA','__const'),image.sections)
-                # The final DATA_CONST selector does not match an explicitly
-                # placed __DATA section, in either option order.
-                headers=self.dump('--private-headers','reference' if ref else 'fresh/out' if fresh else 'out')
-                self.assertIn('sectname __const',headers)
+                # Inspect the encoded alignment, since page alignment alone
+                # would conceal a selector that failed to match.
+                record=next(at for name,at in chains.sections(image.data) if name=='__const')
+                self.assertEqual(struct.unpack_from('<I',image.data,record+52)[0],8 if matching else 3)
                 self.assertEqual(image.read(image.symbols['_value']),7)
 
 if __name__=='__main__':

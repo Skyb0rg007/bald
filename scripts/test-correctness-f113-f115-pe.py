@@ -59,12 +59,29 @@ class Contracts(unittest.TestCase):
                 for row in path.read_text().splitlines():self.assertIn(int(row.rsplit(' ',1)[1]),range(1,17))
             self.assertIn('null-link:',self.link(['entry.obj','data.obj'])[1])
 
+    def test_F113_guard_table_capacity_falls_back_and_recovers(self):
+        self.asm('entry','.text\n.def entry;.scl 2;.type 32;.endef\n.globl entry\nentry:mov $7,%eax;ret\n.data\n.quad entry\n')
+        self.asm('config','.section .rdata$config,"dr"\n.p2align 3\n.globl _load_config_used\n_load_config_used:.long 320\n.zero 124\n.quad __guard_fids_table,__guard_fids_count\n.long __guard_flags\n.zero 172\n')
+        for count in (8,16,82000,8):
+            text='.text\n.globl @feat.00\n.set @feat.00,0x4801\n'
+            text+=''.join(f'.def fn{i};.scl 2;.type 32;.endef\n.globl fn{i}\nfn{i}:ret\n' for i in range(count))
+            text+='.section .gfids$y,"dr"\n'+''.join(f'.symidx fn{i}\n' for i in range(count))
+            self.asm('functions',text)
+            inputs=['entry.obj','config.obj','functions.obj'];flags=['/guard:cf']
+            for fresh in (False,True):
+                image,log=self.link(inputs,flags,fresh=fresh)
+                rva,_=image.directory(10)
+                section=next(s for s in image.sections if s.rva<=rva<s.rva+len(s.raw))
+                pointer,actual=struct.unpack_from('<QQ',section.raw,rva-section.rva+128)
+                self.assertEqual(actual,count+1)
+            self.assertIn('null-link:',self.link(inputs,flags)[1])
+
     def test_F114_slots_in_distinct_outputs_and_permission_changes(self):
         self.asm('entry','.text\n.globl entry\nentry:mov left(%rip),%eax;add right(%rip),%eax;add sentinel(%rip),%eax;ret\n.data\n.quad entry\n')
         self.asm('sentinel','.section .left,"dw"\n.globl sentinel\nsentinel:.long 31\n.section .right,"dw"\n.space 32,0x5a\n')
         for merge in (False,True):
             for step,(left,right) in enumerate(((4,128),(512,4),(4,512),(256,256),(4,4))):
-                self.asm('edit',f'.section .left,"dw"\n.globl left\nleft:.long {7+step}\n.space {left},0x55\n.section .right,"dw"\n.globl right\nright:.long 11\n.space {right},0x66\n')
+                self.asm('edit',f'.section .left,"{"dr" if step%2 else "dw"}"\n.globl left\nleft:.long {7+step}\n.space {left},0x55\n.section .right,"dw"\n.globl right\nright:.long 11\n.space {right},0x66\n')
                 flags=['/merge:.left=.right'] if merge else []
                 self.link(['entry.obj','sentinel.obj','edit.obj'],flags)
                 self.link(['entry.obj','sentinel.obj','edit.obj'],flags,fresh=True)
@@ -86,8 +103,8 @@ class Contracts(unittest.TestCase):
         for arch in ('x86_64','i686','aarch64'):
             pre='_' if arch=='i686' else '';word='.long' if pre else '.quad';width=4 if pre else 8
             self.asm('entry',f'.text\n.globl {pre}entry\n{pre}entry:'+('mov w0,#7;ret' if arch=='aarch64' else 'mov $7,%eax;ret')+f'\n.data\n{word} {pre}entry\n',arch)
-            for size in (16,500,508,512,16,504):
-                self.asm('tls',f'.data\n.globl {pre}tls_index\n{pre}tls_index:.long 0\n.section .tls,"dw"\n.p2align 4\ntls_start:.space {size},0x55\ntls_end:\n.section .rdata$tls,"dr"\n.p2align 3\n.globl {pre}_tls_used\n{pre}_tls_used:{word} tls_start,tls_end,{pre}tls_index,0\n.long 16,0\n',arch)
+            for step,size in enumerate((16,500,508,512,16,504)):
+                self.asm('tls',f'.data\n.globl {pre}tls_index\n{pre}tls_index:.long 0\n.section .tls,"dw"\n.p2align {4 if step%2==0 else 5}\ntls_start:.space {size},0x55\ntls_end:\n.section .rdata$tls,"dr"\n.p2align 3\n.globl {pre}_tls_used\n{pre}_tls_used:{word} tls_start,tls_end,{pre}tls_index,0\n.long {16*(step%3)},0\n',arch)
                 warm,log=self.link(['entry.obj','tls.obj'])
                 cold,_=self.link(['entry.obj','tls.obj'],fresh=True)
                 for name,image in (('out.exe',warm),('fresh/out.exe',cold)):
@@ -102,6 +119,7 @@ class Contracts(unittest.TestCase):
                     section=next(s for s in image.sections if s.rva<=rva<s.rva+len(s.raw))
                     fields=struct.unpack_from('<'+('I' if pre else 'Q')*4,section.raw,rva-section.rva)
                     self.assertEqual(fields[1]-fields[0],size)
+                    self.assertEqual(struct.unpack_from('<I',section.raw,rva-section.rva+4*width)[0],16*(step%3))
                 self.execute(7)
                 self.assertIn('null-link:',self.link(['entry.obj','tls.obj'])[1])
 
