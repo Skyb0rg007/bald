@@ -82,3 +82,46 @@ fn inline_stream_ids_preserve_info_bytes_and_collision_order() {
         assert!(actual.capacity() <= expected.capacity(), "count={count}");
     }
 }
+
+#[test]
+fn large_named_tables_preserve_probe_word_boundaries_and_wraparound() {
+    let keys = [
+        ("}$wHVE=$", 0usize),
+        ("||!)V5kM", 1),
+        (":gc~D%#0", 31),
+        ("_H8eMTKw", 32),
+        ("7E@r@+!p", 63),
+        ("}#}>6S?\"", 64),
+        ("uDv+}qA?", 2047),
+        ("F9_3>E8l", 4095),
+        (r"=|SN\8Fs", 8191),
+    ];
+    for (name, bucket) in keys {
+        assert_eq!(
+            bald_pdb_model::hash_string_v1(name.as_bytes()) as usize & 8191,
+            bucket
+        );
+    }
+    assert_eq!(
+        bald_pdb_model::hash_string_v1(keys[8].0.as_bytes()) as u16,
+        u16::MAX
+    );
+    for count in [1023usize, 1024, 1025, 2048, 4096, 16383, 16384, 16385] {
+        for key in 0..=keys.len() {
+            let named: Vec<_> = (0..count)
+                .map(|i| {
+                    let at = if key == keys.len() {
+                        (i * 7 + i / 33) % keys.len()
+                    } else {
+                        key
+                    };
+                    (keys[at].0.to_owned(), u32::MAX - i as u32 * 65537)
+                })
+                .collect();
+            let actual = bald_pdb_model::info_stream([0x42; 16], &named).unwrap();
+            let expected = reference::info_stream([0x42; 16], &named).unwrap();
+            assert_eq!(actual, expected, "count={count} key={key}");
+            assert!(actual.capacity() <= expected.capacity());
+        }
+    }
+}
