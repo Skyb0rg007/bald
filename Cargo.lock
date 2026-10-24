@@ -870,6 +870,7 @@ dependencies = [
  "bald-reproduce",
  "bald-timing",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]

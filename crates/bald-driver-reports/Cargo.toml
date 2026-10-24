@@ -17,5 +17,8 @@ bald-reproduce = { path = "../bald-reproduce" }
 bald-timing = { path = "../bald-timing" }
 rustc-hash.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

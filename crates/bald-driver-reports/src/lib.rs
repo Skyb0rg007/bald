@@ -131,7 +131,7 @@ pub fn write_dependency_file(
 }
 
 /// Escape a path for a make rule the way GNU make reads one back (and lld
-/// writes one): a `$` doubled, and a space or `#` escaped with a backslash,
+/// writes one): a `$` doubled, and a space, `#` or `:` escaped with a backslash,
 /// doubling the backslashes right before it. Any other backslash is literal
 /// to make — doubling it would name a different file.
 pub fn make_escape(path: &str) -> String {
@@ -140,7 +140,7 @@ pub fn make_escape(path: &str) -> String {
     for c in path.chars() {
         match c {
             '$' => out.push('$'),
-            ' ' | '#' => out.extend(std::iter::repeat_n('\\', backslashes + 1)),
+            ' ' | '#' | ':' => out.extend(std::iter::repeat_n('\\', backslashes + 1)),
             _ => {}
         }
         backslashes = if c == '\\' { backslashes + 1 } else { 0 };
