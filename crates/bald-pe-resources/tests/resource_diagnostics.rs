@@ -192,3 +192,31 @@ fn numeric_type_boundaries_and_numeric_names_keep_their_labels() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn precompiled_resources_round_trip_and_leave_the_original_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let name: Vec<_> = "kept".encode_utf16().collect();
+    let files = [dir.path().join("input.res")];
+    std::fs::write(&files[0], stream(&[(&name, 0x409, b"<xml/>")])).unwrap();
+    let (bytes, warnings) = emit(&files, 0x8664);
+    assert!(warnings.is_empty());
+    let mut objects = [CoffObject::parse("r.obj", &bytes).unwrap()];
+    let opts = PeArgs {
+        manifest_embed: true,
+        ..Default::default()
+    };
+    let merged = build(
+        &[],
+        &mut objects,
+        &opts,
+        0x8664,
+        false,
+        CacheRecorder::default(),
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(objects[0].is_droppable_section(0));
+    assert_eq!(leaves(&merged), vec![(name, 0x409, b"<xml/>".to_vec())]);
+}
