@@ -55,6 +55,31 @@ class ZeroDefinitions(unittest.TestCase):
                             if not section:
                                 result = subprocess.run([output],capture_output=True,timeout=10)
                                 self.assertEqual(result.returncode,42 if value == 0 else 41, (binary, section, value, run(['readelf','-lW',output]).stdout))
+            # Distinguish weak null from a discarded COMMON winner under GC,
+            # then replace both by a zero-valued absolute definition.
+            weak_use = obj('weak-use', '.weak target\n' + (root/'use.s').read_text())
+            weak_script = root / 'weak-null.ld'
+            weak_script.write_text(script.read_text().replace('alias = target;', 'alias = 0;'))
+            common = obj('common', '.comm target,8,8\n')
+            common_script = root / 'discard-common.ld'
+            common_script.write_text(script.read_text().replace('*(.discard)', '*(.discard) *(COMMON)'))
+            for personality, reference in [('gnu','ld'), ('lld',reference_lld('ld.lld'))]:
+                driver = root / ('ld' if personality == 'gnu' else 'ld.lld')
+                for gc in ([], ['--gc-sections', '-u', 'pointer']):
+                    for inputs, layout, good in [
+                        ([weak_use], weak_script, True),
+                        ([use,common], common_script, False),
+                        ([use,common,obj('zero', '.globl target\ntarget=0\n')], common_script, True),
+                    ]:
+                        for binary, cache in [(reference,False),(str(driver),False),(str(driver),True)]:
+                            output = root / ('cached-extra' if cache else 'fresh-extra')
+                            env = dict(os.environ, BALD_CACHE=str(root / ('cache-extra-'+personality)) if cache else '0')
+                            flags = ['--no-fork','--threads=1','--stats'] if str(binary) == str(driver) else []
+                            run([binary,*flags,*gc,'-T',layout,'-o',output,*inputs],ok=good,env=env)
+                            if good:
+                                payload = root / 'extra-payload'
+                                run(['objcopy','-O','binary','--only-section=.data',output,payload])
+                                self.assertEqual(payload.read_bytes(),bytes(16))
             # A genuinely discarded strong winner still fails.
             discarded = obj('discarded','.section .discard,"aw"\n.globl target\ntarget:.quad 1\n')
             for binary in (BALD,reference_lld('ld.lld'),'ld'):
