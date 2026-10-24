@@ -97,3 +97,93 @@ fn high_offset_and_count_bits_keep_their_little_endian_layout() {
     b.move_globals(&offsets, &offsets).unwrap();
     assert_eq!(a.writes([8; 16]), b.writes([8; 16]));
 }
+
+#[test]
+fn mixed_type_id_and_sentinel_maps_preserve_repeated_moves() {
+    for len in [0, 1, 17, 257] {
+        for layout in 0..5 {
+            let records: Vec<_> = (0..len * 2)
+                .map(|i| match layout {
+                    1 => Index {
+                        space: Space::Id,
+                        value: u32::MAX,
+                    },
+                    2 => Index {
+                        space: Space::Type,
+                        value: u32::MAX,
+                    },
+                    3 if i % 3 == 0 => Index {
+                        space: Space::Id,
+                        value: 0,
+                    },
+                    3 if i % 3 == 1 => Index {
+                        space: Space::Type,
+                        value: u32::MAX,
+                    },
+                    _ => Index {
+                        space: Space::Type,
+                        value: FIRST + (i % if layout == 4 { len.min(3) } else { len }) as u32,
+                    },
+                })
+                .collect();
+            let mut counts = vec![1u16; len];
+            for index in &records {
+                if index.space == Space::Type && index.value != u32::MAX {
+                    counts[(index.value - FIRST) as usize] += 1;
+                }
+            }
+            for count in counts.iter_mut().step_by(9) {
+                *count = u16::MAX;
+            }
+            let mut new_records: Vec<_> = records.iter().rev().copied().collect();
+            for i in len..len + 3 {
+                new_records.extend(
+                    [Index {
+                        space: Space::Type,
+                        value: FIRST + i as u32,
+                    }; 2],
+                );
+            }
+            let old = Map::embedded(records);
+            let new = Map::embedded(new_records);
+            let empty = Map::embedded(vec![]);
+            let [types, globals] = encode([7; 16], &counts, &[]);
+            let mut actual = Uses::decode(&types, &globals, &[7; 16]).unwrap();
+            let mut expected = reference::Uses::decode(&types, &globals, &[7; 16]).unwrap();
+            for (old, new) in [(&old, &new), (&new, &empty), (&empty, &new)] {
+                assert_eq!(
+                    actual.move_types(old, new, len + 3).unwrap(),
+                    expected.move_types(old, new, len + 3).unwrap()
+                );
+                assert_eq!(
+                    actual.writes([9; 16]),
+                    expected.writes([9; 16]),
+                    "len={len} layout={layout}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_moves_keep_errors_and_partial_updates() {
+    for (counts, old, new, len) in [
+        (vec![0, 1], vec![0], vec![], 2),
+        (vec![1, 0], vec![0, 1], vec![], 2),
+        (vec![1, 1], vec![], vec![0, 2], 2),
+        (vec![1, 1], vec![], vec![], 1),
+        (vec![1, 1], vec![2], vec![], 2),
+    ] {
+        let [types, globals] = encode([7; 16], &counts, &[]);
+        let mut actual = Uses::decode(&types, &globals, &[7; 16]).unwrap();
+        let mut expected = reference::Uses::decode(&types, &globals, &[7; 16]).unwrap();
+        let (old, new) = (map(old), map(new));
+        let a = actual.move_types(&old, &new, len).unwrap_err().to_string();
+        let b = expected
+            .move_types(&old, &new, len)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(a, b);
+        assert_eq!(actual.writes([9; 16]), expected.writes([9; 16]));
+    }
+}

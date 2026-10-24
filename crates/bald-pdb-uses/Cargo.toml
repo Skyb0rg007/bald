@@ -19,3 +19,7 @@ harness = false
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "move_types"
+harness = false
