@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""F140-F144: declared name bounds, target metadata and selection matrices.
+
+Uses the existing raw-object and independent PE reader fixture infrastructure.
+"""
+import runpy
+from pathlib import Path
+import struct
+import sys
+import subprocess
+import unittest
+
+binary = str(Path(sys.argv[1]).resolve())
+raw = runpy.run_path(str(Path(__file__).with_name('test-pe-coff-symbol-audit.py')))
+sys.argv.insert(1, binary)
+compiled = runpy.run_path(str(Path(__file__).with_name('test-pe-coff-audit.py')))
+
+class Boundaries(raw['CoffSymbols']):
+    def test_f140_declared_name_bounds(self):
+        for big in (False, True):
+            for size in range(9):
+                for offset in range(10):
+                    with self.subTest(big=big,size=size,offset=offset):
+                        header = bytearray(56 if big else 20)
+                        if big:
+                            struct.pack_into('<HHHH',header,0,0,0xffff,2,0x8664)
+                            header[12:28]=bytes.fromhex('c7a1bad1eebaa94baf20faf66aa4dcb8')
+                            struct.pack_into('<II',header,48,56,1)
+                        else:
+                            struct.pack_into('<HHIII',header,0,0x8664,0,0,20,1)
+                        symbol=struct.pack('<III',0,offset,0)
+                        symbol += struct.pack('<iHBB',-1,0,2,0) if big else struct.pack('<hHBB',-1,0,2,0)
+                        # Following valid bytes cannot legitimize an out-of-table name.
+                        data=header+symbol+struct.pack('<I',size)+b'ab\0z\0outside\0'
+                        obj=self.directory/'mutation.obj';obj.write_bytes(data)
+                        valid=size>=7 and 4<=offset<size and offset<=8 and b'\0' in data[len(header)+len(symbol)+offset:len(header)+len(symbol)+size]
+                        # Offsets 0-3 point into the length field, never names.
+                        if valid:self.link([self.entry,obj])
+                        else:
+                            output=self.directory/'bald.exe';output.write_bytes(b'previous')
+                            self.link([self.entry,obj],success=False)
+                            self.assertEqual(output.read_bytes(),b'previous')
+                        name=b'mutation.obj/'
+                        ar=b'!<arch>\n'+name.ljust(16)+b'0'.ljust(12)+b'0'.ljust(6)+b'0'.ljust(6)+b'100644'.ljust(8)+str(len(data)).encode().ljust(10)+b'`\n'+data
+                        if len(data)%2:ar+=b'\n'
+                        archive=self.directory/'mutation.lib';archive.write_bytes(ar)
+                        self.link([self.entry],['/wholearchive:'+str(archive)],success=valid)
+
+    def test_f142_selection_winner_matrix(self):
+        for selection in (1,2,3,4,6):
+            for bodies in ((b'\x11',b'\x11'),(b'\x11',b'\x22'),(b'\x11',b'\x22\x22')):
+                for reverse in (False,True):
+                    inputs=[]
+                    for i,body in enumerate(bodies):
+                        aux=bytearray(18);struct.pack_into('<I',aux,0,len(body));aux[14]=selection
+                        inputs.append(self.object(str(i),[('.data',body,raw['DATA']|0x1000,[])],
+                                                  [('.data',0,1,3,aux),('winner',0,1,2)]))
+                    if reverse:inputs.reverse()
+                    success=selection!=1 and (selection not in (3,4) or len(bodies[0])==len(bodies[1])) and (selection!=4 or bodies[0]==bodies[1])
+                    with self.subTest(selection=selection,bodies=bodies,reverse=reverse):
+                        for reference in (False,True):
+                            image=self.link([self.entry,self.reference('winner'),*inputs],reference=reference,success=success)
+                            if success:
+                                ordered=bodies[::-1] if reverse else bodies
+                                expected=max(ordered,key=len) if selection==6 else ordered[0]
+                                rva,body=image.sections['.data'];offset=image.pointer()-image.base-rva
+                                self.assertEqual(body[offset:offset+len(expected)],expected)
+
+    def test_f144_mismatch_demand_scope(self):
+        for values in (('one','one'),('one','two'),('a b=c','a b=c'),('a b=c','a b=d')):
+            for reverse in (False,True):
+                objects=[self.object('d'+str(i),[('.drectve',f' /FAILIFMISMATCH:"key={value}"'.encode(),0x100a00,[])]) for i,value in enumerate(values)]
+                if reverse:objects.reverse()
+                for reference in (False,True):
+                    self.link([self.entry,*objects],reference=reference,success=values[0]==values[1])
+                    self.link([self.entry,objects[1]],['/FAILIFMISMATCH:key='+values[int(reverse)]],reference=reference,success=values[0]==values[1])
+                archive=self.directory/'directives.lib'
+                archive.unlink(missing_ok=True)
+                subprocess.run(['llvm-ar','rcs',str(archive),str(objects[1])],check=True,capture_output=True)
+                for reference in (False,True):
+                    self.link([self.entry,objects[0],archive],reference=reference)
+                    self.link([self.entry,objects[0],archive],['/wholearchive:'+str(archive)],reference=reference,success=values[0]==values[1])
+
+class Metadata(compiled['Linking']):
+    def test_f141_record_width_order(self):
+        for arch,width in (('i686',4),('x86_64',12),('aarch64',8)):
+            for suffix in ('','$A'):
+                payload=b''.join(struct.pack('<I',key)+bytes([key])*(width-4) for key in (9,1,5))
+                obj=self.entry(arch,f'.section .pdata{suffix},"dr"\n.byte '+','.join(map(str,payload))+'\n')
+                for linker in (binary,compiled['reference_lld']('lld-link')):
+                    image,_=self.link('records',[obj],'/incremental',binary=linker)
+                    actual=image.section(b'.pdata')
+                    expected=payload if arch=='i686' else b''.join(payload[i*width:(i+1)*width] for i in (1,2,0))
+                    self.assertEqual(actual[:len(expected)],expected)
+                    self.assertEqual(struct.unpack_from('<II',image.data,image.directories+24)[1],len(payload))
+
+    def test_f143_every_directory_truncation(self):
+        for arch,size in (('i686',24),('x86_64',40),('aarch64',40)):
+            for length in range(size+1):
+                tls='__tls_used' if arch=='i686' else '_tls_used'
+                obj=self.entry(arch,f'.section .rdata$A,"dr"\n.globl {tls}\n{tls}:\n.space {length}\n.section .rdata$B,"dr"\n.space 64,0x77\n')
+                out=self.directory/'truncated.exe';out.write_bytes(b'previous')
+                result=self.link('truncated',[obj],success=length==size)
+                if length<size:
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn('TLS directory',result.stderr)
+                    self.assertEqual(out.read_bytes(),b'previous')
+
+if __name__=='__main__':unittest.main()

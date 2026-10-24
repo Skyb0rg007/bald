@@ -4713,6 +4713,7 @@ dependencies = [
  "bald-lto-abi",
  "bald-lto-input-fd",
  "libc",
+ "tempfile",
 ]
 
 [[package]]
