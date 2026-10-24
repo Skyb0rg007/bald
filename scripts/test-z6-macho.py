@@ -281,6 +281,62 @@ class Z6(unittest.TestCase):
             for ref in (False, True):
                 self.link([obj], flags, reference=ref, success=False)
 
+    def test_f26_protection_fixup_and_linkedit_growth(self):
+        for arch in ('arm64', 'x86_64'):
+            for count in (1, 2200):
+                obj = self.cc('.text\n.globl _api\n_api: ret\n'
+                              '.data\n.globl _mutable\n_mutable: .quad 7\n'
+                              '.section __DATA_CONST,__const\n' + '.quad _mutable\n' * count,
+                              arch)
+                for chained in (False, True):
+                    for segment, maximum, initial in [('', '', ''), ('__TEXT', 'rwx', 'r'),
+                            ('__DATA', 'rw', 'r'), ('__DATA_CONST', 'rw', 'rw'),
+                            ('__LINKEDIT', 'rw', 'r'), ('__ABSENT', 'rw', 'r')]:
+                        flags = ['-dylib', '-fixup_chains' if chained else '-no_fixup_chains']
+                        if segment:
+                            flags += ['-segprot', segment, maximum, initial]
+                        with self.subTest(arch=arch, count=count, flags=flags):
+                            if segment == '__LINKEDIT':
+                                for reference in (False,True):
+                                    self.link([obj], flags, arch=arch, reference=reference, success=False)
+                                continue
+                            images = self.both([obj], flags, arch=arch)
+                            self.assertEqual(images[0].segments, images[1].segments)
+                            for image in images:
+                                pointer, size, offset = image.sections['__DATA_CONST', '__const']
+                                self.assertEqual(size, 8 * count)
+                                self.assertEqual(0x80000034 in image.commands, chained)
+                                self.assertIn('__DATA', image.segments)
+                                # Segment flags are independent of the placement fields.
+                                const = next(c for c in image.commands[0x19]
+                                             if c[8:24].rstrip(b'\0') == b'__DATA_CONST')
+                                self.assertEqual(struct.unpack_from('<I', const, 68)[0] & 0x10, 0x10)
+                            candidate, reference = images
+                            self.assertEqual([struct.unpack_from('<I', c, 68)[0] for c in candidate.commands[0x19]],
+                                             [struct.unpack_from('<I', c, 68)[0] for c in reference.commands[0x19]])
+
+
+    def test_f26_renamed_fixup_segment_across_linkedit_pages(self):
+        for arch in ('arm64','x86_64'):
+            sizes = []
+            for count in (1,2200):
+                obj = self.cc('.text\n.globl _api\n_api: ret\n.data\n_value: .quad 1\n'
+                              '.section __MOVABLE,__data\n'+''.join(f'.quad _ext{i}\n' for i in range(count)),arch)
+                stub = self.stub('exports:\n  - targets: [ '+arch+'-macos ]\n    symbols: [ '+','.join(f'_ext{i}' for i in range(count))+' ]\n')
+                images = self.both([obj,stub],['-dylib','-fixup_chains',
+                    '-rename_segment','__MOVABLE','__RENAMED',
+                    '-segprot','__RENAMED','rw','rw'],arch=arch)
+                for image in images:
+                    self.assertNotIn('__MOVABLE',image.segments)
+                    self.assertEqual(image.segments['__RENAMED'],(3,3))
+                    self.assertEqual(image.sections['__RENAMED','__data'][1],8*count)
+                    self.assertEqual(image.segments['__TEXT'],images[0].segments['__TEXT'])
+                sizes.append([struct.unpack_from('<I',i.commands[0x80000034][0],12)[0] for i in images])
+            # Import records and names force LINKEDIT fixup metadata growth.
+            for small,large in zip(sizes[0],sizes[1]):
+                self.assertGreater(large-small,4096)
+
+
 
 if __name__ == '__main__':
     unittest.main()

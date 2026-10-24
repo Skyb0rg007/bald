@@ -7258,6 +7258,7 @@ console.log(JSON.stringify([i?[i.module,i.name]:null,e?e.name:null]));''',out).s
         archive = self.dir/'observe.a'
         run(AR, 'rcs', archive, middle, leaf, unused)
         output = self.dir/'observe.wasm'
+        selected_module = None
         for failure in (False, True):
             inputs = [root, archive, archive] + ([missing] if failure else [])
             exports = ['--export=result'] + (['--export=failure'] if failure else [])
@@ -7271,13 +7272,19 @@ console.log(JSON.stringify([i?[i.module,i.name]:null,e?e.name:null]));''',out).s
                     for threads in (1,4):
                         for cache in ('off',str(self.dir/'observe.cache')):
                             why.unlink(missing_ok=True)
+                            previous = output.read_bytes() if output.exists() else None
                             actual = run(BINARY, '--no-entry', *exports, *flags, '--threads='+str(threads),
                                          '--why-extract='+str(why), *inputs, '-o', output,
                                          ok=not failure, env={**os.environ,'BALD_CACHE':cache})
                             self.assertEqual(actual.returncode == 0, not failure)
                             self.assertEqual(actual.stdout, expected.stdout)
                             self.assertEqual(why.read_bytes() if why.exists() else None, expected_why)
-                            if not failure: self.assertEqual(self.execute(output,'e.result()'),42)
+                            if failure:
+                                self.assertEqual(output.read_bytes() if output.exists() else None,previous)
+                            else:
+                                if selected_module is None: selected_module = output.read_bytes()
+                                self.assertEqual(output.read_bytes(),selected_module)
+                                self.assertEqual(self.execute(output,'e.result()'),42)
         for destination in ('first.map','second.map'):
             report = self.dir/destination
             flags = ['--no-entry','--export=result','--Map='+str(report)]
