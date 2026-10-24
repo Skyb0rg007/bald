@@ -41,6 +41,7 @@ pub struct SymbolLayout<'a, 'link> {
     pub placements: &'a [&'link mut [Placement]],
     pub merge: &'a [FragMap<'link>],
     pub tls_vaddr: u64,
+    pub lld: bool,
     pub shared: bool,
     /// The output is position-independent (`-shared` or `-pie`).
     pub pic: bool,
@@ -289,6 +290,14 @@ pub fn write_symbols<'link>(
                     && matches!(layout.arch, Arch::X86 | Arch::X86_64);
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {
                     resolver
+                } else if sym.sym_type() == STT_TLS && sym.is_abs() {
+                    // LLD preserves absolute TLS values. GNU expresses even
+                    // absolute TLS symbols relative to the output TLS segment.
+                    g.value.resolved_value().wrapping_sub(if layout.lld {
+                        0
+                    } else {
+                        layout.tls_vaddr
+                    })
                 } else if sym.sym_type() == STT_TLS {
                     g.value
                         .resolved_value()
