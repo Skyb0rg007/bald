@@ -123,6 +123,7 @@ uv run --managed-python --script scripts/test-second-cataloged-ten.py target/rel
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
+python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z5-lto.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z4-resolution.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-conditional-providers.py target/release/bald || exit 1

@@ -4,16 +4,9 @@
 //! generated machine-code objects back into the raw input list. Non-IR
 //! inputs pass through untouched.
 #![cfg_attr(windows, allow(dead_code))]
-
 pub mod fat;
 mod summaries;
-
 use anyhow::{Context, Result};
-use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
-use std::ffi::c_int;
-use std::path::{Path, PathBuf};
-
 use bald_args_common::{Input, InputKind};
 use bald_dynamic::DsoRefKind;
 use bald_input::expand_inputs;
@@ -32,6 +25,10 @@ use bald_lto_resolution::{
     ClaimedFile, NativeSymbols, Place, ResolutionOptions, build_resolutions,
 };
 use bald_lto_wrap::{redirect_wrapped_references, strengthen_references};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::ffi::c_int;
+use std::path::{Path, PathBuf};
 
 /// Symbol names an --exclude-libs archive defined in IR.
 ///
@@ -394,7 +391,11 @@ fn claim_inputs<'link: 'names, 'names>(
                     if excluded {
                         let defined = [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON];
                         for symbol in symbols.iter().filter(|s| defined.contains(&s.kind)) {
-                            excluded_symbols.insert(symbol.name.clone());
+                            if !symbol_options.version_script.is_some_and(|script| {
+                                script.overrides_archive_exclusion(&symbol.name)
+                            }) {
+                                excluded_symbols.insert(symbol.name.clone());
+                            }
                         }
                     }
                     claimed_bytes = claimed_bytes.saturating_add(unit.data.len());
