@@ -7,7 +7,7 @@ use bald_layout_placement::{MERGE_SEC, Placement};
 use bald_output_apply_merge::{MergeLayout, MergeState};
 use bald_output_apply_types::{Job, OutputRange};
 
-fn exercise<const PREPARED: bool>() {
+fn exercise<const PREPARED: bool>(base: u64, shift: u32) {
     let storage = LinkStorage::new();
     // A minimal ELF container; only the test's symbol table is used below.
     let mut bytes = vec![0; 128];
@@ -29,7 +29,7 @@ fn exercise<const PREPARED: bool>() {
     obj.symbols = &symbols;
     let fragments = [(0, 10), (8, 30), (0, 80), (8, 90)].map(|(input, output)| MergeFrag {
         in_off: input,
-        out_off: output,
+        out_off: output + shift,
         len: 8,
         owned: true,
         shard: 0,
@@ -71,8 +71,8 @@ fn exercise<const PREPARED: bool>() {
         align: 1,
         size: 128,
         entsize: 1,
-        addr: 0x1000,
-        lma: 0x1000,
+        addr: base,
+        lma: base,
         offset: 0,
         rank: 0,
         inputs: 2,
@@ -106,7 +106,7 @@ fn exercise<const PREPARED: bool>() {
             // SAFETY: every test symbol has a valid merge-section placement.
             assert_eq!(
                 unsafe { state.resolve(&job, obj, &layout, symbol, addend) }.unwrap(),
-                0x1000 + expected
+                base + u64::from(shift) + expected
             );
         }
         // Errors must not publish a memo value, including the zero-key sentinel.
@@ -119,10 +119,14 @@ fn exercise<const PREPARED: bool>() {
 
 #[test]
 fn ordinary_cache_preserves_symbol_and_section_identity() {
-    exercise::<false>();
+    for generation in 0..16 {
+        exercise::<false>(0x1000 + generation * 4096, generation as u32 * 13);
+    }
 }
 
 #[test]
 fn prepared_cache_preserves_symbol_and_section_identity() {
-    exercise::<true>();
+    for generation in 0..16 {
+        exercise::<true>(0x1000 + generation * 4096, generation as u32 * 13);
+    }
 }
