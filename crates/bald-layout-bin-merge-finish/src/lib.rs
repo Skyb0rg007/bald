@@ -22,6 +22,7 @@ use bald_layout_merge_types::{
 };
 use bald_layout_placement::{DROPPED, Placement};
 use bald_layout_script_types::OutSecs;
+use bald_merge_fragment_live::FragLive;
 use bald_parallel_write::prefetch_ahead;
 use bald_resolve_types::{Definition, Resolution};
 
@@ -153,53 +154,6 @@ fn mark_merge_fragment(frags: &[MergeFrag], live: &FragLive, si: usize, in_off: 
     }
     live.mark(si, i);
     true
-}
-
-/// One liveness bit per fragment occurrence of every merge input whose
-/// output name can lose fragments, packed into one table: a fraction of the
-/// memory, and of the initialization, of a flag vector per input.
-struct FragLive {
-    base: Vec<usize>,
-    words: Vec<AtomicU64>,
-}
-
-impl FragLive {
-    fn new(counts: impl Iterator<Item = (usize, bool)>) -> Self {
-        let mut base = Vec::new();
-        let mut whole = Vec::new();
-        let mut total = 0usize;
-        for (count, all_live) in counts {
-            base.push(total);
-            if all_live {
-                whole.push((total, count));
-            }
-            total += count;
-        }
-        let words: Vec<AtomicU64> = (0..total.div_ceil(64)).map(|_| AtomicU64::new(0)).collect();
-        let live = Self { base, words };
-        for (start, count) in whole {
-            for bit in start..start + count {
-                live.set(bit);
-            }
-        }
-        live
-    }
-
-    #[inline]
-    fn set(&self, bit: usize) {
-        self.words[bit / 64].fetch_or(1 << (bit % 64), Ordering::Relaxed);
-    }
-
-    #[inline]
-    fn mark(&self, si: usize, fragment: usize) {
-        self.set(self.base[si] + fragment);
-    }
-
-    #[inline]
-    fn get(&self, si: usize, fragment: usize) -> bool {
-        let bit = self.base[si] + fragment;
-        self.words[bit / 64].load(Ordering::Relaxed) & (1 << (bit % 64)) != 0
-    }
 }
 
 /// Collect fragments after section GC. Merge inputs have no outgoing

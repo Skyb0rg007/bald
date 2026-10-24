@@ -181,6 +181,53 @@ _start:
 }
 
 #[test]
+fn merge_gc_retained_runs_preserve_neighbors_across_bitmap_words() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for retained in [0, 1, 63, 64, 65, 129, 1025] {
+        let mut t = TestDir::new();
+        let mut expected = Vec::new();
+        for (side, count, keep) in [
+            ("left", 33, false),
+            ("kept", retained, true),
+            ("right", 65, false),
+        ] {
+            let flags = if keep { "aMSR" } else { "aMS" };
+            let mut source = format!(".section .rodata.str1.1,\"{flags}\",@progbits,1\n");
+            for i in 0..count {
+                let text = format!("MERGE_{side}_{i:04}_BITMAP_EDGE");
+                source.push_str(&format!(".L{side}_{i}: .asciz \"{text}\"\n"));
+                expected.push((format!("{text}\0"), keep || (side == "right" && i == 64)));
+            }
+            if side == "right" {
+                source.push_str(
+                    ".section .text.start,\"ax\",@progbits\n.globl _start\n_start:\n\
+                     lea .Lright_64(%rip),%rax\nmovzbl (%rax),%edi\nmov $60,%eax\nsyscall\n",
+                );
+            }
+            t.compile(&format!("{side}.s"), &source, &[]);
+        }
+        for threads in [1, 4] {
+            let exe = t.link_ok(&[
+                "--gc-sections",
+                "--build-id=none",
+                &format!("--threads={threads}"),
+            ]);
+            assert_eq!(run(&exe).status.code(), Some(b'M' as i32));
+            let bytes = std::fs::read(&exe).unwrap();
+            for (text, keep) in &expected {
+                assert_eq!(
+                    contains(&bytes, text.as_bytes()),
+                    *keep,
+                    "retained={retained}, threads={threads}, {text:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn gc_sections_collects_fixed_size_merge_constants() {
     if !x86_64_host() {
         return;

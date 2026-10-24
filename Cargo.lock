@@ -3345,6 +3345,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
+ "bald-merge-fragment-live",
  "bald-parallel-write",
  "bald-rayon",
  "bald-resolve-types",
@@ -6214,6 +6215,10 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
 ]
+
+[[package]]
+name = "bald-merge-fragment-live"
+version = "1.0.0"
 
 [[package]]
 name = "bald-merge-radix"

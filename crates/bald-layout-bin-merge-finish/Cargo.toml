@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-merge-fragment-live = { path = "../bald-merge-fragment-live" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-arithmetic = { path = "../bald-arithmetic" }

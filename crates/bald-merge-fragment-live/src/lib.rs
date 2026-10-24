@@ -1,0 +1,74 @@
+//! Packed atomic liveness for merge-fragment occurrences.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(test)]
+mod tests;
+
+/// One liveness bit per fragment occurrence of every merge input whose
+/// output name can lose fragments, packed into one table: a fraction of the
+/// memory, and of the initialization, of a flag vector per input.
+pub struct FragLive {
+    base: Vec<usize>,
+    words: Vec<AtomicU64>,
+}
+
+impl FragLive {
+    pub fn new(counts: impl Iterator<Item = (usize, bool)>) -> Self {
+        let mut base = Vec::new();
+        let mut whole = Vec::new();
+        let mut total = 0usize;
+        for (count, all_live) in counts {
+            base.push(total);
+            if all_live {
+                whole.push((total, count));
+            }
+            total += count;
+        }
+        let words: Vec<AtomicU64> = (0..total.div_ceil(64)).map(|_| AtomicU64::new(0)).collect();
+        let mut live = Self { base, words };
+        if !whole.is_empty() {
+            live.initialize_whole(&whole);
+        }
+        live
+    }
+
+    #[inline(never)]
+    fn initialize_whole(&mut self, whole: &[(usize, usize)]) {
+        for &(start, count) in whole {
+            if count == 0 {
+                continue;
+            }
+            let end = start + count - 1;
+            let first = start / 64;
+            let last = end / 64;
+            let low = u64::MAX << (start % 64);
+            let high = u64::MAX >> (63 - end % 64);
+            // Construction has exclusive access; only later marking needs
+            // atomic operations. Preserve neighbors in partial edge words.
+            if first == last {
+                *self.words[first].get_mut() |= low & high;
+            } else {
+                *self.words[first].get_mut() |= low;
+                self.words[first + 1..last].fill_with(|| AtomicU64::new(u64::MAX));
+                *self.words[last].get_mut() |= high;
+            }
+        }
+    }
+
+    #[inline]
+    fn set(&self, bit: usize) {
+        self.words[bit / 64].fetch_or(1 << (bit % 64), Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn mark(&self, si: usize, fragment: usize) {
+        self.set(self.base[si] + fragment);
+    }
+
+    #[inline]
+    pub fn get(&self, si: usize, fragment: usize) -> bool {
+        let bit = self.base[si] + fragment;
+        self.words[bit / 64].load(Ordering::Relaxed) & (1 << (bit % 64)) != 0
+    }
+}
