@@ -138,8 +138,10 @@ pub fn build_with_hashes(
     let total = signature_size(ident, n_slots)?;
     let cd_len = total - SUPERBLOB_HEADER - BLOB_INDEX;
 
-    // --- CodeDirectory (big-endian). ---
-    let mut cd = Vec::with_capacity(cd_len);
+    // Build the CodeDirectory directly after the outer header reservation.
+    // Its offsets remain relative to the CodeDirectory, not the SuperBlob.
+    let mut out = Vec::with_capacity(total);
+    out.resize(SUPERBLOB_HEADER + BLOB_INDEX, 0);
     let ident_off = u32::try_from(CD_HEADER).expect("fixed CodeDirectory header fits u32");
     let hash_off = ident_off
         .checked_add(u32::try_from(ident.len()).context("Mach-O signature identifier exceeds u32")?)
@@ -154,59 +156,54 @@ pub fn build_with_hashes(
         0
     };
 
-    cd.extend_from_slice(&CSMAGIC_CODEDIRECTORY.to_be_bytes());
-    cd.extend_from_slice(&cd_len_u32.to_be_bytes());
-    cd.extend_from_slice(&CODEDIRECTORY_VERSION.to_be_bytes());
-    cd.extend_from_slice(&flags.to_be_bytes());
-    cd.extend_from_slice(&hash_off.to_be_bytes());
-    cd.extend_from_slice(&ident_off.to_be_bytes());
-    cd.extend_from_slice(&0u32.to_be_bytes()); // nSpecialSlots
-    cd.extend_from_slice(&n_slots_u32.to_be_bytes());
-    cd.extend_from_slice(&code_limit_u32.to_be_bytes());
-    cd.push(32); // hashSize (SHA-256)
-    cd.push(CS_HASHTYPE_SHA256);
-    cd.push(0); // platform
-    cd.push(CS_PAGE_SIZE_LOG2);
-    cd.extend_from_slice(&0u32.to_be_bytes()); // spare2
-    cd.extend_from_slice(&0u32.to_be_bytes()); // scatterOffset
-    cd.extend_from_slice(&0u32.to_be_bytes()); // teamOffset
-    cd.extend_from_slice(&0u32.to_be_bytes()); // spare3
-    cd.extend_from_slice(&0u64.to_be_bytes()); // codeLimit64
-    cd.extend_from_slice(&exec_base.to_be_bytes());
-    cd.extend_from_slice(&exec_limit.to_be_bytes());
-    cd.extend_from_slice(&exec_flags.to_be_bytes());
+    out.extend_from_slice(&CSMAGIC_CODEDIRECTORY.to_be_bytes());
+    out.extend_from_slice(&cd_len_u32.to_be_bytes());
+    out.extend_from_slice(&CODEDIRECTORY_VERSION.to_be_bytes());
+    out.extend_from_slice(&flags.to_be_bytes());
+    out.extend_from_slice(&hash_off.to_be_bytes());
+    out.extend_from_slice(&ident_off.to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes()); // nSpecialSlots
+    out.extend_from_slice(&n_slots_u32.to_be_bytes());
+    out.extend_from_slice(&code_limit_u32.to_be_bytes());
+    out.push(32); // hashSize (SHA-256)
+    out.push(CS_HASHTYPE_SHA256);
+    out.push(0); // platform
+    out.push(CS_PAGE_SIZE_LOG2);
+    out.extend_from_slice(&0u32.to_be_bytes()); // spare2
+    out.extend_from_slice(&0u32.to_be_bytes()); // scatterOffset
+    out.extend_from_slice(&0u32.to_be_bytes()); // teamOffset
+    out.extend_from_slice(&0u32.to_be_bytes()); // spare3
+    out.extend_from_slice(&0u64.to_be_bytes()); // codeLimit64
+    out.extend_from_slice(&exec_base.to_be_bytes());
+    out.extend_from_slice(&exec_limit.to_be_bytes());
+    out.extend_from_slice(&exec_flags.to_be_bytes());
     // Identifier string.
-    cd.extend_from_slice(ident.as_bytes());
-    cd.push(0);
+    out.extend_from_slice(ident.as_bytes());
+    out.push(0);
     if hashes.len() != n_slots {
         bail!(
             "Mach-O CodeDirectory has {n_slots} code slots, but {} page hashes",
             hashes.len()
         );
     }
-    for h in hashes {
-        cd.extend_from_slice(h);
-    }
-    debug_assert_eq!(cd.len(), cd_len);
+    out.extend_from_slice(hashes.as_flattened());
+    debug_assert_eq!(out.len(), total);
 
-    // --- SuperBlob wrapping the CodeDirectory. ---
-    let mut sb = Vec::with_capacity(total);
-    sb.extend_from_slice(&CSMAGIC_EMBEDDED_SIGNATURE.to_be_bytes());
-    sb.extend_from_slice(
+    // Seal the outer SuperBlob header without copying the CodeDirectory.
+    out[..4].copy_from_slice(&CSMAGIC_EMBEDDED_SIGNATURE.to_be_bytes());
+    out[4..8].copy_from_slice(
         &u32::try_from(total)
             .context("Mach-O embedded signature exceeds u32")?
             .to_be_bytes(),
     );
-    sb.extend_from_slice(&1u32.to_be_bytes()); // one blob
-    sb.extend_from_slice(&CSSLOT_CODEDIRECTORY.to_be_bytes());
-    sb.extend_from_slice(
+    out[8..12].copy_from_slice(&1u32.to_be_bytes()); // one blob
+    out[12..16].copy_from_slice(&CSSLOT_CODEDIRECTORY.to_be_bytes());
+    out[16..20].copy_from_slice(
         &u32::try_from(SUPERBLOB_HEADER + BLOB_INDEX)
             .expect("fixed SuperBlob headers fit u32")
             .to_be_bytes(),
     );
-    sb.extend_from_slice(&cd);
-    debug_assert_eq!(sb.len(), total);
-    Ok(sb)
+    Ok(out)
 }
 
 #[cfg(test)]

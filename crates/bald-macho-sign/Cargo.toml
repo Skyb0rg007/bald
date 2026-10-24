@@ -15,3 +15,7 @@ bald-sha256 = { path = "../bald-sha256" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "assemble"
+harness = false
