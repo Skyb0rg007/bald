@@ -16,3 +16,7 @@ bald-elf-types = { path = "../bald-elf-types" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "fields"
+harness = false

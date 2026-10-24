@@ -30,15 +30,26 @@ impl Format {
         let field = bytes
             .get(at..at + width)
             .context("relocatable output is truncated")?;
-        let mut value = 0u64;
-        for i in 0..width {
-            let byte = if self.big_endian {
-                field[i]
-            } else {
-                field[width - 1 - i]
-            };
-            value = (value << 8) | u64::from(byte);
-        }
+        let value = match (width, self.big_endian) {
+            (2, false) => u64::from(u16::from_le_bytes(field.try_into().unwrap())),
+            (2, true) => u64::from(u16::from_be_bytes(field.try_into().unwrap())),
+            (4, false) => u64::from(u32::from_le_bytes(field.try_into().unwrap())),
+            (4, true) => u64::from(u32::from_be_bytes(field.try_into().unwrap())),
+            (8, false) => u64::from_le_bytes(field.try_into().unwrap()),
+            (8, true) => u64::from_be_bytes(field.try_into().unwrap()),
+            _ => {
+                let mut value = 0u64;
+                for i in 0..width {
+                    let byte = if self.big_endian {
+                        field[i]
+                    } else {
+                        field[width - 1 - i]
+                    };
+                    value = (value << 8) | u64::from(byte);
+                }
+                value
+            }
+        };
         Ok(value)
     }
 
@@ -147,16 +158,25 @@ fn compress_impl(
             .get(section.offset as usize..(section.offset + section.size) as usize)
             .context("section contents are out of range")
     };
+    let eligible = |index: usize, section: &Section| {
+        index != 0
+            && section.kind == SHT_PROGBITS
+            && section.flags & (SHF_ALLOC | SHF_COMPRESSED) == 0
+            && section.size != 0
+    };
+    if !sections
+        .iter()
+        .enumerate()
+        .any(|(i, section)| eligible(i, section))
+    {
+        return Ok(None);
+    }
     // Each section's replacement bytes, compressed in parallel.
     let compressed: Vec<Option<Vec<u8>>> = sections
         .par_iter()
         .enumerate()
         .map(|(index, section)| -> Result<Option<Vec<u8>>> {
-            if index == 0
-                || section.kind != SHT_PROGBITS
-                || section.flags & (SHF_ALLOC | SHF_COMPRESSED) != 0
-                || section.size == 0
-            {
+            if !eligible(index, section) {
                 return Ok(None);
             }
             let Some(ch_type) = scheme(name_of(section)) else {
@@ -234,6 +254,107 @@ fn compress_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ineligible_sections_keep_name_validation_and_never_call_the_scheme() {
+        use bald_input_cache_state::CacheHandles;
+        for class64 in [false, true] {
+            for big_endian in [false, true] {
+                let format = Format {
+                    class64,
+                    big_endian,
+                };
+                let (ehdr, entsize, shoff_at, counts_at, fields) = if class64 {
+                    (64, 64, 40, 58, SHDR64)
+                } else {
+                    (52, 40, 32, 46, SHDR32)
+                };
+                let names = ehdr + entsize * 3;
+                for (kind, flags, size) in [
+                    (SHT_NOBITS, 0, 1),
+                    (SHT_PROGBITS, SHF_ALLOC, 1),
+                    (SHT_PROGBITS, SHF_COMPRESSED, 1),
+                    (SHT_PROGBITS, 0, 0),
+                ] {
+                    let mut image = vec![0; names + 1];
+                    image[..6].copy_from_slice(&[
+                        0x7f,
+                        b'E',
+                        b'L',
+                        b'F',
+                        if class64 { 2 } else { 1 },
+                        if big_endian { 2 } else { 1 },
+                    ]);
+                    format.write(&mut image, shoff_at, format.word(), ehdr as u64);
+                    format.write(&mut image, counts_at, 2, entsize as u64);
+                    format.write(&mut image, counts_at + 2, 2, 3);
+                    format.write(&mut image, counts_at + 4, 2, 1);
+                    // The null entry stays ineligible even if its raw fields look compressible.
+                    format.write(&mut image, ehdr + fields[1], 4, u64::from(SHT_PROGBITS));
+                    format.write(&mut image, ehdr + fields[4], format.word(), 1);
+                    let strings = ehdr + entsize;
+                    format.write(&mut image, strings + fields[1], 4, 3);
+                    format.write(&mut image, strings + fields[3], format.word(), names as u64);
+                    format.write(&mut image, strings + fields[4], format.word(), 1);
+                    let at = ehdr + 2 * entsize;
+                    format.write(&mut image, at + fields[1], 4, u64::from(kind));
+                    format.write(&mut image, at + fields[2], format.word(), flags);
+                    format.write(&mut image, at + fields[3], format.word(), names as u64 + 1);
+                    format.write(&mut image, at + fields[4], format.word(), size);
+                    let scheme =
+                        |_: &[u8]| -> Option<u32> { panic!("ineligible section reached scheme") };
+                    let cache = (CacheHandles::new(None).commit().read(), false, false);
+                    assert!(cached(&image, &scheme, cache).unwrap().is_none());
+                    image.pop();
+                    assert_eq!(
+                        cached(&image, &scheme, cache).unwrap_err().to_string(),
+                        "section-name table is out of range"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_width_fields_match_the_original_fold_at_unaligned_and_truncated_offsets() {
+        let bytes: Vec<_> = (0..48).map(|i| (i * 37 + 11) as u8).collect();
+        for class64 in [false, true] {
+            for big_endian in [false, true] {
+                let format = Format {
+                    class64,
+                    big_endian,
+                };
+                for length in 0..=bytes.len() {
+                    let input = &bytes[..length];
+                    for offset in 0..=length + 1 {
+                        for width in 0..=16 {
+                            let expected = input.get(offset..offset + width).map(|field| {
+                                let mut value = 0u64;
+                                for i in 0..width {
+                                    let byte = if big_endian {
+                                        field[i]
+                                    } else {
+                                        field[width - 1 - i]
+                                    };
+                                    value = (value << 8) | u64::from(byte);
+                                }
+                                value
+                            });
+                            let actual = format.read(input, offset, width);
+                            assert_eq!(
+                                actual.as_ref().ok().copied(),
+                                expected,
+                                "class64={class64}, big={big_endian}, length={length}, offset={offset}, width={width}"
+                            );
+                            if let Err(error) = actual {
+                                assert_eq!(error.to_string(), "relocatable output is truncated");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn fields_round_trip_in_both_byte_orders() {
