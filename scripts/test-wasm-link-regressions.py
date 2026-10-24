@@ -219,7 +219,8 @@ class LinkingRegressions(unittest.TestCase):
                                       ('x', '.data', 0, b'MAP!', False)])
         report = self.dir / 'out.map'
         out = self.link([obj], '--shared', '--export=x', '--Map=' + str(report))
-        row = next(line for line in report.read_text().splitlines() if line.endswith(':(x)'))
+        # Symbols are nested beneath their input-contribution rows.
+        row = next(line for line in report.read_text().splitlines() if line.split()[3:] == ['x'])
         offset = int(row.split()[1], 16)
         self.assertEqual(out.read_bytes()[offset:offset + 4], b'MAP!')
 
