@@ -235,13 +235,8 @@ impl<'a> Batch<'a> {
         for i in 0..entries.len() {
             starts[i + 1] += starts[i];
         }
-        let mut next = starts.clone();
         let mut values = std::mem::take(&mut self.values);
-        values.resize(ids.len(), 0);
-        for (&id, entry) in ids.iter().zip(&occurrences) {
-            values[next[id as usize] as usize] = entry.value;
-            next[id as usize] += 1;
-        }
+        place_values(&ids, &occurrences, &mut starts, &mut values);
         self.entries = entries;
         self.starts = starts;
         self.values = values;
@@ -259,6 +254,24 @@ impl<'a> Batch<'a> {
 
     fn values(&self, index: usize) -> &[u32] {
         &self.values[self.starts[index] as usize..self.starts[index + 1] as usize]
+    }
+}
+
+// Keep cursor storage choices out of the hash/grouping loop's code generation.
+#[inline(never)]
+fn place_values(ids: &[u32], occurrences: &[Entry<'_>], starts: &mut [u32], values: &mut Vec<u32>) {
+    let mut next = (starts.len() <= 65536).then(|| starts.to_vec());
+    values.resize(ids.len(), 0);
+    let reused = next.is_none();
+    let cursors = next.as_deref_mut().unwrap_or(&mut *starts);
+    for (&id, entry) in ids.iter().zip(occurrences) {
+        let at = cursors[id as usize] as usize;
+        cursors[id as usize] += 1;
+        values[at] = entry.value;
+    }
+    if reused {
+        starts.copy_within(..starts.len() - 1, 1);
+        starts[0] = 0;
     }
 }
 

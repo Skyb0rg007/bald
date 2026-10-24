@@ -24,3 +24,7 @@ workspace = true
 [[bench]]
 name = "plan"
 harness = false
+
+[[bench]]
+name = "group"
+harness = false

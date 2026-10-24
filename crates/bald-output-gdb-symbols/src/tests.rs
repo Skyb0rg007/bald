@@ -133,6 +133,27 @@ fn reused_batches_clear_old_names_values_and_offsets() {
     assert_eq!(batch.starts, [0]);
     assert!(batch.values.is_empty());
     assert!(batch.shards.iter().all(|&start| start == 0));
+    for (len, keys) in [(0, 3), (1, 1), (17, 3), (16384, 3), (1024, 3)] {
+        batch.refill(
+            (0..len)
+                .map(|i| {
+                    entry(
+                        &[b"a", b"b", b"c"][i % keys][..],
+                        i as u32 ^ 0x1234_5678,
+                        i as u32,
+                    )
+                })
+                .collect(),
+        );
+        assert_eq!(batch.starts.last().copied(), Some(len as u32));
+        for (index, entry) in batch.entries.iter().enumerate() {
+            let expected: Vec<_> = (0..len)
+                .filter(|i| b"abc"[i % keys] == entry.name[0])
+                .map(|i| i as u32 ^ 0x1234_5678)
+                .collect();
+            assert_eq!(batch.values(index), expected);
+        }
+    }
     batch.entries.reserve(65);
     batch.trim(64);
     assert_eq!(batch.entries.capacity(), 0);
