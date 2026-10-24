@@ -26,7 +26,7 @@ fn explicit_ordinals_and_implicit_policies_preserve_name_order() {
             request("d".into(), None),
         ];
         let map = requests.into_iter().map(|r| (r.name.clone(), r)).collect();
-        let assigned = assign_ordinals(map, gnu, false).unwrap();
+        let assigned = assign_ordinals(map, gnu).unwrap();
         let actual: Vec<_> = assigned
             .iter()
             .map(|e| (e.name.as_str(), e.ordinal, e.explicit_ordinal))
@@ -53,6 +53,36 @@ fn explicit_ordinals_and_implicit_policies_preserve_name_order() {
 }
 
 #[test]
+fn renamed_exports_number_listed_names_with_source_name_ties() {
+    // GNU ld 2.44: `zz == aaa`, `bar`, `foo == bar`, `corge`.
+    for gnu in [true, false] {
+        let requests = ["zz,EXPORTAS,aaa", "bar", "foo,EXPORTAS,bar", "corge"];
+        let map = requests
+            .into_iter()
+            .map(|value| {
+                let request =
+                    bald_pe_export_request::parse_export(value.as_bytes(), "test").unwrap();
+                (request.name.clone(), request)
+            })
+            .collect();
+        let assigned = assign_ordinals(map, gnu).unwrap();
+        let actual: Vec<_> = assigned
+            .iter()
+            .map(|request| (request.table_name(), request.name.as_str(), request.ordinal))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("aaa", "zz", 1),
+                ("bar", "bar", 2),
+                ("bar", "foo", 3),
+                ("corge", "corge", 4)
+            ]
+        );
+    }
+}
+
+#[test]
 fn duplicate_ordinal_names_and_exhaustion_are_reported() {
     let map = [
         request("alpha".into(), Some(7)),
@@ -61,10 +91,7 @@ fn duplicate_ordinal_names_and_exhaustion_are_reported() {
     .into_iter()
     .map(|r| (r.name.clone(), r))
     .collect();
-    let error = assign_ordinals(map, false, false)
-        .err()
-        .unwrap()
-        .to_string();
+    let error = assign_ordinals(map, false).err().unwrap().to_string();
     assert_eq!(
         error,
         "exported names `alpha` and `beta` both request ordinal 7"
@@ -76,7 +103,7 @@ fn duplicate_ordinal_names_and_exhaustion_are_reported() {
     .into_iter()
     .map(|r| (r.name.clone(), r))
     .collect();
-    assert!(assign_ordinals(map, false, false).is_err());
+    assert!(assign_ordinals(map, false).is_err());
 }
 
 #[test]
@@ -105,7 +132,7 @@ fn benchmark_assign_ordinals() {
                     let map: FxHashMap<_, _> =
                         input.iter().cloned().map(|r| (r.name.clone(), r)).collect();
                     let start = Instant::now();
-                    let output = assign_ordinals(black_box(map), false, false).unwrap();
+                    let output = assign_ordinals(black_box(map), false).unwrap();
                     elapsed += start.elapsed().as_nanos();
                     let hash = output.iter().fold(0u64, |h, e| {
                         e.name
