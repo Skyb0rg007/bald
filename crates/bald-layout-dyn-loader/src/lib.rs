@@ -111,3 +111,6 @@ pub fn loaded_closure(
     }
     loaded
 }
+
+#[cfg(test)]
+mod tests;
