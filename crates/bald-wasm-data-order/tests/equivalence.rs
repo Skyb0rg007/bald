@@ -30,3 +30,40 @@ fn rank_buckets_match_stable_order_for_names_and_tls_keys() {
         }
     }
 }
+
+#[test]
+fn uniform_and_prefix_paths_preserve_callback_order_and_tls_identity() {
+    use std::cell::RefCell;
+    for count in [0, 1, 2, 8, 257, 4096] {
+        for shape in ["uniform", "early", "late", "tls", "tailfirst"] {
+            let names: Vec<String> = (0..count)
+                .map(|i| {
+                    if shape == "tailfirst" && i + 1 == count {
+                        ".rodata.first".into()
+                    } else if shape == "tailfirst" {
+                        ".bss.last".into()
+                    } else if shape == "early" && i > 0 || shape == "late" && i + 1 == count {
+                        ".data.other".into()
+                    } else {
+                        ".data.same".into()
+                    }
+                })
+                .collect();
+            let input: Vec<_> = (0..count).map(|i| (0, i)).collect();
+            let calls = RefCell::new(Vec::new());
+            let key = |r: (usize, usize)| {
+                calls.borrow_mut().push(r);
+                (names[r.1].as_str(), shape == "tls" && r.1 + 1 == count)
+            };
+            let mut actual = input.clone();
+            let starts = by_output_segment(&mut actual, key);
+            assert_eq!(*calls.borrow(), input, "count={count} shape={shape}");
+            calls.borrow_mut().clear();
+            let mut expected = input.clone();
+            let expected_starts = reference::by_output_segment(&mut expected, key);
+            assert_eq!(*calls.borrow(), input);
+            assert_eq!(actual, expected, "count={count} shape={shape}");
+            assert_eq!(starts, expected_starts, "count={count} shape={shape}");
+        }
+    }
+}

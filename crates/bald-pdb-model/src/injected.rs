@@ -73,7 +73,11 @@ pub(crate) fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec
         ));
     }
     let strings_len = u32::try_from(strings.len())?;
-    let table = table(&entries)?;
+    let table = if entries.len() >= 16384 {
+        large_table(&entries)?
+    } else {
+        table(&entries)?
+    };
     // Info header, name-byte count, names, hash table, and final IPI feature word.
     let capacity = strings
         .len()
@@ -121,6 +125,52 @@ fn table<T: AsRef<[u8]>>(entries: &[(u32, u32, T)]) -> Result<Vec<u8>> {
     }
     push32(&mut out, 0); // no deleted buckets
     for index in buckets.into_iter().flatten() {
+        push32(&mut out, entries[index].1);
+        out.extend_from_slice(entries[index].2.as_ref());
+    }
+    Ok(out)
+}
+
+// The large table has a power-of-two capacity divisible by 32. Reuse its
+// wire-format occupancy words to skip full probe runs without inspecting
+// every occupied bucket. The selected slot is still the first free one.
+#[inline(never)]
+fn large_table<T: AsRef<[u8]>>(entries: &[(u32, u32, T)]) -> Result<Vec<u8>> {
+    let capacity = entries
+        .len()
+        .checked_mul(2)
+        .and_then(|n| n.max(2).checked_next_power_of_two())
+        .context("PDB hash table is too large")?;
+    debug_assert!(capacity.is_power_of_two() && capacity >= 32);
+    let mut buckets = vec![usize::MAX; capacity];
+    let mut present = vec![0u32; capacity / 32];
+    let word_mask = present.len() - 1;
+    for (index, (hash, _, _)) in entries.iter().enumerate() {
+        let start = *hash as usize % capacity;
+        if buckets[start] == usize::MAX {
+            buckets[start] = index;
+            present[start / 32] |= 1 << (start % 32);
+            continue;
+        }
+        let mut word = start / 32;
+        let mut free = !present[word] & (u32::MAX << (start % 32));
+        while free == 0 {
+            word = (word + 1) & word_mask;
+            free = !present[word];
+        }
+        let bit = free.trailing_zeros() as usize;
+        present[word] |= 1 << bit;
+        buckets[word * 32 + bit] = index;
+    }
+    let mut out = Vec::new();
+    push32(&mut out, u32::try_from(entries.len())?);
+    push32(&mut out, u32::try_from(capacity)?);
+    push32(&mut out, u32::try_from(present.len())?);
+    for word in present {
+        push32(&mut out, word);
+    }
+    push32(&mut out, 0);
+    for index in buckets.into_iter().filter(|&index| index != usize::MAX) {
         push32(&mut out, entries[index].1);
         out.extend_from_slice(entries[index].2.as_ref());
     }
