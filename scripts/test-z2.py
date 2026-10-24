@@ -130,6 +130,29 @@ class Z2(unittest.TestCase):
                         self.assertEqual(results[0].returncode == 0, results[1].returncode == 0,
                                          results[0].stderr + results[1].stderr)
 
+    def test_narrow_fields_keep_sentinels_through_partial_links(self):
+        for arch, reloc, width in [('s390x', 'R_390_8', 8), ('s390x', 'R_390_16', 16),
+                                   ('sparc64', 'R_SPARC_8', 8), ('sparc64', 'R_SPARC_UA16', 16),
+                                   ('m68k', 'R_68K_8', 8), ('m68k', 'R_68K_16', 16)]:
+            for value in [-(1 << width), -1, (1 << width) - 1]:
+                obj = self.obj(arch, self.start(arch) +
+                    f'.section .field,"aw",@progbits\n.reloc ., {reloc}, zero{value:+d}\n.space {width // 8}\n'
+                    '.section .sentinel,"aw",@progbits\n.byte 0x12,0x34,0x56,0x78\n')
+                zero = self.obj(arch, '.globl zero\nzero=0\n')
+                payloads = []
+                for mode in ['gnu', 'ld']:
+                    partial = self.link(arch, mode, '-r', obj)
+                    for source in [obj, partial]:
+                        out = self.link(arch, mode, '-static', source, zero)
+                        dump = self.root / 'bytes'
+                        self.tool([self.cross(arch, 'objcopy'), '--dump-section', '.field=' + str(dump), out])
+                        data = dump.read_bytes()
+                        self.assertEqual(len(data), width // 8)
+                        self.tool([self.cross(arch, 'objcopy'), '--dump-section', '.sentinel=' + str(dump), out])
+                        self.assertEqual(dump.read_bytes(), bytes.fromhex('12345678'))
+                        payloads.append(data)
+                self.assertTrue(all(data == payloads[0] for data in payloads), (arch, reloc, value))
+
     def test_notext_words(self):
         for arch, field, record in [('s390x', '.quad v', 'R_390_64'),
                                     ('sparc64', '.xword v', 'R_SPARC_64'),

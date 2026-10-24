@@ -23,6 +23,25 @@ impl ExtractionInput<'static> for Input {
     }
 }
 
+struct Member<'link>(&'link [LazySym<'link>]);
+impl<'link> ExtractionInput<'link> for Member<'link> {
+    fn extraction_view(&self) -> ExtractionView<'_, 'link> {
+        ExtractionView::Summary {
+            name: "one(member)",
+            data: &[],
+            syms: self.0,
+            meta: &[],
+            lazy: true,
+        }
+    }
+    fn archive_name_len(&self) -> u32 {
+        3
+    }
+    fn rank(&self) -> u32 {
+        2
+    }
+}
+
 #[test]
 fn dense_flags_and_pass_growth_match_the_original_tracker() {
     let context = NameHashContext::default();
@@ -46,28 +65,41 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
                 .iter()
                 .map(|root| Cow::Owned(root.as_bytes().to_vec())),
         );
-        let mut dense = DensePasses::new(keys, query_names(keys, names), eager, &roots);
+        let histories: Vec<_> = (0..80)
+            .map(|index| {
+                let name = names[index % names.len()];
+                match index % 4 {
+                    0 => vec![LazySym::StrongUndef(name), LazySym::StrongDef(name)],
+                    1 => vec![LazySym::Common(name)],
+                    2 => vec![
+                        LazySym::WeakUndef(name),
+                        LazySym::Def(names[(index + 1) % 3]),
+                    ],
+                    _ => vec![LazySym::StrongUndef(name)],
+                }
+            })
+            .collect();
+        let members: Vec<_> = histories.iter().map(|symbols| Member(symbols)).collect();
+        let mut dense = DensePasses::new(keys, query_names(keys, names), eager.clone(), &roots);
+        let mut prepared = DensePasses::new(keys, query_names(keys, names), eager, &roots);
+        prepared.prepare(&members, &|_| None);
         let mut visit = order.read(0);
-        for index in 0..80 {
+        for (index, symbols) in histories.iter().enumerate() {
             visit = order.next_visit(index % 2, visit);
-            assert_eq!(original.allows(visit), dense.allows(visit));
-            let name = names[index % names.len()];
-            let symbols = match index % 4 {
-                0 => vec![LazySym::StrongUndef(name), LazySym::StrongDef(name)],
-                1 => vec![LazySym::Common(name)],
-                2 => vec![
-                    LazySym::WeakUndef(name),
-                    LazySym::Def(names[(index + 1) % 3]),
-                ],
-                _ => vec![LazySym::StrongUndef(name)],
-            };
+            let allowed = original.allows(visit);
+            assert_eq!(allowed, dense.allows(visit));
+            assert_eq!(allowed, prepared.allows(visit));
             let entries = vec![None; symbols.len()];
-            original.extracted(&lazy, visit, &symbols, &entries, &|_| None);
-            dense.extracted(&lazy, visit, &symbols, &[], &entries, &|_| None);
+            original.extracted(&lazy, visit, symbols, &entries, &|_| None);
+            dense.extracted(&lazy, visit, symbols, &[], &entries, &|_| None);
+            prepared.extracted_member(&lazy, (index, visit), symbols, &[], &entries, &|_| None);
             assert_eq!(original.changed, dense.changed);
+            assert_eq!(original.changed, prepared.changed);
             for name in names {
                 let id = dense.find(name_confirm(keys, name), name).unwrap();
                 let flags = dense.states[id].flags;
+                let prepared_id = prepared.find(name_confirm(keys, name), name).unwrap();
+                assert_eq!(flags, prepared.states[prepared_id].flags);
                 assert_eq!(flags & SEEN != 0, original.seen.contains(name));
                 assert_eq!(flags & DEFINED != 0, original.defined.contains(name));
             }

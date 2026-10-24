@@ -1,5 +1,7 @@
 #!/usr/bin/env -S uv run --managed-python --script
 """Z9 ELF incremental debug and dependency-report regressions."""
+import os
+import zlib
 from pathlib import Path
 import platform
 import re
@@ -38,18 +40,26 @@ class Z9(unittest.TestCase):
             '.debug_ranges 0 : { *(.debug_ranges) } }')
         self.env['BALD_CACHE'] = str(self.root / 'icf-cache')
         args = [self.root / 'ld.lld', '--incremental', '--icf=all', '--stats',
-                '-e', 'leader', '-T', 'sort.ld', 'leader.o', 'follower.o', 'external.o']
-        for instruction in ['nop', 'ret', 'nop', 'ret']:
+                '-e', 'leader', '--defsym=unused=7', '-T', 'sort.ld', 'leader.o', 'follower.o', 'external.o']
+        for step, instruction in enumerate(['nop', 'ret', 'nop', 'ret']):
             self.obj('leader', '.section .text.z,"ax",@progbits\n'
                      f'.globl leader\n.type leader,@function\nleader: {instruction}\n')
-            self.run_tool([*args, '-o', 'out'])
+            # Prepending command-line assignments shifts the script's command
+            # indexes without moving the sorted runtime target.
+            current = args
+            route = self.run_tool([*current, '-o', 'out']).stderr
+            if step:
+                self.assertIn('incremental replan:', route)
+            if path := os.environ.get('BALD_AUDIT_TRACE'):
+                with open(path, 'a') as trace:
+                    trace.write(f'ICF edit {step}, instruction={instruction}:\n{route}\n')
             expected = (0x400000, 0x400001) if instruction == 'nop' else (1, 1)
             self.assertEqual(struct.unpack('<4Q', self.dump('.debug_ranges')), expected * 2)
             self.assertEqual(struct.unpack('<2Q', self.dump('.debug_line')),
                              (0x400000, 0x400001))
             warm = (self.dump('.debug_ranges'), self.dump('.debug_line'))
             self.env['BALD_CACHE'] = '0'
-            self.run_tool([*args, '-o', 'fresh'])
+            self.run_tool([*current, '-o', 'fresh'])
             self.run_tool(['llvm-objcopy', '--dump-section',
                            '.debug_ranges=fresh-ranges', '--dump-section',
                            '.debug_line=fresh-line', 'fresh'])
@@ -76,6 +86,45 @@ class Z9(unittest.TestCase):
                     self.assertEqual(reused, fresh)
                     self.run_tool([*args, '-o', 'out'])
                     self.assertEqual((self.root / 'out').read_bytes(), fresh)
+
+    def test_index_payload_transitions_match_fresh_images(self):
+        source = self.root / 'unit.c'
+        source.write_text('int indexed(int x) { return x + 42; }')
+        (self.root / 'index-layout.ld').write_text('SECTIONS { .text 0x400000 : { *(.text) } '
+            '.debug_info 0 : { *(.debug_info) } .data 0x402000 : { *(.data) } }')
+        self.run_tool(['clang', '-g', '-gdwarf-4', '-ggnu-pubnames', '-c', 'unit.c', '-o', 'debug.o'])
+        self.obj('plain', '.text\n.globl indexed\nindexed: ret\n')
+        for flags in [['--gdb-index'], ['--debug-names'], ['--gdb-index', '--debug-names'],
+                      ['--gdb-index', '--compress-debug-sections=zlib'],
+                      ['--gdb-index', '--debug-names', '--separate-debug-file=out.debug']]:
+            self.env['BALD_CACHE'] = str(self.root / 'index-cache')
+            for obj in ['debug.o', 'plain.o', 'debug.o', 'plain.o']:
+                args = [self.root / 'bald', '--threads=1', '--stats', '--build-id=sha1',
+                        *flags, '-T', 'index-layout.ld', 'entry.o', obj]
+                self.run_tool([*args, '-o', 'out'])
+                warm = (self.root / 'out').read_bytes()
+                split = '--separate-debug-file=out.debug' in flags
+                debug = (self.root / 'out.debug').read_bytes() if split else None
+                if split:
+                    link = self.dump('.gnu_debuglink')
+                    self.assertEqual(struct.unpack_from('<I', link, len(link)-4)[0], zlib.crc32(debug))
+                self.env['BALD_CACHE'] = '0'
+                self.run_tool([*args, '-o', 'fresh'])
+                self.assertEqual(warm, (self.root / 'fresh').read_bytes(), (flags, obj))
+                if split:
+                    self.assertEqual(debug, (self.root / 'out.debug').read_bytes())
+                self.env['BALD_CACHE'] = str(self.root / 'index-cache')
+                self.assertIn('Build ID:', self.read('-n'))
+                self.assertEqual(struct.unpack('<Q', self.dump('.data'))[0], 1)
+                # Independently validate every file-backed section extent.
+                shoff = struct.unpack_from('<Q', warm, 40)[0]
+                entsize, count = struct.unpack_from('<HH', warm, 58)
+                for i in range(count):
+                    at = shoff + i * entsize
+                    kind = struct.unpack_from('<I', warm, at + 4)[0]
+                    off, size = struct.unpack_from('<QQ', warm, at + 24)
+                    if kind != 8:
+                        self.assertLessEqual(off + size, len(warm))
 
     def test_z9_3_dependency_order_is_independent_of_loader_scheduling(self):
         self.obj('zeta', '.data\n.space 1048576\n')

@@ -20,11 +20,13 @@ def main():
     parser.add_argument('candidate', type=Path)
     parser.add_argument('report', type=Path)
     parser.add_argument('--rounds', type=int, default=150)
+    parser.add_argument('--case', action='append', help='measure only the named cases')
+    parser.add_argument('--same-path', action='store_true', help='stage every arm at the same executable path before timing')
     parser.add_argument('--valgrind', type=Path)
     parser.add_argument('--allow-visibility-change', action='store_true')
     parser.add_argument('--allow-alias-size-change', action='store_true')
     args = parser.parse_args()
-    report = dict(rounds=args.rounds, allow_visibility_change=args.allow_visibility_change,
+    report = dict(rounds=args.rounds, same_path=args.same_path, allow_visibility_change=args.allow_visibility_change,
                   allow_alias_size_change=args.allow_alias_size_change, binaries={
         name: dict(path=str(path.resolve()), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
         for name, path in [('baseline', args.baseline), ('candidate', args.candidate)]}, cases=[])
@@ -78,6 +80,14 @@ def main():
         library = root / 'provider.so'
         run(['ld', '-shared', provider, '-o', library])
         cases.append(('dynamic-commons', [common, library]))
+        tls = obj('tls-symbols', '.section .tdata,"awT",@progbits\n' + ''.join(
+            f'.globl tls{i}\n.type tls{i},@tls_object\ntls{i}: .quad {i}\n.size tls{i},8\n'
+            for i in range(10000)))
+        cases.append(('tls-symbols', ['-E', tls]))
+        if args.case:
+            cases = [(name, flags) for name, flags in cases if name in args.case]
+            assert len(cases) == len(set(args.case)), args.case
+
         binaries = {}
         for arm, binary in [('base', args.baseline), ('copy', args.baseline), ('cand', args.candidate)]:
             (root / arm).mkdir()
@@ -87,7 +97,12 @@ def main():
         output = root / 'out'
         for name, flags in cases:
             def command(arm):
-                return [binaries[arm], '--no-fork', '--threads=1', entry, *flags, '-o', output]
+                binary = binaries[arm]
+                if args.same_path:
+                    binary = root / 'bald'
+                    shutil.copyfile(binaries[arm], binary)
+                    binary.chmod(0o700)
+                return [binary, '--no-fork', '--threads=1', entry, *flags, '-o', output]
 
             digests = {}
             for arm in binaries:
@@ -102,8 +117,9 @@ def main():
             samples = {arm: [] for arm in binaries}
             for order in balanced_arm_orders(list(binaries), args.rounds, 'families:' + name):
                 for arm in order:
+                    invocation = command(arm)
                     start = time.perf_counter_ns()
-                    run(command(arm))
+                    run(invocation)
                     samples[arm].append(time.perf_counter_ns() - start)
             row = dict(case=name, samples_ns=samples, output_sha256=digests, output_identical=identical,
                        candidate_over_baseline=paired_ratio(samples['base'], samples['cand']),

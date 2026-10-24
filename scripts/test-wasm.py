@@ -448,6 +448,27 @@ class WasmTests(unittest.TestCase):
             'int result(void){return count;}')
         self.compare([obj], ['--export=result'], '[e.result(),e.result()]', [0,0])
 
+    def test_lifecycle_archive_activation_and_lto(self):
+        for mode in [[], ['-flto=full'], ['-flto=thin']]:
+            main = self.obj('lifecycle_main',
+                'volatile int count; __attribute__((constructor)) void init(void){count++;}'
+                'int result(void){return count;}', *mode)
+            suppress = self.obj('lifecycle_suppress',
+                'extern void __wasm_call_ctors(void); void dead(void){__wasm_call_ctors();}', *mode)
+            archive = self.dir/'suppress.a'
+            run(AR, 'rcs', archive, suppress)
+            for inputs, flags, expected in [
+                    ([main, suppress], [], [0,0]),
+                    ([main, archive], [], [1,2]),
+                    ([main, archive], ['--undefined=dead'], [0,0])]:
+                observations = []
+                for linker in [LLD, BINARY]:
+                    output = self.link(inputs, '--export=result', *flags, linker=linker)
+                    observations.append(self.execute(output, '[e.result(),e.result()]'))
+                self.assertEqual(*observations, (mode, flags))
+                if not mode:
+                    self.assertEqual(observations[0], expected)
+
     def test_z7_user_constructor_dispatcher_is_duplicate(self):
         obj = self.obj('user_ctors', 'void __wasm_call_ctors(void){}')
         for linker in [BINARY, LLD]:
@@ -495,6 +516,38 @@ class WasmTests(unittest.TestCase):
             for consumer in [BINARY, LLD]:
                 output = self.link([partial], '--export=result', linker=consumer)
                 self.assertEqual(self.execute(output, 'e.result()'), 42)
+
+    def test_repeated_partial_table_abi(self):
+        table = self.assembled('late_table',
+            '.tabletype tab, externref\n.globl tab\ntab:\n', '-mreference-types')
+        first = self.obj('first_stage', 'int plus(int x){return x+1;}'
+                         'int (*volatile ptr)(int)=plus; int result(void){return ptr(41);}',
+                         '-mno-reference-types')
+        second = self.obj('second_stage', 'int twice(int x){return x*2;}'
+                          'int (*volatile ptr2)(int)=twice; int other(void){return ptr2(21);}',
+                          '-mno-reference-types')
+        for obj in [first, second]:
+            yaml = run('obj2yaml', obj).stdout
+            yaml = re.sub(r'      - Type: +R_WASM_TABLE_NUMBER_LEB\n'
+                          r'        Index: +\d+\n        Offset: +[^\n]+\n', '', yaml)
+            yaml = re.sub(r'      - Index: +3\n        Kind: +TABLE\n'
+                          r'        Name: +__indirect_function_table\n'
+                          r'        Flags: +[^\n]+\n        Table: +0\n', '', yaml)
+            path = obj.with_suffix('.yaml')
+            path.write_text(yaml)
+            run('yaml2obj', path, '-o', obj)
+        archive = self.dir/'late.a'
+        run(AR, 'rcs', archive, second)
+        for producer in [BINARY, LLD]:
+            stage1 = self.partial([first], linker=producer)
+            for explicit in [[], [table]]:
+                # Whole-archive guarantees the second indirect call participates
+                # in the second stage, including with GC at the final link.
+                stage2 = self.partial([stage1, *explicit, '--whole-archive', archive,
+                                       '--no-whole-archive'], linker=producer)
+                for consumer in [BINARY, LLD]:
+                    output = self.link([stage2], '--export=result', '--export=other', linker=consumer)
+                    self.assertEqual(self.execute(output, '[e.result(),e.other()]'), [42,42])
 
     def test_z7_pic_relative_relocations_with_dynamic_got(self):
         for wide in [False, True]:
@@ -5825,6 +5878,61 @@ console.log(JSON.stringify(r))''')
         self.assertEqual(results[0], results[1])
         self.assertEqual(results[0][1:5], [16, 17, 0x30000, 16])
         self.assertEqual(results[0][5], ['__wasm_set_tls_base', '__wasm_get_tls_base'])
+
+    def test_cooperative_tls_template_zero_transitions(self):
+        unrelated = self.cooperative_object('unrelated_passive', r"""
+.globaltype __memory_base, i32, immutable
+.functype unrelated_get () -> (i32)
+.section .text.unrelated_get,"",@
+.globl unrelated_get
+unrelated_get:
+.functype unrelated_get () -> (i32)
+global.get __memory_base
+i32.const unrelated@MBREL
+i32.add
+i32.load 0
+end_function
+.section .data.unrelated,"",@
+unrelated:
+.int32 19
+.size unrelated, 4
+""")
+        original = unrelated.read_bytes()
+        rewritten = bytearray(original[:8])
+        for kind, payload in wasm_sections(original):
+            if kind == 11:
+                count, pos = read_leb(payload, 0)
+                self.assertEqual(count, 1)
+                flag, pos = read_leb(payload, pos)
+                self.assertEqual(flag, 0)
+                pos += 1  # i32.const
+                _, pos = read_leb(payload, pos)
+                self.assertEqual(payload[pos], 11)
+                payload = uleb(1) + uleb(1) + payload[pos+1:]
+            rewritten += bytes([kind]) + uleb(len(payload)) + payload
+        unrelated.write_bytes(rewritten)
+        loader = r"""const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));
+let base=-1; const memory=new WebAssembly.Memory({initial:4});
+new Uint8Array(memory.buffer).fill(0x55);
+const env={memory,__memory_base:65536,__table_base:1,
+ __indirect_function_table:new WebAssembly.Table({initial:4,element:'anyfunc'}),
+ __wasm_set_tls_base:v=>{base=v},__wasm_get_tls_base:()=>base};
+const e=new WebAssembly.Instance(m,{env}).exports;
+const r=[e.get()];e.bump();r.push(e.get());
+e.__wasm_init_tls(0x30000);r.push(e.get());
+e.__wasm_init_tls(0x30000);r.push(e.get());
+r.push(e.unrelated_get());console.log(JSON.stringify(r));"""
+        for value in [5, 0, 7, 0]:
+            source = COOPERATIVE_TLS.replace('.int32\t5', '.int32\t' + str(value)).replace(
+                'i32.const\t0\n\ti32.load\tword',
+                'global.get\t__memory_base\n\ti32.const\tword@MBREL\n\ti32.add\n\ti32.load\t0')
+            obj = self.cooperative_object('edit_template',
+                '\t.globaltype\t__memory_base, i32, immutable\n' + source)
+            for linker in [BINARY, LLD]:
+                out = self.link([unrelated, obj], '--shared', '--cooperative-threading', '--export=get',
+                                '--export=bump', '--export=__wasm_init_tls', '--export=unrelated_get', linker=linker)
+                self.assertEqual(json.loads(run(NODE, '-e', loader, out).stdout),
+                                 [value+11, value+12, value+11, value+11, 19], (linker, value))
 
     def test_cooperative_threading_wasm64(self):
         # wasm-ld 23 gives the TLS base functions i32 values in wasm64 output
