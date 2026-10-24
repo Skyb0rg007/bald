@@ -42,6 +42,6 @@ class Tuples(unittest.TestCase):
                         self.assertEqual((d/'out').read_bytes(), (d/'fresh/out').read_bytes())
                         self.assertIn('null-link:', tool([*flags, '-o', 'out'], str(d/'cache')))
                 self.assertTrue(any('patch-link:' in log for log in logs), '\n'.join(logs))
-                print(f'wasm{width}: '+str([next((line for line in log.splitlines() if 'patch-link:' in line or 'fell back' in line), 'full') for log in logs]))
+                print(f'wasm{width}: '+str([next((line for line in log.splitlines() if 'patch-link:' in line or 'fell back' in line or 'declined:' in line), 'full') for log in logs]))
 
 if __name__ == '__main__': unittest.main()
