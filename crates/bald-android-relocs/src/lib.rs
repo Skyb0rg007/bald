@@ -37,6 +37,43 @@ fn read_sleb(bytes: &[u8], cursor: &mut usize) -> Result<i64> {
     anyhow::bail!("overflowing APS2 integer")
 }
 
+// Finalization only needs integer boundaries. Find the first clear continuation
+// bit in a bounded word; only a tenth byte needs signed-overflow validation.
+#[inline]
+fn skip_sleb(bytes: &[u8], cursor: &mut usize) -> Result<()> {
+    let tail = bytes
+        .get(*cursor..)
+        .context("truncated APS2 relocation table")?;
+    let first = *tail.first().context("truncated APS2 relocation table")?;
+    if first & 0x80 == 0 {
+        *cursor += 1;
+        return Ok(());
+    }
+    if let Some(word) = tail.first_chunk::<8>() {
+        let ends = !u64::from_le_bytes(*word) & 0x8080_8080_8080_8080;
+        if ends != 0 {
+            *cursor += (ends.trailing_zeros() / 8 + 1) as usize;
+            return Ok(());
+        }
+        *cursor += 8;
+        let ninth = *bytes
+            .get(*cursor)
+            .context("truncated APS2 relocation table")?;
+        *cursor += 1;
+        if ninth & 0x80 == 0 {
+            return Ok(());
+        }
+        let tenth = *bytes
+            .get(*cursor)
+            .context("truncated APS2 relocation table")?;
+        *cursor += 1;
+        ensure!(tenth == 0 || tenth == 0x7f, "overflowing APS2 integer");
+        return Ok(());
+    }
+    // Near the slice end, retain the bounded reader's exact diagnostics.
+    read_sleb(bytes, cursor).map(|_| ())
+}
+
 fn word(bytes: &[u8], at: usize, width: usize) -> u64 {
     match width {
         4 => u64::from(u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())),
@@ -101,10 +138,10 @@ pub fn encoded_len(bytes: &[u8], rela: bool) -> Result<usize> {
         "invalid APS2 relocation count"
     );
     for _ in 0..count {
-        read_sleb(bytes, &mut cursor)?;
-        read_sleb(bytes, &mut cursor)?;
+        skip_sleb(bytes, &mut cursor)?;
+        skip_sleb(bytes, &mut cursor)?;
         if rela {
-            read_sleb(bytes, &mut cursor)?;
+            skip_sleb(bytes, &mut cursor)?;
         }
     }
     Ok(cursor)
