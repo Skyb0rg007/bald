@@ -42,8 +42,13 @@ pub fn by_output_segment<'a>(
             id
         })
         .collect();
-    let mut order: Vec<u32> = (0..segments.len() as u32).collect();
-    order.sort_by_key(|&id| segments[id as usize].0);
+    let order = if segments.len() <= 32 {
+        let mut order: Vec<u32> = (0..segments.len() as u32).collect();
+        order.sort_by_key(|&id| segments[id as usize].0);
+        order
+    } else {
+        rank_order(&segments)
+    };
     let mut starts = Vec::with_capacity(order.len() + 1);
     let mut next = vec![0; segments.len()];
     let mut end = 0;
@@ -73,6 +78,32 @@ pub fn by_output_segment<'a>(
     starts
 }
 
+#[inline(never)]
+fn rank_order(segments: &[(u8, usize)]) -> Vec<u32> {
+    let mut order: Vec<u32> = (0..segments.len() as u32).collect();
+    debug_assert!(segments.len() > 32);
+    if !segments.is_sorted_by_key(|&(rank, _)| rank) {
+        // Only five ranks exist. Stable counting order keeps encounter order
+        // within each rank without comparison sorting or sort scratch storage.
+        let mut counts = [0usize; 5];
+        for &(rank, _) in segments {
+            counts[usize::from(rank)] += 1;
+        }
+        let mut next_by_rank = [0; 5];
+        let mut total = 0;
+        for (rank, count) in counts.into_iter().enumerate() {
+            next_by_rank[rank] = total;
+            total += count;
+        }
+        for (id, &(rank, _)) in segments.iter().enumerate() {
+            let next = &mut next_by_rank[usize::from(rank)];
+            order[*next] = id as u32;
+            *next += 1;
+        }
+    }
+    order
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +112,41 @@ mod tests {
         let mut data: Vec<_> = (0..names.len()).map(|i| (i / 3, i % 3)).collect();
         let starts = by_output_segment(&mut data, |r| names[r.0 * 3 + r.1]);
         (data, starts)
+    }
+
+    #[test]
+    #[ignore = "component performance measurement"]
+    fn benchmark_rank_order() {
+        use std::{hint::black_box, time::Instant};
+        for (count, iterations) in [(33, 2000), (256, 500), (16384, 20), (65536, 5)] {
+            for shape in ["interleaved", "ranked", "reverse", "uniform"] {
+                let segments: Vec<_> = (0..count)
+                    .map(|i| {
+                        let rank = match shape {
+                            "ranked" => i * 5 / count,
+                            "reverse" => 4 - i * 5 / count,
+                            "uniform" => 1,
+                            _ => i * 3 % 5,
+                        };
+                        (rank as u8, 1)
+                    })
+                    .collect();
+                let mut expected: Vec<_> = (0..count as u32).collect();
+                expected.sort_by_key(|&id| segments[id as usize].0);
+                assert_eq!(rank_order(&segments), expected);
+                let fingerprint = expected
+                    .iter()
+                    .fold(0u64, |h, &id| h.wrapping_mul(31).wrapping_add(id.into()));
+                let start = Instant::now();
+                for _ in 0..iterations {
+                    black_box(rank_order(black_box(&segments)));
+                }
+                let ns = start.elapsed().as_nanos();
+                println!(
+                    "BENCH {{\"case\":\"{count}-{shape}\",\"iterations\":{iterations},\"ns\":{ns},\"segments\":{count},\"fingerprint\":{fingerprint}}}"
+                );
+            }
+        }
     }
 
     #[test]

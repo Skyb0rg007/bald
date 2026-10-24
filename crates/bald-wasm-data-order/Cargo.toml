@@ -13,3 +13,7 @@ hashbrown.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "segments"
+harness = false
