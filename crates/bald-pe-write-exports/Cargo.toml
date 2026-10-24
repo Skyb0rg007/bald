@@ -20,3 +20,7 @@ bald-pe-write-types = { path = "../bald-pe-write-types" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "requests"
+harness = false

@@ -228,27 +228,35 @@ fn merge_gnu_requests(
     directives: usize,
     mut warnings: Option<&mut Vec<String>>,
 ) -> Result<FxHashMap<String, ExportRequest>> {
-    let mut requests: Vec<(usize, ExportRequest)> = requests.into_iter().enumerate().collect();
-    // The `.def` file's and command line's first, each in its order.
-    requests.sort_by_key(|&(index, _)| (index < directives, index));
-    // GNU ld's key also holds the `== name` the table lists (none first),
-    // which only the first of a name's entries keeps.
-    type Key = (String, String, Option<String>, i32);
-    let mut entries: std::collections::BTreeMap<Key, ExportRequest> =
-        std::collections::BTreeMap::new();
-    for (_, request) in requests {
-        let ordinal = request.ordinal.map_or(-1, i32::from);
-        let export_as = request.export_as().map(str::to_owned);
-        let key = (
-            request.name.clone(),
-            request.target.clone(),
-            export_as,
-            ordinal,
-        );
-        entries.entry(key).or_insert(request);
+    let mut requests = requests;
+    // Put command-line/.def requests before directives, preserving each source
+    // order so deduplication keeps the first request for an identical key.
+    let prefix = directives.min(requests.len());
+    requests.rotate_left(prefix);
+    fn key(request: &ExportRequest) -> (&str, &str, Option<&str>, Option<u16>) {
+        (
+            &request.name,
+            &request.target,
+            request.export_as(),
+            request.ordinal,
+        )
     }
+    // Collapse already-adjacent duplicates before hashing long keys.
+    requests.dedup_by(|left, right| key(left) == key(right));
+    // Borrow keys while the requests stay in place. Drop those borrows before
+    // retaining the first occurrences, then sort only distinct keys.
+    let keep: Vec<_> = {
+        let mut seen = rustc_hash::FxHashSet::default();
+        requests
+            .iter()
+            .map(|request| seen.insert(key(request)))
+            .collect()
+    };
+    let mut keep = keep.into_iter();
+    requests.retain(|_| keep.next().unwrap());
+    requests.sort_unstable_by(|left, right| key(left).cmp(&key(right)));
     let mut merged: FxHashMap<String, ExportRequest> = FxHashMap::default();
-    for (_, request) in entries {
+    for request in requests {
         let Some(first) = merged.get_mut(&request.name) else {
             merged.insert(request.name.clone(), request);
             continue;
