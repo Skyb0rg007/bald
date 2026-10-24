@@ -16,3 +16,7 @@ rayon.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "gnu_order"
+harness = false

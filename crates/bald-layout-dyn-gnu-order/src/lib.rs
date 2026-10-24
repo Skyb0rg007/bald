@@ -204,6 +204,10 @@ fn bucket_order(buckets: &[u32], nbucket: u32) -> Vec<u32> {
             *slot += 1;
         }
     });
+    // With no low bucket bits left, the stable coarse scatter is final.
+    if shift == 0 {
+        return grouped;
+    }
     // Within a group positions ascend; order them by bucket, stably.
     let mut slices = Vec::with_capacity(groups);
     let mut rest = grouped.as_mut_slice();
@@ -250,6 +254,19 @@ mod tests {
             let mut expected: Vec<u32> = (0..count as u32).collect();
             expected.sort_by_key(|&position| buckets[position as usize]);
             assert_eq!(super::bucket_order(&buckets, nbucket), expected);
+        }
+    }
+    #[test]
+    fn exact_coarse_buckets_stay_stable_across_scatter_runs() {
+        for buckets in [1u32, 2, 127, 255, 256, 257] {
+            for count in [0usize, 1, 16383, 16384, 16385, 32769] {
+                let input: Vec<_> = (0..count)
+                    .map(|i| ((i * 7919 + i / 13) % buckets as usize) as u32)
+                    .collect();
+                let mut expected: Vec<_> = (0..count as u32).collect();
+                expected.sort_by_key(|&i| input[i as usize]);
+                assert_eq!(super::bucket_order(&input, buckets), expected);
+            }
         }
     }
 }
