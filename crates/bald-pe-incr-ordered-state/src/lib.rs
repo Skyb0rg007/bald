@@ -68,13 +68,10 @@ impl Proof<'static> {
             }
             for (owner, rows) in by_owner {
                 let start = encoded[id].len() as u64;
-                let mut data = Vec::new();
-                write_usize(&mut data, rows.len());
-                for row in rows {
-                    encode_row(row, &mut data);
-                }
-                encoded[id].extend_from_slice(&hash(&data));
-                write_blob(&mut encoded[id], &data);
+                encoded[id].extend_from_slice(&[0; 16]);
+                let data = encode_rows(rows.iter().copied(), &mut encoded[id]);
+                let digest = hash(&encoded[id][data..]);
+                encoded[id][start as usize..start as usize + 16].copy_from_slice(&digest);
                 offsets[id].insert(owner, (start, encoded[id].len() as u64 - start));
             }
         }
@@ -198,6 +195,32 @@ pub fn encode_row(row: &Row, bytes: &mut Vec<u8>) {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
 }
+// Append a counted row blob and fill its byte length once the rows are encoded.
+fn encode_rows<'a>(
+    rows: impl ExactSizeIterator<Item = &'a Row> + Clone,
+    bytes: &mut Vec<u8>,
+) -> usize {
+    let size = rows
+        .clone()
+        .try_fold(16usize, |size, row| {
+            size.checked_add(56)?
+                .checked_add(row.key.len())?
+                .checked_add(row.name.len())?
+                .checked_add(row.definitions.len().checked_mul(20)?)
+        })
+        .expect("ordered row blob exceeds address space");
+    bytes.reserve(size);
+    let at = bytes.len();
+    write_usize(bytes, 0);
+    let start = bytes.len();
+    write_usize(bytes, rows.len());
+    for row in rows {
+        encode_row(row, bytes);
+    }
+    let len = (bytes.len() - start) as u64;
+    bytes[at..start].copy_from_slice(&len.to_le_bytes());
+    start
+}
 pub fn decode_rows(bytes: &[u8], id: usize) -> Option<Vec<Row>> {
     if id > CALLBACKS {
         return None;
@@ -306,12 +329,7 @@ impl<'a> Groups<'a> {
             }
             for id in 0..2 {
                 let rows = self.changed_rows.get(&owner.id).map_or(&[][..], |r| &r[id]);
-                let mut data = Vec::new();
-                write_usize(&mut data, rows.len());
-                for row in rows {
-                    encode_row(row, &mut data);
-                }
-                write_blob(bytes, &data);
+                encode_rows(rows.iter(), bytes);
             }
         }
     }

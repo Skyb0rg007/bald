@@ -8945,6 +8945,7 @@ dependencies = [
 name = "bald-pe-incr-ordered-state"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-cache-codec",
  "twox-hash",
 ]
