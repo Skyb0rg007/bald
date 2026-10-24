@@ -27,7 +27,7 @@ pub fn rename_references(
         rename(&wrapped, target);
     }
     if let Some(sections) = sections {
-        rename_sections(&wrapped, sections);
+        rename_sections(&wrapped, sections, &mut Vec::new());
     }
 }
 
@@ -38,19 +38,24 @@ pub fn rename_implicit(script: &mut ImplicitScript, wrap: &[String]) {
         return;
     }
     let wrapped: FxHashSet<&str> = wrap.iter().map(String::as_str).collect();
+    let mut pending = Vec::new();
     for assign in &mut script.assignments {
-        rename_expr(&wrapped, &mut assign.expr);
+        rename_expr(&wrapped, &mut assign.expr, &mut pending);
     }
     if let Some(sections) = &mut script.sections {
-        rename_sections(&wrapped, sections);
+        rename_sections(&wrapped, sections, &mut pending);
     }
 }
 
-fn rename_sections(wrapped: &FxHashSet<&str>, sections: &mut Sections) {
+fn rename_sections<'a>(
+    wrapped: &FxHashSet<&str>,
+    sections: &'a mut Sections,
+    pending: &mut Vec<&'a mut Expr>,
+) {
     for command in &mut sections.commands {
         match command {
-            Command::Assign(assign) => rename_expr(wrapped, &mut assign.expr),
-            Command::Assert(expr, _) => rename_expr(wrapped, expr),
+            Command::Assign(assign) => rename_expr(wrapped, &mut assign.expr, pending),
+            Command::Assert(expr, _) => rename_expr(wrapped, expr, pending),
             Command::Output(output) => {
                 let heads = [
                     &mut output.addr,
@@ -59,12 +64,14 @@ fn rename_sections(wrapped: &FxHashSet<&str>, sections: &mut Sections) {
                     &mut output.at,
                 ];
                 for expr in heads.into_iter().flatten() {
-                    rename_expr(wrapped, expr);
+                    rename_expr(wrapped, expr, pending);
                 }
                 for command in &mut output.body {
                     match command {
-                        SecCommand::Assign(assign) => rename_expr(wrapped, &mut assign.expr),
-                        SecCommand::Data(data) => rename_expr(wrapped, &mut data.expr),
+                        SecCommand::Assign(assign) => {
+                            rename_expr(wrapped, &mut assign.expr, pending)
+                        }
+                        SecCommand::Data(data) => rename_expr(wrapped, &mut data.expr, pending),
                         SecCommand::Input(_) | SecCommand::Fill(_) => {}
                     }
                 }
@@ -85,11 +92,15 @@ fn rename(wrapped: &FxHashSet<&str>, name: &mut String) {
     }
 }
 
-fn rename_expr(wrapped: &FxHashSet<&str>, expr: &mut Expr) {
+fn rename_expr<'a>(wrapped: &FxHashSet<&str>, expr: &'a mut Expr, pending: &mut Vec<&'a mut Expr>) {
     // An explicit stack: a script's long flat sums nest nowhere, but a
     // deeply parenthesized one must not exhaust the call stack.
-    let mut pending = vec![expr];
-    while let Some(expr) = pending.pop() {
+    // Every call drains this stack, retaining its capacity for the next root.
+    debug_assert!(pending.is_empty());
+    // Follow one child directly. Leaves and unary chains need no stack
+    // allocation; only pending siblings use the reusable buffer.
+    let mut expr = expr;
+    loop {
         match expr {
             Expr::Sym(name) | Expr::Defined(name) => rename(wrapped, name),
             Expr::Neg(a)
@@ -99,7 +110,10 @@ fn rename_expr(wrapped: &FxHashSet<&str>, expr: &mut Expr) {
             | Expr::Log2Ceil(a)
             | Expr::SegmentStart(_, a)
             | Expr::Assert(a, _)
-            | Expr::DataSegmentEnd(a) => pending.push(a),
+            | Expr::DataSegmentEnd(a) => {
+                expr = a;
+                continue;
+            }
             Expr::Chain(a, rest) => {
                 pending.push(a);
                 pending.extend(rest.iter_mut().map(|(_, e)| e));
@@ -108,11 +122,20 @@ fn rename_expr(wrapped: &FxHashSet<&str>, expr: &mut Expr) {
             | Expr::Max(a, b)
             | Expr::Min(a, b)
             | Expr::DataSegmentAlign(a, b)
-            | Expr::DataSegmentRelroEnd(a, b) => pending.extend([&mut **a, &mut **b]),
-            Expr::Cond(c, a, b) => pending.extend([&mut **c, &mut **a, &mut **b]),
+            | Expr::DataSegmentRelroEnd(a, b) => {
+                pending.push(a);
+                expr = b;
+                continue;
+            }
+            Expr::Cond(c, a, b) => {
+                pending.extend([&mut **c, &mut **a]);
+                expr = b;
+                continue;
+            }
             Expr::Align(value, align) => {
                 pending.extend(value.as_deref_mut());
-                pending.push(align);
+                expr = align;
+                continue;
             }
             Expr::Num(_)
             | Expr::Dot
@@ -125,6 +148,10 @@ fn rename_expr(wrapped: &FxHashSet<&str>, expr: &mut Expr) {
             | Expr::SizeOfHeaders
             | Expr::Constant(_) => {}
         }
+        let Some(next) = pending.pop() else {
+            break;
+        };
+        expr = next;
     }
 }
 

@@ -18,3 +18,11 @@ bald-script = { path = "../bald-script" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "rename"
+harness = false
+
+[[test]]
+name = "allocations"
+harness = false
