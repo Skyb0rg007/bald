@@ -24,3 +24,11 @@ harness = false
 [[bench]]
 name = "ordered_blocks_system"
 harness = false
+
+[[bench]]
+name = "ordered_decode"
+harness = false
+
+[[bench]]
+name = "ordered_decode_system"
+harness = false
