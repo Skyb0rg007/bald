@@ -42,6 +42,33 @@ pub fn data_crc(file: &[u8], pointer_to_raw_data: u32, size_of_raw_data: u32) ->
     !hasher.finalize()
 }
 
+/// PDB hashBufV8: reflected CRC-32 with zero initial state and no final xor.
+#[inline]
+pub fn record_crc(bytes: &[u8]) -> u32 {
+    // Keep short records below the dispatcher setup cost.
+    if bytes.len() > 20 {
+        return injected::source_crc(bytes);
+    }
+    const TABLE: [u32; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut value = i as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                value = (value >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(value & 1));
+                bit += 1;
+            }
+            table[i] = value;
+            i += 1;
+        }
+        table
+    };
+    bytes.iter().fold(0, |crc, &byte| {
+        (crc >> 8) ^ TABLE[((crc ^ u32::from(byte)) & 255) as usize]
+    })
+}
+
 /// lld-link's `S_COFFGROUP`: the span its input sections of one name and
 /// characteristics cover in an output section.
 #[derive(Clone, Debug, PartialEq, Eq)]

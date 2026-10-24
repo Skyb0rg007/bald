@@ -470,6 +470,29 @@ GNU_TABLE_CASES = [
 ]
 
 
+GCC_LTO_SCAN_CASES = [
+    ("gcc_lto", f"{tables}-{length}-{comdat}-{count}", iterations)
+    for tables in (1, 4)
+    for length in (8, 64, 256)
+    for comdat in (0, 64, 256)
+    for count, iterations in ((1, 50000), (64, 1000), (4096, 20))
+] + [("gcc_lto", f"{tables}-{length}-0-4096", 20)
+     for tables in (1, 4) for length in (0, 1, 7, 15, 16, 17, 31, 32)
+] + [("gcc_lto", f"{tables}-8-{comdat}-4096", 20)
+     for tables in (1, 4) for comdat in (1, 15, 16, 17, 31, 32)
+] + [("gcc_lto", case, 50000) for case in ("0-8-0-0", "1-8-0-0")]
+
+
+CODEVIEW_CRC_CASES = [
+    ("record_crc", f"{mode}-{length}", iterations)
+    for mode in ("crc", "hash")
+    for length, iterations in ((0, 20000), (1, 20000), (4, 20000), (8, 20000),
+        (12, 10000), (16, 10000), (17, 5000), (18, 5000), (19, 5000), (20, 5000), (21, 5000), (24, 5000), (28, 5000), (32, 5000), (33, 5000), (36, 5000), (48, 5000),
+        (64, 5000), (128, 2000), (256, 1000), (1024, 200), (16384, 20))
+    if mode == "crc" or (length >= 8 and length % 4 == 0)
+]
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -481,7 +504,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr", "sframe", "preview", "debug-compress", "radix", "leb-read", "codeview-replay", "fragment-live", "pdb-names", "pdb-uses", "public-update", "merge-pipeline", "export-read", "global-order", "function-names", "rel-strtab", "name-hash", "chain-build", "debug-split", "segment-order", "ar-names", "reloc-copy", "code-segments", "reloc-borrow", "pe-export-merge", "aliases", "gc-rank", "c3-density", "flatten", "flatten-par", "coff-directives", "dyn-hash", "pe-coff-symtab", "gnu-table"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr", "sframe", "preview", "debug-compress", "radix", "leb-read", "codeview-replay", "fragment-live", "pdb-names", "pdb-uses", "public-update", "merge-pipeline", "export-read", "global-order", "function-names", "rel-strtab", "name-hash", "chain-build", "debug-split", "segment-order", "ar-names", "reloc-copy", "code-segments", "reloc-borrow", "pe-export-merge", "aliases", "gc-rank", "c3-density", "flatten", "flatten-par", "coff-directives", "dyn-hash", "pe-coff-symtab", "gnu-table", "gcc-lto-scan", "codeview-crc"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -494,7 +517,7 @@ def main():
              "partition": PARTITION_CASES, "android": ANDROID_CASES,
              "pdb-index": PDB_INDEX_CASES, "base-reloc": BASE_RELOC_CASES,
              "leb": LEB_CASES, "export-trie": EXPORT_TRIE_CASES, "debug-names": DEBUG_NAMES_CASES, "cu-vector": CU_VECTOR_CASES,
-             "windows": WINDOW_CASES, "eh-prune": PRUNE_CASES, "msf": MSF_CASES, "unwind-graph": UNWIND_GRAPH_CASES, "gnu-cstr": GNU_CSTR_CASES, "sframe": SFRAME_CASES, "preview": PREVIEW_CASES, "debug-compress": DEBUG_COMPRESS_CASES, "radix": RADIX_CASES, "leb-read": LEB_READ_CASES, "codeview-replay": CODEVIEW_REPLAY_CASES, "fragment-live": FRAGMENT_LIVE_CASES, "pdb-names": PDB_NAMES_CASES, "pdb-uses": PDB_USES_CASES, "public-update": PUBLIC_UPDATE_CASES, "merge-pipeline": MERGE_PIPELINE_CASES, "export-read": EXPORT_READ_CASES, "global-order": GLOBAL_ORDER_CASES, "function-names": FUNCTION_NAMES_CASES, "rel-strtab": REL_STRTAB_CASES, "name-hash": NAME_HASH_CASES, "chain-build": CHAIN_BUILD_CASES, "debug-split": DEBUG_SPLIT_CASES, "segment-order": SEGMENT_ORDER_CASES, "ar-names": AR_NAMES_CASES, "reloc-copy": RELOC_COPY_CASES, "code-segments": CODE_SEGMENT_CASES, "reloc-borrow": RELOC_BORROW_CASES, "pe-export-merge": PE_EXPORT_MERGE_CASES, "aliases": ALIAS_CASES, "gc-rank": GC_RANK_CASES, "c3-density": C3_DENSITY_CASES, "flatten": FLATTEN_CASES, "flatten-par": FLATTEN_PAR_CASES, "coff-directives": COFF_DIRECTIVE_CASES, "dyn-hash": DYN_HASH_CASES, "pe-coff-symtab": PE_COFF_SYMTAB_CASES, "gnu-table": GNU_TABLE_CASES}[args.suite]
+             "windows": WINDOW_CASES, "eh-prune": PRUNE_CASES, "msf": MSF_CASES, "unwind-graph": UNWIND_GRAPH_CASES, "gnu-cstr": GNU_CSTR_CASES, "sframe": SFRAME_CASES, "preview": PREVIEW_CASES, "debug-compress": DEBUG_COMPRESS_CASES, "radix": RADIX_CASES, "leb-read": LEB_READ_CASES, "codeview-replay": CODEVIEW_REPLAY_CASES, "fragment-live": FRAGMENT_LIVE_CASES, "pdb-names": PDB_NAMES_CASES, "pdb-uses": PDB_USES_CASES, "public-update": PUBLIC_UPDATE_CASES, "merge-pipeline": MERGE_PIPELINE_CASES, "export-read": EXPORT_READ_CASES, "global-order": GLOBAL_ORDER_CASES, "function-names": FUNCTION_NAMES_CASES, "rel-strtab": REL_STRTAB_CASES, "name-hash": NAME_HASH_CASES, "chain-build": CHAIN_BUILD_CASES, "debug-split": DEBUG_SPLIT_CASES, "segment-order": SEGMENT_ORDER_CASES, "ar-names": AR_NAMES_CASES, "reloc-copy": RELOC_COPY_CASES, "code-segments": CODE_SEGMENT_CASES, "reloc-borrow": RELOC_BORROW_CASES, "pe-export-merge": PE_EXPORT_MERGE_CASES, "aliases": ALIAS_CASES, "gc-rank": GC_RANK_CASES, "c3-density": C3_DENSITY_CASES, "flatten": FLATTEN_CASES, "flatten-par": FLATTEN_PAR_CASES, "coff-directives": COFF_DIRECTIVE_CASES, "dyn-hash": DYN_HASH_CASES, "pe-coff-symtab": PE_COFF_SYMTAB_CASES, "gnu-table": GNU_TABLE_CASES, "gcc-lto-scan": GCC_LTO_SCAN_CASES, "codeview-crc": CODEVIEW_CRC_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}

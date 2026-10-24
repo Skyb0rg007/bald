@@ -667,24 +667,7 @@ fn remap(map: &[Index], value: u32, space: Space) -> Result<u32> {
 
 // PDB hashBufV8: reflected CRC32 with a zero initial accumulator, no final xor.
 pub fn record_crc(bytes: &[u8]) -> u32 {
-    const TABLE: [u32; 256] = {
-        let mut table = [0; 256];
-        let mut i = 0;
-        while i < 256 {
-            let mut value = i as u32;
-            let mut bit = 0;
-            while bit < 8 {
-                value = (value >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(value & 1));
-                bit += 1;
-            }
-            table[i] = value;
-            i += 1;
-        }
-        table
-    };
-    bytes.iter().fold(0, |crc, &byte| {
-        (crc >> 8) ^ TABLE[((crc ^ u32::from(byte)) & 255) as usize]
-    })
+    bald_pdb_model::record_crc(bytes)
 }
 
 /// A user-defined type record's name offset and property bits. The kinds

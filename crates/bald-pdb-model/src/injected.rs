@@ -115,7 +115,7 @@ fn table<T: AsRef<[u8]>>(entries: &[(u32, u32, T)]) -> Result<Vec<u8>> {
 
 // Keep the CRC dispatch and hasher state out of the metadata construction path.
 #[inline(never)]
-fn source_crc(content: &[u8]) -> u32 {
+pub(crate) fn source_crc(content: &[u8]) -> u32 {
     // crc32fast complements its initial/final states. Cancel both to preserve
     // PDB's zero-initialized, zero-xor-out reflected CRC.
     let mut hasher = crc32fast::Hasher::new_with_initial(u32::MAX);

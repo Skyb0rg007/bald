@@ -23,3 +23,7 @@ workspace = true
 [[bench]]
 name = "stable"
 harness = false
+
+[[bench]]
+name = "record_crc"
+harness = false

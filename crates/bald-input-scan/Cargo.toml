@@ -24,3 +24,7 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "gcc_lto"
+harness = false
