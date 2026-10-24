@@ -10,7 +10,10 @@ pub fn check_code_relocations(object: &mut Object<'_>) -> Result<()> {
     for chunk in &object.code {
         let mut data_refs = Vec::new();
         let mut element_refs = Vec::new();
-        let relocs: HashMap<_, _> = object.relocs(chunk).iter().map(|r| (r.offset, r)).collect();
+        let rows = object.relocs(chunk);
+        // Ordinary direct calls need no operand lookup. Defer the per-body
+        // map until the scanner reports an operand that queries it.
+        let relocs = std::cell::OnceCell::new();
         bald_wasm_instructions::scan(chunk.bytes, |operand| {
             let Operand {
                 kind,
@@ -18,6 +21,11 @@ pub fn check_code_relocations(object: &mut Object<'_>) -> Result<()> {
                 end,
                 index,
             } = operand;
+            let relocs = relocs.get_or_init(|| {
+                rows.iter()
+                    .map(|r| (r.offset, r))
+                    .collect::<HashMap<_, _>>()
+            });
             match kind {
                 Kind::Type => {
                     ensure!(
@@ -50,10 +58,10 @@ pub fn check_code_relocations(object: &mut Object<'_>) -> Result<()> {
                     );
                 }
                 Kind::Data => {
-                    check_segment_index(object, chunk, &relocs, operand, &mut data_refs, false)?
+                    check_segment_index(object, chunk, relocs, operand, &mut data_refs, false)?
                 }
                 Kind::Element => {
-                    check_segment_index(object, chunk, &relocs, operand, &mut element_refs, true)?
+                    check_segment_index(object, chunk, relocs, operand, &mut element_refs, true)?
                 }
             }
             Ok(())

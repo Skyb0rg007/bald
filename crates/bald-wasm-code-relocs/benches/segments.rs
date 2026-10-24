@@ -9,6 +9,8 @@ fn main() {
     let case = args.get(1).map(String::as_str).unwrap_or("4096-data");
     let (count, mode) = case.split_once('-').unwrap();
     let count: usize = count.parse().unwrap();
+    let functions = if mode.ends_with("-many") { 1024 } else { 1 };
+    let mode = mode.strip_suffix("-many").unwrap_or(mode);
     assert!(matches!(
         mode,
         "data" | "wide" | "sparse" | "none" | "types" | "unordered"
@@ -58,19 +60,27 @@ fn main() {
     if mode == "unordered" {
         rows.reverse();
     }
+    let mut all_rows = Vec::with_capacity(rows.len() * functions);
+    let mut code = Vec::with_capacity(functions);
+    for _ in 0..functions {
+        let mut chunk = Chunk::new(&bytes, 0);
+        let start = all_rows.len();
+        all_rows.extend(rows.iter().cloned());
+        chunk.relocs = start..all_rows.len();
+        code.push(chunk);
+    }
     let relocations = if mode == "wide" {
-        Wide::finish(rows.clone())
+        Wide::finish(all_rows)
     } else {
         Narrow::finish(
-            rows.iter()
+            all_rows
+                .iter()
                 .map(|r| Narrow::encode(r.kind, r.offset as u32, r.index, r.addend).unwrap())
                 .collect(),
         )
     };
-    let mut code = Chunk::new(&bytes, 0);
-    code.relocs = 0..rows.len();
     let mut object = Object {
-        code: vec![code],
+        code,
         relocations,
         data: vec![Chunk::new(&[], 0)],
         runtime_data_segments: vec![true],
@@ -78,8 +88,8 @@ fn main() {
     };
     object.type_info.read(&[1, 0x60, 0, 0]).unwrap();
     check_code_relocations(&mut object).unwrap();
-    assert_eq!(object.code_data_refs, [expected]);
-    assert_eq!(object.code_element_refs, [Vec::new()]);
+    assert_eq!(object.code_data_refs, vec![expected; functions]);
+    assert_eq!(object.code_element_refs, vec![Vec::new(); functions]);
     let fingerprint = object
         .code_data_refs
         .iter()
@@ -95,7 +105,7 @@ fn main() {
         black_box(&object.code_data_refs);
     }
     println!(
-        "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"relocations\":{count},\"fingerprint\":{fingerprint}}}",
+        "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"relocations_per_function\":{count},\"functions\":{functions},\"fingerprint\":{fingerprint}}}",
         start.elapsed().as_nanos()
     );
 }
