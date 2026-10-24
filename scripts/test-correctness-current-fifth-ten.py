@@ -261,6 +261,8 @@ class IcfMasks(unittest.TestCase):
             ('loongarch64-linux-gnu', '', 'lu12i.w $a0, %abs_hi20(target)', 'lu12i.w $a1, %abs_hi20(target)', 'jirl $zero, $ra, 0'),
             ('s390x-linux-gnu', '', 'larl %r2, target', 'larl %r3, target', 'br %r14'),
             ('sparcv9-linux-gnu', '', 'sethi %hi(target), %o0', 'sethi %hi(target), %o1', 'retl\nnop'),
+            ('armv7-linux-gnueabi', '.syntax unified\n.thumb\n', 'movw r0, :lower16:target', 'movw r1, :lower16:target', 'bx lr'),
+            ('armebv7-linux-gnueabi', '.syntax unified\n.thumb\n', 'movw r0, :lower16:target', 'movw r1, :lower16:target', 'bx lr'),
             ('armv7-linux-gnueabi', '.syntax unified\n.thumb\n', 'beq.w target', 'bne.w target', 'bx lr'),
             ('armebv7-linux-gnueabi', '.syntax unified\n.thumb\n', 'beq.w target', 'bne.w target', 'bx lr'),
         ]
@@ -270,11 +272,15 @@ class IcfMasks(unittest.TestCase):
                 for neighbor in [0, 0x7f]:
                     text = preamble
                     thumb = '.thumb_func\n' if '.thumb\n' in preamble else ''
-                    for name, instruction in [('first', first), ('different', second), ('twin', first)]:
-                        text += f'.section .text.{name},"ax",%progbits\n.p2align 2\n.globl {name}\n.type {name},%function\n{thumb}{name}:\n{instruction}\n{ret}\n.byte {neighbor}\n'
+                    # LLVM's Thumb conditional branch assembler rejects a symbol+constant;
+                    # Thumb MOVW cases carry the nonzero-addend controls instead.
+                    addend = first if thumb and first.startswith('b') else first.replace('target', 'target+4')
+                    for name, instruction in [('first', first), ('different', second), ('twin', first), ('neighbor', first), ('other_target', first.replace('target', 'target2')), ('other_addend', addend)]:
+                        text += f'.section .text.{name},"ax",%progbits\n.p2align 2\n.globl {name}\n.type {name},%function\n{thumb}{name}:\n{instruction}\n{ret}\n.byte {neighbor ^ 0x7f if name == 'neighbor' else neighbor}\n'
                     text += '.section .text.target,"ax",%progbits\n.p2align 2\n.globl target\n.type target,%function\n'+thumb+'target:\n'+ret+'\n'
+                    text += '.section .text.target2,"ax",%progbits\n.p2align 2\n.globl target2\n.type target2,%function\n'+thumb+'target2:\n'+ret+'\n.byte 127\n'
                     width = 8 if any(arch in target for arch in ['64', 's390x', 'sparcv9']) else 4
-                    text += '.data\n.globl pointers\npointers:'+('.quad' if width == 8 else '.long')+' first,different,twin\n'
+                    text += '.data\n.globl pointers\npointers:'+('.quad' if width == 8 else '.long')+' first,different,twin,neighbor,other_target,other_addend\n'
                     if target == 'x86_64-linux-gnu':
                         text += '.section .text.start,"ax",@progbits\n.globl _start\n_start:\n'
                         text += 'call first\nmov $target,%rsi\ncmp %rsi,%rax\njne 1f\ncall twin\ncmp %rsi,%rax\njne 1f\nxor %ebx,%ebx\ncall different\ncmp %rsi,%rbx\njne 1f\nxor %edi,%edi\njmp 2f\n1:mov $1,%edi\n2:mov $60,%eax\nsyscall\n'
@@ -290,10 +296,11 @@ class IcfMasks(unittest.TestCase):
                                 run(['llvm-objdump', '-d', out])
                                 if target == 'x86_64-linux-gnu': run([out])
                                 elf = Elf(out); symbols = elf.symbols()
-                                values = struct.unpack(elf.endian+('QQQ' if width == 8 else 'III'), elf.bytes_at(symbols['pointers'][0], 3*width))
+                                values = struct.unpack(elf.endian+('QQQQQQ' if width == 8 else 'IIIIII'), elf.bytes_at(symbols['pointers'][0], 6*width))
                                 self.assertNotEqual(values[0], values[1], (index, mode, relax, driver))
                                 if mode == 'all': self.assertEqual(values[0], values[2], (index, driver))
-                                results.append(values[0] == values[2])
+                                self.assertNotEqual(values[0], values[3], (index, mode, relax, driver))
+                                results.append([values[0] == values[i] for i in [2, 4, 5]])
                             self.assertEqual(results[0], results[1], (index, mode, relax))
 
 @unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
@@ -312,7 +319,7 @@ class ScriptSort(unittest.TestCase):
             objects = []
             for file, definitions in [('a', [('z', 1, 0), ('a', 2, 3), ('m', 3, 2)]),
                                       ('b', [('z', 4, 2), ('a', 5, 0), ('m', 6, 3)])]:
-                source = ''.join(f'.section .item.{name},"aw",@progbits\n.p2align {align}\n.byte {value}\n'
+                source = ''.join(f'.section .item.{name},"aw",@progbits\n.p2align {align}\n.globl marker_{file}_{name}\nmarker_{file}_{name}:.byte {value}\n'
                                  for name, value, align in definitions)
                 path = root/(file+'.s'); path.write_text(source)
                 obj = path.with_suffix('.o'); objects.append(obj)
@@ -335,10 +342,12 @@ class ScriptSort(unittest.TestCase):
                 for default in [[], ['--sort-section=name'], ['--sort-section=alignment']]:
                     # Reference frontends agree on the actual sorted contribution bytes.
                     reference = []
+                    reference_symbols = []
                     for driver in ['ld', reference_lld('ld.lld')]:
                         out = root/'reference'
                         run([driver, '-T', script, *default, *objects, '-o', out], env)
                         elf = Elf(out); reference.append(elf.section_bytes(elf.sections['.out']))
+                        reference_symbols.append({name: (value[0]-elf.sections['.out'][3], value[2], value[3], value[5]) for name, value in elf.symbols().items() if name.startswith('marker_')})
                     for personality, threads in [(p, t) for p in [0, 1] for t in [1, 4]]:
                         out = root/('warm-'+str(personality)+'-'+str(threads)+'-'+str(len(default) and default[0]))
                         driver = root/('ld' if personality == 0 else 'ld.lld')
@@ -347,6 +356,8 @@ class ScriptSort(unittest.TestCase):
                                       *objects, '-o', out], dict(env, BALD_CACHE=str(root/'cache')))
                         elf = Elf(out); actual = elf.section_bytes(elf.sections['.out'])
                         self.assertEqual(actual, reference[personality], (generation, pattern, default, personality, result.stderr))
+                        actual_symbols = {name: (value[0]-elf.sections['.out'][3], value[2], value[3], value[5]) for name, value in elf.symbols().items() if name.startswith('marker_')}
+                        self.assertEqual(actual_symbols, reference_symbols[personality])
                         fresh = root/'fresh'
                         run([driver, '--no-fork', '-T', script, *default, *objects, '-o', fresh], env)
                         elf = Elf(fresh); self.assertEqual(actual, elf.section_bytes(elf.sections['.out']))
@@ -368,6 +379,64 @@ class ScriptSort(unittest.TestCase):
                     run([candidate, '-r', partial, '-o', final], env)
                     elf = Elf(final)
                     self.assertEqual(elf.section_bytes(elf.sections['.out']), expected_bytes)
+
+            # Preserve canonical debug names through actual legacy compression,
+            # archive qualification and representation changes at stable paths.
+            debug_objects = []
+            for file, values in [('a', [('str', 65), ('line_str', 66)]), ('b', [('str', 67), ('line_str', 68)])]:
+                source = root/('debug-'+file+'.s')
+                source.write_text(''.join(f'.section .debug_{name},"MS",@progbits,1\n.globl debug_{file}_{name}\ndebug_{file}_{name}:.byte {value}\n.space 127\n' for name, value in values))
+                plain = root/('plain-'+file+'.o')
+                run(['clang', '-c', source, '-o', plain], env)
+                run(['objcopy', '--set-section-flags', '.debug_str=debug,readonly,contents', '--set-section-flags', '.debug_line_str=debug,readonly,contents', plain], env)
+                debug_objects.append((plain, root/('debug-'+file+'.o')))
+            canonical = root/'canonical'; canonical.mkdir()
+            for plain, obj in debug_objects:
+                (canonical/obj.name).write_bytes(plain.read_bytes())
+            canonical_archive = canonical/'debug.a'
+            run(['llvm-ar', 'rcs', canonical_archive, *[canonical/obj.name for _, obj in debug_objects]], env)
+            for compression in [None, 'zlib', 'zlib-gnu', None]:
+                compressed = compression is not None
+                for plain, obj in debug_objects:
+                    if compressed:
+                        run(['objcopy', '--compress-debug-sections='+compression, plain, obj], env)
+                        encoded = Elf(obj)
+                        if compression == 'zlib-gnu':
+                            self.assertTrue(any(name.startswith('.zdebug') for name in encoded.sections))
+                        else:
+                            self.assertTrue(any(h[2] & 0x800 for name, h in encoded.sections.items() if name.startswith('.debug_')))
+                    else:
+                        obj.write_bytes(plain.read_bytes())
+                archive = root/'debug.a'; archive.unlink(missing_ok=True)
+                run(['llvm-ar', 'rcs', archive, *[obj for _, obj in debug_objects]], env)
+                for archived in [False, True]:
+                    inputs = ['--whole-archive', archive, '--no-whole-archive'] if archived else [obj for _, obj in debug_objects]
+                    for selected, pattern in enumerate(['*(SORT_NONE(.debug_str) SORT_BY_NAME(.debug_*))',
+                                                        '*debug.a:debug-a.o(SORT_BY_NAME(.debug_*)) *(.debug_*)']):
+                        script = root/'debug.ld'; script.write_text('SECTIONS { .out : { '+pattern+' } }')
+                        for personality, reference in enumerate(['ld', reference_lld('ld.lld')]):
+                            expected = root/'debug-reference'
+                            run([reference, '-T', script, *inputs, '-o', expected], env)
+                            expected = Elf(expected)
+                            if compression == 'zlib-gnu' and personality == 1 and '.out' not in expected.sections:
+                                # Pinned LLD leaves GNU legacy sections undecoded.
+                                # Bald's existing extension uses the same canonical
+                                # sorting policy as LLD with pre-decompressed inputs.
+                                self.assertEqual(expected.section_bytes(expected.sections['.zdebug_str'])[:4], b'ZLIB')
+                                canonical_inputs = ['--whole-archive', canonical_archive, '--no-whole-archive'] if archived else [canonical/obj.name for _, obj in debug_objects]
+                                canonical_out = root/'canonical-reference'
+                                run([reference, '-T', script, *canonical_inputs, '-o', canonical_out], env)
+                                expected = Elf(canonical_out)
+                            out = root/f'debug-warm-{archived}-{selected}-{personality}'
+                            run([root/('ld' if personality == 0 else 'ld.lld'), '--no-fork', '--stats', '--incremental',
+                                 '-T', script, *inputs, '-o', out], dict(env, BALD_CACHE=str(root/'cache')))
+                            actual = Elf(out)
+                            self.assertIn('.out', expected.sections, (compressed, archived, selected, personality, list(expected.sections)))
+                            self.assertEqual(actual.section_bytes(actual.sections['.out']), expected.section_bytes(expected.sections['.out']))
+                            self.assertEqual(actual.sections['.out'][1:3], expected.sections['.out'][1:3])
+                            actual_symbols = {name: value[0]-actual.sections['.out'][3] for name, value in actual.symbols().items() if name.startswith('debug_')}
+                            expected_symbols = {name: value[0]-expected.sections['.out'][3] for name, value in expected.symbols().items() if name.startswith('debug_')}
+                            self.assertEqual(actual_symbols, expected_symbols)
 
 @unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
                      'requires x86-64 Linux reference toolchains')

@@ -392,7 +392,7 @@ pub fn init_priority_of(name: &[u8]) -> Option<u32> {
 
 /// GNU ld's order between two sections one spec matched (its
 /// `compare_section`); equal ones keep input order.
-#[inline]
+#[inline(always)]
 pub fn compare_sections(kind: SortKind, a: (&[u8], u64), b: (&[u8], u64)) -> std::cmp::Ordering {
     let by_name = |reverse: bool| {
         if reverse { b.0.cmp(a.0) } else { a.0.cmp(b.0) }
