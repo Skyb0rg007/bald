@@ -158,6 +158,11 @@ impl<'a> LibrarySearch<'a> {
         file: &str,
     ) -> Result<PathBuf, PathBuf> {
         let dir = &self.dirs[index];
+        // BFD ignores an empty -L argument; LLD treats it as the current
+        // directory. Check before joining, which would erase the distinction.
+        if dir.as_os_str().is_empty() && !input_context.lld() {
+            return Err(dir.clone());
+        }
         let path = dir.join(file);
         let listed = self.listings[index].get().is_some()
             || self.probes[index].fetch_add(1, Ordering::Relaxed) >= LIST_AFTER_PROBES;

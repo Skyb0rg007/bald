@@ -436,8 +436,9 @@ their own sections below.
   DT_NEEDED, DT_FLAGS_1, `-rpath` (DT_RUNPATH), `-E`/`--export-dynamic`.
   Run as GNU ld, an output with a dynamic section and no `-rpath` takes
   `LD_RUN_PATH` as its DT_RUNPATH (DT_RPATH under `--disable-new-dtags`),
-  as written, as GNU ld does; ld.lld ignores it. An empty run path, from
-  either, is left out (GNU ld writes an empty entry).
+  as written, as GNU ld does; ld.lld ignores it. GNU mode preserves an
+  explicitly empty runtime path; LLD omits it. Repeated runtime paths retain
+  GNU's colon-bounded deduplication and LLD's complete encounter order.
   As in GNU ld, `--export-dynamic` does nothing in a non-PIE executable
   without shared libraries (every `-static` one), which has no `.dynsym`:
   it roots nothing for `--gc-sections` and keeps no LTO definition. A

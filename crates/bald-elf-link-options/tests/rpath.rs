@@ -2,7 +2,7 @@
 fn runtime_paths_match_gnu_and_lld_at_colon_and_empty_boundaries() {
     // Expected strings captured from GNU ld 2.44 and LLD 23.1.1.
     for (paths, gnu, lld) in [
-        (vec!["/foo", "/bar", "/foo"], "/foo:/bar", "/foo:/bar"),
+        (vec!["/foo", "/bar", "/foo"], "/foo:/bar", "/foo:/bar:/foo"),
         (vec!["/foo:/bar", "/foo"], "/foo:/bar", "/foo:/bar:/foo"),
         (
             vec!["/foo:/bar", "/bar:/baz"],

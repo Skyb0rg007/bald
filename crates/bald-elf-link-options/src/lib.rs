@@ -700,12 +700,14 @@ fn machine_mismatch(
 /// The output's run path: the `-rpath`s joined, else (GNU ld)
 /// `LD_RUN_PATH`.
 pub fn output_rpath(args: &LinkArgs<'_, '_>) -> Option<String> {
-    join_rpath(&args.common.rpath, args.elf.linking.ld_lld)
+    let lld = args.elf.linking.ld_lld;
+    join_rpath(&args.common.rpath, lld)
         .or_else(|| args.elf.dynamic.run_path.clone())
+        .filter(|path| !lld || !path.is_empty())
 }
 
 /// GNU ld deduplicates a colon-bounded sequence already in the joined
-/// path; LLD deduplicates identical option values before joining them.
+/// path; LLD preserves each option value in encounter order.
 pub fn join_rpath(paths: &[String], lld: bool) -> Option<String> {
     if paths.is_empty() {
         return None;
@@ -713,20 +715,18 @@ pub fn join_rpath(paths: &[String], lld: bool) -> Option<String> {
     if let [path] = paths {
         return Some(path.clone());
     }
+    if lld {
+        return Some(paths.join(":"));
+    }
     let mut joined = String::new();
-    let mut seen = std::collections::HashSet::new();
     let mut first = true;
     for path in paths {
-        let duplicate = if lld {
-            !seen.insert(path)
-        } else {
-            !first
-                && joined.match_indices(path.as_str()).any(|(at, _)| {
-                    (at == 0 || joined.as_bytes()[at - 1] == b':')
-                        && (at + path.len() == joined.len()
-                            || joined.as_bytes()[at + path.len()] == b':')
-                })
-        };
+        let duplicate = !first
+            && joined.match_indices(path.as_str()).any(|(at, _)| {
+                (at == 0 || joined.as_bytes()[at - 1] == b':')
+                    && (at + path.len() == joined.len()
+                        || joined.as_bytes()[at + path.len()] == b':')
+            });
         if duplicate {
             continue;
         }
