@@ -36,6 +36,18 @@ pub struct Owner {
     pub shapes: [[u8; 16]; 2],
 }
 
+fn directory_owner(row: &[u8; 72]) -> Option<Owner> {
+    let id = u32::from_le_bytes(row[..4].try_into().ok()?);
+    if id == u32::MAX || row[4] == 0 || row[4] > 3 || row[5..8] != [0; 3] {
+        return None;
+    }
+    Some(Owner {
+        id,
+        groups: row[4],
+        shapes: [row[8..24].try_into().ok()?, row[24..40].try_into().ok()?],
+    })
+}
+
 #[derive(Clone, Debug)]
 enum Bytes<'a> {
     Shared(Arc<[u8]>),
@@ -139,14 +151,7 @@ impl<'a> Proof<'a> {
         if id != wanted {
             return Some(None);
         }
-        if id == u32::MAX || row[4] == 0 || row[4] > 3 || row[5..8] != [0; 3] {
-            return None;
-        }
-        Some(Some(Owner {
-            id,
-            groups: row[4],
-            shapes: [row[8..24].try_into().ok()?, row[24..40].try_into().ok()?],
-        }))
+        Some(Some(directory_owner(row)?))
     }
     pub fn rows(&self, wanted: usize) -> Option<Vec<Row>> {
         if wanted > CALLBACKS {
@@ -404,28 +409,36 @@ impl<'a> Groups<'a> {
         )?)))
     }
     pub fn participants(&self, mask: u8, count: usize) -> Option<Vec<u32>> {
-        let mut owners = std::collections::BTreeMap::new();
+        let mut owners = Vec::new();
+        let mut updates = self.updates.iter().peekable();
+        let mut previous = None;
         if !self.proof.bytes().is_empty() {
             let mut c = Cursor::new(self.proof.bytes().strip_prefix(MAGIC)?);
             for row in c.blob()?.as_chunks::<72>().0 {
-                let id = u32::from_le_bytes(row[..4].try_into().ok()?);
-                if id as usize >= count
-                    || owners.last_key_value().is_some_and(|(&old, _)| old >= id)
-                {
+                let owner = directory_owner(row)?;
+                let id = owner.id;
+                if id as usize >= count || previous.is_some_and(|old| old >= id) {
                     return None;
                 }
-                let owner = self.proof.owner(id)??;
-                owners.insert(id, owner);
+                previous = Some(id);
+                let mut replacement = None;
+                while let Some((&key, &changed)) = updates.next_if(|&(&key, _)| key <= id) {
+                    if key == id {
+                        replacement = Some(changed);
+                    } else if changed.groups & mask != 0 {
+                        owners.push(changed.id);
+                    }
+                }
+                let owner = replacement.unwrap_or(owner);
+                if owner.groups & mask != 0 {
+                    owners.push(owner.id);
+                }
             }
         }
-        owners.extend(self.updates.iter().map(|(&id, &owner)| (id, owner)));
-        Some(
-            owners
-                .into_values()
-                .filter(|o| o.groups & mask != 0)
-                .map(|o| o.id)
-                .collect(),
-        )
+        owners.extend(
+            updates.filter_map(|(_, owner)| (owner.groups & mask != 0).then_some(owner.id)),
+        );
+        Some(owners)
     }
 }
 

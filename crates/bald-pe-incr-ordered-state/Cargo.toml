@@ -32,3 +32,7 @@ harness = false
 [[bench]]
 name = "ordered_decode_system"
 harness = false
+
+[[bench]]
+name = "ordered_participants"
+harness = false
