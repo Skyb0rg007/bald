@@ -81,6 +81,7 @@ fn implicit_pairs(object: &MachoObject, index: usize) -> Vec<RelocationInfo> {
         }
         let value = match width {
             8 => bald_binary_read::read_i64_le(bytes, at),
+            _ if encoding & 0x0f == 0x03 => bald_binary_read::read_u32_le(bytes, at).map(i64::from),
             _ => bald_binary_read::read_i32_le(bytes, at).map(i64::from),
         };
         let Some(value) = value.filter(|&value| value != 0) else {
