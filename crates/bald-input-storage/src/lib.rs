@@ -948,7 +948,6 @@ mod tests {
             let _ = arena.alloc(7);
         });
         assert_eq!(counter.total(), 20);
-
         let ordinary = LinkStorage::new();
         ordinary.with_arena(|arena| {
             let _ = arena.alloc(64);

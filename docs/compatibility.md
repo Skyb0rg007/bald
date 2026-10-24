@@ -2309,6 +2309,12 @@ ones, from COFF objects, import libraries and static archives.
   when the command line names `/out:`, or when the first response file
   read names it (`bald @link.rsp`); `--rsp-quoting` overrides. `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`, `/INCLUDE`,
   `/ALTERNATENAME`.
+- Windows response quoting separates space, tab, LF and CR. Vertical tab and
+  form feed remain literal bytes, including during Linux-hosted PE links.
+  POSIX response quoting recognizes all six C whitespace bytes. Its backslash
+  escaping follows LLVM: an escaped LF is retained, whereas GNU ld removes a
+  backslash-LF pair. The first-response quoting autodetection rule above is
+  unchanged; explicit `--rsp-quoting` or `-flavor link` avoids that ambiguity.
 - GNU ld's PE options take one dash or two (`-Wl,-kill-at`,
   `-enable-stdcall-fixup`), as ld's do. An ELF link refuses them
   (`--dynamicbase`, `--heap`, `--pdb`, ...) as unknown flags, as GNU ld's
