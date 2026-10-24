@@ -186,6 +186,106 @@ fn leb(bytes: &[u8], pos: &mut usize, signed: bool) -> Result<u64, Malformed> {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "component performance measurement"]
+    fn benchmark_decode_records() {
+        use std::{hint::black_box, time::Instant};
+        for (count, iterations) in [(0usize, 20000), (1, 10000), (32, 1000), (65536, 10)] {
+            for (shape, addends) in [
+                ("stable", true),
+                ("small", true),
+                ("unsigned", true),
+                ("long", true),
+                ("wide", true),
+                ("small", false),
+            ] {
+                let mut state = 0x0078_324a_bc91_u64;
+                let rows: Vec<_> = (0..count)
+                    .map(|i| {
+                        state ^= state << 13;
+                        state ^= state >> 7;
+                        state ^= state << 17;
+                        let offset = i as u64
+                            * match shape {
+                                "unsigned" => 4096,
+                                "wide" => 1 << 40,
+                                _ => 8,
+                            };
+                        let (sym, kind, addend) = match shape {
+                            "stable" | "unsigned" => (1, 8, -4),
+                            "long" => (state as u32, (state >> 32) as u32, i64::from(state as i32)),
+                            "wide" => (state as u32, (state >> 32) as u32, state as i64),
+                            _ => (
+                                i as u32,
+                                (i % 7) as u32,
+                                if i.is_multiple_of(2) { -4 } else { 4 },
+                            ),
+                        };
+                        (offset, sym, kind, if addends { addend } else { 0 })
+                    })
+                    .collect();
+                let bytes = encode(&rows, addends, 0);
+                let expected_max = rows.iter().map(|r| r.1).max().unwrap_or(0);
+                for compact in [false, true] {
+                    if compact && shape == "wide" {
+                        continue;
+                    }
+                    let mut full = vec![MaybeUninit::uninit(); if compact { 0 } else { count }];
+                    let mut small = vec![MaybeUninit::uninit(); if compact { count } else { 0 }];
+                    let mut run = || {
+                        if compact {
+                            try_decode_compact_into(black_box(&bytes), black_box(&mut small))
+                                .unwrap()
+                                .unwrap()
+                        } else {
+                            decode_into(black_box(&bytes), black_box(&mut full)).unwrap()
+                        }
+                    };
+                    assert_eq!(run(), expected_max);
+                    let actual: Vec<_> = if compact {
+                        small
+                            .iter()
+                            .map(|r| {
+                                // SAFETY: the successful complete compact decode initialized every row.
+                                let r = unsafe { r.assume_init_ref() }.decode();
+                                (r.r_offset, r.sym(), r.rtype(), r.r_addend)
+                            })
+                            .collect()
+                    } else {
+                        full.iter()
+                            .map(|r| {
+                                // SAFETY: the successful complete full decode initialized every row.
+                                let r = unsafe { r.assume_init_ref() };
+                                (r.r_offset, r.sym(), r.rtype(), r.r_addend)
+                            })
+                            .collect()
+                    };
+                    assert_eq!(actual, rows);
+                    let fingerprint = rows.iter().fold(0u64, |h, &(o, s, t, a)| {
+                        [o, u64::from(s), u64::from(t), a as u64]
+                            .into_iter()
+                            .fold(h, |h, v| h.wrapping_mul(31).wrapping_add(v))
+                    });
+                    let start = Instant::now();
+                    for _ in 0..iterations {
+                        black_box(if compact {
+                            try_decode_compact_into(black_box(&bytes), black_box(&mut small))
+                                .unwrap()
+                                .unwrap()
+                        } else {
+                            decode_into(black_box(&bytes), black_box(&mut full)).unwrap()
+                        });
+                    }
+                    let ns = start.elapsed().as_nanos();
+                    println!(
+                        "BENCH {{\"case\":\"{count}-{shape}-{compact}-{addends}\",\"iterations\":{iterations},\"ns\":{ns},\"records\":{count},\"bytes\":{},\"fingerprint\":{fingerprint}}}",
+                        bytes.len()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn delta_flags_scale_and_negative_addends() {
         // Three addend-bearing records, offsets scaled by four.
         let relas = decode(&[30, 7, 2, 4, 0x7c, 9, 0x7f, 0x8e, 1, 0x7d, 8]).unwrap();
