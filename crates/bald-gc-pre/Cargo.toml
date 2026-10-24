@@ -25,3 +25,7 @@ bald-script-sections = { path = "../bald-script-sections" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "rank"
+harness = false

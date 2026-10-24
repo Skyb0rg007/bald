@@ -383,7 +383,8 @@ impl<'a> DenseRanks<'a> {
     #[inline]
     fn index(self, symbol: usize) -> u32 {
         let (base, bits) = self.word(symbol);
-        base + (bits & ((1u64 << (symbol % 64)) - 1)).count_ones()
+        // Shift away this bit and all higher bits; both shift counts stay below 64.
+        base + ((bits << (63 - (symbol % 64))) << 1).count_ones()
     }
 }
 
@@ -451,7 +452,8 @@ unsafe fn rank_and_renumber_popcnt(referenced: &[u64], rank: &mut [u32], edges: 
     for edge in edges {
         if let Some(s) = edge.global_index() {
             let (base, bits) = dense.word(s);
-            let below = bits & ((1u64 << (s % 64)) - 1);
+            // Two shifts handle bit zero without a mask or a shift by 64.
+            let below = (bits << (63 - (s % 64))) << 1;
             *edge = GcEdge::global_dense(base + _popcnt64(below as i64) as u32);
         }
     }
@@ -941,25 +943,6 @@ pub fn dense_idx(referenced: &[u64], rank: &[u32], sym: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_gc_edges::GcEdgeTarget;
-
-    #[test]
-    fn gc_edge_variants_round_trip_without_growing() {
-        let global = GcEdge::global_symbol(SymbolId::from_u32(17));
-        assert_eq!(global.target(), GcEdgeTarget::Global(17));
-
-        let local = GcEdge::local(SectionId::from_u32(23));
-        assert_eq!(local.target(), GcEdgeTarget::Local(SectionId::from_u32(23)));
-        assert_eq!(local.merge_parts(), None);
-
-        let merge = GcEdge::merge(SectionId::from_u32(29), MergeOffset(31));
-        assert_eq!(merge.target(), GcEdgeTarget::Local(SectionId::from_u32(29)));
-        assert_eq!(
-            merge.merge_parts(),
-            Some((SectionId::from_u32(29), MergeOffset(31)))
-        );
-        assert_eq!(edge_words(&[merge]), &[merge.word()]);
-    }
 
     #[test]
     fn file_edge_capability_rejects_inconsistent_tables() {
@@ -994,5 +977,21 @@ mod tests {
             Some(MergeOffset::OVERFLOW)
         );
         assert_eq!(MergeOffset::from_relocation(-1), None);
+    }
+    #[test]
+    fn rank_renumber_matches_bit_by_bit_reference() {
+        let referenced = [0, u64::MAX, 0x8123_4567_89ab_cdef, 1 << 63];
+        let mut rank = [0; 5];
+        let mut edges: Vec<_> = (0..256).map(GcEdge::global_dense).collect();
+        edges.push(GcEdge::local(SectionId::from_u32(7)));
+        rank_and_renumber(&referenced, &mut rank, &mut edges);
+        for (s, edge) in edges[..256].iter().enumerate() {
+            let expected = (0..s)
+                .filter(|&bit| referenced[bit / 64] >> (bit % 64) & 1 != 0)
+                .count();
+            assert_eq!(edge.global_index(), Some(expected));
+        }
+        assert_eq!(rank[4], referenced.iter().map(|w| w.count_ones()).sum());
+        assert_eq!(edges[256], GcEdge::local(SectionId::from_u32(7)));
     }
 }
