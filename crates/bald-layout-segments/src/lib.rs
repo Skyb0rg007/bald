@@ -274,13 +274,22 @@ pub fn validate_section_addresses(
 ) -> Result<()> {
     for section in outsecs.iter_mut() {
         let allocated = section.flags & SHF_ALLOC != 0;
-        if arch.is_32bit() && allocated && section.size == 0 && section.addr == 1 << 32 {
-            section.addr = 0;
+        if arch.is_32bit() && allocated && section.size == 0 {
+            if section.addr == 1 << 32 {
+                section.addr = 0;
+            }
+            // Empty orphans can align past the last load byte. They have no
+            // physical extent; retain the target-width load-address spelling.
             section.lma &= u64::from(u32::MAX);
         }
         let end = section.addr.checked_add(section.size);
         anyhow::ensure!(
-            !allocated || end.is_some() && section.lma.checked_add(section.size).is_some(),
+            !allocated
+                || end.is_some()
+                    && section
+                        .lma
+                        .checked_add(section.size.saturating_sub(1))
+                        .is_some(),
             "section {} address range overflows u64",
             String::from_utf8_lossy(&section.name)
         );

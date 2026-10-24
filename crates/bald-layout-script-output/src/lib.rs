@@ -168,7 +168,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         // starts after them instead, as BFD moves it ("lma adjusted"): a
         // NOBITS one never advances its LMA region, so one after another
         // shares its load address.
-        let mut lma_end = 0u64;
+        let mut lma_end = 0u128;
         // Flags and alignment come from the sections that land in the
         // segment; an empty one carries neither, as ld's does.
         let mut flags = 0u32;
@@ -182,7 +182,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             let tbss = o.flags & SHF_TLS != 0 && o.is_nobits();
             if !tbss || d.p_type == PT_TLS {
                 mem_end = mem_end.max(o.addr + o.size);
-                lma_end = o.lma.max(lma_end) + o.size;
+                lma_end = u128::from(o.lma).max(lma_end) + u128::from(o.size);
             }
             if !o.is_nobits() {
                 offset = Some(offset.map_or(o.offset, |current| current.min(o.offset)));
@@ -243,7 +243,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             offset = back;
             file_end = file_end.max(head_len);
             mem_end = mem_end.max(vaddr + head_len - back);
-            lma_end = lma_end.max(paddr + head_len - back);
+            lma_end = lma_end.max(u128::from(paddr) + u128::from(head_len - back));
         }
         let env = LayoutEnv {
             assignment: None,
@@ -288,7 +288,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             p_paddr: paddr,
             p_filesz: file_end.saturating_sub(offset),
             p_memsz: if d.p_type == PT_LOAD {
-                lma_end.saturating_sub(load_base)
+                u64::try_from(lma_end.saturating_sub(u128::from(load_base)))
+                    .context("PHDRS load segment size exceeds the address space")?
             } else {
                 mem_end.saturating_sub(vaddr)
             },

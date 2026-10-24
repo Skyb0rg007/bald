@@ -219,7 +219,7 @@ pub fn layout(
             memsz: 0,
             align: alignment,
         };
-        let mut lma_end = segment.paddr;
+        let mut lma_end = u128::from(segment.paddr);
         // A declared LOAD holds the zeros of a NOBITS section ahead of a
         // loaded one in the file, where ld puts the section too.
         let last_loaded = (group.iter()).rposition(|&(_, s)| !outsecs[s].is_nobits());
@@ -232,8 +232,12 @@ pub fn layout(
                 // NOBITS does not consume its AT> region, but does consume
                 // space within a declared LOAD before subsequent bytes.
                 if !is_tbss(o) {
-                    o.lma = o.lma.max(lma_end);
-                    lma_end = o.lma + o.size;
+                    o.lma = u64::try_from(u128::from(o.lma).max(lma_end)).map_err(|_| {
+                        bald_error::invalid_invocation(
+                            "section load address exceeds the address space",
+                        )
+                    })?;
+                    lma_end = u128::from(o.lma) + u128::from(o.size);
                 }
                 segment.offset + o.lma.wrapping_sub(segment.paddr)
             } else {
