@@ -7788,10 +7788,12 @@ name = "bald-pdb-incremental-state"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
  "bald-cache-codec",
  "bald-codeview-types",
  "bald-pdb-model",
  "bald-rayon",
+ "mold-mimalloc-sys",
  "rustc-hash",
 ]
 

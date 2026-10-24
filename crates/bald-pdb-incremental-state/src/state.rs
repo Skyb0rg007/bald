@@ -212,6 +212,11 @@ pub fn serialize_state(raw: &[u8], s: &State<'_>) -> Vec<u8> {
     put(&mut out, usize::from(s.can_change_types));
     let mut history = Vec::new();
     if let Some(h) = &s.history {
+        // Keep the established allocation path for small histories.
+        if h.base.len() >= 4096 || h.mapping[0].len().saturating_add(h.mapping[1].len()) >= 1024 {
+            append_history(&mut out, h);
+            return out;
+        }
         blob(&mut history, &h.base);
         for values in &h.mapping {
             put(&mut history, values.len());
@@ -223,6 +228,29 @@ pub fn serialize_state(raw: &[u8], s: &State<'_>) -> Vec<u8> {
     blob(&mut out, &history);
     out
 }
+
+#[inline(never)]
+fn append_history(out: &mut Vec<u8>, h: &History) {
+    // The history size is known from its base and two fixed-width maps.
+    // Reserve its final range and encode there, avoiding a full scratch copy.
+    let size = h.mapping[0]
+        .len()
+        .checked_add(h.mapping[1].len())
+        .and_then(|n| n.checked_mul(4))
+        .and_then(|n| n.checked_add(h.base.len()))
+        .and_then(|n| n.checked_add(24))
+        .expect("PDB type history exceeds address space");
+    put(out, size);
+    out.reserve(size);
+    blob(out, &h.base);
+    for values in &h.mapping {
+        put(out, values.len());
+        for v in values {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+}
+
 /// A new graph can acquire references to another module's previously private
 /// types. Without all original input maps, conservatively retire that module's
 /// ownership proof until a full link records the new users.
