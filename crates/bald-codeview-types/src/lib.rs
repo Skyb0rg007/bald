@@ -913,9 +913,10 @@ pub fn stable_graph_records(old: &[u8], new: &[u8], map: &Map) -> Result<Vec<Sta
         "type graph size changed"
     );
     let mut output = Vec::with_capacity(old.len());
+    let (mut a, mut b) = (Vec::new(), Vec::new());
     for (i, (old, new)) in old.iter().zip(&new).enumerate() {
-        let mut a = Vec::new();
-        let mut b = Vec::new();
+        a.clear();
+        b.clear();
         let ra = parse_record(old, &mut a)?;
         let rb = parse_record(new, &mut b)?;
         ensure!(
