@@ -1178,3 +1178,55 @@ fn reference_types_code_edits_refresh_function_declarations() {
         relink(&t, &[], "null");
     }
 }
+
+/// Snapshot hash collection must keep linked and unlinked members in order
+/// once enough archive bytes activate multiple hash workers.
+#[test]
+fn large_archive_hashes_keep_member_order_through_edits() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&[]);
+    t.add("main.c", MAIN_C, &["-O1"]);
+    let value = t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=42"]);
+    let source = |index: usize, byte: u8| {
+        format!(
+            "const unsigned char pad_{index}[1048576] = {{{byte}}};\n\
+             int unused_{index}(void) {{ return pad_{index}[0]; }}\n"
+        )
+    };
+    let padding: Vec<_> = (0..17)
+        .map(|i| t.compile(&format!("padding{i}.c"), &source(i, 1), &["-O1"]))
+        .collect();
+    let archive_bytes: u64 = padding
+        .iter()
+        .map(|p| std::fs::metadata(p).unwrap().len())
+        .sum();
+    assert!(archive_bytes >= 16 << 20);
+    let archive = t.path("libvalue.a");
+    let pack = || {
+        Command::new("llvm-ar")
+            .arg("rc")
+            .arg(&archive)
+            .arg(&value)
+            .args(&padding)
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    if !pack() {
+        eprintln!("skipping: llvm-ar unavailable");
+        return;
+    }
+    t.inputs.push(archive.to_string_lossy().into_owned());
+    relink(&t, &[], "full");
+    relink(&t, &[], "null");
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=43"]);
+    assert!(pack());
+    relink(&t, &[], "patch");
+    if let Some(value) = run(&t.path("out.wasm")) {
+        assert_eq!(value, "53");
+    }
+    t.compile("padding0.c", &source(0, 2), &["-O1"]);
+    assert!(pack());
+    relink(&t, &[], "patch");
+}
