@@ -12,10 +12,17 @@ fn main() {
     let mut relocs = Vec::new();
     let mut edits: Vec<Edit> = Vec::new();
     for i in 0..count {
+        if case == "reindex" {
+            input.push(0x10);
+            let at = input.len();
+            input.push((i % 128) as u8);
+            edits.push((at, at + 1, vec![(i % 128) as u8 ^ 1]));
+            continue;
+        }
         let kind = match case {
             "u32" => 0,
             "i32" | "growth" => 4,
-            "u64" => 14,
+            "u64" | "unchanged" => 14,
             "i64" | "single" => 15,
             "mixed" => [0, 4, 14, 15][i % 4],
             _ => panic!("unknown case"),
@@ -31,25 +38,29 @@ fn main() {
             index: 0,
             addend: 0,
         };
-        let value = match i % 8 {
-            0 => 0,
-            1 => 63,
-            2 => 64,
-            3 => 16384,
-            4 => u64::from(u32::MAX),
-            5 => 1 << 31,
-            6 => {
-                if reloc.width() == 10 {
-                    1 << 48
-                } else {
-                    127
+        let value = if case == "unchanged" {
+            u64::MAX
+        } else {
+            match i % 8 {
+                0 => 0,
+                1 => 63,
+                2 => 64,
+                3 => 16384,
+                4 => u64::from(u32::MAX),
+                5 => 1 << 31,
+                6 => {
+                    if reloc.width() == 10 {
+                        1 << 48
+                    } else {
+                        127
+                    }
                 }
-            }
-            _ => {
-                if reloc.width() == 10 {
-                    u64::MAX
-                } else {
-                    1 << 28
+                _ => {
+                    if reloc.width() == 10 {
+                        u64::MAX
+                    } else {
+                        1 << 28
+                    }
                 }
             }
         };
