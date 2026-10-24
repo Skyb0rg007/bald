@@ -578,6 +578,9 @@ pub fn resolve_mid<'link>(
             let mut map: Shard = Shard::with_capacity_in(reserve, ArenaAlloc::new(storage));
             let mut globals: Vec<Global<'link>> = Vec::with_capacity(cap);
             let mut errors: Vec<String> = Vec::new();
+            // Losing UNIQUE declarations still affect later duplicate checks.
+            // Ordinary links allocate no history table.
+            let mut unique_history: Vec<u32> = Vec::new();
             let mut saw_common = false;
             let mut positional_history = Vec::new();
             let mut tls_touched = Vec::new();
@@ -754,6 +757,8 @@ pub fn resolve_mid<'link>(
                         saw_common = true;
                         match g.rank {
                             RANK_STRONG => {} // real definition wins
+                            RANK_WEAK
+                                if lld_duplicates && unique_definition(files, g.def).is_some() => {}
                             RANK_COMMON => {
                                 // Merge tentative definitions: largest size, strictest alignment.
                                 if let Definition::Common { size, align } = &mut g.def {
@@ -773,31 +778,62 @@ pub fn resolve_mid<'link>(
                         continue;
                     }
 
-                    let rank = if sym.binding() == STB_WEAK
-                        || (lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE)
-                    {
+                    if g.rank == RANK_UNDEF {
+                        record_displaced(&mut positional_history, g, gidx);
+                        g.def = Definition::Section(InputSymbolId::from_usize_unchecked(
+                            file_idx, sym_idx,
+                        ));
+                        g.rank = if sym.binding() == STB_WEAK
+                            || (lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE)
+                        {
+                            RANK_WEAK
+                        } else {
+                            RANK_STRONG
+                        };
+                        continue;
+                    }
+                    let unique = lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE;
+                    let rank = if sym.binding() == STB_WEAK || unique {
                         RANK_WEAK
                     } else {
                         RANK_STRONG
                     };
-                    let unique_collision = lld_duplicates
-                        && matches!(
-                            (rank, g.rank),
-                            (RANK_STRONG, RANK_WEAK) | (RANK_WEAK, RANK_STRONG)
-                        )
-                        && unique_global_collision(files, g.def, sym.binding());
+                    let previous_unique = if (unique || (lld_duplicates && rank == RANK_STRONG))
+                        && matches!(g.rank, RANK_WEAK | RANK_COMMON)
+                    {
+                        unique_definition(files, g.def).or_else(|| {
+                            if unique && g.rank == RANK_WEAK {
+                                None // another UNIQUE also loses to the selected WEAK
+                            } else {
+                                unique_history
+                                    .get(gidx.get() as usize)
+                                    .copied()
+                                    .filter(|&file| file != 0)
+                                    .map(|file| file as usize - 1)
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    let unique_collision =
+                        (unique && g.rank == RANK_STRONG) || previous_unique.is_some();
                     if (rank == RANK_STRONG && g.rank == RANK_STRONG || unique_collision)
-                        && !(allow_multiple_def && unique_collision && rank > g.rank)
+                        && !(allow_multiple_def
+                            && unique_collision
+                            && (rank > g.rank || (unique && g.rank == RANK_COMMON)))
                     {
                         if allow_multiple_def
                             || same_absolute(files, g.def, obj, sym_idx, lld_duplicates)
                         {
                             continue; // keep the first definition, ignore the rest
                         }
-                        let prev = match g.def {
-                            Definition::Section(r) => files[r.file.index()].name,
-                            _ => "<internal>",
-                        };
+                        let prev = previous_unique.map_or_else(
+                            || match g.def {
+                                Definition::Section(r) => files[r.file.index()].name,
+                                _ => "<internal>",
+                            },
+                            |file| files[file].name,
+                        );
                         errors.push(format!(
                             "duplicate symbol: {}\n>>> defined in {}\n>>> defined in {}",
                             bald_args_diagnostics::symbol_name(name, demangle),
@@ -815,7 +851,18 @@ pub fn resolve_mid<'link>(
                             current_order != 0 && previous_order != 0
                                 && current_order < previous_order
                         });
-                    if rank > g.rank || earlier_weak {
+                    if unique && g.rank == RANK_WEAK && !earlier_weak {
+                        let index = gidx.get() as usize;
+                        if index >= unique_history.len() {
+                            unique_history.resize(index + 1, 0);
+                        }
+                        if unique_history[index] == 0 {
+                            unique_history[index] = (file_idx + 1) as u32;
+                        }
+                    }
+                    // UNIQUE ties WEAK in arrival order but outranks COMMON.
+                    // A scalar rank cannot express both relations.
+                    if rank > g.rank || earlier_weak || (unique && g.rank == RANK_COMMON) {
                         record_displaced(&mut positional_history, g, gidx);
                         g.def = Definition::Section(InputSymbolId::from_usize_unchecked(
                             file_idx, sym_idx,
@@ -937,17 +984,12 @@ fn record_tls_definition(
     }
 }
 
-/// LLD still diagnoses GLOBAL/UNIQUE collisions, but with muldefs the
-/// GLOBAL definition replaces UNIQUE rather than keeping the first.
-#[cold]
-fn unique_global_collision(files: &[FileRef<'_>], previous: Definition, binding: u8) -> bool {
-    let Definition::Section(previous) = previous else {
-        return false;
+#[inline]
+fn unique_definition(files: &[FileRef<'_>], definition: Definition) -> Option<usize> {
+    let Definition::Section(reference) = definition else {
+        return None;
     };
-    let previous = files[previous.file.index()].symbols[previous.sym.index()].binding();
-    matches!(
-        (previous, binding),
-        (bald_elf_types::STB_GLOBAL, bald_elf_types::STB_GNU_UNIQUE)
-            | (bald_elf_types::STB_GNU_UNIQUE, bald_elf_types::STB_GLOBAL)
-    )
+    let file = reference.file.index();
+    (files[file].symbols[reference.sym.index()].binding() == bald_elf_types::STB_GNU_UNIQUE)
+        .then_some(file)
 }
