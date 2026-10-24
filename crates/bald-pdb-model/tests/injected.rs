@@ -76,10 +76,9 @@ fn inline_stream_ids_preserve_info_bytes_and_collision_order() {
                 (name, if i % 2 == 0 { u32::MAX } else { i as u32 })
             })
             .collect();
-        assert_eq!(
-            bald_pdb_model::info_stream([0xff; 16], &named).unwrap(),
-            reference::info_stream([0xff; 16], &named).unwrap(),
-            "count={count}"
-        );
+        let actual = bald_pdb_model::info_stream([0xff; 16], &named).unwrap();
+        let expected = reference::info_stream([0xff; 16], &named).unwrap();
+        assert_eq!(actual, expected, "count={count}");
+        assert!(actual.capacity() <= expected.capacity(), "count={count}");
     }
 }

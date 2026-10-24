@@ -58,7 +58,7 @@ pub fn add(
     Ok(named)
 }
 
-pub(crate) fn named_map(named: &[(String, u32)]) -> Result<Vec<u8>> {
+pub(crate) fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec<u8>> {
     let mut strings = Vec::new();
     let mut entries = Vec::new();
     for (name, stream) in named {
@@ -72,10 +72,24 @@ pub(crate) fn named_map(named: &[(String, u32)]) -> Result<Vec<u8>> {
             stream.to_le_bytes(),
         ));
     }
-    let mut out = Vec::new();
-    push32(&mut out, u32::try_from(strings.len())?);
+    let strings_len = u32::try_from(strings.len())?;
+    let table = table(&entries)?;
+    // Info header, name-byte count, names, hash table, and final IPI feature word.
+    let capacity = strings
+        .len()
+        .checked_add(table.len())
+        .and_then(|size| size.checked_add(36))
+        .context("PDB info stream size overflows usize")?;
+    let mut out = Vec::with_capacity(capacity);
+    push32(&mut out, 20_000_404);
+    push32(&mut out, 0);
+    push32(&mut out, 1);
+    out.extend_from_slice(&guid);
+    push32(&mut out, strings_len);
     out.extend_from_slice(&strings);
-    out.extend_from_slice(&table(&entries)?);
+    out.extend_from_slice(&table);
+    push32(&mut out, 20140508); // IPI stream present
+
     Ok(out)
 }
 

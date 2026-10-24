@@ -4,12 +4,23 @@ use std::{hint::black_box, time::Instant};
 
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
-    let count: usize = args.get(1).map(|n| n.parse().unwrap()).unwrap_or(4096);
+    let case = args.get(1).map(String::as_str).unwrap_or("4096");
+    let mut parts = case.split('-');
+    let count: usize = parts.next().unwrap().parse().unwrap();
+    let shape = parts.next().unwrap_or("path");
     let iterations: usize = args.get(2).map(|n| n.parse().unwrap()).unwrap_or(100);
     let named: Vec<_> = (0..count)
         .map(|i| {
             (
-                format!("/src/files/directory/visualizer_{i:08x}.natvis"),
+                match shape {
+                    "path" => format!("/src/files/directory/visualizer_{i:08x}.natvis"),
+                    "short" => format!("n{i:08x}"),
+                    "long" => format!("{}visualizer_{i:08x}.natvis", "directory/".repeat(25)),
+                    "unicode" => format!("目录/可视化_{i:08x}.natvis"),
+                    "empty" => String::new(),
+                    "shared" => format!("header{:02}.h", i % 8),
+                    _ => panic!("unknown shape"),
+                },
                 (i + 7) as u32,
             )
         })
@@ -18,12 +29,16 @@ fn main() {
     let fingerprint = output
         .iter()
         .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    for _ in 0..3 {
+        black_box(info_stream([0x5a; 16], &named).unwrap());
+    }
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(info_stream([0x5a; 16], black_box(&named)).unwrap());
     }
     println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
+        "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"fingerprint\":{fingerprint},\"size\":{}}}",
+        start.elapsed().as_nanos(),
+        output.len()
     );
 }

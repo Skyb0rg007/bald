@@ -179,14 +179,7 @@ pub type OutputWriter<'a> =
     dyn FnMut(usize, &mut dyn FnMut(&mut [u8]) -> Result<()>) -> Result<()> + 'a;
 
 pub fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    push32(&mut out, 20_000_404);
-    push32(&mut out, 0);
-    push32(&mut out, 1);
-    out.extend_from_slice(&guid);
-    out.extend_from_slice(&injected::named_map(named)?);
-    push32(&mut out, 20140508); // IPI stream present
-    Ok(out)
+    injected::info_stream(guid, named)
 }
 
 pub fn begin_symbol_record(out: &mut Vec<u8>, kind: u16) -> usize {
