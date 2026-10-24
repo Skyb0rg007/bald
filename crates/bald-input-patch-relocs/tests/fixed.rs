@@ -143,3 +143,20 @@ fn generated_old_and_new_overlap_matrix_rejects_ambiguity_before_publication() {
         }
     }
 }
+
+#[test]
+fn unsupported_scalar_projection_targets_decline_before_forming_a_plan() {
+    use bald_elf_types::{R_386_32, R_ARM_ABS32, R_RISCV_32};
+    for (arch, kind) in [
+        (Arch::X86, R_386_32),
+        (Arch::Arm, R_ARM_ABS32),
+        (Arch::ArmBe, R_ARM_ABS32),
+        (Arch::Riscv32, R_RISCV_32),
+        (Arch::Aarch64Be, R_AARCH64_ABS64),
+    ] {
+        let mut shape = section();
+        shape.arch = arch;
+        shape.unchanged_windows = false;
+        assert!(prepare(shape, &record(0, kind), &record(8, kind)).is_none());
+    }
+}
