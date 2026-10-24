@@ -738,8 +738,8 @@ fn gnu_ld(arch: Arch) -> Option<Command> {
 
 /// GNU ld's `name == other` names the export `other` in the table, beside
 /// any export of `other` itself, and imports `other` under `name`'s
-/// symbols. It numbers the exports in the order of their own names, or of
-/// the table's once `--kill-at` has renamed one, and kills the `@` of the
+/// symbols. It numbers the exports in table-name order, using the source
+/// name to order repeated table names, and kills the `@` of the
 /// export's name only. Bald's GNU-style links do the same; its import
 /// members say `other` by a name type where one gives it, else by
 /// IMPORT_NAME_EXPORTAS.
