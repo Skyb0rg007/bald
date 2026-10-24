@@ -41,9 +41,14 @@ fn snapshot(s: &Step<'_>) -> [u64; 12] {
 }
 pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
     let key = session.map(|_| {
-        let mut k = Key::default();
+        // Two byte fields and seventeen words have a fixed 184-byte encoding.
+        let mut k = Key::with_capacity(184);
         k.bytes(b"elf-address-step-v3");
-        k.bytes(format!("{:?}", s.magic).as_bytes());
+        k.bytes(match s.magic {
+            Magic::Normal => b"Normal",
+            Magic::NMagic => b"NMagic",
+            Magic::OMagic => b"OMagic",
+        });
         for word in [
             s.page,
             u64::from(s.relro),
@@ -66,12 +71,8 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
         && let Some(bytes) = session.probe_plan("address-regions", key)
         && bytes.len() == 96
     {
-        let words: Vec<_> = bytes
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|v| u64::from_le_bytes(*v))
-            .collect();
+        let chunks = bytes.as_chunks::<8>().0;
+        let words: [u64; 12] = std::array::from_fn(|i| u64::from_le_bytes(chunks[i]));
         s.section.addr = words[0];
         s.section.lma = words[1];
         s.section.offset = words[2];
@@ -133,13 +134,8 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
         }
     }
     if let Some((session, key)) = session.zip(key) {
-        session.record(
-            key,
-            &snapshot(&s)
-                .into_iter()
-                .flat_map(u64::to_le_bytes)
-                .collect::<Vec<_>>(),
-        );
+        let words = snapshot(&s).map(u64::to_le_bytes);
+        session.record(key, words.as_flattened());
     }
     Some(())
 }

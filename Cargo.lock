@@ -3556,9 +3556,14 @@ version = "1.0.0"
 dependencies = [
  "bald-args-elf",
  "bald-arithmetic",
+ "bald-bumpalloc",
  "bald-elf-types",
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
  "bald-layout-merge-types",
  "bald-relink-reuse",
+ "tempfile",
 ]
 
 [[package]]
