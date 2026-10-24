@@ -6003,7 +6003,9 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-types",
+ "bald-name-table",
  "bytemuck",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 
