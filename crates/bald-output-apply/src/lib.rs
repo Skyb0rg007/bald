@@ -393,9 +393,9 @@ fn apply_relocations_arch<
     // non-allocated relocation targets such as DWARF. Skip NONE relocations
     // before symbol checks, since their symbol fields need not resolve.
     // Rejected performance experiments are recorded in docs/performance-notes.md.
+    let mut decoded = std::mem::MaybeUninit::uninit();
     while i < relas.len() {
-        let record = relas.at(i);
-        let mut rela = &record;
+        let mut rela = relas.at_with_scratch(i, &mut decoded);
         i += 1;
         if section_deletions.is_some_and(|d| d.erased(rela.r_offset)) {
             continue;

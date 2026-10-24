@@ -10,6 +10,13 @@ edition.workspace = true
 [dependencies]
 bald-elf-abi = { path = "../bald-elf-abi" }
 
+[dev-dependencies]
+bytemuck.workspace = true
+
+[[bench]]
+name = "borrow"
+harness = false
+
 [lints]
 workspace = true
 

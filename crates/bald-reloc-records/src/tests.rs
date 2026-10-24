@@ -7,6 +7,48 @@ fn fields(row: Rela) -> (u64, u64, i64) {
 }
 
 #[test]
+fn native_references_borrow_input_and_compact_references_reuse_scratch() {
+    let full: Vec<_> = (0..257)
+        .map(|i| Rela {
+            r_offset: i * 17,
+            r_info: ((i * 13) << 32) | (i % 1024),
+            r_addend: i as i64 - 128,
+        })
+        .collect();
+    let compact: Vec<_> = full
+        .iter()
+        .map(|&row| CompactRela::encode(row).unwrap())
+        .collect();
+    let mut bytes = vec![0u8; 2];
+    bytes.extend_from_slice(bytemuck::cast_slice(&full));
+    let unaligned: &[Rela] = bytemuck::cast_slice(&bytes[2..]);
+    let mut scratch = std::mem::MaybeUninit::uninit();
+    let address = scratch.as_ptr();
+    for i in 0..full.len() {
+        let row = Relocations::Full(&full).at_with_scratch(i, &mut scratch);
+        assert!(std::ptr::eq(row, &full[i]));
+        let row = Relocations::Full(unaligned).at_with_scratch(i, &mut scratch);
+        assert!(std::ptr::eq(row, &unaligned[i]));
+        assert_eq!(fields(*row), fields(full[i]));
+        let row = Relocations::Compact(&compact).at_with_scratch(i, &mut scratch);
+        assert!(std::ptr::eq(row, address));
+        assert_eq!(fields(*row), fields(full[i]));
+    }
+}
+
+#[test]
+#[should_panic(expected = "relocation index out of bounds")]
+fn native_reference_rejects_out_of_bounds() {
+    Relocations::Full(&[]).at_with_scratch(0, &mut std::mem::MaybeUninit::uninit());
+}
+
+#[test]
+#[should_panic(expected = "relocation index out of bounds")]
+fn compact_reference_rejects_out_of_bounds() {
+    Relocations::Compact(&[]).at_with_scratch(0, &mut std::mem::MaybeUninit::uninit());
+}
+
+#[test]
 fn exact_encoding_boundaries_and_full_width_rejections() {
     for offset in [0, 1, u32::MAX as u64] {
         for symbol in [0, 1, u32::MAX as u64] {

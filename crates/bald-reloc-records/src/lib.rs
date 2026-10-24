@@ -76,6 +76,38 @@ impl<'a> Relocations<'a> {
         self.get(index).expect("relocation index out of bounds")
     }
 
+    /// Borrow native RELA directly; decode compact records into `scratch`.
+    /// The returned reference cannot outlive either the input or scratch borrow.
+    /// ```compile_fail,E0499
+    /// use bald_elf_abi::Rela;
+    /// use bald_reloc_records::Relocations;
+    /// use std::mem::MaybeUninit;
+    /// let rows = [Rela { r_offset: 1, r_info: 0, r_addend: 0 }];
+    /// let records = Relocations::Full(&rows);
+    /// let mut scratch = MaybeUninit::uninit();
+    /// let first = records.at_with_scratch(0, &mut scratch);
+    /// let second = records.at_with_scratch(0, &mut scratch);
+    /// std::hint::black_box((first, second));
+    /// ```
+    #[inline(always)]
+    pub fn at_with_scratch<'scratch>(
+        self,
+        index: usize,
+        scratch: &'scratch mut std::mem::MaybeUninit<Rela>,
+    ) -> &'scratch Rela
+    where
+        'a: 'scratch,
+    {
+        match self {
+            Self::Full(rows) => rows.get(index).expect("relocation index out of bounds"),
+            Self::Compact(rows) => scratch.write(
+                rows.get(index)
+                    .expect("relocation index out of bounds")
+                    .decode(),
+            ),
+        }
+    }
+
     #[inline]
     pub fn get_range<R>(self, range: R) -> Option<Self>
     where

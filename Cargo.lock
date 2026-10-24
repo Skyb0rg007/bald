@@ -10189,6 +10189,7 @@ name = "bald-reloc-records"
 version = "1.0.0"
 dependencies = [
  "bald-elf-abi",
+ "bytemuck",
 ]
 
 [[package]]
