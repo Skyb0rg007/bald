@@ -20,6 +20,60 @@ fn link(t: &TestDir, object: &Path, script: &str, flags: &[&str]) -> Output {
         .unwrap()
 }
 
+#[test]
+fn lld_short_circuits_literal_and_deferred_arithmetic() {
+    use bald_test_support_base::elf_tools::sym_addr;
+    use bald_test_support_lld::{Flavor, reference_lld};
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("short.s", ".text\n.globl _start\n_start: ret\n", &[]);
+    for (expr, expected) in [
+        ("0 && (1/0)", 0),
+        ("1 || (1/0)", 1),
+        ("1 ? 7 : (1/0)", 7),
+        ("0 ? (1%0) : 9", 9),
+        ("gate && (1/zero)", 0),
+        ("(!gate) || (1/zero)", 1),
+        ("gate ? (1/zero) : 11", 11),
+    ] {
+        let script = t.path("short.ld");
+        std::fs::write(
+            &script,
+            format!(
+                "SECTIONS {{ .text 0x400000 : {{ *(.text) }} gate = 0; zero = 0; value = {expr}; }}"
+            ),
+        )
+        .unwrap();
+        for reference in [false, true] {
+            let image = t.path(if reference { "reference" } else { "candidate" });
+            let mut command = if reference {
+                reference_lld(Flavor::LdLld)
+            } else {
+                let mut cmd = Command::new(bald_executable());
+                cmd.args(["-flavor", "gnu"]);
+                cmd
+            };
+            let result = command
+                .env("BALD_CACHE", "off")
+                .arg("-T")
+                .arg(&script)
+                .arg(&object)
+                .arg("-o")
+                .arg(&image)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{expr}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert_eq!(sym_addr(&image, "value"), expected, "{expr}");
+        }
+    }
+}
+
 fn section_bytes(image: &Path, name: &str) -> Vec<u8> {
     let sections = readelf_stdout(&["-SW"], image);
     let fields: Vec<_> = sections

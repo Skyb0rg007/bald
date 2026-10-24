@@ -657,9 +657,8 @@ pub fn apply_implicit_scripts(
         }
         for assign in script.assignments {
             let path = &script.path;
-            let folded =
-                bald_script_expr::eval::fold_constants_for(assign.expr, elf.linking.ld_lld)
-                    .map_err(bald_error::Error::into_anyhow)?;
+            let folded = bald_script_fold::fold_constants_for(assign.expr, elf.linking.ld_lld)
+                .map_err(bald_error::Error::into_anyhow)?;
             match folded {
                 Expr::Num(value) if !assign.provide && !assign.hidden => {
                     elf.dynamic.defsyms.retain(|(name, _)| *name != assign.name);

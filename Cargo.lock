@@ -437,6 +437,7 @@ dependencies = [
  "bald-script",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-fold",
  "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-types",
@@ -10963,6 +10964,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-fold"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-script-expr",
+]
+
+[[package]]
 name = "bald-script-memory"
 version = "1.0.0"
 dependencies = [
@@ -10996,6 +11005,7 @@ version = "1.0.0"
 dependencies = [
  "bald-script-expr",
  "bald-script-file-match",
+ "bald-script-fold",
  "bald-script-number",
  "bald-script-parse-state",
  "bald-script-sections",

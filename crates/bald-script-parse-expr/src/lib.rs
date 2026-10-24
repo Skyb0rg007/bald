@@ -1,8 +1,8 @@
-use bald_script_expr::eval::fold_constants_for;
 use bald_script_expr::{
     Assign, AssignId, BinOp, ConstEnv, ConstantKind, DataCommandId, Expr, eval,
 };
 use bald_script_file_match::FilePattern;
+use bald_script_fold::fold_constants_for;
 use bald_script_parse_state::{Parser, Result, section_flag};
 use bald_script_sections::{
     DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,

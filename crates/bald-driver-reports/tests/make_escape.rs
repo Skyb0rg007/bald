@@ -25,6 +25,8 @@ fn dependency_paths_roundtrip_through_gnu_make() {
     let dir = tempfile::tempdir().unwrap();
     for name in [
         "a:b.o",
+        r"a\:b.o",
+        r"C:\dir\a.obj",
         "space name.o",
         "hash#name.o",
         "dollar$name.o",
