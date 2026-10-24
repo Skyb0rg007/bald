@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """F151: root closure through two relocatable GC stages and final execution."""
 import os
+import platform
 from pathlib import Path
 import struct
 import subprocess
@@ -14,6 +15,7 @@ from reference_lld import reference_lld
 BALD=str(Path(sys.argv.pop(1)).resolve())
 LLD=str(reference_lld('ld.lld'))
 
+@unittest.skipUnless(sys.platform=='linux' and platform.machine()=='x86_64', 'requires x86-64 Linux toolchains')
 class PartialGC(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory(prefix='bald-f151-');self.addCleanup(t.cleanup)

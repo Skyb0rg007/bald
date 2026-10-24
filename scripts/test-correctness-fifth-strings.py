@@ -5,6 +5,7 @@
 # ///
 """F153: empty ELF string tables and independent bounds mutations."""
 import os
+import platform
 from pathlib import Path
 import struct
 import subprocess
@@ -18,6 +19,7 @@ from reference_lld import reference_lld
 BALD = str(Path(sys.argv.pop(1)).resolve())
 LLD = str(reference_lld('ld.lld'))
 
+@unittest.skipUnless(sys.platform=='linux' and platform.machine()=='x86_64', 'requires x86-64 Linux toolchains')
 class Strings(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory(prefix='bald-f153-')

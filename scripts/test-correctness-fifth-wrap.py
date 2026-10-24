@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """F152: one wrap mapping across calls, script reads, archives and LTO."""
 import os
+import platform
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from correctness_elf_support import Elf
 from reference_lld import reference_lld
 BALD=str(Path(sys.argv.pop(1)).resolve());LLD=str(reference_lld('ld.lld'))
 
+@unittest.skipUnless(sys.platform=='linux' and platform.machine()=='x86_64', 'requires x86-64 Linux toolchains')
 class Wrap(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory(prefix='bald-f152-');self.addCleanup(t.cleanup);self.root=Path(t.name)

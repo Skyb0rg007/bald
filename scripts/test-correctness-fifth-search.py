@@ -2,6 +2,7 @@
 """F155: hermetic search-source precedence and runtime path identity."""
 import itertools
 import os
+import platform
 from pathlib import Path
 import struct
 import subprocess
@@ -13,6 +14,7 @@ from correctness_elf_support import Elf
 from reference_lld import reference_lld
 BALD=str(Path(sys.argv.pop(1)).resolve());LLD=str(reference_lld('ld.lld'))
 
+@unittest.skipUnless(sys.platform=='linux' and platform.machine()=='x86_64', 'requires x86-64 Linux toolchains')
 class Search(unittest.TestCase):
     maxDiff=None
     def setUp(self):
@@ -47,9 +49,9 @@ class Search(unittest.TestCase):
                 for sequence in sequences:
                     flags=['-shared','--enable-new-dtags' if new else '--disable-new-dtags',
                            *[arg for item in sequence for arg in ['-rpath',item]]]
-                    for fallback in ['',':env::other:','changed']:
+                    for fallback in [None,'',':env::other:','changed']:
                         expected=self.root/'reference';actual=self.root/'retained'
-                        env={'LD_RUN_PATH':fallback}
+                        env={} if fallback is None else {'LD_RUN_PATH':fallback}
                         self.run_tool([*self.commands[reference],*flags,obj,'-o',expected],env)
                         for repeated in range(2):
                             r=self.run_tool([*self.commands[candidate],*flags,obj,'--stats','-o',actual],

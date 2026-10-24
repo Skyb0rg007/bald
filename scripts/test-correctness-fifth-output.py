@@ -2,6 +2,7 @@
 """F156: destination identity, stream publication and both Wasm writer routes."""
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import stat
@@ -14,6 +15,7 @@ import unittest
 from reference_lld import reference_lld
 BALD=str(Path(sys.argv.pop(1)).resolve());LLD=str(reference_lld('ld.lld'));WASM=str(reference_lld('wasm-ld'))
 
+@unittest.skipUnless(sys.platform=='linux' and platform.machine()=='x86_64', 'requires x86-64 Linux toolchains')
 class Publication(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory(prefix='bald-f156-');self.addCleanup(t.cleanup);self.root=Path(t.name)
