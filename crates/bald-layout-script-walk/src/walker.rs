@@ -15,8 +15,7 @@ use bald_layout_script_types::{
     LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, ScriptSecPlan, region_slot,
 };
 use bald_script_eval_reuse::eval_in_section;
-use bald_script_expr::eval::SymbolSection;
-use bald_script_expr::{AssignId, Expr, SectionRef};
+use bald_script_expr::{AssignId, Expr, SectionRef, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
@@ -554,7 +553,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     relro_end,
                     dataseg: data_segment,
                     prev_relro_len: inputs.previous_relro_len,
-                    headers_size: inputs.headers_size,
+                    headers_size: inputs.headers_size * u64::from(!inputs.layout.headerless),
                     page: inputs.layout.page,
                     empty,
                 };
@@ -735,7 +734,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         if self.inputs.layout.headerless
-            && output.is_some_and(|output| output.noload || output.nonalloc)
+            && (output.is_some_and(|output| output.noload || output.nonalloc)
+                || self.inputs.empty_backend_orphan(&self.outsecs[section]))
         {
             self.dot = address;
             return Ok(());
@@ -829,7 +829,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             relro_end: &self.relro_end,
             dataseg: &self.data_segment,
             prev_relro_len: self.inputs.previous_relro_len,
-            headers_size: self.inputs.headers_size,
+            headers_size: self.inputs.headers_size * u64::from(!self.inputs.layout.headerless),
             page: self.inputs.layout.page,
             empty: &self.empty,
         };
@@ -934,15 +934,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 used: region.cursor - region.origin,
             })
             .collect();
-        let (segments, file_offset, image_end, relro) = if self.inputs.assign_addresses
-            && !self.inputs.relocatable
-        {
+        let assign = self.inputs.assign_addresses && !self.inputs.relocatable;
+        let (segments, file_offset, image_end, relro) = if assign {
             let (segments, offset, image_end) = bald_layout_script_segments::layout(
                 self.outsecs,
                 self.inputs.layout.order,
                 self.inputs.headers_size,
                 self.inputs.layout.base,
                 bald_layout_script_segments::SegmentPolicy {
+                    headerless: self.inputs.layout.headerless,
                     page: self.inputs.layout.page,
                     separate_code: self.inputs.layout.separate_code,
                     load_headers: self.inputs.layout.load_headers,

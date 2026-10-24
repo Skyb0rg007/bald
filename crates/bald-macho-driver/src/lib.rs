@@ -724,7 +724,7 @@ fn link_inner(
         .filter_map(|&index| paths.get(index).cloned())
         .collect();
     bald_macho_driver_ld64::hide_archives(&mut objects, &hidden_archives);
-    let dylib_uses = bald_macho_driver_ld64::dylib_uses(
+    let mut dylib_uses = bald_macho_driver_ld64::dylib_uses(
         diagnostics,
         macho_args,
         output_kind(shared, macho_args.bundle),
@@ -732,6 +732,9 @@ fn link_inner(
         (dylib_paths.iter()).map(|(path, _, weak, _)| (path.as_path(), *weak)),
         (explicit_dylibs, &implicit_parents),
     )?;
+    for index in parsed_dylibs.redirected_inputs {
+        dylib_uses[index].autolinked = true;
+    }
     // The default pool keeps to the performance cores, which suits small
     // links: on all ten cores of an M4, ripgrep (414,000 relocations) loses
     // 8% and llvm-tblgen 14%, an efficiency core straggling on per-object

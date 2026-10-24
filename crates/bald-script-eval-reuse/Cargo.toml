@@ -12,5 +12,7 @@ serde_json = "1"
 bald-error = { path = "../bald-error" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
+[dev-dependencies]
+bald-script-operators = { path = "../bald-script-operators" }
 [lints]
 workspace = true

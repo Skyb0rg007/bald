@@ -263,7 +263,11 @@ their own sections below.
   section, or when it lies outside the losing COMDAT copy it points at
   (GCC <= 10's `__patchable_function_entries`), as in GNU ld (lld reports
   the latter).
-- SHF_EXCLUDE sections are dropped. `.gnu.warning.SYM` is reported as a
+- SHF_EXCLUDE sections are dropped. A link-order section anchored to one is
+  dropped in GNU final links and diagnosed in LLD mode; partial links preserve
+  the association. LLD shared links can import a visible excluded definition;
+  the output carries a real undefined dynamic symbol and relocation. GNU mode
+  rejects live dangling references instead of GNU ld's shared-output zero binding. `.gnu.warning.SYM` is reported as a
   warning (not as ld.lld), not copied. Legacy `.ctors`/`.dtors` fold into the init/fini
   arrays. `-r` output keeps what a later link needs.
 - Every allocated note lies inside a PT_NOTE, grouped as GNU ld groups them.

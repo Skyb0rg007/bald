@@ -1,4 +1,3 @@
-//! Serial binning for small, relocatable, --unique and -z keep-text-section-prefix links.
 use crate::BinOptions;
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
@@ -8,6 +7,7 @@ use bald_elf_types::{
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
+use bald_layout_bin_classify::dropped_final_metadata;
 use bald_layout_bin_names::{
     OrphanNaming, SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible,
     incremental_slot, is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
@@ -102,7 +102,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             // Every placement starts out DROPPED; only kept sections write one.
             if name_irrelevant_type(shdr.sh_type)
                 || comdat_dropped
-                || !relocatable && bald_layout_bin_classify::empty_arm_exidx(obj, shndx)
+                || !relocatable && dropped_final_metadata(obj, shndx, opts.mode.lld())?
             {
                 continue;
             }

@@ -134,6 +134,7 @@ pub fn prepare_link_expanded<'link>(
                     save_temps: args.elf.diagnostics.save_temps,
                 },
                 symbols: lto::SymbolOptions {
+                    trace_symbols: &args.elf.diagnostics.trace_symbols,
                     entry: &args.common.entry,
                     init_fini: [
                         args.common.init.as_deref(),
@@ -198,6 +199,8 @@ pub fn prepare_link_expanded<'link>(
     }
     timer.phase("lto");
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
+        trace_symbols: &args.elf.diagnostics.trace_symbols,
+        trace_inputs: lto.as_ref().map(|_| (lto_objects.start, lto_objects.count)),
         pipelines: bald_elf_archive_prepare::PipelineOptions {
             merge: !args.elf.output_kind.is_relocatable(),
             debug: bald_layout_bin_names::DebugOutput::new(

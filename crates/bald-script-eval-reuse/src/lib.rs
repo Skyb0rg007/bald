@@ -169,7 +169,7 @@ pub fn eval_in_section(
         return bald_script_expr::eval::eval_in_section(expression, env, section);
     };
     let mut key = Key::default();
-    key.bytes(b"script-expression-v4");
+    key.bytes(b"script-expression-v5");
     key.bytes(format!("{expression:?}").as_bytes());
     key.bytes(format!("{section:?}").as_bytes());
     key.word(env.dot());

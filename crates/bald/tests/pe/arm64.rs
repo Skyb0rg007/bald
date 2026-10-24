@@ -558,6 +558,127 @@ fn arm64_range_thunks_sit_next_to_their_branches() {
     assert_eq!(code, 42, "the branches did not run through their islands");
 }
 
+#[test]
+fn arm64_effective_targets_cross_both_branch_limits_after_edits() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    for (bits, instruction) in [(16u32, "tbz w0,#3,"), (21, "b.eq")] {
+        let limit = 1i64 << (bits - 1);
+        for backwards in [false, true] {
+            for addend in [-8i64, 8] {
+                let goals = if backwards {
+                    [-limit, -limit - 4]
+                } else {
+                    [limit - 4, limit]
+                };
+                for goal in goals {
+                    let mut padding = goal.unsigned_abs() as i64 - 64;
+                    let image = t.path("boundary.exe");
+                    let mut settled = false;
+                    for _ in 0..6 {
+                        let entry_section = if backwards { ".text$z" } else { ".text$a" };
+                        let target_section = if backwards { ".text$a" } else { ".text$z" };
+                        let pad_before = if backwards { 0 } else { padding };
+                        let pad_after = if backwards { padding } else { 0 };
+                        let obj = t.cc_target("aarch64-pc-windows-msvc", "boundary.s", &format!(
+                            ".section {entry_section},\"xr\"\n.globl entry\nentry:\nmov w0,#0\ncmp w0,#0\n{instruction} target\nmov w0,#99\nret\n\
+                             .section {target_section},\"xr\"\n.space {pad_before}\nmov w0,#42\nret\n.globl target\ntarget:mov w0,#11\nret\nmov w0,#42\nret\n.space {pad_after}\n"));
+                        let mut bytes = std::fs::read(&obj).unwrap();
+                        let coff = bald_coff::CoffObject::parse("boundary", &bytes).unwrap();
+                        let index = (0..coff.sections.len())
+                            .find(|&i| coff.section_name_at(i) == entry_section.as_bytes())
+                            .unwrap();
+                        let field = coff.sections[index].pointer_to_raw_data as usize + 8;
+                        let original = read_u32(&bytes, field);
+                        drop(coff);
+                        let patched = bald_aarch64_encoding::patch_field(
+                            original,
+                            5,
+                            bits - 2,
+                            (addend / 4) as u32,
+                        );
+                        bytes[field..field + 4].copy_from_slice(&patched.to_le_bytes());
+                        std::fs::write(&obj, bytes).unwrap();
+                        run(bald("entry", &image).arg(&obj).env("BALD_CACHE", "0"));
+                        let (text_rva, text) = pe_section(&image, b".text");
+                        let entry = hex(&header_field(&image, "AddressOfEntryPoint"));
+                        let site = entry + 8;
+                        let marker = (0..text.len())
+                            .step_by(4)
+                            .find(|&at| read_u32(&text, at) == 0x5280_0160)
+                            .unwrap();
+                        let effective = (text_rva + marker as u64).wrapping_add_signed(addend);
+                        let actual = effective as i64 - site as i64;
+                        if actual != goal {
+                            padding += if backwards {
+                                actual - goal
+                            } else {
+                                goal - actual
+                            };
+                            assert!(
+                                padding >= 0,
+                                "{bits} backwards={backwards} goal={goal} actual={actual} addend={addend}"
+                            );
+                            continue;
+                        }
+                        let word = read_u32(&text, (site - text_rva) as usize);
+                        let encoded = ((word >> 5) & ((1 << (bits - 2)) - 1)) as i64;
+                        let displacement = (encoded << (66 - bits)) >> (64 - bits);
+                        let destination = site.wrapping_add_signed(displacement);
+                        if (-limit..limit).contains(&goal) {
+                            assert_eq!(destination, effective);
+                        } else {
+                            assert_eq!(
+                                arm64_veneer_target(
+                                    text_rva,
+                                    &text,
+                                    (destination - text_rva) as usize
+                                ),
+                                effective
+                            );
+                        }
+                        if let Some(status) = run_arm64_pe_payload(&t, &image, false) {
+                            assert_eq!(status, 42);
+                        }
+                        let fresh = t.path("boundary-fresh.exe");
+                        run(bald("entry", &fresh).arg(&obj).env("BALD_CACHE", "0"));
+                        if let Some(status) = run_arm64_pe_payload(&t, &fresh, false) {
+                            assert_eq!(status, 42);
+                        }
+                        let warm = t.path("boundary-warm.exe");
+                        run(bald("entry", &warm).arg("--incremental").arg(&obj));
+                        let mut edited = std::fs::read(&obj).unwrap();
+                        // Change an unexecuted fallback instruction in the same input.
+                        let fallback = edited
+                            .windows(4)
+                            .position(|b| b == 0x5280_0c60u32.to_le_bytes())
+                            .unwrap();
+                        edited[fallback..fallback + 4]
+                            .copy_from_slice(&0x5280_0c40u32.to_le_bytes());
+                        std::fs::write(&obj, edited).unwrap();
+                        run(bald("entry", &warm).arg("--incremental").arg(&obj));
+                        if let Some(status) = run_arm64_pe_payload(&t, &warm, false) {
+                            assert_eq!(status, 42);
+                        }
+                        run(bald("entry", &fresh).arg(&obj).env("BALD_CACHE", "0"));
+                        if let Some(status) = run_arm64_pe_payload(&t, &fresh, false) {
+                            assert_eq!(status, 42);
+                        }
+                        settled = true;
+                        break;
+                    }
+                    assert!(
+                        settled,
+                        "branch layout did not converge: {bits} {goal} {addend}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// /FORCE:UNRESOLVED leaves a missing symbol at absolute zero, out of any
 /// branch's or ADRP's reach from an image at 0x140000000. Each branch goes
 /// through a thunk that loads zero whole, and the ADRP becomes a MOVZ of

@@ -1,5 +1,6 @@
 use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion, PhdrDecl};
-use bald_script_expr::{Assign, AssignId, BinOp, Expr};
+use bald_script_expr::{Assign, AssignId, Expr};
+use bald_script_operators::BinOp;
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result, phdr_type};
 use bald_script_sections::{Command, OutputSection, SecCommand};

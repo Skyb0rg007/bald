@@ -49,6 +49,8 @@ pub struct Roots<'a> {
 
 #[derive(Clone, Copy)]
 pub struct PreparationOptions<'a> {
+    pub trace_symbols: &'a [String],
+    pub trace_inputs: Option<(usize, usize)>,
     pub pipelines: PipelineOptions,
     pub roots: Roots<'a>,
     pub reports: ExtractionReports<'a>,
@@ -388,6 +390,16 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         )
     })?;
     timer.phase("extract");
+    let (start, count) = options
+        .trace_inputs
+        .unwrap_or((0, population.units().len()));
+    bald_elf_reports::symbol_trace::report(
+        &population.units()[start..start + count],
+        &live[start..start + count],
+        options.trace_symbols,
+        options.roots.ld_lld,
+        None,
+    );
     let MaterializedInputs {
         mut files,
         dsos,

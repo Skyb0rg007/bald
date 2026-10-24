@@ -98,6 +98,152 @@ class Followup(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    def run_carrier(self, image, entry, arch):
+        # Execute the actual linked instructions and data under Linux/QEMU.
+        # This checks load/address semantics, not the Darwin loader ABI.
+        parsed = Image(image)
+        segments = []
+        at = 32
+        for _ in range(struct.unpack_from('<I', parsed.data, 16)[0]):
+            cmd, size = struct.unpack_from('<II', parsed.data, at)
+            if cmd == 0x19:
+                addr, memsz, off, filesz = struct.unpack_from('<QQQQ', parsed.data, at + 24)
+                prot = struct.unpack_from('<I', parsed.data, at + 60)[0]
+                if filesz:
+                    segments.append((addr, memsz, parsed.data[off:off + filesz], prot))
+            at += size
+        data = bytearray(4096)
+        headers = []
+        for addr, memsz, payload, prot in segments:
+            while len(data) % 4096 != addr % 4096:
+                data.append(0)
+            off = len(data)
+            headers.append(struct.pack('<IIQQQQQQ', 1, (4 if prot & 1 else 0) | (2 if prot & 2 else 0) | (1 if prot & 4 else 0),
+                                       off, addr + 0x400000, addr + 0x400000, len(payload), memsz, 4096))
+            data.extend(payload)
+        data[:64] = struct.pack('<16sHHIQQQIHHHHHH', b'\x7fELF\x02\x01\x01'+bytes(9), 2,
+                                183 if arch == 'arm64' else 62, 1, parsed.symbols[entry] + 0x400000,
+                                64, 0, 0, 64, 56, len(headers), 64, 0, 0)
+        for i, header in enumerate(headers):
+            data[64+56*i:120+56*i] = header
+        path = self.directory / 'carrier'
+        path.write_bytes(data)
+        path.chmod(0o755)
+        command = ['qemu-aarch64-static'] if arch == 'arm64' else []
+        result = self.tool(*command, path)
+        self.assertEqual(result.returncode, 42, result.stderr)
+
+    def test_f238_reordered_atoms_keep_congruence_and_aligned_loads(self):
+        for arch in ARCHES:
+            code = ('movaps _vector(%rip),%xmm0\nmovd %xmm0,%eax\ncmp $1,%eax\njne 1f\nmov $42,%edi\njmp 2f\n1:mov $99,%edi\n2:mov $60,%eax\nsyscall\n' if arch == 'x86_64'
+                    else 'adrp x0,_vector@PAGE\nadd x0,x0,_vector@PAGEOFF\nldr q0,[x0]\numov w1,v0.s[0]\ncmp w1,#1\nb.ne 1f\nmov x0,#42\nb 2f\n1:mov x0,#99\n2:mov x8,#93\nsvc #0\n')
+            obj = self.cc(arch, '.text\n.globl _probe,_duplicate\n_probe:\n'+code+'_duplicate:\n'+code+
+                          '.data\n.p2align 5\n.space 3\n.globl _odd\n_odd:.space 29\n'
+                          '.globl _vector\n_vector:.quad 1,2\n.space 17\n.globl _tail\n_tail:.byte 7\n.subsections_via_symbols\n')
+            order = self.directory / 'order'
+            order.write_text('_tail\n_vector\n_odd\n_probe\n')
+            partial = self.directory / 'partial.o'
+            result = self.tool(BALD, '--no-fork', '-arch', arch, '-r', obj, '-o', partial)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for inputs in [[obj], [partial]]:
+                for flags in [[], ['-order_file', order], ['-order_file', order, '-dead_strip'], ['-order_file', order, '--icf=all']]:
+                    for reference in [True, False]:
+                        path = self.link(arch, inputs, flags, reference=reference)
+                        image = Image(path)
+                        if '--icf=all' in flags:
+                            self.assertEqual(image.symbols['_probe'], image.symbols['_duplicate'])
+                        for name, residue in [('_odd', 3), ('_vector', 0), ('_tail', 1)]:
+                            if not reference or name == '_vector':
+                                self.assertEqual(image.symbols[name] % 32, residue, (arch, flags, name, reference))
+                        self.run_carrier(path, '_probe', arch)
+            for _ in range(2):
+                path = self.link(arch, [obj], ['-order_file', order], cache=True)
+                self.run_carrier(path, '_probe', arch)
+            # Grow a neighboring atom, preserving the vector's original alignment.
+            extra = self.cc(arch, '.data\n.globl _new\n_new:.space 73\n.subsections_via_symbols\n')
+            warm = self.link(arch, [extra, obj], ['-order_file', order], cache=True)
+            fresh = self.link(arch, [extra, obj], ['-order_file', order])
+            for name in ['_odd', '_vector', '_tail']:
+                self.assertEqual(Image(warm).symbols[name] % 32, Image(fresh).symbols[name] % 32)
+            self.run_carrier(fresh, '_probe', arch)
+            self.run_carrier(warm, '_probe', arch)
+
+    def test_f241_directives_at_version_endpoints_and_library_ordinals(self):
+        for arch in ARCHES:
+            caller = self.cc(arch, '.data\n.globl _pointer\n_pointer:.quad _value\n')
+            directives = [
+                '$ld$install_name$os11.0$/renamed',
+                '$ld$previous$/prior$2.0$1$11.0$12.0$_value$',
+                '$ld$previous$/prior$2.0$1$11.0$12.0$$',
+            ]
+            for directive in directives:
+                stub = self.stub(arch, 'directives', f'exports:\n  - targets: [ {arch}-macos ]\n    symbols: [ _value, "{directive}" ]\n')
+                for version in ['10.15', '11.0', '11.1', '12.0']:
+                    decoded = []
+                    for reference in [True, False]:
+                        path = self.link(arch, [caller, stub], ['-no_fixup_chains', '-platform_version', 'macos', version, version], reference=reference)
+                        # llvm-objdump decodes both ordinal-bearing bindings and load commands.
+                        loads = self.tool('llvm-objdump', '--macho', '--dylibs-used', path)
+                        binds = self.tool('llvm-objdump', '--macho', '--bind', path)
+                        self.assertEqual(loads.returncode, 0, loads.stderr)
+                        self.assertEqual(binds.returncode, 0, binds.stderr)
+                        libraries = [l.strip().split(' (compatibility')[0] for l in loads.stdout.splitlines()[1:] if 'image-' not in l]
+                        binding = [line.split()[-2:] for line in binds.stdout.splitlines() if line.rstrip().endswith('_value')]
+                        decoded.append((libraries, binding))
+                    self.assertEqual(*decoded, (arch, directive, version))
+
+    def test_f241_hide_add_weak_and_malformed_directives(self):
+        for arch in ARCHES:
+            caller = self.cc(arch, '.data\n.globl _pointer\n_pointer:.quad _value\n')
+            for directive, ordinary in [('$ld$hide$os11.0$_value', True),
+                                        ('$ld$add$os11.0$_value', False),
+                                        ('$ld$hide$osnotaversion$_value', True),
+                                        ('$ld$previous$/old$x$1$11$12$_value$', True)]:
+                names = ('_value, ' if ordinary else '') + '"'+directive+'"'
+                stub = self.stub(arch, 'forms', f'exports:\n  - targets: [ {arch}-macos ]\n    symbols: [ {names} ]\n')
+                for version in ['10.15', '11.0', '12.0']:
+                    statuses = []
+                    for driver in [[LLD], [BALD, '--no-fork']]:
+                        result = self.tool(*driver, '-arch', arch, '-dylib', '-platform_version', 'macos', version, version,
+                                           caller, stub, '-o', self.directory/'forms.dylib')
+                        statuses.append(result.returncode == 0)
+                    if directive.startswith('$ld$add$') and version == '11.0':
+                        # Pinned LLD ignores add; Bald implements the ld64 directive.
+                        self.assertEqual(statuses, [False, True])
+                    else:
+                        self.assertEqual(*statuses, (arch, directive, version))
+            for weak in [False, True]:
+                directive = '$ld$previous$/prior$2$1$11$12$_value$'
+                body = f'exports:\n  - targets: [ {arch}-macos ]\n    symbols: [ "{directive}"'+(' ]\n    weak-symbols: [ _value' if weak else ', _value')+' ]\n'
+                stub = self.stub(arch, 'weak-previous', body)
+                results = []
+                for reference in [True, False]:
+                    path = self.link(arch, [caller, stub], ['-no_fixup_chains'], reference=reference)
+                    binds = self.tool('llvm-objdump', '--macho', '--bind', path)
+                    results.append([' '.join(line.split()[3:]) for line in binds.stdout.splitlines() if '_value' in line])
+                self.assertEqual(*results, (arch, weak))
+
+    def test_f241_inlined_directives_preserve_umbrella_ownership(self):
+        for arch in ARCHES:
+            caller = self.cc(arch, '.data\n.globl _pointer\n_pointer:.quad _value,_own\n')
+            for directive in ['$ld$install_name$os11$/changed-sub',
+                              '$ld$previous$/prior$2$1$11$12$_value$']:
+                parent = self.stub(arch, 'umbrella', f'reexported-libraries:\n  - targets: [ {arch}-macos ]\n'
+                                   '    libraries: [ /private/sub ]\nexports:\n'
+                                   f'  - targets: [ {arch}-macos ]\n    symbols: [ _own ]\n')
+                parent.write_text(parent.read_text().removesuffix('...\n')+
+                                  f'--- !tapi-tbd\ntbd-version: 4\ntargets: [ {arch}-macos ]\ninstall-name: /private/sub\n'
+                                  f'exports:\n  - targets: [ {arch}-macos ]\n    symbols: [ "{directive}" ]\n'
+                                  '    weak-symbols: [ _value ]\n...\n')
+                for version in ['10.15', '11.0', '12.0']:
+                    results = []
+                    for reference in [True, False]:
+                        path = self.link(arch, [caller, parent], ['-no_fixup_chains', '-platform_version', 'macos', version, version], reference=reference)
+                        binds = self.tool('llvm-objdump', '--macho', '--bind', path)
+                        results.append(sorted([line.split()[-2:] for line in binds.stdout.splitlines()
+                                        if line.rstrip().endswith(('_value', '_own'))]))
+                    self.assertEqual(*results, (arch, directive, version))
+
     def test_wildcard_reexports_include_unreferenced_dependency_exports(self):
         for arch in ARCHES:
             obj = self.main(arch)

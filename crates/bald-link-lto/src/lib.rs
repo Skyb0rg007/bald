@@ -43,6 +43,7 @@ pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
+    pub trace_symbols: &'a [String],
     pub entry: &'a str,
     /// `-init` and `-fini`: DT_INIT and DT_FINI read them after codegen.
     pub init_fini: [Option<&'a str>; 2],
@@ -97,6 +98,7 @@ fn select_archive_ir<'link>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
     roots: bald_resolve_extract::Roots<'_>,
+    trace: &[String],
 ) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
     // Native archives also need selection: an unselected member must not
     // preempt an eager IR definition during the plugin's resolution handshake.
@@ -105,11 +107,31 @@ fn select_archive_ir<'link>(
             matches!(unit, RawInput::Member(_)) || matches!(unit, RawInput::Lto(lto) if lto.lazy)
         })
     {
+        if !trace.is_empty() {
+            let ir: Vec<_> = raw.iter().map(|u| matches!(u, RawInput::Lto(_))).collect();
+            bald_elf_reports::symbol_trace::report(
+                &raw,
+                &vec![true; raw.len()],
+                trace,
+                roots.ld_lld,
+                Some(&ir),
+            );
+        }
         return Ok((raw, None));
     }
     let Some(selection) = bald_resolve_extract::select_raw(storage, &raw, roots)? else {
         return Ok((raw, None));
     };
+    if !trace.is_empty() {
+        let ir: Vec<_> = raw.iter().map(|u| matches!(u, RawInput::Lto(_))).collect();
+        bald_elf_reports::symbol_trace::report(
+            &raw,
+            &selection.live,
+            trace,
+            roots.ld_lld,
+            Some(&ir),
+        );
+    }
     let mut extracted = vec![0; raw.len()];
     for (order, &member) in selection.order.iter().enumerate() {
         extracted[member] = order as u32 + 1;
@@ -501,7 +523,12 @@ pub fn run<'link: 'options, 'options>(
     // extraction pass over the generated objects. Only IR whose symbol table
     // cannot be read makes the selector return None, dropping nothing.
     let storage = input_context.storage();
-    let (mut raw, selection) = select_archive_ir(storage, raw, options.symbols.extraction)?;
+    let (mut raw, selection) = select_archive_ir(
+        storage,
+        raw,
+        options.symbols.extraction,
+        options.symbols.trace_symbols,
+    )?;
     let archive_live = selection
         .as_ref()
         .map(|selection| selection.live.as_slice());

@@ -162,7 +162,7 @@ pub fn absolute_assignments(
 /// in the image even when it changes with one, so nothing relocates it.
 /// False means "not known": `dv + 8` and `dv - dv` are left to the probes.
 fn absolute_result(expr: &Expr) -> bool {
-    use bald_script_expr::BinOp;
+    use bald_script_operators::BinOp;
     // ld and lld keep the left operand's section through `+`, `-` (from an
     // absolute left operand nothing), `&`, `|` and `^`; the rest compute a
     // plain number.

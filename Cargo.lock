@@ -970,6 +970,7 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-types",
  "bald-script-expr",
+ "bald-script-operators",
  "bald-script-rejected",
  "bald-script-sections",
  "rustc-hash",
@@ -4468,6 +4469,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-dynamic",
+ "bald-elf-reports",
  "bald-error",
  "bald-execution",
  "bald-gcc-lto-discovery",
@@ -10950,6 +10952,7 @@ name = "bald-script-dot"
 version = "1.0.0"
 dependencies = [
  "bald-script-expr",
+ "bald-script-operators",
 ]
 
 [[package]]
@@ -10959,6 +10962,7 @@ dependencies = [
  "bald-error",
  "bald-relink-reuse",
  "bald-script-expr",
+ "bald-script-operators",
  "serde",
  "serde_json",
 ]
@@ -10970,6 +10974,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-error",
  "bald-id",
+ "bald-script-operators",
  "serde",
 ]
 
@@ -10987,6 +10992,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-script-expr",
+ "bald-script-operators",
 ]
 
 [[package]]
@@ -11002,6 +11008,13 @@ dependencies = [
 [[package]]
 name = "bald-script-number"
 version = "1.0.0"
+
+[[package]]
+name = "bald-script-operators"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+]
 
 [[package]]
 name = "bald-script-parse"
@@ -11025,6 +11038,7 @@ dependencies = [
  "bald-script-file-match",
  "bald-script-fold",
  "bald-script-number",
+ "bald-script-operators",
  "bald-script-parse-state",
  "bald-script-sections",
 ]
@@ -11048,6 +11062,7 @@ dependencies = [
  "bald-error",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-operators",
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-sections",
@@ -11115,6 +11130,7 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-types",
  "bald-script-expr",
+ "bald-script-operators",
  "bald-script-sections",
  "rustc-hash",
 ]

@@ -1,3 +1,5 @@
+use bald_script_operators::BinOp;
+
 /// Previous-pass placement of a script's RELRO prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RelroAdjustment {
@@ -6,6 +8,7 @@ pub enum RelroAdjustment {
     /// GNU's unadjusted base and the chosen replay start.
     Start(u64, u64),
 }
+
 /// An expression in a script — addresses, sizes, symbol values.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
@@ -59,28 +62,6 @@ pub enum Expr {
 pub enum ConstantKind {
     MaxPageSize,
     CommonPageSize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BinOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
-    Shl,
-    Shr,
-    And,
-    Or,
-    Xor,
-    AndAnd,
-    OrOr,
-    Eq,
-    Ne,
-    Lt,
-    Gt,
-    Le,
-    Ge,
 }
 
 /// A section name from a script, or the identity of an actual output section.

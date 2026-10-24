@@ -335,7 +335,7 @@ fn assign_addresses(
             },
             replay_objects.as_ref().unwrap_or(script_objsyms),
             &script_data,
-            (page, headers_size, &empty),
+            (page, if headerless { 0 } else { headers_size }, &empty),
         )?);
         for write in script_fills[data..].iter_mut().filter(|_| big_endian) {
             write.pattern.reverse();

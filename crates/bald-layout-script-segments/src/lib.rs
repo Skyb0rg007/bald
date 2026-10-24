@@ -18,6 +18,7 @@ use bald_script_sections::Sections;
 /// gets segments of its own (`-z separate-code`).
 #[derive(Clone, Copy)]
 pub struct SegmentPolicy<'a> {
+    pub headerless: bool,
     pub page: u64,
     pub separate_code: bool,
     /// The headers must be loaded (the image has a PT_PHDR).
@@ -157,10 +158,11 @@ pub fn layout(
     } else {
         sections.first().map(|&(_, s)| &outsecs[s])
     };
-    let mut headers_in_first = first.is_some_and(|o| {
-        o.lma & (page - 1) >= headers_size
-            || (policy.load_headers && o.lma >= headers_size && o.addr >= headers_size)
-    });
+    let mut headers_in_first = !policy.headerless
+        && first.is_some_and(|o| {
+            o.lma & (page - 1) >= headers_size
+                || (policy.load_headers && o.lma >= headers_size && o.addr >= headers_size)
+        });
     if headers_in_first
         && policy.separate_code
         && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)

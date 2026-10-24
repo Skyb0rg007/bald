@@ -1,7 +1,8 @@
 //! Script values and relocation bases: GNU numbers, absolute addresses, and
 //! section offsets follow ldexp.c; LLD arithmetic differences use the dialect flag.
 
-use crate::{BinOp, ConstantKind, Env, Expr, SectionRef};
+use crate::{ConstantKind, Env, Expr, SectionRef};
+use bald_script_operators::BinOp;
 
 /// What a value is relative to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +41,7 @@ struct Evaluator<'a> {
     /// which ld evaluates the same way).
     section: Option<&'a SectionRef>,
     sane: bool,
+    lld: bool,
     /// The value came from `.`-like operands (ld's `rel_from_abs`).
     from_dot: bool,
 }
@@ -93,18 +95,28 @@ impl Evaluator<'_> {
         }
     }
     /// A number written in the script, or the value of an absolute symbol.
-    fn number(&self, value: u64) -> Val {
-        let base = if self.section.is_none() && !self.sane {
+    fn number(&mut self, value: u64) -> Val {
+        if self.lld {
+            self.from_dot = false;
+        }
+        let base = if self.lld || (self.section.is_none() && !self.sane) {
             Base::Absolute
         } else {
             Base::Number
         };
         Val { value, base }
     }
-    fn plain(value: u64) -> Val {
+    fn plain(&mut self, value: u64) -> Val {
+        if self.lld {
+            self.from_dot = false;
+        }
         Val {
             value,
-            base: Base::Number,
+            base: if self.lld {
+                Base::Absolute
+            } else {
+                Base::Number
+            },
         }
     }
 
@@ -125,13 +137,14 @@ impl Evaluator<'_> {
     }
 
     fn binary_right(&mut self, op: BinOp, l: Val, rhs: &Expr) -> Result<Val, Error> {
-        let skip =
-            matches!((op, l.value), (BinOp::AndAnd, 0)) || (op == BinOp::OrOr && l.value != 0);
-        let r = if skip && self.env.lld() {
-            Val {
-                value: l.value,
-                base: Base::Number,
-            }
+        let skip = self.lld
+            && match op {
+                BinOp::AndAnd => self.absolute(&l) == 0,
+                BinOp::OrOr => self.absolute(&l) != 0,
+                _ => false,
+            };
+        let r = if skip {
+            self.number(u64::from(op == BinOp::OrOr))
         } else {
             self.eval(rhs)?
         };
@@ -140,49 +153,68 @@ impl Evaluator<'_> {
 
     /// One binary operator, applied the way ld's `fold_binary` does.
     fn binary(&mut self, op: BinOp, l: Val, r: Val) -> Result<Val, Error> {
-        let (l, mut r) = self.unify(l, r);
-        let same = l.base == r.base;
-        let (x, y) = (l.value, r.value);
-        let comparison = |v: bool| Val {
-            value: v.into(),
-            base: Base::Number,
-        };
-        let value = match op {
-            BinOp::Add => x.wrapping_add(y),
-            BinOp::Sub => x.wrapping_sub(y),
-            BinOp::Mul => x.wrapping_mul(y),
-            BinOp::Div | BinOp::Mod if y == 0 => {
-                return Err("division by zero in a script expression".into());
+        if !self.lld {
+            let (l, mut r) = self.unify(l, r);
+            let value = bald_script_operators::eval(op, l.value, r.value, false)?;
+            if op.is_comparison() {
+                return Ok(Val {
+                    value,
+                    base: Base::Number,
+                });
             }
-            BinOp::Div if self.env.lld() => x / y,
-            BinOp::Mod if self.env.lld() => x % y,
-            // GNU ld divides as signed numbers.
-            BinOp::Div => (x as i64).wrapping_div(y as i64) as u64,
-            BinOp::Mod => (x as i64).wrapping_rem(y as i64) as u64,
-            BinOp::Shl => x.wrapping_shl(y as u32),
-            BinOp::Shr => x.wrapping_shr(y as u32),
-            BinOp::And => x & y,
-            BinOp::Or => x | y,
-            BinOp::Xor => x ^ y,
-            // Comparisons are unsigned, and give a plain number.
-            BinOp::AndAnd => return Ok(comparison(x != 0 && y != 0)),
-            BinOp::OrOr => return Ok(comparison(x != 0 || y != 0)),
-            BinOp::Eq => return Ok(comparison(x == y)),
-            BinOp::Ne => return Ok(comparison(x != y)),
-            BinOp::Lt => return Ok(comparison(x < y)),
-            BinOp::Gt => return Ok(comparison(x > y)),
-            BinOp::Le => return Ok(comparison(x <= y)),
-            BinOp::Ge => return Ok(comparison(x >= y)),
-        };
-        // Two values of one section combine to a number: the
-        // difference of two addresses in it, typically.
-        if same {
-            r.base = self.number(0).base;
+            if l.base == r.base {
+                r.base = self.number(0).base;
+            }
+            return Ok(Val {
+                value,
+                base: r.base,
+            });
         }
-        Ok(Val {
-            value,
-            base: r.base,
-        })
+        if matches!(op, BinOp::Add | BinOp::Sub) {
+            // Offsets suffice when the section base cancels or is retained.
+            // Avoid repeated name lookup and address conversion for `s + n`
+            // and `(s + n) - s`, common in generated linker scripts.
+            let value = if op == BinOp::Add {
+                l.value.wrapping_add(r.value)
+            } else {
+                l.value.wrapping_sub(r.value)
+            };
+            if op == BinOp::Sub && l.base == r.base {
+                return Ok(self.number(value));
+            }
+            if matches!(l.base, Base::Section(_)) && r.base == Base::Absolute {
+                return Ok(Val {
+                    value,
+                    base: l.base,
+                });
+            }
+            if op == BinOp::Add && l.base == Base::Absolute && matches!(r.base, Base::Section(_)) {
+                return Ok(Val {
+                    value,
+                    base: r.base,
+                });
+            }
+        }
+        let value = bald_script_operators::eval(op, self.absolute(&l), self.absolute(&r), true)?;
+        let base = match op {
+            BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor => match (l.base, r.base) {
+                (Base::Section(_), Base::Section(_)) => {
+                    return Err("at least one side of the expression must be absolute".into());
+                }
+                (section @ Base::Section(_), _) | (_, section @ Base::Section(_)) => section,
+                _ => Base::Absolute,
+            },
+            BinOp::Sub if !matches!(r.base, Base::Section(_)) => l.base,
+            _ => Base::Absolute,
+        };
+        let value = match &base {
+            Base::Section(section) => value.wrapping_sub(self.vma(section)),
+            _ => {
+                self.from_dot = false;
+                value
+            }
+        };
+        Ok(Val { value, base })
     }
 
     /// Leaf operands, separated to keep temporaries out of recursive eval frames.
@@ -212,7 +244,7 @@ impl Evaluator<'_> {
                     },
                     None => self.number(value),
                 },
-                None if env.defers(name) => Self::plain(0),
+                None if env.defers(name) => self.plain(0),
                 None => {
                     return Err(format!("undefined symbol `{name}` in a script expression").into());
                 }
@@ -238,16 +270,16 @@ impl Evaluator<'_> {
                     .ok_or_else(|| format!("ORIGIN({name}): no such memory region"))?;
                 self.rel_from_abs(origin)
             }
-            Expr::Length(name) => Self::plain(
+            Expr::Length(name) => self.plain(
                 env.region_length(name)
                     .ok_or_else(|| format!("LENGTH({name}): no such memory region"))?,
             ),
-            Expr::SizeOf(name) => Self::plain(env.section(name).map_or(0, |(_, size)| size)),
-            Expr::AlignOf(name) => Self::plain(env.section_align(name).unwrap_or(0)),
-            Expr::SizeOfHeaders => Self::plain(env.headers_size()),
-            Expr::Defined(name) => Self::plain(env.defined(name).into()),
-            Expr::Constant(ConstantKind::MaxPageSize) => Self::plain(env.max_page_size()),
-            Expr::Constant(ConstantKind::CommonPageSize) => Self::plain(env.common_page_size()),
+            Expr::SizeOf(name) => self.plain(env.section(name).map_or(0, |(_, size)| size)),
+            Expr::AlignOf(name) => self.plain(env.section_align(name).unwrap_or(0)),
+            Expr::SizeOfHeaders => self.plain(env.headers_size()),
+            Expr::Defined(name) => self.plain(env.defined(name).into()),
+            Expr::Constant(ConstantKind::MaxPageSize) => self.plain(env.max_page_size()),
+            Expr::Constant(ConstantKind::CommonPageSize) => self.plain(env.common_page_size()),
             Expr::DataSegmentAlign(..) | Expr::DataSegmentRelroEnd(..) => Val {
                 value: crate::eval_segment(e, env)?,
                 base: Base::Absolute,
@@ -261,6 +293,7 @@ impl Evaluator<'_> {
         Ok(match e {
             Expr::Neg(a) => {
                 let v = self.eval(a)?;
+                let v = if self.lld { self.make_abs(v) } else { v };
                 Val {
                     value: v.value.wrapping_neg(),
                     ..v
@@ -268,6 +301,7 @@ impl Evaluator<'_> {
             }
             Expr::Not(a) => {
                 let v = self.eval(a)?;
+                let v = if self.lld { self.make_abs(v) } else { v };
                 Val {
                     value: !v.value,
                     ..v
@@ -275,6 +309,7 @@ impl Evaluator<'_> {
             }
             Expr::LogicalNot(a) => {
                 let v = self.eval(a)?;
+                let v = if self.lld { self.make_abs(v) } else { v };
                 Val {
                     value: (v.value == 0).into(),
                     ..v
@@ -292,7 +327,8 @@ impl Evaluator<'_> {
                 l
             }
             Expr::Cond(c, a, b) => {
-                if self.eval(c)?.value != 0 {
+                let condition = self.eval(c)?;
+                if condition.value != 0 {
                     self.eval(a)?
                 } else {
                     self.eval(b)?
@@ -300,19 +336,41 @@ impl Evaluator<'_> {
             }
             Expr::Align(None, a) => {
                 let a = self.eval(a)?.value;
-                self.rel_from_abs(align_n(env.dot(), a))
+                let value = align_n(env.dot(), a);
+                if self.lld {
+                    self.number(value)
+                } else {
+                    self.rel_from_abs(value)
+                }
             }
             Expr::Align(Some(v), a) => {
                 let (v, a) = (self.eval(v)?, self.eval(a)?);
-                let (v, a) = self.unify(v, a);
-                Val {
-                    value: align_n(v.value, a.value),
-                    base: a.base,
+                if self.lld {
+                    let value = align_n(self.absolute(&v), self.absolute(&a));
+                    let offset = if let Base::Section(ref section) = v.base {
+                        self.vma(section)
+                    } else {
+                        0
+                    };
+                    Val {
+                        value: value.wrapping_sub(offset),
+                        base: v.base,
+                    }
+                } else {
+                    let (v, a) = self.unify(v, a);
+                    Val {
+                        value: align_n(v.value, a.value),
+                        base: a.base,
+                    }
                 }
             }
             Expr::Max(a, b) | Expr::Min(a, b) => {
                 let (l, r) = (self.eval(a)?, self.eval(b)?);
-                let (l, r) = self.unify(l, r);
+                let (l, r) = if self.lld {
+                    (self.make_abs(l), self.make_abs(r))
+                } else {
+                    self.unify(l, r)
+                };
                 let value = if matches!(e, Expr::Max(..)) {
                     l.value.max(r.value)
                 } else {
@@ -327,10 +385,14 @@ impl Evaluator<'_> {
                 let v = self.eval(a)?;
                 self.make_abs(v)
             }
-            Expr::Log2Ceil(a) => Self::plain(match self.eval(a)?.value {
-                0 | 1 => 0,
-                v => u64::from(64 - (v - 1).leading_zeros()),
-            }),
+            Expr::Log2Ceil(a) => {
+                let v = self.eval(a)?;
+                let v = if self.lld { self.absolute(&v) } else { v.value };
+                self.plain(match v {
+                    0 | 1 => 0,
+                    v => u64::from(64 - (v - 1).leading_zeros()),
+                })
+            }
             Expr::SegmentStart(name, d) => {
                 let d = match env.segment_start(name) {
                     Some(start) => start,
@@ -360,6 +422,7 @@ fn evaluate(
         env,
         section,
         sane: env.sane_expr(),
+        lld: env.lld(),
         from_dot: false,
     };
     let v = evaluator.eval(e)?;

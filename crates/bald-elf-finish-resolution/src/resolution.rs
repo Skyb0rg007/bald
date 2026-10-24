@@ -472,10 +472,11 @@ pub fn run<'link>(
     bald_elf_section_edits::check_script_discarded_references(
         (diagnostics, resolve.symbols.ld_lld),
         resolve.undef_action == UndefAction::ReportOnly,
+        resolve.shared && !resolve.no_undefined,
         (!resolve.relocatable).then_some(resolve.script),
         files,
         &discarded,
-        &resolution,
+        &mut resolution,
     )?;
     resolve_run::diagnose_live_undefined(
         diagnostics,

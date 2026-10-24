@@ -140,6 +140,8 @@ pub struct ParsedDylibs {
     /// For each re-exported public library after the inputs, the input
     /// that re-exports it.
     pub implicit_parents: Vec<usize>,
+    /// Inputs whose symbol-level previous directives redirect library ownership.
+    pub redirected_inputs: Vec<usize>,
 }
 
 pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
@@ -229,6 +231,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
             let mut dylib = parse_bytes(path, data)?;
             let directive_target = directives::Target { platform, min_os };
             let moved = directives::apply(&mut dylib, directive_target);
+            let redirected = !moved.is_empty();
             // Later documents describe separate libraries. They are neither
             // the umbrella's own exports nor dependencies unless re-exported.
             if let Some(first) = dylib.inlined.first() {
@@ -349,15 +352,21 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                         .map(|name| (name, owner, nested_from)),
                 );
             }
-            Ok((dylib, implicit, dependency_paths))
+            Ok((dylib, implicit, dependency_paths, redirected))
         });
     let mut result = ParsedDylibs {
         dylibs: Vec::with_capacity(inputs.len()),
         dependency_paths: Vec::new(),
         implicit_parents: Vec::new(),
+        redirected_inputs: Vec::new(),
     };
     let mut implicit = Vec::new();
-    for (parent, (dylib, libraries, paths)) in par_collect_ok(pending)?.into_iter().enumerate() {
+    for (parent, (dylib, libraries, paths, redirected)) in
+        par_collect_ok(pending)?.into_iter().enumerate()
+    {
+        if redirected {
+            result.redirected_inputs.push(parent);
+        }
         result.dylibs.push(dylib);
         result.dependency_paths.extend(paths);
         implicit.extend(libraries.into_iter().map(|library| (library, parent)));

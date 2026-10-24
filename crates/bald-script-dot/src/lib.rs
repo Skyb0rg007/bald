@@ -1,5 +1,6 @@
 //! Classify location-counter operations whose operands are known before layout.
-use bald_script_expr::{Assign, BinOp, Env, Expr, eval};
+use bald_script_expr::{Assign, Env, Expr, eval};
+use bald_script_operators::BinOp;
 
 pub enum DotStep {
     Align(u64),

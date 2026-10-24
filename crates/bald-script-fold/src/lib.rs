@@ -1,6 +1,7 @@
 //! Constant folding with the selected linker-script arithmetic dialect.
 
-use bald_script_expr::{BinOp, ConstEnv, Expr, eval};
+use bald_script_expr::{ConstEnv, Expr, eval};
+use bald_script_operators::BinOp;
 
 /// Fold the constant parts of an expression into numbers, as ld's parser
 /// does: a node whose operands are all numbers becomes one, except `ALIGN`,

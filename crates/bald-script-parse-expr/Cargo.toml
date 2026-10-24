@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-operators = { path = "../bald-script-operators" }
 bald-script-fold = { path = "../bald-script-fold" }
 bald-script-file-match = { path = "../bald-script-file-match" }
 bald-script-expr = { path = "../bald-script-expr" }

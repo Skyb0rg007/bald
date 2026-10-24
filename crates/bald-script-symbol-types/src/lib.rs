@@ -15,7 +15,8 @@ mod visibility;
 use bald_elf_types::{STT_NOTYPE, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution, ScriptSection, ScriptSymbol};
-use bald_script_expr::{BinOp, Expr};
+use bald_script_expr::Expr;
+use bald_script_operators::BinOp;
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::FxHashMap;
 

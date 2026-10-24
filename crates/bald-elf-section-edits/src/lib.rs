@@ -113,7 +113,9 @@ pub fn discard_common(
 /// section a script's `/DISCARD/` removed, or that a final link drops
 /// silently (any `SHF_EXCLUDE` section, a non-empty `.note.GNU-stack`, GCC
 /// LTO IR, and under GNU ld `.gnu.warning.*`), would otherwise resolve
-/// to zero. GNU ld and lld refuse it; this does too, in GNU ld's words.
+/// to zero. This is diagnosed rather than silently binding to zero. GNU ld
+/// refuses executable references, but accepts some shared links with a zero
+/// relative relocation; Bald deliberately retains the stricter diagnostic.
 /// `.eh_frame` and `.gcc_except_table` are exempt as in GNU ld. `script` is
 /// `None` under `-r`, which keeps both. Without a `/DISCARD/` or any
 /// such input this returns at once, and the relocations
@@ -124,10 +126,11 @@ pub fn discard_common(
 pub fn check_script_discarded_references(
     (diagnostics, lld): (&bald_args_diagnostics::Diagnostics, bool),
     report_only: bool,
+    shared_imports: bool,
     script: Option<Option<&Sections>>,
     files: &[FileRef<'_>],
     discarded: &[Option<Vec<bool>>],
-    resolution: &Resolution<'_>,
+    resolution: &mut Resolution<'_>,
 ) -> Result<()> {
     let Some(script) = script else {
         return Ok(());
@@ -188,6 +191,41 @@ pub fn check_script_discarded_references(
                 .collect()
         })
         .collect();
+    if shared_imports && lld {
+        // LLD shared links demote visible excluded definitions to imports.
+        // Preserve a real dynamic identity, not a silently zero-valued address.
+        resolution.globals.par_iter_mut().for_each(|global| {
+            if global.visibility != 0 {
+                return;
+            }
+            let Definition::Section(id) = global.def else {
+                return;
+            };
+            let object = &files[id.file.index()];
+            let symbol = &object.symbols[id.sym.index()];
+            if object
+                .sym_real_section(id.sym.index())
+                .is_some_and(|section| {
+                    gone[id.file.index()].get(section.index()) == Some(&true)
+                        && object.sections[section.index()].sh_flags & SHF_EXCLUDE != 0
+                        && !script.is_some_and(|sc| {
+                            sc.place(
+                                object.origin.source(object.name),
+                                object.section_name(&object.sections[section.index()]),
+                                object.sections[section.index()].sh_flags,
+                            ) == Some(Place::Discard)
+                        })
+                })
+            {
+                global.def = Definition::Dynamic {
+                    source: bald_resolve_types::DynamicSource::UNRESOLVED,
+                    sym_type: symbol.sym_type(),
+                    size: 0,
+                    weak: symbol.binding() == bald_elf_types::STB_WEAK,
+                };
+            }
+        });
+    }
     let defined_in_gone = |global: &bald_resolve_types::Global| match global.def {
         Definition::Section(r) => files[r.file.index()]
             .sym_real_section(r.sym.index())

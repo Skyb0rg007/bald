@@ -92,7 +92,7 @@ fn changing_dialect_invalidates_retained_arithmetic() {
         lld: Cell::new(false),
     };
     let expr = Expr::Bin(
-        bald_script_expr::BinOp::Div,
+        bald_script_operators::BinOp::Div,
         Box::new(Expr::Sym("version".into())),
         Box::new(Expr::Num(2)),
     );

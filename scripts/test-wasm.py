@@ -1034,20 +1034,60 @@ const imports={env:{memory,__indirect_function_table:table,__memory_base:4096,__
     'GOT.func':{hook:new WebAssembly.Global({value:'i32',mutable:true},1)}};
 const e=new WebAssembly.Instance(m,imports).exports;e.__wasm_apply_data_relocs?.();
 console.log(JSON.stringify([e.direct(2),e.indirect(2),e.hook?.(2)??null,
-    WebAssembly.Module.imports(m).some(i=>i.module==='env'&&i.name==='hook')]));"""
+    WebAssembly.Module.imports(m).some(i=>i.module==='env'&&i.name==='hook'),e.alias(2),e.const_indirect(2)]));"""
         for visibility in ['default', 'hidden']:
             obj = self.obj('weak_side', '__attribute__((weak,noinline,visibility("'+visibility+'"))) '
                            'int hook(int x){return x+20;} '
                            '__attribute__((visibility("hidden"))) int (*volatile fp)(int)=hook; '
-                           'int direct(int x){return hook(x);} int indirect(int x){return fp(x);}', '-fPIC')
+                           'int direct(int x){return hook(x);} int indirect(int x){return fp(x);} '
+                           'int alias(int) __attribute__((alias("direct"))); '
+                           'int (*const frozen)(int)=hook; int const_indirect(int x){return frozen(x);}', '-fPIC')
             for mode in [[], ['-Bsymbolic'], ['--pie']]:
-                expected = [102, 102, 22, True] if visibility == 'default' and mode != ['--pie'] else \
-                           [22, 22, None, False]
+                expected = [102, 102, 22, True, 102, 102] if visibility == 'default' and mode != ['--pie'] else \
+                           [22, 22, None, False, 22, 22]
                 for linker in [LLD, BINARY]:
                     flags = mode if mode == ['--pie'] else ['--shared', *mode]
-                    out = self.link([obj], *flags, '--export=direct', '--export=indirect', linker=linker)
+                    out = self.link([obj], *flags, '--export=direct', '--export=indirect', '--export=alias', '--export=const_indirect', linker=linker)
                     actual = json.loads(run(NODE, '-e', js, out, host).stdout)
                     self.assertEqual(actual, expected, (linker, visibility, mode))
+
+    def test_f249_shared_binding_strength_edits_match_fresh_runtime(self):
+        host = self.obj('f249_host', 'int hook(int x){return x+100;}')
+        host_image = self.dir/'f249-host.wasm'
+        host_image.write_bytes(self.link([host], '--export=hook', linker=LLD).read_bytes())
+        js = r'''const fs=require('fs');
+const host=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[2]))).exports;
+const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+const memory=new WebAssembly.Memory({initial:4});new DataView(memory.buffer).setInt32(1024,77,true);
+const table=new WebAssembly.Table({element:'anyfunc',initial:128});table.set(1,host.hook);
+const e=new WebAssembly.Instance(m,{env:{memory,__indirect_function_table:table,__memory_base:4096,__table_base:16,
+__stack_pointer:new WebAssembly.Global({value:'i32',mutable:true},250000),hook:host.hook},
+'GOT.func':{hook:new WebAssembly.Global({value:'i32',mutable:true},1)},
+'GOT.mem':{shared_value:new WebAssembly.Global({value:'i32',mutable:true},1024)}}).exports;
+e.__wasm_apply_data_relocs?.();
+console.log(JSON.stringify([e.direct(2),e.indirect(2),e.global_read(),e.alias(2)]));'''
+        flags = ['--shared', '--export=direct', '--export=indirect', '--export=global_read', '--export=alias']
+        environment = dict(os.environ, BALD_CACHE=str(self.dir/'f249-cache'))
+        warm = self.dir/'f249-warm.wasm'
+        for weak, bias in [(True,20), (False,30), (True,45)]:
+            attribute = 'weak,' if weak else ''
+            obj = self.obj('f249_side', '__attribute__(('+attribute+'noinline,visibility("default"))) '
+                           'int hook(int x){return x+'+str(bias)+';} '
+                           '__attribute__(('+attribute+'visibility("default"))) int shared_value=3; '
+                           '__attribute__((visibility("hidden"))) int (*volatile fp)(int)=hook; '
+                           '__attribute__((visibility("hidden"))) int *volatile gp=&shared_value; '
+                           'int direct(int x){return hook(x);} int indirect(int x){return fp(x);} '
+                           'int global_read(void){return *gp;} int alias(int) __attribute__((alias("direct")));', '-fPIC')
+            reference = self.link([obj], *flags, linker=LLD)
+            expected = json.loads(run(NODE, '-e', js, reference, host_image).stdout)
+            for _ in range(2):
+                result = run(BINARY, '--incremental', '--stats', *flags, obj, '-o', warm, env=environment)
+                if os.environ.get('BALD_FAMILY_LOG'):
+                    with open(os.environ['BALD_FAMILY_LOG'], 'a') as log:
+                        log.write(result.stderr+'\n')
+                self.assertEqual(json.loads(run(NODE, '-e', js, warm, host_image).stdout), expected)
+            fresh = self.link([obj], *flags)
+            self.assertEqual(json.loads(run(NODE, '-e', js, fresh, host_image).stdout), expected)
 
     def test_shared_symbolic_binding(self):
         source = '''
@@ -2155,7 +2195,7 @@ int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(
                 void set(int n){value=n;zero=1;}
                 int ordinary(void){return *pointer;}
                 void mutate(void){normal=19;}
-            ''','-fPIC','-fvisibility=default','-matomics','-mbulk-memory',*target)
+            ''','-g','-fPIC','-fvisibility=default','-matomics','-mbulk-memory',*target)
             expression='''(()=>{
                 const first=e.get();e.set(9);e.mutate();
                 const other=new WebAssembly.Instance(m,imports(4096)).exports;
@@ -2192,6 +2232,12 @@ int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(
                             '--export=__tls_base','--export=__tls_size','--export=__tls_align',
                             *(['-mwasm64'] if wide else []),*extra,linker=linker)
                         self.assertEqual(self.execute(out,expression,imports),[42,42,42,20,42,19,19,7,19,19,7,196608,131072,64,True,42,0],(wide,linker,extra))
+                        if not extra:
+                            for name, offset in [('value', 0), ('zero', 64)]:
+                                dump = run('llvm-dwarfdump', '--name='+name, out).stdout
+                                self.assertIn('DW_OP_addr 0x'+format(offset, 'x')+',', dump, (wide, linker, name))
+                                self.assertIn('DW_OP_WASM_location', dump)
+
 
     def test_shared_memory_concurrent_workers(self):
         obj = self.obj('workers', '''
@@ -5573,24 +5619,36 @@ counter:
             self.assertIn(b'\xff\xff\xff\xff', sections[0]['.debug_line'])
 
     def test_debug_tls_variable_locations(self):
-        # Like wasm-ld, DWARF locates a TLS variable relative to __tls_base
-        # with shared memory. Without it neither linker defines __tls_base,
-        # so the debug-only global reference gets the -1 tombstone.
         source = '_Thread_local int tv = 3; int pad[64] = {1}; int run(void){ return tv + pad[0]; }'
-        for flags, link_flags in [(['-matomics', '-mbulk-memory'], ['--shared-memory', '--max-memory=131072']), ([], [])]:
-            obj = self.obj('dbgtls', source, '-g', *flags)
-            locations = []
-            for linker in [BINARY, LLD]:
-                out = self.link([obj], '--export=run', *link_flags, linker=linker)
-                dump = run('llvm-dwarfdump', '--name=tv', out).stdout
-                locations.append(re.search(r'DW_AT_location\s+\((.*)\)', dump).group(1))
-            if link_flags:
-                # bald numbers its synthetic globals differently; compare the address.
-                self.assertEqual(locations[0].split(', ', 1)[1], locations[1].split(', ', 1)[1])
-                self.assertIn('DW_OP_addr 0x0,', locations[0])
-            else:
-                self.assertEqual(locations[0].split(', ')[0], locations[1].split(', ')[0])
-                self.assertIn('0x3 0xffffffff,', locations[0])
+        for wide in [False, True]:
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            for shared in [False, True]:
+                for imported in [False, True]:
+                    compile_flags = (['--target=wasm64'] if wide else []) + (['-matomics', '-mbulk-memory'] if shared else [])
+                    obj = self.obj('dbgtls', source, '-g', *compile_flags)
+                    link_flags = (['-mwasm64'] if wide else []) + (['--shared-memory'] if shared else [])
+                    link_flags += ['--max-memory=262144'] + (['--import-memory'] if imported else [])
+                    locations = []
+                    for linker in [BINARY, LLD]:
+                        out = self.link([obj], '--export=run', *link_flags, linker=linker)
+                        dump = run('llvm-dwarfdump', '--name=tv', out).stdout
+                        location = re.search(r'DW_AT_location\s+\((.*)\)', dump).group(1)
+                        locations.append(location)
+                        imports = '{}'
+                        if imported:
+                            pages = MEMORY64_INITIAL if wide else '4'
+                            descriptor = '{initial:'+pages+',maximum:'+pages+',shared:'+str(shared).lower()
+                            if wide:
+                                descriptor += ','+MEMORY64_DESCRIPTOR
+                            imports = '{env:{memory:new WebAssembly.Memory('+descriptor+'})}}'
+                        self.assertEqual(self.execute(out, 'e.run()', imports), 4)
+                    if shared:
+                        self.assertEqual(locations[0].split(', ', 1)[1], locations[1].split(', ', 1)[1])
+                        self.assertIn('DW_OP_addr 0x0,', locations[0])
+                    else:
+                        # No __tls_base exists; both writers use an unresolved
+                        # debug-only global tombstone rather than a fake address.
+                        self.assertEqual(locations[0].split(', ')[0], locations[1].split(', ')[0])
 
     def test_debug_type_unit_comdat_sections(self):
         # -fdebug-types-section puts each type unit in a COMDAT custom

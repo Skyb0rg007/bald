@@ -657,7 +657,7 @@ pub fn finish_link_expanded<'link>(
             output_transaction,
             post_layout: bald_elf_diagnostics::PostLayoutOptions {
                 symbol_uses: bald_elf_diagnostics::SymbolUseOptions {
-                    trace: &args.elf.diagnostics.trace_symbols,
+                    trace: &[],
                     cross_reference: args.elf.diagnostics.cref,
                 },
                 print_memory_usage: args.elf.optimization.print_memory_usage,

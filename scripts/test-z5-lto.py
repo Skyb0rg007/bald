@@ -175,6 +175,91 @@ class Lto(unittest.TestCase):
         self.assertTrue((self.root / (ir + '.thinlto.bc')).read_bytes().startswith(b'BC'))
         self.assertTrue((self.root / (ir + '.imports')).is_file())
         self.assertTrue((self.root / 'out').read_bytes().startswith(b'\x7fELF'))
+    def test_f255_selected_indexes_backend_jobs_and_stale_schedules(self):
+        import re
+        from reference_lld import reference_lld
+        for prefix in [False, True]:
+            schedules = []
+            for driver in [reference_lld('ld.lld'), str(BINARY)]:
+                folder = self.root / ('ref' if driver != str(BINARY) else 'candidate') / str(prefix)
+                folder.mkdir(parents=True)
+                def run(*args):
+                    r = subprocess.run(list(map(str, args)), cwd=folder, env=self.env,
+                                       capture_output=True, text=True, timeout=90)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    return r.stdout
+                (folder/'old').mkdir()
+                for name, source in [('root', 'int used(void); int result(void){return used();}'),
+                                     ('used', 'int used(void){return 42;}'),
+                                     ('unused', 'int unused(void){return 19;}')]:
+                    # Identical source path across compilations checks module identity
+                    # comes from the selected input, not source_filename metadata.
+                    (folder/'same.c').write_text(source)
+                    run('clang', '-flto=thin', '-O2', '-c', 'same.c', '-o', 'old/'+name+'.o')
+                run('llvm-ar', 'rcs', 'old/lib.a', 'old/used.o', 'old/unused.o')
+                flags = ['--thinlto-index-only=schedule', '--thinlto-emit-imports-files']
+                if prefix:
+                    flags += ['--thinlto-prefix-replace=old;indexes;native']
+                command = [driver] + (['-flavor', 'gnu', '--no-fork'] if driver == str(BINARY) else [])
+                def selected(symbol):
+                    run(*command, '-shared', '-u', symbol, 'old/root.o', 'old/lib.a', *flags, '-o', 'out')
+                    listing = (folder/'schedule').read_text().splitlines()
+                    normalized = [re.sub(r' at \d+\)', ')', n).replace('native/', 'old/').replace('indexes/', 'old/') for n in listing]
+                    self.assertEqual(len(normalized), len(set(normalized)))
+                    self.assertIn('old/root.o', normalized)
+                    self.assertIn('old/lib.a(used.o)', normalized)
+                    self.assertEqual('old/lib.a(unused.o)' in normalized, symbol == 'unused')
+                    for listed in listing:
+                        index_name = listed.replace('native/', 'indexes/') + '.thinlto.bc'
+                        index = folder/index_name
+                        dump = run('llvm-bcanalyzer', '-dump', index)
+                        self.assertIn('GLOBALVAL_SUMMARY_BLOCK', dump)
+                        self.assertTrue(Path(str(index).removesuffix('.thinlto.bc')+'.imports').exists())
+                    return normalized
+                schedules.append(selected('unused'))
+                # Existing indexes may remain on disk, as with LLD. The new
+                # scheduling list must not schedule the now-unselected module.
+                run('llvm-ar', 'd', 'old/lib.a', 'unused.o')
+                schedules[-1] += ['SECOND'] + selected('result')
+                if not prefix and driver == str(BINARY):
+                    # Candidate uses LLVMgold 22; the pinned reference writes
+                    # LLVM 23 indexes, which clang 22 cannot consume.
+                    index = folder/'old/root.o.thinlto.bc'
+                    # Make archive module IDs resolvable to downstream LLVM jobs.
+                    for line in (folder/'schedule').read_text().splitlines():
+                        if '(' in line:
+                            member = line.split('(',1)[1].split(' at ',1)[0].rstrip(')')
+                            (folder/line).write_bytes(subprocess.check_output(['llvm-ar','p','old/lib.a',member],cwd=folder))
+                    run('clang', '-c', '-x', 'ir', 'old/root.o', '-fthinlto-index='+str(index), '-o', 'backend.o')
+                    self.assertTrue((folder/'backend.o').read_bytes().startswith(b'\x7fELF'))
+            self.assertEqual(*schedules)
+
+    def test_f255_duplicate_archive_basenames_keep_distinct_indexes(self):
+        from reference_lld import reference_lld
+        for driver in [reference_lld('ld.lld'), str(BINARY)]:
+            folder = self.root / ('ref' if driver != str(BINARY) else 'candidate')
+            folder.mkdir()
+            def run(*args):
+                r = subprocess.run(list(map(str, args)), cwd=folder, env=self.env,
+                                   capture_output=True, text=True, timeout=90)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                return r.stdout
+            for name, symbol in [('a', 'first'), ('b', 'second')]:
+                (folder/name).mkdir()
+                source = folder/name/'same.c'
+                source.write_text('int '+symbol+'(void){return 42;}')
+                run('clang', '-flto=thin', '-c', source, '-o', folder/name/'same.o')
+            run('llvm-ar', 'qc', 'duplicate.a', 'a/same.o', 'b/same.o')
+            command = [driver] + (['-flavor', 'gnu', '--no-fork'] if driver == str(BINARY) else [])
+            run(*command, '-shared', '-u', 'first', '-u', 'second', 'duplicate.a',
+                '--thinlto-index-only=jobs', '--thinlto-emit-imports-files', '-o', 'out')
+            jobs = (folder/'jobs').read_text().splitlines()
+            self.assertEqual(len(jobs), 2)
+            self.assertEqual(len(set(jobs)), 2)
+            for job in jobs:
+                self.assertIn('GLOBALVAL_SUMMARY_BLOCK', run('llvm-bcanalyzer', '-dump', job+'.thinlto.bc'))
+                self.assertTrue((folder/(job+'.imports')).exists())
+
     def test_Z5_4_cross_plugin_weak_definition_stays_visible(self):
         entry = self.source('entry.s', '.text\n.globl _start\n_start: call gcc_func\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
         gcc = self.tool('gcc', '-print-file-name=liblto_plugin.so').strip()

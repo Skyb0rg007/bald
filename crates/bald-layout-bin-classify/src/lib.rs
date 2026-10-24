@@ -32,6 +32,7 @@ use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 /// per-file classification passes into quadratic name walks, however.
 const HASHED_NAME_LOOKUP_THRESHOLD: usize = 32;
 /// A zero-length ARM code section contributes no EHABI coverage.
+#[inline(always)]
 pub fn empty_arm_exidx(obj: &ObjectFile<'_>, index: usize) -> bool {
     let section = &obj.sections[index];
     section.sh_type == 0x7000_0001
@@ -40,6 +41,45 @@ pub fn empty_arm_exidx(obj: &ObjectFile<'_>, index: usize) -> bool {
             .sections
             .get(section.sh_link as usize)
             .is_some_and(|code| code.sh_size == 0)
+}
+
+/// Metadata omitted from final output without consulting section names.
+#[inline(always)]
+pub fn dropped_final_metadata(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<bool> {
+    Ok(empty_arm_exidx(obj, index) || excluded_link_order(obj, index, lld)?)
+}
+
+/// A final link cannot retain metadata whose SHF_EXCLUDE anchor is removed.
+/// GNU drops it; LLD diagnoses the invalid association. Partial links keep both.
+#[inline(always)]
+pub fn excluded_link_order(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<bool> {
+    let section = &obj.sections[index];
+    if section.sh_flags & SHF_LINK_ORDER == 0 {
+        return Ok(false);
+    }
+    let Some(target) = obj.sections.get(section.sh_link as usize) else {
+        return Ok(false);
+    };
+    if target.sh_flags & bald_elf_types::SHF_EXCLUDE == 0 {
+        return Ok(false);
+    }
+    if lld {
+        return Err(invalid_link_order(obj, index));
+    }
+    Ok(true)
+}
+
+#[cold]
+#[inline(never)]
+fn invalid_link_order(obj: &ObjectFile<'_>, index: usize) -> anyhow::Error {
+    let section = &obj.sections[index];
+    let target = &obj.sections[section.sh_link as usize];
+    anyhow::anyhow!(
+        "{}: SHF_LINK_ORDER section {} refers to excluded section {}",
+        obj.name,
+        String::from_utf8_lossy(obj.section_name(section)),
+        String::from_utf8_lossy(obj.section_name(target))
+    )
 }
 
 /// Where a script sends a section; ld's `/DISCARD/` takes its link-order sections too.
@@ -364,6 +404,9 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
                 stack_exec = true;
             }
+            continue;
+        }
+        if excluded_link_order(obj, shndx, naming.lld)? {
             continue;
         }
         let Some(in_name) = classified_name(
@@ -721,6 +764,9 @@ fn classify_file_impl<'link, const COMMON: bool>(
             if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
                 fb.stack_exec = true;
             }
+            continue;
+        }
+        if excluded_link_order(obj, shndx, naming.lld)? {
             continue;
         }
         let Some(in_name) = classified_name(
