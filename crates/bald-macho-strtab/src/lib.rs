@@ -1,20 +1,21 @@
 //! The Mach-O output string table: one offset per distinct string.
 
 use anyhow::{Context, Result};
-use rustc_hash::FxHashMap;
-use std::collections::hash_map::Entry;
+use hashbrown::HashTable;
 
 /// One offset per distinct name in the string table.
 #[derive(Default)]
 pub struct InternedNames {
-    primary: FxHashMap<u64, u64>,
+    // The caller already computed the name hash; use it directly for routing
+    // and retain it beside the packed offset/length for table growth.
+    primary: HashTable<(u64, u64)>,
     collisions: Vec<NameCollision>,
 }
 
 impl InternedNames {
     /// Room for `count` more names without regrowing.
     pub fn reserve(&mut self, count: usize) {
-        self.primary.reserve(count);
+        self.primary.reserve(count, |&(hash, _)| hash);
     }
 
     /// The offset of `name`, if interned; `bytes(offset, len)` reads a
@@ -26,7 +27,7 @@ impl InternedNames {
         name: &[u8],
         bytes: impl Fn(usize, usize) -> &'a [u8],
     ) -> Option<u32> {
-        let &packed = self.primary.get(&hash)?;
+        let &(_, packed) = self.primary.find(hash, |&(stored, _)| stored == hash)?;
         let offset = (packed & u64::from(u32::MAX)) as u32;
         if bytes(offset as usize, (packed >> 32) as usize) == name {
             return Some(offset);
@@ -41,12 +42,10 @@ impl InternedNames {
 
     #[inline]
     fn insert(&mut self, hash: u64, offset: u32, len: u32) {
-        match self.primary.entry(hash) {
-            Entry::Vacant(slot) => {
-                slot.insert((u64::from(len) << 32) | u64::from(offset));
-            }
-            Entry::Occupied(_) => self.collisions.push(NameCollision { hash, offset, len }),
-        }
+        self.primary
+            .entry(hash, |&(stored, _)| stored == hash, |&(hash, _)| hash)
+            .and_modify(|_| self.collisions.push(NameCollision { hash, offset, len }))
+            .or_insert((hash, (u64::from(len) << 32) | u64::from(offset)));
     }
 }
 
@@ -181,6 +180,26 @@ pub fn commit_pending(strtab: &mut Vec<u8>, pending: Pending<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hits_do_not_grow_a_full_primary_table() {
+        let mut bytes = vec![0];
+        let mut names = InternedNames::default();
+        names.reserve(3);
+        let capacity = names.primary.capacity();
+        for i in 0..capacity {
+            intern_hashed(&mut bytes, &mut names, &[i as u8], i as u64).unwrap();
+        }
+        for _ in 0..10 {
+            assert_eq!(intern_hashed(&mut bytes, &mut names, &[0], 0).unwrap(), 1);
+            let mut pending = super::Pending::new(bytes.len());
+            assert_eq!(
+                super::intern_deferred(&bytes, &mut names, &mut pending, &[0], 0, true).unwrap(),
+                1
+            );
+        }
+        assert_eq!(names.primary.capacity(), capacity);
+    }
 
     #[test]
     fn symbol_name_interning_handles_hash_collisions() {

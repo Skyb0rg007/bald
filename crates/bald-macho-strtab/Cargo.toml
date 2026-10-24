@@ -12,7 +12,14 @@ anyhow.workspace = true
 bald-name-table = { path = "../bald-name-table" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
+hashbrown.workspace = true
+
+[dev-dependencies]
 rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "intern"
+harness = false
