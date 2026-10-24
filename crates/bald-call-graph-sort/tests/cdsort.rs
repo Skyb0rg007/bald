@@ -63,3 +63,27 @@ fn forward_reverse_and_duplicate_chains_preserve_merge_order() {
         }
     }
 }
+
+#[test]
+fn self_only_profiles_preserve_first_encounter_order_and_ignore_zero_edges() {
+    let sizes = [1, 1, u64::MAX, 1, 1, 17, 1, 0];
+    let edge = |from, to, weight| Edge {
+        from: NodeId::from_usize_unchecked(from),
+        to: NodeId::from_usize_unchecked(to),
+        weight,
+    };
+    let edges = [
+        edge(7, 7, 100),
+        edge(0, 1, 0),
+        edge(2, 2, 9),
+        edge(7, 7, 1),
+        edge(5, 5, 50),
+        edge(2, 2, 3),
+    ];
+    let actual = cdsort::sort(&sizes, &edges);
+    assert_eq!(actual, cdsort_reference::sort(&sizes, &edges));
+    assert_eq!(
+        actual.into_iter().map(NodeId::index).collect::<Vec<_>>(),
+        [7, 2, 5]
+    );
+}

@@ -7,6 +7,7 @@ fn main() {
     let case = args.get(1).map(String::as_str).unwrap_or("chain");
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10);
     let n = match case {
+        "single" => 2,
         "tiny" => 16,
         "mixed" => 2048,
         _ => 4096,
@@ -16,6 +17,7 @@ fn main() {
     let mut edges = Vec::new();
     for i in 1..n {
         let (from, to) = match case {
+            "self" => (i, i),
             "reverse" => (i, i - 1),
             "fan" => (0, i),
             "mixed" => ((i * 7919 % n) % i, i),

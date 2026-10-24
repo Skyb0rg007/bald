@@ -154,6 +154,11 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         calls.push((from, to, edge.weight, node_sizes[from].div_ceil(2)));
         counts[to] = counts[to].wrapping_add(edge.weight);
     }
+    // With no non-self calls every discovered node is cold. Chain IDs are
+    // first-encounter ordinals, so density sorting would preserve this order.
+    if calls.is_empty() {
+        return global;
+    }
     let mut sort = CdSort::new(&node_sizes, &counts, &calls);
     sort.merge_chain_pairs();
     sort.concat_chains()
