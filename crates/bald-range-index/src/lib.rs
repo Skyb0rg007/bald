@@ -38,6 +38,11 @@ impl Index {
         if low == high {
             return 0;
         }
+        if high - low == 1 {
+            let end = self.entries[low].end;
+            self.entries[low].maximum = end;
+            return end;
+        }
         let middle = low + (high - low) / 2;
         let left = self.build(low, middle);
         let right = self.build(middle + 1, high);
