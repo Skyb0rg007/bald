@@ -39,20 +39,6 @@ fn parse_scales(text: &str) -> Vec<(Vec<u8>, u32)> {
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn corrupt_reserve_scales_cannot_overflow_or_disable_growth() {
-        let scales = super::parse_scales(
-            ".text 0\n.data 4294967295\n.rdata 2147483648\n.pdata 17\n.tls 1\n.CRT 16\n",
-        );
-        assert_eq!(scales, vec![(b".tls".to_vec(), 1), (b".CRT".to_vec(), 16)]);
-        for scale in 1..=16 {
-            assert_eq!(super::parse_scales(&format!(".text {scale}"))[0].1, scale);
-        }
-    }
-}
-
 pub fn grow_reserve(context: &InputContext<'_>, reason: &str) {
     let Some(name) = reason
         .split("the reserve of ")
@@ -255,4 +241,18 @@ pub fn churn_hash(cache: bald_input_cache_state::CacheRead<'_>) -> Option<[u8; 8
         return None;
     }
     header[64..72].try_into().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn corrupt_reserve_scales_cannot_overflow_or_disable_growth() {
+        let scales = super::parse_scales(
+            ".text 0\n.data 4294967295\n.rdata 2147483648\n.pdata 17\n.tls 1\n.CRT 16\n",
+        );
+        assert_eq!(scales, vec![(b".tls".to_vec(), 1), (b".CRT".to_vec(), 16)]);
+        for scale in 1..=16 {
+            assert_eq!(super::parse_scales(&format!(".text {scale}"))[0].1, scale);
+        }
+    }
 }

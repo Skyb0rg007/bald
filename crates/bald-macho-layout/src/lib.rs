@@ -130,7 +130,7 @@ fn rename(header: &bald_macho_core::HeaderOptions, out_secs: &mut [OutSec]) -> R
             || (from != to
                 && out_secs
                     .iter()
-                    .any(|sec| &sec.segname == from && sec.size != 0)
+                    .any(|sec| &sec.segname == from && sec.size != 0 && !sec.parts.is_empty())
                 && out_secs.iter().any(|sec| &sec.segname == to))
         {
             anyhow::bail!("-rename_segment {from} {to} is not supported by bald");

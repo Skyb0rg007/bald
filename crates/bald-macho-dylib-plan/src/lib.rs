@@ -288,13 +288,16 @@ mod tests {
                     [auto, requested]
                 };
                 let mut names = NameTable::default();
+                let mut second = dylib("/one");
+                second.exports = vec![b"_other".to_vec()];
                 let mut result = plan(
-                    vec![dylib("/one"), dylib("/one"), dylib("/two")],
+                    vec![dylib("/one"), second, dylib("/two")],
                     &[uses[0], uses[1], DylibUse::default()],
                     (&[], &[]),
                     &mut names,
                 );
                 assert_eq!(result.dylibs.len(), 2);
+                assert!(names.find(b"_other").is_none());
                 let kept = result.uses[0];
                 assert_eq!(
                     (

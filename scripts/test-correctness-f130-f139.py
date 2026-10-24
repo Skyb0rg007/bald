@@ -72,6 +72,17 @@ class Frontends(catalog.CatalogedOptions):
                             return struct.unpack_from('<H', data, 16)[0], 'INTERP' in headers
                         self.assertEqual(kind('out'), kind('reference'), (reference, flags))
 
+        macho = self.obj('macho-kind','.text\n.globl _entry\n_entry:ret\n','x86_64-apple-darwin')
+        driver = self.root/'ld64.lld'
+        if not driver.exists(): driver.symlink_to(BALD)
+        for flags in itertools.product(('-dylib','-bundle'),repeat=3):
+            types = []
+            for binary in (edges.reference_lld('ld64.lld'),driver):
+                self.run_tool([binary,'-arch','x86_64','-platform_version','macos','11','11',*flags,macho,'-o','out'])
+                data = (self.root/'out').read_bytes()
+                types.append(struct.unpack_from('<I',data,12)[0])
+            self.assertEqual(*types,flags)
+
     def test_f132_three_compound_occurrences_and_response(self):
         obj = self.obj('win', '.text\n.globl entry\nentry:ret\n', 'x86_64-windows-msvc')
         groups = [('/stack:', ['0x200000,0x2000','0x300000']),
@@ -106,6 +117,19 @@ class Frontends(catalog.CatalogedOptions):
                         sections = self.run_tool(['readelf','-SW','out']).stdout
                         summaries.append(([any(line.endswith(' '+name) for line in names.splitlines()) for name in ('_start','local','.Ltemporary')], '.debug_info' in sections))
                     self.assertEqual(*summaries, (reference, partial, flags))
+
+
+        # Changed strip/discard arguments must invalidate retained symbol tables.
+        for binary in (self.root/'bald', self.root/'ld.lld'):
+            for flags in (['-s'],['-S'],['-x'],['--discard-none'],['-s','-X']):
+                args = ['--incremental','--stats','--threads=1',*flags,obj,'-o','out']
+                self.env['BALD_CACHE'] = str(self.root/'strip-cache')
+                self.run_tool([binary,*args])
+                retained = (self.root/'out').read_bytes()
+                self.env['BALD_CACHE'] = '0'
+                self.run_tool([binary,*args])
+                self.assertEqual((self.root/'out').read_bytes(),retained,(binary,flags))
+
 
 class Pe(edges.Edges):
     def test_f134_entry_export_roots_and_order_negative_control(self):
