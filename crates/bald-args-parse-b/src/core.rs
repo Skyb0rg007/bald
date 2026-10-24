@@ -24,8 +24,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        // GNU -Bgroup limits lookup to this dependency group and implies
-        // --unresolved-symbols=report-all.
+        // -Bgroup confines loader lookup to the group and implies report-all.
         "-Bgroup" => {
             state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
             state
@@ -342,7 +341,6 @@ fn opt_level(level: &str) -> Result<u8> {
         .map(|level| level.min(3) as u8)
         .map_err(|_| anyhow::anyhow!("-O: expected a number, got {level:?}"))
 }
-
 /// `-m`: check the emulation, and take a PE one's machine (i386, AMD64 or
 /// ARM64), which decides i386 name decoration and which libraries a search
 /// accepts.
@@ -366,7 +364,6 @@ fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     }
     Ok(())
 }
-
 fn z_option(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     value: &str,

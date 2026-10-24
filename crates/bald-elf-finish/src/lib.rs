@@ -83,10 +83,10 @@ pub fn finish_link_expanded<'link>(
         && bald_output_policy::memory::PRODUCTION
             .sparse_prepopulate_candidate(files.len(), total_file_bytes);
     let sparse_workers = rayon::current_num_threads().div_ceil(2).min(4);
-    // Dedup COMDATs after extraction and before resolution can report discarded
-    // GNU-unique definitions as duplicates. Dedup, phase 1 and GC precompute
-    // are independent: neither latter pass reads discard verdicts. Wide links
-    // prepared GC pieces during extraction; smaller links compute them here.
+    // Dedup live COMDATs before resolution to avoid duplicate GNU_UNIQUE reports.
+    // Dedup, phase 1 (which ignores discard masks), and GC precompute (which
+    // reads relocations, not COMDAT verdicts) are independent. Wide archive
+    // links prepared most GC pieces during extraction; smaller links do so here.
     let serial = rayon::current_num_threads() == 1;
     let ((discarded, phase1), gc_work) = bald_join::join(
         serial,
