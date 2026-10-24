@@ -6,7 +6,12 @@ fn direct_and_deferred_offsets_and_bytes_match_the_frozen_implementation() {
     let inputs: Vec<_> = (0..600)
         .map(|i| format!("symbol_{}", i * 7919 % 317).into_bytes())
         .collect();
-    for collision in [false, true] {
+    for (collision, reserve) in [
+        (false, 0),
+        (false, inputs.len()),
+        (true, 0),
+        (true, inputs.len()),
+    ] {
         let hash = |bytes: &[u8]| {
             if collision {
                 7
@@ -17,8 +22,8 @@ fn direct_and_deferred_offsets_and_bytes_match_the_frozen_implementation() {
         let (mut bytes, mut old_bytes) = (vec![0], vec![0]);
         let mut names = InternedNames::default();
         let mut old_names = reference::InternedNames::default();
-        names.reserve(inputs.len());
-        old_names.reserve(inputs.len());
+        names.reserve(reserve);
+        old_names.reserve(reserve);
         for name in &inputs[..80] {
             assert_eq!(
                 intern_hashed(&mut bytes, &mut names, name, hash(name)).unwrap(),
