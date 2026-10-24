@@ -7248,6 +7248,50 @@ console.log(JSON.stringify([i?[i.module,i.name]:null,e?e.name:null]));''',out).s
             self.assertNotEqual(p.returncode, 0)
             self.assertNotIn('panicked', p.stderr)
 
+    def test_f33_observation_combinations_success_failure_and_map_edits(self):
+        root = self.obj('observe_root', 'int middle(void); __attribute__((weak)) int unused(void); '
+                        'int result(void){return middle()+(unused?unused():0);}')
+        middle = self.obj('observe_middle', 'int leaf(void); int middle(void){return leaf()+1;}')
+        leaf = self.obj('observe_leaf', 'int leaf(void){return 41;}')
+        unused = self.obj('observe_unused', 'int unused(void){return 90;}')
+        missing = self.obj('observe_failure', 'int absent(void); int failure(void){return absent();}')
+        archive = self.dir/'observe.a'
+        run(AR, 'rcs', archive, middle, leaf, unused)
+        output = self.dir/'observe.wasm'
+        for failure in (False, True):
+            inputs = [root, archive, archive] + ([missing] if failure else [])
+            exports = ['--export=result'] + (['--export=failure'] if failure else [])
+            for flags in ([], ['--trace'], ['--trace-symbol=middle', '--trace-symbol=unused'],
+                          ['--trace', '--trace-symbol=middle', '--trace-symbol=unused']):
+                with self.subTest(failure=failure, flags=flags):
+                    why = self.dir/'observe.tsv'
+                    expected = run(LLD, '--no-entry', *exports, *flags, '--why-extract='+str(why),
+                                   *inputs, '-o', output, ok=not failure)
+                    expected_why = why.read_bytes() if why.exists() else None
+                    for threads in (1,4):
+                        for cache in ('off',str(self.dir/'observe.cache')):
+                            why.unlink(missing_ok=True)
+                            actual = run(BINARY, '--no-entry', *exports, *flags, '--threads='+str(threads),
+                                         '--why-extract='+str(why), *inputs, '-o', output,
+                                         ok=not failure, env={**os.environ,'BALD_CACHE':cache})
+                            self.assertEqual(actual.returncode == 0, not failure)
+                            self.assertEqual(actual.stdout, expected.stdout)
+                            self.assertEqual(why.read_bytes() if why.exists() else None, expected_why)
+                            if not failure: self.assertEqual(self.execute(output,'e.result()'),42)
+        for destination in ('first.map','second.map'):
+            report = self.dir/destination
+            flags = ['--no-entry','--export=result','--Map='+str(report)]
+            for _ in range(2):
+                run(BINARY,*flags,root,archive,'-o',output,
+                    env={**os.environ,'BALD_CACHE':str(self.dir/'map.cache')})
+                saved = report.read_bytes()
+                self.assertIn(b'result',saved)
+                report.write_text('corrupt previous report')
+                run(BINARY,*flags,root,archive,'-o',output,
+                    env={**os.environ,'BALD_CACHE':'off'})
+                self.assertEqual(saved,report.read_bytes())
+
+
 
 if __name__ == '__main__':
     unittest.main()
