@@ -84,8 +84,9 @@ pub fn bind(
         let dso = &dsos[provider];
         let symbol = &dso.defs[global.name];
         if !dso.displaces_common(symbol) {
-            if let Definition::Common { size, .. } = &mut global.def {
+            if let Definition::Common { size, align } = &mut global.def {
                 *size = (*size).max(symbol.size);
+                *align = (*align).max(dso.copy_alignment(symbol));
             }
             continue;
         }
