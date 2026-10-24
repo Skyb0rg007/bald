@@ -44,6 +44,31 @@ def selector_shape(path):
     stubs = image.sections.get(('__TEXT', '__objc_stubs'))
     return set(strings.rstrip(b'\0').split(b'\0')), stubs[1] if stubs else 0
 
+def selector_signature(test, path):
+    image = macho.Image(path)
+    dispatcher = image.symbols.get('_objc_msgSend', 0)
+    slots = []
+    for (segment, section), (address, size, offset) in image.sections.items():
+        if section != '__got': continue
+        for at in range(0, size, 8):
+            value = struct.unpack_from('<Q', image.data, offset+at)[0]
+            test.assertIn(value, [0, dispatcher], (path, value, dispatcher))
+            slots.append('zero' if value == 0 else 'dispatcher')
+    bindings = []
+    for option in ['--bind', '--weak-bind']:
+        result = test.tool('llvm-objdump', '--macho', option, path)
+        test.assertEqual(result.returncode, 0, result.stderr)
+        for line in result.stdout.splitlines():
+            if '_objc_msgSend' not in line or '_objc_msgSend$' in line: continue
+            words = line.split()
+            if len(words) > 2 and words[2].startswith('0x'):
+                words = words[1:2] + words[3:]
+            bindings.append((option, tuple(words)))
+    test.assertTrue(slots, path)
+    # Incremental images reserve trailing GOT capacity; the dispatcher is
+    # the only named slot in these fixtures. Compare its value and bindings.
+    return selector_shape(path), tuple(slots[:1]), tuple(sorted(bindings))
+
 @unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
                      'requires x86-64 Linux reference toolchains')
 class Notes(unittest.TestCase):
@@ -122,8 +147,8 @@ class MachoCases(macho.Followup):
                         ref = self.link(arch, ref_inputs, flags, reference=True)
                         warm = self.link(arch, inputs, [*flags, '--stats'], cache=True)
                         fresh = self.link(arch, inputs, flags)
-                        self.assertEqual(selector_shape(warm), selector_shape(ref), (arch, provider, override, gc))
-                        self.assertEqual(selector_shape(warm), selector_shape(fresh))
+                        self.assertEqual(selector_signature(self, warm), selector_signature(self, ref), (arch, provider, override, gc))
+                        self.assertEqual(selector_signature(self, warm), selector_signature(self, fresh))
                         if override:
                             image = macho.Image(warm)
                             self.assertEqual(image.read(image.symbols['_objc_msgSend$first'], '<I' if arch=='arm64' else '<B'),
@@ -142,8 +167,8 @@ class MachoCases(macho.Followup):
                 reference = self.link(arch, inputs, flags, reference=True)
                 warm = self.link(arch, inputs, [*flags, '--stats'], cache=True)
                 fresh = self.link(arch, inputs, flags)
-                self.assertEqual(selector_shape(warm), selector_shape(reference))
-                self.assertEqual(selector_shape(warm), selector_shape(fresh))
+                self.assertEqual(selector_signature(self, warm), selector_signature(self, reference))
+                self.assertEqual(selector_signature(self, warm), selector_signature(self, fresh))
 
     def test_f98_metadata_activation_and_archive_order(self):
         for arch in macho.ARCHES:
