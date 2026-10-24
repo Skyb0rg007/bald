@@ -236,8 +236,9 @@ pub fn decode_rows(bytes: &[u8], id: usize) -> Option<Vec<Row>> {
         let len = u64::from_le_bytes(c.array()?);
         let key = c.blob()?.to_vec();
         let name = c.blob()?.to_vec();
-        let mut definitions = Vec::new();
-        for _ in 0..c.count(20)? {
+        let count = c.count(20)?;
+        let mut definitions = Vec::with_capacity(count);
+        for _ in 0..count {
             definitions.push((
                 u128::from_le_bytes(c.array()?),
                 u32::from_le_bytes(c.array()?),
