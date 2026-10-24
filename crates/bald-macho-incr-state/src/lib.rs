@@ -277,32 +277,30 @@ impl IncrState {
             objects.extend_from_slice(&name(&object.name));
             objects.extend_from_slice(&((atoms.len() / ATOM) as u32).to_le_bytes());
             objects.extend_from_slice(&(object.atoms.len() as u32).to_le_bytes());
-            let known: Vec<u32> = (object.refs.iter())
-                .filter_map(|name| index_of.get(name.as_str()).copied())
-                .collect();
-            objects.extend_from_slice(&((refs.len() / REF) as u32).to_le_bytes());
-            objects.extend_from_slice(&(known.len() as u32).to_le_bytes());
-            for index in known {
+            let start = refs.len() / REF;
+            objects.extend_from_slice(&(start as u32).to_le_bytes());
+            for index in (object.refs.iter()).filter_map(|name| index_of.get(name.as_str())) {
                 refs.extend_from_slice(&index.to_le_bytes());
             }
+            objects.extend_from_slice(&((refs.len() / REF - start) as u32).to_le_bytes());
             objects.extend_from_slice(&((defs.len() / DEF) as u32).to_le_bytes());
             objects.extend_from_slice(&(defined.len() as u32).to_le_bytes());
             for index in defined {
                 defs.extend_from_slice(&index.to_le_bytes());
             }
-            let used: Vec<u64> = (object.refs.iter())
-                .filter_map(|name| {
-                    let index = *import_of.get(name.as_str())?;
-                    let weak = object.weak_refs.binary_search(name).is_ok();
-                    has_weak_import_refs |= weak;
-                    Some(u64::from(index) | (u64::from(weak) << 32))
-                })
-                .collect();
-            objects.extend_from_slice(&((import_refs.len() / IMPORT_REF) as u32).to_le_bytes());
-            objects.extend_from_slice(&(used.len() as u32).to_le_bytes());
-            for index in used {
+            let start = import_refs.len() / IMPORT_REF;
+            objects.extend_from_slice(&(start as u32).to_le_bytes());
+            for index in (object.refs.iter()).filter_map(|name| {
+                let index = *import_of.get(name.as_str())?;
+                let weak = object.weak_refs.binary_search(name).is_ok();
+                has_weak_import_refs |= weak;
+                Some(u64::from(index) | (u64::from(weak) << 32))
+            }) {
                 import_refs.extend_from_slice(&index.to_le_bytes());
             }
+            objects.extend_from_slice(
+                &((import_refs.len() / IMPORT_REF - start) as u32).to_le_bytes(),
+            );
             objects.extend_from_slice(&((weak_copies.len() / WEAK_COPY) as u32).to_le_bytes());
             objects.extend_from_slice(&(held.len() as u32).to_le_bytes());
             for entry in held {

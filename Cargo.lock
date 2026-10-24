@@ -5644,6 +5644,7 @@ name = "bald-macho-incr-state"
 version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-bumpalloc",
  "bald-macho-incr-slots-state",
  "rustc-hash",
  "twox-hash",
