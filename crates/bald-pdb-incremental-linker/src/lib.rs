@@ -43,7 +43,7 @@ const S_SECTION: u16 = 0x1136;
 const S_COFFGROUP: u16 = 0x1137;
 
 /// A module stream's symbol records, after its signature.
-fn records(stream: &[u8], symbols_size: usize) -> Result<Vec<Vec<u8>>> {
+fn records(stream: &[u8], symbols_size: usize) -> Result<Vec<&[u8]>> {
     let symbols = stream
         .get(4..symbols_size)
         .context("truncated linker module")?;
@@ -55,8 +55,7 @@ fn records(stream: &[u8], symbols_size: usize) -> Result<Vec<Vec<u8>>> {
         out.push(
             symbols
                 .get(at..at + len)
-                .context("truncated linker symbol")?
-                .to_vec(),
+                .context("truncated linker symbol")?,
         );
         at += len;
     }
@@ -110,7 +109,7 @@ pub fn linker_stream(
                 let Some(header) = headers.get((number - 1) * 40..number * 40) else {
                     continue;
                 };
-                let mut record = record.clone();
+                let mut record = record.to_vec();
                 // Its RVA, length and characteristics.
                 for (to, from) in [(8, 12), (12, 8), (16, 36)] {
                     record[to..to + 4].copy_from_slice(&header[from..from + 4]);
@@ -122,7 +121,7 @@ pub fn linker_stream(
                 if headers.is_some_and(|h| usize::from(section) > h.headers.len() / 40) {
                     continue;
                 }
-                let mut record = record.clone();
+                let mut record = record.to_vec();
                 let mut end = offset + size;
                 for &(at_section, at, old, resized) in sizes {
                     if at_section == section && offset <= at && end == at + old {
@@ -132,7 +131,7 @@ pub fn linker_stream(
                 put32(&mut record, 4, end - offset);
                 new.push(record);
             }
-            _ => new.push(record.clone()),
+            _ => new.push(record.to_vec()),
         }
     }
     if let Some(headers) = headers {
@@ -266,7 +265,7 @@ mod tests {
         .unwrap();
         let records = records(&new, size as usize).unwrap();
         assert_eq!(records.len(), 2);
-        assert_eq!(u16_at(&records[1], 4).unwrap(), 2);
+        assert_eq!(u16_at(records[1], 4).unwrap(), 2);
         assert_eq!(&records[1][20..20 + names[0].1.len()], names[0].1);
     }
 

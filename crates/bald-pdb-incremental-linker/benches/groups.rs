@@ -3,10 +3,18 @@ use bald_pdb_incremental_linker::linker_stream;
 use bald_pdb_model::CoffGroup;
 use std::{hint::black_box, time::Instant};
 
-fn group(i: usize) -> CoffGroup {
+fn group(i: usize, long: bool) -> CoffGroup {
     CoffGroup {
         section: (1 + i % 3) as u16,
-        name: format!(".text$group{i:08}").into_bytes(),
+        name: format!(
+            "{}.text$group{i:08}",
+            if long {
+                "section".repeat(36)
+            } else {
+                String::new()
+            }
+        )
+        .into_bytes(),
         characteristics: ((i % 2) as u32) << 29,
         offset: (i * 32) as u32,
         size: 16,
@@ -19,6 +27,7 @@ fn main() {
     let old: usize = fields[0].parse().unwrap();
     let incoming: usize = fields[1].parse().unwrap();
     let shape = fields[2];
+    let long = fields.get(3) == Some(&"long");
     let iterations: usize = args[2].parse().unwrap();
     let mut stream = 4u32.to_le_bytes().to_vec();
     for number in 1..=3u16 {
@@ -34,7 +43,7 @@ fn main() {
         } else {
             i * 7919 % old
         };
-        bald_pdb_linker::group_record(&mut stream, &group(key)).unwrap();
+        bald_pdb_linker::group_record(&mut stream, &group(key, long)).unwrap();
     }
     let size = stream.len();
     stream.extend_from_slice(&[0xa5; 259]);
@@ -46,7 +55,7 @@ fn main() {
                 "mixed" if old != 0 && i % 2 == 0 => i * 7919 % old,
                 _ => old + i,
             };
-            let mut g = group(key);
+            let mut g = group(key, long);
             g.offset += 8;
             g.size = 24;
             g
