@@ -115,6 +115,9 @@ pub fn build_definitions(
                     parent_name_offsets: node
                         .parents
                         .iter()
+                        // LLD accepts dependencies for script validation but
+                        // does not serialize them into version definitions.
+                        .filter(|_| !script.lld)
                         .rev()
                         .filter_map(|parent| name_offsets.get(parent.as_str()).copied())
                         .collect(),
@@ -431,6 +434,27 @@ fn intern_requirement<'link>(
 mod tests {
     use super::{GlobalId, VERSYM_HIDDEN, build_definitions};
     use rustc_hash::FxHashMap;
+
+    #[test]
+    fn only_gnu_serializes_version_dependencies() {
+        for lld in [false, true] {
+            let script =
+                bald_version_script::VersionScript::parse_with("V1 {}; V2 {} V1;", lld).unwrap();
+            let definitions = build_definitions(
+                &mut vec![0],
+                Some(&script),
+                "test.so",
+                Vec::new(),
+                &FxHashMap::default(),
+                false,
+            )
+            .unwrap();
+            assert_eq!(
+                definitions.records[2].parent_name_offsets.len(),
+                usize::from(!lld)
+            );
+        }
+    }
 
     /// A GNU-mode executable's `.symver` versions become version
     /// definitions after a base record, first-defined global first.
