@@ -27,15 +27,20 @@ impl<T> RaggedTable<T> {
         lengths: impl IntoIterator<Item = usize>,
         mut create: impl FnMut(usize, usize) -> T,
     ) -> Self {
-        let lengths: Vec<usize> = lengths.into_iter().collect();
-        let total = lengths.iter().sum();
-        let mut starts = Vec::with_capacity(lengths.len() + 1);
-        let mut entries = Vec::with_capacity(total);
-        for (row, length) in lengths.into_iter().enumerate() {
-            starts.push(entries.len());
-            entries.extend((0..length).map(|column| create(row, column)));
+        // Collect the prefix offsets directly, without retaining another
+        // allocation of lengths. Consume all lengths before creating entries.
+        let lengths = lengths.into_iter();
+        let mut starts = Vec::with_capacity(lengths.size_hint().0.saturating_add(1));
+        let mut total = 0;
+        for length in lengths {
+            starts.push(total);
+            total += length;
         }
-        starts.push(entries.len());
+        starts.push(total);
+        let mut entries = Vec::with_capacity(total);
+        for (row, range) in starts.windows(2).enumerate() {
+            entries.extend((0..range[1] - range[0]).map(|column| create(row, column)));
+        }
         Self {
             starts: starts.into_boxed_slice(),
             entries,
