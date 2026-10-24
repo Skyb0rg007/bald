@@ -125,11 +125,7 @@ fn push_member(out: &mut Vec<u8>, name: &str, body: &[u8], file: bool) -> Result
         let mode: &[u8] = if file { b"644" } else { b"0" };
         header[40..40 + mode.len()].copy_from_slice(mode);
     }
-    let size = body.len().to_string();
-    if size.len() > 10 {
-        bail!("PE import-library member exceeds the archive size field");
-    }
-    header[48..48 + size.len()].copy_from_slice(size.as_bytes());
+    size_field(&mut header[48..58], body.len())?;
     header[58] = b'`';
     header[59] = b'\n';
     out.extend_from_slice(&header);
@@ -138,4 +134,51 @@ fn push_member(out: &mut Vec<u8>, name: &str, body: &[u8], file: bool) -> Result
         out.push(b'\n');
     }
     Ok(())
+}
+
+fn size_field(field: &mut [u8], mut size: usize) -> Result<()> {
+    let mut digits = [0; 10];
+    let mut start = digits.len();
+    loop {
+        if start == 0 {
+            bail!("PE import-library member exceeds the archive size field");
+        }
+        start -= 1;
+        digits[start] = b'0' + (size % 10) as u8;
+        size /= 10;
+        if size == 0 {
+            break;
+        }
+    }
+    field[..digits.len() - start].copy_from_slice(&digits[start..]);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn decimal_sizes_match_archive_text_at_digit_boundaries() {
+        let mut sizes = vec![0, usize::MAX];
+        let mut power = 1usize;
+        while let Some(next) = power.checked_mul(10) {
+            sizes.extend([power - 1, power, power + 1]);
+            power = next;
+        }
+        sizes.extend([power - 1, power, power + 1]);
+        for size in sizes {
+            let mut field = [b' '; 10];
+            let result = super::size_field(&mut field, size);
+            let expected = size.to_string();
+            if expected.len() > field.len() {
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "PE import-library member exceeds the archive size field"
+                );
+                assert_eq!(field, [b' '; 10]);
+            } else {
+                result.unwrap();
+                assert_eq!(field.as_slice(), format!("{size:<10}").as_bytes());
+            }
+        }
+    }
 }

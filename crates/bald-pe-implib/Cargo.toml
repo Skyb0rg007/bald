@@ -17,3 +17,7 @@ bald-pe-write-types = { path = "../bald-pe-write-types" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "import_library"
+harness = false
