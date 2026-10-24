@@ -39,17 +39,31 @@ pub fn replay_script_section(
     };
     let mut out = ReplayOut::default();
     let mut rel = 0u64;
-    let mut fill: Option<&Vec<u8>> = None;
+    let lld = plan.input_policy & 0x80 != 0;
+    // LLD applies the last FILL to every hole, including earlier holes.
+    let mut fill = lld
+        .then(|| {
+            plan.items.iter().rev().find_map(|item| match item {
+                ScriptItem::Fill { pattern } if !pattern.is_empty() => Some(pattern),
+                _ => None,
+            })
+        })
+        .flatten();
     let pad = |from: u64, to: u64, fill: &Option<&Vec<u8>>, out: &mut ReplayOut| {
         if to <= from {
             return;
         }
         if let Some(pattern) = fill {
+            let mut pattern = (*pattern).clone();
+            if lld && !pattern.is_empty() {
+                let phase = from as usize % pattern.len();
+                pattern.rotate_left(phase);
+            }
             out.fills.push(ScriptWrite {
                 out_sec: plan.out_sec,
                 offset: from,
                 len: to - from,
-                pattern: (*pattern).clone(),
+                pattern,
             });
         }
     };
@@ -151,7 +165,11 @@ pub fn replay_script_section(
                     cb(id, add(sec_addr, rel)?);
                 }
             }
-            ScriptItem::Fill { ref pattern } => fill = Some(pattern),
+            ScriptItem::Fill { ref pattern } => {
+                if !lld {
+                    fill = Some(pattern);
+                }
+            }
             ScriptItem::Synthetic { name } => {
                 let Some(made) = linker_made.iter().find(|m| m.name == name) else {
                     continue;

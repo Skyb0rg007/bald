@@ -73,6 +73,62 @@ class ThirdTen(f.Scripts):
                 cwd=self.root,env=self.env,capture_output=True,text=True,timeout=10)
             self.assertNotEqual(p.returncode,0)
 
+    def test_F181_fill_spelling_and_repetition(self):
+        expressions = ['0x90', '0x0090', '0Xabc', '(0x1234)', '+(0x1234)',
+                       '/*leading*/0x12/*trailing*/', '0x123456789abcdef01234',
+                       '+((0x000123456789abcdef01234))', '0x90+0', '0x90|0',
+                       '144', '-0x90', '~0x90', '0x10K', '1?0x12:0x34']
+        for lld in (False, True):
+            for expression in expressions:
+                # LLD constrains integer fill values to 32 bits.
+                if lld and len(expression.replace('(', '').replace(')', '').replace('+','')) > 18:
+                    continue
+                for body in (f'BYTE(0xaa); . += 17; }} = {expression}',
+                             f'BYTE(0xaa); FILL({expression}); . += 17; }}'):
+                    if lld and ('-0x90' == expression or '~0x90' == expression or '0x10K' == expression or (body.endswith(expression) and expression not in ['0x90','0x0090','0Xabc','144'])):
+                        continue
+                    script = ('SECTIONS { .text 0x400000 : { *(.text) } .probe : { ' + body +
+                              ' .tail : { BYTE(0xbb); } }')
+                    for partial in (False, True):
+                        with self.subTest(lld=lld, expression=expression, body=body, partial=partial):
+                            expected = self.snapshot(script, lld, True, partial)
+                            self.assertEqual(self.snapshot(script, lld, False, partial), expected)
+
+    def test_F181_big_endian_pattern_order(self):
+        import struct
+        import os
+        (self.root/'ppc.s').write_text('.text\n.globl _start\n_start: blr\n')
+        self.run_tool(os.environ.get('CLANG','clang'),'--target=powerpc64-linux-gnu','-c','ppc.s','-o','ppc.o')
+        text='SECTIONS { .text 0x10000 : { *(.text) } .probe : { BYTE(0xaa); FILL(0x1234); . += 17; } }'
+        def payload():
+            data=(self.root/'image').read_bytes()
+            self.assertEqual(data[5],2)
+            off=struct.unpack_from('>Q',data,40)[0]
+            size,count,names=struct.unpack_from('>HHH',data,58)
+            rows=[struct.unpack_from('>IIQQQQIIQQ',data,off+i*size) for i in range(count)]
+            strings=rows[names];strings=data[strings[4]:strings[4]+strings[5]]
+            row=next(r for r in rows if strings[r[0]:].split(b'\0',1)[0]==b'.probe')
+            return data[row[4]:row[4]+row[5]]
+        for partial in (False,True):
+            flags=['-r'] if partial else []
+            self.link(text,*flags,lld=True,reference=True,objects=('ppc.o',))
+            expected=payload()
+            self.link(text,*flags,lld=True,objects=('ppc.o',))
+            self.assertEqual(payload(),expected)
+            self.link(text,*flags,objects=('ppc.o',))
+            self.assertEqual(payload(),b'\xaa'+(b'\x12\x34'*9)[:17])
+
+    def test_F181_unaligned_sections_and_fill_resets(self):
+        for lld in (False,True):
+            for address in range(0x500001,0x500005):
+                for prefix in (1,3,5):
+                    for trailer in ('','=0x90'):
+                        body='BYTE(0xaa);'*prefix+' . += 3; FILL(0x1234); . += 7; BYTE(0xbb); FILL(0xaabbcc); . += 9;'
+                        text='SECTIONS { .text 0x400000 : { *(.text) } .probe '+hex(address)+' : { '+body+' } '+trailer+' }'
+                        with self.subTest(lld=lld,address=address,prefix=prefix,trailer=trailer):
+                            expected=self.snapshot(text,lld,True)
+                            self.assertEqual(self.snapshot(text,lld,False),expected)
+
 
 
 def load_tests(loader, tests, pattern):

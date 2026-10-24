@@ -400,13 +400,9 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(a)
     }
 
-    /// A fill pattern. GNU ld takes its width from the literal: `=0x90` is
-    /// one byte of padding, `=0x9090` two, and anything computed is four.
     fn fill_value(&mut self) -> Result<Fill> {
         self.skip_ws();
         let start = self.pos;
-        // Read a hex literal as bytes before the integer expression scanner:
-        // GNU fills have no machine-word width limit.
         let mut open = 0;
         while self.eat("(") || self.eat("+") {
             open += usize::from(self.src[self.pos - 1] == b'(');
@@ -425,7 +421,8 @@ impl<'a> ExprParser for Parser<'a> {
                 .src
                 .get(self.pos)
                 .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
-            if digits > 0
+            if !self.st.lld
+                && digits > 0
                 && closed
                 && self.peek_binop().is_none()
                 && self.peek() != Some(b'?')
@@ -458,6 +455,9 @@ impl<'a> ExprParser for Parser<'a> {
             },
         )
         .map_err(|m| format!("fill value: {m}"))?;
+        if self.st.lld && value > u64::from(u32::MAX) {
+            return Err("fill value exceeds 32 bits".into());
+        }
         let bytes = value.to_be_bytes()[4..].to_vec();
         Ok(Fill { bytes })
     }

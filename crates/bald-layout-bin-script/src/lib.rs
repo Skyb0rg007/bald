@@ -588,7 +588,8 @@ pub fn apply_script_order(
                     id: d.id,
                     size: d.size,
                 }),
-                SecCommand::Fill(f) => items.push(fill_item(&f.bytes)),
+                SecCommand::Fill(f) if !lld || os.fill.is_none() => items.push(fill_item(&f.bytes)),
+                SecCommand::Fill(_) => {}
                 SecCommand::Input(spec) => {
                     if let Some(name) = own.take_if(|name| name.starts_with(b".rel")) {
                         items.push(ScriptItem::Synthetic { name });
@@ -679,7 +680,8 @@ pub fn apply_script_order(
             .any(|group| matches!(group, ScriptOrderGroup::Sorted(_)));
         plans.push(ScriptSecPlan {
             address_sensitive,
-            input_policy: (u8::from(sorted_backend) << 6)
+            input_policy: (u8::from(lld) << 7)
+                | (u8::from(sorted_backend) << 6)
                 | u8::from(os.noload)
                 | (u8::from(kept_inputs) << 1)
                 | property_input_policy
@@ -797,7 +799,6 @@ fn order_link_order_items(
     }
     Ok(())
 }
-
 fn fill_item(bytes: &[u8]) -> ScriptItem {
     ScriptItem::Fill {
         pattern: bytes.to_vec(),
