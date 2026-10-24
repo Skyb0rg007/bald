@@ -1,7 +1,7 @@
-//! Exercise the Linux ARM libc scanner beside inaccessible pages.
-#![cfg(all(target_os = "linux", target_arch = "aarch64"))]
+//! Exercise name scanning and hashing beside inaccessible Linux pages.
+#![cfg(target_os = "linux")]
 
-use bald_input_name::{c_str, find_nul};
+use bald_input_name::{NameHashContext, c_str, c_str_hash2, find_nul, name_confirm};
 
 #[test]
 fn terminated_and_unterminated_names_stop_at_the_mapping_boundary() {
@@ -37,6 +37,8 @@ fn terminated_and_unterminated_names_stop_at_the_mapping_boundary() {
     // SAFETY: this uniquely borrowed middle two pages is now readable and writable.
     let bytes = unsafe { std::slice::from_raw_parts_mut(middle, page * 2) };
     let end = bytes.len();
+    let context = NameHashContext::default();
+    let keys = context.keys();
     bytes.fill(b'x');
     for terminated in [true, false] {
         bytes[end - 1] = if terminated { 0 } else { b'x' };
@@ -45,6 +47,11 @@ fn terminated_and_unterminated_names_stop_at_the_mapping_boundary() {
             let expected = if terminated && len > 0 { len - 1 } else { len };
             assert_eq!(c_str(suffix, 0), &suffix[..expected]);
             assert_eq!(find_nul(suffix), (expected < len).then_some(expected));
+            if len <= 1024 || len.is_multiple_of(4096) || len == end {
+                let (name, _, confirm) = c_str_hash2(keys, suffix, 0);
+                assert_eq!(name, &suffix[..expected]);
+                assert_eq!(confirm, name_confirm(keys, name));
+            }
         }
     }
 }

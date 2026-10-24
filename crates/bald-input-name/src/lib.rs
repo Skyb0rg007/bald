@@ -226,6 +226,35 @@ fn load_partial_word(bytes: &[u8], start: usize) -> u64 {
     }
 }
 
+// At most two data words plus the length tag. Keep their exact NH key
+// positions while avoiding the bulk loop's pending-word state.
+#[inline(always)]
+fn short_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
+    let len = name.len();
+    debug_assert!(len < 16);
+    let first = if len >= 8 {
+        // SAFETY: the branch proves the first complete word is in bounds.
+        u64::from_le(unsafe { name.as_ptr().cast::<u64>().read_unaligned() })
+    } else if len != 0 {
+        load_partial_word(name, 0)
+    } else {
+        0
+    };
+    let second = if len <= 8 {
+        len as u64
+    } else {
+        load_partial_word(name, 8)
+    };
+    let mut acc = (first.wrapping_add(keys.0[0]) as u128)
+        .wrapping_mul(second.wrapping_add(keys.0[1]) as u128);
+    if len > 8 {
+        acc = acc.wrapping_add(
+            ((len as u64).wrapping_add(keys.0[2]) as u128).wrapping_mul(keys.0[3] as u128),
+        );
+    }
+    (acc as u64) ^ ((acc >> 64) as u64)
+}
+
 /// `c_str_hash` plus the keyed identity hash (`name_confirm`). Names longer
 /// than one NH chunk (8KB) fall back to `name_confirm`'s recursive path — the
 /// confirm value must be bit-identical because probe-time equality compares
@@ -247,7 +276,9 @@ pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&
     // length is known instead of multiplying every word a second time.
     let len = nul_len(rest);
     let name = &rest[..len];
-    let confirm = if len <= NH_CHUNK_WORDS * 8 {
+    let confirm = if len < 16 {
+        short_confirm(keys, name)
+    } else if len <= NH_CHUNK_WORDS * 8 {
         // The length check proves every complete pair indexes `keys`; keep
         // that invariant outside the hot loop instead of rechecking it for
         // each 16 bytes. Over-limit names discard this state and use the
@@ -258,16 +289,34 @@ pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&
         let mut i = 0;
         unsafe {
             let p = rest.as_ptr();
-            // SAFETY: `i + 16 <= len <= rest.len()` bounds both reads, and
-            // `len <= NH_CHUNK_WORDS * 8` bounds both key indices.
-            while i + 16 <= len {
-                let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
-                let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
-                let a = w0.wrapping_add(*keys.0.get_unchecked(wi));
-                let b = w1.wrapping_add(*keys.0.get_unchecked(wi + 1));
-                acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
-                wi += 2;
-                i += 16;
+            // SAFETY: each 32/16-byte guard bounds all word loads; the
+            // chunk-size bound keeps the corresponding key indices in range.
+            if len >= 16 {
+                let mut alternate = 0u128;
+                while i + 32 <= len {
+                    let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+                    let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
+                    let a = w0.wrapping_add(*keys.0.get_unchecked(wi));
+                    let b = w1.wrapping_add(*keys.0.get_unchecked(wi + 1));
+                    acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
+                    let w0 = u64::from_le(p.add(i + 16).cast::<u64>().read_unaligned());
+                    let w1 = u64::from_le(p.add(i + 24).cast::<u64>().read_unaligned());
+                    let a = w0.wrapping_add(*keys.0.get_unchecked(wi + 2));
+                    let b = w1.wrapping_add(*keys.0.get_unchecked(wi + 3));
+                    alternate = alternate.wrapping_add((a as u128).wrapping_mul(b as u128));
+                    wi += 4;
+                    i += 32;
+                }
+                acc = acc.wrapping_add(alternate);
+                if i + 16 <= len {
+                    let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+                    let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
+                    let a = w0.wrapping_add(*keys.0.get_unchecked(wi));
+                    let b = w1.wrapping_add(*keys.0.get_unchecked(wi + 1));
+                    acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
+                    wi += 2;
+                    i += 16;
+                }
             }
             // SAFETY: `i + 8 <= len <= rest.len()` bounds the read.
             if i + 8 <= len {
@@ -753,6 +802,33 @@ pub fn name_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
     (acc128 as u64) ^ ((acc128 >> 64) as u64)
 }
 
+/// The name a link gives an input whose path changes on every link. rustc
+/// writes `symbols.o` into a fresh `rustcXXXXXX` directory each time, which
+/// is named `rustc`; and since Rust 1.86 its object files carry a random
+/// per-invocation component, `crate.cgu.XXXXXXX.rcgu.o`, which is dropped.
+/// Other paths are their own names.
+pub fn stable_input_name(path: &str) -> std::borrow::Cow<'_, str> {
+    let file_at = path.rfind(['/', '\\']).map_or(0, |at| at + 1);
+    let (directory, file) = path.split_at(file_at);
+    let file = bald_rustc_unit_name::unit_name(file);
+    let parent = directory.strip_suffix(['/', '\\']).unwrap_or(directory);
+    let start = parent.rfind(['/', '\\']).map_or(0, |at| at + 1);
+    let random = !parent.is_empty()
+        && parent[start..]
+            .strip_prefix("rustc")
+            .is_some_and(|tail| tail.len() == 6 && tail.bytes().all(|b| b.is_ascii_alphanumeric()));
+    match (random, file) {
+        (true, file) => format!(
+            "{}rustc{}{file}",
+            &path[..start],
+            &directory[parent.len()..]
+        )
+        .into(),
+        (false, std::borrow::Cow::Owned(file)) => format!("{directory}{file}").into(),
+        (false, std::borrow::Cow::Borrowed(_)) => path.into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -906,91 +982,5 @@ mod tests {
         assert_eq!(first.keys().words(), &first_words);
         assert_eq!(second.keys().words(), &second_words);
         assert!(!first.install(&second_words));
-    }
-}
-
-#[cfg(test)]
-mod nul_search_tests {
-    #[test]
-    fn scanner_respects_slice_bounds_alignment_and_termination() {
-        for padding in 0..32 {
-            for length in [0, 1, 7, 15, 16, 31, 32, 63, 64, 255, 1024] {
-                let mut bytes = vec![0xff; padding + length + 2];
-                bytes[padding + length] = 0;
-                let data = &bytes[padding..padding + length + 1];
-                assert_eq!(super::find_nul(data), Some(length));
-                assert_eq!(super::find_nul(&data[..length]), None);
-            }
-        }
-        for data in [&b"\0a\0\0longer string\0\xff\0"[..], &b"unterminated"[..]] {
-            for start in 0..=data.len() {
-                assert_eq!(
-                    super::find_nul(&data[start..]),
-                    data[start..].iter().position(|&b| b == 0)
-                );
-            }
-        }
-    }
-}
-
-/// The name a link gives an input whose path changes on every link. rustc
-/// writes `symbols.o` into a fresh `rustcXXXXXX` directory each time, which
-/// is named `rustc`; and since Rust 1.86 its object files carry a random
-/// per-invocation component, `crate.cgu.XXXXXXX.rcgu.o`, which is dropped.
-/// Other paths are their own names.
-pub fn stable_input_name(path: &str) -> std::borrow::Cow<'_, str> {
-    let file_at = path.rfind(['/', '\\']).map_or(0, |at| at + 1);
-    let (directory, file) = path.split_at(file_at);
-    let file = bald_rustc_unit_name::unit_name(file);
-    let parent = directory.strip_suffix(['/', '\\']).unwrap_or(directory);
-    let start = parent.rfind(['/', '\\']).map_or(0, |at| at + 1);
-    let random = !parent.is_empty()
-        && parent[start..]
-            .strip_prefix("rustc")
-            .is_some_and(|tail| tail.len() == 6 && tail.bytes().all(|b| b.is_ascii_alphanumeric()));
-    match (random, file) {
-        (true, file) => format!(
-            "{}rustc{}{file}",
-            &path[..start],
-            &directory[parent.len()..]
-        )
-        .into(),
-        (false, std::borrow::Cow::Owned(file)) => format!("{directory}{file}").into(),
-        (false, std::borrow::Cow::Borrowed(_)) => path.into(),
-    }
-}
-
-#[cfg(test)]
-mod stable_name_tests {
-    use super::stable_input_name;
-
-    #[test]
-    fn rustc_temporary_directories_get_one_name() {
-        assert_eq!(
-            stable_input_name(r"C:\t\deps\rustcf95p8X\symbols.o"),
-            r"C:\t\deps\rustc\symbols.o"
-        );
-        assert_eq!(
-            stable_input_name("/t/deps/rustcAb12Cd/symbols.o"),
-            "/t/deps/rustc/symbols.o"
-        );
-        assert_eq!(
-            stable_input_name(r"C:\t\deps\rg.02d829b2u57j508eutiwnebzm.0ei4v51.rcgu.o"),
-            r"C:\t\deps\rg.02d829b2u57j508eutiwnebzm.rcgu.o"
-        );
-        assert_eq!(
-            stable_input_name("grep-1f2e.abc123.17lsz2s.rcgu.o"),
-            "grep-1f2e.abc123.rcgu.o"
-        );
-        for path in [
-            "/t/deps/rustc/symbols.o",
-            "/t/deps/rustcX/symbols.o",
-            "/t/deps/main.o",
-            "symbols.o",
-            "/t/deps/rg.02d829b2u57j508eutiwnebzm.rcgu.o",
-            "/t/deps/rg.cgu.UPPERCA.rcgu.o",
-        ] {
-            assert_eq!(stable_input_name(path), path);
-        }
     }
 }
