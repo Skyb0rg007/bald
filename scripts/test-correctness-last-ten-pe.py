@@ -90,7 +90,7 @@ class ImportContracts(edges.Edges):
         for symbol in ('api', '__imp_api'):
             obj = self.entry(extra='.data\n.quad ' + symbol + '\n' + self.debug(symbol))
             for binary in (BINARY, edges.reference_lld('lld-link')):
-                image, dump = self.pdb('merged-debug', [obj, self.imp()], '/merge:.rdata=.data', '/merge:.text=.code', binary=binary)
+                image, dump = self.pdb('merged-debug', [obj, self.imp()], '/merge:.rdata=.data', '/merge:.rdata=.rdata', binary=binary)
                 rva = int.from_bytes(image.section(b'.data')[:8], 'little') - image.base
                 number, offset = image.coordinate(rva)
                 self.assertRegex(dump, rf'`v`\s+type = .*addr = {number:04d}:{offset:04d}')
@@ -135,6 +135,40 @@ class FoldContracts(symbols.CoffSymbols):
                 self.assertEqual((a,b,c,d), (a,a,a+1,a+1))
                 self.assertEqual(a % max(alignments), 0)
             self.link([*objects, refs], ['/opt:icf', '/incremental'], cache=True)
+
+    def test_f203_relocation_equivalence_association_and_member_edits(self):
+        target = self.object('target', [('.data',b'\x2a',symbols.DATA,[])], [('target',0,1,2)])
+        def member(i, alignment, associated):
+            aux = bytearray(18); struct.pack_into('<I',aux,0,16); struct.pack_into('<H',aux,12,1); aux[14] = 2
+            assoc = bytearray(18); struct.pack_into('<I',assoc,0,8); struct.pack_into('<H',assoc,12,1); assoc[14] = 5
+            chars = (symbols.TEXT & ~0xf00000) | (alignment.bit_length()<<20) | 0x1000
+            return self.object(f'equiv{i}', [('.text$f',b'\x90'*8+bytes(8),chars,[(8,4,1)])]+([('.rdata$a',b'assoc!!!',symbols.READ|0x1000,[])] if associated else []),
+                               [('.text$f',0,1,3,aux),(f'f{i}',0,1,2),(f'inside{i}',1,1,2),
+                                ('target',0,0,2)]+([('.rdata$a',0,2,3,assoc)] if associated else []))
+        refs = self.object('equiv-refs',[('.rdata',bytes(32),symbols.READ,[(8*i,i,1) for i in range(4)])],
+                           [(name,0,0,2) for name in ('f0','f1','inside0','inside1')])
+        for section_align in (512,4096):
+            for associated,aligns in [(a,b) for a in (False,True) for b in ((1,64),(64,1),(16,16))]:
+                a,b = member(0,aligns[0],associated),member(1,aligns[1],associated)
+                extra = member(2,256,associated)
+                for included in (False,True,False):
+                    inputs = [self.entry,target,a,b,refs]+([extra] if included else [])
+                    for reference,cached in ((True,False),(False,False),(False,True)):
+                        image = self.link(inputs,['/opt:icf','/incremental',f'/align:{section_align}','/merge:.text=.code'],reference=reference,cache=cached)
+                        first,second,inside0,inside1 = struct.unpack('<4Q',image.sections['.rdata'][1][:32])
+                        self.assertEqual((inside0,inside1),(first+1,second+1))
+                        if not associated:
+                            self.assertEqual(first,second)
+                            self.assertEqual(first % max(*aligns,256 if included else 1),0)
+                        else:
+                            self.assertEqual(first % aligns[0],0)
+                            self.assertEqual(second % aligns[1],0)
+                        rva,code = image.sections['.code']
+                        for pointer in (first,second):
+                            at = pointer-image.base-rva
+                            self.assertEqual(code[at:at+8],b'\x90'*8)
+                            self.assertEqual(struct.unpack_from('<Q',code,at+8)[0],image.address('.data'))
+
 
 if __name__ == '__main__':
     unittest.main()
