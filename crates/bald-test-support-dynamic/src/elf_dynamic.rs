@@ -3,7 +3,6 @@ use std::process::Command;
 
 use crate::elf_core::{TestDir, output_ok};
 use crate::elf_libc::bald_as_ld;
-use crate::elf_tools::available;
 
 /// Build a shared library with bald (via gcc -B), returning its path.
 pub fn bald_shared_lib(
@@ -90,10 +89,14 @@ int read_tunable(void) { return tunable; }      /* intra-library data ref */
     )
 }
 
-/// Is clang installed and is its gold LTO plugin (LLVMgold.so) present? Only
-/// then can we exercise the raw-bitcode LTO path.
+/// Query clang's own gold plugin so extracted SDKs exercise raw-bitcode LTO.
 pub fn clang_llvmgold_available() -> bool {
-    available("clang") && glob_first("/usr/lib/llvm-*/lib/LLVMgold.so").is_some()
+    Command::new("clang")
+        .arg("-print-file-name=LLVMgold.so")
+        .output()
+        .is_ok_and(|out| {
+            out.status.success() && Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file()
+        })
 }
 
 /// First path matching a single `*` glob in the parent directory, if any.
