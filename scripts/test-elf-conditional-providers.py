@@ -98,6 +98,35 @@ class ConditionalProviders(unittest.TestCase):
                         if found[0]:
                             self.assertIn('foo', (self.root / 'why.txt').read_text())
 
+    def test_dependency_cycle_and_archive_activated_provider(self):
+        # user -> provider -> user is an actual DT_NEEDED cycle. The archive
+        # introduces activation's only demand after both conditional providers.
+        self.tool([GNU, '-shared', '-soname', 'libprovider.so', 'provider.o',
+                   '--no-as-needed', 'libuser.so', '-o', 'libprovider.so'])
+        self.obj('activation', '.text\n.globl activation\n.type activation,@function\n'
+                 'activation: mov $42,%eax; ret\n')
+        self.tool([GNU, '-shared', '-soname', 'libactivation.so', 'activation.o', '-o', 'libactivation.so'])
+        self.obj('member', '.text\n.globl foo\n.type foo,@function\nfoo: jmp activation@PLT\n'
+                 '.globl extracted\n.set extracted,23\n')
+        self.tool(['ar', 'rcs', 'libmember.a', 'member.o'])
+        self.obj('main', '.text\n.globl _start\n_start: call user@PLT\n'
+                 'mov %eax,%edi; mov $60,%eax; syscall\n')
+        for grouped in [False, True]:
+            for order in [['libprovider.so', 'libactivation.so'], ['libactivation.so', 'libprovider.so']]:
+                tail = ['--as-needed', *order, 'libmember.a']
+                if grouped:
+                    tail = ['--start-group', *tail, '--end-group']
+                args = ['--dynamic-linker=/lib64/ld-linux-x86-64.so.2', 'main.o', 'libuser.so', *tail, '-o', 'out']
+                # An ungrouped GNU link can reject a provider encountered too
+                # early; compare rejection too, without pretending it ran.
+                results = []
+                for driver in [GNU, BINARY]:
+                    p = subprocess.run(list(map(str, [driver, *([] if driver == GNU else ['--no-fork', '--threads=1']), *args])),
+                        cwd=self.root, env=self.env, capture_output=True, text=True, timeout=30)
+                    self.assertNotIn('panicked', p.stderr)
+                    results.append((p.returncode == 0, self.observation() if p.returncode == 0 else None))
+                self.assertEqual(*results, (grouped, order))
+
     def test_another_retained_shadow_still_suppresses_extraction(self):
         self.obj('second', '.text\n.globl foo\n.type foo,@function\nfoo: mov $11,%eax; ret\n')
         self.tool([GNU, '-shared', '-soname', 'libsecond.so', 'second.o', '-o', 'libsecond.so'])

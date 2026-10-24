@@ -1,4 +1,5 @@
 //! Mach-O debug-map source and object path support.
+pub mod address;
 
 use bald_macho_input::MachoObject;
 use std::path::{Path, PathBuf};

@@ -4395,6 +4395,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-bumpalloc",
  "bald-elf-types",
  "bald-error",
  "bald-layout-control",
@@ -4919,7 +4920,11 @@ dependencies = [
 name = "bald-macho-debug"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-binary-read",
+ "bald-macho-commands",
+ "bald-macho-core",
+ "bald-macho-ids",
  "bald-macho-input",
 ]
 
@@ -8582,6 +8587,9 @@ name = "bald-pe-implib-archive"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
+ "bald-coff-archive",
+ "mold-mimalloc-sys",
 ]
 
 [[package]]

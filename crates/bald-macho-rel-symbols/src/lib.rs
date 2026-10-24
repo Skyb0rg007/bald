@@ -206,7 +206,19 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         ))
     };
 
-    append_debug_map(objects, &mut strtab, &mut syms, located)?;
+    append_debug_map(objects, &mut strtab, &mut syms, |oi, si, sym| {
+        if sym.is_common() || (sym.is_ext() && sym.is_weak_def()) {
+            let global = global_of.get(objects[oi].sym_name(sym))?;
+            let global = &globals[global.index()];
+            if sym.is_common() {
+                return global.def.is_none().then_some((0, 0));
+            }
+            if global.def != Some(InputSymbolId::from_indices_unchecked(oi, si)) {
+                return None;
+            }
+        }
+        located(oi, si, sym)
+    })?;
 
     let mut labels = 0u32;
     let mut local_name = |name: &[u8], strtab: &mut Strtab| -> Result<u32> {

@@ -10,9 +10,7 @@ use bald_macho_types::{
     REFERENCED_DYNAMICALLY, S_ATTR_PURE_INSTRUCTIONS,
 };
 
-use crate::{
-    SymtabInputs, is_exported, is_temporary_name, output_section_number, translate_input_address,
-};
+use crate::{SymtabInputs, is_exported, is_temporary_name, output_section_number};
 
 pub(crate) enum Name<'data> {
     Bytes(&'data [u8]),
@@ -83,6 +81,7 @@ fn forward_debug_map<'data>(
     object_id: ObjectId,
     object: &'data MachoObject<'data>,
 ) -> Result<Vec<Event<'data>>> {
+    let common_names = std::cell::OnceCell::new();
     let mut events = Vec::new();
     for (symbol_index, symbol) in object
         .symbols
@@ -91,21 +90,60 @@ fn forward_debug_map<'data>(
         .filter(|(_, symbol)| symbol.is_stab())
     {
         let name = object.sym_name(symbol);
-        let interned = Name::Named(
-            input
-                .object_names
-                .get(InputSymbolId::from_indices_unchecked(
-                    object_id.index(),
-                    symbol_index,
-                )),
-        );
+        let id = input
+            .object_names
+            .get(InputSymbolId::from_indices_unchecked(
+                object_id.index(),
+                symbol_index,
+            ));
+        let interned = Name::Named(id);
         let mut output = *symbol;
         match symbol.n_type {
             N_SO | N_OSO | bald_macho_types::N_AST => {}
             N_FUN if name.is_empty() => {}
+            N_GSYM
+                if symbol.n_sect == 0
+                    && common_names
+                        .get_or_init(|| {
+                            object
+                                .symbols
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, s)| s.is_common())
+                                .map(|(i, _)| {
+                                    input
+                                        .object_names
+                                        .get(InputSymbolId::from_indices_unchecked(
+                                            object_id.index(),
+                                            i,
+                                        ))
+                                })
+                                .collect::<rustc_hash::FxHashSet<_>>()
+                        })
+                        .contains(&id) =>
+            {
+                // Sectionless GSYMs from -r describe tentative declarations,
+                // not input address zero. Do not transfer their ownership to a
+                // later strong definition, whose own map describes its source.
+                let Some(Def::Common { addr }) = input.globals.get(&id) else {
+                    events.push(Event::Intern(interned));
+                    continue;
+                };
+                let Some(common) = input.common_syms.first() else {
+                    continue;
+                };
+                output.n_sect = common.section;
+                output.n_value = *addr;
+            }
             _ => {
-                let Some((section, address)) =
-                    translate_input_address(input, object_id, symbol.n_value)?
+                let Some((section, address)) = bald_macho_debug::address::translate_input_address(
+                    object,
+                    input.placements,
+                    input.out_secs,
+                    input.sec_order,
+                    object_id,
+                    symbol.n_value,
+                )?
                 else {
                     events.push(Event::Intern(interned));
                     continue;

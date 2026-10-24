@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """SDK-free synthetic storage and weak-fallback edit regressions."""
+import json
 import os
 from pathlib import Path
 import struct
@@ -11,6 +12,7 @@ from reference_lld import reference_lld
 
 BINARY = Path(sys.argv.pop(1)).resolve()
 LLD = reference_lld('lld-link')
+TRACE = []
 
 
 class Contracts(unittest.TestCase):
@@ -40,6 +42,8 @@ class Contracts(unittest.TestCase):
                   *([] if reference else ['--no-fork', '--threads=1', '--stats']),
                   '/nodefaultlib', '/safeseh:no', '/entry:entry', '/subsystem:console',
                   *flags, *objects, '/out:' + out, fresh=fresh)
+        if not reference:
+            TRACE.append(dict(test=self.id(), fresh=fresh, flags=flags, route=self.last_log))
         return (self.root / out).read_bytes()
 
     def sections(self, data):
@@ -119,6 +123,8 @@ int entry(void){return answer();}
                     self.assertIn('pe-lto:', self.last_log)
                     warm = (self.root / 'out.exe').read_bytes()
                     pdb = (self.root / 'out.pdb').read_bytes()
+                    self.link(inputs, flags)
+                    self.assertIn('null-link:', self.last_log)
                     saved = self.env['BALD_CACHE']
                     self.env['BALD_CACHE'] = '0'
                     self.link(inputs, flags)
@@ -133,19 +139,24 @@ int entry(void){return answer();}
                            'int (*pointer)(void)=chosen;', arch)
             for value in [0, 42, 0, 43]:
                 # Same member path, changing between weak zero and a definition.
-                member = self.cc('member', ('int chosen(void){return %d;}' % value)
-                                 if value else 'int unrelated(void){return 9;}', arch)
+                member = self.cc('member', (('int chosen(void){return %d;}' % value)
+                                 if value else 'int unrelated(void){return 9;}') + ' int activate(void){return 0;}', arch)
                 self.tool('llvm-ar', 'rcs', 'member.a', member)
-                for flags in [['/opt:ref'], ['/opt:noref']]:
+                root = '/include:' + ('_' if arch == 'i686' else '') + 'activate'
+                for flags in [['/opt:ref'], ['/opt:noref'], ['/opt:ref', root], ['/opt:noref', root]]:
                     images = [self.link([main, 'member.a'], flags, reference=ref) for ref in [True, False]]
                     fresh = self.link([main, 'member.a'], flags, fresh=True)
                     images.append(fresh)
                     for data in images:
                         section = next(s for s in self.sections(data) if s[0].rstrip(b'\0') == b'.data')
                         pointer = int.from_bytes(data[section[4]:section[4]+(8 if arch == 'x86_64' else 4)], 'little')
-                        # A weak-only demand does not extract an archive member.
-                        self.assertEqual(pointer, 0, (arch, value, flags))
+                        # Weak demand alone leaves the member lazy. Once a
+                        # separate root activates it, its real definition wins.
+                        self.assertEqual(pointer != 0, bool(value and root in flags), (arch, value, flags))
 
 
 if __name__ == '__main__':
-    unittest.main()
+    suite = unittest.main(exit=False)
+    if path := os.environ.get('BALD_AUDIT_TRACE'):
+        Path(path).write_text(json.dumps(TRACE, indent=2) + '\n')
+    sys.exit(not suite.result.wasSuccessful())

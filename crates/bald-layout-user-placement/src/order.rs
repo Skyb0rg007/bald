@@ -365,13 +365,10 @@ fn load_segments(
     page: u64,
     positions: &FxHashMap<OutputSectionId, usize>,
 ) -> Vec<Segment> {
-    let items: Vec<&Item> = items.iter().filter(|item| !item.tbss).collect();
+    let mut items = items.iter().filter(|item| !item.tbss).peekable();
     let pos = |item: &Item| item.section.map_or(0, |id| positions[&id]);
     let mut segments = Vec::new();
-    let mut i = 0;
-    while i < items.len() {
-        let first = items[i];
-        i += 1;
+    while let Some(first) = items.next() {
         let mut seg = Segment {
             flags: first.flags,
             first: pos(first),
@@ -404,23 +401,26 @@ fn load_segments(
             }
         };
         if !first.nobits {
-            while let Some(item) = items.get(i)
+            while let Some(&item) = items.peek()
                 && !item.nobits
                 && item.flags == first.flags
                 && item.offset.wrapping_sub(first.offset) == item.addr - first.addr
             {
                 append(&mut seg, item);
-                i += 1;
+                items.next();
             }
         }
-        while let Some(item) = items.get(i)
+        while let Some(&item) = items.peek()
             && item.nobits
             && item.flags == first.flags
         {
             append(&mut seg, item);
-            i += 1;
+            items.next();
         }
         segments.push(seg);
     }
     segments
 }
+
+#[cfg(test)]
+mod tests;

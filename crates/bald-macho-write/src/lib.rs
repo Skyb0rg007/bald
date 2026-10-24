@@ -6,9 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, MachoPlacements, OutSec};
-use bald_macho_ids::{
-    AtomId, DylibOrdinal, InputSectionId, ObjectId, OutputSectionId, OutputSymbolId,
-};
+use bald_macho_ids::{DylibOrdinal, ObjectId, OutputSectionId, OutputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_types::{
@@ -439,43 +437,6 @@ fn is_temporary_name(name: &[u8]) -> bool {
 
 fn is_exported(input: &SymtabInputs<'_>, name: &[u8]) -> bool {
     bald_macho_link_synthetics::common::is_exported(name, input.exported, input.unexported)
-}
-
-fn translate_input_address(
-    input: &SymtabInputs<'_>,
-    object_id: ObjectId,
-    value: u64,
-) -> Result<Option<(u8, u64)>> {
-    let object = &input.objects[object_id.index()];
-    for (section_index, section) in object.sections.iter().enumerate() {
-        let end = section
-            .addr
-            .checked_add(section.size)
-            .context("Mach-O input section address range overflows u64")?;
-        if value < section.addr || (value >= end && section.size != 0) {
-            continue;
-        }
-        let Some(placement) = input.placements.get(AtomId::new(
-            object_id,
-            InputSectionId::from_usize_unchecked(section_index),
-        )) else {
-            return Ok(None);
-        };
-        let output = input
-            .out_secs
-            .get(placement.out_sec.index())
-            .context("Mach-O placement references a missing output section")?;
-        let address = output
-            .addr
-            .checked_add(placement.offset)
-            .and_then(|address| address.checked_add(value - section.addr))
-            .context("Mach-O translated symbol address overflows u64")?;
-        return Ok(Some((
-            output_section_number(input, placement.out_sec)?,
-            address,
-        )));
-    }
-    Ok(None)
 }
 
 /// One object's share of the symbol table, as `build_symtab` writes it, each
