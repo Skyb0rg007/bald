@@ -147,6 +147,187 @@ class ThirdTen(f.LinkingAudit):
                             finally:
                                 g.BINARY = old
 
+    def test_F176_export_only_native_import_support(self):
+        host = '{env:{host:()=>42,__memory_base:0,__table_base:0,memory:new WebAssembly.Memory({initial:1})}}'
+        obj = self.object('reexport', types=[g.I32_RESULT], imports=[('host', 0, 'env', 'host', b'\0')])
+        parts = self.parts(obj)
+        parts.insert(2, (7, f.vec([f.name('result') + b'\0\0'])))
+        self.write(obj, parts)
+        for mode in ([], ['--shared'], ['--pie']):
+            for partial in (False, True):
+                objects = [self.link([obj], '-r', output='combined.o')] if partial else [obj]
+                out = self.link(objects, *mode, '--allow-undefined')
+                self.assertEqual(self.execute(out, 'e.result()', host), 42)
+                out, _ = self.warm(objects, [*mode, '--allow-undefined'], 'reexports')
+                self.assertEqual(self.execute(out, 'e.result()', host), 42)
+        # Nonfunction input exports are outside the supported object ABI;
+        # diagnose these before publishing, including in partial output.
+        for kind, ty, export_kind in [(2,b'\x7f\0',3),(5,b'\x70\0\1',1),(4,b'\0\0',4)]:
+            obj = self.object('nonfunction', types=[b'\x60\0\0'], imports=[('host',kind,'env','host',ty)])
+            parts = self.parts(obj)
+            parts.insert(2,(7,f.vec([f.name('result')+bytes([export_kind,0])])))
+            self.write(obj,parts)
+            for flags in ([], ['--shared'], ['--pie'], ['-r']):
+                self.assertIn('only function exports', self.link([obj], *flags, '--allow-undefined', ok=False))
+
+    def test_F177_cooperative_helpers_signature_matrix(self):
+        signatures = {
+            '__wasm_set_tls_base': (b'\x60\1\x7f\0', b'\0\x0b'),
+            '__wasm_get_tls_base': (b'\x60\0\1\x7f', b'\0\x41\0\x0b'),
+        }
+        for helper, (signature, body) in signatures.items():
+            for ty, code, valid in [(signature, body, True), (b'\x60\0\0', b'\0\x0b', False),
+                                    (b'\x60\1\x7e\0', b'\0\x0b', False),
+                                    (b'\x60\0\1\x7e', b'\0\x42\0\x0b', False)]:
+                for shared in (False, True):
+                    with self.subTest(helper=helper, ty=ty.hex(), shared=shared):
+                        obj = self.object('helper', types=[ty], functions=[(helper, 0, code)],
+                            data=[('tls', '.tdata', 2, b'\x2a\0\0\0', False)],
+                            features=['atomics', 'bulk-memory', 'mutable-globals'])
+                        flags = ['--cooperative-threading', '--no-gc-sections', '--export=' + helper]
+                        if shared:
+                            flags += ['--shared-memory', '--max-memory=262144']
+                        if shared:
+                            self.assertIn('incompatible', self.link([obj], *flags, ok=False))
+                            continue
+                        if valid:
+                            out = self.link([obj], *flags)
+                            expr = 'e.' + helper + '(0)===undefined' if 'set' in helper else 'e.' + helper + '()===0'
+                            self.assertTrue(self.execute(out, expr, '{env:{__tls_base:new WebAssembly.Global({value:"i32",mutable:true},0),__wasm_set_tls_base:()=>{},__wasm_get_tls_base:()=>0}}'))
+                        else:
+                            self.assertIn('function signature mismatch: ' + helper, self.link([obj], *flags, ok=False))
+                        # wasm-ld owns the reference decision independently of Bald's diagnostics.
+                        old = g.BINARY
+                        try:
+                            g.BINARY = LLD
+                            out = self.link([obj], *flags)
+                            if not valid and 'set' in helper:
+                                js = 'const m=new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));try{new WebAssembly.Instance(m,{env:{__wasm_get_tls_base:()=>0}});process.exit(1)}catch(e){if(!(e instanceof WebAssembly.RuntimeError))throw e}'
+                                self.tool(os.environ.get('NODE','node'), '-e', js, out)
+                            else:
+                                self.assertTrue(self.execute(out, 'true', '{env:{__tls_base:new WebAssembly.Global({value:"i32",mutable:true},0),__wasm_set_tls_base:()=>{},__wasm_get_tls_base:()=>0}}'))
+                        finally:
+                            g.BINARY = old
+
+    def test_F178_unresolved_kind_namespace_permutations(self):
+        kinds = [(0, b'\0'), (1, None), (2, b'\x7f\0'), (4, b'\0\0'), (5, b'\x70\0\1')]
+        for i, (ka, ta) in enumerate(kinds):
+            for kb, tb in kinds[i + 1:]:
+                objects = []
+                for kind, ty in [(ka, ta), (kb, tb)]:
+                    obj = self.object('kind-' + str(kind), types=[b'\x60\0\0'],
+                        imports=[('same', kind, 'env', 'same', ty)] if kind != 1 else [])
+                    if kind == 1:
+                        self.symbols(obj, [b'\1' + f.u(0x10) + f.name('same')])
+                    objects.append(obj)
+                for reverse in (False, True):
+                    inputs = list(reversed(objects)) if reverse else objects
+                    for flags in (['--allow-undefined', '--no-gc-sections'],
+                                  ['--unresolved-symbols=import-dynamic', '--no-gc-sections'], ['-r']):
+                        for linker in (BINARY, LLD):
+                            with self.subTest(kinds=(ka,kb), reverse=reverse, flags=flags, linker=linker):
+                                old = g.BINARY
+                                try:
+                                    g.BINARY = linker
+                                    if linker == LLD:
+                                        p = subprocess.run([LLD, '--no-entry', *flags, *map(str, inputs), '-o', str(self.dir/'ref.wasm')], capture_output=True, text=True)
+                                        # LLD checks conflicts only if the new kind is function.
+                                        self.assertEqual(p.returncode == 0, not (reverse and ka == 0), p.stderr)
+                                    else:
+                                        error = self.link(inputs, *flags, ok=False)
+                                        self.assertIn('same', error)
+                                finally:
+                                    g.BINARY = old
+        # Equal field names in different modules are legal when symbols differ.
+        for linker in (BINARY, LLD):
+            old = g.BINARY
+            try:
+                g.BINARY = linker
+                obj = self.object('distinct', types=[g.I32_RESULT], imports=[
+                    ('one', 0, 'a', 'field', b'\0'), ('two', 0, 'b', 'field', b'\0')])
+                out = self.link([obj], '--allow-undefined', '--no-gc-sections')
+                self.assertEqual(len(self.execute(out, 'WebAssembly.Module.imports(m)',
+                                                 '{a:{field:()=>1},b:{field:()=>2}}')), 2)
+            finally:
+                g.BINARY = old
+
+    def test_F179_section_offsets_signed_boundaries_and_partial_links(self):
+        from struct import unpack
+        # Addends are address values, including positions outside the section;
+        # the relocation field itself must remain inside its custom payload.
+        for addend in (-129, -128, -1, 0, 1, 127, 128, 129, 16383, 16384):
+            for size in (0, 1, 127, 128, 129):
+                obj = self.object('offset', custom=[('.debug_info', b'\0' * 4), ('.debug_line', b'x' * size)])
+                index = next(i for i, (k,p) in enumerate(self.parts(obj)) if k == 0 and p.startswith(f.name('.debug_line')))
+                self.symbols(obj, [b'\3\2' + f.u(index)])
+                # Signed LEB, independently encoded without the linker's helpers.
+                value, encoded = addend, bytearray()
+                while True:
+                    b = value & 127
+                    value >>= 7
+                    done = (value == 0 and b < 64) or (value == -1 and b >= 64)
+                    encoded.append(b if done else b | 128)
+                    if done:
+                        break
+                self.relocate(obj, '.debug_info', [b'\11\0\0' + bytes(encoded)])
+                for linker in (BINARY, LLD):
+                    old = g.BINARY
+                    try:
+                        g.BINARY = linker
+                        for depth in ((0,) if linker == LLD and size == 0 else (0, 1, 2)):
+                            with self.subTest(addend=addend, size=size, linker=linker, depth=depth):
+                                objects = [obj]
+                                for stage in range(depth):
+                                    objects = [self.link(objects, '-r', output=f'offset-{stage}.o')]
+                                out = self.link(objects)
+                                self.assertEqual(unpack('<I', self.custom(out, '.debug_info'))[0], addend & 0xffffffff)
+                    finally:
+                        g.BINARY = old
+
+    def test_F177_memory64_weak_and_imported_helpers(self):
+        for wide in (False, True):
+            pointer = b'\x7e' if wide else b'\x7f'
+            for weak in (False, True):
+                for imported in (False, True):
+                    signatures = [b'\x60\1'+pointer+b'\0', b'\x60\0\1'+pointer]
+                    imports = [('__wasm_set_tls_base',0,'env','__wasm_set_tls_base',b'\0'),
+                               ('__wasm_get_tls_base',0,'env','__wasm_get_tls_base',b'\1')] if imported else []
+                    functions = [] if imported else [('__wasm_set_tls_base',0,b'\0\x0b'),
+                        ('__wasm_get_tls_base',1,b'\0'+(b'\x42' if wide else b'\x41')+b'\0\x0b')]
+                    obj = self.object('helpers',types=signatures,imports=imports,functions=functions,
+                        data=[('tls','.tdata',2,b'\x2a\0\0\0',False)],memory64=wide,
+                        features=['bulk-memory','mutable-globals']+(['memory64'] if wide else []))
+                    if weak and not imported:
+                        self.symbols(obj,[b'\0\1\0'+f.name('__wasm_set_tls_base'),
+                            b'\0\1\1'+f.name('__wasm_get_tls_base'),
+                            b'\1'+f.u(0x100)+f.name('tls')+b'\0\0\4'])
+                    flags=['--cooperative-threading','--no-gc-sections']+(['-mwasm64'] if wide else [])
+                    out=self.link([obj],*flags)
+                    host='{env:{__wasm_set_tls_base:()=>{},__wasm_get_tls_base:()=>'+('0n' if wide else '0')+'}}'
+                    self.assertTrue(self.execute(out,'true',host))
+
+    def test_F179_compressed_function_offsets_and_bad_field_coordinates(self):
+        import struct
+        for length in (0, 120, 127, 128, 16380):
+            obj=self.object('code-offset',types=[b'\x60\0\0'],
+                functions=[('target',0,b'\0'+b'\x01'*length+b'\x0b')],
+                custom=[('offsets',bytes(4))])
+            self.relocate(obj,'offsets',[b'\x08\0\0\0'])
+            for compressed in (False,True):
+                flags=['--no-gc-sections']+(['--compress-relocations','--strip-debug'] if compressed else [])
+                out=self.link([obj],*flags)
+                field=struct.unpack('<I',self.custom(out,'offsets'))[0]
+                code=next(p for k,p in self.parts(out) if k==10)
+                # Function-relative zero maps to the body after count/size LEBs.
+                _,start=self.read_u(code)
+                _,start=self.read_u(code,start)
+                self.assertEqual(field,start)
+                self.assertTrue(self.execute(out,'true'))
+        obj=self.object('bad-field',custom=[('offsets',bytes(4)),('.debug_line',b'x')])
+        index=next(i for i,(k,p) in enumerate(self.parts(obj)) if k==0 and p.startswith(f.name('.debug_line')))
+        self.symbols(obj,[b'\3\2'+f.u(index)])
+        self.relocate(obj,'offsets',[b'\11\1\0\0'])
+        self.link([obj],ok=False)
 
 
 def load_tests(loader, tests, pattern):
