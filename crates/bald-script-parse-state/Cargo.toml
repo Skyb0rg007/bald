@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-error = { path = "../bald-error" }
 bald-script-decls = { path = "../bald-script-decls" }

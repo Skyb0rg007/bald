@@ -31,3 +31,40 @@ fn lld_hex_suffix_is_numeric_even_without_a_leading_digit() {
     );
     assert!(parse_expression_for("10000000000000000h", true).is_err());
 }
+
+#[test]
+fn redeclaration_through_long_region_alias_chains_updates_the_original() {
+    for count in [7, 8, 9, 16, 128] {
+        let mut text = String::from("MEMORY { ram : ORIGIN = 0x1000, LENGTH = 0x1000 } ");
+        let mut target = String::from("ram");
+        for index in 0..count {
+            text.push_str(&format!("REGION_ALIAS(a{index}, {target}) "));
+            target = format!("a{index}");
+        }
+        text.push_str(&format!(
+            "MEMORY {{ {target} : ORIGIN = 0x2000, LENGTH = 0x3000 }} SECTIONS {{}}"
+        ));
+        let script = parse(&text).unwrap();
+        let sections = script.sections.unwrap();
+        assert_eq!(sections.regions().len(), 1, "chain length {count}");
+        assert_eq!(sections.regions()[0].name, "ram");
+        assert_eq!(sections.regions()[0].origin, Expr::Num(0x2000));
+        assert_eq!(sections.regions()[0].length, Expr::Num(0x3000));
+        assert_eq!(sections.region_of(&target), "ram");
+        assert_eq!(script.warnings.len(), 1);
+    }
+}
+
+#[test]
+fn region_alias_names_and_targets_are_validated_at_declaration() {
+    let memory = "MEMORY { ram : ORIGIN = 0x1000, LENGTH = 0x1000 } ";
+    for text in [
+        format!("{memory} REGION_ALIAS(a, ram) REGION_ALIAS(a, ram)"),
+        format!("{memory} REGION_ALIAS(ram, ram)"),
+        format!("REGION_ALIAS(a, ram) {memory}"),
+        format!("REGION_ALIAS(a, b) REGION_ALIAS(b, a) {memory}"),
+        format!("{memory} REGION_ALIAS(a, missing)"),
+    ] {
+        assert!(parse(&text).is_err(), "accepted {text}");
+    }
+}

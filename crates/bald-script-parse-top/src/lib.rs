@@ -829,13 +829,10 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         // GNU ld warns and takes the new ORIGIN and LENGTH, with the
         // attributes of both, for the region where it was first declared,
         // also when the new declaration names it through a REGION_ALIAS.
-        let mut target = region.name.as_str();
-        for _ in 0..8 {
-            match acc.aliases.iter().find(|(alias, _)| alias == target) {
-                Some((_, aliased)) => target = aliased,
-                None => break,
-            }
-        }
+        let target = acc
+            .aliases
+            .get(region.name.as_str())
+            .map_or(region.name.as_str(), |target| target.as_ref());
         match acc.regions.iter_mut().find(|r| r.name == target) {
             Some(earlier) => {
                 (acc.script.warnings)
@@ -966,8 +963,7 @@ fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     let target = parser.word()?;
     parser.expect(")")?;
     parser.eat(";");
-    acc.aliases.push((alias, target));
-    Ok(())
+    acc.region_alias(alias, target)
 }
 
 fn parse_top_assignment(

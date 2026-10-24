@@ -77,6 +77,54 @@ class Scripts(unittest.TestCase):
             self.link(script, reference=reference)
             self.assertEqual(self.section('.text')[3], 0x400000)
 
+    def test_F38_redeclare_region_through_long_alias_chain(self):
+        for count in [7, 8, 9, 16, 128]:
+            aliases = ''.join(f'REGION_ALIAS("a{i}", ' +
+                              ('ram' if i == 0 else f'a{i-1}') + ') '
+                              for i in range(count))
+            declaration = (f'MEMORY {{ a{count-1} (rx) : '
+                           'ORIGIN = 0x500000, LENGTH = 0x20000 } ')
+            for include in [False, True]:
+                (self.root / 'redeclare.ld').write_text(declaration)
+                script = ('MEMORY { ram (rw) : ORIGIN = 0x400000, LENGTH = 0x10000 } ' +
+                          aliases + ('INCLUDE redeclare.ld ' if include else declaration) +
+                          f'SECTIONS {{ .text : {{ *(.text) }} > a{count-1} '
+                          '.data : { BYTE(1); } > ram '
+                          'origin = ORIGIN(ram); length = LENGTH(ram); '
+                          f'alias_origin = ORIGIN(a{count-1}); }}')
+                for reference in [True, False]:
+                    with self.subTest(count=count, include=include, reference=reference):
+                        self.link(script, reference=reference)
+                        self.assertEqual(self.section('.text')[3], 0x500000)
+                        syms = self.symbols()
+                        self.assertEqual(syms['origin'][0], 0x500000)
+                        self.assertEqual(syms['alias_origin'][0], 0x500000)
+                        self.assertEqual(syms['length'][0], 0x20000)
+                        self.assertEqual(subprocess.run([self.root / 'image'],
+                                                        timeout=10).returncode, 23)
+
+    def test_F38_invalid_region_alias_declarations(self):
+        memory = 'MEMORY { ram : ORIGIN = 0x400000, LENGTH = 0x10000 } '
+        cases = [
+            memory + 'REGION_ALIAS("a", ram) REGION_ALIAS("a", ram)',
+            memory + 'REGION_ALIAS("ram", ram)',
+            'REGION_ALIAS("a", ram) ' + memory,
+            'REGION_ALIAS("a", b) REGION_ALIAS("b", a) ' + memory,
+            memory + 'REGION_ALIAS("a", missing)',
+        ]
+        for lld in [False, True]:
+            for text in cases:
+                (self.root / 'script.ld').write_text(
+                    text + ' SECTIONS { .text 0x400000 : { *(.text) } }')
+                for linker in [LLD if lld else 'ld', self.root / 'ld.lld' if lld else BINARY]:
+                    with self.subTest(lld=lld, text=text, linker=str(linker)):
+                        result = subprocess.run(
+                            [str(linker), '-T', 'script.ld', 'start.o', '-o', 'image'],
+                            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
+                        self.assertNotEqual(result.returncode, 0, result.stderr)
+                        self.assertIn('region', result.stderr.lower())
+                        self.assertNotIn('panicked', result.stderr)
+
     def test_Z3_11_lld_hex_suffix(self):
         script = 'a = 0ah; b = ffh; c = FfH; SECTIONS { .text 400000h : { *(.text) } }'
         for reference in [True, False]:

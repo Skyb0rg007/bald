@@ -1,3 +1,5 @@
+use rustc_hash::FxHashMap;
+
 use bald_script_decls::{Insert, MemoryRegion, PhdrDecl};
 use bald_script_sections::{
     Command, FileSort, InputSpec, InputSpecId, OutputSection, SecCommand, Sections, SortKind,
@@ -7,6 +9,34 @@ use bald_script_types::{IncludeLoader, NoCrossRefs, Script};
 pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 
 impl Acc {
+    /// Bind aliases immediately: MEMORY redeclarations must see the same
+    /// canonical region as the final layout, regardless of chain length.
+    pub fn region_alias(&mut self, alias: String, target: String) -> Result<()> {
+        if self.regions.iter().any(|region| region.name == alias) {
+            return Err(format!("REGION_ALIAS: redefinition of memory region `{alias}`").into());
+        }
+        let canonical = if self.regions.iter().any(|region| region.name == target) {
+            target.into_boxed_str()
+        } else if let Some(region) = self.aliases.get(target.as_str()) {
+            region.clone()
+        } else {
+            return Err(
+                format!("REGION_ALIAS: no memory region `{target}` for alias `{alias}`").into(),
+            );
+        };
+        match self.aliases.entry(alias.into_boxed_str()) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(canonical);
+                Ok(())
+            }
+            std::collections::hash_map::Entry::Occupied(slot) => Err(format!(
+                "REGION_ALIAS: redefinition of memory region `{}`",
+                slot.key()
+            )
+            .into()),
+        }
+    }
+
     pub fn finish(mut self, mut st: State) -> Result<Script> {
         if let Some(error) = st.lex_error.take() {
             return Err(error);
@@ -50,18 +80,6 @@ impl Acc {
                 }
             }
         }
-        for index in 0..self.aliases.len() {
-            let target = self.aliases[index].1.clone();
-            if !self.regions.iter().any(|r| r.name == target) {
-                let Some((_, region)) = self.aliases[..index]
-                    .iter()
-                    .find(|(name, _)| *name == target)
-                else {
-                    return Err(format!("REGION_ALIAS: no memory region `{target}`").into());
-                };
-                self.aliases[index].1 = region.clone();
-            }
-        }
         // MEMORY without SECTIONS lays the image out as an empty SECTIONS
         // command would: every section an orphan, placed in the regions by
         // their attributes, as GNU ld does.
@@ -85,7 +103,10 @@ impl Acc {
                 st.spec_flags,
                 inserts,
                 self.regions,
-                self.aliases,
+                self.aliases
+                    .into_iter()
+                    .map(|(alias, target)| (alias.into_string(), target.into_string()))
+                    .collect(),
                 self.phdrs,
             );
             sections.lld = st.lld;
@@ -299,7 +320,7 @@ pub struct Acc {
     pub regions: Vec<MemoryRegion>,
     pub phdrs: Vec<PhdrDecl>,
     /// `REGION_ALIAS("alias", "region")` pairs.
-    pub aliases: Vec<(String, String)>,
+    pub aliases: FxHashMap<Box<str>, Box<str>>,
     pub saw_sections: bool,
     /// `LD_FEATURE("SANE_EXPR")`.
     pub sane_expr: bool,
