@@ -35,8 +35,15 @@ pub fn gnu_hash(name: &[u8]) -> u32 {
 
 /// [`elf_hash`] of the NUL-terminated name at the start of `bytes`.
 pub fn elf_hash_cstr(bytes: &[u8]) -> u32 {
-    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    elf_hash(&bytes[..end])
+    let mut h: u32 = 0;
+    for &b in bytes {
+        if b == 0 {
+            break;
+        }
+        h = (h << 4).wrapping_add(u32::from(b));
+        h = (h & 0x0fff_ffff) ^ ((h >> 24) & 0xf0);
+    }
+    h
 }
 
 /// [`gnu_hash`] of the NUL-terminated name at the start of `bytes`, in the

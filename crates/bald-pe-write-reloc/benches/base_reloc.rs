@@ -12,7 +12,7 @@ fn main() {
             let i = i as u64;
             let rva = 0x1000
                 + match case {
-                    "dense" | "shuffled" | "single" => i * 8,
+                    "dense" | "shuffled" | "single" | "reversed" | "late-inversion" => i * 8,
                     "clustered" => i / 31 * 4096 + i % 31 * 8,
                     "sparse" => i * 4096,
                     "duplicates" => i / 3 * 8,
@@ -27,6 +27,12 @@ fn main() {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             sites.swap(i, seed as usize % (i + 1));
         }
+    }
+    if case == "reversed" {
+        sites.reverse();
+    } else if case == "late-inversion" {
+        let n = sites.len();
+        sites.swap(n - 1, n - 2);
     }
     let output = build_reloc(&sites).unwrap();
     let fingerprint = output.iter().fold(0u64, |h, &b| {
