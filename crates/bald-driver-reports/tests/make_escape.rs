@@ -23,7 +23,7 @@ fn dependency_paths_roundtrip_through_gnu_make() {
     use std::process::Command;
 
     let dir = tempfile::tempdir().unwrap();
-    for name in [
+    let names = [
         "a:b.o",
         r"a\:b.o",
         r"C:\dir\a.obj",
@@ -31,58 +31,74 @@ fn dependency_paths_roundtrip_through_gnu_make() {
         "hash#name.o",
         "dollar$name.o",
         r"back\slash.o",
-    ] {
-        let input = dir.path().join(name);
-        std::fs::write(&input, b"input").unwrap();
-        let output = dir.path().join("out:put");
-        let depfile = dir.path().join("deps.mk");
-        let transaction = OutputTransaction::default();
-        write_dependency_file(&depfile, &output, &[input], &[], &transaction).unwrap();
-        transaction.commit().unwrap();
-        let result = Command::new("make")
-            .args(["-rR", "--no-print-directory", "-f"])
-            .arg(&depfile)
-            .arg("-n")
-            .arg(&output)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-
-        // A successful parse alone could hide a split prerequisite behind
-        // the depfile's empty fallback rules. Check the actual file identity.
-        let input = dir.path().join(name);
-        std::fs::write(&output, b"output").unwrap();
-        let stamp =
-            |path: &std::path::Path, seconds| {
-                std::fs::File::open(path)
-                    .unwrap()
-                    .set_times(std::fs::FileTimes::new().set_modified(
-                        std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
-                    ))
+        "tab\tname.o",
+        r"tail\",
+        r"tail\\",
+        "percent%.o",
+        "slash\\\tname.o",
+        r"slash\%.o",
+    ];
+    let auxiliary = dir.path().join("auxiliary.o");
+    std::fs::write(&auxiliary, b"aux").unwrap();
+    for name in names {
+        for output_name in names {
+            for reverse in [false, true] {
+                let input = dir.path().join(name);
+                std::fs::write(&input, b"input").unwrap();
+                let output = dir.path().join(format!("out{output_name}"));
+                let depfile = dir.path().join("deps.mk");
+                let transaction = OutputTransaction::default();
+                let dependencies = if reverse {
+                    vec![auxiliary.clone(), input]
+                } else {
+                    vec![input, auxiliary.clone()]
+                };
+                write_dependency_file(&depfile, &output, &dependencies, &[], &transaction).unwrap();
+                transaction.commit().unwrap();
+                let result = Command::new("make")
+                    .args(["-rR", "--no-print-directory", "-f"])
+                    .arg(&depfile)
+                    .arg("-n")
+                    .arg(&output)
+                    .output()
                     .unwrap();
-            };
-        stamp(&input, 1);
-        stamp(&output, 2);
-        let mut text = std::fs::read_to_string(&depfile).unwrap();
-        text.push_str(&format!(
-            "{}:\n\t@true\n",
-            make_escape(&output.to_string_lossy())
-        ));
-        std::fs::write(&depfile, text).unwrap();
-        let query = || {
-            Command::new("make")
-                .args(["-rR", "-q", "-f"])
-                .arg(&depfile)
-                .arg(&output)
-                .output()
-                .unwrap()
-        };
-        assert_eq!(query().status.code(), Some(0), "{name}: current output");
-        stamp(&input, 3);
-        assert_eq!(query().status.code(), Some(1), "{name}: changed input");
+                assert!(
+                    result.status.success(),
+                    "{name}: {}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+
+                // A successful parse alone could hide a split prerequisite behind
+                // the depfile's empty fallback rules. Check the actual file identity.
+                let input = dir.path().join(name);
+                std::fs::write(&output, b"output").unwrap();
+                let stamp = |path: &std::path::Path, seconds| {
+                    std::fs::File::open(path)
+                        .unwrap()
+                        .set_times(std::fs::FileTimes::new().set_modified(
+                            std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
+                        ))
+                        .unwrap();
+                };
+                stamp(&input, 1);
+                stamp(&auxiliary, 1);
+                stamp(&output, 2);
+                let mut text = std::fs::read_to_string(&depfile).unwrap();
+                let end_of_rule = text.find("\n\n").unwrap() + 1;
+                text.insert_str(end_of_rule, "\t@true\n");
+                std::fs::write(&depfile, text).unwrap();
+                let query = || {
+                    Command::new("make")
+                        .args(["-rR", "-q", "-f"])
+                        .arg(&depfile)
+                        .arg(&output)
+                        .output()
+                        .unwrap()
+                };
+                assert_eq!(query().status.code(), Some(0), "{name}: current output");
+                stamp(&input, 3);
+                assert_eq!(query().status.code(), Some(1), "{name}: changed input");
+            }
+        }
     }
 }

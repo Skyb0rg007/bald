@@ -112,19 +112,26 @@ pub fn write_dependency_file(
     output_transaction: &bald_output_io::OutputTransaction,
 ) -> AnyResult<()> {
     use std::fmt::Write as _;
-    let escape = |p: &std::path::Path| make_escape(&p.to_string_lossy());
+    let escape = |p: &std::path::Path, place| make_escape_for(&p.to_string_lossy(), place);
     let mut seen = rustc_hash::FxHashSet::default();
     let all: Vec<&std::path::PathBuf> = (dependencies.iter().chain(aux_files))
         .filter(|dep| seen.insert(*dep))
         .collect();
     let mut text = String::with_capacity(64 * (all.len() + 1));
-    let _ = write!(text, "{}:", escape(output));
-    for dep in &all {
-        let _ = write!(text, " \\\n  {}", escape(dep));
+    let _ = write!(text, "{}:", escape(output, MakeToken::Target));
+    for (index, dep) in all.iter().enumerate() {
+        let place = if index + 1 == all.len() {
+            MakeToken::FinalPrerequisite
+        } else {
+            MakeToken::Prerequisite
+        };
+        let _ = write!(text, " \\\n  {}", escape(dep, place));
     }
-    text.push('\n');
+    // Use the same whitespace delimiter after the last prerequisite as
+    // between prerequisites, including names ending in backslashes.
+    text.push_str(" \n");
     for dep in &all {
-        let _ = write!(text, "\n{}:\n", escape(dep));
+        let _ = write!(text, "\n{}:\n", escape(dep, MakeToken::Target));
     }
     bald_output_io::write_artifact(path, text.as_bytes(), output_transaction)
         .with_context(|| format!("writing --dependency-file {}", path.display()))
@@ -135,16 +142,43 @@ pub fn write_dependency_file(
 /// doubling the backslashes right before it. Any other backslash is literal
 /// to make — doubling it would name a different file.
 pub fn make_escape(path: &str) -> String {
+    make_escape_for(path, MakeToken::FinalPrerequisite)
+}
+
+#[derive(Clone, Copy)]
+enum MakeToken {
+    Target,
+    Prerequisite,
+    FinalPrerequisite,
+}
+
+fn make_escape_for(path: &str, place: MakeToken) -> String {
+    let target = matches!(place, MakeToken::Target);
     let mut out = String::with_capacity(path.len() + 8);
     let mut backslashes = 0;
     for c in path.chars() {
         match c {
             '$' => out.push('$'),
-            ' ' | '#' | ':' => out.extend(std::iter::repeat_n('\\', backslashes + 1)),
+            '\t' if target => {
+                // Make splits raw target tabs before removing backslashes.
+                // Expand the tab after that scan, then let target unquoting
+                // consume its escape just as it does for an ordinary space.
+                out.extend(std::iter::repeat_n('\\', backslashes + 1));
+                out.push_str("$(subst t,\t,t)");
+                backslashes = 0;
+                continue;
+            }
+            ' ' | '\t' | '#' | ':' => out.extend(std::iter::repeat_n('\\', backslashes + 1)),
+            '%' if target => out.extend(std::iter::repeat_n('\\', backslashes + 1)),
             _ => {}
         }
         backslashes = if c == '\\' { backslashes + 1 } else { 0 };
         out.push(c);
+    }
+    // Make unquotes before ':' and between prerequisites, but preserves a
+    // final run after trimming the rule's trailing whitespace.
+    if !matches!(place, MakeToken::FinalPrerequisite) {
+        out.extend(std::iter::repeat_n('\\', backslashes));
     }
     out
 }
