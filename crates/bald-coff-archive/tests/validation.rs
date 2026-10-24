@@ -138,3 +138,49 @@ fn arm64x_libraries_keep_their_native_imports() {
         [(b"__imp_FooFn".as_slice(), u64::from(native))]
     );
 }
+
+#[test]
+fn mixed_long_name_terminators_preserve_names_and_member_order() {
+    let expected = ["first.obj", "dir/new\nline.o", "last/part.obj", "final.o"];
+    let mut names = Vec::new();
+    let mut offsets = Vec::new();
+    for (i, name) in expected.iter().enumerate() {
+        offsets.push(names.len());
+        names.extend_from_slice(name.as_bytes());
+        names.extend_from_slice(if i % 2 == 0 { b"\0" } else { b"/\n" });
+    }
+    let mut bytes = b"!<arch>\n".to_vec();
+    member(&mut bytes, "//", &names);
+    for &offset in &offsets {
+        member(&mut bytes, &format!("/{offset}"), b"object");
+    }
+    let archive = Archive::parse(&bytes).unwrap();
+    assert_eq!(&archive.names[1..], expected);
+    assert!(
+        archive.members[1..]
+            .iter()
+            .all(|(_, body)| { matches!(body, Member::Coff(data) if *data == b"object") })
+    );
+}
+
+#[test]
+fn large_gnu_long_name_table_resolves_each_member() {
+    let expected: Vec<_> = (0..2048)
+        .map(|i| format!("directory/subdirectory/object_{i:08}.obj"))
+        .collect();
+    let mut names = Vec::new();
+    let mut offsets = Vec::new();
+    for name in &expected {
+        offsets.push(names.len());
+        names.extend_from_slice(name.as_bytes());
+        names.extend_from_slice(b"/\n");
+    }
+    let mut bytes = b"!<arch>\n".to_vec();
+    member(&mut bytes, "//", &names);
+    for &offset in &offsets {
+        member(&mut bytes, &format!("/{offset}"), b"object");
+    }
+    let archive = Archive::parse(&bytes).unwrap();
+    assert_eq!(&archive.names[1..], expected);
+    assert_eq!(archive.members.len(), expected.len() + 1);
+}

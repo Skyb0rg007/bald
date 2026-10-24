@@ -21,3 +21,7 @@ workspace = true
 
 [dev-dependencies]
 bald-test-support-codecs = { path = "../bald-test-support-codecs" }
+
+[[bench]]
+name = "long_names"
+harness = false
