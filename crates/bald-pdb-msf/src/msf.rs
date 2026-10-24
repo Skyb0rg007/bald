@@ -65,8 +65,10 @@ fn owned_pages<'p>(
     directory: &[u32],
     streams: impl Iterator<Item = &'p u32>,
 ) -> Vec<bool> {
+    // Reader::new accepts only power-of-two block sizes.
+    debug_assert!(bs.is_power_of_two());
     let mut owned: Vec<bool> = (0..blocks)
-        .map(|page| page == 0 || matches!(page % bs, 1 | 2))
+        .map(|page| page == 0 || matches!(page & (bs - 1), 1 | 2))
         .collect();
     for page in std::iter::once(map)
         .chain(directory.iter().copied())
@@ -599,6 +601,81 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reference_owned(blocks: usize, size: usize, pages: &[u32]) -> Vec<bool> {
+        let mut flags = vec![false; blocks];
+        for page in std::iter::once(0)
+            .chain((1..blocks).step_by(size))
+            .chain((2..blocks).step_by(size))
+            .chain([3, 4, 6, 8])
+            .chain(pages.iter().map(|&p| p as usize))
+        {
+            if let Some(flag) = flags.get_mut(page) {
+                *flag = true;
+            }
+        }
+        flags
+    }
+
+    #[test]
+    fn owned_page_mask_matches_stride_reference() {
+        for size in BLOCK_SIZES {
+            for blocks in [0, 1, 2, 3, 16, size - 1, size, size + 3, 65536] {
+                let mut pages: Vec<_> = (0..blocks).step_by(17).map(|p| p as u32).collect();
+                pages.extend([0, 2, 3, u32::MAX]);
+                assert_eq!(
+                    owned_pages(blocks, size, 3, &[4, 6, 8], pages.iter()),
+                    reference_owned(blocks, size, &pages)
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "component performance measurement"]
+    fn benchmark_owned_pages() {
+        use std::{hint::black_box, time::Instant};
+        for size in [512, 4096, 32768] {
+            for (blocks, iterations) in [
+                (0, 10000),
+                (1, 10000),
+                (16, 5000),
+                (4096, 100),
+                (65536, 20),
+                (1048576, 5),
+            ] {
+                for dense in [false, true] {
+                    let pages: Vec<_> = if dense {
+                        (0..blocks as u32).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let expected = reference_owned(blocks, size, &pages);
+                    assert_eq!(
+                        owned_pages(blocks, size, 3, &[4, 6, 8], pages.iter()),
+                        expected
+                    );
+                    let fingerprint = expected.iter().fold(0u64, |h, &used| {
+                        h.wrapping_mul(31).wrapping_add(used.into())
+                    });
+                    let start = Instant::now();
+                    for _ in 0..iterations {
+                        black_box(owned_pages(
+                            black_box(blocks),
+                            black_box(size),
+                            3,
+                            black_box(&[4, 6, 8]),
+                            black_box(&pages).iter(),
+                        ));
+                    }
+                    let ns = start.elapsed().as_nanos();
+                    println!(
+                        "BENCH {{\"case\":\"{size}-{blocks}-{dense}\",\"iterations\":{iterations},\"ns\":{ns},\"blocks\":{blocks},\"block_size\":{size},\"fingerprint\":{fingerprint}}}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn grown_streams_read_back_and_keep_the_others() {
