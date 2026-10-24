@@ -12,6 +12,8 @@ use bald_layout_options::{
     TargetOptions, Tuning,
 };
 
+mod emulation;
+
 pub struct LinkOptionsInputs<'a> {
     pub tuning: Tuning,
     pub args: &'a LinkArgs<'a, 'a>,
@@ -151,6 +153,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             dsos.iter()
                 .find_map(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian))
         })
+        .or_else(|| {
+            args.elf
+                .optimization
+                .emulation
+                .as_deref()
+                .and_then(emulation::target)
+        })
         .unwrap_or(Arch::X86_64);
     let arch = if arch == Arch::Ppc64V1 {
         let abi = files
@@ -178,12 +187,17 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             if big { "little-endian" } else { "big-endian" },
         )));
     }
-    if let Some(big) = args.elf.optimization.emulation_big_endian
-        && big != arch.big_endian()
+    if let Some(want) = args
+        .elf
+        .optimization
+        .emulation
+        .as_deref()
+        .and_then(emulation::target)
+        && (want.e_machine(), want.is_32bit(), want.big_endian())
+            != (arch.e_machine(), arch.is_32bit(), arch.big_endian())
     {
         return Err(bald_error::invalid_invocation(format!(
-            "the -m emulation names a {}-endian target, but the inputs are {arch:?}",
-            if big { "big" } else { "little" },
+            "the -m emulation names {want:?}, but the inputs are {arch:?}"
         )));
     }
     // Big-endian ARM objects are BE32; a final link makes them BE8, turning
@@ -286,7 +300,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // for. bald takes the real one from the objects, so every declaration
     // must agree; a later included script cannot erase an earlier mismatch.
     for want in &args.elf.script.script_targets {
-        let want = script_target(want, arch.big_endian());
+        let want = script_target(want, args.elf.optimization.big_endian);
         let ok = match arch {
             Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
             // Not GNU ld's big-endian names for the same machines.
@@ -738,19 +752,16 @@ pub fn join_rpath(paths: &[String], lld: bool) -> Option<String> {
     Some(joined)
 }
 
-/// The name a script's `OUTPUT_FORMAT` selects for a link of this
-/// endianness: "default,big,little" (three names) picks as GNU ld's -EB/-EL
-/// do; -EB/-EL already had to agree with the inputs' endianness.
-fn script_target(want: &str, big_endian: bool) -> &str {
+/// Three-name OUTPUT_FORMAT uses the default name unless -EB/-EL was
+/// explicitly supplied. Input endianness alone does not select an alternate.
+fn script_target(want: &str, big_endian: Option<bool>) -> &str {
     let mut names = want.split(',');
     match (names.next(), names.next(), names.next()) {
-        (Some(_), Some(big), Some(little)) => {
-            if big_endian {
-                big
-            } else {
-                little
-            }
-        }
+        (Some(default), Some(big), Some(little)) => match big_endian {
+            Some(true) => big,
+            Some(false) => little,
+            None => default,
+        },
         _ => want,
     }
 }
@@ -792,8 +803,9 @@ mod tests {
     #[test]
     fn three_name_output_format_picks_by_endianness() {
         let arm64 = "elf64-littleaarch64,elf64-bigaarch64,elf64-littleaarch64";
-        assert_eq!(script_target(arm64, true), "elf64-bigaarch64");
-        assert_eq!(script_target(arm64, false), "elf64-littleaarch64");
-        assert_eq!(script_target("elf64-x86-64", false), "elf64-x86-64");
+        assert_eq!(script_target("default,big,little", None), "default");
+        assert_eq!(script_target(arm64, Some(true)), "elf64-bigaarch64");
+        assert_eq!(script_target(arm64, Some(false)), "elf64-littleaarch64");
+        assert_eq!(script_target("elf64-x86-64", None), "elf64-x86-64");
     }
 }

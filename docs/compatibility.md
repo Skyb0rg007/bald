@@ -992,6 +992,13 @@ their own sections below.
   allocated, as in ld: at a fixed address it keeps that address, and the
   next section without one continues where the location counter was.
 - `NOCROSSREFS` is enforced, including the one `OVERLAY` implies.
+- ELF `-m` emulations constrain machine, class and byte order; without native
+  object/DSO evidence they select the output target. Contradictory inputs are
+  refused. `OUTPUT_FORMAT` class conversions (including x32) are not implemented.
+  A three-name format uses its default unless `-EB`/`-EL` selects an alternate.
+  Like LLD, Bald applies the final explicit endian flag to script constraints;
+  BFD instead processes `-T` at its argv position, so a later endian flag can
+  leave BFD's earlier format selection unchanged.
 - `OUTPUT_FORMAT` for another machine is refused. `CREATE_OBJECT_SYMBOLS`
   places nothing, as GNU ld's ELF output shows. `TARGET(binary)` reads the
   files the script's later `INPUT` and `GROUP` entries name as `-b binary`

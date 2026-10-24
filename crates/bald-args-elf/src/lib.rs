@@ -686,9 +686,8 @@ pub struct OptimizationArgs {
     /// `--be8` / `--be32`: a big-endian ARM image with little-endian code
     /// (BE8, what ARMv6 and later run) or big-endian code (BE32).
     pub arm_be8: Option<bool>,
-    /// The byte order the `-m` emulation names (`aarch64linuxb` is
-    /// big-endian aarch64): the inputs must have it too.
-    pub emulation_big_endian: Option<bool>,
+    /// Explicit ELF emulation: constrains machine, class and byte order.
+    pub emulation: Option<String>,
     /// `--oformat binary|ihex|srec` (or a script's `OUTPUT_FORMAT`):
     /// write the loadable image itself rather than an ELF around it, laid
     /// out as GNU ld lays out such an image, with no headers to load.

@@ -32,7 +32,7 @@ class Audit(AuditBase):
             archive = self.root/(name+'.a')
             self.run_tool(['llvm-ar', 'rcs', archive, obj])
             for inputs in [[obj], [archive]]:
-                for spec in [fmt, f'{fmt},{fmt},{fmt}']:
+                for spec in [fmt, f'"{fmt}", "{fmt}", "{fmt}"']:
                     script = self.root/'format.ld'
                     script.write_text(f'OUTPUT_FORMAT({spec})\n')
                     expected_flags=None
@@ -84,6 +84,48 @@ class Audit(AuditBase):
         for driver in ['gnu','lld','bald-gnu','bald-lld']:
             out,_=self.link(driver,[archive],['-T',script])
             self.assertEqual(Elf(out).data[4:6],b'\x02\x01')
+
+    def test_f184_three_name_default_and_explicit_endian_selection(self):
+        obj=self.source('triple.s','.text\n.globl _start\n_start:ret\n')
+        script=self.root/'triple.ld'
+        for formats,flag,accepted in [
+                (['elf64-x86-64','elf32-i386','elf32-i386'],[],True),
+                (['elf32-i386','elf32-i386','elf64-x86-64'],['-EL'],True),
+                (['elf64-x86-64','elf32-i386','elf32-i386'],['-EL'],False),
+                (['elf32-i386','elf32-i386','elf64-x86-64'],[],False)]:
+            script.write_text('OUTPUT_FORMAT('+', '.join('"'+f+'"' for f in formats)+')\n')
+            for driver in ['lld','bald-lld','bald-gnu']:
+                out,status=self.link(driver,[obj],['-T',script,*flag],ok=False)
+                self.assertEqual(status.returncode==0,accepted,(driver,formats,flag,status.stderr))
+                if accepted: self.assertEqual(Elf(out).data[4:6],b'\x02\x01')
+            # BFD also supports explicit class conversions, outside Bald's
+            # supported ABIs; compare its selected class instead of acceptance.
+            reference,_=self.link('gnu',[obj],[*flag,'-T',script])
+            self.assertEqual(Elf(reference).data[4],2 if accepted else 1)
+            if flag:
+                late,_=self.link('gnu',[obj],['-T',script,*flag])
+                self.assertEqual(Elf(late).data[4],2 if formats[0].startswith('elf64') else 1) # BFD processes -T at its argv position
+
+    def test_f184_emulation_machine_class_and_input_free_target(self):
+        targets=[('x86_64-linux-gnu','elf_x86_64',62,2,1),('i386-linux-gnu','elf_i386',3,1,1),
+                 ('aarch64-linux-gnu','aarch64linux',183,2,1),('aarch64_be-linux-gnu','aarch64linuxb',183,2,2),
+                 ('riscv64-linux-gnu','elf64lriscv',243,2,1),('riscv32-linux-gnu','elf32lriscv',243,1,1),
+                 ('powerpc64le-linux-gnu','elf64lppc',21,2,1),('powerpc64-linux-gnu','elf64ppc',21,2,2)]
+        empty=self.root/'empty.a';self.run_tool(['llvm-ar','crs',empty])
+        script=self.root/'data.ld';script.write_text('SECTIONS { .data : { BYTE(7); } }')
+        for triple,emulation,machine,cls,endian in targets:
+            obj=self.source('emulation.s','.text\n.globl _start\n_start:nop\n',['-target',triple])
+            for driver in ['lld','bald-lld','bald-gnu']:
+                for inputs,flags in [([obj],[]),([empty],['-r','-T',script])]:
+                    out,_=self.link(driver,inputs,['-m',emulation,*flags])
+                    image=Elf(out)
+                    self.assertEqual((image.data[4],image.data[5],struct.unpack_from(image.endian+'H',image.data,18)[0]),(cls,endian,machine))
+                wrong='elf_i386' if emulation!='elf_i386' else 'elf_x86_64'
+                _,r=self.link(driver,[obj],['-m',wrong],ok=False)
+                self.assertNotEqual(r.returncode,0,(driver,triple,wrong))
+                self.link(driver,[obj],['-m',wrong,'-m',emulation])
+                _,r=self.link(driver,[obj],['-m',emulation,'-m',wrong],ok=False)
+                self.assertNotEqual(r.returncode,0)
 
 if __name__ == '__main__':
     unittest.main()

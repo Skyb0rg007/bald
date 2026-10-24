@@ -350,7 +350,7 @@ fn opt_level(level: &str) -> Result<u8> {
 fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     match check_emulation(emulation) {
         Ok(endian) => {
-            state.optimization.emulation_big_endian = endian;
+            state.optimization.emulation = endian.map(|_| emulation.to_owned());
             state.optimization.emulation_error = None;
         }
         Err(error) => {
