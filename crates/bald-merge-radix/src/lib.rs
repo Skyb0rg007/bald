@@ -158,6 +158,9 @@ mod tests {
     }
 
     fn decode(map: PreparedOffsetMap<'_>) -> Vec<u32> {
+        if map.slots().is_empty() {
+            return Vec::new();
+        }
         if map.coarse() == 0 {
             return bytemuck::cast_slice::<u8, u32>(map.slots()).to_vec();
         }
@@ -197,6 +200,50 @@ mod tests {
                     naive(&starts),
                     "case {case}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn fills_cross_windows_and_compact_blocks_without_changing_bases() {
+        let mut dense: Vec<u32> = (0..32769).collect();
+        dense.extend([32770, 32799, 32800, 32801, 1 << 20, (1 << 20) + 1]);
+        for starts in [
+            Vec::new(),
+            vec![0],
+            vec![0, 1, 63, 64, 65, 127, 128, 129],
+            vec![0, 16383, 16384, 16385, 32768, 32769],
+            vec![0, 1 << 20, (1 << 20) + 1, 2 << 20],
+            dense,
+        ] {
+            let expected = if starts.is_empty() {
+                Vec::new()
+            } else {
+                naive(&starts)
+            };
+            for compact in [false, true] {
+                let storage = LinkStorage::new();
+                let mut builder = OrderedRadix::new(compact, starts.len());
+                for (i, &start) in starts.iter().enumerate() {
+                    builder.push(i as u32, start);
+                }
+                let map = builder.finish(&storage);
+                assert_eq!(decode(map), expected);
+                if compact && !expected.is_empty() {
+                    let fine: &[u16] = bytemuck::cast_slice(map.slots());
+                    for (actual, values) in fine
+                        .chunks(BLOCK_BUCKETS)
+                        .zip(expected.chunks(BLOCK_BUCKETS))
+                    {
+                        let base = values[0];
+                        assert!(
+                            actual
+                                .iter()
+                                .zip(values)
+                                .all(|(&a, &v)| u32::from(a) == v - base)
+                        );
+                    }
+                }
             }
         }
     }
