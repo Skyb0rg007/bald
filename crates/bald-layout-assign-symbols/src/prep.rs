@@ -24,6 +24,7 @@ pub struct GlobalPrep {
     pub tls_vaddr: u64,
     /// ld.lld without a TLS segment (see [`GlobalPrep::tls_offset`]).
     refuse_tls: bool,
+    lld: bool,
     /// One plus the index of a file with such a local TLS symbol.
     refused_local_tls: std::sync::atomic::AtomicUsize,
     /// st_other bits beyond visibility that travel from a definition to its
@@ -47,7 +48,11 @@ impl GlobalPrep {
         if self.refuse_tls && !symbol.is_abs() {
             return Err(missing_tls_segment(file));
         }
-        Ok(value.wrapping_sub(self.tls_vaddr))
+        Ok(value.wrapping_sub(if self.lld && symbol.is_abs() {
+            0
+        } else {
+            self.tls_vaddr
+        }))
     }
     /// [`Self::tls_offset`] for a local symbol of file `file`, whose walk
     /// cannot fail: [`Self::check_local_tls`] reports the file afterwards.
@@ -56,7 +61,11 @@ impl GlobalPrep {
         if self.refuse_tls && !symbol.is_abs() {
             (self.refused_local_tls).store(file + 1, std::sync::atomic::Ordering::Relaxed);
         }
-        value.wrapping_sub(self.tls_vaddr)
+        value.wrapping_sub(if self.lld && symbol.is_abs() {
+            0
+        } else {
+            self.tls_vaddr
+        })
     }
     pub fn check_local_tls<'n>(&self, name: impl Fn(usize) -> &'n str) -> anyhow::Result<()> {
         match self
@@ -291,6 +300,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         sec_shndx,
         tls_vaddr,
         refuse_tls: lld && tls.is_none() && emit_symtab,
+        lld,
         refused_local_tls: Default::default(),
         other_mask: if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
             0xe0
