@@ -3638,9 +3638,12 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-bumpalloc",
  "bald-dynamic",
  "bald-elf-types",
  "bald-error",
+ "bald-input-name",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-select",
  "bald-layout-dyn-strings",

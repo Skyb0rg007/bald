@@ -1,0 +1,129 @@
+use anyhow::Result;
+use bald_arithmetic::align_up_pow2 as align_up;
+use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
+use bald_input_types::GlobalId;
+use bald_layout_dyn_select::EffectiveDynamic;
+use bald_layout_dyn_strings::base::dynamic_metadata;
+use bald_layout_script_types::OutSecs;
+use bald_layout_types::{CopyAlias, CopyRelocation};
+use bald_resolve_types::Resolution;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+#[inline(never)]
+pub fn allocate(
+    copies: &mut [CopyRelocation],
+    displaced: &FxHashSet<GlobalId>,
+    aliases: &mut [CopyAlias],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    outsecs: &mut OutSecs,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+) -> Result<()> {
+    std::hint::black_box(copies.len());
+    if copies.is_empty() {
+        return Ok(());
+    }
+    // The slot each copy shares, by library address, and each copy's
+    // size; the first copy of an address leads its slot.
+    let mut by_source = FxHashMap::default();
+    let mut slot_of_copy = Vec::with_capacity(copies.len());
+    let mut slots: Vec<Slot> = Vec::new();
+    for (index, copy) in copies.iter_mut().enumerate() {
+        let global_index = copy.global;
+        let metadata = dynamic_metadata(global_index, resolution, effective).ok_or_else(|| {
+            bald_error::internal(format!(
+                "internal error: COPY relocation global {} has no dynamic provider",
+                global_index.get()
+            ))
+        })?;
+        let dso = metadata.source.dso().ok_or_else(|| {
+            bald_error::internal("internal error: COPY relocation provider is not a shared object")
+        })?;
+        let source = dsos.get(dso.index()).ok_or_else(|| {
+            bald_error::internal("internal error: COPY relocation source DSO is out of range")
+        })?;
+        let global = resolution
+            .globals
+            .get(global_index.index())
+            .ok_or_else(|| {
+                bald_error::internal("internal error: COPY relocation global is out of range")
+            })?;
+        let (source_value, alignment) = source.defs.get(global.name).map_or((0, 1), |symbol| {
+            (symbol.value, source.copy_alignment(symbol))
+        });
+        copy.readonly = source.defs.get(global.name).is_some_and(|s| s.readonly);
+        let solitary = displaced.contains(&global_index).then_some(index);
+        let slot = *by_source
+            .entry((dso, source_value, solitary))
+            .or_insert_with(|| {
+                slots.push(Slot {
+                    lead: index,
+                    largest: Largest::Copy(index),
+                    size: metadata.size,
+                    alignment,
+                    readonly: copy.readonly,
+                });
+                slots.len() - 1
+            });
+        slot_of_copy.push(slot);
+        let slot = &mut slots[slot];
+        if metadata.size > slot.size {
+            (slot.size, slot.largest) = (metadata.size, Largest::Copy(index));
+        }
+    }
+    // Aliases hang off their address's leading copy.
+    let slot_of: FxHashMap<usize, usize> = (slots.iter().enumerate())
+        .map(|(slot, s)| (s.lead, slot))
+        .collect();
+    for (index, alias) in aliases.iter().enumerate() {
+        if let Some(&slot) = slot_of.get(&alias.copy.index()) {
+            let slot = &mut slots[slot];
+            if alias.size > slot.size {
+                (slot.size, slot.largest) = (alias.size, Largest::Alias(index));
+            }
+        }
+    }
+
+    let mut addresses = Vec::with_capacity(slots.len());
+    for slot in &slots {
+        let (name, ty): (&[u8], u32) = if slot.readonly {
+            (b".data.rel.ro", bald_elf_types::SHT_PROGBITS)
+        } else {
+            (b".bss", SHT_NOBITS)
+        };
+        let id = outsecs.get_sec(name, SHF_ALLOC | SHF_WRITE, ty);
+        let section = &mut outsecs.secs[id.index()];
+        section.align = section.align.max(slot.alignment);
+        section.size = align_up(section.size, slot.alignment);
+        addresses.push(section.size);
+        section.size += slot.size;
+        match slot.largest {
+            Largest::Copy(_) => {}
+            Largest::Alias(alias) => aliases[alias].copy_record = true,
+        }
+    }
+    for (index, (copy, &slot)) in copies.iter_mut().zip(&slot_of_copy).enumerate() {
+        copy.address = addresses[slot];
+        copy.duplicate = slots[slot].largest != Largest::Copy(index);
+    }
+    Ok(())
+}
+
+/// One library address's slot.
+struct Slot {
+    /// The first copy of the address.
+    lead: usize,
+    /// The largest object there, which the COPY record names.
+    largest: Largest,
+    size: u64,
+    alignment: u64,
+    readonly: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Largest {
+    /// A copied name, by index in the copies.
+    Copy(usize),
+    /// One of the address's other names, by index in the aliases.
+    Alias(usize),
+}

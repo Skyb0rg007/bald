@@ -108,11 +108,10 @@ pub fn allocate(
         }
     }
     // Aliases hang off their address's leading copy.
-    let slot_of: FxHashMap<usize, usize> = (slots.iter().enumerate())
-        .map(|(slot, s)| (s.lead, slot))
-        .collect();
     for (index, alias) in aliases.iter().enumerate() {
-        if let Some(&slot) = slot_of.get(&alias.copy.index()) {
+        if let Some(&slot) = slot_of_copy.get(alias.copy.index())
+            && slots[slot].lead == alias.copy.index()
+        {
             let slot = &mut slots[slot];
             if alias.size > slot.size {
                 (slot.size, slot.largest) = (alias.size, Largest::Alias(index));
