@@ -91,7 +91,7 @@ fn implicit_pairs(object: &MachoObject, index: usize) -> Vec<RelocationInfo> {
             return;
         };
         let Some(target) =
-            (section.addr.checked_add(at as u64)).and_then(|field| field.checked_add_signed(value))
+            (section.addr.checked_add(at as u64)).map(|field| field.wrapping_add_signed(value))
         else {
             return;
         };
