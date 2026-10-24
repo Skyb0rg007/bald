@@ -23,6 +23,8 @@ impl<'view, 'a> NameSource<'view, 'a> {
     }
 }
 
+// Inlining lets callers optimize the shared accumulator across object groups.
+#[inline(always)]
 fn collect_object<'a>(
     names: &mut [Option<Cow<'a, str>>],
     base: u32,
@@ -30,7 +32,8 @@ fn collect_object<'a>(
     ids: &[Option<u32>],
     functions: &[Ref],
     demangle: bool,
-) -> Vec<u32> {
+    literal: &mut Vec<u32>,
+) {
     let NameSource {
         symbols,
         imports,
@@ -46,7 +49,13 @@ fn collect_object<'a>(
             names[(index - base) as usize].get_or_insert_with(|| symbol.name.into());
         }
     }
-    let mut literal = Vec::new();
+    if matches!(debug, DebugNames::Sparse(map) if map.is_empty()) {
+        // No overrides to look up, but retain the live-index validation.
+        for &(_, ci) in functions {
+            ids[ci].expect("missing function index");
+        }
+        return;
+    }
     for &(_, ci) in functions {
         let index = ids[ci].expect("missing function index");
         if let Some(debug) = debug.get(&(1, (ci + imports) as u32)) {
@@ -56,7 +65,6 @@ fn collect_object<'a>(
             }
         }
     }
-    literal
 }
 
 /// Name the functions of each object in turn. The first alias supplies the
@@ -69,17 +77,21 @@ pub fn collect_serial<'a>(
     functions: &[Ref],
     demangle: bool,
 ) -> Vec<u32> {
+    if functions.is_empty() {
+        return Vec::new();
+    }
     let mut literal = Vec::new();
     for group in functions.chunk_by(|a, b| a.0 == b.0) {
         let oi = group[0].0;
-        literal.extend(collect_object(
+        collect_object(
             names,
             0,
             NameSource::new(&objects[oi]),
             &ids[oi],
             group,
             demangle,
-        ));
+            &mut literal,
+        );
     }
     literal
 }
@@ -110,6 +122,7 @@ pub fn collect<'a>(
         jobs.into_par_iter()
             .flat_map_iter(|(output, base, group)| {
                 let oi = group[0].0;
+                let mut literal = Vec::new();
                 collect_object(
                     output,
                     base,
@@ -117,7 +130,9 @@ pub fn collect<'a>(
                     &ids[oi],
                     group,
                     demangle,
-                )
+                    &mut literal,
+                );
+                literal
             })
             .collect()
     })
@@ -126,6 +141,22 @@ pub fn collect<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn empty_serial_collection_leaves_existing_names_intact() {
+        let mut names = vec![Some(Cow::Borrowed("synthetic"))];
+        let ids = RaggedTable::filled(std::iter::empty::<usize>(), None);
+        assert!(collect_serial(&mut names, &[], &ids, &[], true).is_empty());
+        assert_eq!(names[0].as_deref(), Some("synthetic"));
+    }
+
+    #[test]
+    #[should_panic(expected = "missing function index")]
+    fn absent_debug_names_still_validate_live_function_ids() {
+        let objects = [Object::default()];
+        let ids = RaggedTable::filled([1], None);
+        collect_serial(&mut [None], &objects, &ids, &[(0, 0)], true);
+    }
+
     #[test]
     fn object_ranges_preserve_aliases_dead_chunks_and_literal_overrides() {
         let symbol = |kind, index, name| Symbol {
@@ -151,7 +182,8 @@ mod tests {
         debug.insert((1, 3), "literal");
         for demangle in [false, true] {
             let mut names = vec![None; 2];
-            let literal = collect_object(
+            let mut literal = Vec::new();
+            collect_object(
                 &mut names,
                 4,
                 NameSource {
@@ -162,6 +194,7 @@ mod tests {
                 &ids,
                 &[(7, 0), (7, 2)],
                 demangle,
+                &mut literal,
             );
             assert_eq!(names, vec![Some("first".into()), Some("literal".into())]);
             assert_eq!(literal, if demangle { vec![5] } else { vec![] });
@@ -213,6 +246,13 @@ mod tests {
                 ["import", "a", "b", "debug", "synthetic"].map(|s| Some(s.into()))
             );
             assert_eq!(literal, [3]);
+            names[1..4].fill(None);
+            let serial = collect_serial(&mut names, &objects, &ids, &functions, true);
+            assert_eq!(serial, literal);
+            assert_eq!(
+                names,
+                ["import", "a", "b", "debug", "synthetic"].map(|s| Some(s.into()))
+            );
         }
     }
 }
