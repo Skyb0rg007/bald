@@ -46,7 +46,10 @@ class PartialGC(unittest.TestCase):
 .globl _start
 _start: call live
 mov $weak_missing,%ecx
-mov %eax,%edi
+test %ecx,%ecx
+jz 1f
+mov $99,%eax
+1: mov %eax,%edi
 mov $60,%eax
 syscall
 .weak weak_missing
@@ -64,11 +67,11 @@ kept: .quad live
 .section .note.GNU-stack,"",@progbits
 ''')
         obj=self.root/'input.o';self.run_tool(['clang','-c',source,'-o',obj])
-        script=self.root/'keep.ld';script.write_text('SECTIONS { .text : { KEEP(*(.text.root)) *(.text*) } .data : { *(.data*) } }')
+        script=self.root/'keep.ld';script.write_text('SECTIONS { .text : { KEEP(*(.text.root)) KEEP(*(.text)) *(.text*) } .data : { *(.data*) } }')
         for driver in ['gnu','lld','bald-gnu','bald-lld']:
             cmd={'gnu':['ld'],'lld':[LLD],'bald-gnu':[self.root/'ld','--no-fork'],
                  'bald-lld':[self.root/'ld.lld','--no-fork']}[driver]
-            roots=[['-e','_start'],['-u','_start'],['-u','kept','-u','_start'],['-T',script,'-u','_start'],['--defsym=alias=_start','-u','alias']]
+            roots=[['-e','_start'],['-u','_start'],['-u','kept','-u','_start'],['-T',script,'-u','live'],['--defsym=alias=_start','-u','alias']]
             if driver in ['gnu','bald-gnu']:roots.append(['--require-defined=_start'])
             for root in roots:
                 for order in [False,True]:
@@ -78,7 +81,7 @@ kept: .quad live
                     for stage in range(2):
                         out=self.root/f'partial{stage}.o'
                         self.run_tool([*cmd,'-r',*flags,*inputs,'-o',out]);self.relocations(out)
-                        symbols=Elf(out).symbols();self.assertIn('_start',symbols);self.assertIn('live',symbols)
+                        symbols=Elf(out).symbols();self.assertIn('_start',symbols,(driver,root,order,stage));self.assertIn('live',symbols)
                         self.assertNotIn('dead',symbols)
                         if 'missing_strong' in symbols:self.assertEqual(symbols['missing_strong'][4],0)
                         inputs=[out]

@@ -57,6 +57,7 @@ class Wrap(unittest.TestCase):
                     for reverse in [False,True]:
                         inputs=objects if not reverse else [objects[1],objects[0],*objects[2:]]
                         expected,_=self.link(reference,inputs,['--wrap=foo','--gc-sections'])
+                        self.assertEqual(expected,3 if same_file and not lld else 13)
                         actual,_=self.link(candidate,inputs,['--wrap=foo','--gc-sections'])
                         self.assertEqual(actual,expected,(lld,same_file,archived,reverse))
             alias_entry=self.entry('alias')
@@ -78,6 +79,18 @@ class Wrap(unittest.TestCase):
                     self.assertEqual(repeated,warm)
                     fresh,_=self.link(candidate,[alias_entry,wrapper,real],base)
                     self.assertEqual(warm,fresh)
+
+            # Removing the actual wrapper provider must fail without
+            # publishing a stale successful image; restoring it is usable.
+            flags=['--gc-sections','--wrap=foo','--defsym=alias=foo']
+            self.link(candidate,[alias_entry,wrapper,real],flags,True)
+            before=(self.root/'image').read_bytes()
+            failed=self.run_tool([*self.commands[candidate],*flags,alias_entry,real,'-o',self.root/'image'],True,False)
+            self.assertNotEqual(failed.returncode,0)
+            self.assertEqual((self.root/'image').read_bytes(),before)
+            restored,_=self.link(candidate,[alias_entry,wrapper,real],flags,True)
+            fresh,_=self.link(candidate,[alias_entry,wrapper,real],flags)
+            self.assertEqual(restored,fresh)
 
     def test_missing_wrappers_and_already_prefixed_names_map_once(self):
         entry=self.entry('foo')
