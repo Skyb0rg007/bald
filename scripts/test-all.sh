@@ -115,6 +115,7 @@ uv run --managed-python --script scripts/test-z5-lto.py target/release/bald || e
 uv run --managed-python --script scripts/test-z4-resolution.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-common-alignment.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-nobits-relro.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-elf-borrowed-tls.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fifth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-third-open-y-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-open-y.py target/release/bald || exit 1

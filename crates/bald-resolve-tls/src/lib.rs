@@ -48,6 +48,7 @@ pub fn diagnose_tls_mismatches(
                         }))
             }
             Definition::Dynamic { sym_type, .. } => sym_type == STT_TLS,
+            Definition::Absolute { sym_type, .. } if sym_type != STT_NOTYPE => sym_type == STT_TLS,
             Definition::Common { .. } => global.tls & bald_resolve_types::TLS_COMMON != 0,
             _ => continue,
         };
@@ -117,6 +118,7 @@ pub fn diagnose_tls_mismatches(
                 .dso()
                 .map_or("<unknown>", |dso| dsos[dso.index()].name.as_str())
                 .to_owned(),
+            Definition::Absolute { .. } => "a --just-symbols file section *ABS*".to_owned(),
             _ => format!("{} section COMMON", file_name(mismatch.common)),
         };
         let name = symbol_name(global.name, demangle);

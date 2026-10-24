@@ -207,6 +207,7 @@ fn inject_explicit_definitions<'link>(
     name_hash_keys: &NameHashKeys,
     inputs: ExplicitDefinitionInputs<'_, 'link>,
     errors: &mut Vec<String>,
+    tls_candidates: &mut Vec<GlobalId>,
 ) -> FxHashMap<GlobalId, Definition> {
     let mut originals = FxHashMap::default();
     inputs.storage.with_arena(|arena| {
@@ -232,6 +233,11 @@ fn inject_explicit_definitions<'link>(
             errors.extend(bald_resolve_defsym::bind_just_symbol(
                 global, symbol, files, gnu,
             ));
+            if let Definition::Absolute { sym_type, .. } = global.def
+                && tls_mismatch(global.tls, sym_type == STT_TLS)
+            {
+                tls_candidates.push(index);
+            }
         }
         for node in inputs.version_nodes {
             let Some(name) = &node.name else { continue };
@@ -762,6 +768,7 @@ pub fn resolve_finish<'link>(
             version_nodes,
         },
         &mut errors,
+        &mut tls_candidates,
     );
     // Aliases demand their targets, including linker-created bounds.
     storage.with_arena(|arena| {
