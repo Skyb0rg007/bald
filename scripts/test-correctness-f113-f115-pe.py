@@ -62,7 +62,7 @@ class Contracts(unittest.TestCase):
     def test_F113_guard_table_capacity_falls_back_and_recovers(self):
         self.asm('entry','.text\n.def entry;.scl 2;.type 32;.endef\n.globl entry\nentry:mov $7,%eax;ret\n.data\n.quad entry\n')
         self.asm('config','.section .rdata$config,"dr"\n.p2align 3\n.globl _load_config_used\n_load_config_used:.long 320\n.zero 124\n.quad __guard_fids_table,__guard_fids_count\n.long __guard_flags\n.zero 172\n')
-        for count in (8,16,82000,8):
+        for count in (8,16,100000,8):
             text='.text\n.globl @feat.00\n.set @feat.00,0x4801\n'
             text+=''.join(f'.def fn{i};.scl 2;.type 32;.endef\n.globl fn{i}\nfn{i}:ret\n' for i in range(count))
             text+='.section .gfids$y,"dr"\n'+''.join(f'.symidx fn{i}\n' for i in range(count))
@@ -70,6 +70,8 @@ class Contracts(unittest.TestCase):
             inputs=['entry.obj','config.obj','functions.obj'];flags=['/guard:cf']
             for fresh in (False,True):
                 image,log=self.link(inputs,flags,fresh=fresh)
+                if count==100000 and not fresh:
+                    self.assertIn('the reserve of .rdata is full',log)
                 rva,_=image.directory(10)
                 section=next(s for s in image.sections if s.rva<=rva<s.rva+len(s.raw))
                 pointer,actual=struct.unpack_from('<QQ',section.raw,rva-section.rva+128)
