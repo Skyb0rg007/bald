@@ -5,6 +5,7 @@ Usage: python3 scripts/test-correctness-last-ten-pe.py BALD
 import importlib.util
 from pathlib import Path
 import struct
+import shutil
 import sys
 import unittest
 
@@ -237,8 +238,13 @@ class ImportContracts(edges.Edges):
 
     def test_f210_frontend_table_ownership_and_edited_exports(self):
         import os
-        gnu = os.environ.get('BALD_REFERENCE_PE_GNU_LD')
-        self.assertIsNotNone(gnu, 'set BALD_REFERENCE_PE_GNU_LD to a GNU PE linker')
+        gnu = (os.environ.get('BALD_REFERENCE_PE_GNU_LD') or
+               shutil.which('x86_64-w64-mingw32-ld') or shutil.which('ld.bfd') or shutil.which('ld'))
+        if not gnu:
+            self.skipTest('requires a GNU PE linker; set BALD_REFERENCE_PE_GNU_LD')
+        probe = self.tool([gnu, '-V'], success=False)
+        if probe.returncode or 'i386pep' not in probe.stdout:
+            self.skipTest(f'{gnu} lacks GNU i386pep emulation; set BALD_REFERENCE_PE_GNU_LD')
         entry = self.entry(extra='.globl extra\nextra:ret\n')
         definition = self.root/'exports.def'; definition.write_text('EXPORTS\nentry\n')
         bald_gnu = self.root/'ld'; bald_gnu.symlink_to(BINARY)
