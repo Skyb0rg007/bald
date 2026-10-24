@@ -72,7 +72,7 @@ def decoded_chains(b):
         if not info: continue
         p = starts + info
         page_size, pointer_format = struct.unpack_from('<HH', blob, p + 4)
-        assert pointer_format in [6, 12]
+        assert pointer_format in [2, 6, 12]
         arm = pointer_format == 12
         for page in range(struct.unpack_from('<H', blob, p + 20)[0]):
             first = struct.unpack_from('<H', blob, p + 22 + page * 2)[0]
@@ -91,7 +91,7 @@ def decoded_chains(b):
                     value = ('bind', name, ordinal, weak, addend + inline, auth)
                 else:
                     target = word & 0xffffffff if auth else ((word & 0x7ffffffffff) | (((word >> 43) & 0xff) << 56)) if arm else ((word & 0xfffffffff) | (((word >> 36) & 0xff) << 56))
-                    value = ('rebase', (base + target) & 0xffffffffffffffff, auth)
+                    value = ('rebase', ((0 if pointer_format == 2 else base) + target) & 0xffffffffffffffff, auth)
                 result[address] = value
                 distance = (word >> 51) & (0x7ff if arm else 0xfff)
                 if not distance: break

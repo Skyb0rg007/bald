@@ -253,3 +253,34 @@ fn y4_2_branch_to_branch_follows_the_o_level_only_as_ld_lld() {
     assert!(!b2b("ld.lld", &["-O", "3", "-O10", "-O1"]));
     assert!(!b2b("bald", &["-O2"]));
 }
+
+#[test]
+fn f131_gnu_no_pie_exits_relocatable_mode_but_does_not_erase_conflicts() {
+    assert_eq!(
+        parse("ld", &["-r", "-no-pie"]).elf.output_kind,
+        OutputKind::Executable
+    );
+    assert_eq!(
+        parse("ld", &["-r", "-no-pie", "-shared"]).elf.output_kind,
+        OutputKind::Shared
+    );
+    assert_eq!(
+        parse("ld.lld", &["-r", "-no-pie"]).elf.output_kind,
+        OutputKind::Relocatable
+    );
+    for options in [
+        ["-shared", "-r", "-no-pie"],
+        ["-r", "-shared", "-no-pie"],
+        ["-pie", "-r", "-no-pie"],
+        ["-r", "-pie", "-no-pie"],
+    ] {
+        assert!(
+            parse_with_diagnostics_and_program(
+                &Diagnostics::default(),
+                options.into_iter().chain(["input.o"]),
+                Some(OsStr::new("ld")),
+            )
+            .is_err()
+        );
+    }
+}
