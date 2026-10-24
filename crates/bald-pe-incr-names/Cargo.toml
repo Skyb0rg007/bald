@@ -12,3 +12,7 @@ bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "bindings"
+harness = false

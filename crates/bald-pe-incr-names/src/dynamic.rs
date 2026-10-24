@@ -61,26 +61,49 @@ pub fn read_names(c: &mut Cursor<'_>) -> Option<Vec<Binding>> {
     }
     read_present(c, count)
 }
+#[inline]
+fn read_binding(row: &[u8; 32]) -> Option<Binding> {
+    let key = u128::from_le_bytes(row[..16].try_into().unwrap());
+    let tag = u64::from_le_bytes(row[16..24].try_into().unwrap());
+    let value = u64::from_le_bytes(row[24..].try_into().unwrap());
+    let kind = tag & 15;
+    if kind > 3
+        || tag & 0xe0 != 0
+        || (kind != 0 && tag >> 8 != 0)
+        || (kind == 0 && tag >> 8 > u64::from(u32::MAX))
+        || (kind == 3 && tag & 16 != 0)
+    {
+        return None;
+    }
+    Some(Binding { key, tag, value })
+}
 #[inline(never)]
 fn read_present(c: &mut Cursor<'_>, count: usize) -> Option<Vec<Binding>> {
-    let mut names = Vec::with_capacity(count);
-    for _ in 0..count {
-        let key = u128::from_le_bytes(c.array::<16>()?);
-        let tag = c.word()?;
-        let value = c.word()?;
-        let kind = tag & 15;
-        if kind > 3
-            || tag & 0xe0 != 0
-            || (kind != 0 && tag >> 8 != 0)
-            || (kind == 0 && tag >> 8 > u64::from(u32::MAX))
-            || (kind == 3 && tag & 16 != 0)
-        {
-            return None;
+    if count <= 2 {
+        let first = read_binding(c.take(32)?.try_into().ok()?)?;
+        if count == 1 {
+            return Some(Vec::from([first]));
         }
-        if names.last().is_some_and(|row: &Binding| row.key >= key) {
-            return None;
-        }
-        names.push(Binding { key, tag, value });
+        let second = read_binding(c.take(32)?.try_into().ok()?)?;
+        return (first.key < second.key).then(|| Vec::from([first, second]));
     }
+    let mut names = Vec::with_capacity(count);
+    // count() proves that every complete 32-byte row is available.
+    let bytes = &c.remaining()[..count * 32];
+    for (index, row) in bytes.as_chunks::<32>().0.iter().enumerate() {
+        let Some(name) = read_binding(row) else {
+            c.take((index + 1) * 32)?;
+            return None;
+        };
+        if names
+            .last()
+            .is_some_and(|row: &Binding| row.key >= name.key)
+        {
+            c.take((index + 1) * 32)?;
+            return None;
+        }
+        names.push(name);
+    }
+    c.take(count * 32)?;
     Some(names)
 }
