@@ -4,6 +4,7 @@ Run with the production Bald binary; uses the pinned LLD and host GNU ld.
 """
 import importlib.util
 import itertools
+import json
 from pathlib import Path
 import struct
 import sys
@@ -101,6 +102,27 @@ class Frontends(catalog.CatalogedOptions):
                         at = struct.unpack_from('<I',data,60)[0] + 24
                         headers.append((data[at+48:at+52],data[at+68:at+70],data[at+72:at+104]))
                     self.assertEqual(*headers, (prefix, sequence, response))
+
+    def test_f132_directive_channel_precedence_and_optional_resets(self):
+        groups = [('/stack:', ['0x200000,0x2000','0x300000']),
+                  ('/heap:', ['0x400000,0x3000','0x500000']),
+                  ('/subsystem:', ['console,10.2','windows'])]
+        for prefix, values in groups:
+            for sequence in itertools.product(values, repeat=3):
+                directive = ' '+' '.join(prefix+value for value in sequence)
+                obj = self.obj('directive','.text\n.globl entry\nentry:ret\n.section .drectve,"yn"\n.ascii '+json.dumps(directive)+'\n','x86_64-windows-msvc')
+                for command_line in ([],[prefix+values[0]],[prefix+values[1]]):
+                    results = []
+                    for binary in (catalog.LLD_LINK,self.root/'lld-link'):
+                        result = self.run_tool([binary,'/entry:entry','/subsystem:console','/out:out',*command_line,obj],False)
+                        if result.returncode:
+                            self.assertEqual(prefix,'/heap:',result.stderr)
+                            results.append(None)
+                        else:
+                            data = (self.root/'out').read_bytes()
+                            at = struct.unpack_from('<I',data,60)[0]+24
+                            results.append((data[at+48:at+52],data[at+68:at+70],data[at+72:at+104]))
+                    self.assertEqual(*results,(prefix,sequence,command_line))
 
     def test_f133_strip_discard_full_partial_and_warm(self):
         obj = self.obj('symbols', '.text\n.globl _start\n_start:ret\nlocal:ret\n.Ltemporary:ret\n.data\n.quad local\n.section .debug_info,"",@progbits\n.byte 0\n')
