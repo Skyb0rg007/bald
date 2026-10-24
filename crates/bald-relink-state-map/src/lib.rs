@@ -13,7 +13,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 type Id = [u8; 16];
 fn id(bytes: &[u8]) -> Id {
-    let mut key = Key::default();
+    // Two length-delimited hashes always encode 48 bytes.
+    let mut key = Key::with_capacity(48);
     key.bytes(b"bald-sparse-state-v1");
     key.bytes(bytes);
     key.finish()
@@ -206,7 +207,8 @@ impl<'a> Tree<'a> {
             None => None,
         };
         let delta = self.insert(delta, key, value, 0)?;
-        let mut overlay = vec![2];
+        let mut overlay = Vec::with_capacity(33);
+        overlay.push(2);
         overlay.extend_from_slice(&base);
         overlay.extend_from_slice(&delta);
         self.root = self.store(overlay);
@@ -217,7 +219,8 @@ impl<'a> Tree<'a> {
             return None;
         }
         let leaf = |this: &mut Self| {
-            let mut bytes = vec![3, u8::from(value.is_some())];
+            let mut bytes = Vec::with_capacity(34);
+            bytes.extend_from_slice(&[3, u8::from(value.is_some())]);
             bytes.extend_from_slice(&key.to_le_bytes());
             bytes.extend_from_slice(&value.unwrap_or([0; 16]));
             this.store(bytes)
@@ -265,7 +268,8 @@ impl<'a> Tree<'a> {
         }
     }
     fn branch(&mut self, representative: u128, bit: u8, left: Id, right: Id) -> Id {
-        let mut bytes = vec![4, bit];
+        let mut bytes = Vec::with_capacity(50);
+        bytes.extend_from_slice(&[4, bit]);
         bytes.extend_from_slice(&representative.to_le_bytes());
         bytes.extend_from_slice(&left);
         bytes.extend_from_slice(&right);
