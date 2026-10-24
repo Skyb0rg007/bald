@@ -4334,6 +4334,7 @@ version = "1.0.0"
 dependencies = [
  "bald-aarch64-errata-types",
  "bald-args-elf",
+ "bald-bumpalloc",
  "bald-elf-abi",
  "bald-elf-sparc64-plt",
  "bald-elf-types",

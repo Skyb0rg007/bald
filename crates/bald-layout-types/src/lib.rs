@@ -424,11 +424,31 @@ impl GlobalSet {
         if !bald_performance_policy::symbols::PRODUCTION.dense_global_set(indices.len()) {
             return Self::Sparse(indices.iter().copied().collect());
         }
-        let mut flags = vec![0; globals];
-        for &index in indices {
-            flags[index.index()] = 1;
+        Self::dense_from_slice(indices, globals)
+    }
+
+    // Keep the dense builder's register and stack needs off the sparse path.
+    #[inline(never)]
+    fn dense_from_slice(indices: &[GlobalId], globals: usize) -> Self {
+        // Build the shared bitmap in its final allocation, without a temporary
+        // vector that Arc conversion would allocate and copy again.
+        let mut flags: std::sync::Arc<[u8]> = std::iter::repeat_n(0, globals).collect();
+        let unique = std::sync::Arc::get_mut(&mut flags).expect("new global membership bitmap");
+        let (groups, tail) = indices.as_chunks::<8>();
+        for &[a, b, c, d, e, f, g, h] in groups {
+            unique[a.index()] = 1;
+            unique[b.index()] = 1;
+            unique[c.index()] = 1;
+            unique[d.index()] = 1;
+            unique[e.index()] = 1;
+            unique[f.index()] = 1;
+            unique[g.index()] = 1;
+            unique[h.index()] = 1;
         }
-        Self::Dense(flags.into())
+        for &index in tail {
+            unique[index.index()] = 1;
+        }
+        Self::Dense(flags)
     }
 
     #[inline]
