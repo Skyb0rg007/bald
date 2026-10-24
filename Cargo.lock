@@ -1558,6 +1558,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-errata-types",
+ "bald-args",
  "bald-args-elf",
  "bald-arm-attributes",
  "bald-call-graph-types",
