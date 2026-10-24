@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use bald_codeview_types::{u16_at, u32_at};
 use bald_pdb_model::{hash_string_v1, push16, push32};
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 
 /// `/names` with the `wanted` strings it lacks added, its hash rebuilt as
 /// Bald's writer builds it; `None` if it has them all.
@@ -16,19 +17,17 @@ pub fn extend_names<'a>(
         "unsupported names stream"
     );
     let len = u32_at(stream, 8)? as usize;
-    let mut buffer = stream
-        .get(12..12 + len)
-        .context("truncated names")?
-        .to_vec();
-    let mut ids: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
+    let original = stream.get(12..12 + len).context("truncated names")?;
+    let mut buffer = Cow::Borrowed(original);
+    let mut ids: FxHashMap<&[u8], u32> = FxHashMap::default();
     let mut at = 1;
-    while at < buffer.len() {
+    while at < original.len() {
         let end = at
-            + buffer[at..]
+            + original[at..]
                 .iter()
                 .position(|&b| b == 0)
                 .context("unterminated name")?;
-        ids.entry(buffer[at..end].to_vec()).or_insert(at as u32);
+        ids.entry(&original[at..end]).or_insert(at as u32);
         at = end + 1;
     }
     let mut added = false;
@@ -37,9 +36,10 @@ pub fn extend_names<'a>(
             continue;
         }
         let id = u32::try_from(buffer.len()).context("PDB name table exceeds 4 GiB")?;
-        ids.insert(name.as_bytes().to_vec(), id);
-        buffer.extend_from_slice(name.as_bytes());
-        buffer.push(0);
+        ids.insert(name.as_bytes(), id);
+        let bytes = buffer.to_mut();
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(0);
         added = true;
     }
     if !added {

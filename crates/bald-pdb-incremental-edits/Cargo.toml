@@ -17,5 +17,9 @@ rayon.workspace = true
 rustc-hash.workspace = true
 twox-hash.workspace = true
 
+[[bench]]
+name = "names"
+harness = false
+
 [lints]
 workspace = true
