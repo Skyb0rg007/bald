@@ -41,3 +41,11 @@ fn arm64_pc_pages_and_local_link_registers_need_physical_addresses() {
         assert!(!arm64(&word.to_le_bytes(), |_| false));
     }
 }
+
+#[test]
+fn relocation_cursor_handles_duplicate_unsorted_and_rewound_queries() {
+    let mut contains = relocation_sites([19, 1, 1, 8, 32].into_iter());
+    for query in [0, 1, 8, 19, 20, 32, 8, 1, 0, 32] {
+        assert_eq!(contains(query), [1, 8, 19, 32].contains(&query));
+    }
+}
