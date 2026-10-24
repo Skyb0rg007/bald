@@ -501,8 +501,7 @@ impl<'link> LinkArena<'_, 'link> {
         unsafe { self.slice_uninit_trusted_len_impl(len, bytes) }
     }
 
-    /// Bump-allocate uninitialized slots whose byte length was established by
-    /// the caller from an already-valid input slice or checked aggregate.
+    /// Bump-allocate uninitialized slots sized from a valid input slice or checked aggregate.
     ///
     /// # Safety
     ///
