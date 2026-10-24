@@ -426,3 +426,44 @@ pub fn extract(bytes: &[u8]) -> Result<Tables<'_>> {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// Hide serialized symbol tables before asking LLVM to reconstruct an opaque
+/// input. LLVM trusts some table fields that the bounded reader has refused.
+/// Preserve module/string blocks and wrapper coordinates; only change the
+/// table's block ID to a same-width unknown ID that LLVM skips.
+pub fn without_symbol_tables(data: &[u8]) -> Result<Option<Vec<u8>>> {
+    let bytes = unwrap(data)?;
+    let base = bytes.as_ptr() as usize - data.as_ptr() as usize;
+    let mut cursor = Cursor { bytes, bit: 32 };
+    let mut output: Option<Vec<u8>> = None;
+    while cursor.bit / 8 + 8 < bytes.len() {
+        match cursor.bits(2)? {
+            1 => {
+                let id_bit = cursor.bit;
+                let id = cursor.vbr(8)?;
+                let id_width = cursor.bit - id_bit;
+                cursor.block()?;
+                if id == 25 {
+                    let output = output.get_or_insert_with(|| data.to_vec());
+                    for bit in 0..id_width {
+                        let at = base * 8 + id_bit + bit;
+                        let mask = 1 << (at % 8);
+                        if bit < 7 || bit % 8 == 7 && bit + 1 < id_width {
+                            output[at / 8] |= mask;
+                        } else {
+                            output[at / 8] &= !mask;
+                        }
+                    }
+                }
+            }
+            2 => {
+                abbreviation(&mut cursor)?;
+            }
+            3 => {
+                unabridged(&mut cursor, None)?;
+            }
+            _ => bail!("invalid top-level bitcode entry"),
+        }
+    }
+    Ok(output)
+}

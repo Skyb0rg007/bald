@@ -65,7 +65,8 @@ pub fn prepare_link_expanded<'link>(
 
     let (extract_only, entry_root) = extraction_roots(args);
     let mut raw = raw;
-    bald_elf_driver_inputs::append_dependent_libraries(
+    let mut dependent_libraries = bald_elf_driver_inputs::DependentLibraries::default();
+    dependent_libraries.append(
         input_context,
         args,
         bald_resolve_extract::Roots {
@@ -80,6 +81,7 @@ pub fn prepare_link_expanded<'link>(
             lto: Default::default(),
         },
         &mut raw,
+        None,
     )?;
     let mut raw = copy_needed(input_context, args, raw)?;
     // What GNU ld loads for the shared libraries' DT_NEEDED, before the
@@ -90,7 +92,7 @@ pub fn prepare_link_expanded<'link>(
             _ => None,
         })
         .collect();
-    let needed = bald_elf_needed::load(input_context, args, &line)?;
+    let mut needed = bald_elf_needed::load(input_context, args, &line)?;
     drop(line);
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
@@ -103,87 +105,141 @@ pub fn prepare_link_expanded<'link>(
         plugin: lto,
         excluded_symbols: excluded_lto_symbols,
         lto_objects,
+        mut trace,
     } = if raw
         .iter()
         .any(|unit| matches!(unit, input_types::RawInput::Lto(_)))
     {
-        let mut lto_roots = bald_elf_driver_inputs::expand_undefined_globs(
-            &args.elf.dynamic.undefined,
-            &args.elf.dynamic.undefined_glob,
-            raw.iter().filter_map(|unit| match unit {
-                input_types::RawInput::Member(member) => Some(member.syms),
-                input_types::RawInput::Lto(unit) => unit.syms,
-                _ => None,
-            }),
-        );
-        lto_roots.extend(extract_only.iter().cloned());
-        let has_dsos = raw
-            .iter()
-            .any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
-        lto::run(
-            input_context,
-            raw,
-            lto::RunOptions {
-                check_targets: check_bitcode_targets,
-                plugin: bald_link_lto_plugin::PluginOptions {
-                    path: args.elf.linking.plugin.as_deref(),
-                    previous: &args.elf.linking.plugins,
-                    arguments: &args.elf.linking.plugin_opts,
-                    output: &args.common.output_name,
-                    kind: lto_output_kind,
-                    save_temps: args.elf.diagnostics.save_temps,
-                },
-                symbols: lto::SymbolOptions {
-                    trace_symbols: &args.elf.diagnostics.trace_symbols,
-                    entry: &args.common.entry,
-                    init_fini: [
-                        args.common.init.as_deref(),
-                        args.elf.linking.fini.as_deref(),
-                    ],
-                    undefined: &lto_roots,
-                    wrap: &args.elf.dynamic.wrap,
-                    defsyms: &args.elf.dynamic.defsyms,
-                    defsym_aliases: &args.elf.dynamic.defsym_aliases,
-                    script: args.elf.script.script_sections.as_deref(),
-                    exclude_libs: &args.elf.dynamic.exclude_libs,
-                    version_script: args.elf.dynamic.version_script.as_ref(),
-                    exports_all: args.elf.output_kind.is_shared()
-                        || args.elf.exports_dynamic(has_dsos)
-                        || args.elf.output_kind.is_relocatable(),
-                    allow_multiple_definitions: args.common.allow_multiple_def,
-                    demangle: diagnostics.demangles(),
-                    dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
-                    needed: &needed.libraries,
-                    extraction: bald_resolve_extract::Roots {
+        let mut raw = raw;
+        loop {
+            let mut lto_roots = bald_elf_driver_inputs::expand_undefined_globs(
+                &args.elf.dynamic.undefined,
+                &args.elf.dynamic.undefined_glob,
+                raw.iter().filter_map(|unit| match unit {
+                    input_types::RawInput::Member(member) => Some(member.syms),
+                    input_types::RawInput::Lto(unit) => unit.syms,
+                    _ => None,
+                }),
+            );
+            lto_roots.extend(extract_only.iter().cloned());
+            let has_dsos = raw
+                .iter()
+                .any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
+            let replay = (args.elf.linking.dependent_libraries
+                && !args.elf.output_kind.is_relocatable()
+                && lto::needs_summary_reconstruction(&raw))
+            .then(|| raw.clone());
+            let mut result = lto::run(
+                input_context,
+                raw,
+                lto::RunOptions {
+                    check_targets: check_bitcode_targets,
+                    plugin: bald_link_lto_plugin::PluginOptions {
+                        path: args.elf.linking.plugin.as_deref(),
+                        previous: &args.elf.linking.plugins,
+                        arguments: &args.elf.linking.plugin_opts,
+                        output: &args.common.output_name,
+                        kind: lto_output_kind,
+                        save_temps: args.elf.diagnostics.save_temps,
+                    },
+                    symbols: lto::SymbolOptions {
+                        trace_symbols: &args.elf.diagnostics.trace_symbols,
+                        entry: &args.common.entry,
+                        init_fini: [
+                            args.common.init.as_deref(),
+                            args.elf.linking.fini.as_deref(),
+                        ],
                         undefined: &lto_roots,
+                        undefined_globs: &args.elf.dynamic.undefined_glob,
+                        wrap: &args.elf.dynamic.wrap,
+                        defsyms: &args.elf.dynamic.defsyms,
+                        defsym_aliases: &args.elf.dynamic.defsym_aliases,
+                        script: args.elf.script.script_sections.as_deref(),
+                        exclude_libs: &args.elf.dynamic.exclude_libs,
+                        version_script: args.elf.dynamic.version_script.as_ref(),
+                        exports_all: args.elf.output_kind.is_shared()
+                            || args.elf.exports_dynamic(has_dsos)
+                            || args.elf.output_kind.is_relocatable(),
+                        allow_multiple_definitions: args.common.allow_multiple_def,
+                        demangle: diagnostics.demangles(),
+                        dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
+                        needed: &needed.libraries,
+                        extraction: bald_resolve_extract::Roots {
+                            undefined: &lto_roots,
+                            definitions: &definitions,
+                            forced: &args.elf.dynamic.undefined,
+                            wrap: &args.elf.dynamic.wrap,
+                            lto: bald_resolve_extract::LtoObjects::default(),
+                            ld_lld: args.elf.linking.ld_lld,
+                            keep_commons,
+                            skip_backward,
+                            skip_backward_from_dsos,
+                        },
+                    },
+                    libraries: lto::LibraryOptions {
+                        directories: &args.common.lib_dirs,
+                        // GNU ld adds the plugin's libraries under the flags in
+                        // effect at the end of the line: a positional -Bstatic
+                        // (as GCC's -static passes) holds for them too.
+                        link_static: args.elf.linking.static_mode
+                            || (args.common.inputs.last()).is_some_and(|input| input.link_static),
+                    },
+                },
+            )?;
+            if let Some(mut original) = replay {
+                // LLVM reconstructs missing/incomplete summaries and emits the
+                // selected modules' dependency metadata into its native objects.
+                // If that discovers inputs, re-run from the original IR so their
+                // definitions and references affect final LTO resolution.
+                let added = dependent_libraries.append(
+                    input_context,
+                    args,
+                    bald_resolve_extract::Roots {
+                        undefined: &extract_only,
                         definitions: &definitions,
                         forced: &args.elf.dynamic.undefined,
                         wrap: &args.elf.dynamic.wrap,
-                        lto: bald_resolve_extract::LtoObjects::default(),
                         ld_lld: args.elf.linking.ld_lld,
                         keep_commons,
                         skip_backward,
                         skip_backward_from_dsos,
+                        lto: Default::default(),
                     },
-                },
-                libraries: lto::LibraryOptions {
-                    directories: &args.common.lib_dirs,
-                    // GNU ld adds the plugin's libraries under the flags in
-                    // effect at the end of the line: a positional -Bstatic
-                    // (as GCC's -static passes) holds for them too.
-                    link_static: args.elf.linking.static_mode
-                        || (args.common.inputs.last()).is_some_and(|input| input.link_static),
-                },
-            },
-        )?
+                    &mut original,
+                    Some(&result.raw_inputs),
+                )?;
+                if added != 0 {
+                    if input_context.verbose() {
+                        eprintln!(
+                            "bald: replaying LTO after reconstructed dependency metadata added {added} inputs"
+                        );
+                    }
+                    result.trace.discard();
+                    drop(result);
+                    raw = copy_needed(input_context, args, original)?;
+                    let line: Vec<_> = raw
+                        .iter()
+                        .filter_map(|unit| match unit {
+                            input_types::RawInput::Dso(dso) => Some(&**dso),
+                            _ => None,
+                        })
+                        .collect();
+                    needed = bald_elf_needed::load(input_context, args, &line)?;
+                    continue;
+                }
+            }
+            break result;
+        }
     } else {
         lto::RunOutput {
             raw_inputs: raw,
             plugin: None,
             excluded_symbols: Default::default(),
             lto_objects: Default::default(),
+            trace: Default::default(),
         }
     };
+    trace.emit();
     if let Some(original) = original_positions {
         positions::remap(
             &original,

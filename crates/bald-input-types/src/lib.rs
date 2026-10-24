@@ -919,6 +919,7 @@ const _: [(); 336] = [(); std::mem::size_of::<ObjectFile<'static>>()];
 /// are summarized for the extraction fixpoint, shared objects are parsed —
 /// all inside the same parallel loop. Only LTO candidates stay raw, because
 /// a linker plugin (not us) must consume their bits.
+#[derive(Clone)]
 pub enum RawInput<'link> {
     /// A regular relocatable object (or --whole-archive member), fully
     /// parsed. Arena-boxed so the enum stays pointer-sized through the

@@ -31,7 +31,6 @@ bald-input = { path = "../bald-input" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-types = { path = "../bald-input-types" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bytemuck.workspace = true
 rustc-hash.workspace = true
 

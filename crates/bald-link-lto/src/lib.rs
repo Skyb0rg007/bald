@@ -6,6 +6,7 @@
 #![cfg_attr(windows, allow(dead_code))]
 
 pub mod fat;
+mod summaries;
 
 use anyhow::{Context, Result};
 use rayon::prelude::*;
@@ -51,6 +52,7 @@ pub struct SymbolOptions<'a> {
     /// it: `-u`, expanded `--undefined-glob`, the entry, and what
     /// `--defsym` and script expressions read.
     pub undefined: &'a [String],
+    pub undefined_globs: &'a [String],
     pub wrap: &'a [String],
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
@@ -99,6 +101,7 @@ fn select_archive_ir<'link>(
     raw: Vec<RawInput<'link>>,
     roots: bald_resolve_extract::Roots<'_>,
     trace: &[String],
+    trace_output: Option<&mut bald_elf_reports::symbol_trace::Deferred>,
 ) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
     // Native archives also need selection: an unselected member must not
     // preempt an eager IR definition during the plugin's resolution handshake.
@@ -109,12 +112,13 @@ fn select_archive_ir<'link>(
     {
         if !trace.is_empty() {
             let ir: Vec<_> = raw.iter().map(|u| matches!(u, RawInput::Lto(_))).collect();
-            bald_elf_reports::symbol_trace::report(
+            bald_elf_reports::symbol_trace::observe(
                 &raw,
                 &vec![true; raw.len()],
                 trace,
                 roots.ld_lld,
                 Some(&ir),
+                trace_output,
             );
         }
         return Ok((raw, None));
@@ -124,12 +128,13 @@ fn select_archive_ir<'link>(
     };
     if !trace.is_empty() {
         let ir: Vec<_> = raw.iter().map(|u| matches!(u, RawInput::Lto(_))).collect();
-        bald_elf_reports::symbol_trace::report(
+        bald_elf_reports::symbol_trace::observe(
             &raw,
             &selection.live,
             trace,
             roots.ld_lld,
             Some(&ir),
+            trace_output,
         );
     }
     let mut extracted = vec![0; raw.len()];
@@ -261,6 +266,7 @@ fn claim_inputs<'link: 'names, 'names>(
     plugins: &mut [PluginSetup<'link>],
     symbol_options: SymbolOptions<'names>,
     lto_count: usize,
+    mut reconstructed: Option<Box<summaries::Claims>>,
 ) -> Result<ClaimedInputs<'link, 'names>> {
     let mut temporary_directory = None;
     let mut extract = |name: &str, data: &[u8], index: usize| -> Result<String> {
@@ -358,8 +364,13 @@ fn claim_inputs<'link: 'names, 'names>(
                 } else {
                     format!("{}#{seen}", unit.name)
                 };
-                let mut claim = None;
+                let mut claim = reconstructed
+                    .as_mut()
+                    .and_then(|claims| claims.take(unit, plugins));
                 for (owner, setup) in plugins.iter_mut().enumerate() {
+                    if claim.is_some() {
+                        break;
+                    }
                     let name = if setup.gcc {
                         extract(unit.name, unit.data, index)?
                     } else {
@@ -458,13 +469,18 @@ pub struct RunOutput<'link> {
     pub plugin: Option<Plugins<'link>>,
     pub excluded_symbols: ExcludedLtoSymbols,
     pub lto_objects: GeneratedObjects,
+    pub trace: bald_elf_reports::symbol_trace::Deferred,
 }
 
 impl<'link> RunOutput<'link> {
     /// The inputs as they were, with no plugin run.
-    fn unchanged(raw_inputs: Vec<RawInput<'link>>) -> Self {
+    fn unchanged(
+        raw_inputs: Vec<RawInput<'link>>,
+        trace: bald_elf_reports::symbol_trace::Deferred,
+    ) -> Self {
         Self {
             raw_inputs,
+            trace,
             plugin: None,
             excluded_symbols: ExcludedLtoSymbols::default(),
             lto_objects: GeneratedObjects::default(),
@@ -507,6 +523,11 @@ fn text(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
 }
 
+/// LLVM's serialized view is missing or incomplete for at least one input.
+pub fn needs_summary_reconstruction(raw: &[RawInput<'_>]) -> bool {
+    summaries::needed(raw)
+}
+
 /// Run LTO over the expanded inputs. Returns the rewritten input list and,
 /// when the plugin ran, the live plugin handle (kept so its temp files
 /// survive until the output is written, then cleaned up by the caller).
@@ -515,19 +536,56 @@ pub fn run<'link: 'options, 'options>(
     raw: Vec<RawInput<'link>>,
     options: RunOptions<'options>,
 ) -> Result<RunOutput<'link>> {
-    // A linker plugin should see only archive IR members selected by ordinary
-    // symbol reachability: offering every member makes GCC optimize code a
-    // conventional archive scan never extracts (and can retain constructors
-    // from otherwise-unused members), and lets an unused member's copy of a
-    // name count as a definition. Regular lazy members stay for the final
-    // extraction pass over the generated objects. Only IR whose symbol table
-    // cannot be read makes the selector return None, dropping nothing.
+    // Ordinary reachability selects lazy IR before codegen, excluding unused
+    // constructors and competing definitions. Reconstruct opaque LLVM summaries
+    // first; regular members remain available for codegen-introduced references.
     let storage = input_context.storage();
+    let mut raw = raw;
+    let mut plugins = Vec::new();
+    let opaque = needs_summary_reconstruction(&raw);
+    let reconstructed = if opaque {
+        plugins = load_plugins(input_context, &raw, options.plugin, options.symbols.wrap)?;
+        Some(summaries::claim(
+            storage,
+            &mut raw,
+            &mut plugins,
+            input_context.verbose(),
+        )?)
+    } else {
+        None
+    };
+    let expanded = (opaque && !options.symbols.undefined_globs.is_empty()).then(|| {
+        bald_resolve_extract::globs::expand(
+            options.symbols.undefined,
+            options.symbols.undefined_globs,
+            raw.iter().filter_map(|unit| match unit {
+                RawInput::Lto(unit) => unit.syms,
+                RawInput::Member(unit) => Some(unit.syms),
+                _ => None,
+            }),
+        )
+    });
+    let undefined = expanded.as_deref().unwrap_or(options.symbols.undefined);
+    let options = RunOptions {
+        symbols: SymbolOptions {
+            undefined,
+            extraction: bald_resolve_extract::Roots {
+                undefined: expanded
+                    .as_deref()
+                    .unwrap_or(options.symbols.extraction.undefined),
+                ..options.symbols.extraction
+            },
+            ..options.symbols
+        },
+        ..options
+    };
+    let mut trace = bald_elf_reports::symbol_trace::Deferred::default();
     let (mut raw, selection) = select_archive_ir(
         storage,
         raw,
         options.symbols.extraction,
         options.symbols.trace_symbols,
+        opaque.then_some(&mut trace),
     )?;
     let archive_live = selection
         .as_ref()
@@ -537,11 +595,16 @@ pub fn run<'link: 'options, 'options>(
     // objects), so detecting IR is a variant check, not a byte scan.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();
     if lto_count == 0 {
-        return Ok(RunOutput::unchanged(raw));
+        for setup in &mut plugins {
+            setup.plugin.cleanup()?;
+        }
+        return Ok(RunOutput::unchanged(raw, trace));
     }
-    let mut plugins = load_plugins(input_context, &raw, options.plugin, options.symbols.wrap)?;
+    if reconstructed.is_none() {
+        plugins = load_plugins(input_context, &raw, options.plugin, options.symbols.wrap)?;
+    }
     if plugins.is_empty() {
-        return Ok(RunOutput::unchanged(raw));
+        return Ok(RunOutput::unchanged(raw, trace));
     }
     if !options.symbols.extraction.ld_lld {
         let libraries: Vec<usize> = raw
@@ -586,6 +649,7 @@ pub fn run<'link: 'options, 'options>(
         &mut plugins,
         options.symbols,
         lto_count,
+        reconstructed,
     )?;
     if claimed.is_empty() {
         // Fat LTO objects the plugin declined, or a false positive: nothing
@@ -593,7 +657,7 @@ pub fn run<'link: 'options, 'options>(
         for setup in &mut plugins {
             setup.plugin.cleanup()?;
         }
-        return Ok(RunOutput::unchanged(kept));
+        return Ok(RunOutput::unchanged(kept, trace));
     }
 
     if plugins.len() > 1 {
@@ -635,11 +699,8 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
-    // The compiled objects take the first claimed file's place, as in GNU
-    // ld (lld appends them). Their sections, constructors included, are
-    // then ordered as GNU ld orders them, and the ordinary resolver, which
-    // keeps the first of equal definitions, sees an IR definition that beat
-    // a later native one by coming first ahead of it.
+    // GNU inserts generated objects at the first claimed file's position;
+    // that preserves constructor order and IR/native definition precedence.
     let generated_at =
         kept_positions.partition_point(|&position| position < claimed[0].position.index);
     let mut generated = GeneratedInputs {
@@ -714,6 +775,7 @@ pub fn run<'link: 'options, 'options>(
     // member.
     drop(temporary_directory);
     Ok(RunOutput {
+        trace,
         raw_inputs: out,
         plugin: Some(Plugins(
             plugins.into_iter().map(|setup| setup.plugin).collect(),

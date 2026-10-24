@@ -148,7 +148,7 @@ fn scan_bitcode_symbols<'link>(
 
 /// Copy exactly `count` summary rows into the link arena, hashing each name
 /// as the ELF member scan does.
-fn retain_summary<'link>(
+pub fn retain_summary<'link>(
     storage: &'link LinkStorage,
     name_hash_keys: &NameHashKeys,
     count: usize,

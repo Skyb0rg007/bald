@@ -278,42 +278,13 @@ fn report_shlib_undefined(
     anyhow::bail!("{}", diagnostics.apply_error_limit(missing).join("\n"));
 }
 
-/// `--undefined-glob=<pattern>`: every symbol an archive member DEFINES that
-/// matches becomes a `-u` name, which is what forces the member in and keeps
-/// the symbol afterwards.
-///
-/// The patterns are expanded against the member summaries before extraction
-/// rather than threaded into the fixpoint, because the fixpoint deliberately
-/// works in hashes: it has no names to match against, and giving it some
-/// would cost every link that never asked.
+/// Pattern roots shared with reconstructed IR selection.
 pub fn expand_undefined_globs<'link>(
     undefined: &[String],
     undefined_globs: &[String],
     lazy_symbols: impl Iterator<Item = &'link [bald_input_types::LazySym<'link>]>,
 ) -> Vec<String> {
-    let mut out = undefined.to_vec();
-    if undefined_globs.is_empty() {
-        return out;
-    }
-    let patterns: Vec<bald_symbol_pattern::Pattern> = undefined_globs
-        .iter()
-        .map(|p| bald_symbol_pattern::Pattern::parse(p))
-        .collect();
-    let mut seen: rustc_hash::FxHashSet<&[u8]> = Default::default();
-    for syms in lazy_symbols {
-        for sym in syms {
-            let name = match sym {
-                bald_input_types::LazySym::Def(n)
-                | bald_input_types::LazySym::StrongDef(n)
-                | bald_input_types::LazySym::Common(n) => *n,
-                _ => continue,
-            };
-            if patterns.iter().any(|p| p.matches(name)) && seen.insert(name) {
-                out.push(String::from_utf8_lossy(name).into_owned());
-            }
-        }
-    }
-    out
+    bald_resolve_extract::globs::expand(undefined, undefined_globs, lazy_symbols)
 }
 
 /// `.deplibs`: the libraries an object asks the link to include.
@@ -337,7 +308,7 @@ fn dependent_library_inputs<'link>(
         let obj = match unit {
             RawInput::Object(obj) if obj.has_deplibs => *obj,
             RawInput::Member(member)
-                if member.has_deplibs && live.is_none_or(|live| live[index]) =>
+                if member.has_deplibs && live.is_some_and(|live| live[index]) =>
             {
                 let data = if bald_input_elf32::needs_transcoding(member.data) {
                     bald_input_elf32::transcode(storage, member.name, member.data)?
@@ -346,7 +317,7 @@ fn dependent_library_inputs<'link>(
                 };
                 bald_input_parse::parse_object(storage, member.name, data)?
             }
-            RawInput::Lto(unit) if !unit.lazy || live.is_none_or(|live| live[index]) => {
+            RawInput::Lto(unit) if !unit.lazy || live.is_some_and(|live| live[index]) => {
                 for name in bald_llvm_deplibs::dependent_libraries(unit.data).unwrap_or_default() {
                     let name = std::str::from_utf8(name).with_context(|| {
                         format!("{}: dependent library holds a non-UTF-8 name", unit.name)
@@ -432,94 +403,107 @@ fn dependent_library_kind(
     }
 }
 
-/// Expand the `.deplibs` requests of the objects just read and append them,
-/// so the extraction fixpoint and resolution see them as ordinary inputs.
-pub fn append_dependent_libraries<'link>(
-    input_context: &InputContext<'link>,
-    args: &bald_args_elf::LinkArgs<'_, '_>,
-    roots: bald_resolve_extract::Roots<'_>,
-    raw: &mut Vec<RawInput<'link>>,
-) -> Result<()> {
-    if !args.elf.linking.dependent_libraries
-        || !(input_context.storage().has_dependent_libraries()
-            || raw.iter().any(|unit| match unit {
-                RawInput::Object(object) => object.has_deplibs,
-                _ => false,
-            }))
-    {
-        return Ok(());
-    }
-    bald_input_cache_state::veto_rename(input_context.cache_recorder());
-    let mut undefined = expand_undefined_globs(
-        &args.elf.dynamic.undefined,
-        &args.elf.dynamic.undefined_glob,
-        raw.iter().filter_map(|unit| match unit {
-            RawInput::Member(member) => Some(member.syms),
-            RawInput::Lto(unit) => unit.syms,
-            _ => None,
-        }),
-    );
-    undefined.extend_from_slice(roots.undefined);
-    let roots = bald_resolve_extract::Roots {
-        undefined: &undefined,
-        ..roots
-    };
-    let command_inputs = &args.common.inputs;
-    let link_static = static_output(args)
-        || args
-            .common
-            .inputs
-            .last()
-            .is_some_and(|input| input.link_static);
-    let verbose = args.elf.linking.verbose;
-    let library_directories = &args.common.lib_dirs;
-    let mut seen = rustc_hash::FxHashSet::default();
-    loop {
-        let live = bald_resolve_extract::select_live_raw(input_context.storage(), raw, roots)?;
-        let mut extra = dependent_library_inputs(
-            input_context.storage(),
-            live.as_deref(),
-            command_inputs,
-            link_static,
-            raw,
-        )?;
-        extra.retain(|input| match &input.kind {
-            InputKind::Lib(name) => seen.insert(name.clone()),
-            _ => true,
-        });
-        if extra.is_empty() {
-            return Ok(());
+/// Library requests already considered in this link, including LTO retries.
+#[derive(Default)]
+pub struct DependentLibraries {
+    seen: Option<Box<rustc_hash::FxHashSet<String>>>,
+}
+impl DependentLibraries {
+    /// Expand the `.deplibs` requests of the objects just read and append them,
+    /// so the extraction fixpoint and resolution see them as ordinary inputs.
+    pub fn append<'link>(
+        &mut self,
+        input_context: &InputContext<'link>,
+        args: &bald_args_elf::LinkArgs<'_, '_>,
+        roots: bald_resolve_extract::Roots<'_>,
+        raw: &mut Vec<RawInput<'link>>,
+        mut source: Option<&[RawInput<'link>]>,
+    ) -> Result<usize> {
+        let original_len = raw.len();
+        if !args.elf.linking.dependent_libraries
+            || !(input_context.storage().has_dependent_libraries()
+                || source.unwrap_or(raw).iter().any(|unit| match unit {
+                    RawInput::Object(object) => object.has_deplibs,
+                    _ => false,
+                }))
+        {
+            return Ok(raw.len() - original_len);
         }
-        let search = bald_input_libsearch::LibrarySearch::new(library_directories);
-        for input in &mut extra {
-            let InputKind::Lib(name) = &mut input.kind else {
-                continue;
-            };
-            input.kind = dependent_library_kind(
-                std::mem::take(name),
-                |path| bald_input_libsearch::probe(input_context, path.into()).is_ok(),
-                |spec| search.find(input_context, spec, link_static).is_ok(),
-            );
-        }
-        if verbose {
-            for input in &extra {
-                let what = match &input.kind {
-                    InputKind::Lib(name) => format!("-l{name}"),
-                    InputKind::File(path) => path.to_string(),
-                    _ => continue,
-                };
-                eprintln!("bald: adding {what}, asked for through .deplibs");
+        bald_input_cache_state::veto_rename(input_context.cache_recorder());
+        let mut undefined = expand_undefined_globs(
+            &args.elf.dynamic.undefined,
+            &args.elf.dynamic.undefined_glob,
+            raw.iter().filter_map(|unit| match unit {
+                RawInput::Member(member) => Some(member.syms),
+                RawInput::Lto(unit) => unit.syms,
+                _ => None,
+            }),
+        );
+        undefined.extend_from_slice(roots.undefined);
+        let roots = bald_resolve_extract::Roots {
+            undefined: &undefined,
+            ..roots
+        };
+        let command_inputs = &args.common.inputs;
+        let link_static = static_output(args)
+            || args
+                .common
+                .inputs
+                .last()
+                .is_some_and(|input| input.link_static);
+        let verbose = args.elf.linking.verbose;
+        let library_directories = &args.common.lib_dirs;
+        loop {
+            let scan = source.take().unwrap_or(raw);
+            let live = bald_resolve_extract::select_live_raw(input_context.storage(), scan, roots)?;
+            let mut extra = dependent_library_inputs(
+                input_context.storage(),
+                live.as_deref(),
+                command_inputs,
+                link_static,
+                scan,
+            )?;
+            extra.retain(|input| match &input.kind {
+                InputKind::Lib(name) => self
+                    .seen
+                    .get_or_insert_with(Default::default)
+                    .insert(name.clone()),
+                _ => true,
+            });
+            if extra.is_empty() {
+                return Ok(raw.len() - original_len);
             }
+            let search = bald_input_libsearch::LibrarySearch::new(library_directories);
+            for input in &mut extra {
+                let InputKind::Lib(name) = &mut input.kind else {
+                    continue;
+                };
+                input.kind = dependent_library_kind(
+                    std::mem::take(name),
+                    |path| bald_input_libsearch::probe(input_context, path.into()).is_ok(),
+                    |spec| search.find(input_context, spec, link_static).is_ok(),
+                );
+            }
+            if verbose {
+                for input in &extra {
+                    let what = match &input.kind {
+                        InputKind::Lib(name) => format!("-l{name}"),
+                        InputKind::File(path) => path.to_string(),
+                        _ => continue,
+                    };
+                    eprintln!("bald: adding {what}, asked for through .deplibs");
+                }
+            }
+            // A library an object asked for and nobody can find is the same failure
+            // as a `-l` nobody can find, said with the reason it was looked for.
+            let expanded =
+                input::expand_inputs(input_context, &extra, library_directories, link_static, raw)
+                    .context("resolving a library an object asked for through .deplibs")?;
+            if expanded.is_empty() {
+                return Ok(raw.len() - original_len);
+            }
+            raw.extend(expanded);
         }
-        // A library an object asked for and nobody can find is the same failure
-        // as a `-l` nobody can find, said with the reason it was looked for.
-        let expanded =
-            input::expand_inputs(input_context, &extra, library_directories, link_static, raw)
-                .context("resolving a library an object asked for through .deplibs")?;
-        if expanded.is_empty() {
-            return Ok(());
-        }
-        raw.extend(expanded);
     }
 }
 

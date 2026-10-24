@@ -92,6 +92,7 @@ pub struct DsoRef<'link> {
 
 const _: [(); 24] = [(); std::mem::size_of::<DsoRef<'static>>()];
 
+#[derive(Clone)]
 pub struct SharedObject<'link> {
     /// Input scan rank; equal ranks belong to one archive group. Zero when unknown.
     pub rank: u32,

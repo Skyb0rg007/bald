@@ -5,12 +5,67 @@ use bald_input_types::LazySym;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use std::collections::HashSet;
 
+/// Buffer speculative LTO observations until the accepted pass is known.
+/// Errors emit their observations on scope exit; retries explicitly discard them.
+#[derive(Default)]
+pub struct Deferred(Option<Box<Vec<String>>>);
+impl Deferred {
+    pub fn set(&mut self, lines: Vec<String>) {
+        self.0 = Some(Box::new(lines));
+    }
+    pub fn discard(&mut self) {
+        self.0 = None;
+    }
+    pub fn emit(&mut self) {
+        if let Some(lines) = self.0.take() {
+            use std::io::Write;
+            let mut stderr = std::io::stderr().lock();
+            for line in *lines {
+                let _ = writeln!(stderr, "{line}");
+            }
+        }
+    }
+}
+impl Drop for Deferred {
+    fn drop(&mut self) {
+        self.emit();
+    }
+}
 pub fn report<'link, T: ExtractionInput<'link>>(
     units: &[T],
     live: &[bool],
     requested: &[String],
     lld: bool,
     ir: Option<&[bool]>,
+) {
+    visit(units, live, requested, lld, ir, |line| eprintln!("{line}"));
+}
+pub fn observe<'link, T: ExtractionInput<'link>>(
+    units: &[T],
+    live: &[bool],
+    requested: &[String],
+    lld: bool,
+    ir: Option<&[bool]>,
+    pending: Option<&mut Deferred>,
+) {
+    if let Some(pending) = pending {
+        let mut lines = Vec::new();
+        visit(units, live, requested, lld, ir, |line| {
+            lines.push(line.to_string())
+        });
+        pending.set(lines);
+    } else {
+        report(units, live, requested, lld, ir);
+    }
+}
+
+fn visit<'link, T: ExtractionInput<'link>>(
+    units: &[T],
+    live: &[bool],
+    requested: &[String],
+    lld: bool,
+    ir: Option<&[bool]>,
+    mut output: impl FnMut(std::fmt::Arguments<'_>),
 ) {
     if requested.is_empty() {
         return;
@@ -32,7 +87,10 @@ pub fn report<'link, T: ExtractionInput<'link>>(
             }
             _ => {}
         }
-        eprintln!("bald: {file}: {what} {}", String::from_utf8_lossy(name));
+        output(format_args!(
+            "bald: {file}: {what} {}",
+            String::from_utf8_lossy(name)
+        ));
     };
     for (index, unit) in units.iter().enumerate() {
         match unit.extraction_view() {
@@ -113,7 +171,7 @@ pub fn report<'link, T: ExtractionInput<'link>>(
             if ir_defined.remove(name.as_bytes())
                 || (lazy.remove(name.as_bytes()) && !resolved.contains(name.as_bytes()))
             {
-                eprintln!("bald: <internal>: reference to {name}");
+                output(format_args!("bald: <internal>: reference to {name}"));
             }
         }
     }

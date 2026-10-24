@@ -1,6 +1,7 @@
 //! Archive-member reachability and extraction.
 
 mod engine;
+pub mod globs;
 
 use anyhow::Result;
 use bald_input_materialize::PreParsed;

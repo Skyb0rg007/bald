@@ -1214,7 +1214,6 @@ dependencies = [
  "bald-resolve-defsym",
  "bald-resolve-extract",
  "bald-resolve-types",
- "bald-symbol-pattern",
  "bytemuck",
  "rustc-hash",
 ]
@@ -4505,6 +4504,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-link-lto-plugin",
+ "bald-llvm-irsymtab",
  "bald-lto",
  "bald-lto-abi",
  "bald-lto-resolution",
@@ -10579,6 +10579,8 @@ dependencies = [
  "bald-resolve-lazy-table",
  "bald-resolve-queries",
  "bald-resolve-types",
+ "bald-symbol-pattern",
+ "rustc-hash",
 ]
 
 [[package]]

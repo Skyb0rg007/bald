@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-reports = { path = "../bald-elf-reports" }
+bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }
 bald-lto-symbols = { path = "../bald-lto-symbols" }
