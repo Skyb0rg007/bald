@@ -366,7 +366,12 @@ fn reserve(
     section.size = offset + size;
     section.align = section.align.max(align);
     section.has_raw = true;
-    section.chars |= chars;
+    // An ordinary /MERGE can already have redirected this name. Reserving
+    // synthetic storage must keep the destination's explicit permissions,
+    // just as moving the ordinary contributions did.
+    if section.name == name {
+        section.chars |= chars;
+    }
     (index, offset)
 }
 
