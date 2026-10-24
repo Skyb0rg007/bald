@@ -105,6 +105,7 @@ uv run --managed-python --script scripts/test-elf-link-regressions.py target/rel
 uv run --managed-python --script scripts/test-z8.py target/release/bald-elf || exit 1
 uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z3-scripts.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1

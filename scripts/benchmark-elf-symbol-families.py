@@ -21,8 +21,9 @@ def main():
     parser.add_argument('report', type=Path)
     parser.add_argument('--rounds', type=int, default=150)
     parser.add_argument('--valgrind', type=Path)
+    parser.add_argument('--allow-visibility-change', action='store_true')
     args = parser.parse_args()
-    report = dict(rounds=args.rounds, binaries={
+    report = dict(rounds=args.rounds, allow_visibility_change=args.allow_visibility_change, binaries={
         name: dict(path=str(path.resolve()), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
         for name, path in [('baseline', args.baseline), ('candidate', args.candidate)]}, cases=[])
     os.sched_setaffinity(0, [min(os.sched_getaffinity(0))])
@@ -41,7 +42,7 @@ def main():
 
         entry = obj('entry', '.text\n.globl _start,f,g\n.type f,@function\n'
                     '.type g,@function\n_start: mov $60,%eax; mov $23,%edi; syscall\n'
-                    'f: ret\ng: ret\n')
+                    'f: ret\ng: ret\n.data\n.globl h\n.hidden h\nh: .quad 1\n')
         donor = obj('donor', ''.join(f'.globl v{i}\n.type v{i},@object\n'
                                      f'.set v{i},{i + 1}\n.size v{i},8\n' for i in range(10000)))
         cases = [('ordinary', [])]
@@ -59,10 +60,12 @@ def main():
             ('unique-assignments', ''.join(f'a{i} = f;\n' for i in range(2000))),
             ('repeated-assignments', ''.join(f'a{i} = f; a{i} = g; b{i} = a{i};\n'
                                             for i in range(2000))),
+            ('hidden-reassignments', ''.join(f'a{i} = h; a{i} = f; b{i} = a{i};\n'
+                                            for i in range(2000))),
         ]:
             script = root / (name + '.ld')
             script.write_text(assignments + 'SECTIONS { .text 0x400000 : { *(.text) } }')
-            cases.append((name, ['-T', script]))
+            cases.append((name, ['-T', script, *(['-E'] if name == 'hidden-reassignments' else [])]))
         cases.append(('borrowed-symbols', ['--just-symbols=' + str(donor), '-E']))
         binaries = {}
         for arm, binary in [('base', args.baseline), ('copy', args.baseline), ('cand', args.candidate)]:
@@ -81,14 +84,15 @@ def main():
                 status = subprocess.run([output], capture_output=True, timeout=5).returncode
                 assert status == 23, (name, arm, status)
                 digests[arm] = hashlib.sha256(output.read_bytes()).hexdigest()
-            assert len(set(digests.values())) == 1, (name, digests)
+            identical = len(set(digests.values())) == 1
+            assert identical or (name == 'hidden-reassignments' and args.allow_visibility_change), (name, digests)
             samples = {arm: [] for arm in binaries}
             for order in balanced_arm_orders(list(binaries), args.rounds, 'families:' + name):
                 for arm in order:
                     start = time.perf_counter_ns()
                     run(command(arm))
                     samples[arm].append(time.perf_counter_ns() - start)
-            row = dict(case=name, samples_ns=samples, output_sha256=digests,
+            row = dict(case=name, samples_ns=samples, output_sha256=digests, output_identical=identical,
                        candidate_over_baseline=paired_ratio(samples['base'], samples['cand']),
                        candidate_over_copy=paired_ratio(samples['copy'], samples['cand']),
                        identical_copy_over_baseline=paired_ratio(samples['base'], samples['copy']))

@@ -10,6 +10,7 @@
 //! two such symbols or a number.
 
 mod condition;
+mod visibility;
 
 use bald_elf_types::{STT_NOTYPE, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
@@ -156,6 +157,7 @@ fn assignment_types(
 ) -> Vec<(u8, u8)> {
     let condition_values = std::cell::OnceCell::new();
     let mut previous = (assigned.len() != last.len()).then(FxHashMap::default);
+    let mut nondefault_history = false;
     let mut sources = Vec::with_capacity(assigned.len());
     for (index, &(name, expr)) in assigned.iter().enumerate() {
         let source = |name: &str| {
@@ -212,23 +214,35 @@ fn assignment_types(
             let mut defined = named.into_iter().filter_map(source);
             match (defined.next(), defined.next()) {
                 (Some(source), None) => source,
-                // GNU retains a previously assigned type when a later
-                // assignment supplies no new source symbol (e.g. a number).
-                (None, None) => previous
+                // Without one source symbol (a number or a multi-symbol
+                // expression), GNU retains the previously assigned type.
+                _ => previous
                     .as_ref()
                     .and_then(|previous| previous.get(name))
                     .copied()
                     .map_or(TypeSource::Value((STT_NOTYPE, 0)), |index| {
                         TypeSource::Assignment(index, 0)
                     }),
-                _ => TypeSource::Value((STT_NOTYPE, 0)),
             }
         };
         sources.push(kind);
         if let Some(previous) = &mut previous {
             previous.insert(name, index);
+            if !ld_lld {
+                nondefault_history |= match kind {
+                    TypeSource::Value((_, visibility)) | TypeSource::Assignment(_, visibility) => {
+                        visibility != 0
+                    }
+                    TypeSource::Visiting => unreachable!("sources have not been visited"),
+                };
+            }
         }
     }
+    // Type follows the selected source; visibility also retains constraints
+    // from earlier assignments of the same name. Keep the extra graph off
+    // unique-assignment, default-visibility and LLD paths.
+    let history = nondefault_history
+        .then(|| visibility::inherit(assigned, &sources, previous.as_mut().unwrap()));
     let mut path = Vec::new();
     for start in 0..sources.len() {
         let mut at = start;
@@ -246,6 +260,14 @@ fn assignment_types(
         for (index, visibility) in path.drain(..).rev() {
             value.1 = bald_resolve_types::merge_visibility(value.1, visibility);
             sources[index] = TypeSource::Value(value);
+        }
+    }
+    if let Some(history) = history {
+        for (source, inherited) in sources.iter_mut().zip(history) {
+            let TypeSource::Value((_, visibility)) = source else {
+                unreachable!("every assignment type was settled")
+            };
+            *visibility = bald_resolve_types::merge_visibility(*visibility, inherited);
         }
     }
     sources
