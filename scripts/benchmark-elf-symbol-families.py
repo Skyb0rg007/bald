@@ -22,8 +22,10 @@ def main():
     parser.add_argument('--rounds', type=int, default=150)
     parser.add_argument('--valgrind', type=Path)
     parser.add_argument('--allow-visibility-change', action='store_true')
+    parser.add_argument('--allow-alias-size-change', action='store_true')
     args = parser.parse_args()
-    report = dict(rounds=args.rounds, allow_visibility_change=args.allow_visibility_change, binaries={
+    report = dict(rounds=args.rounds, allow_visibility_change=args.allow_visibility_change,
+                  allow_alias_size_change=args.allow_alias_size_change, binaries={
         name: dict(path=str(path.resolve()), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
         for name, path in [('baseline', args.baseline), ('candidate', args.candidate)]}, cases=[])
     os.sched_setaffinity(0, [min(os.sched_getaffinity(0))])
@@ -67,6 +69,8 @@ def main():
             script.write_text(assignments + 'SECTIONS { .text 0x400000 : { *(.text) } }')
             cases.append((name, ['-T', script, *(['-E'] if name == 'hidden-reassignments' else [])]))
         cases.append(('borrowed-symbols', ['--just-symbols=' + str(donor), '-E']))
+        cases.append(('borrowed-aliases', ['--just-symbols=' + str(donor), '-E',
+                                          *(f'--defsym=a{i}=v{i}' for i in range(2000))]))
         binaries = {}
         for arm, binary in [('base', args.baseline), ('copy', args.baseline), ('cand', args.candidate)]:
             (root / arm).mkdir()
@@ -85,7 +89,9 @@ def main():
                 assert status == 23, (name, arm, status)
                 digests[arm] = hashlib.sha256(output.read_bytes()).hexdigest()
             identical = len(set(digests.values())) == 1
-            assert identical or (name == 'hidden-reassignments' and args.allow_visibility_change), (name, digests)
+            allowed_change = ((name == 'hidden-reassignments' and args.allow_visibility_change)
+                              or (name == 'borrowed-aliases' and args.allow_alias_size_change))
+            assert identical or allowed_change, (name, digests)
             samples = {arm: [] for arm in binaries}
             for order in balanced_arm_orders(list(binaries), args.rounds, 'families:' + name):
                 for arm in order:

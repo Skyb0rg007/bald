@@ -17,6 +17,7 @@ pub struct JustSymbol {
     pub value: u64,
     pub size: u64,
     pub sym_type: u8,
+    pub visibility: u8,
     pub absolute: bool,
 }
 
@@ -148,7 +149,13 @@ pub fn resolve_defsym_aliases<'link>(
                 } else {
                     definition
                 };
-                if let Definition::Absolute { version_name, .. } = &mut global.def {
+                if let Definition::Absolute {
+                    size, version_name, ..
+                } = &mut global.def
+                {
+                    // An alias inherits type and address, not the source's
+                    // extent. Keep dynsym and symtab consistent.
+                    *size = 0;
                     *version_name = false;
                 }
                 global.value = value;
@@ -215,5 +222,8 @@ pub fn bind_just_symbol(
     };
     global.value = bald_input_types::SymbolValue::resolved(value);
     global.rank = RANK_STRONG;
+    if borrowed.visibility != 0 {
+        global.visibility = merge_visibility(global.visibility(), borrowed.visibility);
+    }
     None
 }

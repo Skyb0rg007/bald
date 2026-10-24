@@ -244,6 +244,7 @@ fn inject_explicit_definitions<'link>(
                 absolute: true,
                 size: 0,
                 sym_type: bald_elf_types::STT_OBJECT,
+                visibility: 0,
             };
             if let Some(error) =
                 bald_resolve_defsym::bind_just_symbol(global, &borrowed, inputs.files, true)

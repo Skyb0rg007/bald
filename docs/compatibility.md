@@ -290,8 +290,9 @@ their own sections below.
 - `--remap-inputs=<glob>=<file>` and `--remap-inputs-file=` rewrite input
   paths before opening (lld glob syntax).
 - `--just-symbols`/`-R` imports another image's symbols (ELF32 or ELF64,
-  either byte order) as absolute addresses, preserving ELF symbol type and
-  size. As in GNU ld they are strong
+  either byte order) as absolute addresses, preserving ELF symbol type, size
+  and visibility. Aliases retain the inherited type with their own zero size.
+  As in GNU ld they are strong
   definitions: one replaces a weak or common definition, and the file's
   absolute (`SHN_ABS`) symbol beside an object's strong definition of another
   value is a multiple definition. A symbol of one of the file's sections

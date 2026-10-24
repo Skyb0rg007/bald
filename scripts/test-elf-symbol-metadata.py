@@ -13,7 +13,7 @@ class Metadata(unittest.TestCase):
     obj = base.CatalogedOptions.obj
     elf_linkers = base.CatalogedOptions.elf_linkers
 
-    def metadata(self, names):
+    def metadata(self, names, addresses=False):
         # GNU may retain a hidden global in .dynsym where Bald localizes it.
         # Neither is externally visible; local st_other spelling is immaterial.
         symbols = self.run_tool(['readelf', '-sW', 'out']).stdout
@@ -30,6 +30,8 @@ class Metadata(unittest.TestCase):
                 if target is rows or visible:
                     target[name] = (int(size), kind,
                                     visibility if visible else 'PRIVATE')
+                    if addresses:
+                        target[name] = (int(value, 16), *target[name])
         return rows, exports
 
     def test_reassigned_visibility_and_aliases(self):
@@ -106,6 +108,75 @@ class Metadata(unittest.TestCase):
                 self.run_tool([linker, '-shared', '-T', 'script.ld', obj, '-o', 'out'])
                 observations.append(self.metadata({'a', 'b', 'c'}))
             self.assertEqual(*observations)
+
+    def test_borrowed_visibility_types_sizes_and_aliases(self):
+        for bits in [64, 32]:
+            target = 'i386-linux-gnu' if bits == 32 else 'x86_64-linux-gnu'
+            regular = self.obj('regular', '.text\n.globl _start\n_start: ret\n', target)
+            arch = ['-melf_i386'] if bits == 32 else []
+            for absolute in [False, True]:
+                for visibility in ['default', 'hidden', 'protected', 'internal']:
+                    source = ('.text\n.globl borrowed\n.type borrowed,@function\n.size borrowed,3\n' +
+                              ('' if visibility == 'default' else f'.{visibility} borrowed\n') +
+                              ('.set borrowed,0x1234\n' if absolute else 'borrowed: nop; nop; ret\n'))
+                    donor = self.obj('donor', source, target)
+                    for output in [[], ['-shared'], ['-r']]:
+                        for alias in ['none', 'defsym', 'script']:
+                            options = []
+                            names = {'borrowed'}
+                            if alias != 'none':
+                                names.add('alias')
+                                if alias == 'defsym':
+                                    options = ['--defsym=alias=borrowed']
+                                else:
+                                    (self.root / 'alias.ld').write_text('alias = borrowed;')
+                                    options = ['-T', 'alias.ld']
+                            for pair in self.elf_linkers():
+                                with self.subTest(bits=bits, absolute=absolute, visibility=visibility,
+                                                  output=output, alias=alias, pair=pair):
+                                    observations = []
+                                    for linker in pair:
+                                        self.run_tool([linker, *arch, *output, regular,
+                                                       '--just-symbols=' + donor, *options, '-o', 'out'])
+                                        observations.append(self.metadata(names, addresses=True))
+                                    self.assertEqual(*observations)
+
+    def test_borrowed_visibility_merges_regular_declarations(self):
+        for reference_visibility in ['hidden', 'protected', 'internal']:
+            regular = self.obj('regular', f'.{reference_visibility} borrowed\n.data\n.quad borrowed\n')
+            for definition_visibility in ['default', 'hidden', 'protected', 'internal']:
+                donor = self.obj('donor', '.globl borrowed\n.type borrowed,@object\n'
+                                 '.size borrowed,8\n.set borrowed,0x1234\n' +
+                                 ('' if definition_visibility == 'default' else
+                                  f'.{definition_visibility} borrowed\n'))
+                for pair in self.elf_linkers():
+                    with self.subTest(reference=reference_visibility, definition=definition_visibility,
+                                      pair=pair):
+                        observations = []
+                        for linker in pair:
+                            self.run_tool([linker, '-shared', regular, '--just-symbols=' + donor,
+                                           '-o', 'out'])
+                            observations.append(self.metadata({'borrowed'}, addresses=True))
+                        self.assertEqual(*observations)
+
+    def test_borrowed_object_aliases_have_their_own_size(self):
+        regular = self.obj('regular', '.data\n.quad 1\n')
+        for visibility in ['default', 'hidden', 'protected', 'internal']:
+            donor = self.obj('donor', '.globl borrowed\n.type borrowed,@object\n'
+                             '.size borrowed,64\n.set borrowed,0x1234\n' +
+                             ('' if visibility == 'default' else f'.{visibility} borrowed\n'))
+            for output in [['-shared'], ['-r']]:
+                for alias in ['defsym', 'script']:
+                    (self.root / 'alias.ld').write_text('alias = borrowed;')
+                    flags = ['--defsym=alias=borrowed'] if alias == 'defsym' else ['-T', 'alias.ld']
+                    for pair in self.elf_linkers():
+                        with self.subTest(visibility=visibility, output=output, alias=alias, pair=pair):
+                            observations = []
+                            for linker in pair:
+                                self.run_tool([linker, *output, regular, '--just-symbols=' + donor,
+                                               *flags, '-o', 'out'])
+                                observations.append(self.metadata({'borrowed', 'alias'}, addresses=True))
+                            self.assertEqual(*observations)
 
 
 if __name__ == '__main__':

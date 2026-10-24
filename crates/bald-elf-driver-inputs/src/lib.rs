@@ -39,7 +39,7 @@ pub fn load_just_symbols(
     Ok(out)
 }
 
-/// Each global's name, address, type, size and source section classification.
+/// Each global's name, address, type, size, visibility and source section class.
 fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<JustSymbol>> {
     use bald_elf_abi::{Ehdr, Shdr, Sym};
     use bald_elf_types::{
@@ -110,6 +110,7 @@ fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<JustSymbol>> {
                 value: symbol.st_value,
                 absolute: symbol.is_abs(),
                 sym_type: symbol.sym_type(),
+                visibility: symbol.st_other & 3,
                 size: symbol.st_size,
             });
         }
@@ -693,7 +694,8 @@ mod just_symbols_tests {
                 value: 42,
                 absolute: true,
                 size: 0,
-                sym_type: 0
+                sym_type: 0,
+                visibility: 0,
             }]
         );
     }
