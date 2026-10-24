@@ -16,6 +16,18 @@ fn align(value: u64, alignment: u64) -> Result<u64> {
 
 /// Apply the directory-sensitive batch after every other synthetic reservation.
 pub fn apply(prepared: &mut Prepared<'_>, section_layout: &[Vec<u8>]) -> Result<()> {
+    if prepared.deferred_merges.len() <= 1 {
+        apply_impl::<false>(prepared, section_layout)
+    } else {
+        apply_impl::<true>(prepared, section_layout)
+    }
+}
+
+// Separate instantiations keep the single-rule placement loop unchanged.
+fn apply_impl<const BATCH: bool>(
+    prepared: &mut Prepared<'_>,
+    section_layout: &[Vec<u8>],
+) -> Result<()> {
     if prepared.deferred_merges.is_empty() {
         return Ok(());
     }
@@ -99,22 +111,41 @@ pub fn apply(prepared: &mut Prepared<'_>, section_layout: &[Vec<u8>]) -> Result<
                 target.chars = (target.chars | IMAGE_SCN_CNT_INITIALIZED_DATA)
                     & !IMAGE_SCN_CNT_UNINITIALIZED_DATA;
             }
-            for placements in &mut prepared.placements {
-                for placement in placements
-                    .iter_mut()
-                    .filter(|placement| !placement.dropped && placement.out == source)
-                {
-                    placement.out = destination;
-                    placement.off = placement
-                        .off
-                        .checked_add(offset)
-                        .context("merged PE contribution overflows")?;
+            if !BATCH {
+                for placements in &mut prepared.placements {
+                    for placement in placements
+                        .iter_mut()
+                        .filter(|placement| !placement.dropped && placement.out == source)
+                    {
+                        placement.out = destination;
+                        placement.off = placement
+                            .off
+                            .checked_add(offset)
+                            .context("merged PE contribution overflows")?;
+                    }
                 }
             }
             prepared.merged[source.index()] = Some(MergedSection {
                 target: destination,
                 offset,
             });
+        }
+    }
+    // Follow the planned moves once per contribution. Rescanning every input
+    // placement for every source section makes multiple /MERGE rules cost
+    // O(sources * contributions), even for contributions that never move.
+    if BATCH && prepared.merged.iter().any(Option::is_some) {
+        for placement in prepared.placements.iter_mut().flatten() {
+            if placement.dropped {
+                continue;
+            }
+            while let Some(merged) = prepared.merged[placement.out.index()] {
+                placement.off = placement
+                    .off
+                    .checked_add(merged.offset)
+                    .context("merged PE contribution overflows")?;
+                placement.out = merged.target;
+            }
         }
     }
     prepared.order = bald_pe_write_prepare::synthetics::output_order(&prepared.outsecs);

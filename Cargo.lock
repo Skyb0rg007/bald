@@ -7991,6 +7991,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-types",
+ "bald-pe-import",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-types",

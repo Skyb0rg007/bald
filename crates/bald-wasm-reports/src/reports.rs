@@ -74,8 +74,22 @@ pub fn extracted(opts: &Options, rows: &[(String, String, String)]) -> Result<()
     if let Some(path) = &opts.why_extract {
         let mut text = String::from("reference\textracted\tsymbol\n");
         for (reference, extracted, symbol) in rows {
-            let (reference, extracted) = (member(reference), member(extracted));
-            text.push_str(&format!("{reference}\t{extracted}\t{symbol}\n"));
+            let sources =
+                [reference, extracted].map(|source| bald_input_archive::display_name_parts(source));
+            let size = sources
+                .iter()
+                .map(|(prefix, suffix)| prefix.len() + suffix.len() + 1)
+                .sum::<usize>()
+                + symbol.len()
+                + 1;
+            text.reserve(size);
+            for (prefix, suffix) in sources {
+                text.push_str(prefix);
+                text.push_str(suffix);
+                text.push('\t');
+            }
+            text.push_str(symbol);
+            text.push('\n');
         }
         write_report(path, &text)?;
     }

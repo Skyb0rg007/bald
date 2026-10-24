@@ -18,3 +18,10 @@ bald-pe-write-types = { path = "../bald-pe-write-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-pe-import = { path = "../bald-pe-import" }
+
+[[bench]]
+name = "merge"
+harness = false
