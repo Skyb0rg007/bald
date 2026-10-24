@@ -67,7 +67,9 @@ fn main() {
         .map(|i| {
             format!(
                 "{}_{:04x}",
-                if paired && i % 2 == 1 {
+                if shape == "missing" {
+                    "absent"
+                } else if paired && i % 2 == 1 {
                     "small"
                 } else {
                     "data"
@@ -86,7 +88,10 @@ fn main() {
             global.def = Definition::Dynamic {
                 source: DynamicSource::provider(DsoId::from_u32(0)),
                 sym_type: STT_OBJECT,
-                size: dsos[0].defs.get(name.as_slice()).unwrap().size,
+                size: dsos[0]
+                    .defs
+                    .get(name.as_slice())
+                    .map_or(8, |symbol| symbol.size),
                 weak: false,
             };
             global
@@ -123,7 +128,7 @@ fn main() {
         })
         .collect();
     let mut aliases = Vec::new();
-    if shape != "none" {
+    if shape != "none" && shape != "missing" {
         for i in 0..count {
             if shape == "paired" && i % 2 == 1 {
                 continue;

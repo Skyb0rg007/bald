@@ -84,10 +84,11 @@ pub fn allocate(
             .ok_or_else(|| {
                 bald_error::internal("internal error: COPY relocation global is out of range")
             })?;
-        let (source_value, alignment) = source.defs.get(global.name).map_or((0, 1), |symbol| {
+        let symbol = source.defs.get(global.name);
+        let (source_value, alignment) = symbol.map_or((0, 1), |symbol| {
             (symbol.value, source.copy_alignment(symbol))
         });
-        copy.readonly = source.defs.get(global.name).is_some_and(|s| s.readonly);
+        copy.readonly = symbol.is_some_and(|s| s.readonly);
         let solitary = displaced.contains(&global_index).then_some(index);
         let slot = *by_source
             .entry((dso, source_value, solitary))

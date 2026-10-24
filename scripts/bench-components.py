@@ -617,6 +617,8 @@ DYN_PARTITION_CASES = [('metadata',f'{n}-{shape}',100000 if n==0 else 30000 if n
 
 COPY_SLOT_CASES = [('slots','0-none',10000000)]+[('slots',f'{n}-{shape}',500000 if n==1 else 200000 if n==2 else 100000 if n==8 else 10000 if n==64 else 2000 if n==256 else 100) for n in [1,2,8,64,256,4096] for shape in ['none','large','small','paired','nonleading','invalid','displaced']]
 
+COPY_SLOT_CASES += [('slots', '1-missing', 500000), ('slots', '4096-missing', 100)]
+
 
 REL_COMPRESS_FIELD_CASES = [("fields", f"{count}-{format}-{shape}", iterations)
     for count, iterations in ((1, 20000), (2, 20000), (8, 5000), (64, 1000), (4096, 20), (65536, 2))
