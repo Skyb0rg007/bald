@@ -1,6 +1,7 @@
 //! Input proofs for PE incremental placement and relocation.
 #![forbid(unsafe_code)]
 
+mod exception;
 pub mod implicit;
 pub mod policy;
 
