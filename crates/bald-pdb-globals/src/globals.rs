@@ -247,7 +247,9 @@ pub fn replace_procedures(
     for r in b.iter().filter(|r| procedure(r.kind)) {
         let size = named_record_size(r.name)?;
         let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
-        let mut record = vec![0; size];
+        let start = global.len();
+        global.resize(start + size, 0);
+        let record = &mut global[start..];
         record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
         let kind: u16 = if r.kind == 0x110f { 0x1127 } else { 0x1125 };
         record[2..4].copy_from_slice(&kind.to_le_bytes());
@@ -255,7 +257,6 @@ pub fn replace_procedures(
         record[12..14].copy_from_slice(&imod.to_le_bytes());
         let name = record_name(r.name);
         record[14..14 + name.len()].copy_from_slice(name);
-        global.extend_from_slice(&record);
         added.push((r.name, offset));
     }
     // The copies the module gained are appended.
@@ -393,7 +394,9 @@ pub fn replace_publics(
     for public in publics {
         let size = named_record_size(public.name)?;
         let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
-        let mut record = vec![0; size];
+        let start = global.len();
+        global.resize(start + size, 0);
+        let record = &mut global[start..];
         record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
         record[2..4].copy_from_slice(&0x110eu16.to_le_bytes());
         record[4..8]
@@ -402,7 +405,6 @@ pub fn replace_publics(
         record[12..14].copy_from_slice(&public.section.to_le_bytes());
         let name = record_name(public.name);
         record[14..14 + name.len()].copy_from_slice(name);
-        global.extend_from_slice(&record);
         added.push((public.name, offset));
     }
     hash.insert_all(&added, global)?;
