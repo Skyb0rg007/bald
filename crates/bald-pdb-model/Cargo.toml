@@ -16,3 +16,7 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "injected"
+harness = false

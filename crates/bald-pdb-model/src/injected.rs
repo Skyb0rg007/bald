@@ -32,13 +32,11 @@ pub fn add(
         put32(&mut entry, 0, 40);
         put32(&mut entry, 4, 19980827);
         // PDB uses the reflected CRC polynomial with both init and xor-out 0.
-        let mut crc = 0u32;
-        for &byte in content {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
-            }
-        }
+        let crc = if content.is_empty() {
+            0
+        } else {
+            source_crc(content)
+        };
         put32(&mut entry, 8, crc);
         put32(&mut entry, 12, u32::try_from(content.len())?);
         put32(&mut entry, 16, names[name.as_str()]);
@@ -113,4 +111,14 @@ fn table(entries: &[(u32, u32, Vec<u8>)]) -> Result<Vec<u8>> {
         out.extend_from_slice(&entries[index].2);
     }
     Ok(out)
+}
+
+// Keep the CRC dispatch and hasher state out of the metadata construction path.
+#[inline(never)]
+fn source_crc(content: &[u8]) -> u32 {
+    // crc32fast complements its initial/final states. Cancel both to preserve
+    // PDB's zero-initialized, zero-xor-out reflected CRC.
+    let mut hasher = crc32fast::Hasher::new_with_initial(u32::MAX);
+    hasher.update(content);
+    !hasher.finalize()
 }
