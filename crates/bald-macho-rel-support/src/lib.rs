@@ -220,6 +220,21 @@ pub fn append_debug_map(
         // function's — no gap-to-the-next-symbol guess needed.
         let mut by_sect: FxHashMap<InputSectionId, Vec<(u64, usize)>> = FxHashMap::default();
         for (syi, sym) in obj.symbols.iter().enumerate() {
+            if sym.is_common() {
+                // A partial link retains tentative storage as a common symbol.
+                // A sectionless GSYM lets the final linker describe its eventual
+                // allocation while keeping this declaration's source owner.
+                if let Some((section, address)) = located(oi, syi, sym) {
+                    syms.push(stab(
+                        N_GSYM,
+                        strtab.intern(obj.sym_name(sym))?,
+                        section,
+                        0,
+                        address,
+                    ));
+                }
+                continue;
+            }
             if sym.is_stab() || !sym.is_defined_sect() {
                 continue;
             }

@@ -4919,7 +4919,11 @@ dependencies = [
 name = "bald-macho-debug"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-binary-read",
+ "bald-macho-commands",
+ "bald-macho-core",
+ "bald-macho-ids",
  "bald-macho-input",
 ]
 
