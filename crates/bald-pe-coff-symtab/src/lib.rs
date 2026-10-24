@@ -70,6 +70,11 @@ impl Table<'_> {
         {
             return;
         }
+        self.push_kept(name, value, section, kind, class);
+    }
+
+    // The caller has already applied the retain-symbols filter.
+    fn push_kept(&mut self, name: &[u8], value: u64, section: i16, kind: u16, class: u8) {
         let mut record = [0u8; 18];
         if name.len() <= 8 {
             record[..name.len()].copy_from_slice(name);
@@ -279,10 +284,27 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     if let Some(referenced) = &referenced {
         linker.retain(|(name, ..)| referenced.contains(name.as_ref()));
     }
+    let prefiltered = if let Some(retain) = &table.retain
+        && retain.len() < linker.len() / 4
+    {
+        // Retention depends only on the name, so duplicate survivors stay
+        // unchanged. Compact sparse selections before sorting; dense ones
+        // keep the original path to avoid an extra pass and repeated hashes.
+        linker.retain(|(name, ..)| retain.contains(name.as_ref()));
+        true
+    } else {
+        false
+    };
     linker.sort();
     linker.dedup_by(|a, b| a.0 == b.0);
-    for (name, value, section, kind) in linker {
-        table.push(&name, value, section, kind, IMAGE_SYM_CLASS_EXTERNAL);
+    if prefiltered {
+        for (name, value, section, kind) in linker {
+            table.push_kept(&name, value, section, kind, IMAGE_SYM_CLASS_EXTERNAL);
+        }
+    } else {
+        for (name, value, section, kind) in linker {
+            table.push(&name, value, section, kind, IMAGE_SYM_CLASS_EXTERNAL);
+        }
     }
 }
 

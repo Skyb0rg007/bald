@@ -36,6 +36,7 @@ fn main() {
             "thunks" => 2,
             "slots" => 3,
             "mixed" => i % 4,
+            "overlap" => 4,
             _ => panic!("unknown shape"),
         };
         let rva = 0x1000 + i as u64;
@@ -50,6 +51,10 @@ fn main() {
             3 => {
                 slots.insert(String::from_utf8(name.clone()).unwrap(), rva);
             }
+            4 => {
+                absolutes.insert(name.as_slice(), rva);
+                thunks.insert(String::from_utf8(name.clone()).unwrap(), rva);
+            }
             _ => unreachable!(),
         }
     }
@@ -63,7 +68,24 @@ fn main() {
         file_off: 0x200,
         has_raw: true,
     }];
-    let retain: Vec<_> = names.iter().step_by(2).cloned().collect();
+    // A fourth field selects a retain percentage for any source distribution.
+    let retained = fields.get(3).map(|s| s.parse::<usize>().unwrap());
+    assert!(retained.is_none_or(|percent| percent <= 100));
+    let retain: Vec<_> = names
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| match retained {
+            Some(percent) => i * 100 / count < percent,
+            None => i % 2 == 0,
+        })
+        .map(|(i, name)| {
+            if shape == "slots" || shape == "mixed" && i % 4 == 3 {
+                [b"__imp_".as_slice(), name.as_slice()].concat()
+            } else {
+                name.clone()
+            }
+        })
+        .collect();
     let inputs = Inputs {
         objects: &[],
         placements: &[],
@@ -81,7 +103,7 @@ fn main() {
         warn_long_names: false,
         short_names: false,
         discard_locals: false,
-        retain: (shape == "retained").then_some(retain.as_slice()),
+        retain: (shape == "retained" || retained.is_some()).then_some(retain.as_slice()),
     };
     let mut header = vec![0; 0x204];
     header[60..64].copy_from_slice(&0x80u32.to_le_bytes());
