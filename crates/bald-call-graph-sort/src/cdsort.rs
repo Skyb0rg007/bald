@@ -382,10 +382,15 @@ impl CdSort {
     fn merge_chains(&mut self, into: usize, from: usize, kind: MergeType) {
         let from_nodes = std::mem::take(&mut self.chains[from].nodes);
         let into_nodes = std::mem::take(&mut self.chains[into].nodes);
-        let nodes = match kind {
-            MergeType::XY => [into_nodes, from_nodes].concat(),
-            MergeType::YX => [from_nodes, into_nodes].concat(),
+        let (mut nodes, mut tail) = match kind {
+            MergeType::XY => (into_nodes, from_nodes),
+            MergeType::YX => (from_nodes, into_nodes),
         };
+        // Keep the leading chain's allocation. Exact reservation avoids
+        // speculative capacity while append copies only the trailing nodes.
+        nodes.reserve_exact(tail.len());
+        nodes.append(&mut tail);
+        drop(tail);
         for &node in &nodes {
             self.nodes[node].chain = into;
         }
