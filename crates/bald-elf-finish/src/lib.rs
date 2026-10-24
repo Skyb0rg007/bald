@@ -726,8 +726,7 @@ pub fn finish_link_expanded<'link>(
             },
         },
     )?;
-    // Build compressed blobs from immutable layout before committing the
-    // three section-geometry fields that compression rewrites.
+    // Build compressed blobs before committing rewritten section geometry.
     let debug_blobs = if opts.sections.compress_debug == Default::default()
         && opts.sections.compress_sections.is_empty()
     {
@@ -835,8 +834,7 @@ pub fn finish_link_expanded<'link>(
     };
     let pending_unmap = written?;
     let input_pubs = input_pubs?;
-    // Convert the intermediate ELF to the requested raw format at the
-    // working file before publishing the output.
+    // Convert staged ELF to the requested raw format before publication.
     let staged = output_transaction.resolve(&args.common.output);
     let outsecs = &layout.sections.outsecs;
     let placements = &layout.sections.placements;

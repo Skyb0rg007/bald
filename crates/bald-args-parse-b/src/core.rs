@@ -24,26 +24,22 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        // -Bgroup: the loader resolves this object's references inside
-        // its own dependency group first. GNU ld implies
-        // --unresolved-symbols=report-all with it.
+        // -Bgroup resolves within this object's dependency group first.
+        // GNU ld implies --unresolved-symbols=report-all.
         "-Bgroup" => {
             state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
             state
                 .elf_link
                 .set_unresolved(bald_args_elf::Unresolved::ReportAll);
         }
-        // A linker optimization level. Only branch-to-branch follows it, as
-        // lld's does (from -O2); everything else is always at its best. It
-        // lands where the Mach-O parser records joined `-O<digit>`, so the
-        // last level given wins whatever its spelling.
+        // Only branch-to-branch follows -O (from -O2), as in lld. Joined and
+        // separate spellings share Mach-O state so the last level wins.
         "-O" => state.macho.optimize = opt_level(next("-O")?)?,
         s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {
             state.macho.optimize = opt_level(&s[2..])?;
         }
-        // Leave an input of a machine no backend knows to be linked: bald
-        // still names such an input as unsupported, a known machine other
-        // than the link's as a mismatch, as ld does with the option.
+        // Like ld, still reject unknown machines as unsupported and known
+        // machines that differ from the link target as mismatches.
         "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
         "--enable-non-contiguous-regions-warnings" => bail!(
             "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
