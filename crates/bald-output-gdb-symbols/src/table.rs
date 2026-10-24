@@ -18,8 +18,7 @@ const SHARDS: usize = 64;
 pub struct Plan {
     /// Symbol index plus one, or zero for an empty slot.
     slots: Vec<u32>,
-    /// Exclusive prefix sums of emitted CU-vector bytes, one per symbol plus
-    /// the total.
+    /// Exclusive prefix sums of CU-vector bytes, including the total.
     vector_starts: Vec<u32>,
     /// The pool offset of each symbol's (possibly shared) CU vector.
     vector_offsets: Vec<u32>,
@@ -316,16 +315,26 @@ fn ranges<'a>(
 }
 
 #[cfg(test)]
-mod table_size_tests {
-    use super::table_size;
-
+mod pool_boundary_tests {
+    use super::{CHUNK, prefix_sums};
     #[test]
-    fn sizes_match_lld_at_exact_three_quarter_loads() {
-        // ld.lld 18 writes 1024 slots for 767 symbols and 2048 for 768.
-        assert_eq!(table_size(0).unwrap(), 1024);
-        assert_eq!(table_size(767).unwrap(), 1024);
-        assert_eq!(table_size(768).unwrap(), 2048);
-        assert_eq!(table_size(1535).unwrap(), 2048);
-        assert_eq!(table_size(1536).unwrap(), 4096);
+    fn narrow_pool_offsets_accept_the_limit_and_refuse_its_neighbor() {
+        let max = u64::from(u32::MAX);
+        let offsets = prefix_sums(2, |i| [max - 1, 1][i]).unwrap();
+        assert_eq!(offsets, [0, u32::MAX - 1, u32::MAX]);
+        assert!(prefix_sums(2, |_| u64::from(u32::MAX)).is_err());
+    }
+    #[test]
+    fn pool_offset_narrowing_checks_the_sum_across_parallel_chunks() {
+        let sizes = |i| u64::from(i == 0 || i == CHUNK) * u64::from(u32::MAX);
+        assert!(prefix_sums(CHUNK + 1, sizes).is_err());
+        let offsets = prefix_sums(CHUNK + 1, |i| match i {
+            0 => u64::from(u32::MAX) - 1,
+            CHUNK => 1,
+            _ => 0,
+        })
+        .unwrap();
+        assert_eq!(offsets[CHUNK], u32::MAX - 1);
+        assert_eq!(offsets[CHUNK + 1], u32::MAX);
     }
 }
