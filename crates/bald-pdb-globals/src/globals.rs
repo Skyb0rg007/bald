@@ -37,7 +37,21 @@ fn bucket_of(name: &[u8]) -> usize {
 impl GlobalsHash {
     pub fn parse(gsi: &[u8]) -> Result<Self> {
         ensure!(u32_at(gsi, 0)? == u32::MAX, "unsupported globals hash");
+        ensure!(
+            u32_at(gsi, 4)? == 0xeffe0000u32 + 19990810,
+            "unsupported globals hash version"
+        );
         let size = u32_at(gsi, 8)? as usize;
+        ensure!(size.is_multiple_of(8), "partial globals hash record");
+        let bucket_size = u32_at(gsi, 12)? as usize;
+        ensure!(
+            bucket_size >= 516 && (bucket_size - 516).is_multiple_of(4),
+            "invalid globals bucket size"
+        );
+        ensure!(
+            gsi.len() == 16 + size + bucket_size,
+            "globals hash size mismatch"
+        );
         let records = gsi.get(16..16 + size).context("truncated globals hash")?;
         let offsets: Vec<u32> = records
             .as_chunks::<8>()
@@ -55,13 +69,25 @@ impl GlobalsHash {
         let mut present = Vec::new();
         for (b, bucket) in buckets.iter_mut().enumerate() {
             if u32_at(gsi, bitmap + b / 32 * 4)? & (1 << (b % 32)) != 0 {
-                present.push((b, u32_at(gsi, starts)? as usize / 12));
+                let start = u32_at(gsi, starts)? as usize;
+                ensure!(start.is_multiple_of(12), "unaligned globals bucket start");
+                present.push((b, start / 12));
                 starts += 4;
             }
             let _ = bucket;
         }
+        ensure!(
+            u32_at(gsi, bitmap + 512)? == 0,
+            "reserved globals bucket is occupied"
+        );
+        ensure!(starts == gsi.len(), "globals bitmap/count mismatch");
+        ensure!(
+            present.first().map_or(offsets.is_empty(), |p| p.1 == 0),
+            "unreachable globals hash records"
+        );
         for (i, &(b, first)) in present.iter().enumerate() {
             let last = present.get(i + 1).map_or(offsets.len(), |next| next.1);
+            ensure!(first < last, "empty or reversed globals bucket");
             buckets[b] = offsets
                 .get(first..last)
                 .context("invalid globals hash bucket")?
