@@ -98,14 +98,19 @@ pub fn target_triple(data: &[u8]) -> Option<&[u8]> {
 /// when no producer is readable or it is not a numbered LLVM release (Apple's
 /// clang writes `APPLE_1_...`).
 pub fn producer_major(data: &[u8]) -> Option<u32> {
-    let version = match bitstream::identification(data).ok()? {
-        Some(producer) => producer.strip_prefix(b"LLVM")?.to_vec(),
+    // Native archive members are expected: reject them without allocating a parse error.
+    if !data.starts_with(b"BC\xc0\xde") && !data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]) {
+        return None;
+    }
+    let producer = bitstream::identification(data).ok()?;
+    let version = match producer.as_deref() {
+        Some(producer) => producer.strip_prefix(b"LLVM")?,
         None => {
             let tables = bitstream::extract(data).ok()?;
             if !has_symbol_layout(tables.symbols) {
                 return None;
             }
-            range(tables.symbols, 4, tables.strings, 1).ok()?.to_vec()
+            range(tables.symbols, 4, tables.strings, 1).ok()?
         }
     };
     let digits = version.iter().take_while(|b| b.is_ascii_digit()).count();

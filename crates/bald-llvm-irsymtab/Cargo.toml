@@ -21,3 +21,7 @@ bald-test-support-bitcode = { path = "../bald-test-support-bitcode" }
 [[bench]]
 name = "tables"
 harness = false
+
+[[bench]]
+name = "versions"
+harness = false
