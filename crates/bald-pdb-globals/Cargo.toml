@@ -26,3 +26,7 @@ workspace = true
 [[bench]]
 name = "public_updates"
 harness = false
+
+[[bench]]
+name = "public_update"
+harness = false

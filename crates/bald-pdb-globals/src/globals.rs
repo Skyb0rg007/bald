@@ -138,14 +138,19 @@ impl GlobalsHash {
             .par_iter_mut()
             .try_for_each(|(b, bucket)| -> Result<()> {
                 bucket.extend_from_slice(&by_bucket[b]);
+                // Cache ASCII classification once per record, as the full
+                // index writer does. On 64-bit hosts the flag uses tuple padding.
+                let needs_comparison = bucket.len() > 1;
                 let mut keyed = bucket
                     .iter()
-                    .map(|&offset| Ok((global_name(record_at(global, offset)?)?, offset)))
+                    .map(|&offset| {
+                        let name = global_name(record_at(global, offset)?)?;
+                        Ok((name, offset, needs_comparison && name.is_ascii()))
+                    })
                     .collect::<Result<Vec<_>>>()?;
-                keyed.sort_by(|(a, ao), (b, bo)| {
-                    compare(a, b, a.is_ascii() && b.is_ascii()).then(ao.cmp(bo))
-                });
-                **bucket = keyed.into_iter().map(|(_, offset)| offset).collect();
+                keyed
+                    .sort_by(|(a, ao, aa), (b, bo, ba)| compare(a, b, *aa && *ba).then(ao.cmp(bo)));
+                **bucket = keyed.into_iter().map(|(_, offset, _)| offset).collect();
                 Ok(())
             })
     }
@@ -500,6 +505,82 @@ mod globals_hash_tests {
         let found = hash.find_all(&[(b"added_function", &record)], &global);
         assert_eq!(found, [Some(offset)]);
     }
+    #[test]
+    fn bucket_insertions_preserve_long_mixed_name_order_and_ties() {
+        let prefix = "LongScopeName".repeat(20);
+        let names: Vec<_> = (0..8192)
+            .map(|i| format!("{}{prefix}::{:04x}", ["A", "a", "λ"][i % 3], i / 3))
+            .collect();
+        let mut global = Vec::new();
+        let mut entries = Vec::new();
+        for name in names.iter().take(4096) {
+            let offset = global.len() as u32;
+            global.extend(procref(name, 1));
+            entries.push(Entry {
+                name: name.as_bytes(),
+                offset,
+            });
+        }
+        let mut hash = GlobalsHash::parse(&hash_stream(&entries).unwrap()).unwrap();
+        let mut added = Vec::new();
+        // Repeated names at distinct offsets exercise the record-offset tie.
+        for name in names.iter().skip(4096).chain(names.iter().take(128)) {
+            let offset = global.len() as u32;
+            global.extend(procref(name, 2));
+            added.push((name.as_bytes(), offset));
+            entries.push(Entry {
+                name: name.as_bytes(),
+                offset,
+            });
+        }
+        hash.insert_all(&added, &global).unwrap();
+        assert_eq!(hash.encode().unwrap(), hash_stream(&entries).unwrap());
+    }
+
+    /// Run with --ignored --nocapture. Keeps private bucket insertion isolated
+    /// from record parsing, hash encoding, public-address merging and setup.
+    #[test]
+    #[ignore = "component performance measurement"]
+    fn benchmark_insert_buckets() {
+        use std::{hint::black_box, time::Instant};
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            for (size, count, iterations) in [("empty", 0, 1000), ("single", 1, 1000),
+                ("small", 32, 500), ("medium", 16384, 10), ("large", 131072, 2)] {
+                for shape in ["short", "long", "mixed"] {
+                    let names: Vec<_> = (0..count).map(|i| {
+                        let prefix = if shape == "long" { "ScopeName".repeat(28) } else { String::new() };
+                        format!("{}{prefix}symbol_{:08x}",
+                            if shape == "mixed" && i % 7 == 0 { "λ" } else { "A" },
+                            i * 7919 % count)
+                    }).collect();
+                    let mut global = Vec::new();
+                    let mut added = Vec::new();
+                    for name in &names {
+                        let offset = global.len() as u32;
+                        global.extend(procref(name, 1));
+                        added.push((name.as_bytes(), offset));
+                    }
+                    let entries: Vec<_> = added.iter().map(|&(name, offset)| Entry { name, offset }).collect();
+                    let expected = hash_stream(&entries).unwrap();
+                    let mut elapsed = 0;
+                    for _ in 0..iterations {
+                        let mut hash = GlobalsHash { buckets: vec![Vec::new(); GSI_BUCKETS] };
+                        let start = Instant::now();
+                        hash.insert_all(black_box(&added), black_box(&global)).unwrap();
+                        elapsed += start.elapsed().as_nanos();
+                        assert_eq!(hash.encode().unwrap(), expected);
+                    }
+                    let fingerprint = expected.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
+                    println!("BENCH {{\"case\":\"{size}-{shape}\",\"iterations\":{iterations},\"ns\":{elapsed},\"records\":{count},\"fingerprint\":{fingerprint}}}");
+                }
+            }
+        });
+    }
+
     fn public(name: &str, section: u16, offset: u32) -> Vec<u8> {
         let size = named_record_size(name.as_bytes()).unwrap();
         let mut record = vec![0; size];
