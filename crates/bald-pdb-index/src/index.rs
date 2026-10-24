@@ -40,17 +40,54 @@ pub const MAX_RECORD_NAME: usize = 0xff00 - 14 - 1;
 pub fn named_record_size(name: &[u8]) -> Result<usize> {
     Ok((record_name(name).len() + 18) & !3)
 }
+#[inline]
 pub fn compare(a: &[u8], b: &[u8], both_ascii: bool) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| {
         if both_ascii {
-            a.iter()
-                .map(u8::to_ascii_lowercase)
-                .cmp(b.iter().map(u8::to_ascii_lowercase))
+            if a.len() < 16 {
+                a.iter()
+                    .map(u8::to_ascii_lowercase)
+                    .cmp(b.iter().map(u8::to_ascii_lowercase))
+            } else {
+                a[0].to_ascii_lowercase()
+                    .cmp(&b[0].to_ascii_lowercase())
+                    .then_with(|| compare_folded(&a[1..], &b[1..]))
+            }
         } else {
             a.cmp(b)
         }
     })
 }
+// Compare whole words before resolving the first differing byte. Decorated
+// C++ names frequently share a long scope/type prefix within a GSI bucket.
+#[inline(never)]
+fn compare_folded(a: &[u8], b: &[u8]) -> Ordering {
+    fn lowercase(word: u64) -> u64 {
+        // Mask high bits before lane-wise addition so carries cannot cross
+        // bytes. Only ASCII A..Z get bit 5 set; high bytes stay unchanged.
+        let low = word & 0x7f7f_7f7f_7f7f_7f7f;
+        let upper = (low + 0x3f3f_3f3f_3f3f_3f3f)
+            & !(low + 0x2525_2525_2525_2525)
+            & !word
+            & 0x8080_8080_8080_8080;
+        word | (upper >> 2)
+    }
+    let (a_words, a_tail) = a.as_chunks::<8>();
+    let (b_words, b_tail) = b.as_chunks::<8>();
+    for (a, b) in a_words.iter().zip(b_words) {
+        // Big-endian words have the same ordering as their byte sequences.
+        let a = lowercase(u64::from_be_bytes(*a));
+        let b = lowercase(u64::from_be_bytes(*b));
+        if a != b {
+            return a.cmp(&b);
+        }
+    }
+    a_tail
+        .iter()
+        .map(u8::to_ascii_lowercase)
+        .cmp(b_tail.iter().map(u8::to_ascii_lowercase))
+}
+
 pub fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
     let mut order: Vec<_> = entries
         .par_iter()
