@@ -22,3 +22,7 @@ bald-output-field = { path = "../bald-output-field" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "gnu_table"
+harness = false

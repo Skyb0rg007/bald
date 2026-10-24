@@ -155,24 +155,19 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
                     .gnu)
             }
         };
-        let mut next = if nexp_usize > 0 {
-            Some(hash_of(0)?)
-        } else {
-            None
-        };
         let mut previous_bucket = None;
         for k in 0..nexp_usize {
-            let h = next.context("GNU hash chain ended early")?;
-            next = if k + 1 < nexp_usize {
-                Some(hash_of(k + 1)?)
-            } else {
-                None
-            };
+            let h = hash_of(k)?;
             let bucket = h % shape.nbucket;
             if previous_bucket.is_some_and(|previous| previous > bucket) {
                 bail!("GNU hash exports are not ordered by bucket");
             }
             if previous_bucket != Some(bucket) {
+                // A new bucket ends the preceding chain. Mark it here so
+                // each symbol's bucket is computed only once.
+                if k != 0 {
+                    out[chain_off + (k - 1) * 4] |= 1;
+                }
                 let symbol = u32::try_from(symoffset_usize + k)
                     .context("ELF dynamic-symbol index exceeds u32")?;
                 write32(out, bucket_off + 4 * bucket as usize, symbol);
@@ -181,9 +176,10 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
             let word_index = (h / bits) as usize & (mask_words - 1);
             bloom[word_index] |= 1u64 << (h % bits);
             bloom[word_index] |= 1u64 << ((h >> GNU_HASH_SHIFT2) % bits);
-            // chain[k]: hash with low bit as the end-of-chain marker.
-            let last = next.is_none_or(|n| n % shape.nbucket != bucket);
-            write32(out, chain_off + k * 4, (h & !1) | u32::from(last));
+            write32(out, chain_off + k * 4, h & !1);
+        }
+        if nexp_usize != 0 {
+            out[chain_off + (nexp_usize - 1) * 4] |= 1;
         }
         for (index, value) in bloom.iter().enumerate() {
             let at = bloom_off + index * word;
