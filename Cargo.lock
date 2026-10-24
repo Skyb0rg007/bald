@@ -1078,6 +1078,7 @@ dependencies = [
 name = "bald-elf-code-fill"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-elf-loongarch",
  "bald-elf-ppc32",
  "bald-elf-ppc64",

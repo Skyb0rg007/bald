@@ -40,12 +40,13 @@ pub fn code_fill_for(arch: Arch, lld: bool, dst: &mut [u8], at: u64) {
                 &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
                 &[0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
             ];
-            let mut at = 0;
-            while at < dst.len() {
-                let take = (dst.len() - at).min(NOPS.len());
-                let nop = NOPS[take - 1];
-                dst[at..at + nop.len()].copy_from_slice(nop);
-                at += nop.len();
+            if dst.is_empty() {
+                return;
+            }
+            let (chunks, tail) = dst.as_chunks_mut::<10>();
+            chunks.fill([0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00]);
+            if !tail.is_empty() {
+                tail.copy_from_slice(NOPS[tail.len() - 1]);
             }
         }
         // 32-bit ARM code is padded with zeros, as GNU ld pads it: an ARM
