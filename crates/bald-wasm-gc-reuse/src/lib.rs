@@ -3,6 +3,7 @@ use bald_relink_reuse::{Key, Session};
 use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_object::object::Object;
 use bald_wasm_values::reachable::Reachable;
+use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 type Ref = (usize, usize);
@@ -29,6 +30,24 @@ pub struct Seeds<'a> {
     pub globals: &'a BTreeSet<Ref>,
     pub tags: &'a BTreeSet<Ref>,
 }
+fn seed_json(seeds: &Reachable) -> Vec<u8> {
+    if let Reachable::Ordered(set) = seeds {
+        return serde_json::to_vec(set.iter().as_slice()).unwrap();
+    }
+    let mut positions = seeds.iter();
+    let Some(first) = positions.next() else {
+        return b"[]".to_vec();
+    };
+    let mut bytes = Vec::with_capacity(128);
+    let mut serializer = serde_json::Serializer::new(&mut bytes);
+    let mut sequence = serde::ser::Serializer::serialize_seq(&mut serializer, None).unwrap();
+    sequence.serialize_element(&first).unwrap();
+    positions
+        .try_for_each(|position| sequence.serialize_element(&position))
+        .unwrap();
+    sequence.end().unwrap();
+    bytes
+}
 pub fn key(
     objects: &[Object<'_>],
     defs: &Definitions<'_>,
@@ -40,8 +59,8 @@ pub fn key(
     key.bytes(b"wasm-gc-closure-v4");
     key.bytes(policy);
     key.bytes(&serde_json::to_vec(active).unwrap());
-    key.bytes(&serde_json::to_vec(&seeds.code.iter().collect::<Vec<_>>()).unwrap());
-    key.bytes(&serde_json::to_vec(&seeds.data.iter().collect::<Vec<_>>()).unwrap());
+    key.bytes(&seed_json(seeds.code));
+    key.bytes(&seed_json(seeds.data));
     key.bytes(&serde_json::to_vec(seeds.globals).unwrap());
     key.bytes(&serde_json::to_vec(seeds.tags).unwrap());
     let mut definitions: Vec<_> = defs.iter().collect();

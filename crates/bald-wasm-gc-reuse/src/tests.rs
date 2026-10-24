@@ -1,10 +1,40 @@
-use super::{Seeds, key};
+use super::{Seeds, key, seed_json};
 use bald_wasm_const_expr::global::GlobalRef;
 use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_object::object::relocations::{Representation, Wide};
 use bald_wasm_object::object::{Chunk, Comdat, Object, Reloc, Symbol};
 use bald_wasm_values::reachable::Reachable;
 use std::collections::BTreeSet;
+
+#[test]
+fn seed_json_preserves_discovery_order_and_dense_bitmap_coordinates() {
+    let positions = [(3, 128), (0, 64), (2, 127), (0, 0), (3, 0), (2, 0)];
+    for mode in 0..3 {
+        for count in [0, 1, positions.len()] {
+            let mut seeds = if mode == 2 {
+                Reachable::from_bits(vec![(0, 65), (2, 0), (2, 128), (4, 129)], vec![0; 7])
+            } else {
+                Reachable::new([65, 0, 128, 129], mode == 1)
+            };
+            for _ in 0..2 {
+                for &position in &positions[..count] {
+                    seeds.insert(position);
+                }
+            }
+            let expected: &[u8] = match count {
+                0 => b"[]",
+                1 => b"[[3,128]]",
+                _ if mode == 0 => b"[[3,128],[0,64],[2,127],[0,0],[3,0],[2,0]]",
+                _ => b"[[0,0],[0,64],[2,0],[2,127],[3,0],[3,128]]",
+            };
+            assert_eq!(seed_json(&seeds), expected, "mode={mode} count={count}");
+        }
+    }
+    let mut seeds = Reachable::new([0, 10001], false);
+    seeds.insert((1, 10000));
+    assert_eq!(seed_json(&seeds), b"[[1,10000]]");
+}
+
 fn fixture() -> Object<'static> {
     let mut chunk = Chunk::new(&[0; 32], 0);
     chunk.relocs = 0..2;

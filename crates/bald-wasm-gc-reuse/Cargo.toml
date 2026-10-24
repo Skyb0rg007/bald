@@ -18,3 +18,7 @@ workspace = true
 
 [dev-dependencies]
 bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
+
+[[bench]]
+name = "seed_key"
+harness = false
