@@ -840,7 +840,7 @@ impl<'link> ObjectFile<'link> {
         if let Some(member) = members
             .iter()
             .copied()
-            .find(|&member| member as usize >= self.sections.len())
+            .find(|&member| member.wrapping_sub(1) as usize >= self.sections.len() - 1)
         {
             bail!(
                 "{}: section group references missing section {member}",

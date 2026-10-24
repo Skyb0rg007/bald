@@ -20,6 +20,7 @@ struct MemoryEnv<'a> {
     active: RefCell<FxHashSet<Node<'a>>>,
     failure: RefCell<Option<String>>,
     current: Cell<usize>,
+    last_region: Cell<usize>,
     symbol_position: Cell<Option<usize>>,
 }
 impl<'a> MemoryEnv<'a> {
@@ -27,7 +28,7 @@ impl<'a> MemoryEnv<'a> {
         if let Some(&value) = self.values.borrow().get(&node) {
             return Ok(value);
         }
-        if self.active.borrow().len() >= 256 || !self.active.borrow_mut().insert(node) {
+        if self.active.borrow().len() >= 256 {
             bail!("cyclic or excessively deep MEMORY expression dependency");
         }
         let expression = match node {
@@ -38,6 +39,15 @@ impl<'a> MemoryEnv<'a> {
             Node::Origin(index) => Some(&self.sections.regions()[index].origin),
             Node::Length(index) => Some(&self.sections.regions()[index].length),
         };
+        // Literals cannot recurse or read the environment. Keep memoization
+        // and the depth check, but skip cycle-set insertion and expression eval.
+        if let Some(Expr::Num(value)) = expression {
+            self.values.borrow_mut().insert(node, *value);
+            return Ok(*value);
+        }
+        if !self.active.borrow_mut().insert(node) {
+            bail!("cyclic or excessively deep MEMORY expression dependency");
+        }
         let previous = self.symbol_position.get();
         if let Node::Symbol(name) = node {
             self.symbol_position
@@ -64,11 +74,22 @@ impl<'a> MemoryEnv<'a> {
     }
     fn region_node(&self, name: &str, origin: bool) -> Option<u64> {
         let name = self.sections.region_of(name);
-        let index = self
-            .sections
-            .regions()
-            .iter()
-            .position(|region| region.name == name)?;
+        let regions = self.sections.regions();
+        // Keep short searches direct; cache the index of longer lookups.
+        // Values and forward-reference defaults still depend on current.
+        let prefix = regions.len().min(4);
+        let index = if let Some(index) = regions[..prefix].iter().position(|r| r.name == name) {
+            index
+        } else {
+            let last = self.last_region.get();
+            if regions.get(last).is_some_and(|region| region.name == name) {
+                last
+            } else {
+                let index = prefix + regions[prefix..].iter().position(|r| r.name == name)?;
+                self.last_region.set(index);
+                index
+            }
+        };
         // GNU reads an as-yet undeclared region's initial defaults. LLD
         // requires it to have been declared before a MEMORY query.
         if index > self.current.get() {
@@ -173,6 +194,7 @@ pub fn evaluate(
         active: RefCell::default(),
         failure: RefCell::default(),
         current: Cell::new(0),
+        last_region: Cell::new(usize::MAX),
         symbol_position: Cell::new(None),
     };
     sections

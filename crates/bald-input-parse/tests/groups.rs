@@ -54,3 +54,16 @@ fn group_members_must_name_sections_of_the_object() {
         "{error:#}"
     );
 }
+
+#[test]
+fn group_members_must_not_name_the_null_section() {
+    for flags in [0u32, 1] {
+        let mut bytes = object(0);
+        bytes[320..324].copy_from_slice(&flags.to_le_bytes());
+        let storage = LinkStorage::new();
+        let error = parse_object(&storage, "null-member.o", &bytes)
+            .err()
+            .expect("null section group member accepted");
+        assert!(format!("{error:#}").contains("missing section"));
+    }
+}
