@@ -26,3 +26,7 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 [[bench]]
 name = "emit"
 harness = false
+
+[[bench]]
+name = "merge"
+harness = false
