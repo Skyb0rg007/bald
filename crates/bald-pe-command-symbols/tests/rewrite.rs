@@ -76,3 +76,19 @@ fn wrap_keeps_raw_data_after_the_string_table_at_its_original_offset() {
     assert_eq!(object.symbol_name(&object.symbols[0]), b"__wrap_malloc");
     assert_eq!(object.section_data(&object.sections[0]), b"retained");
 }
+
+#[test]
+fn malformed_auxiliary_counts_are_not_repaired_into_valid_objects() {
+    for at in [129, 149] {
+        let mut bytes = bigobj();
+        bytes[at] = 255;
+        assert!(rewrite(&bytes, &wrap_renames(&["f".into()], false)).is_none());
+        assert!(
+            redirect::redirect_definitions(
+                &bytes,
+                &redirect::wrapped_definitions(&["f".into()], false),
+            )
+            .is_none()
+        );
+    }
+}

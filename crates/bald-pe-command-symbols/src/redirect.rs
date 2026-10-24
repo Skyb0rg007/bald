@@ -86,7 +86,11 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
                 targets.insert(u32::try_from(index).ok()?, new);
             }
         }
-        index += 1 + usize::from(record[size - 1]);
+        let next = index + 1 + usize::from(record[size - 1]);
+        if next > count as usize {
+            return None;
+        }
+        index = next;
     }
     if targets.is_empty() {
         return None;
