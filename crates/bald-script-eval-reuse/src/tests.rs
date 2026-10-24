@@ -117,3 +117,105 @@ fn changing_dialect_invalidates_retained_arithmetic() {
         i64::MAX as u64
     );
 }
+
+/// Exercise every speculative prefix, including effects after the final read.
+/// The event log is part of the checkpoint, so duplicated commits are visible.
+#[test]
+fn serialized_effect_transactions_restore_every_rejected_prefix() {
+    struct Oracle {
+        events: RefCell<Vec<(u64, u64, u64)>>,
+        checkpoint: bool,
+    }
+    impl Env for Oracle {
+        fn dot(&self) -> u64 {
+            0
+        }
+        fn symbol(&self, _: &str) -> Option<u64> {
+            Some(self.events.borrow().len() as u64)
+        }
+        fn section(&self, _: &str) -> Option<(u64, u64)> {
+            None
+        }
+        fn headers_size(&self) -> u64 {
+            0
+        }
+        fn max_page_size(&self) -> u64 {
+            4096
+        }
+        fn common_page_size(&self) -> u64 {
+            4096
+        }
+        fn note_data_segment(&self, a: u64, b: u64) {
+            self.events.borrow_mut().push((a, b, 0));
+        }
+        fn note_relro_end(&self, a: u64, b: u64, c: u64) {
+            self.events.borrow_mut().push((a, b, c));
+        }
+        fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
+            self.checkpoint.then(|| {
+                let saved = self.events.borrow().clone();
+                Box::new(move || *self.events.borrow_mut() = saved) as Box<dyn FnOnce()>
+            })
+        }
+    }
+    let env = Oracle {
+        events: RefCell::default(),
+        checkpoint: true,
+    };
+    let record = Record {
+        effects: vec![
+            Effect::Data(1, 2),
+            Effect::Relro(3, 4, 5),
+            Effect::Data(6, 7),
+            Effect::Relro(8, 9, 10),
+        ],
+        reads: (0..4)
+            .map(|i| Read {
+                effects: i,
+                method: 1,
+                name: Some("state".into()),
+                section: None,
+                value: serde_json::json!(i),
+            })
+            .collect(),
+        result: (42, SymbolSection::Absolute),
+    };
+    let bytes = serde_json::to_vec(&record).unwrap();
+    for fail in 0..4 {
+        let mut candidate: Record = serde_json::from_slice(&bytes).unwrap();
+        candidate.reads[fail].value = serde_json::json!(99);
+        assert!(!validate(&candidate, &env));
+        assert!(env.events.borrow().is_empty(), "read {fail} leaked effects");
+    }
+    for invalid in [usize::MAX, 5] {
+        let mut candidate: Record = serde_json::from_slice(&bytes).unwrap();
+        candidate.reads[2].effects = invalid;
+        assert!(!validate(&candidate, &env));
+        assert!(env.events.borrow().is_empty());
+    }
+    let mut reversed: Record = serde_json::from_slice(&bytes).unwrap();
+    reversed.reads[3].effects = 0;
+    assert!(!validate(&reversed, &env));
+    assert!(env.events.borrow().is_empty());
+    assert!(validate(&record, &env));
+    assert!(env.events.borrow().is_empty());
+    for effect in &record.effects {
+        apply(effect, &env);
+    }
+    assert_eq!(
+        *env.events.borrow(),
+        [(1, 2, 0), (3, 4, 5), (6, 7, 0), (8, 9, 10)]
+    );
+    let unsupported = Oracle {
+        events: RefCell::default(),
+        checkpoint: false,
+    };
+    assert!(!validate(&record, &unsupported));
+    assert!(unsupported.events.borrow().is_empty());
+    for obsolete in [
+        b"{}".as_slice(),
+        b"{\"effects\":[{\"Relro\":[1,2]}]}".as_slice(),
+    ] {
+        assert!(serde_json::from_slice::<Record>(obsolete).is_err());
+    }
+}
