@@ -59,12 +59,26 @@ class Boundaries(raw['CoffSymbols']):
                     success=selection!=1 and (selection not in (3,4) or len(bodies[0])==len(bodies[1])) and (selection!=4 or bodies[0]==bodies[1])
                     with self.subTest(selection=selection,bodies=bodies,reverse=reverse):
                         for reference in (False,True):
-                            image=self.link([self.entry,self.reference('winner'),*inputs],reference=reference,success=success)
+                            image=self.link([self.entry,self.reference('winner'),*inputs],['/incremental'],reference=reference,success=success,cache=True)
                             if success:
                                 ordered=bodies[::-1] if reverse else bodies
                                 expected=max(ordered,key=len) if selection==6 else ordered[0]
                                 rva,body=image.sections['.data'];offset=image.pointer()-image.base-rva
                                 self.assertEqual(body[offset:offset+len(expected)],expected)
+
+    def test_f142_exact_match_relocation_policy(self):
+        targets=self.object('targets',[('.data',b'AB',raw['DATA'],[])],[('a',0,1,2),('b',1,1,2)])
+        inputs=[]
+        for i,target in enumerate(('a','b')):
+            aux=bytearray(18);struct.pack_into('<I',aux,0,8);aux[14]=4
+            inputs.append(self.object('exact'+str(i),[('.rdata',bytes(8),raw['READ']|0x1000,[(0,3,1)])],
+                                      [('.rdata',0,1,3,aux),('pointer',0,1,2),(target,0,0,2)]))
+        for order in (inputs,inputs[::-1]):
+            for reference in (False,True):
+                # COFF EXACT_MATCH checks contribution bytes, not relocation identity.
+                image=self.link([self.entry,targets,*order],reference=reference)
+                address=image.pointer()-image.base-image.sections['.data'][0]
+                self.assertEqual(address,0 if order==inputs else 1)
 
     def test_f144_mismatch_demand_scope(self):
         for values in (('one','one'),('one','two'),('a b=c','a b=c'),('a b=c','a b=d')):
