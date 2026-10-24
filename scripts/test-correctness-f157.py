@@ -67,6 +67,13 @@ with tempfile.TemporaryDirectory() as tmp:
         info = run(['llvm-dwarfdump','--debug-info','out.debug'])
         assert 'DW_TAG_compile_unit' in info and '"main"' in info
         rows.append(dict(variant='separate-debug',version=version,verify=verified))
+    for version in range(2,6):
+        run(['clang','-c','-O2','-g',f'-gdwarf-{version}','-ffunction-sections','unit.c','-o','unit.o'])
+        run(['ld','-e','main','unit.o','-o','gnu'])
+        verified = run(['llvm-dwarfdump','--verify','gnu'])
+        info = run(['llvm-dwarfdump','--debug-info','gnu'])
+        assert 'DW_TAG_compile_unit' in info and '"main"' in info
+        rows.append(dict(variant='gnu-unstripped-reference',version=version,verify=verified))
     # Supplementary-object identity is required by DW_FORM_*_sup consumers.
     (d/'sup.s').write_text('.section .debug_sup,""\n.short 5\n.byte 0\n.asciz "supplement.debug"\n.uleb128 0\n.text\n.globl main\nmain: ret\n')
     run(['clang','-c','sup.s','-o','sup.o'])
