@@ -54,7 +54,7 @@ class Records(unittest.TestCase):
                 with self.subTest(mutation=name):
                     (d/'cache').write_bytes(damaged)
                     log = tool([*flags, '-o', 'out'], cache)
-                    print(name, next((line for line in log.splitlines() if 'fell back' in line or 'null-link:' in line or 'patch-link:' in line), 'full'))
+                    print(name, next((line for line in log.splitlines() if 'fell back' in line or 'declined:' in line or 'null-link:' in line or 'patch-link:' in line), 'full'))
                     self.assertEqual((d/'out').read_bytes(), expected)
                     self.assertEqual(subprocess.run([d/'out']).returncode, 23)
             # Repeated positional renames retain descriptor/path bindings.
