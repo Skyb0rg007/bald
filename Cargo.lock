@@ -4395,6 +4395,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-bumpalloc",
  "bald-elf-types",
  "bald-error",
  "bald-layout-control",

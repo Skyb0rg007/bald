@@ -19,3 +19,10 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
+[[bench]]
+name = "segments"
+harness = false
