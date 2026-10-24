@@ -24,3 +24,10 @@ harness = false
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc.workspace = true
+
+[dev-dependencies]
+bald-test-support-macho = { path = "../bald-test-support-macho" }
+
+[[bench]]
+name = "rebase"
+harness = false

@@ -5079,6 +5079,7 @@ dependencies = [
  "bald-macho-types",
  "bald-rayon",
  "bald-relink-reuse",
+ "bald-test-support-macho",
  "libc",
 ]
 

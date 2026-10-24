@@ -275,6 +275,7 @@ pub const REBASE_OPCODE_DONE: u8 = 0x00;
 pub const REBASE_OPCODE_SET_TYPE_IMM: u8 = 0x10;
 pub const REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: u8 = 0x20;
 pub const REBASE_OPCODE_DO_REBASE_IMM_TIMES: u8 = 0x50;
+pub const REBASE_OPCODE_DO_REBASE_ULEB_TIMES: u8 = 0x60;
 
 // --- Bind opcodes (LC_DYLD_INFO bind stream) -------------------------------
 

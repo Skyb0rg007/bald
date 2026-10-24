@@ -13,7 +13,8 @@ use bald_macho_types::{
     BIND_OPCODE_SET_TYPE_IMM, BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION, BIND_TYPE_POINTER,
     EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE, EXPORT_SYMBOL_FLAGS_KIND_REGULAR,
     EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL, EXPORT_SYMBOL_FLAGS_REEXPORT,
-    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
+    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, REBASE_OPCODE_DO_REBASE_IMM_TIMES,
+    REBASE_OPCODE_DO_REBASE_ULEB_TIMES, REBASE_OPCODE_DONE,
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
 use rayon::prelude::*;
@@ -43,7 +44,7 @@ fn with_segment(opcode: u8, seg: OutputSegmentId) -> DiagnosticResult<u8> {
 }
 
 /// Encode a rebase opcode stream for a set of pointer locations. All are
-/// REBASE_TYPE_POINTER; we sort by (seg, offset) and emit one run.
+/// REBASE_TYPE_POINTER; sort by (seg, offset) and count consecutive pointers.
 pub fn encode_rebase(mut rebases: Vec<Rebase>) -> DiagnosticResult<Vec<u8>> {
     let mut out = Vec::new();
     if rebases.is_empty() {
@@ -51,27 +52,55 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> DiagnosticResult<Vec<u8>> {
     }
     rebases.sort_by_key(|r| (r.seg, r.seg_off));
     out.push(REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER);
-    let mut cur_seg = None;
-    let mut cur_off = 0u64;
-    for r in &rebases {
-        if Some(r.seg) != cur_seg || r.seg_off != cur_off {
-            out.push(with_segment(
-                REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB,
-                r.seg,
-            )?);
+    let first = &rebases[0];
+    let mut segment_opcode = with_segment(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, first.seg)?;
+    out.push(segment_opcode);
+    uleb(&mut out, first.seg_off);
+    let mut cur_seg = first.seg;
+    let mut cur_off = first.seg_off + 8;
+    let mut pending = 1u64;
+    for r in &rebases[1..] {
+        if r.seg != cur_seg || r.seg_off != cur_off {
+            if r.seg != cur_seg {
+                segment_opcode = with_segment(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, r.seg)?;
+                cur_seg = r.seg;
+            }
+            if pending <= 15 {
+                // One append for the run and the next location's opcode.
+                out.extend_from_slice(&[
+                    REBASE_OPCODE_DO_REBASE_IMM_TIMES | pending as u8,
+                    segment_opcode,
+                ]);
+            } else {
+                rebase_run(&mut out, pending);
+                out.push(segment_opcode);
+            }
             uleb(&mut out, r.seg_off);
-            cur_seg = Some(r.seg);
             cur_off = r.seg_off;
+            pending = 0;
         }
-        // One 8-byte pointer; DO_REBASE advances the location by a pointer.
-        out.push(REBASE_OPCODE_DO_REBASE_IMM_TIMES | 1);
+        pending += 1;
         cur_off += 8;
     }
+    rebase_run(&mut out, pending);
     out.push(REBASE_OPCODE_DONE);
     while out.len() % 8 != 0 {
         out.push(0);
     }
     Ok(out)
+}
+
+#[inline]
+fn rebase_run(out: &mut Vec<u8>, count: u64) {
+    let opcode = if count <= 15 {
+        REBASE_OPCODE_DO_REBASE_IMM_TIMES | count as u8
+    } else {
+        REBASE_OPCODE_DO_REBASE_ULEB_TIMES
+    };
+    out.push(opcode);
+    if count > 15 {
+        uleb(out, count);
+    }
 }
 
 /// One imported symbol to bind at a pointer location.
