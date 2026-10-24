@@ -269,6 +269,7 @@ thread_local! {
 /// shared `&LinkStorage -> &mut T` interface. Allocated values still borrow
 /// the link owner rather than this short-lived capability, so callers retain
 /// the arena's existing zero-copy lifetime and allocation strategy.
+#[cfg_attr(doctest, doc = include_str!("../tests/arena_contracts.md"))]
 pub struct LinkArena<'arena, 'link> {
     state: &'arena AlignArena,
     storage: &'link LinkStorage,
