@@ -87,15 +87,29 @@ impl SpecIndex {
         self.always.dedup();
     }
 
+    #[inline(never)]
+    fn exact_candidates(&self, name: &[u8]) -> &[(u64, SpecAt)] {
+        let key = hash(name);
+        let start = self.exact.partition_point(|&(hash, _)| hash < key);
+        let rest = &self.exact[start..];
+        let count = if rest.first().is_none_or(|&(hash, _)| hash != key) {
+            0
+        } else if rest.get(1).is_none_or(|&(hash, _)| hash != key) {
+            1
+        } else if rest.last().is_some_and(|&(hash, _)| hash == key) {
+            rest.len()
+        } else {
+            rest.partition_point(|&(hash, _)| hash == key)
+        };
+        &rest[..count]
+    }
+
     #[inline]
     pub fn candidates(&self, name: &[u8]) -> Candidates<'_> {
         let exact = if self.exact.is_empty() {
             &[][..]
         } else {
-            let key = hash(name);
-            let start = self.exact.partition_point(|&(hash, _)| hash < key);
-            let end = start + self.exact[start..].partition_point(|&(hash, _)| hash == key);
-            &self.exact[start..end]
+            self.exact_candidates(name)
         };
         let bucket = bucket_key(name)
             .and_then(|key| self.buckets.get(&key))
@@ -188,8 +202,54 @@ pub fn pattern_bits(p: &Pattern) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{SpecAt, SpecIndex};
+    use super::{SpecAt, SpecIndex, bucket_key, hash};
     use bald_symbol_pattern::Pattern;
+
+    #[test]
+    fn exact_ranges_keep_all_hash_collisions_and_merge_in_document_order() {
+        let at = |i| SpecAt {
+            ordinary: true,
+            cmd_index: i,
+            item_index: 0,
+        };
+        for name in [b"".as_slice(), b"x", b".debug_case", b".\xffz"] {
+            let key = hash(name);
+            for count in [0, 1, 2, 3, 32, 4096] {
+                for before in [0, 1, 256] {
+                    for after in [0, 1, 256] {
+                        let mut index = SpecIndex::default();
+                        if let Some(lower) = key.checked_sub(1) {
+                            index.exact.extend((0..before).map(|i| (lower, at(i))));
+                        }
+                        index.exact.extend((0..count).map(|i| (key, at(i * 3))));
+                        if let Some(upper) = key.checked_add(1) {
+                            index.exact.extend((0..after).map(|i| (upper, at(i))));
+                        }
+                        index.always = vec![at(1), at(5), at(9)];
+                        let mut expected: Vec<_> = index
+                            .exact
+                            .iter()
+                            .filter(|&&(hash, _)| hash == key)
+                            .map(|&(_, at)| at)
+                            .collect();
+                        expected.extend_from_slice(&index.always);
+                        if let Some(bucket) = bucket_key(name) {
+                            let candidates = vec![at(2), at(5), at(10)];
+                            expected.extend_from_slice(&candidates);
+                            index.buckets.insert(bucket, candidates);
+                        }
+                        expected.sort_unstable();
+                        expected.dedup();
+                        assert_eq!(
+                            index.candidates(name).collect::<Vec<_>>(),
+                            expected,
+                            "count={count}, before={before}, after={after}, name={name:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn exact_and_wildcard_candidates_match_a_document_order_scan() {
