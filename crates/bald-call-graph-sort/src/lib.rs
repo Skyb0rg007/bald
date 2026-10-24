@@ -122,8 +122,6 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         for node in [edge.from, edge.to] {
             clusters[node.index()].merged = false;
         }
-    }
-    for edge in edges {
         // As in lld, a self-call adds to the section's weight (its density)
         // but is no candidate predecessor.
         let to = &mut clusters[edge.to.index()];
