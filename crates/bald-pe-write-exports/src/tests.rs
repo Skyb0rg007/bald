@@ -1,0 +1,126 @@
+use super::assign_ordinals;
+use bald_pe_export_request::ExportRequest;
+use rustc_hash::FxHashMap;
+
+fn request(name: String, ordinal: Option<u16>) -> ExportRequest {
+    ExportRequest {
+        target: name.clone(),
+        name,
+        ordinal,
+        forwarder: false,
+        noname: false,
+        data: false,
+        private: false,
+        constant: false,
+        renames: None,
+    }
+}
+
+#[test]
+fn explicit_ordinals_and_implicit_policies_preserve_name_order() {
+    for gnu in [false, true] {
+        let requests = [
+            request("a".into(), Some(7)),
+            request("b".into(), None),
+            request("c".into(), Some(9)),
+            request("d".into(), None),
+        ];
+        let map = requests.into_iter().map(|r| (r.name.clone(), r)).collect();
+        let assigned = assign_ordinals(map, gnu, false).unwrap();
+        let actual: Vec<_> = assigned
+            .iter()
+            .map(|e| (e.name.as_str(), e.ordinal, e.explicit_ordinal))
+            .collect();
+        assert_eq!(
+            actual,
+            if gnu {
+                vec![
+                    ("a", 7, true),
+                    ("b", 6, false),
+                    ("c", 9, true),
+                    ("d", 8, false),
+                ]
+            } else {
+                vec![
+                    ("a", 7, true),
+                    ("b", 10, false),
+                    ("c", 9, true),
+                    ("d", 11, false),
+                ]
+            }
+        );
+    }
+}
+
+#[test]
+fn duplicate_ordinal_names_and_exhaustion_are_reported() {
+    let map = [
+        request("alpha".into(), Some(7)),
+        request("beta".into(), Some(7)),
+    ]
+    .into_iter()
+    .map(|r| (r.name.clone(), r))
+    .collect();
+    let error = assign_ordinals(map, false, false)
+        .err()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        error,
+        "exported names `alpha` and `beta` both request ordinal 7"
+    );
+    let map = [
+        request("alpha".into(), Some(u16::MAX)),
+        request("beta".into(), None),
+    ]
+    .into_iter()
+    .map(|r| (r.name.clone(), r))
+    .collect();
+    assert!(assign_ordinals(map, false, false).is_err());
+}
+
+#[test]
+#[ignore = "component performance measurement"]
+fn benchmark_assign_ordinals() {
+    use std::{hint::black_box, time::Instant};
+    for (size, count, iterations) in [
+        ("empty", 0, 10000),
+        ("single", 1, 10000),
+        ("small", 32, 1000),
+        ("medium", 16384, 20),
+    ] {
+        for shape in ["explicit", "mixed", "implicit"] {
+            for length in [16, 256] {
+                let input: Vec<_> = (0..count)
+                    .map(|i| {
+                        let name = format!("{}_{:08x}", "X".repeat(length - 9), i);
+                        let ordinal = (shape == "explicit" || (shape == "mixed" && i % 2 == 0))
+                            .then_some((i + 1) as u16);
+                        request(name, ordinal)
+                    })
+                    .collect();
+                let mut elapsed = 0;
+                let mut fingerprint = None;
+                for _ in 0..iterations {
+                    let map: FxHashMap<_, _> =
+                        input.iter().cloned().map(|r| (r.name.clone(), r)).collect();
+                    let start = Instant::now();
+                    let output = assign_ordinals(black_box(map), false, false).unwrap();
+                    elapsed += start.elapsed().as_nanos();
+                    let hash = output.iter().fold(0u64, |h, e| {
+                        e.name
+                            .bytes()
+                            .fold(h, |h, b| h.wrapping_mul(31).wrapping_add(b.into()))
+                            .wrapping_mul(31)
+                            .wrapping_add(e.ordinal.into())
+                    });
+                    assert_eq!(*fingerprint.get_or_insert(hash), hash);
+                }
+                let fingerprint = fingerprint.unwrap();
+                println!(
+                    "BENCH {{\"case\":\"{size}-{shape}-{length}\",\"iterations\":{iterations},\"ns\":{elapsed},\"records\":{count},\"fingerprint\":{fingerprint}}}"
+                );
+            }
+        }
+    }
+}

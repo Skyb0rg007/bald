@@ -398,15 +398,18 @@ fn assign_ordinals(
     } else {
         requests.sort_unstable_by(|left, right| left.name.cmp(&right.name));
     }
-    let mut claimed = FxHashMap::default();
+    // Keep a request index for diagnostics, avoiding a name copy for every
+    // explicit ordinal. The owned requests remain stable through this pass.
+    let mut claimed: FxHashMap<u16, usize> = FxHashMap::default();
     let (mut lowest, mut highest) = (u16::MAX, 0u16);
-    for request in &requests {
+    for (index, request) in requests.iter().enumerate() {
         let Some(ordinal) = request.ordinal else {
             continue;
         };
-        if let Some(previous) = claimed.insert(ordinal, request.name.clone()) {
+        if let Some(previous) = claimed.insert(ordinal, index) {
             bail!(
-                "exported names `{previous}` and `{}` both request ordinal {ordinal}",
+                "exported names `{}` and `{}` both request ordinal {ordinal}",
+                requests[previous].name,
                 request.name
             );
         }
@@ -581,3 +584,6 @@ fn stdcall_names(requests: &mut FxHashMap<String, ExportRequest>, stdcall: Stdca
     }
     stdcall.kill_at && !decorated.is_empty()
 }
+
+#[cfg(test)]
+mod tests;
