@@ -8566,11 +8566,13 @@ name = "bald-pe-implib"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
  "bald-coff-archive",
  "bald-coff-types",
  "bald-error",
  "bald-pe-implib-archive",
  "bald-pe-write-types",
+ "mold-mimalloc-sys",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@ use bald_pe_write_types::{ExportSymbol, kill_at, lld_decorated};
 /// IMPORT_OBJECT_CONST, which bald_coff_archive reads but does not name.
 const IMPORT_TYPE_CONST: u16 = 2;
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 mod descriptor;
 mod renames;
 
@@ -30,7 +31,13 @@ pub fn definition_file(
     exports: &[ExportSymbol],
     internal: Option<bool>,
 ) -> Vec<u8> {
-    let mut out = dll_name.map_or_else(String::new, |name| format!("LIBRARY {name}\n"));
+    let size = definition_capacity(dll_name, exports, internal);
+    let mut out = String::with_capacity(size);
+    if let Some(name) = dll_name {
+        out.push_str("LIBRARY ");
+        out.push_str(name);
+        out.push('\n');
+    }
     out.push_str("EXPORTS\n");
     for symbol in exports {
         out.push_str("  ");
@@ -38,17 +45,13 @@ pub fn definition_file(
         if let Some(forwarder) = &symbol.forwarder {
             out.push('=');
             out.push_str(forwarder);
-        } else if let (Some(i386), Some(local)) = (internal, &symbol.symbol) {
-            let c_name = match local.strip_prefix('_') {
-                Some(c_name) if i386 => c_name,
-                _ => local,
-            };
-            if c_name != symbol.name {
-                out.push_str(" = ");
-                out.push_str(c_name);
-            }
+        } else if let Some(c_name) = internal_name(symbol, internal)
+            && c_name != symbol.name
+        {
+            out.push_str(" = ");
+            out.push_str(c_name);
         }
-        out.push_str(&format!(" @{}", symbol.ordinal));
+        write!(out, " @{}", symbol.ordinal).expect("writing to a String cannot fail");
         if symbol.noname {
             out.push_str(" NONAME");
         }
@@ -60,7 +63,58 @@ pub fn definition_file(
         }
         out.push('\n');
     }
+    debug_assert_eq!(out.len(), size);
     out.into_bytes()
+}
+
+fn internal_name(symbol: &ExportSymbol, internal: Option<bool>) -> Option<&str> {
+    let i386 = internal?;
+    let local = symbol.symbol.as_deref()?;
+    Some(if i386 {
+        local.strip_prefix('_').unwrap_or(local)
+    } else {
+        local
+    })
+}
+
+// Count bytes without formatting or allocating each line. The size pass also
+// keeps small files with long names on one allocation under the CLI allocator.
+fn definition_capacity(
+    dll: Option<&str>,
+    exports: &[ExportSymbol],
+    internal: Option<bool>,
+) -> usize {
+    let mut size = 8usize; // EXPORTS and newline
+    let mut add = |n| {
+        size = size
+            .checked_add(n)
+            .expect("PE definition file exceeds address space")
+    };
+    if let Some(name) = dll {
+        add(9); // LIBRARY, space and newline
+        add(name.len());
+    }
+    for symbol in exports {
+        add(5); // indentation, space-at and newline
+        add(symbol.name.len());
+        add(symbol
+            .ordinal
+            .checked_ilog10()
+            .map_or(1, |n| n as usize + 1));
+        if let Some(forwarder) = &symbol.forwarder {
+            add(1);
+            add(forwarder.len());
+        } else if let Some(local) = internal_name(symbol, internal)
+            && local != symbol.name
+        {
+            add(3);
+            add(local.len());
+        }
+        add(usize::from(symbol.noname) * 7
+            + usize::from(symbol.is_data) * 5
+            + usize::from(symbol.private) * 8);
+    }
+    size
 }
 
 /// lld-link's `-output-def` file: `EXPORTS` and each export's name and
@@ -71,7 +125,8 @@ pub fn lld_link_definition_file(exports: &[ExportSymbol]) -> Vec<u8> {
     for symbol in exports {
         let data = if symbol.is_data { " DATA" } else { "" };
         let name = symbol.export_as().unwrap_or(&symbol.name);
-        out.push_str(&format!("    {name} @{}{data}\n", symbol.ordinal));
+        writeln!(out, "    {name} @{}{data}", symbol.ordinal)
+            .expect("writing to a String cannot fail");
     }
     out.into_bytes()
 }

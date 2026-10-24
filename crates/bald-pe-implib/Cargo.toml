@@ -21,3 +21,17 @@ workspace = true
 [[bench]]
 name = "import_library"
 harness = false
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
+
+[[bench]]
+name = "definition"
+harness = false
+
+[[bench]]
+name = "definition_system"
+harness = false
