@@ -76,24 +76,70 @@ pub fn write_side_reports(
         )?;
     }
     if let Some(path) = &args.common.reproduce {
-        bald_reproduce::write(
-            path,
-            &args.common.output,
-            &args.common.aux_files,
-            dependencies.iter().cloned(),
-            argv,
-            env!("CARGO_PKG_VERSION"),
+        write_reproduction(
+            diagnostics,
             output_transaction,
-            args.common.chroot.as_deref(),
+            args,
+            argv,
+            dependencies,
             elf,
-            |file, error| {
-                diagnostics.warn(format_args!(
-                    "--reproduce: cannot read {}: {error}",
-                    file.display()
-                ));
-            },
+            path,
         )?;
     }
+    Ok(())
+}
+
+// Keep reproduction-only collections and remap machinery out of the ordinary
+// report path's frame and instruction working set.
+#[cold]
+#[inline(never)]
+fn write_reproduction(
+    diagnostics: &Diagnostics,
+    output_transaction: &OutputTransaction,
+    args: &Args<'_>,
+    argv: &[&str],
+    dependencies: &[std::path::PathBuf],
+    elf: bool,
+    path: &std::path::Path,
+) -> AnyResult<()> {
+    let remap = args.elf.optimization.input_remap();
+    let binary_inputs: Vec<_> = args
+        .common
+        .inputs
+        .iter()
+        .filter(|input| elf && input.binary)
+        .filter_map(|input| match &input.kind {
+            bald_args_common::InputKind::File(name) => {
+                let source = std::path::Path::new(name.as_ref());
+                Some((
+                    name.as_ref(),
+                    remap
+                        .as_ref()
+                        .and_then(|f| f(source))
+                        .unwrap_or_else(|| source.to_owned()),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    bald_reproduce::write(
+        path,
+        &args.common.output,
+        &args.common.aux_files,
+        dependencies.iter().cloned(),
+        argv,
+        env!("CARGO_PKG_VERSION"),
+        output_transaction,
+        args.common.chroot.as_deref(),
+        elf,
+        &binary_inputs,
+        |file, error| {
+            diagnostics.warn(format_args!(
+                "--reproduce: cannot read {}: {error}",
+                file.display()
+            ));
+        },
+    )?;
     Ok(())
 }
 

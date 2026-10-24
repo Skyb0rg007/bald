@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Cross-link F93/F94 checks; signature hashes are verified independently."""
+"""F77/F89-F95 cross-link checks with independent metadata decoding."""
 import hashlib
+import json
+import os
 import struct
 import unittest
 from script_support import load_script
@@ -10,13 +12,22 @@ f = load_script('test-macho-link-followup.py', 'f89_f95_fixtures')
 
 class Contracts(unittest.TestCase):
     setUp = f.Followup.setUp
-    tool = f.Followup.tool
     cc = f.Followup.cc
     main = f.Followup.main
     stub = f.Followup.stub
 
     # Independent personality/GOT identity control from the established suite.
     test_local_personalities_keep_their_object_identity = f.Followup.test_local_personalities_keep_their_object_identity
+
+    def tool(self, *args, cache=False):
+        result = f.Followup.tool(self, *args, cache=cache)
+        log = os.environ.get('BALD_CORRECTNESS_ROUTE_LOG')
+        if log and '--incremental' in args:
+            with open(log, 'a') as stream:
+                stream.write(json.dumps({'command': list(map(str, args)),
+                                         'returncode': result.returncode,
+                                         'stderr': result.stderr}) + '\n')
+        return result
 
     def link(self, arch, objects, flags=(), **kwargs):
         path = self.directory / ('cached.dylib' if kwargs.get('cache') else f'image-{self.serial + 1}.dylib')
@@ -25,6 +36,8 @@ class Contracts(unittest.TestCase):
             if not path.exists():
                 path.write_bytes(b'previous output')
             before = path.read_bytes()
+        if kwargs.get('cache') and not kwargs.get('reference'):
+            flags = [*flags, '--verbose', '--stats']
         result = f.Followup.link(self, arch, objects, flags, **kwargs)
         if before is not None:
             self.assertEqual(path.read_bytes(), before)
@@ -167,6 +180,64 @@ class Contracts(unittest.TestCase):
                             for reference in [False, True]:
                                 image = self.link(arch, [obj, system], flags, reference=reference)
                                 self.verify_commands(image)
+
+    def fat(self, slices, wide=False):
+        stride = 32 if wide else 20
+        offset = 8 + stride * len(slices)
+        table = bytearray(struct.pack('>II', 0xcafebabf if wide else 0xcafebabe, len(slices)))
+        payload = bytearray()
+        for path in slices:
+            data = path.read_bytes()
+            cpu, subtype = struct.unpack_from('<II', data, 4)
+            table += struct.pack('>IIQQII' if wide else '>IIIII', cpu, subtype, offset, len(data), 0, *([0] if wide else []))
+            payload += data
+            offset += len(data)
+        path = self.directory / 'universal'
+        path.write_bytes(table + payload)
+        return path
+
+    def test_specialized_bundle_loader_and_recursive_dylib_slices(self):
+        for baseline, specialized, subtype in [('arm64', 'arm64e', 2), ('x86_64', 'x86_64h', 8)]:
+            providers, umbrellas, loaders = [], [], []
+            for arch, label in [(baseline, 'baseline'), (specialized, 'special')]:
+                obj = self.cc(arch, '.text\n.globl _' + label + '\n_' + label + ':ret\n')
+                self.assertEqual(struct.unpack_from('<I', obj.read_bytes(), 8)[0] & 0xffffff,
+                                 subtype if arch == specialized else (0 if baseline == 'arm64' else 3))
+                folder = self.directory / label
+                folder.mkdir(exist_ok=True)
+                child = folder / 'child.dylib'
+                output = self.link(arch, [obj], ['-install_name', '@rpath/child.dylib'])
+                child.write_bytes(output.read_bytes())
+                providers.append(child)
+                umbrella_obj = self.cc(arch, '.text\n.globl _umbrella\n_umbrella:ret\n')
+                umbrellas.append(self.link(arch, [umbrella_obj], ['-reexport_library', child,
+                    '-rpath', '@loader_path/' + label]))
+                system = self.stub(baseline, 'libSystem', 'exports:\n  - targets: [ ' + baseline + '-macos ]\n    symbols: [ dyld_stub_binder ]\n')
+                loaders.append(self.link(arch, [obj, system], ['-execute', '-e', '_' + label]))
+            consumer = self.cc(specialized, '.data\n.globl _pointer\n_pointer:.quad _special\n')
+            for wide in [False, True]:
+                for reverse in [False, True]:
+                    for slices, flags in [(loaders, ['-bundle']), (umbrellas, [])]:
+                        universal = self.fat(list(reversed(slices)) if reverse else slices, wide)
+                        for reference in [False, True]:
+                            with self.subTest(arch=specialized, wide=wide, reverse=reverse,
+                                              loader=bool(flags), reference=reference):
+                                args = [*flags, '-bundle_loader', universal] if flags else []
+                                inputs = [consumer] if flags else [consumer, universal]
+                                # LLD 23 does not accept FAT64 here and selects
+                                # baseline exports for both specialized target names.
+                                # Keep accepted thin-reference controls below.
+                                self.link(specialized, inputs, args, reference=reference,
+                                          success=not reference, cache=not reference)
+            self.link(specialized, [consumer], ['-bundle', '-bundle_loader', loaders[1]], reference=True)
+            self.link(specialized, [consumer, umbrellas[1]], reference=True)
+            universal = self.fat(providers)
+            original = consumer.read_bytes()
+            initial = self.cc(specialized, '.data\n.globl _pointer\n_pointer:.quad 0\n')
+            consumer.write_bytes(initial.read_bytes())
+            self.link(specialized, [consumer, universal], cache=True)
+            consumer.write_bytes(original)
+            self.link(specialized, [consumer, universal], cache=True)
 
     def test_equal_code_with_different_dwarf_cfi_does_not_fold(self):
         for arch in f.ARCHES:

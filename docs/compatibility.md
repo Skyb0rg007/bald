@@ -128,7 +128,13 @@ their own sections below.
   or by `-T`) stay lazy, as in lld.
 - `-b binary` embeds a data file with `_binary_<name>_start`/`_end`/`_size`
   at GNU ld's addresses, in final and `-r` links. The wrapper object has no
-  machine, so it is not an architecture mismatch in a cross link.
+  machine, so it is not an architecture mismatch in a cross link. Symbol
+  stems use the original path's bytes, replacing each non-ASCII-alphanumeric
+  byte with `_`; UTF-8 multibyte characters therefore produce multiple
+  underscores. The CLI rejects non-UTF-8 arguments. Bald retains GNU's
+  `NOTYPE` symbols in both personalities; LLD 23 uses `OBJECT`. Explicit binary
+  bytes do not select an object backend. Reproduction preserves their original
+  spelling through exact input remaps to archive copies.
 - `.deplibs` (`#pragma comment(lib, ...)`) names resolve like `-l`, are
   appended before LTO and final extraction, and are skipped when already on
   the command line. Requests in LLVM bitcode and selected native/bitcode archive

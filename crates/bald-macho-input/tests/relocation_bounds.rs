@@ -214,7 +214,7 @@ fn symbol_string_table_byte_zero_need_not_be_nul() {
 #[test]
 fn dylib_string_table_byte_zero_need_not_be_nul() {
     let bytes = image_with_symbol(MH_DYLIB, symbol(2, N_EXT | N_SECT, 1, 0), b" \0_export\0");
-    let dylib = parse_dylib_bytes("padded-first-byte.dylib", &bytes, CPU_TYPE_ARM64).unwrap();
+    let dylib = parse_dylib_bytes("padded-first-byte.dylib", &bytes, CPU_TYPE_ARM64, None).unwrap();
     assert_eq!(dylib.exports, vec![b"_export".to_vec()]);
 }
 

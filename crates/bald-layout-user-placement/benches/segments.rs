@@ -104,13 +104,14 @@ fn main() {
         let (count, shape) = case.split_once('-').unwrap();
         for i in 0..count.parse().unwrap() {
             let (flags, typ) = match shape {
+                "unallocated" => (0, SHT_PROGBITS),
                 "flat" => (SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS),
                 "split" => (
                     SHF_ALLOC | SHF_EXECINSTR | if i % 2 == 0 { 0 } else { SHF_WRITE },
                     SHT_PROGBITS,
                 ),
                 "tbss" => (SHF_ALLOC | SHF_WRITE | SHF_TLS, SHT_NOBITS),
-                "mixed" | "off" | "execute" => match i % 7 {
+                "mixed" | "off" | "execute" | "named" | "partial" | "repeat" => match i % 7 {
                     0 => (SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS),
                     1 => (SHF_ALLOC, SHT_PROGBITS),
                     2 => (SHF_ALLOC | SHF_WRITE, SHT_PROGBITS),
@@ -135,7 +136,7 @@ fn main() {
         shape
     };
     let mut tokens = Vec::new();
-    if !matches!(shape, "flat" | "tbss") {
+    if !matches!(shape, "flat" | "tbss" | "unallocated") {
         tokens.extend([
             OrderToken::Section("EHDR".into()),
             OrderToken::Section("PHDR".into()),
@@ -153,9 +154,22 @@ fn main() {
             OrderToken::Symbol(format!("end_{group:?}")),
         ]);
     }
+    if shape == "named" {
+        tokens.extend(
+            sections
+                .iter()
+                .map(|s| OrderToken::Section(String::from_utf8(s.name.to_vec()).unwrap())),
+        );
+    }
     let mut order: Vec<_> = (0..sections.len())
         .map(OutputSectionId::from_usize_unchecked)
         .collect();
+    if shape == "partial" {
+        order.retain(|id| id.index() % 2 == 0);
+    } else if shape == "repeat" {
+        order.reverse();
+        order.extend_from_within(..order.len().div_ceil(2));
+    }
     sort(&tokens, &sections, &mut order).unwrap();
     let calls = Cell::new(0);
     let headers = |n| {
@@ -177,7 +191,7 @@ fn main() {
         extra_phdrs: 2,
         headers_size: &headers,
         relro: &|s| s.flags & SHF_WRITE != 0 && s.sh_type != SHT_NOBITS,
-        dynamic: !matches!(shape, "flat" | "tbss"),
+        dynamic: !matches!(shape, "flat" | "tbss" | "unallocated"),
     };
     let mut initial = sections.clone();
     let output = assign(&inputs, &mut initial).unwrap();

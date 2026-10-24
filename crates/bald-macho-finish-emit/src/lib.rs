@@ -648,6 +648,10 @@ fn emit_parts(
                         .map_or(arch.cpusubtype(), |_| {
                             bald_macho_types::CPU_SUBTYPE_ARM64E_ABI_V1
                         })
+                } else if objects.iter().any(|object| {
+                    object.cpusubtype & 0x00ff_ffff == bald_macho_types::CPU_SUBTYPE_X86_64_H
+                }) {
+                    bald_macho_types::CPU_SUBTYPE_X86_64_H
                 } else {
                     arch.cpusubtype()
                 },

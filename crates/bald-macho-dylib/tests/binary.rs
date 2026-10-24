@@ -45,12 +45,12 @@ fn reads_modern_export_tries_and_all_terminal_kinds() {
         &[8, 1, b'b', 0],
     ] {
         let bytes = image(&trie(terminal));
-        let library = parse_dylib_bytes("test", &bytes, CPU_TYPE_ARM64).unwrap();
+        let library = parse_dylib_bytes("test", &bytes, CPU_TYPE_ARM64, None).unwrap();
         assert_eq!(library.exports, [b"foo".to_vec()]);
     }
     let bytes = image(&trie(&[4, 42]));
     assert_eq!(
-        parse_dylib_bytes("weak", &bytes, CPU_TYPE_ARM64)
+        parse_dylib_bytes("weak", &bytes, CPU_TYPE_ARM64, None)
             .unwrap()
             .weak_exports,
         [b"foo".to_vec()]
@@ -62,7 +62,7 @@ fn siblings_restore_their_prefix_and_keep_depth_first_order() {
     let blob = [
         0, 2, b'a', 0, 8, b'b', 0, 19, 2, 0, 1, 1, b'x', 0, 15, 2, 0, 2, 0, 2, 0, 3, 0,
     ];
-    let library = parse_dylib_bytes("branches", &image(&blob), CPU_TYPE_ARM64).unwrap();
+    let library = parse_dylib_bytes("branches", &image(&blob), CPU_TYPE_ARM64, None).unwrap();
     assert_eq!(
         library.exports,
         [b"a".to_vec(), b"ax".to_vec(), b"b".to_vec()]
@@ -74,7 +74,7 @@ fn terminal_fields_cannot_escape_their_declared_size() {
     for terminal in [&[0][..], &[0x80], &[8, 1], &[8, 1, b'x'], &[0x10, 42]] {
         let bytes = image(&trie(terminal));
         assert!(
-            parse_dylib_bytes("bad", &bytes, CPU_TYPE_ARM64).is_err(),
+            parse_dylib_bytes("bad", &bytes, CPU_TYPE_ARM64, None).is_err(),
             "accepted {terminal:?}"
         );
     }
@@ -83,7 +83,7 @@ fn terminal_fields_cannot_escape_their_declared_size() {
 #[test]
 fn binary_dylibs_must_match_the_requested_cpu() {
     let bytes = image(&trie(&[0, 42]));
-    assert!(parse_dylib_bytes("wrong-arch", &bytes, CPU_TYPE_X86_64).is_err());
+    assert!(parse_dylib_bytes("wrong-arch", &bytes, CPU_TYPE_X86_64, None).is_err());
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn absolute_definitions_are_exported_by_the_symbol_table_fallback() {
     }));
     bytes.extend_from_slice(b"\0value\0");
     assert_eq!(
-        parse_dylib_bytes("absolute", &bytes, CPU_TYPE_ARM64)
+        parse_dylib_bytes("absolute", &bytes, CPU_TYPE_ARM64, None)
             .unwrap()
             .exports,
         [b"value".to_vec()]
@@ -151,7 +151,7 @@ fn empty_export_commands_are_authoritative_over_the_symbol_table() {
             }));
             bytes.extend_from_slice(b"\0value\0");
             bytes.extend_from_slice(blob);
-            let library = parse_dylib_bytes("empty", &bytes, CPU_TYPE_ARM64).unwrap();
+            let library = parse_dylib_bytes("empty", &bytes, CPU_TYPE_ARM64, None).unwrap();
             assert!(library.exports.is_empty(), "{command:#x}: {blob:?}");
             assert!(library.weak_exports.is_empty());
         }
@@ -164,7 +164,7 @@ fn declared_load_command_regions_are_checked_for_dylibs() {
         let mut bytes = image(&trie(&[0, 42]));
         bytes[20..24].copy_from_slice(&size.to_le_bytes());
         assert!(
-            parse_dylib_bytes("bad", &bytes, CPU_TYPE_ARM64).is_err(),
+            parse_dylib_bytes("bad", &bytes, CPU_TYPE_ARM64, None).is_err(),
             "sizeofcmds={size}"
         );
     }
@@ -176,7 +176,7 @@ fn install_names_cannot_point_inside_the_command_header() {
     for word in [LC_ID_DYLIB, 32, 0, 0, 0x10000, 0x10000, 0, 0] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
-    assert!(parse_dylib_bytes("bad-name", &bytes, CPU_TYPE_ARM64).is_err());
+    assert!(parse_dylib_bytes("bad-name", &bytes, CPU_TYPE_ARM64, None).is_err());
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn deep_export_tries_do_not_use_the_call_stack() {
         }
     }
     blob.extend_from_slice(&[2, 0, 42, 0]);
-    let library = parse_dylib_bytes("deep", &image(&blob), CPU_TYPE_ARM64).unwrap();
+    let library = parse_dylib_bytes("deep", &image(&blob), CPU_TYPE_ARM64, None).unwrap();
     assert_eq!(library.exports, [vec![b'x'; count]]);
 }
 
@@ -208,6 +208,6 @@ fn fixed_command_payloads_cannot_read_the_next_command() {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
         bytes.extend_from_slice(&[0; 64]);
-        assert!(parse_dylib_bytes("short-command", &bytes, CPU_TYPE_ARM64).is_err());
+        assert!(parse_dylib_bytes("short-command", &bytes, CPU_TYPE_ARM64, None).is_err());
     }
 }

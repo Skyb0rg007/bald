@@ -135,13 +135,32 @@ pub fn assign(inputs: &OrderInputs<'_>, outsecs: &mut [OutputSection]) -> Result
              or the loader cannot read its program headers",
         ));
     }
+    // Placement changes only addresses and offsets. Token matches and order
+    // positions stay fixed while the program-header count settles.
+    let alloc: Vec<(OutputSectionId, usize)> = inputs
+        .order
+        .iter()
+        .map(|&id| {
+            (
+                id,
+                token_of(inputs.tokens, &outsecs[id.index()]).unwrap_or(usize::MAX),
+            )
+        })
+        .filter(|&(_, key)| key != usize::MAX)
+        .collect();
+    let positions: FxHashMap<OutputSectionId, usize> = inputs
+        .order
+        .iter()
+        .enumerate()
+        .map(|(pos, &id)| (id, pos))
+        .collect();
     // The loop settles the program-header count: with the headers mapped
     // their size moves what follows, which can change the segments. It only
     // grows, and a slot left over is written as PT_NULL.
     let mut phnum = inputs.extra_phdrs + 1;
     loop {
         let headers_size = (inputs.headers_size)(phnum);
-        let mut layout = place(inputs, outsecs, headers, headers_size)?;
+        let mut layout = place(inputs, outsecs, headers, headers_size, &alloc, &positions)?;
         let needed = layout.segments.len() as u64 + inputs.extra_phdrs;
         if needed <= phnum {
             layout.headers_size = headers_size;
@@ -158,10 +177,11 @@ fn place(
     outsecs: &mut [OutputSection],
     headers: Option<usize>,
     headers_size: u64,
+    alloc: &[(OutputSectionId, usize)],
+    positions: &FxHashMap<OutputSectionId, usize>,
 ) -> Result<OrderedLayout> {
     let OrderInputs {
         tokens,
-        order,
         base,
         page,
         separate,
@@ -172,16 +192,6 @@ fn place(
         PF_R if !rosegment => PF_R | PF_X,
         p => p,
     };
-    let alloc: Vec<(OutputSectionId, usize)> = order
-        .iter()
-        .map(|&id| {
-            (
-                id,
-                token_of(tokens, &outsecs[id.index()]).unwrap_or(usize::MAX),
-            )
-        })
-        .filter(|&(_, key)| key != usize::MAX)
-        .collect();
     let mut items: Vec<Item> = Vec::with_capacity(alloc.len() + 1);
     let mut symbols = FxHashMap::default();
     let mut addr = base;
@@ -268,12 +278,7 @@ fn place(
             s.offset = item.offset;
         }
     }
-    let positions: FxHashMap<OutputSectionId, usize> = order
-        .iter()
-        .enumerate()
-        .map(|(pos, &id)| (id, pos))
-        .collect();
-    let mut segments = load_segments(&items, page, &positions);
+    let mut segments = load_segments(&items, page, positions);
     if inputs.execute_only {
         for seg in segments.iter_mut().skip(1) {
             if seg.flags == PF_R | PF_X {

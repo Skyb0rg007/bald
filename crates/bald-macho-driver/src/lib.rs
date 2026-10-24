@@ -380,9 +380,7 @@ fn link_inner(
             _ => {}
         }
     }
-    // The stored notes describe the inputs of the link that wrote them; a
-    // full link re-records them all, or a later link proves itself null
-    // against the notes of an output this one replaced.
+    // Full links record fresh input notes; old notes cannot certify a replacement.
     bald_relink_artifact::forget(input_context);
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let LoadedInputs {
@@ -391,6 +389,7 @@ fn link_inner(
         mut objects,
         dylib_paths,
         target_cputype,
+        target_subtype,
         explicit_dylibs,
         lto_objects,
         lto_emitted,
@@ -505,6 +504,7 @@ fn link_inner(
         inputs: &dylib_paths,
         objects: &objects,
         target_cputype,
+        target_subtype,
         platform: macho_args.platform_version.0,
         min_os: macho_args.platform_version.1,
         export_patterns: &(macho_args.exported_symbols.iter().flatten())
@@ -549,7 +549,6 @@ fn link_inner(
             .iter()
             .flat_map(|d| d.exports.iter().map(Vec::as_slice)),
     )?;
-    // -pagezero_size rounds up to a page, as Apple ld rounds it, warning.
     let page = Arch::from_cputype(target_cputype).map_or(0x4000, Arch::page);
     let pagezero_size = (macho_args.pagezero_size.map(|size| {
         let aligned =
@@ -567,9 +566,14 @@ fn link_inner(
         Some(path) => {
             let data = bald_input_load::mmap_input(input_context, path)
                 .with_context(|| format!("cannot read -bundle_loader {}", path.display()))?;
-            bald_macho_dylib::parse_loader_bytes(&path.display().to_string(), data, target_cputype)
-                .map_err(bald_error::Error::into_anyhow)?
-                .exports
+            bald_macho_dylib::parse_loader_bytes(
+                &path.display().to_string(),
+                data,
+                target_cputype,
+                target_subtype,
+            )
+            .map_err(bald_error::Error::into_anyhow)?
+            .exports
         }
         None => Vec::new(),
     };

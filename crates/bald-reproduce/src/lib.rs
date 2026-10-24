@@ -91,6 +91,8 @@ fn stored_search_path(value: &str, base: &Base<'_>) -> String {
     clippy::too_many_arguments,
     reason = "the reproducer needs these independent inputs and streams dependencies without collecting them"
 )]
+#[cold]
+#[inline(never)]
 pub fn write(
     path: &Path,
     output: &Path,
@@ -101,6 +103,7 @@ pub fn write(
     output_transaction: &bald_output_io::OutputTransaction,
     chroot: Option<&Path>,
     elf: bool,
+    binary_inputs: &[(&str, PathBuf)],
     mut warn_unreadable: impl FnMut(&Path, &std::io::Error),
 ) -> Result<()> {
     let stem = path
@@ -115,6 +118,7 @@ pub fn write(
     // reach the input layer's recorder.
     let mut files = aux_files.to_vec();
     files.extend(dependencies);
+    files.extend(binary_inputs.iter().map(|(_, source)| source.clone()));
     let mut seen = rustc_hash::FxHashSet::default();
     files.retain(|f| f != output && seen.insert(f.clone()));
 
@@ -137,6 +141,32 @@ pub fn write(
     let mut response = String::new();
     if elf {
         response.push_str("--chroot\n.\n");
+    }
+    // Binary-input symbol names depend on the original spelling, not on the
+    // relocated lookup path. Exact escaped remaps preserve that spelling even
+    // for relative paths containing `..`, glob metacharacters or equals signs.
+    let binary_names: rustc_hash::FxHashSet<_> =
+        binary_inputs.iter().map(|(name, _)| *name).collect();
+    let mut binary_copies: rustc_hash::FxHashMap<&Path, Vec<String>> =
+        rustc_hash::FxHashMap::default();
+    let stored_names: rustc_hash::FxHashSet<_> = rewritten.values().map(String::as_str).collect();
+    for (index, (name, source)) in binary_inputs.iter().enumerate() {
+        let mut copy = format!(".bald-binary-inputs/{index}");
+        while stored_names.contains(copy.as_str()) {
+            copy.push('_');
+        }
+        let mut pattern = String::with_capacity(name.len());
+        for c in name.chars() {
+            if matches!(c, '*' | '?' | '[' | '\\') {
+                pattern.push('\\');
+            }
+            pattern.push(c);
+        }
+        response.push_str(&format!("--remap-inputs={pattern}={copy}\n"));
+        binary_copies
+            .entry(source.as_path())
+            .or_default()
+            .push(copy);
     }
     let mut name_only = false;
     // GNU `-R FILE`, unlike `-R DIR`, is --just-symbols: a file the link
@@ -234,7 +264,9 @@ pub fn write(
             skip_reproduce_value = true;
             continue;
         }
-        let out = if elf
+        let out = if binary_names.contains(arg) {
+            (*arg).to_string()
+        } else if elf
             && let Some((flag, value)) = arg.split_once('=')
             && names_a_report(flag)
         {
@@ -378,6 +410,13 @@ pub fn write(
             &format!("{stem}/{}", stored_path(file, &base)),
             &data,
         );
+        // Reuse the same read for the spelling-preserving alias: large binary
+        // inputs must not incur another allocation and filesystem read.
+        if let Some(copies) = binary_copies.get(file.as_path()) {
+            for copy in copies {
+                tar_append(&mut tar, &format!("{stem}/{copy}"), &data);
+            }
+        }
     }
     // Two zero blocks end a tar archive.
     tar.extend_from_slice(&[0u8; 1024]);

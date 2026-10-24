@@ -21,6 +21,7 @@ pub struct DylibRequest<'a, 'link> {
     pub inputs: &'a [(PathBuf, DylibKind, bool, &'link [u8])],
     pub objects: &'a [MachoObject<'link>],
     pub target_cputype: i32,
+    pub target_subtype: Option<i32>,
     pub platform: u32,
     /// The minimum OS version, packed: what `$ld$` directives match.
     pub min_os: u32,
@@ -97,7 +98,7 @@ pub fn tbd_for_install_name(
 pub fn find_reexport_fallback(
     syslibroot: &Option<PathBuf>,
     install: &str,
-    (from, from_data, cputype): (&Path, &[u8], i32),
+    (from, from_data, cputype, subtype): (&Path, &[u8], i32, Option<i32>),
     executable: Option<&Path>,
     mut exists: impl FnMut(&Path) -> bool,
 ) -> Option<PathBuf> {
@@ -120,7 +121,7 @@ pub fn find_reexport_fallback(
         }
     };
     let candidates: Vec<PathBuf> = match install.strip_prefix("@rpath/") {
-        Some(rest) => (bald_macho_dylib::rpaths(from_data, cputype).iter())
+        Some(rest) => (bald_macho_dylib::rpaths(from_data, cputype, subtype).iter())
             .filter_map(|rpath| match rpath.starts_with('@') {
                 true => expand(rpath),
                 false => Some(PathBuf::from(rpath)),
@@ -152,6 +153,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         inputs,
         objects,
         target_cputype,
+        target_subtype,
         platform,
         min_os,
         export_patterns,
@@ -224,6 +226,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                         &path.display().to_string(),
                         data,
                         target_cputype,
+                        target_subtype,
                     )
                 }
                 .map_err(bald_error::Error::into_anyhow)
@@ -289,7 +292,12 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                     .or_else(|| tbd_for_install_name(syslibroot, &install_name, exists))
                     .or_else(|| {
                         let (from_path, from_data) = &froms[from];
-                        let from = (from_path.as_path(), *from_data, target_cputype);
+                        let from = (
+                            from_path.as_path(),
+                            *from_data,
+                            target_cputype,
+                            target_subtype,
+                        );
                         find_reexport_fallback(syslibroot, &install_name, from, executable, exists)
                     })
                 else {
