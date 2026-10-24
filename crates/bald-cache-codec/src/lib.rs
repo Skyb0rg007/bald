@@ -85,14 +85,37 @@ impl<'a> Cursor<'a> {
     /// Reads a counted list of `(start, end)` pairs, each ordered and ending
     /// at or before `limit`.
     pub fn ranges(&mut self, limit: usize) -> Option<Vec<(usize, usize)>> {
-        self.list(16, |c| {
-            let start = c.num()?;
-            let end = c.num()?;
+        let count = self.count(16)?;
+        if count == 0 {
+            return Some(Vec::new());
+        }
+        if count == 1 {
+            let start = self.num()?;
+            let end = self.num()?;
+            return (start <= end && end <= limit).then(|| Vec::from([(start, end)]));
+        }
+        // count() proves this complete block fits, including on 32-bit hosts.
+        let bytes = &self.remaining()[..count * 16];
+        let mut records = Vec::with_capacity(count);
+        for (index, pair) in bytes.as_chunks::<16>().0.iter().enumerate() {
+            let Ok(start) = usize::try_from(u64::from_le_bytes(pair[..8].try_into().unwrap()))
+            else {
+                self.take(index * 16 + 8)?;
+                return None;
+            };
+            let Ok(end) = usize::try_from(u64::from_le_bytes(pair[8..].try_into().unwrap())) else {
+                self.take((index + 1) * 16)?;
+                return None;
+            };
             if start > end || end > limit {
+                // Match the scalar decoder's cursor on malformed records too.
+                self.take((index + 1) * 16)?;
                 return None;
             }
-            Some((start, end))
-        })
+            records.push((start, end));
+        }
+        self.take(count * 16)?;
+        Some(records)
     }
 
     #[inline]
