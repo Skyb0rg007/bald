@@ -906,15 +906,21 @@ pub fn stable_graph_records(old: &[u8], new: &[u8], map: &Map) -> Result<Vec<Sta
         u32_at(old, 0)? == 4 && u32_at(new, 0)? == 4,
         "unsupported incremental type signature"
     );
+    let shared = std::ptr::eq(old, new);
     let old = records(&old[4..])?;
-    let new = records(&new[4..])?;
+    // Identical immutable input needs only one validated record-view table.
+    let new = if shared {
+        std::borrow::Cow::Borrowed(old.as_slice())
+    } else {
+        std::borrow::Cow::Owned(records(&new[4..])?)
+    };
     ensure!(
         old.len() == new.len() && old.len() == map.records.len(),
         "type graph size changed"
     );
     let mut output = Vec::with_capacity(old.len());
     let (mut a, mut b) = (Vec::new(), Vec::new());
-    for (i, (old, new)) in old.iter().zip(&new).enumerate() {
+    for (i, (old, new)) in old.iter().zip(new.iter()).enumerate() {
         a.clear();
         b.clear();
         let ra = parse_record(old, &mut a)?;

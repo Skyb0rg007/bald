@@ -6,7 +6,8 @@ fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
     let case = args.get(1).map(String::as_str).unwrap_or("mixed");
     let iterations: usize = args.get(2).map(|n| n.parse().unwrap()).unwrap_or(20);
-    let count = match case {
+    let shape = case.strip_prefix("shared-").unwrap_or(case);
+    let count = match shape {
         "single" => 1,
         "small" => 16,
         _ => 16_384,
@@ -14,7 +15,7 @@ fn main() {
     let mut old = 4u32.to_le_bytes().to_vec();
     let mut new = old.clone();
     for i in 0..count {
-        let refs = match case {
+        let refs = match shape {
             "none" => 0,
             "many" => 32,
             "mixed" => [0, 1, 32, 2][i % 4],
@@ -42,7 +43,12 @@ fn main() {
             })
             .collect(),
     );
-    let run = || stable_graph_records(black_box(&old), black_box(&new), black_box(&map)).unwrap();
+    let new = if case.starts_with("shared-") {
+        &old
+    } else {
+        &new
+    };
+    let run = || stable_graph_records(black_box(&old), black_box(new), black_box(&map)).unwrap();
     let output = run();
     let fingerprint = output
         .iter()

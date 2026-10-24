@@ -63,6 +63,7 @@ fn mixed_reference_lists_and_primitive_edits_match_original() {
         // original diagnostics, including failures after prior valid records.
         for end in (0..new.len()).step_by(7) {
             check(&old, &new[..end], &map);
+            check(&new[..end], &new[..end], &map);
         }
         if count > 0 {
             for at in [4, 6, 8, 12, 16, new.len() - 1] {
@@ -78,6 +79,7 @@ fn mixed_reference_lists_and_primitive_edits_match_original() {
                 count
             ]);
             check(&old, &new, &invalid_map);
+            check(&old, &old, &invalid_map);
         }
     }
 }
