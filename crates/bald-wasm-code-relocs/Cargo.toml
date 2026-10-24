@@ -15,3 +15,10 @@ bald-wasm-instructions = { path = "../bald-wasm-instructions" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "segments"
+harness = false
+
+[dev-dependencies]
+bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }

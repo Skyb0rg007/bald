@@ -11609,6 +11609,7 @@ name = "bald-wasm-code-relocs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-wasm-const-expr",
  "bald-wasm-instructions",
  "bald-wasm-object",
  "hashbrown 0.15.5",
