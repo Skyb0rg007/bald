@@ -8,31 +8,35 @@ pub fn collect(
     objects: &[Object],
     active: &[bool],
 ) -> Result<BTreeMap<String, u8>> {
-    let live: Vec<_> = objects
+    let live = objects
         .iter()
         .enumerate()
         .filter(|(i, _)| active[*i])
-        .map(|(_, o)| o)
-        .collect();
+        .map(|(_, o)| o);
     let mut used = BTreeSet::new();
     let mut disallowed = BTreeSet::new();
-    for object in &live {
+    for object in live {
         for (prefix, name) in &object.features {
             match prefix {
                 b'+' => {
-                    used.insert(name.clone());
+                    used.insert(name.as_str());
                 }
                 b'-' => {
-                    disallowed.insert(name.clone());
+                    disallowed.insert(name.as_str());
                 }
                 _ => unreachable!(),
             }
         }
     }
-    let mut allowed = opts.features.clone().unwrap_or_else(|| used.clone());
-    allowed.extend(opts.extra_features.iter().cloned());
+    // Inputs and options outlive the checks; only the returned map needs owners.
+    let mut allowed = opts
+        .features
+        .as_ref()
+        .map(|names| names.iter().map(String::as_str).collect())
+        .unwrap_or_else(|| used.clone());
+    allowed.extend(opts.extra_features.iter().map(String::as_str));
     if opts.pic() {
-        allowed.insert("mutable-globals".into());
+        allowed.insert("mutable-globals");
     }
     if opts.check_features {
         for feature in &used {
@@ -58,5 +62,5 @@ pub fn collect(
             }
         }
     }
-    Ok(allowed.into_iter().map(|n| (n, b'+')).collect())
+    Ok(allowed.into_iter().map(|n| (n.to_owned(), b'+')).collect())
 }
