@@ -16,6 +16,7 @@ workspace = true
 
 
 [dev-dependencies]
+tempfile.workspace = true
 bald-test-support-bitcode = { path = "../bald-test-support-bitcode" }
 
 [[bench]]

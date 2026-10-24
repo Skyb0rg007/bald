@@ -4537,6 +4537,7 @@ dependencies = [
  "anyhow",
  "bald-ar",
  "bald-test-support-bitcode",
+ "tempfile",
 ]
 
 [[package]]

@@ -103,9 +103,12 @@ echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
 uv run --managed-python --script scripts/test-elf-link-regressions.py target/release/bald-elf || exit 1
 uv run --managed-python --script scripts/test-z8.py target/release/bald-elf || exit 1
+uv run --managed-python --script scripts/test-elf-relro-packing.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-elf-load-address-boundaries.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z3-scripts.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
@@ -134,6 +137,7 @@ echo "== required native LTO helper =="
 # this copy serves the scripts. Here a missing LLVM fails instead of skipping.
 cargo run --quiet --locked -p bald-lto-build -- || exit 1
 export BALD_REQUIRE_NATIVE_LTO=1
+uv run --managed-python --script scripts/test-lto-multi-module.py target/release/bald || exit 1
 echo
 
 # These are Linux-capable checks for failures first found on macOS. The gate
@@ -160,6 +164,14 @@ uv run --managed-python --script scripts/test-pe-link-regressions.py target/rele
 uv run --managed-python --script scripts/test-pe-coff-audit.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-pe-coff-edges.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-pe-coff-symbol-audit.py target/release/bald || exit 1
+echo
+
+echo "== Wasm semantic regressions =="
+for suite in test-wasm.py test-wasm-link-regressions.py test-wasm-link-audit.py \
+             test-wasm-link-followups.py test-wasm-link-contract.py test-wasm-gc.py \
+             test-incremental-wasm-operands.py test-wasm-repeated-partials.py; do
+    uv run --managed-python --script "scripts/$suite" target/release/bald-wasm || exit 1
+done
 echo
 
 echo "== test suite =="

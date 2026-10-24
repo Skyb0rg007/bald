@@ -86,3 +86,45 @@ fn inherited_abbreviations_are_scoped_and_precede_local_definitions() {
         let _ = extract(&corrupt);
     }
 }
+
+#[test]
+fn concatenated_real_modules_decline_the_first_modules_summary() {
+    use std::process::Command;
+    if !["clang", "llvm-cat"].iter().all(|tool| {
+        Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
+    }) {
+        eprintln!("skipping: clang/llvm-cat unavailable");
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        (
+            "a",
+            "extern int second(void); int first(void){return second();}",
+        ),
+        ("b", "int second(void){return 42;}"),
+    ] {
+        let input = directory.path().join(format!("{name}.c"));
+        std::fs::write(&input, source).unwrap();
+        let output = Command::new("clang")
+            .args(["-flto", "-c"])
+            .arg(input)
+            .arg("-o")
+            .arg(directory.path().join(format!("{name}.bc")))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let output = Command::new("llvm-cat")
+        .current_dir(directory.path())
+        .args(["-b", "a.bc", "b.bc", "-o", "both.bc"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let bytes = std::fs::read(directory.path().join("both.bc")).unwrap();
+    assert_eq!(extract(&bytes).unwrap().modules, 2);
+    assert!(bald_llvm_irsymtab::linker_symbols_with_dependencies(&bytes).is_none());
+}
