@@ -10,6 +10,15 @@ pub fn parse<'a>(opts: &Options, name: String, bytes: &'a [u8]) -> Result<Object
 }
 
 pub fn parsed(opts: &Options, object: &Object<'_>) {
+    if opts.trace_symbols.is_empty() {
+        if opts.trace
+            && !object.name.starts_with("<linker-")
+            && !object.name.starts_with("<LTO object ")
+        {
+            opts.trace_line(member(&object.name).into_owned());
+        }
+        return;
+    }
     if object.name.starts_with("<linker-") {
         return;
     }
@@ -18,8 +27,35 @@ pub fn parsed(opts: &Options, object: &Object<'_>) {
     if opts.trace && !object.name.starts_with("<LTO object ") {
         opts.trace_line(member(&object.name).into_owned());
     }
+    if object.symbols.is_empty() {
+        return;
+    }
+    // Sparse tables can make finding their sole entry expensive.
+    if opts.trace_symbols.len() == 1 && opts.trace_symbols.capacity() <= 7 {
+        parsed_single(opts, object, opts.trace_symbols.iter().next().unwrap());
+        return;
+    }
     for symbol in &object.symbols {
         if !symbol.local() && opts.trace_symbols.contains(symbol.name) {
+            opts.trace_line(format!(
+                "{}: {} {}",
+                member(&object.name),
+                if symbol.undefined() {
+                    "reference to"
+                } else {
+                    "definition of"
+                },
+                symbol.name
+            ));
+        }
+    }
+}
+
+// Keep the singleton's comparison loop separate from the general hash lookup.
+#[inline(never)]
+fn parsed_single(opts: &Options, object: &Object<'_>, name: &str) {
+    for symbol in &object.symbols {
+        if !symbol.local() && name == symbol.name {
             opts.trace_line(format!(
                 "{}: {} {}",
                 member(&object.name),
