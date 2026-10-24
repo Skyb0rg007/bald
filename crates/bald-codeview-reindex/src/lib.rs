@@ -37,6 +37,7 @@ fn translate_into(
     Ok(())
 }
 
+#[cfg(test)]
 fn inverse(mapping: &[Vec<u32>; 2], counts: [usize; 2]) -> Result<[Vec<u32>; 2]> {
     let mut inverse = [vec![0; counts[0]], vec![0; counts[1]]];
     for space in 0..2 {
@@ -52,6 +53,33 @@ fn inverse(mapping: &[Vec<u32>; 2], counts: [usize; 2]) -> Result<[Vec<u32>; 2]>
     Ok(inverse)
 }
 
+#[inline(never)]
+fn validate_unique(
+    mapping: &[Vec<u32>; 2],
+    counts: [usize; 2],
+    scratch: &mut [Vec<u32>; 2],
+) -> Result<()> {
+    for space in 0..2 {
+        if mapping[space].is_empty() {
+            continue;
+        }
+        let words = counts[space].div_ceil(32);
+        if scratch[space].len() < words {
+            scratch[space].resize(words, 0);
+        }
+        scratch[space][..words].fill(0);
+        for &value in &mapping[space] {
+            let at = value.checked_sub(FIRST).context("invalid baseline index")? as usize;
+            ensure!(at < counts[space], "baseline index out of range");
+            let bit = 1u32 << (at % 32);
+            let slot = &mut scratch[space][at / 32];
+            ensure!(*slot & bit == 0, "baseline type identities merged");
+            *slot |= bit;
+        }
+    }
+    Ok(())
+}
+
 pub fn replay(
     raw: &[u8],
     baseline_raw: &[u8],
@@ -64,8 +92,15 @@ pub fn replay(
     // Reconstruct baseline order through the retained permutation, without
     // materializing another copy of every type stream. New-only predecessor
     // records deliberately have no mapping: baseline records cannot use them.
-    let mut dense = inverse(previous, [old[0].len(), old[1].len()])?;
-    dense.iter_mut().for_each(|v| v.fill(0));
+    let counts = [old[0].len(), old[1].len()];
+    let mut dense = [vec![0; counts[0]], vec![0; counts[1]]];
+    validate_unique(previous, counts, &mut dense)?;
+    // Only the bitmap prefix was touched; the rest of each translation map
+    // is still zero. Neither validation needs the inverse's actual values.
+    for values in &mut dense {
+        let words = values.len().div_ceil(32);
+        values[..words].fill(0);
+    }
     let mut tpi = Table::default();
     let mut ipi = Table::default();
     for (space, table) in [&mut tpi, &mut ipi].into_iter().enumerate() {
@@ -137,7 +172,8 @@ pub fn replay(
         }
     }
     let records = [tpi.records, ipi.records];
-    inverse(&mapping, [records[0].len(), records[1].len()])?;
+    // Translation is finished: its storage can hold the final bitmap too.
+    validate_unique(&mapping, [records[0].len(), records[1].len()], &mut dense)?;
     Ok(Replay {
         local,
         records,
@@ -149,6 +185,49 @@ pub fn replay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bitmap_validation_matches_inverse_for_sparse_permutations_and_errors() {
+        let mut state = 0x123456789abcdef0u64;
+        for counts in [[0, 0], [1, 33], [31, 32], [33, 257], [1025, 65]] {
+            for trial in 0..100 {
+                let mut mapping = [Vec::new(), Vec::new()];
+                for space in 0..2 {
+                    mapping[space].extend((0..counts[space]).map(|i| FIRST + i as u32));
+                    for i in (1..mapping[space].len()).rev() {
+                        state ^= state << 13;
+                        state ^= state >> 7;
+                        state ^= state << 17;
+                        mapping[space].swap(i, state as usize % (i + 1));
+                    }
+                    if trial % 2 == 0 {
+                        mapping[space].truncate(counts[space] / 2);
+                    }
+                }
+                match trial % 5 {
+                    0 => mapping[0].push(0),
+                    1 => mapping[1].push(FIRST + counts[1] as u32),
+                    2 if !mapping[0].is_empty() => mapping[0].push(mapping[0][0]),
+                    _ => {}
+                }
+                // Include stale nonzero words, smaller buffers requiring growth,
+                // and larger buffers whose allocations should be retained.
+                let len = if trial % 3 == 0 { 0 } else { 2048 };
+                let mut scratch = [vec![u32::MAX; len], vec![u32::MAX; len]];
+                let expected = inverse(&mapping, counts).map(|_| ());
+                let actual = validate_unique(&mapping, counts, &mut scratch);
+                assert_eq!(
+                    actual.map_err(|e| e.to_string()),
+                    expected.map_err(|e| e.to_string()),
+                    "counts={counts:?}, trial={trial}"
+                );
+                if len != 0 {
+                    assert_eq!(scratch[0].capacity(), len);
+                    assert_eq!(scratch[1].capacity(), len);
+                }
+            }
+        }
+    }
     #[test]
     fn baseline_permutations_reject_aliases_missing_types_and_new_dependencies() {
         assert!(inverse(&[vec![FIRST, FIRST], vec![]], [2, 0]).is_err());

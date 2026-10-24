@@ -14,5 +14,9 @@ anyhow.workspace = true
 
 [dev-dependencies]
 
+[[bench]]
+name = "replay"
+harness = false
+
 [lints]
 workspace = true
