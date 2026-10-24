@@ -229,14 +229,7 @@ pub fn write_msf(
                 }
             }
         }
-        for block in 0..block_count {
-            let map_interval = block / (block_size * 8);
-            let bit = block % (block_size * 8);
-            for slot in [1, 2] {
-                let map_block = map_interval * block_size + slot;
-                out[map_block * block_size + bit / 8] &= !(1 << (bit % 8));
-            }
-        }
+        mark_pages_used(out, block_count, block_size);
         for (i, &block) in directory_blocks.iter().enumerate() {
             put32(out, 3 * block_size + i * 4, block);
         }
@@ -309,6 +302,30 @@ pub fn write_msf(
     })
 }
 
+// Both free-page maps describe every page in a freshly allocated image.
+#[inline]
+fn mark_pages_used(out: &mut [u8], block_count: usize, block_size: usize) {
+    if block_count == 0 {
+        return;
+    }
+    let span = block_size * 8;
+    for (interval, first) in (0..block_count).step_by(span).enumerate() {
+        let used = (block_count - first).min(span);
+        let whole = used / 8;
+        let tail = used % 8;
+        for slot in [1, 2] {
+            let at = (interval * block_size + slot) * block_size;
+            if whole != 0 {
+                out[at..at + whole].fill(0);
+            }
+            if tail != 0 {
+                // Preserve the unused high bits of the last byte.
+                out[at + whole] &= u8::MAX << tail;
+            }
+        }
+    }
+}
+
 /// Partition contiguous jobs by payload bytes, rather than job count: module
 /// streams vary from a handful of bytes to hundreds of full-size chunks.
 pub fn balanced_batches(
@@ -337,6 +354,84 @@ pub fn balanced_batches(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scalar_mark(out: &mut [u8], count: usize, size: usize) {
+        for page in 0..count {
+            for slot in [1, 2] {
+                let map = page / (size * 8) * size + slot;
+                out[map * size + page % (size * 8) / 8] &= !(1 << (page % 8));
+            }
+        }
+    }
+
+    fn fpm_buffer_size(count: usize, size: usize) -> usize {
+        let intervals = count.div_ceil(size * 8).max(1);
+        ((intervals - 1) * size + 3) * size
+    }
+
+    #[test]
+    fn free_maps_match_bitwise_reference_at_every_boundary() {
+        for size in BLOCK_SIZES {
+            let mut counts = vec![0, 1, 5, 7, 8, 9, size * 8 - 1, size * 8];
+            if size <= 4096 {
+                counts.extend([size * 8 + 1, size * 16 + 9]);
+            }
+            for count in counts {
+                let mut actual: Vec<_> = (0..fpm_buffer_size(count, size))
+                    .map(|i| (i * 73 + i / 11) as u8)
+                    .collect();
+                let mut expected = actual.clone();
+                scalar_mark(&mut expected, count, size);
+                mark_pages_used(&mut actual, count, size);
+                assert_eq!(actual, expected, "size={size} count={count}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "component performance measurement"]
+    fn benchmark_free_page_maps() {
+        use std::{hint::black_box, time::Instant};
+        for (size, count, iterations) in [
+            (512, 0, 10000),
+            (512, 5, 10000),
+            (512, 8, 10000),
+            (512, 9, 10000),
+            (512, 4096, 100),
+            (512, 4097, 100),
+            (512, 65536, 20),
+            (512, 1048576, 2),
+            (4096, 5, 10000),
+            (4096, 32768, 50),
+            (4096, 32769, 50),
+            (4096, 65536, 20),
+            (32768, 262144, 5),
+        ] {
+            let mut output = vec![0xff; fpm_buffer_size(count, size)];
+            let mut expected = output.clone();
+            scalar_mark(&mut expected, count, size);
+            let mut elapsed = 0;
+            for _ in 0..iterations {
+                // Reset only bitmap pages, without touching intervening gaps.
+                for interval in 0..count.div_ceil(size * 8) {
+                    for slot in [1, 2] {
+                        let at = (interval * size + slot) * size;
+                        output[at..at + size].fill(0xff);
+                    }
+                }
+                let start = Instant::now();
+                mark_pages_used(black_box(&mut output), black_box(count), black_box(size));
+                elapsed += start.elapsed().as_nanos();
+            }
+            assert_eq!(output, expected);
+            let fingerprint = output
+                .iter()
+                .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
+            println!(
+                "BENCH {{\"case\":\"{size}-{count}\",\"iterations\":{iterations},\"ns\":{elapsed},\"block_size\":{size},\"blocks\":{count},\"fingerprint\":{fingerprint}}}"
+            );
+        }
+    }
 
     #[test]
     fn writer_batches_balance_skewed_stream_sizes() {
