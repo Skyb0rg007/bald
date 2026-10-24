@@ -71,6 +71,13 @@ def main():
         cases.append(('borrowed-symbols', ['--just-symbols=' + str(donor), '-E']))
         cases.append(('borrowed-aliases', ['--just-symbols=' + str(donor), '-E',
                                           *(f'--defsym=a{i}=v{i}' for i in range(2000))]))
+        common = obj('common', ''.join(f'.comm common{i},64,64\n' for i in range(1000)))
+        provider = obj('provider', '.bss\n' + ''.join(
+            f'.balign 64\n.globl common{i}\n.type common{i},@object\n'
+            f'common{i}: .zero 64\n.size common{i},64\n' for i in range(1000)))
+        library = root / 'provider.so'
+        run(['ld', '-shared', provider, '-o', library])
+        cases.append(('dynamic-commons', [common, library]))
         binaries = {}
         for arm, binary in [('base', args.baseline), ('copy', args.baseline), ('cand', args.candidate)]:
             (root / arm).mkdir()
