@@ -1530,3 +1530,56 @@ fn lld_link_response_files_keep_backslashes() {
         assert!(error.contains(r"C:\nonexist\p.obj"), "{error}");
     }
 }
+
+#[test]
+fn batched_ordinary_merges_preserve_thousands_of_relocated_subsections() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let mut source = String::from(
+        "#pragma section(\"target\",read)\n__declspec(allocate(\"target\")) const volatile int prefix=7;\n",
+    );
+    for i in 0..4096 {
+        let group = char::from(b'a' + (i / 1024) as u8);
+        source.push_str(&format!(
+            "#pragma section(\"{group}${i:04}\",read,write)\n__declspec(allocate(\"{group}${i:04}\")) volatile int v{i}={i};\n"
+        ));
+    }
+    source.push_str("volatile int *refs[]={&v0,&v4095};\nint entry(void) { return *refs[0]+*refs[1]==4095 && prefix==7 ? 42 : 1; }\n");
+    let object = t.cc("batch-merge.c", &source);
+    let mut contents = Vec::new();
+    for (index, linker) in linkers().iter().enumerate() {
+        let image = t.path(&format!("batch-{index}.exe"));
+        run(Command::new(linker)
+            .args([
+                "/machine:x64",
+                "/entry:entry",
+                "/subsystem:console",
+                "/nodefaultlib",
+                "/opt:noref",
+                "/merge:a=target",
+                "/merge:b=target",
+                "/merge:c=target",
+                "/merge:d=target",
+            ])
+            .arg(format!("/out:{}", image.display()))
+            .arg(&object));
+        let bytes = pe_section_bytes(&image, b"target");
+        assert_eq!(read_u32(&bytes, 0), 7);
+        for i in 0..4096 {
+            assert_eq!(read_u32(&bytes, 4 + i * 4), i as u32);
+        }
+        let data = pe_section_bytes(&image, b".data");
+        let first = read_u64(&data, 0);
+        let last = read_u64(&data, 8);
+        assert_eq!(last - first, 4095 * 4);
+        assert_eq!(
+            section_characteristics(&image, b"target\0\0") & 0x80000000,
+            0
+        );
+        assert_runs_42(&image);
+        contents.push(bytes);
+    }
+    assert_eq!(contents[0], contents[1]);
+}
