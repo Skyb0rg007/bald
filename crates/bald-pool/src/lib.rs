@@ -65,7 +65,12 @@ pub fn explicit_wide_route(
     inputs: usize,
     bytes: Option<u64>,
 ) -> Option<AutomaticRoute> {
-    let requested_workers = requested.or_else(|| environment.threads());
+    // A staged route must preserve the same bound as the initial pool.
+    // Otherwise a huge embedding/environment request is clamped for input
+    // loading, then restored unbounded for the post-expansion pool.
+    let requested_workers = requested
+        .or_else(|| environment.threads())
+        .map(|workers| workers.clamp(1, bald_pool_policy::MAX_THREADS));
     PRODUCTION.explicit_wide_route(requested_workers, workload(inputs, bytes))
 }
 

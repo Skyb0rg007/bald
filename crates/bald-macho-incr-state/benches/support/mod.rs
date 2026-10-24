@@ -6,6 +6,7 @@ use bald_macho_incr_state::{
 use std::{hint::black_box, time::Instant};
 fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
     let pool = count.min(256);
+    let copy_mode = mode.ends_with("copies");
     let globals = (0..pool)
         .rev()
         .map(|i| GlobalState {
@@ -40,7 +41,7 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
         .collect();
     let objects = (0..count)
         .map(|i| {
-            let refs: Vec<_> = (0..width)
+            let refs: Vec<_> = (0..if copy_mode { 0 } else { width })
                 .map(|j| {
                     let n = (i * 7 + j * 17) % pool;
                     let kind = match mode {
@@ -75,7 +76,20 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
                 }],
                 refs,
                 weak_refs,
-                weak_copies: vec![(format!("_global_{:06}", i % pool), i % 2 == 0)],
+                weak_copies: if copy_mode {
+                    (0..width)
+                        .map(|j| {
+                            let known = mode == "copies" || mode == "mixedcopies" && j % 2 == 0;
+                            let kind = if known { "global" } else { "absent" };
+                            (
+                                format!("_{kind}_{:06}", (i * 7 + j * 17) % pool),
+                                (i + j) % 3 == 0,
+                            )
+                        })
+                        .collect()
+                } else {
+                    vec![(format!("_global_{:06}", i % pool), i % 2 == 0)]
+                },
                 selector_refs: Default::default(),
             }
         })
@@ -117,6 +131,7 @@ pub fn run() {
     let expected = state.encode();
     let view = StateView::parse(&expected).unwrap();
     assert_eq!(view.object_count(), count);
+    let mut copy_counts = vec![(0u32, 0u32); view.global_count()];
     for (i, object) in state.objects.iter().enumerate() {
         assert_eq!(view.object_name(i), object.name);
         let globals: Vec<_> = object
@@ -135,6 +150,20 @@ pub fn run() {
             .collect();
         assert_eq!(view.refs(i).collect::<Vec<_>>(), globals);
         assert_eq!(view.import_ref_strengths(i).collect::<Vec<_>>(), imports);
+        let copies: Vec<_> = object
+            .weak_copies
+            .iter()
+            .filter_map(|(name, hidden)| {
+                let index = view.global_index(name)?;
+                copy_counts[index].0 += 1;
+                copy_counts[index].1 += u32::from(!hidden);
+                Some((index, *hidden))
+            })
+            .collect();
+        assert_eq!(view.weak_copies(i).collect::<Vec<_>>(), copies);
+    }
+    for (index, counts) in copy_counts.into_iter().enumerate() {
+        assert_eq!(view.weak_copy_counts(index), counts);
     }
     let fingerprint = checksum(&expected);
     let length = expected.len();
