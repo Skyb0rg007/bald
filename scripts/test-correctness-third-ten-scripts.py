@@ -129,6 +129,43 @@ class ThirdTen(f.Scripts):
                             expected=self.snapshot(text,lld,True)
                             self.assertEqual(self.snapshot(text,lld,False),expected)
 
+    def test_F182_insert_group_anchor_matrix(self):
+        cases = [
+            '.first : { BYTE(1); } } INSERT BEFORE .text;',
+            '.text : { *(.text) } } INSERT BEFORE .text;',
+            '.first : { BYTE(1); } } INSERT AFTER .text; SECTIONS { .second : { BYTE(2); } } INSERT AFTER .first;',
+            '.second : { BYTE(2); } } INSERT BEFORE .first; SECTIONS { .first : { BYTE(1); } } INSERT BEFORE .text;',
+            '.first : { BYTE(1); } } INSERT AFTER .second; SECTIONS { .second : { BYTE(2); } } INSERT AFTER .first;',
+            '.first : { BYTE(1); } } INSERT BEFORE .second; SECTIONS { .second : { BYTE(2); } } INSERT BEFORE .first;',
+            '.first : { BYTE(1); } } INSERT BEFORE .missing;',
+            '.first : { BYTE(1); } } INSERT BEFORE .first;',
+            '.empty : { } } INSERT BEFORE .text; SECTIONS { .first : { BYTE(1); } } INSERT AFTER .empty;',
+            '.empty : { *(.absent) } } INSERT BEFORE .text; SECTIONS { .first : { BYTE(1); } } INSERT AFTER .empty;',
+            '.first : { BYTE(1); } } INSERT AFTER .init;',
+            '.first : { BYTE(1); } .first : { BYTE(2); } } INSERT BEFORE .text;',
+        ]
+        for lld in (False, True):
+            for case in cases:
+                script = 'SECTIONS { ' + case
+                (self.root/'script.ld').write_text(script)
+                outcomes = []
+                for reference in (True, False):
+                    linker = f.LLD if reference and lld else 'ld' if reference else self.root/'ld.lld' if lld else f.BINARY
+                    p = subprocess.run([str(linker), '-T', 'script.ld', 'start.o', '-o', 'image'],
+                        cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
+                    self.assertNotIn('panicked', p.stderr)
+                    outcomes.append((p.returncode == 0, [n for n,r in self.sections() if n in ('.first','.second','.text')] if p.returncode == 0 else []))
+                with self.subTest(lld=lld, case=case):
+                    if '.second;' in case and 'AFTER .first;' in case or ('BEFORE .second;' in case and 'BEFORE .first;' in case):
+                        # Circular placement has no independent anchor; references
+                        # differ in accepting it. Bald rejects either direction.
+                        self.assertFalse(outcomes[1][0])
+                    elif case.startswith('.second') and not lld:
+                        # GNU drops .second here. Keep both explicit BYTE payloads
+                        # and honor the transitive placement instead.
+                        self.assertEqual(outcomes[1], (True, ['.second','.first','.text']))
+                    else:
+                        self.assertEqual(outcomes[1], outcomes[0])
 
 
 def load_tests(loader, tests, pattern):

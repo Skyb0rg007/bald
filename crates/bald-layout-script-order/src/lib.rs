@@ -1,6 +1,6 @@
 //! Script output-section ordering and orphan placement.
 
-mod insert;
+use bald_layout_insert_contract as insert;
 pub mod unwind;
 
 use bald_elf_abi::Phdr;
@@ -383,6 +383,12 @@ pub fn insert_order(
     outsecs: &[OutputSection],
     order: &mut Vec<OutputSectionId>,
 ) -> anyhow::Result<()> {
+    let group_order = insert::group_order(sc, arch)?;
+    let groups: Vec<_> = if group_order.len() > 1 {
+        sc.insert_groups().collect()
+    } else {
+        Vec::new()
+    };
     let names: Vec<&[u8]> = sc.names().collect();
     let trailing = sc.insert_trailing();
     let mut leading = Vec::new();
@@ -398,8 +404,36 @@ pub fn insert_order(
         }
     });
     order.splice(0..0, leading);
-    for (ins, commands) in sc.insert_groups() {
-        let anchor = ins.section.as_bytes();
+    for &group in group_order.iter() {
+        let (ins, commands) = if groups.is_empty() {
+            sc.insert_groups().next().unwrap()
+        } else {
+            groups[group].clone()
+        };
+        let (anchor, after) =
+            insert::effective_anchor(sc, ins.section.as_bytes(), ins.after, |ci| {
+                order
+                    .iter()
+                    .any(|section| outsecs[section.index()].script_index() == Some(ci))
+            });
+        let (anchor, after) = if !sc.lld
+            && insert::default_anchor(arch, anchor)
+            && !order
+                .iter()
+                .any(|id| outsecs[id.index()].name.as_ref() == anchor)
+        {
+            let rank = section_rank(anchor, flags_from_name(anchor), SHT_PROGBITS);
+            order
+                .iter()
+                .find_map(|id| {
+                    let output = &outsecs[id.index()];
+                    (output.script_index().is_none() && output.rank > rank)
+                        .then_some((output.name.as_ref(), false))
+                })
+                .unwrap_or((b"", true))
+        } else {
+            (anchor, after)
+        };
         // No name: after the last allocated section the script does not own.
         let is_anchor = |section: &OutputSectionId| {
             let output = &outsecs[section.index()];
@@ -411,8 +445,12 @@ pub fn insert_order(
         };
         let Some(at) = order.iter().rposition(is_anchor) else {
             insert::validate(sc, arch, anchor, commands.clone())?;
-            // Nothing to insert next to: leave the sections where their own
-            // rank put them rather than moving them somewhere arbitrary.
+            if !anchor.is_empty() && !insert::permits_absent(sc, arch, anchor) {
+                anyhow::bail!(
+                    "cannot INSERT: section {} not found",
+                    String::from_utf8_lossy(anchor)
+                );
+            }
             continue;
         };
         // A default-script anchor may also be owned by this group. Replace its
@@ -447,7 +485,7 @@ pub fn insert_order(
             order
                 .iter()
                 .rposition(is_anchor)
-                .map(|p| if ins.after { p + 1 } else { p })
+                .map(|p| if after { p + 1 } else { p })
                 .unwrap_or(at)
         });
         order.splice(at..at, moved);

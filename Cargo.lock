@@ -3923,6 +3923,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-insert-contract"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-layout-merge-types"
 version = "1.0.0"
 dependencies = [
@@ -4111,6 +4120,7 @@ dependencies = [
  "anyhow",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-layout-insert-contract",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-body-index",

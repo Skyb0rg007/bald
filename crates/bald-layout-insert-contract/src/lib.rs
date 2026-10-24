@@ -15,7 +15,7 @@ pub fn validate(
     let describes =
         |cmd: &Command| matches!(cmd, Command::Output(os) if os.name.as_bytes() == anchor);
     if sc.commands[commands.clone()].iter().any(describes)
-        && !default_anchor(arch, anchor)
+        && (sc.lld || !default_anchor(arch, anchor))
         && !sc
             .commands
             .iter()
@@ -33,7 +33,7 @@ pub fn validate(
 /// Input-name wildcards do not create default output descriptions: `.text.x`
 /// and `.note.custom` remain invalid self anchors even though their input
 /// names can be recognized by the default layout. Called only for self INSERTs.
-fn default_anchor(arch: Arch, name: &[u8]) -> bool {
+pub fn default_anchor(arch: Arch, name: &[u8]) -> bool {
     const COMMON: &[u8] = b".interp .hash .gnu.hash .dynsym .dynstr .gnu.version .gnu.version_d .gnu.version_r \
         .init .plt .text .fini .rodata .rodata1 .eh_frame_hdr .eh_frame .sframe .gcc_except_table \
         .gnu_extab .exception_ranges .tdata .tbss .preinit_array .init_array .fini_array .ctors .dtors \
@@ -105,4 +105,111 @@ fn default_anchor(arch: Arch, name: &[u8]) -> bool {
         b".stack" => arch.is_sh4(),
         _ => false,
     }
+}
+
+/// An INSERT group cannot establish its own anchor through a cycle of groups.
+/// Default-script anchors are independent in the GNU personality. Keep this
+/// work on INSERT-only links, outside ordinary output-section ordering.
+pub fn group_order(
+    sc: &Sections,
+    arch: Arch,
+) -> anyhow::Result<std::borrow::Cow<'static, [usize]>> {
+    if sc.insert().is_none() {
+        return Ok(std::borrow::Cow::Borrowed(&[]));
+    }
+    if sc.insert_groups().nth(1).is_none() {
+        return Ok(std::borrow::Cow::Borrowed(&[0]));
+    }
+    let groups: Vec<_> = sc.insert_groups().collect();
+    let mut edges = vec![None; groups.len()];
+    for (i, (insert, own)) in groups.iter().enumerate() {
+        let anchor = insert.section.as_bytes();
+        if !sc.lld && default_anchor(arch, anchor) {
+            continue;
+        }
+        let external = sc.commands.iter().enumerate().rfind(|(ci, command)| {
+            !own.contains(ci)
+                && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)
+        });
+        if let Some((command, _)) = external {
+            edges[i] = groups
+                .iter()
+                .position(|(_, range)| range.contains(&command));
+        }
+    }
+    let mut state = vec![0u8; groups.len()];
+    let mut path = Vec::new();
+    let mut order = Vec::with_capacity(groups.len());
+    for start in 0..groups.len() {
+        path.clear();
+        let mut cursor = Some(start);
+        while let Some(i) = cursor {
+            if state[i] == 2 {
+                break;
+            }
+            anyhow::ensure!(state[i] != 1, "cyclic INSERT section anchors");
+            state[i] = 1;
+            path.push(i);
+            cursor = edges[i];
+        }
+        for &i in path.iter().rev() {
+            state[i] = 2;
+            order.push(i);
+        }
+    }
+    // LLD applies valid INSERT commands in document order. GNU forward
+    // dependencies can otherwise detach an explicitly described section.
+    Ok(std::borrow::Cow::Owned(if sc.lld {
+        (0..groups.len()).collect()
+    } else {
+        order
+    }))
+}
+/// Empty descriptions still mark positions within an INSERT group. Resolve
+/// them to a neighboring emitted description, or their group's own anchor.
+pub fn effective_anchor<'a>(
+    sc: &'a Sections,
+    mut anchor: &'a [u8],
+    mut after: bool,
+    present: impl Fn(usize) -> bool,
+) -> (&'a [u8], bool) {
+    for _ in sc.insert_groups() {
+        let Some(ci) = sc.commands.iter().enumerate().find_map(|(ci, command)| {
+            (!sc.dropped(ci)
+                && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor))
+            .then_some(ci)
+        }) else {
+            break;
+        };
+        if present(ci) {
+            break;
+        }
+        let Some((insert, mut range)) = sc.insert_groups().find(|(_, range)| range.contains(&ci))
+        else {
+            break;
+        };
+        let preceding = range
+            .clone()
+            .take_while(|&i| i < ci)
+            .filter(|&i| present(i))
+            .last();
+        let following = range.find(|&i| i > ci && present(i));
+        if let Some(neighbor) = preceding.or(following) {
+            let Command::Output(output) = &sc.commands[neighbor] else {
+                break;
+            };
+            return (output.name.as_bytes(), preceding.is_some());
+        }
+        anchor = insert.section.as_bytes();
+        after = insert.after;
+    }
+    (anchor, after)
+}
+
+pub fn permits_absent(sc: &Sections, arch: Arch, anchor: &[u8]) -> bool {
+    (!sc.lld && default_anchor(arch, anchor))
+        || sc.commands.iter().enumerate().any(|(ci, command)| {
+            !sc.dropped(ci)
+                && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)
+        })
 }

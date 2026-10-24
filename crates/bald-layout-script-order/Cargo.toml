@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
 bald-layout-script-body-index = { path = "../bald-layout-script-body-index" }
 anyhow.workspace = true
 bald-layout-script-orphans = { path = "../bald-layout-script-orphans" }
