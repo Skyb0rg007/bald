@@ -85,6 +85,36 @@ impl DsoShadows {
             })
     }
 
+    /// Conditional providers need an activation decision for DSO references;
+    /// a shared reference alone may not keep a provider named in DT_NEEDED.
+    pub fn has_conditional(&self) -> bool {
+        !self.needed.is_empty()
+    }
+
+    pub fn conditional_for(
+        &self,
+        entry: &QueueEntry<'_>,
+        file: usize,
+        order: &ScanOrder,
+    ) -> Vec<usize> {
+        if entry.local
+            || entry.upgrade_common
+            || self
+                .first
+                .get(&entry.entry.key())
+                .is_some_and(|&definer| read_first(order, definer, entry, file))
+        {
+            return Vec::new();
+        }
+        self.needed
+            .get(&entry.entry.key())
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&definer| definer > file && read_first(order, definer, entry, file))
+            .collect()
+    }
+
     /// Whether an --as-needed library defines entry `key` after an archive
     /// provider (see [`Self::needed_by_object`]).
     #[inline]

@@ -412,7 +412,7 @@ fn walk_occurrences<'link>(
             // side. TensorFlow walks 1,166 DSOs with 10k unresolved names, most
             // DSOs defining far fewer. Only a displacing definition answers a COMMON.
             let answers = |d: &Demand, symbol| {
-                d.regular || d.dso || !d.common || dso.displaces_common(symbol)
+                d.regular || d.dso && !already_available || d.common && dso.displaces_common(symbol)
             };
             let demanded_directly = if dso.defs.len() < state.unresolved.len() {
                 (dso.defs.iter()).any(|(name, symbol)| {
@@ -528,13 +528,12 @@ fn activate_indirect_dependencies(
     identities: &[DsoId],
     state: &mut DemandState,
 ) {
-    let added = mark_available_dsos(dsos, identities, index, &mut state.available_dsos);
-    state.unresolved.retain(|name, demand| {
-        if defined_by(dsos, &added, name) {
-            demand.dso = false;
-        }
-        demand.regular || demand.dso || demand.common
-    });
+    drop(mark_available_dsos(
+        dsos,
+        identities,
+        index,
+        &mut state.available_dsos,
+    ));
 }
 fn retain_direct_dso(
     index: usize,
@@ -543,16 +542,17 @@ fn retain_direct_dso(
     state: &mut DemandState,
 ) {
     state.used_dsos.insert(DsoId::from_usize_unchecked(index));
-    let added = mark_available_dsos(dsos, identities, index, &mut state.available_dsos);
-    state.unresolved.retain(|name, demand| {
-        if dsos[index].defs.contains_key(*name) {
-            return false;
-        }
-        if defined_by(dsos, &added, name) {
-            demand.dso = false;
-        }
-        demand.regular || demand.dso || demand.common
-    });
+    drop(mark_available_dsos(
+        dsos,
+        identities,
+        index,
+        &mut state.available_dsos,
+    ));
+    // Indirect availability excludes that particular DSO from direct demand;
+    // another later DSO defining the same name can still be retained.
+    state
+        .unresolved
+        .retain(|name, _| !dsos[index].defs.contains_key(*name));
 }
 fn record_strong_references<'link>(
     (dso_index, dso_position): (usize, InputBoundary),
@@ -578,7 +578,7 @@ fn record_strong_references<'link>(
             state,
             schedule,
         );
-        let available_dso = defined_by(dsos, &state.available_dsos, reference.name);
+        let available_dso = defined_by(dsos, &state.used_dsos, reference.name);
         if !regular && !available_dso {
             state.unresolved.entry(reference.name).or_default().dso = true;
         }

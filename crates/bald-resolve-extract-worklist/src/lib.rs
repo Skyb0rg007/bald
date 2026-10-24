@@ -1,4 +1,5 @@
 //! Concrete archive-extraction worklist setup and ordered seed merging.
+pub mod conditional;
 use bald_input_name::NameHashKeys;
 use bald_input_types::FileId;
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;

@@ -113,6 +113,7 @@ uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/rel
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z5-lto.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z4-resolution.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-elf-conditional-providers.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-common-alignment.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-nobits-relro.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-borrowed-tls.py target/release/bald || exit 1

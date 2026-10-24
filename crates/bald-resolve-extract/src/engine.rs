@@ -420,6 +420,13 @@ where
     }
     apply_definitions(file_seeds);
     let mut held = hold_as_needed_libraries((shadows, lazy), file_seeds);
+    let mut conditional = if !chosen.lld_order && shadows.has_conditional() {
+        bald_resolve_extract_worklist::conditional::References::new(
+            files, file_seeds, shadows, lazy,
+        )
+    } else {
+        None
+    };
     if chosen.lld_order {
         worklist.read_definitions = read_definitions(lazy, file_seeds);
     }
@@ -485,8 +492,12 @@ where
             },
             &mut worklist,
         )?;
-        let released = !chosen.needs_restart()
-            && release_needed_libraries(
+        let released = if chosen.needs_restart() {
+            false
+        } else {
+            worklist.queue.clear();
+            worklist.causes.clear();
+            let needed = release_needed_libraries(
                 name_hash_keys,
                 files,
                 shadows,
@@ -495,6 +506,10 @@ where
                 &mut scan,
                 &mut worklist,
             );
+            conditional.as_mut().is_some_and(|references| {
+                references.release(name_hash_keys, files, want_why, &mut worklist)
+            }) || needed
+        };
         if !chosen.needs_restart() && !released && codegen_pending {
             codegen_pending = false;
             worklist.queue.clear();
