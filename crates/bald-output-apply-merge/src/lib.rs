@@ -90,6 +90,7 @@ pub unsafe fn symbol_value<const MERGE_FIRST: bool>(
 ///     MergeState::new(job, obj, &temporary)
 /// }
 /// ```
+#[cfg_attr(doctest, doc = include_str!("../tests/context_lifetimes.md"))]
 pub struct MergeState<'a, 'link, const PREPARED: bool> {
     context: std::marker::PhantomData<(&'a Job, &'a ObjectFile<'link>, &'a MergeLayout<'a, 'link>)>,
     last_shndx: CachedSection,
