@@ -79,17 +79,17 @@ pub fn add_modules(dbi: &mut Vec<u8>, new: &[((&str, &str), u16, u16)]) -> Resul
     };
     let mut records = Vec::new();
     for &((module, object), stream, sources) in new {
-        let mut record = vec![0u8; 64];
-        record[34..36].copy_from_slice(&stream.to_le_bytes());
+        let at = records.len();
+        records.resize(at + 64, 0);
+        records[at + 34..at + 36].copy_from_slice(&stream.to_le_bytes());
         // A module stream of just its CodeView signature.
-        record[36..40].copy_from_slice(&4u32.to_le_bytes());
-        record[48..50].copy_from_slice(&sources.to_le_bytes());
+        records[at + 36..at + 40].copy_from_slice(&4u32.to_le_bytes());
+        records[at + 48..at + 50].copy_from_slice(&sources.to_le_bytes());
         for name in [module, object] {
-            record.extend_from_slice(name.as_bytes());
-            record.push(0);
+            records.extend_from_slice(name.as_bytes());
+            records.push(0);
         }
-        record.resize(record.len().next_multiple_of(4), 0);
-        records.extend_from_slice(&record);
+        records.resize(records.len().next_multiple_of(4), 0);
     }
     dbi.splice(module_end..module_end, records.iter().copied());
     let size = u32_at(dbi, 24)? + u32::try_from(records.len())?;
