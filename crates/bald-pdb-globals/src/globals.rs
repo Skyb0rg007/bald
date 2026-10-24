@@ -54,16 +54,7 @@ impl GlobalsHash {
             "globals hash size mismatch"
         );
         let records = gsi.get(16..16 + size).context("truncated globals hash")?;
-        let offsets: Vec<u32> = records
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|entry| {
-                u32::from_le_bytes(entry[..4].try_into().unwrap())
-                    .checked_sub(1)
-                    .context("invalid globals hash entry")
-            })
-            .collect::<Result<_>>()?;
+        let record_count = records.len() / 8;
         let bitmap = 16 + size;
         let mut starts = bitmap + 516;
         let mut buckets = vec![Vec::new(); GSI_BUCKETS];
@@ -92,16 +83,26 @@ impl GlobalsHash {
         );
         ensure!(starts == gsi.len(), "globals bitmap/count mismatch");
         ensure!(
-            present.first().map_or(offsets.is_empty(), |p| p.1 == 0),
+            present.first().map_or(records.is_empty(), |p| p.1 == 0),
             "unreachable globals hash records"
         );
         for (i, &(b, first)) in present.iter().enumerate() {
-            let last = present.get(i + 1).map_or(offsets.len(), |next| next.1);
+            let last = present.get(i + 1).map_or(record_count, |next| next.1);
             ensure!(first < last, "empty or reversed globals bucket");
-            buckets[b] = offsets
-                .get(first..last)
-                .context("invalid globals hash bucket")?
-                .to_vec();
+            let source = records
+                .get(first * 8..last * 8)
+                .context("invalid globals hash bucket")?;
+            // Decode directly into the final bucket. Avoid a temporary flat
+            // offset vector and copying every offset a second time.
+            let mut offsets = Vec::with_capacity(last - first);
+            for entry in source.as_chunks::<8>().0 {
+                offsets.push(
+                    u32::from_le_bytes(entry[..4].try_into().unwrap())
+                        .checked_sub(1)
+                        .context("invalid globals hash entry")?,
+                );
+            }
+            buckets[b] = offsets;
         }
         Ok(GlobalsHash { buckets })
     }
