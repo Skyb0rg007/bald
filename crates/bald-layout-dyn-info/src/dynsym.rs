@@ -43,25 +43,18 @@ pub(super) fn build(
 ) -> Result<BuiltSymbols> {
     let copy_set: FxHashSet<GlobalId> = inputs.copies.iter().map(|copy| copy.global).collect();
     let export_set = GlobalSet::from_slice(inputs.exports, resolution.globals.len());
-    let tail_import = |global: &GlobalId| {
-        inputs.canonical_plts.contains(global)
-            && !copy_set.contains(global)
-            && !export_set.contains(global)
-    };
-    let undefined_imports: Vec<GlobalId> = inputs
-        .import_order
-        .iter()
-        .copied()
-        .filter(|global| {
-            !copy_set.contains(global) && !export_set.contains(global) && !tail_import(global)
-        })
-        .collect();
-    let canonical_imports: Vec<GlobalId> = inputs
-        .import_order
-        .iter()
-        .copied()
-        .filter(tail_import)
-        .collect();
+    let mut undefined_imports = Vec::new();
+    let mut canonical_imports = Vec::new();
+    for &global in inputs.import_order {
+        if copy_set.contains(&global) || export_set.contains(&global) {
+            continue;
+        }
+        if inputs.canonical_plts.contains(&global) {
+            canonical_imports.push(global);
+        } else {
+            undefined_imports.push(global);
+        }
+    }
     let final_symbol_count = undefined_imports
         .len()
         .checked_add(canonical_imports.len())

@@ -32,3 +32,11 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-input-name = { path = "../bald-input-name" }
+
+[[bench]]
+name = "metadata"
+harness = false
