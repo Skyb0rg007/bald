@@ -244,6 +244,41 @@ pub fn windows_single_link(file: &std::fs::File) -> bool {
     bald_input_name::windows_file_identity(file).is_some_and(|identity| identity.links == 1)
 }
 
+/// Identify a directory entry without following a replacement symlink.
+pub fn entry_identity(path: &Path) -> std::io::Result<FileIdentity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let metadata = std::fs::symlink_metadata(path)?;
+        Ok(FileIdentity(metadata.dev(), metadata.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(0x0020_0000)
+            .open(path)?; // FILE_FLAG_OPEN_REPARSE_POINT
+        file_identity(&file, &file.metadata()?)
+            .ok_or_else(|| std::io::Error::other("unknown file identity"))
+    }
+}
+
+/// Restore a saved entry without replacing a concurrently created destination.
+/// On Unix, link creation is atomic and never replaces an existing name.
+pub fn restore_absent(saved: &Path, destination: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::hard_link(saved, destination)?;
+        std::fs::remove_file(saved)
+    }
+    #[cfg(windows)]
+    {
+        // Windows rename refuses an occupied destination.
+        std::fs::rename(saved, destination)
+    }
+}
+
 /// Remove `path` if it is still the file `identity` names.
 pub fn remove_if_same_file(path: &Path, identity: FileIdentity) {
     let same = std::fs::File::open(path).is_ok_and(|file| {
