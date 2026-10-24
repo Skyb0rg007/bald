@@ -37,15 +37,20 @@ pub fn resolve(
     }
     let mut pending: Vec<_> = aliases
         .iter()
-        .filter(|(_, alias)| required(names.intern_unchecked(alias.as_bytes())))
-        .map(|(real, alias)| (real.as_str(), alias.as_str()))
+        .enumerate()
+        .filter_map(|(index, (_, alias))| {
+            let id = names.intern_unchecked(alias.as_bytes());
+            required(id).then_some((index, None, id))
+        })
         .collect();
     while !pending.is_empty() {
-        let mut next = Vec::new();
         let mut progressed = false;
-        for (real, alias) in pending {
-            let real_id = names.intern_unchecked(real.as_bytes());
-            let alias_id = names.intern_unchecked(alias.as_bytes());
+        pending.retain_mut(|(index, real_id, alias_id)| {
+            // Resolve each source name on first visit, preserving interning
+            // order; later passes reuse both IDs instead of hashing the names.
+            let real_id = *real_id
+                .get_or_insert_with(|| names.intern_unchecked(aliases[*index].0.as_bytes()));
+            let alias_id = *alias_id;
             let common_target = common_targets
                 .get(&real_id)
                 .copied()
@@ -65,11 +70,12 @@ pub fn resolve(
                 import_targets.insert(alias_id, target);
                 progressed = true;
             } else {
-                next.push((real, alias));
+                return true;
             }
-        }
+            false
+        });
         if !progressed {
-            let (real, alias) = next[0];
+            let (real, alias) = &aliases[pending[0].0];
             bail!(
                 "-alias {} {}: no definition of {} in this link",
                 diagnostic_symbol(real.as_bytes(), demangle),
@@ -77,7 +83,6 @@ pub fn resolve(
                 diagnostic_symbol(real.as_bytes(), demangle),
             );
         }
-        pending = next;
     }
     Ok(Resolved {
         commons: common_targets,

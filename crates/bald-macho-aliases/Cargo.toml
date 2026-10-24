@@ -18,3 +18,7 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "aliases"
+harness = false
