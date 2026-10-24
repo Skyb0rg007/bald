@@ -45,7 +45,8 @@ impl GlobalsHash {
         ensure!(size.is_multiple_of(8), "partial globals hash record");
         let bucket_size = u32_at(gsi, 12)? as usize;
         ensure!(
-            bucket_size >= 516 && (bucket_size - 516).is_multiple_of(4),
+            (516..=516 + GSI_BUCKETS * 4).contains(&bucket_size)
+                && (bucket_size - 516).is_multiple_of(4),
             "invalid globals bucket size"
         );
         ensure!(
@@ -66,15 +67,24 @@ impl GlobalsHash {
         let bitmap = 16 + size;
         let mut starts = bitmap + 516;
         let mut buckets = vec![Vec::new(); GSI_BUCKETS];
-        let mut present = Vec::new();
-        for (b, bucket) in buckets.iter_mut().enumerate() {
-            if u32_at(gsi, bitmap + b / 32 * 4)? & (1 << (b % 32)) != 0 {
+        // Visit occupied bits instead of testing every bucket. The outer
+        // stream-size check already bounds this complete fixed bitmap.
+        let mut present = Vec::with_capacity((bucket_size - 516) / 4);
+        for (word, bytes) in gsi[bitmap..bitmap + 512]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            let mut bits = u32::from_le_bytes(*bytes);
+            while bits != 0 {
+                let b = word * 32 + bits.trailing_zeros() as usize;
                 let start = u32_at(gsi, starts)? as usize;
                 ensure!(start.is_multiple_of(12), "unaligned globals bucket start");
                 present.push((b, start / 12));
                 starts += 4;
+                bits &= bits - 1;
             }
-            let _ = bucket;
         }
         ensure!(
             u32_at(gsi, bitmap + 512)? == 0,
@@ -390,6 +400,7 @@ pub fn replace_publics(
     }
     let hash_len = u32_at(psi, 0)? as usize;
     let map_len = u32_at(psi, 4)? as usize;
+    ensure!(map_len.is_multiple_of(4), "partial PSI address-map entry");
     let mut hash = GlobalsHash::parse(psi.get(28..28 + hash_len).context("truncated PSI")?)?;
     let mut map: Vec<u32> = psi
         .get(28 + hash_len..28 + hash_len + map_len)

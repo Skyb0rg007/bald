@@ -30,3 +30,7 @@ harness = false
 [[bench]]
 name = "public_update"
 harness = false
+
+[[bench]]
+name = "parse"
+harness = false
