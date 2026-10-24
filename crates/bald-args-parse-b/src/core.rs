@@ -24,37 +24,34 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        // -Bgroup resolves within this object's dependency group first.
-        // GNU ld implies --unresolved-symbols=report-all.
+        // -Bgroup confines loader lookup to the group and implies report-all.
         "-Bgroup" => {
             state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
             state
                 .elf_link
                 .set_unresolved(bald_args_elf::Unresolved::ReportAll);
         }
-        // Only branch-to-branch follows -O (from -O2), as in lld. Joined and
-        // separate spellings share Mach-O state so the last level wins.
+        // Only branch threading follows -O2 and above, as in lld. Joined
+        // and separate spellings share Mach-O's last-option-wins slot.
         "-O" => state.macho.optimize = opt_level(next("-O")?)?,
         s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {
             state.macho.optimize = opt_level(&s[2..])?;
         }
-        // Like ld, still reject unknown machines as unsupported and known
-        // machines that differ from the link target as mismatches.
+        // Accept unknown-architecture options; unsupported machines and known
+        // architecture mismatches still receive the usual input diagnostics.
         "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
         "--enable-non-contiguous-regions-warnings" => bail!(
             "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
         ),
-        // GNU ld 2.42 links the same ELF objects with and without it: two
-        // equal absolute definitions stay one, unequal ones collide.
+        // GNU ld 2.42 links the same ELF objects with and without it: two equal absolute definitions stay one, unequal ones collide.
         "--disable-multiple-abs-defs" => {}
         // GNU ld's warning for each output section an input's alignment
         // moved: a report on its own layout, which bald does not write.
         "--warn-section-align" => diagnostics.warn(format_args!(
             "--warn-section-align is ignored: bald does not report sections moved for alignment"
         )),
-        // An older output format for tools that cannot read the usual
-        // one: GNU ld then merges no stabs strings and writes no
-        // .eh_frame_hdr. bald writes its usual output.
+        // GNU's older format omits merged stabs strings and .eh_frame_hdr;
+        // bald keeps its usual output.
         "--traditional-format" => diagnostics.warn(format_args!(
             "--traditional-format is ignored: bald writes its usual .eh_frame_hdr and merged tables"
         )),
@@ -70,8 +67,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--verbose" => state.elf_link.verbose = true,
         s if s.starts_with("--verbose=") => state.elf_link.verbose = true,
-        // --gc-sections normally keeps a shared library's exports alive;
-        // this asks for the same in an executable.
+        // Keep executable exports alive as --gc-sections does for shared libraries.
         "--gc-keep-exported" => state.elf_link.gc_keep_exported = true,
         "--ignore-unresolved-symbol" => state
             .elf_link
@@ -215,9 +211,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ELF -Ur is -r: CONSTRUCTORS places no a.out constructor lists here.
         "-r" | "--relocatable" | "-i" | "-Ur" => {
             if !state.common.lld && (state.common.shared || state.elf_layout.pie) {
-                bail!("-r cannot be combined with -shared or -pie");
+                bail!("-r and -shared/-pie may not be used together");
             }
             state.common.relocatable = true;
+            state.common.relocatable_seen = true;
         }
         "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
         "--defsym" => push_defsym(
@@ -344,7 +341,6 @@ fn opt_level(level: &str) -> Result<u8> {
         .map(|level| level.min(3) as u8)
         .map_err(|_| anyhow::anyhow!("-O: expected a number, got {level:?}"))
 }
-
 /// `-m`: check the emulation, and take a PE one's machine (i386, AMD64 or
 /// ARM64), which decides i386 name decoration and which libraries a search
 /// accepts.
@@ -368,7 +364,6 @@ fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     }
     Ok(())
 }
-
 fn z_option(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     value: &str,

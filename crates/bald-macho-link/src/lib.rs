@@ -323,7 +323,12 @@ pub fn link<'link>(
         no_unwind_info: opts.no_compact_unwind,
         incremental: opts.header.incremental,
     })?;
-    if opts.header.incremental {
+    // Remapped images cannot place new atoms by their original section names.
+    // Synthetic reserves would also collide with explicit rename destinations.
+    if opts.header.incremental
+        && opts.header.section_renames.is_empty()
+        && opts.header.segment_renames.is_empty()
+    {
         bald_macho_core::add_incremental_sections(&mut out_secs);
     }
     let thunks = if arch == bald_macho_core::Arch::Arm64 {

@@ -236,7 +236,7 @@ fn legacy_key(sections: &[OutSec], header: &HeaderOptions) -> [u8; 16] {
         platform_version: (1, 0x000b_0000, 0),
     };
     let mut key = Key::default();
-    key.bytes(b"macho-layout-v2");
+    key.bytes(b"macho-layout-v3");
     key.bytes(format!("{options:?}").as_bytes());
     key.bytes(b"out");
     for word in [
@@ -347,8 +347,10 @@ fn section_then_segment_rename_accepts_an_absent_source() {
 #[test]
 fn explicit_section_placement_overrides_automatic_const_data() {
     for name in ["__const", "__original"] {
-        let mut header = HeaderOptions::default();
-        header.data_const = Some(true);
+        let mut header = HeaderOptions {
+            data_const: Some(true),
+            ..HeaderOptions::default()
+        };
         header.section_renames.push([
             "__DATA".into(),
             name.into(),
@@ -367,8 +369,10 @@ fn explicit_section_placement_overrides_automatic_const_data() {
         assert_eq!(sections[0].segname, "__DATA");
         assert_eq!(sections[0].sectname, "__placed");
     }
-    let mut header = HeaderOptions::default();
-    header.data_const = Some(true);
+    let mut header = HeaderOptions {
+        data_const: Some(true),
+        ..HeaderOptions::default()
+    };
     header.section_renames.push([
         "__DATA".into(),
         "__original".into(),

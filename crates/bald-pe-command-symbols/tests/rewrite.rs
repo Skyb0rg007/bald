@@ -118,3 +118,16 @@ fn redirect_preserves_trailing_payload_and_weak_auxiliary_identity() {
         b"__wrap_f"
     );
 }
+
+#[test]
+fn redirect_accepts_empty_string_tables_but_refuses_truncated_ones() {
+    let wrapped = redirect::wrapped_definitions(&["f".into()], false);
+    let mut bytes = bigobj();
+    put32(&mut bytes, 150, 0);
+    let rewritten = redirect::redirect_definitions(&bytes, &wrapped).unwrap();
+    assert!(CoffObject::parse("empty.obj", &rewritten).is_ok());
+    for size in [1, 2, 3, 5, 100] {
+        put32(&mut bytes, 150, size);
+        assert!(redirect::redirect_definitions(&bytes, &wrapped).is_none());
+    }
+}

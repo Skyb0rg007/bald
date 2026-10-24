@@ -56,10 +56,10 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     let table = table as usize;
     let strings = table.checked_add((count as usize).checked_mul(size)?)?;
     let strings_size = u32_at(data, strings).map_or(0, |size| size as usize);
-    if strings_size < 4 {
+    if (1..4).contains(&strings_size) {
         return None;
     }
-    let strings_end = strings.checked_add(strings_size)?;
+    let strings_end = strings.checked_add(strings_size.max(4))?;
     data.get(strings..strings_end)?;
     let mut targets: FxHashMap<u32, &[u8]> = FxHashMap::default();
     let mut index = 0;
@@ -102,7 +102,11 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     added.dedup();
     let new_index = |name: &[u8]| count + added.iter().position(|n| *n == name).unwrap() as u32;
     let mut out = data[..strings].to_vec();
-    let mut string_table = data[strings..strings_end].to_vec();
+    let mut string_table = if strings_size == 0 {
+        4u32.to_le_bytes().to_vec()
+    } else {
+        data[strings..strings_end].to_vec()
+    };
     for name in &added {
         let mut record = vec![0u8; size];
         if name.len() <= 8 {

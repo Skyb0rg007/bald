@@ -83,12 +83,10 @@ pub fn finish_link_expanded<'link>(
         && bald_output_policy::memory::PRODUCTION
             .sparse_prepopulate_candidate(files.len(), total_file_bytes);
     let sparse_workers = rayon::current_num_threads().div_ceil(2).min(4);
-    // COMDAT dedup runs after archive extraction (only live files own a group)
-    // but before resolution (discarded STB_GNU_UNIQUE definitions would be
-    // reported as duplicates). It, resolution's phase 1 (which never reads
-    // the discard masks) and the gc-sections precompute (parsed relocations,
-    // not comdat verdicts) are independent. Wide archive links prepared most
-    // per-file gc pieces during extraction; smaller links compute them here.
+    // Dedup live COMDATs before resolution to avoid duplicate GNU_UNIQUE reports.
+    // Dedup, phase 1 (which ignores discard masks), and GC precompute (which
+    // reads relocations, not COMDAT verdicts) are independent. Wide archive
+    // links prepared most GC pieces during extraction; smaller links do so here.
     let serial = rayon::current_num_threads() == 1;
     let ((discarded, phase1), gc_work) = bald_join::join(
         serial,
@@ -138,15 +136,11 @@ pub fn finish_link_expanded<'link>(
         .then(|| discarded.clone());
     let phase1 = phase1?;
     let gc_work = gc_work?;
-    // With neither section GC nor ICF, COMDAT dedup above is the last pass
-    // that can discard ordinary input sections. Price that exact live set now
-    // and start the sparse mapping while resolve and layout are still ahead.
-    // Other links retain the post-GC route below.
+    // With neither section GC nor ICF, COMDAT dedup above is the last pass that can discard ordinary input sections. Price that exact live set now
+    // and start the sparse mapping while resolve and layout are still ahead. Other links retain the post-GC route below.
     //
-    // Settle any prepared output here, not after resolution: on Linux 6.17
-    // preparation runs at about 6.5 GB/s, and libmergedlo debug reached
-    // 1.3 GB of its 802 MB image by the later settle, 850 MB by this one.
-    // Truncating the excess held its write. A held reservation (Godot's debug
+    // Settle any prepared output here, not after resolution: on Linux 6.17 preparation runs at about 6.5 GB/s, and libmergedlo debug reached
+    // 1.3 GB of its 802 MB image by the later settle, 850 MB by this one. Truncating the excess held its write. A held reservation (Godot's debug
     // archives, small archive links) also stops waiting here.
     let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
@@ -451,8 +445,7 @@ pub fn finish_link_expanded<'link>(
             }
         }
         timer.phase("layout");
-        // Compression as GNU ld and lld apply it to -r output too: the
-        // `.debug*` sections, then `--compress-sections` rules in order.
+        // Compression as GNU ld and lld apply it to -r output too: the `.debug*` sections, then `--compress-sections` rules in order.
         let rules: Vec<_> = (args.elf.layout.compress_rules.iter())
             .map(|(glob, scheme)| (bald_symbol_pattern::Pattern::parse(glob), *scheme))
             .collect();
@@ -572,9 +565,7 @@ pub fn finish_link_expanded<'link>(
             && !args.elf.diagnostics.debug_names
             && args.elf.diagnostics.separate_debug_file.is_none()
         {
-            // Deduplicated strings are known by now too (TensorFlow debug:
-            // 4.3 GB of .debug_str); without them the write waited 200 ms
-            // for the remaining allocation.
+            // Include deduplicated strings now (TensorFlow: 4.3 GB, 200 ms allocation wait).
             prepared.grow_to(|| {
                 let bytes = live_unmerged_section_bytes(&files, &discarded);
                 let merged = pre_core.as_ref().map_or(0, |pre| pre.merged_bytes());

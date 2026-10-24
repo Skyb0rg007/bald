@@ -251,3 +251,23 @@ fn lld_ignores_collect2_plugin_routing_but_keeps_llvm_options() {
     assert!(args.elf.linking.plugin.is_none());
     assert_eq!(args.elf.linking.plugin_opts, ["O2"]);
 }
+
+#[test]
+fn gnu_no_pie_selects_executable_but_retains_relocatable_conflicts() {
+    assert_eq!(
+        gnu(&["-r", "-no-pie", "a.o"]).elf.output_kind,
+        OutputKind::Executable
+    );
+    assert_eq!(
+        gnu(&["-no-pie", "-r", "a.o"]).elf.output_kind,
+        OutputKind::Relocatable
+    );
+    for argv in [
+        &["-r", "-no-pie", "-pie", "a.o"][..],
+        &["-r", "-shared", "a.o"],
+        &["-shared", "-r", "-no-pie", "a.o"],
+        &["-pie", "-r", "-no-pie", "a.o"],
+    ] {
+        assert!(parse_as("ld", argv).is_err(), "{argv:?}");
+    }
+}
