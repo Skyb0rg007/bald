@@ -15,6 +15,7 @@ use bald_pe_write_plan::{Def, OutSec, Placement};
 use bald_pe_write_types::OutputSectionId;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::borrow::Cow;
 
 /// What goes at the end of the image.
 pub struct Inputs<'a> {
@@ -169,7 +170,7 @@ fn long_section_name(offset: usize) -> Vec<u8> {
 
 /// The inputs' named symbols where they stand in the image, then the
 /// linker's: its own definitions, absolute values and import entries.
-fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
+fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     const IMAGE_SYM_ABSOLUTE: i16 = -1;
     const FUNCTION: u16 = 0x20;
     let mut listed: FxHashSet<&[u8]> = FxHashSet::default();
@@ -236,8 +237,8 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
             })
             .collect()
     });
-    let mut linker: Vec<(Vec<u8>, u64, i16, u16)> = Vec::new();
-    let mut place = |name: Vec<u8>, rva: u64, out: Option<OutputSectionId>, kind: u16| {
+    let mut linker: Vec<(Cow<'a, [u8]>, u64, i16, u16)> = Vec::new();
+    let mut place = |name: Cow<'a, [u8]>, rva: u64, out: Option<OutputSectionId>, kind: u16| {
         let in_out = out
             .map(|id| {
                 (
@@ -257,26 +258,26 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
         .map(|(name, &definition)| (name, definition))
         .collect();
     for (name, definition) in synthetic {
-        place(name.to_vec(), definition.rva, Some(definition.out), 0);
+        place(Cow::Borrowed(name), definition.rva, Some(definition.out), 0);
     }
     for (name, &rva) in inputs.import_thunks {
         if !listed.contains(name.as_bytes()) && !inputs.definitions.contains_key(name.as_bytes()) {
-            place(name.as_bytes().to_vec(), rva, None, FUNCTION);
+            place(Cow::Borrowed(name.as_bytes()), rva, None, FUNCTION);
         }
     }
     for (name, &rva) in inputs.import_slots {
         let slot = [b"__imp_".as_slice(), name.as_bytes()].concat();
         if !listed.contains(slot.as_slice()) && !inputs.definitions.contains_key(&slot) {
-            place(slot, rva, None, 0);
+            place(Cow::Owned(slot), rva, None, 0);
         }
     }
     for (&name, &value) in inputs.absolutes {
         if !listed.contains(name) && !inputs.definitions.contains_key(name) {
-            linker.push((name.to_vec(), value, IMAGE_SYM_ABSOLUTE, 0));
+            linker.push((Cow::Borrowed(name), value, IMAGE_SYM_ABSOLUTE, 0));
         }
     }
     if let Some(referenced) = &referenced {
-        linker.retain(|(name, ..)| referenced.contains(name.as_slice()));
+        linker.retain(|(name, ..)| referenced.contains(name.as_ref()));
     }
     linker.sort();
     linker.dedup_by(|a, b| a.0 == b.0);
