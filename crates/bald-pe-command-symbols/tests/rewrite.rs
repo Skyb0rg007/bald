@@ -131,3 +131,23 @@ fn redirect_accepts_empty_string_tables_but_refuses_truncated_ones() {
         assert!(redirect::redirect_definitions(&bytes, &wrapped).is_none());
     }
 }
+
+#[test]
+fn redirect_retargets_relocations_stored_after_the_original_tables() {
+    let mut bytes = bigobj();
+    let relocation = bytes[100..110].to_vec();
+    let offset = bytes.len();
+    bytes.extend_from_slice(&relocation);
+    put32(&mut bytes, 80, offset);
+    let rewritten = redirect::redirect_definitions(
+        &bytes,
+        &redirect::wrapped_definitions(&["f".into()], false),
+    )
+    .unwrap();
+    let object = CoffObject::parse("trailing-relocations.obj", &rewritten).unwrap();
+    let relocation = object.relocs(0).next().unwrap();
+    assert_eq!(
+        object.symbol_name(&object.symbols[relocation.symbol.index()]),
+        b"__wrap_f"
+    );
+}
