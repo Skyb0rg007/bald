@@ -14,3 +14,11 @@ bald-pdb-model = { path = "../bald-pdb-model" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "groups"
+harness = false
+
+[[bench]]
+name = "strings"
+harness = false
