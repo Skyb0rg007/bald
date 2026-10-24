@@ -447,7 +447,8 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
         let out = &mut *run;
 
         let values = &layout.values[frag.section.file().index()];
-        for rela in bald_eh_frame::relas_for_frag(&relas, frag) {
+        let fragment_relas = bald_eh_frame::relas_for_frag(&relas, frag);
+        for rela in fragment_relas {
             // A relocatable link neutralizes references from discarded
             // COMDAT copies with type zero, NONE on every supported ELF
             // architecture; skip it before classification and symbol indexing.
@@ -589,7 +590,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             // x86 basic-block relaxation removes only a tail jump. Its FDE
             // range is a constant (unlike RISC-V label-difference relocations).
             if layout.arch == Arch::X86_64 && !layout.deletions.is_empty() {
-                for rela in bald_eh_frame::relas_for_frag(&relas, frag) {
+                for rela in fragment_relas {
                     if rela.r_offset != u64::from(frag.in_off) + 8 {
                         continue;
                     }
