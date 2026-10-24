@@ -75,3 +75,47 @@ fn indexed_merge_matches_sequential_insertion_with_duplicates_and_unordered_reco
         assert_eq!(records, expected, "case {case}");
     }
 }
+
+#[test]
+fn indexed_and_small_merges_preserve_first_matches_and_insertion_anchors() {
+    for old_count in [0, 1, 32, 512] {
+        for incoming in [0, 1, 16, 17, 64] {
+            let mut records = vec![section(2), section(1)];
+            for i in 0..old_count {
+                // Repeated keys at different positions, with distinct extents.
+                let key = i * 73 % 37;
+                let group = CoffGroup {
+                    section: (1 + key % 3) as u16,
+                    name: format!("g{key:03}").into_bytes(),
+                    characteristics: (key % 2) as u32,
+                    offset: (i * 100) as u32,
+                    size: 17,
+                };
+                let mut record = Vec::new();
+                bald_pdb_linker::group_record(&mut record, &group).unwrap();
+                records.push(record);
+                if i == old_count / 2 {
+                    records.push(section(1));
+                }
+            }
+            let groups: Vec<_> = (0..incoming)
+                .map(|i| {
+                    let key = i * 53 % 113;
+                    CoffGroup {
+                        section: (1 + key % 3) as u16,
+                        name: format!("g{key:03}").into_bytes(),
+                        characteristics: (key % 2) as u32,
+                        offset: (i * 13) as u32,
+                        size: (i * 7) as u32,
+                    }
+                })
+                .collect();
+            let mut expected = records.clone();
+            for group in &groups {
+                slow(&mut expected, group);
+            }
+            merge(&mut records, &groups).unwrap();
+            assert_eq!(records, expected, "old={old_count} incoming={incoming}");
+        }
+    }
+}

@@ -14,11 +14,10 @@ pub fn merge(records: &mut Vec<Vec<u8>>, groups: &[CoffGroup]) -> Result<()> {
         }
         return Ok(());
     }
-    let mut index = BTreeMap::<Key, usize>::new();
+    let mut index = BTreeMap::<Key, (usize, usize)>::new();
     let mut sections = BTreeMap::new();
     // The first matching record is updated; the last lesser record determines
     // an insertion point. Retain both facts even for noncanonical input order.
-    let mut anchors = BTreeMap::<Key, usize>::new();
     for (i, record) in records.iter().enumerate() {
         match kind(record) {
             S_SECTION => {
@@ -27,15 +26,17 @@ pub fn merge(records: &mut Vec<Vec<u8>>, groups: &[CoffGroup]) -> Result<()> {
             S_COFFGROUP => {
                 let (section, name, chars, _, _) = group_of(record)?;
                 let key = (section, name.to_vec(), chars);
-                index.entry(key.clone()).or_insert(i);
-                anchors.insert(key, i + 1);
+                index
+                    .entry(key)
+                    .and_modify(|(_, anchor)| *anchor = i + 1)
+                    .or_insert((i, i + 1));
             }
             _ => {}
         }
     }
     let mut last_section = None;
     let mut last = 0;
-    for ((section, _, _), at) in &mut anchors {
+    for ((section, _, _), (_, at)) in &mut index {
         if last_section != Some(*section) {
             last_section = Some(*section);
             last = sections.get(section).copied().unwrap_or(0);
@@ -46,7 +47,7 @@ pub fn merge(records: &mut Vec<Vec<u8>>, groups: &[CoffGroup]) -> Result<()> {
     let mut pending = BTreeMap::<Key, CoffGroup>::new();
     for group in groups {
         let key = (group.section, group.name.clone(), group.characteristics);
-        if let Some(&at) = index.get(&key) {
+        if let Some(&(at, _)) = index.get(&key) {
             let (_, _, _, offset, size) = group_of(&records[at])?;
             let start = offset.min(group.offset);
             let end = (offset + size).max(group.offset + group.size);
@@ -65,11 +66,11 @@ pub fn merge(records: &mut Vec<Vec<u8>>, groups: &[CoffGroup]) -> Result<()> {
     }
     let mut insertions = BTreeMap::<usize, Vec<Vec<u8>>>::new();
     for (key, group) in pending {
-        let at = anchors
+        let at = index
             .range(..key.clone())
             .next_back()
             .filter(|(previous, _)| previous.0 == key.0)
-            .map(|(_, &at)| at)
+            .map(|(_, &(_, at))| at)
             .or_else(|| sections.get(&key.0).copied());
         if let Some(at) = at {
             let mut record = Vec::new();

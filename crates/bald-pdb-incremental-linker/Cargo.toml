@@ -22,3 +22,7 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "groups"
+harness = false
