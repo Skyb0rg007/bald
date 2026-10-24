@@ -99,8 +99,8 @@ fn order_sections(
         // INSERT moves script sections after ordinary ranking.
         script => {
             order.sort_by_key(|id| {
-                let sec = &outsecs[id.index()];
-                (sec.rank, builtin_tie_rank(&sec.name, sec.flags))
+                let s = &outsecs[id.index()];
+                (s.rank, builtin_tie_rank(&s.name, s.flags, s.sh_type))
             });
             if let Some(sc) = script {
                 insert_order(sc, opts.arch, outsecs, &mut order)?;

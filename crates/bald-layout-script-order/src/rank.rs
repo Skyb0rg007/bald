@@ -1,7 +1,12 @@
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 
 /// Preserve ABI grouping when ranks tie; ordinary orphans retain input order.
-pub fn builtin_tie_rank(name: &[u8], flags: u64) -> u8 {
+pub fn builtin_tie_rank(name: &[u8], flags: u64, sh_type: u32) -> (bool, u8) {
+    // NOBITS RELRO tails follow file-backed tables so they cannot split LOADs.
+    (sh_type == SHT_NOBITS, abi_tie_rank(name, flags))
+}
+
+fn abi_tie_rank(name: &[u8], flags: u64) -> u8 {
     if flags & SHF_TLS != 0 {
         // Initialized TLS follows rank-29 .eh_frame and precedes .tbss.
         return 4;
@@ -79,7 +84,7 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
                 // GNU ld and lld.
                 match name {
                     // Keep the zero-filled RELRO tail ahead of writable data.
-                    b".bss.rel.ro" => 34,
+                    b".data.rel.ro" | b".bss.rel.ro" => 34,
                     b".lbss" => 42,
                     _ => 40,
                 }
