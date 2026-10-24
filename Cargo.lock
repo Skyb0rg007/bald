@@ -11112,7 +11112,9 @@ name = "bald-script-pattern-order"
 version = "1.0.0"
 dependencies = [
  "bald-input-origin",
+ "bald-script-parse",
  "bald-script-sections",
+ "bald-symbol-pattern",
 ]
 
 [[package]]

@@ -49,3 +49,29 @@ pub fn kind(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> SortKind {
         .and_then(|index| spec.pattern_sorts.get(index))
         .map_or(spec.sort, |&(kind, _)| kind)
 }
+
+/// A uniform first-pattern bucket needs neither partition storage nor a search
+/// through the other patterns. Cache short prefix bytes once for the whole run.
+pub fn first_matches_all<'a>(spec: &InputSpec, names: impl Iterator<Item = &'a [u8]>) -> bool {
+    let Some(first) = spec.sections.first() else {
+        return false;
+    };
+    let mut names = names;
+    match first {
+        bald_symbol_pattern::Pattern::Any => true,
+        bald_symbol_pattern::Pattern::Prefix(prefix) if prefix.len() <= 8 => {
+            let prefix = prefix.as_bytes();
+            let mut key = [0; 8];
+            key[..prefix.len()].copy_from_slice(prefix);
+            let key = u64::from_le_bytes(key);
+            let mask = u64::MAX
+                .checked_shr(((8 - prefix.len()) * 8) as u32)
+                .unwrap_or(0);
+            names.all(|name| match name.get(..8) {
+                Some(bytes) => u64::from_le_bytes(bytes.try_into().unwrap()) & mask == key,
+                None => name.starts_with(prefix),
+            })
+        }
+        _ => names.all(|name| first.matches(name)),
+    }
+}

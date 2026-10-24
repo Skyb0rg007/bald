@@ -269,7 +269,7 @@ class IcfMasks(unittest.TestCase):
                     text += '.data\n.globl pointers\npointers:'+('.quad' if width == 8 else '.long')+' first,different,twin\n'
                     if target == 'x86_64-linux-gnu':
                         text += '.section .text.start,"ax",@progbits\n.globl _start\n_start:\n'
-                        text += 'call first\nmov $target,%rsi\ncmp %rsi,%rax\njne 1f\ncall twin\ncmp %rsi,%rax\njne 1f\ncall different\ncmp %rsi,%rbx\njne 1f\nxor %edi,%edi\njmp 2f\n1:mov $1,%edi\n2:mov $60,%eax\nsyscall\n'
+                        text += 'call first\nmov $target,%rsi\ncmp %rsi,%rax\njne 1f\ncall twin\ncmp %rsi,%rax\njne 1f\nxor %ebx,%ebx\ncall different\ncmp %rsi,%rbx\njne 1f\nxor %edi,%edi\njmp 2f\n1:mov $1,%edi\n2:mov $60,%eax\nsyscall\n'
                     source = root/'pair.s'; source.write_text(text)
                     obj = root/'pair.o'
                     run(['clang', '-target', target, '-c', source, '-o', obj])

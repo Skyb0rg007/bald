@@ -468,6 +468,36 @@ pub fn sort_pattern_contributions<'link, T>(
     file_sort: FileSort,
     descriptor: impl Fn(&T) -> (FileRef<'link>, &'link [u8], u64),
 ) {
+    if file_sort == FileSort::None
+        && let Some(first) = items.first()
+    {
+        let pattern = |item: &T| {
+            let (file, name, _) = descriptor(item);
+            bald_script_pattern_order::index(spec, file.origin.source(file.name), name)
+        };
+        let first = pattern(first);
+        // A multi-pattern description often contributes only one pattern.
+        // Keep its allocation-free direct sort after one linear policy check.
+        let uniform = if first == Some(0) && spec.file.scopes().is_none() {
+            bald_script_pattern_order::first_matches_all(
+                spec,
+                items.iter().map(|item| descriptor(item).1),
+            )
+        } else {
+            items.iter().all(|item| pattern(item) == first)
+        };
+        if uniform {
+            let kind = first
+                .and_then(|index| spec.pattern_sorts.get(index))
+                .map_or(spec.sort, |&(kind, _)| kind);
+            items.sort_by(|a, b| {
+                let (_, an, aa) = descriptor(a);
+                let (_, bn, ba) = descriptor(b);
+                compare_sections(kind, (an, aa), (bn, ba))
+            });
+            return;
+        }
+    }
     let mut patterns: Vec<usize> = items
         .iter()
         .map(|item| {
@@ -505,7 +535,7 @@ pub fn sort_pattern_contributions<'link, T>(
 }
 
 /// Compare script contributors while preserving each frontend's pattern policy.
-#[inline]
+#[inline(always)]
 pub fn compare_contributions(
     spec: Option<&bald_script_sections::InputSpec>,
     file_sort: FileSort,
