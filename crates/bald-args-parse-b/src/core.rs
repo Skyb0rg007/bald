@@ -217,7 +217,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ld64: name the symbol that pulled each archive member in.
         "-why_load" | "-whyload" => state.macho.why_load = true,
         // ELF -Ur is -r: CONSTRUCTORS places no a.out constructor lists here.
-        "-r" | "--relocatable" | "-i" | "-Ur" => state.common.relocatable = true,
+        "-r" | "--relocatable" | "-i" | "-Ur" => {
+            if !state.common.lld && (state.common.shared || state.elf_layout.pie) {
+                bail!("-r cannot be combined with -shared or -pie");
+            }
+            state.common.relocatable = true;
+        }
         "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
         "--defsym" => push_defsym(
             state.elf_dynamic,
