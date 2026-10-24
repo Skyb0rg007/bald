@@ -38,9 +38,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {
             state.macho.optimize = opt_level(&s[2..])?;
         }
-        // Leave an input of a machine no backend knows to be linked: bald
-        // still names such an input as unsupported, a known machine other
-        // than the link's as a mismatch, as ld does with the option.
+        // Accept unknown-architecture options; unsupported machines and known
+        // architecture mismatches still receive the usual input diagnostics.
         "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
         "--enable-non-contiguous-regions-warnings" => bail!(
             "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
@@ -70,8 +69,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--verbose" => state.elf_link.verbose = true,
         s if s.starts_with("--verbose=") => state.elf_link.verbose = true,
-        // --gc-sections normally keeps a shared library's exports alive;
-        // this asks for the same in an executable.
+        // Keep executable exports alive as --gc-sections does for shared libraries.
         "--gc-keep-exported" => state.elf_link.gc_keep_exported = true,
         "--ignore-unresolved-symbol" => state
             .elf_link

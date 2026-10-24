@@ -4013,3 +4013,36 @@ fn long_comments_preserve_implicit_and_explicit_script_symbols() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("unclosed comment"));
 }
+
+#[test]
+fn memory_regions_keep_contiguous_origins_in_real_links() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile("memory-cache.s", ".text\n.globl _start\n_start: mov $42,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    for count in [2, 32, 512] {
+        let mut text = String::from("MEMORY { R0 : ORIGIN = 0x200000, LENGTH = 0x1000\n");
+        for i in 1..count {
+            text.push_str(&format!(
+                "R{i} : ORIGIN = ORIGIN(R{}) + LENGTH(R{}), LENGTH = 0x1000\n",
+                i - 1,
+                i - 1
+            ));
+        }
+        text.push_str(&format!("}}\nSECTIONS {{ .text : {{ placed = .; *(.text) }} >R{} /DISCARD/ : {{ *(.note.GNU-stack) }} }}\nregion_end = ORIGIN(R{}) + LENGTH(R{});\n",count-1,count-1,count-1));
+        let script = write_file(&t, "memory-cache.ld", &text);
+        let image = t.link_ok(&["-T", script.to_str().unwrap()]);
+        let expected = 0x200000 + (count as u64 - 1) * 0x1000;
+        assert_eq!(symbol_value(&image, "placed"), Some(expected));
+        assert_eq!(symbol_value(&image, "region_end"), Some(expected + 0x1000));
+        assert_eq!(run(&image).status.code(), Some(42));
+        if let Some(ld) = system_ld() {
+            let theirs = t.path("memory-cache-gnu.out");
+            gnu_ld(ld, &[], &theirs, &script, &object);
+            assert_eq!(symbol_value(&theirs, "placed"), Some(expected));
+            assert_eq!(symbol_value(&theirs, "region_end"), Some(expected + 0x1000));
+            assert_eq!(run(&theirs).status.code(), Some(42));
+        }
+    }
+}
