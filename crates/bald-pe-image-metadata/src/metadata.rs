@@ -361,7 +361,7 @@ pub fn pdb(
     modules.drain(..hidden);
     // Linker-defined publics include import slots/thunks and allocated
     // COMMONs, which have no ordinary input-section symbol record.
-    let import_publics = import_publics(prepared, symbols, imports, section_numbers);
+    let import_publics = import_publics(objects, prepared, symbols, imports, section_numbers);
     let linker_publics: Vec<_> = import_publics
         .iter()
         .map(
@@ -577,9 +577,10 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
         .collect()
 }
 
-/// The PDB publics of import slots (`__imp_x`, data) and thunks (`x`,
-/// functions) that no input defines: (name, section, offset, function).
+/// PDB publics without ordinary input-section records: import slots, thunks,
+/// local IAT slots, COMMONs and weak aliases. Rows are (name, section, offset, function).
 fn import_publics(
+    objects: &[CoffObject<'_>],
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
@@ -626,6 +627,54 @@ fn import_publics(
             let (section, offset) = place(definition.rva)?;
             Some((name.to_vec(), section, offset, false))
         }));
+    }
+    publics.extend(symbols.local_import_publics.iter().filter_map(|&name| {
+        let definition = symbols.definitions.get(name)?;
+        let (section, offset) = place(definition.rva)?;
+        Some((name.to_vec(), section, offset, false))
+    }));
+    // Weak aliases have no section-backed input public of their own.
+    // Resolve them with the same policy as CodeView/runtime references.
+    let context = RelocTargetContext {
+        objects: &[],
+        absolutes: &symbols.absolutes,
+        definitions: &symbols.definitions,
+        alternate_names: &prepared.alternate_by_source,
+        coff_weak: &prepared.coff_weak_by_source,
+        local_rvas: &[],
+        placements: &[],
+        import_slot_rvas: &imports.slots,
+        thunk_rvas: &imports.thunks,
+    };
+    let thunk_addresses = std::cell::OnceCell::<rustc_hash::FxHashSet<u64>>::new();
+    for &name in prepared.coff_weak_by_source.keys() {
+        let source = symbols
+            .definitions
+            .get(name)
+            .and_then(|definition| definition.source())
+            .map(|(object, symbol)| (&objects[object], &objects[object].symbols[symbol]));
+        // Strong definitions already have a module public under this spelling.
+        if source.is_some_and(|(object, symbol)| object.symbol_name(symbol) == name) {
+            continue;
+        }
+        let Ok(target) = bald_pe_write_reloc::resolve_name(name, &context, || None) else {
+            continue;
+        };
+        if target.absolute {
+            continue;
+        }
+        let Some((section, offset)) = place(target.rva) else {
+            continue;
+        };
+        let function = source.map_or_else(
+            || {
+                thunk_addresses
+                    .get_or_init(|| imports.thunks.values().copied().collect())
+                    .contains(&target.rva)
+            },
+            |(_, symbol)| bald_coff_types::is_function_type(symbol.sym_type),
+        );
+        publics.push((name.to_vec(), section, offset, function));
     }
     publics.sort_unstable();
     publics
