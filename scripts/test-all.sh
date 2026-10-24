@@ -110,6 +110,7 @@ uv run --managed-python --script scripts/test-z3-scripts.py target/release/bald 
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
 for suite in test-correctness-elf-families.py test-correctness-third-ten-scripts.py \
+             test-elf-memory-attributes.py \
              test-correctness-explicit-format.py test-correctness-f204.py \
              test-correctness-depfiles.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1

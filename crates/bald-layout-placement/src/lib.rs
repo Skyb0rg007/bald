@@ -38,9 +38,12 @@ pub const fn sym_size(arch: bald_elf_types::Arch) -> u64 {
 /// are reserved. A static symbol record carries the pair as its `st_shndx`
 /// and, until the table is written and names it, its `st_name`; `.dynsym`
 /// has no such table and takes `SHN_XINDEX` alone, as lld writes it.
+/// Zero means the defined symbol's output section has no remaining header
+/// or allocated neighbor. Preserve its value as absolute, never undefined.
 #[inline]
 pub fn symbol_section(index: u32) -> (u16, u32) {
     match u16::try_from(index) {
+        Ok(0) => (bald_elf_types::SHN_ABS, 0),
         Ok(shndx) if shndx < bald_elf_types::SHN_LORESERVE => (shndx, index),
         _ => (bald_elf_types::SHN_XINDEX, index),
     }

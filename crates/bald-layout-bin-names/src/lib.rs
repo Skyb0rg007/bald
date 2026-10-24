@@ -399,7 +399,7 @@ pub enum DebugOutput {
     /// An in-place `--gdb-index` reads GNU pubnames/pubtypes from the inputs,
     /// so those sections need no output bytes.
     OmitGnuPubnames,
-    /// gold's `--strip-debug-gdb`: only the DWARF sections gdb 7.4 read.
+    /// Selective stripping keeps the dependencies of modern GDB debug units.
     StripNonGdb,
     Strip,
     StripLld,
@@ -425,8 +425,8 @@ impl DebugOutput {
     }
 }
 
-/// The DWARF sections gold's `--strip-debug-gdb` drops: those gdb did not
-/// read up to version 7.4 (gold keeps its `gdb_sections`).
+/// Keep the dependency closure of retained DWARF units. Gold's original
+/// GDB 7.4 list predates DWARF5 line strings and indexed location/range lists.
 fn non_gdb_debug_section(name: &[u8]) -> bool {
     !matches!(
         name.strip_prefix(b".debug_".as_slice())
@@ -439,11 +439,15 @@ fn non_gdb_debug_section(name: &[u8]) -> bool {
                 | b"info"
                 | b"types"
                 | b"line"
+                | b"line_str"
+                | b"loclists"
+                | b"rnglists"
                 | b"loc"
                 | b"macinfo"
                 | b"macro"
                 | b"ranges"
                 | b"str"
+                | b"sup"
                 | b"str_offsets"
         )
     )
