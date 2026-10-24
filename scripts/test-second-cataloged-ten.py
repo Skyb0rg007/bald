@@ -109,14 +109,14 @@ class CatalogedTen(unittest.TestCase):
                     self.assertNotIn('panicked', result.stderr)
 
     def test_A7_3_default_self_insert_anchors_are_kept(self):
-        # Both personalities retain Bald's documented GNU script layout model.
+        # GNU retains virtual default anchors; LLD requires an external anchor.
         for name in ['.text', '.data', '.rodata', '.comment', '.debug_info', '.init_array']:
             for direction in ['BEFORE', 'AFTER']:
                 (self.root / 'script').write_text(
                     f'SECTIONS {{ .first : {{ BYTE(1) }} {name} : {{ *({name}) BYTE(2) }} '
                     f'.last : {{ BYTE(3) }} }} INSERT {direction} {name};')
                 expected = None
-                for linker in [GNU, self.root / 'bald', self.root / 'ld.lld']:
+                for linker in [GNU, self.root / 'bald']:
                     self.run_tool([linker, '-o', 'out', 'entry.o', '-T', 'script'])
                     headers = self.read('-SW')
                     names = [line.split(']')[1].split()[0] for line in headers.splitlines()
@@ -125,6 +125,11 @@ class CatalogedTen(unittest.TestCase):
                     if expected is None:
                         expected = names
                     self.assertEqual(names, expected, (name, direction, linker))
+                for linker in [REFS['ld.lld'], self.root / 'ld.lld']:
+                    result = self.run_tool([linker, '-o', 'out', 'entry.o', '-T', 'script'], success=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(name, result.stderr)
+                    self.assertNotIn('panicked', result.stderr)
 
     def test_A7_3_custom_anchor_from_another_insert_group(self):
         for direction in ['BEFORE', 'AFTER']:

@@ -586,6 +586,12 @@ mod tests {
         assert!(super::Arguments::from_expanded(None, vec![0xff, 0]).is_err());
         let empty = super::Arguments::from_expanded(None, Vec::new()).unwrap();
         assert_eq!(empty.iter().count(), 0);
+        let bytes = "input\u{b}λ.obj\0input\u{c}é.obj\0".as_bytes().to_vec();
+        let literal = super::Arguments::from_expanded(None, bytes).unwrap();
+        assert_eq!(
+            literal.iter().collect::<Vec<_>>(),
+            ["input\u{b}λ.obj", "input\u{c}é.obj"]
+        );
     }
     use super::*;
 

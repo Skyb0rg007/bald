@@ -172,6 +172,7 @@ uv run --managed-python --script scripts/test-pe-coff-edges.py target/release/ba
 uv run --managed-python --script scripts/test-pe-coff-symbol-audit.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-families.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-last-ten-pe.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-correctness-new-findings.py target/release/bald || exit 1
 echo
 
 echo "== Wasm semantic regressions =="
