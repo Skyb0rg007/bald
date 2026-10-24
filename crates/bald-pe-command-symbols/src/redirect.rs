@@ -150,7 +150,7 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
         }
         for relocation in relocations {
             let at = start.checked_add(relocation * 10)? + 4;
-            if at + 4 > table {
+            if at + 4 > table && (at < strings_end || at + 4 > data.len()) {
                 return None;
             }
             if let Some(name) = targets.get(&u32_at(data, at)?) {

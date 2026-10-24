@@ -49,7 +49,11 @@ pub fn count_types(maps: &[Map], len: usize) -> Vec<u16> {
 }
 
 fn header(guid: &[u8; 16], len: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER);
+    header_with_capacity(guid, len, HEADER)
+}
+
+fn header_with_capacity(guid: &[u8; 16], len: usize, capacity: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(capacity);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&1u32.to_le_bytes());
     out.extend_from_slice(guid);
@@ -62,20 +66,36 @@ fn header(guid: &[u8; 16], len: usize) -> Vec<u8> {
 pub fn encode(guid: [u8; 16], types: &[u16], references: &[Vec<u32>]) -> [Vec<u8>; 2] {
     let mut offsets: Vec<u32> = references.iter().flatten().copied().collect();
     offsets.sort_unstable();
-    let mut globals: Vec<(u32, u32)> = Vec::new();
-    for offset in offsets {
-        match globals.last_mut() {
-            Some((last, count)) if *last == offset => *count += 1,
-            _ => globals.push((offset, 1)),
+    // Count distinct offsets for an exact allocation, even when many modules
+    // share globals. Serialize runs without a second table of counted pairs.
+    let globals = if offsets.first() == offsets.last() {
+        // Sorted endpoints prove a single run; do not rescan shared globals.
+        usize::from(!offsets.is_empty())
+    } else {
+        1 + offsets.windows(2).filter(|pair| pair[0] != pair[1]).count()
+    };
+    let capacity = globals
+        .checked_mul(8)
+        .and_then(|bytes| bytes.checked_add(HEADER))
+        .expect("PDB global use table exceeds address space");
+    let mut global_file = header_with_capacity(&guid, globals, capacity);
+    let mut append = |run: &[u32]| {
+        // The fold preserves the original checked-overflow behavior in debug.
+        let count = run.iter().fold(0u32, |count, _| count + 1);
+        let record = u64::from(run[0]) | (u64::from(count) << 32);
+        global_file.extend_from_slice(&record.to_le_bytes());
+    };
+    if globals == 1 {
+        append(&offsets);
+    } else {
+        for run in offsets.chunk_by(|a, b| a == b) {
+            append(run);
         }
     }
+    // Release reference scratch before allocating the unrelated type file.
+    drop(offsets);
     let mut type_file = header(&guid, types.len());
     type_file.extend(types.iter().flat_map(|count| count.to_le_bytes()));
-    let mut global_file = header(&guid, globals.len());
-    for (offset, count) in globals {
-        global_file.extend_from_slice(&offset.to_le_bytes());
-        global_file.extend_from_slice(&count.to_le_bytes());
-    }
     [type_file, global_file]
 }
 

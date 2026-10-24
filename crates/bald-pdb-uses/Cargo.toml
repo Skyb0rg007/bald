@@ -23,3 +23,17 @@ workspace = true
 [[bench]]
 name = "move_types"
 harness = false
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
+
+[[bench]]
+name = "encode"
+harness = false
+
+[[bench]]
+name = "encode_system"
+harness = false
