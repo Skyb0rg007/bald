@@ -67,7 +67,7 @@ pub fn numeric_end(b: &[u8], at: usize) -> Result<usize> {
         0..0x8000 => 0,
         0x8000 => 1,
         // LF_REAL16 is a 2-byte half float.
-        0x8001 | 0x8002 | 0x8011 => 2,
+        0x8001 | 0x8002 | 0x801c => 2,
         0x8003..=0x8005 => 4,
         0x8006 | 0x8009 | 0x800a | 0x801a => 8,
         0x8007 => 10,
