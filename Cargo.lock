@@ -4330,7 +4330,12 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-bumpalloc",
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
  "bald-relink-reuse",
+ "tempfile",
 ]
 
 [[package]]

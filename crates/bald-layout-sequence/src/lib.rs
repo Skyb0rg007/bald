@@ -8,17 +8,20 @@ pub fn place(
     start: u64,
     shape: &[(u64, u64)],
 ) -> Result<(u64, Vec<u64>)> {
-    let mut key = Key::default();
-    key.bytes(b"layout-sequence-v1");
-    key.bytes(domain);
-    key.word(start);
-    key.word(shape.len() as u64);
-    for &(align, size) in shape {
-        key.word(align);
-        key.word(size);
-    }
-    let key = key.finish();
-    if let Some(session) = session
+    // Only retained plans need a dependency key.
+    let reuse = session.map(|session| {
+        let mut key = Key::with_capacity(64 + shape.len() * 16);
+        key.bytes(b"layout-sequence-v1");
+        key.bytes(domain);
+        key.word(start);
+        key.word(shape.len() as u64);
+        for &(align, size) in shape {
+            key.word(align);
+            key.word(size);
+        }
+        (session, key.finish())
+    });
+    if let Some((session, key)) = reuse
         && let Some(bytes) = session.probe_plan("address-runs", key)
         && bytes.len() == shape.len().saturating_add(1).saturating_mul(8)
     {
@@ -43,7 +46,7 @@ pub fn place(
             .checked_add(size)
             .context("address layout size overflow")?;
     }
-    if let Some(session) = session {
+    if let Some((session, key)) = reuse {
         let bytes: Vec<_> = std::iter::once(end)
             .chain(addresses.iter().copied())
             .flat_map(u64::to_le_bytes)
