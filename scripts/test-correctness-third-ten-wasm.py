@@ -91,6 +91,62 @@ class ThirdTen(f.LinkingAudit):
                     out, _ = self.warm(objects, flags, f'pool-{shared}-{archive}')
                     self.assertTrue(self.execute(out, 'e.c()===e.a()+6 && e.d()===e.c()'))
 
+    def test_F173_reference_producers_and_function_remapping(self):
+        for where in ('code', 'global', 'passive', 'declarative'):
+            for imported in (False, True):
+                with self.subTest(where=where, imported=imported):
+                    flags = ['--export=result'] if where == 'code' else ['--export=value'] if where == 'global' else []
+                    provider = [] if imported else [('host', 0, b'\0\x41\x2a\x0b')]
+                    imports = [('host', 0, 'env', 'host', b'\0')] if imported else []
+                    for step, index in enumerate((0, 1, 0)):
+                        # Insert an unrelated function before the target, keeping ref.func live.
+                        funcs = ([('padding', 0, b'\0\x41\x01\x0b')] if index else []) + provider
+                        target = 0 if imported else index
+                        elements = ([b'\x05\x70\x01\xd2' + f.u(target) + b'\x0b'] if where == 'passive' else
+                                    [b'\x03\0\x01' + f.u(target)] if where == 'declarative' else [])
+                        if where == 'code':
+                            funcs += [('result', 0, b'\0\xd2' + bytes([0x80 | target, 0x80, 0x80, 0x80, 0]) + b'\x1a\x41\x2a\x0b')]
+                        obj = self.object('references', types=[g.I32_RESULT], imports=imports, functions=funcs,
+                            globals=[('value', b'\x70\0', b'\xd2' + f.u(target) + b'\x0b')] if where == 'global' else [],
+                            elements=elements, features=['reference-types'])
+                        if where == 'code':
+                            self.relocate(obj, 10, [b'\0' + f.u(len(f.u(len(funcs))) + sum(len(g.blob(body)) for _,_,body in funcs[:-1]) + 1 + 2) + f.u(0 if imported else index)])
+                        # Function operands carry the object ABI's symbol relocations.
+                        out, _ = self.warm([obj], ['--incremental', '--allow-undefined', *flags], f'refs-{where}-{imported}')
+                        expr = 'e.result()' if where == 'code' else 'e.value.value()' if where == 'global' else '42'
+                        self.assertEqual(self.execute(out, expr, '{env:{host:()=>42}}'), 42)
+                        part = self.link([obj], '-r', output='refs.o')
+                        part = self.link([part], '-r', output='refs2.o')
+                        out = self.link([part], '--allow-undefined', *flags)
+                        self.assertEqual(self.execute(out, expr, '{env:{host:()=>42}}'), 42)
+
+    def test_F175_signature_adaptation_every_call_route(self):
+        consumer = self.compile('calls', 'extern int host(void); int (*ptr)(void)=host; '
+            'int result(void){return host();} int indirect(void){return ptr();}')
+        flags = ['--export=result', '--export=indirect', '--export=host']
+        expr = ('[e.host(7), ...[e.result,e.indirect].map(f=>{try{f();return false}'
+                'catch(x){return x instanceof WebAssembly.RuntimeError}})]')
+        for weak in (False, True):
+            provider = self.compile('callee', ('__attribute__((weak)) ' if weak else '') + 'int host(int x){return x;}')
+            for reverse in (False, True):
+                inputs = [provider, consumer] if reverse else [consumer, provider]
+                for partial in (False, True):
+                    for linker in (BINARY, LLD):
+                        with self.subTest(weak=weak, reverse=reverse, partial=partial, linker=linker):
+                            old = g.BINARY
+                            try:
+                                g.BINARY = linker
+                                objects = inputs
+                                if partial:
+                                    p = self.link(inputs, '-r', output='combined.o')
+                                    objects = [self.link([p], '-r', output='combined2.o')]
+                                out = self.link(objects, *flags)
+                                self.assertEqual(self.execute(out, expr), [7, True, True])
+                                if not partial:
+                                    self.assertIn('signature mismatch', self.link(objects, *flags, '--fatal-warnings', ok=False))
+                            finally:
+                                g.BINARY = old
+
 
 
 def load_tests(loader, tests, pattern):
