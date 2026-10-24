@@ -60,8 +60,9 @@ pub fn phdr_members(
     let mut current = sc
         .commands
         .iter()
-        .find_map(|command| match command {
-            Command::Output(os) if !os.phdrs.is_empty() => Some(assigned(os)),
+        .enumerate()
+        .find_map(|(index, command)| match command {
+            Command::Output(os) if !sc.dropped(index) && !os.phdrs.is_empty() => Some(assigned(os)),
             _ => None,
         })
         .transpose()?

@@ -165,6 +165,38 @@ class Scripts(unittest.TestCase):
             result = subprocess.run([self.root / 'image'], timeout=5)
             self.assertEqual(result.returncode, 23)
 
+    def test_forward_phdr_inheritance_uses_effective_descriptions(self):
+        self.obj('data', '.data\n.quad 1\n')
+        cases = [
+            ('rejected-rw', '.drop : ONLY_IF_RW { *(.text) } :bad', 1),
+            ('rejected-ro', '.drop : ONLY_IF_RO { *(.data) } :bad', 1),
+            ('rejected-none', '.drop : ONLY_IF_RW { *(.text) } :NONE', 1),
+            ('two-rejected', '.a : ONLY_IF_RW { *(.text) } :bad '
+             '.b : ONLY_IF_RO { *(.data) } :NONE', 1),
+            # Empty active descriptions still change inheritance. NONE clears
+            # it; nonallocated descriptions participate too, as GNU ld does.
+            ('empty', '.empty : { *(.absent) } :bad', 0),
+            ('nonallocated', '.debug 0 (INFO) : { BYTE(1); } :bad', 0),
+            ('none', '.empty : { *(.absent) } :NONE', None),
+        ]
+        for name, prefix, expected in cases:
+            script = ('PHDRS { bad PT_LOAD FLAGS(6); good PT_LOAD FLAGS(5); } '
+                      'SECTIONS { . = 0x400000; ' + prefix +
+                      ' .text : { *(.text) } '
+                      '.data ALIGN(0x1000) : { *(.data) } :good }')
+            for reference in [True, False]:
+                with self.subTest(case=name, reference=reference):
+                    self.link(script, reference=reference, objects=('start.o', 'data.o'))
+                    entry = self.symbols()['_start'][0]
+                    headers = self.phdrs()
+                    owners = [i for i, p in enumerate(headers)
+                              if p[0] == 1 and p[3] <= entry < p[3] + p[6]]
+                    self.assertEqual(owners, [] if expected is None else [expected])
+                    if expected == 1:
+                        self.assertTrue(headers[1][1] & 1)
+                        result = subprocess.run([self.root / 'image'], timeout=5)
+                        self.assertEqual(result.returncode, 23)
+
     def test_Z3_5_address_align_uses_dot_not_memory_cursor(self):
         script = 'MEMORY { ram (rwx) : ORIGIN = 0x1000, LENGTH = 0x10000 } SECTIONS { . = 0x4000; .text ALIGN(0x100) : { *(.text) } .data : { *(.data) } > ram }'
         self.obj('data', '.data\n.byte 7\n')
