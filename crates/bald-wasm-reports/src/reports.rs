@@ -309,10 +309,14 @@ pub fn map(
         return Ok(());
     }
     let mut text = String::from("    Addr      Off     Size Out     In      Symbol\n");
-    let mut by_function = std::collections::HashMap::<u32, Vec<&MapSymbol>>::new();
-    for row in &symbols {
+    // Most functions have just one name. Link aliases through one shared
+    // buffer instead of allocating a separate vector for every function.
+    let mut by_function = std::collections::HashMap::<u32, usize>::new();
+    let mut function_rows = Vec::new();
+    for row in symbols.iter().rev() {
         if let Location::Function(index) = row.location {
-            by_function.entry(index).or_default().push(row);
+            let next = by_function.insert(index, function_rows.len());
+            function_rows.push((row, next.unwrap_or(usize::MAX)));
         }
     }
     let mut reader = Reader::new(bytes);
@@ -351,22 +355,22 @@ pub fn map(
                 body.blob()?;
                 let offset = (base + at) as u64;
                 let size = (body.pos - at) as u64;
-                let rows = by_function
-                    .get(&(imported_functions + index))
-                    .map_or(&[][..], Vec::as_slice);
-                if let Some(first) = rows.first() {
+                if let Some(&head) = by_function.get(&(imported_functions + index)) {
+                    let first = function_rows[head].0;
                     writeln!(
                         text,
                         "       - {offset:8x} {size:8x}         {}:({})",
                         member(&first.source),
                         first.input
                     )?;
-                    for row in rows {
+                    let mut at = head;
+                    while let Some(&(row, next)) = function_rows.get(at) {
                         writeln!(
                             text,
                             "       - {offset:8x} {size:8x}                 {}",
                             crate::metadata::display_name(&row.name, opts.demangle)
                         )?;
+                        at = next;
                     }
                 }
             }

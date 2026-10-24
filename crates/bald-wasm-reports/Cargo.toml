@@ -25,3 +25,7 @@ workspace = true
 [[bench]]
 name = "parsed"
 harness = false
+
+[[bench]]
+name = "map_rows"
+harness = false
