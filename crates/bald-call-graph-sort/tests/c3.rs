@@ -57,3 +57,55 @@ fn repeated_prepend_and_append_preserve_every_member() {
         }
     }
 }
+
+#[test]
+fn rounded_density_ties_and_saturating_merges_match_reference() {
+    let mut state = 0x0078_324a_bc91_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for count in [2, 3, 7, 32, 257] {
+        for _ in 0..100 {
+            let sizes: Vec<_> = (0..count)
+                .map(|_| match next() % 6 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 1024 * 1024,
+                    3 => (1u64 << 53) + next() % 64,
+                    4 => u64::MAX - next() % 64,
+                    _ => next() % 1024,
+                })
+                .collect();
+            let edges: Vec<_> = (0..count * 4)
+                .map(|_| Edge {
+                    from: node(next() as usize % count),
+                    to: node(next() as usize % count),
+                    weight: match next() % 5 {
+                        0 => 0,
+                        1 => u64::MAX - next() % 64,
+                        2 => (1u64 << 53) + next() % 64,
+                        3 => next() % 1024,
+                        _ => next(),
+                    },
+                })
+                .collect();
+            assert_eq!(sort(&sizes, &edges), reference::sort(&sizes, &edges));
+        }
+    }
+    // Distinct integer ratios can round to equal f64 densities: node-index
+    // tie ordering must remain exactly as in the uncached comparator.
+    for count in [32, 257, 4096] {
+        let sizes = vec![1u64 << 53; count];
+        let edges: Vec<_> = (0..count)
+            .map(|i| Edge {
+                from: node(i),
+                to: node(i),
+                weight: (1u64 << 53) + (i % 2) as u64,
+            })
+            .collect();
+        assert_eq!(sort(&sizes, &edges), reference::sort(&sizes, &edges));
+    }
+}

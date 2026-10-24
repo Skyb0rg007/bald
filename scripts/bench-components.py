@@ -412,6 +412,12 @@ GC_RANK_CASES = [
     for mode in ("generic", "popcnt")
     for shape in ("small", "sequential", "random", "zero", "last")
 ]
+C3_DENSITY_CASES = [
+    ("density", f"{count}-{shape}", iterations)
+    for count, iterations in ((0, 100000), (1, 50000), (32, 2000), (4096, 30), (65536, 5))
+    for shape in ("mixed", "chain", "self", "sparse", "zeros", "huge")
+] + [("c3", case, iterations) for case, iterations in
+     (("mixed", 10), ("chain", 50), ("isolated", 30), ("sparse", 100))]
 
 
 def sha256(path):
@@ -425,7 +431,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
-    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr", "sframe", "preview", "debug-compress", "radix", "leb-read", "codeview-replay", "fragment-live", "pdb-names", "pdb-uses", "public-update", "merge-pipeline", "export-read", "global-order", "function-names", "rel-strtab", "name-hash", "chain-build", "debug-split", "segment-order", "ar-names", "reloc-copy", "code-segments", "reloc-borrow", "pe-export-merge", "aliases", "gc-rank"), default="core")
+    parser.add_argument("--suite", choices=("core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr", "sframe", "preview", "debug-compress", "radix", "leb-read", "codeview-replay", "fragment-live", "pdb-names", "pdb-uses", "public-update", "merge-pipeline", "export-read", "global-order", "function-names", "rel-strtab", "name-hash", "chain-build", "debug-split", "segment-order", "ar-names", "reloc-copy", "code-segments", "reloc-borrow", "pe-export-merge", "aliases", "gc-rank", "c3-density"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -438,7 +444,7 @@ def main():
              "partition": PARTITION_CASES, "android": ANDROID_CASES,
              "pdb-index": PDB_INDEX_CASES, "base-reloc": BASE_RELOC_CASES,
              "leb": LEB_CASES, "export-trie": EXPORT_TRIE_CASES, "debug-names": DEBUG_NAMES_CASES, "cu-vector": CU_VECTOR_CASES,
-             "windows": WINDOW_CASES, "eh-prune": PRUNE_CASES, "msf": MSF_CASES, "unwind-graph": UNWIND_GRAPH_CASES, "gnu-cstr": GNU_CSTR_CASES, "sframe": SFRAME_CASES, "preview": PREVIEW_CASES, "debug-compress": DEBUG_COMPRESS_CASES, "radix": RADIX_CASES, "leb-read": LEB_READ_CASES, "codeview-replay": CODEVIEW_REPLAY_CASES, "fragment-live": FRAGMENT_LIVE_CASES, "pdb-names": PDB_NAMES_CASES, "pdb-uses": PDB_USES_CASES, "public-update": PUBLIC_UPDATE_CASES, "merge-pipeline": MERGE_PIPELINE_CASES, "export-read": EXPORT_READ_CASES, "global-order": GLOBAL_ORDER_CASES, "function-names": FUNCTION_NAMES_CASES, "rel-strtab": REL_STRTAB_CASES, "name-hash": NAME_HASH_CASES, "chain-build": CHAIN_BUILD_CASES, "debug-split": DEBUG_SPLIT_CASES, "segment-order": SEGMENT_ORDER_CASES, "ar-names": AR_NAMES_CASES, "reloc-copy": RELOC_COPY_CASES, "code-segments": CODE_SEGMENT_CASES, "reloc-borrow": RELOC_BORROW_CASES, "pe-export-merge": PE_EXPORT_MERGE_CASES, "aliases": ALIAS_CASES, "gc-rank": GC_RANK_CASES}[args.suite]
+             "windows": WINDOW_CASES, "eh-prune": PRUNE_CASES, "msf": MSF_CASES, "unwind-graph": UNWIND_GRAPH_CASES, "gnu-cstr": GNU_CSTR_CASES, "sframe": SFRAME_CASES, "preview": PREVIEW_CASES, "debug-compress": DEBUG_COMPRESS_CASES, "radix": RADIX_CASES, "leb-read": LEB_READ_CASES, "codeview-replay": CODEVIEW_REPLAY_CASES, "fragment-live": FRAGMENT_LIVE_CASES, "pdb-names": PDB_NAMES_CASES, "pdb-uses": PDB_USES_CASES, "public-update": PUBLIC_UPDATE_CASES, "merge-pipeline": MERGE_PIPELINE_CASES, "export-read": EXPORT_READ_CASES, "global-order": GLOBAL_ORDER_CASES, "function-names": FUNCTION_NAMES_CASES, "rel-strtab": REL_STRTAB_CASES, "name-hash": NAME_HASH_CASES, "chain-build": CHAIN_BUILD_CASES, "debug-split": DEBUG_SPLIT_CASES, "segment-order": SEGMENT_ORDER_CASES, "ar-names": AR_NAMES_CASES, "reloc-copy": RELOC_COPY_CASES, "code-segments": CODE_SEGMENT_CASES, "reloc-borrow": RELOC_BORROW_CASES, "pe-export-merge": PE_EXPORT_MERGE_CASES, "aliases": ALIAS_CASES, "gc-rank": GC_RANK_CASES, "c3-density": C3_DENSITY_CASES}[args.suite]
     names = sorted({name for name, _, _ in cases})
     binaries = {
         arm: {name: (directory / name).resolve() for name in names}

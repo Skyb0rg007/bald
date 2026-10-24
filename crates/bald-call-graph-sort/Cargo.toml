@@ -17,3 +17,7 @@ workspace = true
 [[bench]]
 name = "cdsort"
 harness = false
+
+[[bench]]
+name = "density"
+harness = false

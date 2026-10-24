@@ -17,6 +17,8 @@
 
 pub mod cdsort;
 
+use std::num::NonZeroU64;
+
 /// One call, with its measured count.
 #[derive(Clone, Copy)]
 pub struct Edge {
@@ -65,7 +67,10 @@ struct Cluster {
     weight: u64,
     /// The heaviest single call into this cluster's first section, and where
     /// it came from.
-    best_pred: Option<(NodeId, u64)>,
+    // A candidate edge always has positive weight; its niche pays for the
+    // cached density without growing the 64-byte cluster on 64-bit hosts.
+    best_pred: Option<(NodeId, NonZeroU64)>,
+    density: f64,
     /// The incoming weight this section had before any merging, which is
     /// what "a real share" is measured against.
     initial_weight: u64,
@@ -75,7 +80,7 @@ struct Cluster {
 
 impl Cluster {
     fn density(&self) -> f64 {
-        density(self.weight, self.size)
+        self.density
     }
 }
 
@@ -113,6 +118,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
             size,
             weight: 0,
             best_pred: None,
+            density: 0.0,
             initial_weight: 0,
             merged: true,
         })
@@ -126,15 +132,21 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         // but is no candidate predecessor.
         let to = &mut clusters[edge.to.index()];
         to.weight = to.weight.saturating_add(edge.weight);
-        if edge.from == edge.to || edge.weight == 0 {
+        if edge.from == edge.to {
             continue;
         }
-        if to.best_pred.is_none_or(|(_, w)| edge.weight > w) {
-            to.best_pred = Some((edge.from, edge.weight));
+        let Some(weight) = NonZeroU64::new(edge.weight) else {
+            continue;
+        };
+        if to.best_pred.is_none_or(|(_, w)| weight > w) {
+            to.best_pred = Some((edge.from, weight));
         }
     }
     for c in &mut clusters {
         c.initial_weight = c.weight;
+        if !c.merged {
+            c.density = density(c.weight, c.size);
+        }
     }
 
     // Union-find over cluster leaders: every later edge into a merged member
@@ -169,7 +181,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         }
         // A call that accounts for a tenth of what reaches this section is
         // not what the section is for.
-        if u128::from(weight) * 10 <= u128::from(clusters[node.index()].initial_weight) {
+        if u128::from(weight.get()) * 10 <= u128::from(clusters[node.index()].initial_weight) {
             continue;
         }
         let (size, weight_sum) = (
@@ -195,6 +207,8 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         target.tail = tail;
         target.size = size;
         target.weight = weight_sum;
+        target.density = new_density;
+        clusters[this.index()].density = 0.0;
         clusters[this.index()].merged = true;
         clusters[this.index()].size = 0;
         clusters[this.index()].weight = 0;
@@ -224,6 +238,14 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn density_cache_does_not_grow_cluster_records() {
+        assert_eq!(std::mem::size_of::<Cluster>(), 64);
+        assert_eq!(std::mem::size_of::<Option<(NodeId, u64)>>(), 24);
+        assert_eq!(std::mem::size_of::<Option<(NodeId, NonZeroU64)>>(), 16);
+    }
 
     fn node(value: usize) -> NodeId {
         NodeId::from_usize_unchecked(value)
