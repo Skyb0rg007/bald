@@ -48,3 +48,45 @@ pub fn refresh(
     writes.push((at as u64, bytes[at..].to_vec()));
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::refresh;
+    use bald_wasm_binary::build_id::BuildId;
+    use std::io::{Seek as _, SeekFrom, Write as _};
+
+    #[test]
+    fn refresh_matches_fresh_hashes_and_declines_incompatible_tails() {
+        let path = std::env::temp_dir().join(format!("bald-build-id-{}", std::process::id()));
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        for id in [BuildId::Fast, BuildId::Sha1] {
+            let mut bytes = b"\0asm\x01\0\0\0original-body".to_vec();
+            let body_len = bytes.len();
+            id.append(&mut bytes).unwrap();
+            file.set_len(0).unwrap();
+            file.seek(SeekFrom::Start(0)).unwrap();
+            file.write_all(&bytes).unwrap();
+            let mut writes = vec![(8, b"modified-body".to_vec())];
+            refresh(&id, &mut file, &mut writes, bytes.len() as u64).unwrap();
+            for (at, value) in writes {
+                bytes[at as usize..at as usize + value.len()].copy_from_slice(&value);
+            }
+            let mut fresh = bytes[..body_len].to_vec();
+            id.append(&mut fresh).unwrap();
+            assert_eq!(bytes, fresh);
+            // A plausible length alone cannot authorize writing another tail.
+            file.seek(SeekFrom::Start(0)).unwrap();
+            file.write_all(&vec![0; bytes.len()]).unwrap();
+            let mut writes = Vec::new();
+            assert!(refresh(&id, &mut file, &mut writes, bytes.len() as u64).is_err());
+            assert!(writes.is_empty());
+        }
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+}

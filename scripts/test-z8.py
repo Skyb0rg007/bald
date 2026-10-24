@@ -145,6 +145,50 @@ class Z8(unittest.TestCase):
         self.run_tool([self.root / 'bald', 'input.o', '-o', 'out', *definitions])
         self.assertEqual(self.symbol('a0'), count + 7)
 
+    def test_branching_assignment_probes(self):
+        # Shared descendants must stay linear and preserve movability even when
+        # the absolute and section-relative seeds have the same numeric value.
+        self.obj('ptr', '.data\n.globl ptr\nptr: .quad a0\n')
+        for count in [32, 256, 2048]:
+            for seed in ['0x10000', '_start']:
+                graph = ''.join(f'a{i} = a{i+1} + (a{i+1} - a{i+1});' for i in range(count))
+                self.script(graph + f'a{count} = {seed}; '
+                            'PROVIDE(unused = missing / 0); '
+                            'chosen = 1 ? a0 : missing; '
+                            'SECTIONS { .text 0x10000 : { *(.text) } .data : { *(.data) } }')
+                for linker in [self.root / 'bald', self.root / 'ld.lld']:
+                    self.link(linker, '-pie', 'ptr.o', timeout=15)
+                    self.assertEqual(self.symbol('a0'), 0x10000)
+                    self.assertEqual(self.symbol('chosen'), 0x10000)
+                    self.assertEqual('RELATIVE' in self.read('-rW'), seed == '_start')
+        self.script('a0 = a1; a1 = a0; SECTIONS { .text : { *(.text) } }')
+        for linker in [GNU, LLD, self.root / 'bald', self.root / 'ld.lld']:
+            failed = self.link(linker, 'ptr.o', success=False, timeout=15)
+            # Both references accept this converged zero-valued cycle. Check
+            # bounded termination rather than inventing a rejection policy.
+            if failed.returncode == 0:
+                self.assertEqual(self.symbol('a0'), 0)
+
+    def test_partial_seed_changes_provenance_without_changing_value(self):
+        self.obj('ptr', '.data\n.globl ptr\nptr: .quad a0\n')
+        graph = ''.join(f'a{i}=a{i+1}+(a{i+1}-a{i+1});' for i in range(64))
+        self.script(graph + 'a64=seed; SECTIONS { .seedtext 0x10000 : { *(.seedtext) } '
+                    '.text 0x20000 : { *(.text) } .data 0x21000 : { *(.data) } }')
+        for linker in [self.root / 'bald', self.root / 'ld.lld']:
+            for movable in [False, True, False]:
+                self.obj('seed', '.globl seed\n' +
+                         ('.section .seedtext,"ax",@progbits\nseed: ret\n' if movable
+                          else '.set seed,0x10000\n'))
+                self.run_tool([linker, '-r', 'seed.o', '-o', 'partial.o'])
+                self.env['BALD_CACHE'] = str(self.root / (linker.name + '-graph-cache'))
+                self.link(linker, '-pie', '--incremental', 'partial.o', 'ptr.o')
+                warm = (self.root / 'out').read_bytes()
+                self.assertEqual(self.symbol('a0'), 0x10000)
+                self.assertEqual('RELATIVE' in self.read('-rW'), movable)
+                self.env['BALD_CACHE'] = '0'
+                self.link(linker, '-pie', '--incremental', 'partial.o', 'ptr.o')
+                self.assertEqual(warm, (self.root / 'out').read_bytes())
+
     def test_8_discard_dynamic_binds_locally(self):
         self.obj('pointer', '.data\n.globl foo,ptr\nfoo: .quad 42\nptr: .quad foo\n')
         self.script('SECTIONS { .data : { *(.data) } /DISCARD/ : { *(.dynamic) } }')

@@ -147,6 +147,7 @@ pub fn load<'link>(
         objects: state.objects,
         dylib_paths: state.dylibs,
         target_cputype,
+        target_subtype: target.1,
         explicit_dylibs,
         lto_objects: state.lto_objects,
         lto_emitted: state.lto_emitted,
@@ -207,6 +208,9 @@ fn dylib_first_exporters<'link>(
         inputs,
         objects: &state.objects,
         target_cputype,
+        target_subtype: macho_target_cputype(options.arch.as_deref(), &[])
+            .1
+            .or_else(|| state.objects.first().map(|object| object.cpusubtype)),
         platform: options.platform_version.0,
         min_os: options.platform_version.1,
         export_patterns: &[],
@@ -455,9 +459,7 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
             whole,
         } => {
             state.objects.extend(forced);
-            state
-                .archive_members
-                .extend(members.into_iter().map(ArchiveMember::Parsed));
+            state.archive_members.extend(members);
             if whole {
                 state.bitcode.extend(
                     bitcode
@@ -476,9 +478,7 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
         LoadedInput::WholeArchive(members) => state.objects.extend(members),
         LoadedInput::ObjcArchive(objc, rest) => {
             state.objects.extend(objc);
-            state
-                .archive_members
-                .extend(rest.into_iter().map(ArchiveMember::Parsed));
+            state.archive_members.extend(rest);
         }
     }
 }

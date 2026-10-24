@@ -292,21 +292,36 @@ pub fn load_archive<'link>(
                 .map(|member| ArchiveMember::scan(member.name.to_string(), member.data)),
         )?));
     }
-    let parsed = par_collect_ok(macho.into_par_iter().map(|member| {
-        macho_input::parse_bytes(member.name.to_string(), member.data)
-            .map_err(bald_error::Error::into_anyhow)
-    }))?;
-
+    // Retain the eager fast path for valid dense archives. Failed members
+    // can still supply lazy names, but demanded/forced providers must parse.
+    let parsed =
+        par_collect_ok(macho.into_par_iter().map(|member| {
+            match macho_input::parse_bytes(member.name.to_string(), member.data) {
+                Ok(object) => Ok(ArchiveMember::Parsed(object)),
+                Err(error) => {
+                    if whole_archive || (objc_load && has_objc_sections(member.data)?) {
+                        return Err(error.into_anyhow());
+                    }
+                    ArchiveMember::scan(member.name.to_string(), member.data)
+                }
+            }
+        }))?;
+    let (forced, members) = if whole_archive || objc_load {
+        let mut forced = Vec::new();
+        let mut members = Vec::new();
+        for member in parsed {
+            match member {
+                ArchiveMember::Parsed(object) if whole_archive || has_objc_definitions(&object) => {
+                    forced.push(object);
+                }
+                other => members.push(other),
+            }
+        }
+        (forced, members)
+    } else {
+        (Vec::new(), parsed)
+    };
     if !bitcode.is_empty() {
-        // Native selection obeys the same force-load policy even when an
-        // archive also contains bitcode; only the latter needs LTO selection.
-        let (forced, members) = if whole_archive {
-            (parsed, Vec::new())
-        } else if objc_load {
-            parsed.into_iter().partition(has_objc_definitions)
-        } else {
-            (Vec::new(), parsed)
-        };
         return Ok(LoadedInput::ArchiveBitcode {
             forced,
             members,
@@ -315,15 +330,12 @@ pub fn load_archive<'link>(
         });
     }
     if whole_archive {
-        return Ok(LoadedInput::WholeArchive(parsed));
+        return Ok(LoadedInput::WholeArchive(forced));
     }
     if objc_load {
-        let (objc, rest) = parsed.into_iter().partition(has_objc_definitions);
-        return Ok(LoadedInput::ObjcArchive(objc, rest));
+        return Ok(LoadedInput::ObjcArchive(forced, members));
     }
-    Ok(LoadedInput::Archive(
-        parsed.into_iter().map(ArchiveMember::Parsed).collect(),
-    ))
+    Ok(LoadedInput::Archive(members))
 }
 
 /// -ObjC extracts class and category definitions, and Swift code (any
@@ -336,4 +348,30 @@ fn has_objc_definitions(object: &macho_input::MachoObject<'_>) -> bool {
             "__objc_classlist" | "__objc_catlist"
         ) || (section.segname == "__TEXT" && section.sectname.starts_with("__swift"))
     })
+}
+
+// Only needed when full parsing failed: decide whether -ObjC selected the
+// corrupt provider without interpreting its relocations. Bounds-check every
+// section against its owning command, not the rest of the file.
+fn has_objc_sections(data: &[u8]) -> Result<bool> {
+    use bald_macho_read::{command_iter, read_at};
+    use bald_macho_types::{LC_SEGMENT_64, MachHeader64, Section64, SegmentCommand64};
+    let header: MachHeader64 = read_at(data, 0, "Mach-O header")?;
+    for (_, command, bytes) in command_iter(data, &header)? {
+        if command.cmd != LC_SEGMENT_64 {
+            continue;
+        }
+        let segment: SegmentCommand64 = read_at(bytes, 0, "segment")?;
+        for i in 0..segment.nsects as usize {
+            let section: Section64 = read_at(bytes, 72 + i * 80, "section")?;
+            let end = section.sectname.iter().position(|&b| b == 0).unwrap_or(16);
+            let name = &section.sectname[..end];
+            if matches!(name, b"__objc_classlist" | b"__objc_catlist")
+                || (section.segname.starts_with(b"__TEXT\0") && name.starts_with(b"__swift"))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }

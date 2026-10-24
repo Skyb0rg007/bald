@@ -30,3 +30,6 @@ bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-args = { path = "../bald-args" }

@@ -9,7 +9,7 @@ use std::path::Path;
 mod tbd_v5;
 use bald_macho_tbd_syntax::{matches_platform, matches_target, tbd_list, tbd_records, tbd_unquote};
 
-use bald_macho_fat::{fat_slice, is_fat};
+use bald_macho_fat::{fat_slice_for, is_fat};
 use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_string_table};
 use bald_macho_types::{
     DyldInfoCommand, DylibCommand, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, LC_DYLD_EXPORTS_TRIE,
@@ -76,8 +76,14 @@ fn parse_dotted(v: &str) -> Option<u32> {
     Some((major << 16) | (minor << 8) | patch)
 }
 
-pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> bald_error::Result<MachoDylib> {
-    parse_dylib_bytes_impl(name, whole, cputype, false).with_kind(ErrorKind::MalformedInput)
+pub fn parse_dylib_bytes(
+    name: &str,
+    whole: &[u8],
+    cputype: i32,
+    subtype: Option<i32>,
+) -> bald_error::Result<MachoDylib> {
+    parse_dylib_bytes_impl(name, whole, cputype, subtype, false)
+        .with_kind(ErrorKind::MalformedInput)
 }
 
 /// `parse_dylib_bytes` for the executable a `-bundle_loader` binds to.
@@ -85,16 +91,17 @@ pub fn parse_loader_bytes(
     name: &str,
     whole: &[u8],
     cputype: i32,
+    subtype: Option<i32>,
 ) -> bald_error::Result<MachoDylib> {
-    parse_dylib_bytes_impl(name, whole, cputype, true).with_kind(ErrorKind::MalformedInput)
+    parse_dylib_bytes_impl(name, whole, cputype, subtype, true).with_kind(ErrorKind::MalformedInput)
 }
 
 /// A binary dylib's `LC_RPATH` entries, unexpanded; none for a text stub
 /// or anything unreadable. Only a re-export that is not found otherwise
 /// needs them, so they are read on that miss rather than with the exports.
-pub fn rpaths(whole: &[u8], cputype: i32) -> Vec<String> {
+pub fn rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>) -> Vec<String> {
     let data = if is_fat(whole) {
-        fat_slice("", whole, cputype).unwrap_or(&[])
+        fat_slice_for("", whole, cputype, subtype).unwrap_or(&[])
     } else {
         whole
     };
@@ -125,10 +132,11 @@ fn parse_dylib_bytes_impl(
     name: &str,
     whole: &[u8],
     cputype: i32,
+    subtype: Option<i32>,
     executable: bool,
 ) -> Result<MachoDylib> {
     let data = if is_fat(whole) {
-        fat_slice(name, whole, cputype)?
+        fat_slice_for(name, whole, cputype, subtype)?
     } else {
         whole
     };

@@ -183,26 +183,27 @@ impl IncrState {
         let mut users = vec![0u32; globals_sorted.len()];
         let mut defines: Vec<Vec<u32>> = vec![Vec::new(); self.objects.len()];
         // How many objects hold a weak copy of each, and a visible one;
-        // each object's copies, as entries.
+        // serialize their copies once, retaining just the per-object counts.
         let mut copies = vec![(0u32, 0u32); globals_sorted.len()];
-        let mut held: Vec<Vec<u32>> = Vec::with_capacity(self.objects.len());
+        let mut weak_copies = Vec::new();
+        let mut held_counts = Vec::with_capacity(self.objects.len());
         for object in &self.objects {
             for name in &object.refs {
                 if let Some(&index) = index_of.get(name.as_str()) {
                     users[index as usize] += 1;
                 }
             }
-            held.push(
-                (object.weak_copies.iter())
-                    .filter_map(|(name, hidden)| {
-                        let index = *index_of.get(name.as_str())?;
-                        let count = &mut copies[index as usize];
-                        count.0 += 1;
-                        count.1 += u32::from(!hidden);
-                        Some(if *hidden { index | HIDDEN_COPY } else { index })
-                    })
-                    .collect(),
-            );
+            let start = weak_copies.len() / WEAK_COPY;
+            for entry in (object.weak_copies.iter()).filter_map(|(name, hidden)| {
+                let index = *index_of.get(name.as_str())?;
+                let count = &mut copies[index as usize];
+                count.0 += 1;
+                count.1 += u32::from(!hidden);
+                Some(if *hidden { index | HIDDEN_COPY } else { index })
+            }) {
+                weak_copies.extend_from_slice(&entry.to_le_bytes());
+            }
+            held_counts.push(weak_copies.len() / WEAK_COPY - start);
         }
         let mut globals = Vec::with_capacity(self.globals.len() * GLOBAL);
         for (index, global) in globals_sorted.iter().enumerate() {
@@ -272,8 +273,9 @@ impl IncrState {
         let mut defs = Vec::new();
         let mut import_refs = Vec::new();
         let mut has_weak_import_refs = false;
-        let mut weak_copies = Vec::new();
-        for ((object, defined), held) in self.objects.iter().zip(&defines).zip(&held) {
+        let mut copy_at = 0usize;
+        for ((object, defined), &copy_count) in self.objects.iter().zip(&defines).zip(&held_counts)
+        {
             objects.extend_from_slice(&name(&object.name));
             objects.extend_from_slice(&((atoms.len() / ATOM) as u32).to_le_bytes());
             objects.extend_from_slice(&(object.atoms.len() as u32).to_le_bytes());
@@ -301,11 +303,9 @@ impl IncrState {
             objects.extend_from_slice(
                 &((import_refs.len() / IMPORT_REF - start) as u32).to_le_bytes(),
             );
-            objects.extend_from_slice(&((weak_copies.len() / WEAK_COPY) as u32).to_le_bytes());
-            objects.extend_from_slice(&(held.len() as u32).to_le_bytes());
-            for entry in held {
-                weak_copies.extend_from_slice(&entry.to_le_bytes());
-            }
+            objects.extend_from_slice(&(copy_at as u32).to_le_bytes());
+            objects.extend_from_slice(&(copy_count as u32).to_le_bytes());
+            copy_at += copy_count;
             objects.extend_from_slice(
                 &((selectors.len() / selector_refs::WIDTH) as u32).to_le_bytes(),
             );
