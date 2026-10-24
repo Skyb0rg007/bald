@@ -24,3 +24,6 @@ workspace = true
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-lto-input-fd = { path = "../bald-lto-input-fd" }
 libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
