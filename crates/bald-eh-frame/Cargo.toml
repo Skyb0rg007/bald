@@ -25,5 +25,12 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 
+[dev-dependencies]
+bald-test-support-eh-frame = { path = "../bald-test-support-eh-frame" }
+
+[[bench]]
+name = "cie_owners"
+harness = false
+
 [lints]
 workspace = true

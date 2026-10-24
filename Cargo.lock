@@ -926,6 +926,7 @@ dependencies = [
  "bald-rayon",
  "bald-reloc-records",
  "bald-resolve-types",
+ "bald-test-support-eh-frame",
  "rustc-hash",
 ]
 
@@ -11178,6 +11179,19 @@ name = "bald-test-support-dynamic"
 version = "1.0.0"
 dependencies = [
  "bald-test-support-base",
+]
+
+[[package]]
+name = "bald-test-support-eh-frame"
+version = "1.0.0"
+dependencies = [
+ "bald-args-diagnostics",
+ "bald-input-parse",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+ "bald-resolve-types",
 ]
 
 [[package]]
