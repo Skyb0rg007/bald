@@ -102,3 +102,37 @@ fn implicit_and_explicit_cu_attributes_merge_identically() {
         assert_eq!(make(true), make(false));
     }
 }
+
+#[test]
+fn bucket_masks_keep_order_across_power_boundaries_and_hash_collisions() {
+    for count in [0usize, 1, 2, 3, 4, 7, 8, 9, 31, 32, 33, 255, 256, 257, 1023] {
+        let storage: Vec<Vec<u8>> = (0..count).map(|i| i.to_le_bytes().to_vec()).collect();
+        for endian in [Endian::Little, Endian::Big] {
+            let make = || Index {
+                units: vec![0],
+                names: storage
+                    .iter()
+                    .enumerate()
+                    .map(|(i, bytes)| Name {
+                        bytes,
+                        string: i as u32 * 16,
+                        hash: match i % 5 {
+                            0 => 0,
+                            1 => u32::MAX,
+                            2 => (i as u32).wrapping_mul(0x9e37_79b9),
+                            3 => 1 << 31,
+                            _ => i as u32,
+                        },
+                        entries: Vec::new(),
+                    })
+                    .collect(),
+                ..Index::default()
+            };
+            assert_eq!(
+                write::index(make(), endian).unwrap(),
+                reference::index(make(), endian).unwrap(),
+                "{count} {endian:?}"
+            );
+        }
+    }
+}

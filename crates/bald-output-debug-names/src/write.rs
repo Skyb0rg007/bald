@@ -110,11 +110,13 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     let buckets = name_count
         .checked_next_power_of_two()
         .context("too many .debug_names buckets")?;
+    // Bucket count is a nonzero power of two; mask rather than divide in the sort.
+    let bucket_mask = buckets - 1;
     let mut order: Vec<usize> = (0..index.names.len()).collect();
     order.sort_by(|&a, &b| {
         let a = &index.names[a];
         let b = &index.names[b];
-        (a.hash % buckets, a.hash, a.bytes).cmp(&(b.hash % buckets, b.hash, b.bytes))
+        (a.hash & bucket_mask, a.hash, a.bytes).cmp(&(b.hash & bucket_mask, b.hash, b.bytes))
     });
     let mut size = 0usize;
     let mut offsets = vec![None; index.entries.len()];
@@ -177,7 +179,7 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     }
     let mut starts = vec![0u32; buckets as usize];
     for (row, &name) in order.iter().enumerate() {
-        let bucket = (index.names[name].hash % buckets) as usize;
+        let bucket = (index.names[name].hash & bucket_mask) as usize;
         if starts[bucket] == 0 {
             starts[bucket] = row as u32 + 1;
         }
