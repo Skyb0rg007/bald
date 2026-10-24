@@ -16,3 +16,18 @@ workspace = true
 [[bench]]
 name = "named_members"
 harness = false
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
+
+[[bench]]
+name = "indexes"
+harness = false
+
+[[bench]]
+name = "indexes_system"
+harness = false
