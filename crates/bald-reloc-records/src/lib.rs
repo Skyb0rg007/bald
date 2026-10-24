@@ -126,7 +126,10 @@ impl<'a> Relocations<'a> {
     }
 
     pub fn to_vec(self) -> Vec<Rela> {
-        self.iter().collect()
+        match self {
+            Self::Full(rows) => rows.to_vec(),
+            Self::Compact(rows) => rows.iter().map(|row| row.decode()).collect(),
+        }
     }
 
     pub fn split_at(self, mid: usize) -> (Self, Self) {

@@ -107,3 +107,59 @@ fn native_borrowing_and_both_iterator_forms_preserve_order_and_bounds() {
         assert!(std::panic::catch_unwind(|| view.slice(0..full.len() + 1)).is_err());
     }
 }
+
+#[test]
+fn materialized_tables_preserve_fields_and_own_their_storage() {
+    let mut state = 0x0078_324a_bc91_u64;
+    for count in [0usize, 1, 2, 31, 32, 257, 65536] {
+        for wide in [false, true] {
+            let full: Vec<_> = (0..count)
+                .map(|i| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    Rela {
+                        r_offset: if wide { state } else { u64::from(state as u32) },
+                        r_info: state.rotate_left(17),
+                        r_addend: if wide {
+                            if i.is_multiple_of(2) {
+                                i64::MIN
+                            } else {
+                                i64::MAX
+                            }
+                        } else {
+                            i64::from(state as i32)
+                        },
+                    }
+                })
+                .collect();
+            let compact: Vec<_> = if wide {
+                Vec::new()
+            } else {
+                full.iter()
+                    .map(|&row| CompactRela::encode(row).unwrap())
+                    .collect()
+            };
+            for view in [Relocations::Full(&full), Relocations::Compact(&compact)] {
+                if wide && view.is_compact() {
+                    continue;
+                }
+                for range in [0..count, 0..0, count / 2..count, count / 2..count / 2] {
+                    let mut copied = view.slice(range.clone()).to_vec();
+                    assert_eq!(
+                        copied.iter().copied().map(fields).collect::<Vec<_>>(),
+                        full[range.clone()]
+                            .iter()
+                            .copied()
+                            .map(fields)
+                            .collect::<Vec<_>>()
+                    );
+                    if let Some(first) = copied.first_mut() {
+                        first.r_offset ^= u64::MAX;
+                        assert_eq!(fields(view.at(range.start)), fields(full[range.start]));
+                    }
+                }
+            }
+        }
+    }
+}

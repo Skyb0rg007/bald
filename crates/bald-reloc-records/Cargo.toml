@@ -12,3 +12,7 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "copy"
+harness = false
