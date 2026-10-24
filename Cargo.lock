@@ -811,10 +811,12 @@ dependencies = [
  "anyhow",
  "bald-ar",
  "bald-binary-read",
+ "bald-bumpalloc",
  "bald-error",
  "bald-input-name",
  "bald-test-support-codecs",
  "memchr",
+ "mold-mimalloc-sys",
  "rustc-hash",
 ]
 
