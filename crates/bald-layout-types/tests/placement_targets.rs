@@ -55,6 +55,7 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         - 2 * std::mem::size_of::<Option<OutputSectionId>>()
         - 2 * std::mem::size_of::<Option<Vec<u8>>>() // init/fini names became symbols
         + std::mem::size_of::<Option<Box<bald_got_types::GotAddends>>>()
+        + std::mem::size_of::<Vec<(bald_input_types::DynamicSymbolId, bald_elf_abi::Sym)>>() // sparc_registers
         + std::mem::size_of::<DynamicPlt>()
         - std::mem::size_of::<Option<PltSections>>()
         - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>(); // icf_folded
