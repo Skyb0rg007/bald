@@ -1,4 +1,4 @@
-#![cfg(all(unix, feature = "lto"))]
+#![cfg(all(target_os = "linux", feature = "lto"))]
 use bald_lto::{InputFdPolicy, LtoPlugin};
 use std::process::Command;
 

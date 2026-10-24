@@ -473,6 +473,7 @@ fn build_common_args<'arg>(
         print_version: _,
         shared_seen: _,
         lld: _,
+        relocatable_seen: _,
     } = state;
     CommonArgs {
         inputs,

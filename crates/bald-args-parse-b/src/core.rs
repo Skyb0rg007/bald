@@ -43,8 +43,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--enable-non-contiguous-regions-warnings" => bail!(
             "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
         ),
-        // GNU ld 2.42 links the same ELF objects with and without it: two
-        // equal absolute definitions stay one, unequal ones collide.
+        // GNU ld 2.42 links the same ELF objects with and without it: two equal absolute definitions stay one, unequal ones collide.
         "--disable-multiple-abs-defs" => {}
         // GNU ld's warning for each output section an input's alignment
         // moved: a report on its own layout, which bald does not write.
@@ -212,9 +211,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ELF -Ur is -r: CONSTRUCTORS places no a.out constructor lists here.
         "-r" | "--relocatable" | "-i" | "-Ur" => {
             if !state.common.lld && (state.common.shared || state.elf_layout.pie) {
-                bail!("-r cannot be combined with -shared or -pie");
+                bail!("-r and -shared/-pie may not be used together");
             }
             state.common.relocatable = true;
+            state.common.relocatable_seen = true;
         }
         "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
         "--defsym" => push_defsym(

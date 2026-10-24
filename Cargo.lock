@@ -7720,6 +7720,7 @@ name = "bald-pdb-globals"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
  "bald-codeview-types",
  "bald-pdb-index",
  "bald-pdb-model",
