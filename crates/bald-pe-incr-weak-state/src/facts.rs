@@ -31,6 +31,7 @@ impl Owner {
     pub fn parse(object: &CoffObject<'_>, owner: u32, rank: u64) -> Option<Self> {
         let mut fixed = Key::default();
         fixed.bytes(b"pe-fixed-public-weak-owner-v1");
+        let keys = std::cell::OnceCell::new();
         let mut declarations = Vec::new();
         let mut public = BTreeMap::<u128, Key>::new();
         for (i, symbol) in object.symbols.iter().enumerate() {
@@ -68,8 +69,10 @@ impl Owner {
                 {
                     return None;
                 }
-                let roles = vec![None; object.sections.len()];
-                let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
+                let keys = keys.get_or_init(|| {
+                    let roles = vec![None; object.sections.len()];
+                    bald_pe_incr_model::keys::section_keys(object, &roles)
+                });
                 Source::Section {
                     section: name_key(keys.get(si)?),
                     offset: target.value,
@@ -110,6 +113,7 @@ impl Owner {
                 candidate,
             });
         }
+        drop(keys);
         Some(Self {
             digest: bald_pe_write_plan::coff_content_digest(object),
             fixed: fixed.finish(),
@@ -170,4 +174,13 @@ impl Owner {
             declarations,
         })
     }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[test]
+#[ignore = "manual component benchmark; input supplied by bench-weak-owner.py"]
+fn bench_owner_facts() {
+    let data = bald_bench_support::component::input();
+    let object = CoffObject::parse("component", &data).unwrap();
+    bald_bench_support::component::run(|| Owner::parse(&object, 0, 0).unwrap().encode());
 }
