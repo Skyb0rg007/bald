@@ -195,9 +195,11 @@ pub fn build(
         let mut i = segment_start;
         while i < fixup_cursor {
             let page = (fixups[i].offset - seg.offset) / page_size;
-            // Every fixup on this page, in order.
+            // Sorted offsets need only an upper bound. Saturation also covers
+            // a final page whose mathematical end is beyond u64::MAX.
+            let page_last = (seg.offset + page * page_size).saturating_add(page_size - 1);
             let mut j = i;
-            while j < fixup_cursor && (fixups[j].offset - seg.offset) / page_size == page {
+            while j < fixup_cursor && fixups[j].offset <= page_last {
                 j += 1;
             }
             let first = fixups[i].offset - seg.offset - page * page_size;

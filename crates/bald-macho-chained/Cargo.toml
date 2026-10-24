@@ -14,3 +14,7 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "chains"
+harness = false
