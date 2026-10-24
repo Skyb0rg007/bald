@@ -34,3 +34,10 @@ harness = false
 [[bench]]
 name = "parse"
 harness = false
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
+[[bench]]
+name = "gsi_parse"
+harness = false
