@@ -329,6 +329,37 @@ class ThirdTen(f.LinkingAudit):
         self.relocate(obj,'offsets',[b'\11\1\0\0'])
         self.link([obj],ok=False)
 
+    def test_F175_archive_selection_and_warm_signature_changes(self):
+        consumer=self.compile('warm-caller','extern int host(void); int (*ptr)(void)=host; '
+            'int result(void){return host();} int indirect(void){return ptr();}')
+        flags=['--incremental','--export=result','--export=indirect','--export=host']
+        for step,mismatch in enumerate((False,True,False,True)):
+            provider=self.compile('warm-provider','int host('+('int x' if mismatch else 'void')+') {return '+('x' if mismatch else '42')+';}')
+            lib=self.dir/'provider.a'
+            self.tool('llvm-ar','rcs',lib,provider)
+            out,_=self.warm([consumer,lib],flags,'signature-history')
+            if mismatch:
+                expr='[e.result,e.indirect].every(f=>{try{f();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})'
+                self.assertTrue(self.execute(out,expr))
+            else:
+                self.assertEqual(self.execute(out,'[e.result(),e.indirect()]'),[42,42])
+
+    def test_F178_failed_warm_kind_edits_preserve_the_previous_module(self):
+        good=self.object('good',types=[g.I32_RESULT],imports=[('same',0,'env','same',b'\0')])
+        bad=self.object('bad',imports=[('same',2,'env','same',b'\x7f\0')])
+        out=self.dir/'warm.wasm'
+        env=dict(os.environ,BALD_CACHE=str(self.dir/'cache'))
+        cmd=[BINARY,'--no-entry','--allow-undefined','--no-gc-sections',str(good),'-o',str(out)]
+        self.tool(*cmd,env=env)
+        before=out.read_bytes()
+        p=subprocess.run([*cmd,str(bad)],env=env,capture_output=True,text=True)
+        self.assertNotEqual(p.returncode,0)
+        self.assertIn('symbol kind mismatch',p.stderr)
+        self.assertEqual(out.read_bytes(),before)
+        self.tool(*cmd,env=env)
+        self.assertEqual(out.read_bytes(),before)
+        self.assertTrue(self.execute(out,'true','{env:{same:()=>42}}'))
+
 
 def load_tests(loader, tests, pattern):
     return unittest.TestSuite(ThirdTen(n) for n in ThirdTen.__dict__ if n.startswith('test_') and (not loader.testNamePatterns or any(__import__('fnmatch').fnmatch(n, p) for p in loader.testNamePatterns)))
