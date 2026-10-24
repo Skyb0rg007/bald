@@ -431,14 +431,16 @@ impl Arguments {
         let mut spans = Vec::new();
         let mut index = 0;
         while index < bytes.len() {
-            while index < bytes.len() && response_whitespace(bytes[index]) {
+            while index < bytes.len() && windows_response_whitespace(bytes[index]) {
                 index += 1;
             }
             if index == bytes.len() {
                 break;
             }
             let start = index;
-            while index < bytes.len() && !response_whitespace(bytes[index]) && bytes[index] != b'"'
+            while index < bytes.len()
+                && !windows_response_whitespace(bytes[index])
+                && bytes[index] != b'"'
             {
                 index += 1;
             }
@@ -449,7 +451,7 @@ impl Arguments {
             index = start;
             let decoded_start = self.decoded.len();
             let mut quoted = false;
-            while index < bytes.len() && (quoted || !response_whitespace(bytes[index])) {
+            while index < bytes.len() && (quoted || !windows_response_whitespace(bytes[index])) {
                 let slash_start = index;
                 while index < bytes.len() && bytes[index] == b'\\' {
                     index += 1;
@@ -468,7 +470,8 @@ impl Arguments {
                     }
                 } else {
                     self.decoded.extend_from_slice(&bytes[slash_start..index]);
-                    if index < bytes.len() && (quoted || !response_whitespace(bytes[index])) {
+                    if index < bytes.len() && (quoted || !windows_response_whitespace(bytes[index]))
+                    {
                         self.decoded.push(bytes[index]);
                         index += 1;
                     }
@@ -564,6 +567,11 @@ fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
 }
 
 #[inline]
+fn windows_response_whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
+}
+
+#[inline]
 fn response_whitespace(byte: u8) -> bool {
     // GNU/libiberty uses C `isspace`: horizontal/vertical tab, LF, FF, CR and
     // space. Rust's `is_ascii_whitespace` deliberately omits vertical tab.
@@ -580,6 +588,42 @@ mod tests {
         assert_eq!(empty.iter().count(), 0);
     }
     use super::*;
+
+    #[test]
+    fn windows_and_gnu_separator_bytes_have_independent_contracts() {
+        for separator in [' ', '\t', '\n', '\r', '\u{b}', '\u{c}'] {
+            for (input, quoted) in [
+                (format!("left{separator}right"), false),
+                (format!("\"left\"{separator}right"), false),
+                (format!("left{separator}\"right\""), false),
+                (format!("\"left{separator}right\""), true),
+            ] {
+                for windows in [false, true] {
+                    let mut args = Arguments {
+                        buffers: vec![input.clone()],
+                        ..Arguments::default()
+                    };
+                    args.expanded = if windows {
+                        args.tokenize_windows_response(0).unwrap()
+                    } else {
+                        args.tokenize_response(0).unwrap()
+                    };
+                    let splits =
+                        !quoted && (!windows || matches!(separator, ' ' | '\t' | '\n' | '\r'));
+                    let expected = if splits {
+                        vec!["left".to_owned(), "right".to_owned()]
+                    } else {
+                        vec![format!("left{separator}right")]
+                    };
+                    assert_eq!(
+                        args.iter().collect::<Vec<_>>(),
+                        expected,
+                        "{input:?}/{windows}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn leading_flavor_selects_the_lld_personality() {
