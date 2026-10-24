@@ -24,19 +24,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        // -Bgroup: the loader resolves this object's references inside
-        // its own dependency group first. GNU ld implies
-        // --unresolved-symbols=report-all with it.
+        // GNU -Bgroup limits lookup to this dependency group and implies
+        // --unresolved-symbols=report-all.
         "-Bgroup" => {
             state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
             state
                 .elf_link
                 .set_unresolved(bald_args_elf::Unresolved::ReportAll);
         }
-        // A linker optimization level. Only branch-to-branch follows it, as
-        // lld's does (from -O2); everything else is always at its best. It
-        // lands where the Mach-O parser records joined `-O<digit>`, so the
-        // last level given wins whatever its spelling.
+        // Only branch threading follows -O2 and above, as in lld. Joined
+        // and separate spellings share Mach-O's last-option-wins slot.
         "-O" => state.macho.optimize = opt_level(next("-O")?)?,
         s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {
             state.macho.optimize = opt_level(&s[2..])?;
@@ -56,9 +53,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--warn-section-align" => diagnostics.warn(format_args!(
             "--warn-section-align is ignored: bald does not report sections moved for alignment"
         )),
-        // An older output format for tools that cannot read the usual
-        // one: GNU ld then merges no stabs strings and writes no
-        // .eh_frame_hdr. bald writes its usual output.
+        // GNU's older format omits merged stabs strings and .eh_frame_hdr;
+        // bald keeps its usual output.
         "--traditional-format" => diagnostics.warn(format_args!(
             "--traditional-format is ignored: bald writes its usual .eh_frame_hdr and merged tables"
         )),
