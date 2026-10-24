@@ -27,7 +27,18 @@ pub fn chunk_hashes(bytes: &[u8]) -> Vec<u128> {
 /// An image's digest from its length and chunk hashes: what binds a
 /// re-placing state to the image it describes.
 pub fn digest_of(len: usize, chunks: &[u128]) -> [u8; 16] {
-    let mut bytes = (len as u64).to_le_bytes().to_vec();
+    let length = (len as u64).to_le_bytes();
+    if chunks.is_empty() {
+        return hash(&length).to_le_bytes();
+    }
+    if let [chunk] = chunks {
+        let mut bytes = [0; 24];
+        bytes[..8].copy_from_slice(&length);
+        bytes[8..].copy_from_slice(&chunk.to_le_bytes());
+        return hash(&bytes).to_le_bytes();
+    }
+    let mut bytes = Vec::with_capacity(8 + chunks.len() * 16);
+    bytes.extend_from_slice(&length);
     for chunk in chunks {
         bytes.extend_from_slice(&chunk.to_le_bytes());
     }
@@ -36,6 +47,13 @@ pub fn digest_of(len: usize, chunks: &[u128]) -> [u8; 16] {
 
 /// `bytes`' digest (`digest_of`).
 pub fn digest(bytes: &[u8]) -> [u8; 16] {
+    if bytes.len() <= CHUNK {
+        return if bytes.is_empty() {
+            digest_of(0, &[])
+        } else {
+            digest_of(bytes.len(), &[hash(bytes)])
+        };
+    }
     digest_of(bytes.len(), &chunk_hashes(bytes))
 }
 
@@ -217,11 +235,12 @@ impl<'a> Image<'a> {
                 self.patched_chunk_hash(start, end)
             }
         };
-        let chunks: Vec<u128> = if count <= 1 {
-            (0..count).map(chunk).collect()
-        } else {
-            (0..count).into_par_iter().map(chunk).collect()
-        };
+        match count {
+            0 => return digest_of(self.len, &[]),
+            1 => return digest_of(self.len, &[chunk(0)]),
+            _ => {}
+        }
+        let chunks: Vec<u128> = (0..count).into_par_iter().map(chunk).collect();
         digest_of(self.len, &chunks)
     }
 

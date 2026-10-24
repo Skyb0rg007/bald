@@ -17,3 +17,7 @@ workspace = true
 [[bench]]
 name = "read"
 harness = false
+
+[[bench]]
+name = "digest_of"
+harness = false
