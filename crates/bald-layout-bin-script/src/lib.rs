@@ -330,8 +330,16 @@ pub fn apply_script_order(
                 file_sort,
                 pattern_order,
                 kind,
-                (files[a.section.file().index()], a.name, a.align),
-                (files[b.section.file().index()], b.name, b.align),
+                (
+                    files.get(a.section.file().index()).copied(),
+                    a.name,
+                    a.align,
+                ),
+                (
+                    files.get(b.section.file().index()).copied(),
+                    b.name,
+                    b.align,
+                ),
             )
         };
         let bucket = &mut sorted[range];

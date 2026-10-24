@@ -477,7 +477,7 @@ pub fn sort_pattern_contributions<'link, T>(
         };
         let first = pattern(first);
         // A multi-pattern description often contributes only one pattern.
-        // Keep its allocation-free direct sort after one linear policy check.
+        // Keep its direct sort without partition arrays after one policy check.
         let uniform = if first == Some(0) && spec.file.scopes().is_none() {
             bald_script_pattern_order::first_matches_all(
                 spec,
@@ -541,23 +541,25 @@ pub fn compare_contributions(
     file_sort: FileSort,
     pattern_order: bool,
     kind: SortKind,
-    a: (FileRef<'_>, &[u8], u64),
-    b: (FileRef<'_>, &[u8], u64),
+    a: (Option<FileRef<'_>>, &[u8], u64),
+    b: (Option<FileRef<'_>>, &[u8], u64),
 ) -> std::cmp::Ordering {
-    compare_file_sources(file_sort, Some(a.0), Some(b.0))
+    compare_file_sources(file_sort, a.0, b.0)
         .then_with(|| {
             if !pattern_order {
                 return std::cmp::Ordering::Equal;
             }
             let spec = spec.unwrap();
-            let pattern = |file: FileRef<'_>, name: &[u8]| {
+            let pattern = |file: Option<FileRef<'_>>, name: &[u8]| {
+                let file = file.expect("script contribution owner");
                 bald_script_pattern_order::index(spec, file.origin.source(file.name), name)
             };
             pattern(a.0, a.1).cmp(&pattern(b.0, b.1))
         })
         .then_with(|| {
             let kind = spec.map_or(kind, |spec| {
-                bald_script_pattern_order::kind(spec, a.0.origin.source(a.0.name), a.1)
+                let file = a.0.expect("script contribution owner");
+                bald_script_pattern_order::kind(spec, file.origin.source(file.name), a.1)
             });
             compare_sections(kind, (a.1, a.2), (b.1, b.2))
         })

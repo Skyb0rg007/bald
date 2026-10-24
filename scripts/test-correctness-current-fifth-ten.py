@@ -256,16 +256,24 @@ class IcfMasks(unittest.TestCase):
             ('x86_64-linux-gnu', '', 'movq $target, %rax', 'movq $target, %rbx', 'ret'),
             ('powerpc-linux-gnu', '', 'lis 3, target@ha', 'lis 4, target@ha', 'blr'),
             ('powerpc64le-linux-gnu', '', 'lis 3, target@ha', 'lis 4, target@ha', 'blr'),
+            ('riscv64-linux-gnu', '.option norvc\n.option norelax\n', 'lui a0, %hi(target)', 'lui a1, %hi(target)', 'ret'),
+            ('riscv32-linux-gnu', '.option norvc\n.option norelax\n', 'lui a0, %hi(target)', 'lui a1, %hi(target)', 'ret'),
+            ('loongarch64-linux-gnu', '', 'lu12i.w $a0, %abs_hi20(target)', 'lu12i.w $a1, %abs_hi20(target)', 'jirl $zero, $ra, 0'),
+            ('s390x-linux-gnu', '', 'larl %r2, target', 'larl %r3, target', 'br %r14'),
+            ('sparcv9-linux-gnu', '', 'sethi %hi(target), %o0', 'sethi %hi(target), %o1', 'retl\nnop'),
+            ('armv7-linux-gnueabi', '.syntax unified\n.thumb\n', 'beq.w target', 'bne.w target', 'bx lr'),
+            ('armebv7-linux-gnueabi', '.syntax unified\n.thumb\n', 'beq.w target', 'bne.w target', 'bx lr'),
         ]
         with tempfile.TemporaryDirectory(prefix='bald-f106-') as directory:
             root = Path(directory)
             for index, (target, preamble, first, second, ret) in enumerate(cases):
                 for neighbor in [0, 0x7f]:
                     text = preamble
+                    thumb = '.thumb_func\n' if '.thumb\n' in preamble else ''
                     for name, instruction in [('first', first), ('different', second), ('twin', first)]:
-                        text += f'.section .text.{name},"ax",%progbits\n.globl {name}\n.type {name},%function\n{name}:\n{instruction}\n{ret}\n.byte {neighbor}\n'
-                    text += '.section .text.target,"ax",%progbits\n.globl target\n.type target,%function\ntarget:\n'+ret+'\n'
-                    width = 8 if '64' in target else 4
+                        text += f'.section .text.{name},"ax",%progbits\n.p2align 2\n.globl {name}\n.type {name},%function\n{thumb}{name}:\n{instruction}\n{ret}\n.byte {neighbor}\n'
+                    text += '.section .text.target,"ax",%progbits\n.p2align 2\n.globl target\n.type target,%function\n'+thumb+'target:\n'+ret+'\n'
+                    width = 8 if any(arch in target for arch in ['64', 's390x', 'sparcv9']) else 4
                     text += '.data\n.globl pointers\npointers:'+('.quad' if width == 8 else '.long')+' first,different,twin\n'
                     if target == 'x86_64-linux-gnu':
                         text += '.section .text.start,"ax",@progbits\n.globl _start\n_start:\n'
@@ -278,7 +286,7 @@ class IcfMasks(unittest.TestCase):
                             results = []
                             for driver in [reference_lld('ld.lld'), BINARY]:
                                 out = root/'out'
-                                run([driver, '--icf='+mode, '-e', '_start' if target == 'x86_64-linux-gnu' else 'first', *relax, obj, '-o', out])
+                                run([driver, '--icf='+mode, '-e', '_start' if target == 'x86_64-linux-gnu' else 'first', *(['-Ttext=0x200000'] if target.startswith('loongarch') else []), *(['--be8'] if target.startswith('armeb') else []), *relax, obj, '-o', out])
                                 run(['llvm-objdump', '-d', out])
                                 if target == 'x86_64-linux-gnu': run([out])
                                 elf = Elf(out); symbols = elf.symbols()
