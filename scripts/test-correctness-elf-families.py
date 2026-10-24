@@ -104,6 +104,58 @@ class Families(unittest.TestCase):
                             result.append((True, value[0], section))
                     self.assertEqual(*result)
 
+    def test_f224_builtin_address_values_and_dynamic_symbol_bases(self):
+        import ctypes
+        obj = self.source('builtin.c', 'typedef __UINTPTR_TYPE__ U; '
+            'extern char f224_value; U f224_probe(void){return (U)&f224_value;}', ['-fPIC'])
+        expressions = ['ORIGIN(RAM)', 'SEGMENT_START("text-segment", 0x70000)',
+            'SEGMENT_START("unknown", .)', 'SEGMENT_START("unknown", left)',
+            'SEGMENT_START("unknown", ABSOLUTE(.))', 'SEGMENT_START("unknown", 4)',
+            'SEGMENT_START("unknown", ADDR(.text))', 'SEGMENT_START("unknown", LOADADDR(.text))',
+            'ORIGIN(RAM) + left', 'SEGMENT_START("unknown", left + 5)']
+        script = self.root / 'builtins.ld'
+        for expression in expressions:
+            script.write_text('MEMORY { RAM (rwx) : ORIGIN = 0x1000, LENGTH = 0x1000000 } '
+                'SECTIONS { .text 0x400000 : { *(.text) } .data 0x800000 : { '
+                'left = .; f224_value = ' + expression + '; BYTE(1); } }')
+            for personality in ['gnu', 'lld']:
+                expected = None
+                expected_runtime = None
+                for driver in [personality, 'bald-' + personality, 'bald-' + personality]:
+                    with self.subTest(expression=expression, driver=driver):
+                        output = self.root / 'builtins-warm' if driver.startswith('bald') else None
+                        path, _ = self.link(driver, [obj], ['-shared', '-T', script], output,
+                                            cache=driver.startswith('bald'))
+                        elf = Elf(path)
+                        symbol = elf.symbols()['f224_value']
+                        section = next((name for name, h in elf.sections.items()
+                            if symbol[4] < len(elf.headers) and h == elf.headers[symbol[4]]), 'ABS')
+                        actual = (symbol[0], section)
+                        if expected is None: expected = actual
+                        self.assertEqual(actual, expected)
+                        # dlopen caches filenames, so use a fresh name for each
+                        # retained output while validating the actual loader ABI.
+                        loaded = self.root / f'loaded-{self.serial}.so'
+                        loaded.write_bytes(path.read_bytes())
+                        try:
+                            library = ctypes.CDLL(str(loaded))
+                        except OSError as error:
+                            # glibc declines a zero-valued, non-ABS definition.
+                            # Match the reference loader outcome; other loaders
+                            # may resolve it, so this is not a blanket skip.
+                            self.assertEqual(symbol[0], 0)
+                            self.assertNotEqual(section, 'ABS')
+                            self.assertIn('undefined symbol: f224_value', str(error))
+                            outcome = 'unresolved-zero-relative'
+                        else:
+                            probe = library.f224_probe
+                            probe.restype = ctypes.c_size_t
+                            bias = ctypes.cast(probe, ctypes.c_void_p).value - elf.symbols()['f224_probe'][0]
+                            self.assertEqual(probe(), symbol[0] + (0 if section == 'ABS' else bias))
+                            outcome = 'resolved'
+                        if expected_runtime is None: expected_runtime = outcome
+                        self.assertEqual(outcome, expected_runtime)
+
     def test_f227_generated_header_thresholds_and_explicit_header_mapping(self):
         provider_obj = self.source('provider.s', '.text\n.globl external\nexternal:ret\n')
         provider, _ = self.link('gnu', [provider_obj], ['-shared', '-soname', str(self.root / 'provider.so')], self.root / 'provider.so')

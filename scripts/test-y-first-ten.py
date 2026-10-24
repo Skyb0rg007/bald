@@ -223,7 +223,10 @@ class FirstY(unittest.TestCase):
         for linker in ['ld', self.root / 'bald', self.root / 'ld.lld']:
             self.run_tool([linker, '-shared', obj, '-T', 's.ld', '-o', 'out'])
             symbols = self.symbols()
-            values = {name: symbols[name] - symbols['start']
+            # LLD's scalar assignments are absolute; GNU's remain relative
+            # to .data. Geometry retains the documented GNU layout policy.
+            lld = Path(linker).name == 'ld.lld'
+            values = {name: symbols[name] - (0 if lld and name != 'end' else symbols['start'])
                       for name in ['end', 'size', 'number']}
             values['origin'] = symbols['origin']
             if expected is None:

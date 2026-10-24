@@ -268,7 +268,11 @@ impl Evaluator<'_> {
                 let origin = env
                     .region_origin(name)
                     .ok_or_else(|| format!("ORIGIN({name}): no such memory region"))?;
-                self.rel_from_abs(origin)
+                if self.lld {
+                    self.number(origin)
+                } else {
+                    self.rel_from_abs(origin)
+                }
             }
             Expr::Length(name) => self.plain(
                 env.region_length(name)
@@ -393,6 +397,10 @@ impl Evaluator<'_> {
                     v => u64::from(64 - (v - 1).leading_zeros()),
                 })
             }
+            Expr::SegmentStart(name, d) if self.lld => match env.segment_start(name) {
+                Some(start) => self.number(start),
+                None => self.eval(d)?,
+            },
             Expr::SegmentStart(name, d) => {
                 let d = match env.segment_start(name) {
                     Some(start) => start,

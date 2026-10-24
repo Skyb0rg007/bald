@@ -1,0 +1,94 @@
+use bald_script_expr::eval::{SymbolSection, eval_in};
+use bald_script_expr::{Env, Expr};
+
+struct Context {
+    lld: bool,
+    start: Option<u64>,
+}
+impl Env for Context {
+    fn headers_size(&self) -> u64 {
+        0x100
+    }
+    fn max_page_size(&self) -> u64 {
+        0x1000
+    }
+    fn common_page_size(&self) -> u64 {
+        0x1000
+    }
+    fn lld(&self) -> bool {
+        self.lld
+    }
+    fn dot(&self) -> u64 {
+        0x20000
+    }
+    fn symbol(&self, _: &str) -> Option<u64> {
+        None
+    }
+    fn section(&self, name: &str) -> Option<(u64, u64)> {
+        (name == ".data").then_some((0x20000, 8))
+    }
+    fn region(&self, _: &str) -> Option<(u64, u64)> {
+        Some((0x1000, 0x100000))
+    }
+    fn segment_start(&self, _: &str) -> Option<u64> {
+        self.start
+    }
+}
+fn segment(default: Expr) -> Expr {
+    Expr::SegmentStart("text-segment".into(), Box::new(default))
+}
+
+#[test]
+fn lld_preserves_the_default_expression_base() {
+    let env = Context {
+        lld: true,
+        start: None,
+    };
+    let section = SymbolSection::Section(env.section_identity(".data"));
+    assert_eq!(
+        eval_in(&segment(Expr::Dot), &env, Some(".data")).unwrap(),
+        (0x20000, section)
+    );
+    for (expr, value) in [
+        (Expr::Num(0x70000), 0x70000),
+        (Expr::Absolute(Box::new(Expr::Dot)), 0x20000),
+    ] {
+        assert_eq!(
+            eval_in(&segment(expr), &env, Some(".data")).unwrap(),
+            (value, SymbolSection::Absolute)
+        );
+    }
+    assert_eq!(
+        eval_in(&Expr::Origin("RAM".into()), &env, Some(".data")).unwrap(),
+        (0x1000, SymbolSection::Absolute)
+    );
+}
+#[test]
+fn lld_explicit_segment_base_skips_the_unused_default() {
+    let env = Context {
+        lld: true,
+        start: Some(0x90000),
+    };
+    assert_eq!(
+        eval_in(&segment(Expr::Sym("undefined".into())), &env, Some(".data")).unwrap(),
+        (0x90000, SymbolSection::Absolute)
+    );
+}
+#[test]
+fn gnu_retains_its_section_relative_builtin_policy() {
+    let env = Context {
+        lld: false,
+        start: None,
+    };
+    let section = SymbolSection::Section(env.section_identity(".data"));
+    for (expr, value) in [
+        (Expr::Origin("RAM".into()), 0x1000),
+        (segment(Expr::Num(0x70000)), 0x70000),
+        (segment(Expr::Dot), 0),
+    ] {
+        assert_eq!(
+            eval_in(&expr, &env, Some(".data")).unwrap(),
+            (value, section.clone())
+        );
+    }
+}
