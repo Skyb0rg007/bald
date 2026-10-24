@@ -9,9 +9,17 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+crc32fast.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 bald-elf-section-table = { path = "../bald-elf-section-table" }
 bald-elf-types = { path = "../bald-elf-types" }
+
+[dev-dependencies]
+bald-test-support-elf-rewrite = { path = "../bald-test-support-elf-rewrite" }
+
+[[bench]]
+name = "split"
+harness = false
 
 [lints]
 workspace = true

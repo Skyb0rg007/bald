@@ -171,7 +171,12 @@ pub fn rewrite_symbols(
                     .copied()
                     .unwrap_or(0);
                 let info = (u64::from(symbol) << shift) | (info & mask);
-                reloc[at..at * 2].copy_from_slice(&format.word_bytes(info)?);
+                if format.is64 {
+                    reloc[at..at * 2].copy_from_slice(&endian.bytes64(info));
+                } else {
+                    let info = u32::try_from(info).context("ELF32 field exceeds u32")?;
+                    reloc[at..at * 2].copy_from_slice(&endian.bytes32(info));
+                }
             }
             out.bytes[rel] = Some(bytes);
         }

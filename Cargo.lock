@@ -6970,6 +6970,8 @@ dependencies = [
  "bald-binary-read",
  "bald-elf-section-table",
  "bald-elf-types",
+ "bald-test-support-elf-rewrite",
+ "crc32fast",
 ]
 
 [[package]]
@@ -11202,6 +11204,15 @@ version = "1.0.0"
 dependencies = [
  "bald-test-support-base",
  "tempfile",
+]
+
+[[package]]
+name = "bald-test-support-elf-rewrite"
+version = "1.0.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-elf-section-table",
+ "bald-elf-types",
 ]
 
 [[package]]

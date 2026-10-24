@@ -1,0 +1,17 @@
+[package]
+name = "bald-test-support-elf-rewrite"
+version = "1.0.0"
+edition.workspace = true
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+publish = false
+
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+bald-elf-section-table = { path = "../bald-elf-section-table" }
+bald-elf-types = { path = "../bald-elf-types" }
+
+[lints]
+workspace = true
