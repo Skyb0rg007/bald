@@ -276,12 +276,22 @@ impl<'a> Reader<'a> {
             pages.extend(allocate_blocks(next, rest, bs)?);
             Ok(pages)
         };
-        let mut streams = self.streams.clone();
+        // Most streams retain their page lists. Borrow them until an update
+        // actually changes one, rather than cloning every list up front.
+        let mut streams: Vec<_> = self
+            .streams
+            .iter()
+            .map(|stream| {
+                stream
+                    .as_ref()
+                    .map(|(size, pages)| (*size, std::borrow::Cow::Borrowed(pages.as_slice())))
+            })
+            .collect();
         // Updates past the last stream add streams; any gap is empty.
         if let Some(&last) = updates.keys().next_back()
             && last >= streams.len()
         {
-            streams.resize(last + 1, Some((0, Vec::new())));
+            streams.resize(last + 1, Some((0, std::borrow::Cow::Borrowed(&[]))));
         }
         let mut pages: std::collections::BTreeMap<usize, Vec<u8>> =
             std::collections::BTreeMap::new();
@@ -290,6 +300,7 @@ impl<'a> Reader<'a> {
                 .get_mut(i)
                 .and_then(Option::as_mut)
                 .context("missing replacement stream")?;
+            let list = list.to_mut();
             let count = data.len().div_ceil(bs);
             if count > list.len() {
                 list.extend(take(&mut next, count - list.len())?);
@@ -324,7 +335,7 @@ impl<'a> Reader<'a> {
             );
         }
         for (_, list) in streams.iter().flatten() {
-            for &page in list {
+            for &page in list.iter() {
                 push32(&mut directory, page);
             }
         }
@@ -348,7 +359,7 @@ impl<'a> Reader<'a> {
         }
         pages.insert(map as usize, map_bytes);
         let blocks = next as usize;
-        let new_streams = streams.iter().flatten().flat_map(|(_, list)| list);
+        let new_streams = streams.iter().flatten().flat_map(|(_, list)| list.iter());
         let owned = owned_pages(blocks, bs, map, &directory_blocks, new_streams);
         // Free-page maps: every interval's two reserved pages exist, each
         // page in use is marked used and every other page free.

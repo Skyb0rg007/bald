@@ -24,3 +24,7 @@ harness = false
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "grow_directory"
+harness = false
