@@ -2,7 +2,7 @@ use bald_env::CacheMode;
 use bald_input_cache_state::{CacheHandles, open_for_output};
 use bald_input_storage::LinkStorage;
 use bald_relink_reuse::Session;
-use bald_relink_state_map::{Tree, initial};
+use bald_relink_state_map::{Tree, initial, initial_local};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -325,4 +325,62 @@ fn freshly_staged_directories_can_be_opened_without_publishing_or_claiming_hits(
     assert_eq!(reopened.get(3).unwrap().unwrap().as_ref(), &[5; 48]);
     assert!(s.recorded(second.root()).is_none());
     assert!(s.probe(second.root()).is_some());
+}
+
+#[test]
+fn variable_sized_pages_keep_their_legacy_roots_and_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let expected: BTreeMap<_, _> = (0u128..513)
+        .map(|n| {
+            let width = match n {
+                0 => 300_000,
+                257 => 5000,
+                512 => 200_000,
+                _ => 1 + (n as usize * 17 % 8000),
+            };
+            (n * 2, vec![(n % 251) as u8; width])
+        })
+        .collect();
+    let shared = initial(&s, expected.clone().into_iter().collect()).unwrap();
+    let local = initial_local(&s, expected.clone().into_iter().collect()).unwrap();
+    assert_eq!(
+        shared,
+        [
+            31, 182, 193, 17, 86, 28, 136, 53, 221, 78, 218, 244, 9, 114, 10, 58
+        ]
+    );
+    assert_eq!(
+        local,
+        [
+            183, 75, 192, 244, 198, 134, 40, 49, 141, 29, 17, 170, 66, 232, 43, 217
+        ]
+    );
+    s.save();
+    let reopened = session(dir.path());
+    for root in [shared, local] {
+        let tree = Tree::new(&reopened, root).unwrap();
+        let rows: Vec<_> = tree
+            .range(0, u128::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|(key, value)| (key, value.to_vec()))
+            .collect();
+        assert_eq!(
+            rows,
+            expected
+                .iter()
+                .map(|(&key, value)| (key, value.clone()))
+                .collect::<Vec<_>>()
+        );
+        for n in [0u128, 1, 127, 257, 511, 512] {
+            assert_eq!(
+                tree.get(n * 2).unwrap().unwrap().as_ref(),
+                expected[&(n * 2)]
+            );
+            assert!(tree.get(n * 2 + 1).unwrap().is_none());
+            assert_eq!(tree.first_at_or_after(n * 2).unwrap().unwrap().0, n * 2);
+        }
+        assert!(tree.first_at_or_after(1025).unwrap().is_none());
+    }
 }
