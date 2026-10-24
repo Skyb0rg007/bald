@@ -5709,6 +5709,10 @@ name = "bald-macho-layout"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
  "bald-layout-sequence",
  "bald-macho-core",
  "bald-macho-dylib",
@@ -5718,6 +5722,7 @@ dependencies = [
  "bald-relink-reuse",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -265,9 +265,9 @@ fn layout_regions(
             group,
             u32::from(ty == S_THREAD_LOCAL_ZEROFILL), // initialised before zerofill
             if opts.header.incremental && s.sectname == "__objc_selrefs" {
-                ("__data".to_owned(), 1u8)
+                ("__data", 1u8)
             } else {
-                (s.sectname.clone(), 0)
+                (s.sectname.as_str(), 0)
             },
         )
     });

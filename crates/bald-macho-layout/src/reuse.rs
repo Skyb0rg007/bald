@@ -8,9 +8,9 @@ use bald_relink_reuse::{Key, Session};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
-struct Section {
-    segment: String,
-    name: String,
+struct Section<S = String> {
+    segment: S,
+    name: S,
     flags: u32,
     align: u32,
     size: u64,
@@ -20,11 +20,11 @@ struct Section {
     reserved1: u32,
     reserved2: u32,
 }
-impl Section {
-    fn of(s: &OutSec) -> Self {
+impl<'a> Section<&'a str> {
+    fn of(s: &'a OutSec) -> Self {
         Self {
-            segment: s.segname.clone(),
-            name: s.sectname.clone(),
+            segment: &s.segname,
+            name: &s.sectname,
             flags: s.flags,
             align: s.align_pow2,
             size: s.size,
@@ -35,6 +35,8 @@ impl Section {
             reserved2: s.reserved2,
         }
     }
+}
+impl Section {
     fn apply(self, s: &mut OutSec) {
         s.segname = self.segment;
         s.sectname = self.name;
@@ -93,8 +95,8 @@ impl Segment {
     }
 }
 #[derive(Serialize, Deserialize)]
-struct Plan {
-    sections: Vec<Section>,
+struct Plan<S = String> {
+    sections: Vec<Section<S>>,
     text: Vec<usize>,
     data: Vec<usize>,
     install: String,
@@ -135,8 +137,8 @@ fn proof(r: &LayoutRequest<'_>) -> Option<[u8; 16]> {
     }
     Some(k.finish())
 }
-impl Plan {
-    fn of(plan: &ImageLayout, sections: &[OutSec]) -> Self {
+impl<'a> Plan<&'a str> {
+    fn of(plan: &ImageLayout, sections: &'a [OutSec]) -> Self {
         Self {
             sections: sections.iter().map(Section::of).collect(),
             text: plan.text_out.iter().map(|id| id.index()).collect(),
@@ -154,6 +156,8 @@ impl Plan {
             linkedit: plan.linkedit_fileoff,
         }
     }
+}
+impl Plan {
     fn apply(self, sections: &mut [OutSec]) -> Option<ImageLayout> {
         let count = sections.len();
         if self.sections.len() != count

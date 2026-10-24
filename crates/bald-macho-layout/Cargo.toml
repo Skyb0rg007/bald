@@ -21,3 +21,18 @@ bald-macho-input = { path = "../bald-macho-input" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-env = { path = "../bald-env" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-storage = { path = "../bald-input-storage" }
+tempfile.workspace = true
+
+[[bench]]
+name = "layout_sort"
+harness = false
+
+[[bench]]
+name = "layout_sort_system"
+harness = false
