@@ -2,9 +2,8 @@
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
 use bald_dwarf_read::{
-    DW_AT_ADDR_BASE, DW_AT_HIGH_PC, DW_AT_LOW_PC, DW_AT_RANGES, DW_AT_RNGLISTS_BASE, DW_FORM_ADDRX,
-    DW_FORM_ADDRX1, DW_FORM_ADDRX2, DW_FORM_ADDRX3, DW_FORM_ADDRX4, DW_FORM_RNGLISTX, Reader,
-    Value, parse_abbrevs_traced, read_form, short,
+    DW_AT_ADDR_BASE, DW_AT_HIGH_PC, DW_AT_LOW_PC, DW_AT_RANGES, DW_AT_RNGLISTS_BASE, Reader, Value,
+    parse_abbrevs_traced, read_form, short,
 };
 pub mod reuse;
 /// Everything the builder reads out of the image.
@@ -151,8 +150,7 @@ fn decoded_ranges(
         );
     };
     let mut low_pc: Option<Value> = None;
-    // (is the value a .debug_addr index, the value)
-    let mut high_pc: Option<(bool, Value)> = None;
+    let mut high_pc: Option<Value> = None;
     // (is the value an index into the rnglists offset table, the value)
     let mut ranges: Option<(bool, u64)> = None;
     // Without DW_AT_addr_base/DW_AT_rnglists_base, the tables start after
@@ -171,24 +169,12 @@ fn decoded_ranges(
         )?;
         match spec.attr {
             DW_AT_LOW_PC => low_pc = Some(value),
-            DW_AT_HIGH_PC => {
-                let indexed = matches!(
-                    spec.form,
-                    DW_FORM_ADDRX
-                        | DW_FORM_ADDRX1
-                        | DW_FORM_ADDRX2
-                        | DW_FORM_ADDRX3
-                        | DW_FORM_ADDRX4
-                );
-                high_pc = Some((indexed, value));
-            }
-            DW_AT_RANGES => {
-                if let Value::Num(v) = value {
-                    // DW_FORM_rnglistx is an index into the unit's offset
-                    // table; every other form is a section offset.
-                    ranges = Some((spec.form == DW_FORM_RNGLISTX, v));
-                }
-            }
+            DW_AT_HIGH_PC => high_pc = Some(value),
+            DW_AT_RANGES => match value {
+                Value::Num(v) => ranges = Some((false, v)),
+                Value::RangeIndex(v) => ranges = Some((true, v)),
+                _ => {}
+            },
             DW_AT_ADDR_BASE => {
                 if let Value::Num(v) = value {
                     addr_base = v;
@@ -258,8 +244,8 @@ fn decoded_ranges(
     let mut resolve = |v: Value| -> Option<u64> {
         match v {
             Value::Addr(a) => Some(a),
-            Value::Num(n) => addrx(n),
-            Value::Other => None,
+            Value::Num(n) | Value::AddrIndex(n) => addrx(n),
+            Value::Other | Value::RangeIndex(_) => None,
         }
     };
 
@@ -291,15 +277,15 @@ fn decoded_ranges(
     // LENGTH when it is a constant — the DWARF 4 change that every reader
     // has to know about. An indexed address (DW_FORM_addrx*) is an address.
     let high = match high {
-        (_, Value::Addr(a)) => a,
-        (true, Value::Num(n)) => match addrx(n) {
+        Value::Addr(a) => a,
+        Value::AddrIndex(n) => match addrx(n) {
             Some(a) => a,
             None => return Ok(Vec::new()),
         },
-        (false, Value::Num(n)) => low
+        Value::Num(n) => low
             .checked_add(n)
             .context("DWARF high_pc overflows the address space")?,
-        (_, Value::Other) => return Ok(Vec::new()),
+        Value::Other | Value::RangeIndex(_) => return Ok(Vec::new()),
     };
     if high <= low {
         return Ok(Vec::new());

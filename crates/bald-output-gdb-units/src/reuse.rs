@@ -85,7 +85,7 @@ pub fn ranges(
         ));
     };
     let mut key = Key::default();
-    key.bytes(b"gdb-cu-ranges-v2");
+    key.bytes(b"gdb-cu-ranges-v3");
     key.word(match s.endian {
         Endian::Little => 0,
         Endian::Big => 1,

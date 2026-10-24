@@ -120,6 +120,7 @@ uv run --managed-python --script scripts/test-fifth-cataloged-ten.py target/rele
 uv run --managed-python --script scripts/test-third-open-y-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-open-y.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z9.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-dwarf-indirect.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-y-first-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-remaining-x.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z1.py target/release/bald || exit 1

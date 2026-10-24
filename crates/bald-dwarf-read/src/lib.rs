@@ -204,14 +204,18 @@ pub const DW_AT_RANGES: u64 = 0x55;
 pub const DW_AT_ADDR_BASE: u64 = 0x73;
 pub const DW_AT_RNGLISTS_BASE: u64 = 0x74;
 
-/// A form's value, in the only three shapes this reader needs to tell apart:
-/// an address, a plain number, or something skipped.
+/// A decoded value retains its address/constant/index class even when its
+/// form was selected indirectly inside the DIE.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Value {
     /// A real address (DW_FORM_addr, or a resolved DW_FORM_addrx).
     Addr(u64),
-    /// A constant, an offset, or an index — whose meaning is the attribute's.
+    /// A constant, section offset or non-address index.
     Num(u64),
+    /// An index into the unit's .debug_addr contribution.
+    AddrIndex(u64),
+    /// An index into the unit's .debug_rnglists offset table.
+    RangeIndex(u64),
     Other,
 }
 
@@ -263,10 +267,15 @@ pub fn read_form(
         DW_FORM_DATA2 | DW_FORM_REF2 | DW_FORM_STRX2 => Value::Num(u64::from(r.u16()?)),
         DW_FORM_STRX3 | DW_FORM_ADDRX3 => {
             let b = r.bytes(3)?;
-            Value::Num(u64::from(match r.endian {
+            let index = u64::from(match r.endian {
                 Endian::Little => u32::from_le_bytes([b[0], b[1], b[2], 0]),
                 Endian::Big => u32::from_be_bytes([0, b[0], b[1], b[2]]),
-            }))
+            });
+            if form == DW_FORM_ADDRX3 {
+                Value::AddrIndex(index)
+            } else {
+                Value::Num(index)
+            }
         }
         DW_FORM_DATA4 | DW_FORM_REF4 | DW_FORM_REF_SUP4 | DW_FORM_STRX4 => {
             Value::Num(u64::from(r.u32()?))
@@ -277,16 +286,17 @@ pub fn read_form(
             Value::Other
         }
         DW_FORM_SDATA => Value::Num(u64::from_ne_bytes(r.sleb()?.to_ne_bytes())),
-        DW_FORM_UDATA | DW_FORM_REF_UDATA | DW_FORM_STRX | DW_FORM_LOCLISTX | DW_FORM_RNGLISTX => {
+        DW_FORM_UDATA | DW_FORM_REF_UDATA | DW_FORM_STRX | DW_FORM_LOCLISTX => {
             Value::Num(r.uleb()?)
         }
         // An index into .debug_addr: the value is only an address once the
         // unit's addr_base is known, which may come later in this same DIE,
-        // so it travels as a number and is resolved by the caller.
-        DW_FORM_ADDRX => Value::Num(r.uleb()?),
-        DW_FORM_ADDRX1 => Value::Num(u64::from(r.u8()?)),
-        DW_FORM_ADDRX2 => Value::Num(u64::from(r.u16()?)),
-        DW_FORM_ADDRX4 => Value::Num(u64::from(r.u32()?)),
+        // so it retains its index class and is resolved by the caller.
+        DW_FORM_RNGLISTX => Value::RangeIndex(r.uleb()?),
+        DW_FORM_ADDRX => Value::AddrIndex(r.uleb()?),
+        DW_FORM_ADDRX1 => Value::AddrIndex(u64::from(r.u8()?)),
+        DW_FORM_ADDRX2 => Value::AddrIndex(u64::from(r.u16()?)),
+        DW_FORM_ADDRX4 => Value::AddrIndex(u64::from(r.u32()?)),
         DW_FORM_STRING => {
             r.cstr()?;
             Value::Other
@@ -344,10 +354,12 @@ mod tests {
         ] {
             for form in [DW_FORM_ADDRX3, DW_FORM_STRX3] {
                 let mut reader = Reader::new(&bytes).with_endian(endian);
-                assert!(matches!(
-                    read_form(&mut reader, form, 0, 8, 4, 4).unwrap(),
+                let expected = if form == DW_FORM_ADDRX3 {
+                    Value::AddrIndex(0x123456)
+                } else {
                     Value::Num(0x123456)
-                ));
+                };
+                assert!(read_form(&mut reader, form, 0, 8, 4, 4).unwrap() == expected);
                 assert_eq!(reader.left(), 0);
             }
         }
