@@ -135,6 +135,65 @@ mod tests {
     }
 
     #[test]
+    fn partial_roundtrips_preserve_first_seen_opaque_vendor() {
+        for big in [false, true] {
+            let vendor = |payload: u8| {
+                let length = 10u32;
+                let mut block = if big {
+                    length.to_be_bytes()
+                } else {
+                    length.to_le_bytes()
+                }
+                .to_vec();
+                block.extend_from_slice(b"test\0");
+                block.push(payload);
+                BTreeMap::from([(b"test".to_vec(), block)])
+            };
+            let first = vendor(0x81);
+            let mut kept = BTreeMap::new();
+            let attrs = parse(&write(BTreeMap::new(), big, first.clone()), big, &mut kept).unwrap();
+            let intermediate = write(attrs, big, kept);
+            let mut kept = BTreeMap::new();
+            parse(&intermediate, big, &mut kept).unwrap();
+            parse(&write(BTreeMap::new(), big, vendor(0xfe)), big, &mut kept).unwrap();
+            assert_eq!(kept, first);
+        }
+    }
+
+    #[test]
+    fn serialized_partial_merges_preserve_abi_decisions() {
+        // Exhaust every supported field value independently. Reparse both
+        // possible partial intermediates, then compare acceptance and tags.
+        for (tag, end) in [(TAG_FP, 16), (TAG_VECTOR, 4), (TAG_STRUCT_RETURN, 3)] {
+            for big in [false, true] {
+                let roundtrip = |map| {
+                    parse(&write(map, big, BTreeMap::new()), big, &mut BTreeMap::new()).unwrap()
+                };
+                for a in 0..end {
+                    for b in 0..end {
+                        for c in 0..end {
+                            let input = |v| BTreeMap::from([(tag, Value::Int(v))]);
+                            let combine = |a: BTreeMap<u64, Value>, b| {
+                                let mut out = a;
+                                merge(&mut out, b, "input").map(|()| out)
+                            };
+                            let direct =
+                                combine(input(a), input(b)).and_then(|ab| combine(ab, input(c)));
+                            let left = combine(input(a), input(b))
+                                .and_then(|ab| combine(roundtrip(ab), input(c)));
+                            let right = combine(input(b), input(c))
+                                .and_then(|bc| combine(input(a), roundtrip(bc)));
+                            let expected = direct.ok();
+                            assert_eq!(left.ok(), expected, "{big} {tag}: {a}/{b}/{c}");
+                            assert_eq!(right.ok(), expected, "{big} {tag}: {a}/{b}/{c}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn unset_fields_agree_and_set_ones_must_match() {
         // Hard double with unspecified long double, then IBM long double.
         let out = merged(&[&[(4, 1)], &[(4, 5), (12, 1)], &[]]).unwrap();
