@@ -145,4 +145,27 @@ class Metadata(compiled['Linking']):
                     self.assertIn('TLS directory',result.stderr)
                     self.assertEqual(out.read_bytes(),b'previous')
 
+    def test_f143_complete_directory_and_callbacks(self):
+        for arch,width in (('i686',4),('x86_64',8),('aarch64',8)):
+            tls='__tls_used' if width==4 else '_tls_used'
+            entry='_entry' if width==4 else 'entry'
+            pointer='.long' if width==4 else '.quad'
+            for empty in (False,True):
+                extra=f'.section .rdata$T,"dr"\n.globl {tls}\n{tls}:\n{pointer} begin,end,index,callbacks\n.long 0,0\n'
+                extra+=f'.section .data,"dw"\nindex:.long 0\n.section .rdata$C,"dr"\ncallbacks:{pointer} {entry},0\n'
+                extra+='.section .tls$A,"dw"\n.byte 99\nbegin:\n'+('' if empty else '.byte 42,43\n')+'end:\n'
+                obj=self.entry(arch,extra)
+                for linker in (binary,compiled['reference_lld']('lld-link')):
+                    image,_=self.link('tls-valid',[obj],binary=linker)
+                    rva,size=struct.unpack_from('<II',image.data,image.directories+72)
+                    self.assertEqual(size,24 if width==4 else 40)
+                    at=image.at(rva);fmt='<IIII' if width==4 else '<QQQQ'
+                    start,end,index,callbacks=struct.unpack_from(fmt,image.data,at)
+                    self.assertEqual(end-start,0 if empty else 2)
+                    if not empty:self.assertEqual(image.data[image.at(start-image.base):image.at(start-image.base)+2],bytes([42,43]))
+                    self.assertEqual(int.from_bytes(image.data[image.at(index-image.base):image.at(index-image.base)+4],'little'),0)
+                    at=image.at(callbacks-image.base)
+                    pointers=struct.unpack_from('<II' if width==4 else '<QQ',image.data,at)
+                    self.assertEqual(pointers,(image.base+image.entry,0))
+
 if __name__=='__main__':unittest.main()
