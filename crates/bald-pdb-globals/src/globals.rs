@@ -50,7 +50,7 @@ impl GlobalsHash {
             "invalid globals bucket size"
         );
         ensure!(
-            gsi.len() == 16 + size + bucket_size,
+            gsi.len().checked_sub(16 + bucket_size) == Some(size),
             "globals hash size mismatch"
         );
         let records = gsi.get(16..16 + size).context("truncated globals hash")?;

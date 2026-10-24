@@ -23,6 +23,7 @@ fn malformed_bucket_coordinates_are_rejected() {
     let mut mutations = vec![
         (4, 0),
         (8, 15),
+        (8, u32::MAX),
         (12, 516),
         (16, 0),
         (starts, 1),

@@ -36,12 +36,14 @@ class Image:
         self.base = (struct.unpack_from('<Q', data, optional + 24)[0]
                      if u16(data, optional) == 0x20b else u32(data, optional + 28))
         self.sections = {}
+        self.characteristics = {}
         at = optional + u16(data, pe + 20)
         for i in range(u16(data, pe + 6)):
             header = at + i * 40
             size, rva, raw, offset = struct.unpack_from('<IIII', data, header + 8)
             name = data[header:header + 8].rstrip(b'\0').decode()
             self.sections[name] = (rva, data[offset:offset + min(raw, size)])
+            self.characteristics[name] = u32(data, header + 36)
 
     def address(self, name):
         return self.base + self.sections[name][0]
@@ -373,6 +375,47 @@ class CoffSymbols(unittest.TestCase):
             image = self.link([self.entry, data], reference=reference)
             self.assertIn('.debugme', image.sections)
             self.assertEqual(image.sections['.debugme'][1], b'payload')
+
+    def test_debug_names_flags_and_malformed_relocation_matrix(self):
+        names = ['.debug', '.debugme', '.debug$S', '.debug$T', '.debug_info',
+                 '.debug_line', '.debug_infoX', '.debug$SX', '.zdebug_info', '.rdebug']
+        for name in names:
+            for chars in [READ, DATA, READ | 0x2000000]:
+                for malformed in [False, True]:
+                    for options in [[], ['/opt:ref'], ['/merge:.debugme=.rdata']]:
+                        with self.subTest(name=name, chars=chars, malformed=malformed, options=options):
+                            obj = self.object('debugmatrix', [(name, b'\x04\0\0\0payload!', chars,
+                                               [(0, 0, 0xffff)] if malformed else [])], [('entry', 0, 0, 2)])
+                            results = []
+                            errors = []
+                            for binary in [LLD, BINARY]:
+                                out = self.directory / 'matrix.exe'
+                                result = subprocess.run([binary, '/entry:entry', '/subsystem:console',
+                                    '/nodefaultlib', '/opt:noref', '/out:' + str(out), *options,
+                                    str(self.entry), str(obj)], env=self.env, capture_output=True, timeout=30)
+                                self.assertNotIn(b'panicked', result.stderr)
+                                errors.append(result.stderr)
+                                if result.returncode:
+                                    results.append((False, None))
+                                else:
+                                    image = Image(out.read_bytes())
+                                    results.append((True, sorted((n, b) for n, (_, b) in image.sections.items() if n != '.edata')))
+                            self.assertEqual(results[0], results[1], errors)
+
+    def test_debug_name_flag_and_strip_edits_match_fresh(self):
+        for name, chars, debug in [('.debugme', READ, 'none'), ('.debug', READ, 'none'),
+                ('.debug_info', READ, 'none'), ('.debug_info', READ | 0x2000000, 'dwarf'),
+                ('.debugme', DATA, 'dwarf'), ('.debugme', DATA, 'none')]:
+            obj = self.object('editdebug', [(name, bytes(16), chars, [])])
+            options = ['/incremental', '/debug:' + debug, '/merge:.debugme=.data']
+            def payload(image):
+                # Incremental images reserve tails; compare live bytes and permissions.
+                return sorted((n,b[:1 if n == '.text' else 16], image.characteristics[n] & 0xe2000000) for n,(_,b) in image.sections.items() if n in ['.text','.data','.debugme','.debug'])
+            cached = self.link([self.entry,obj],options,cache=True)
+            fresh = self.link([self.entry,obj],options)
+            reference = self.link([self.entry,obj],options,reference=True)
+            self.assertEqual(payload(cached),payload(fresh))
+            self.assertEqual(payload(fresh),payload(reference))
 
     def test_machine_neutral_object_without_symbol_table(self):
         neutral = self.object('neutral', [('.data', b'neutral', DATA, [])], machine=0)
