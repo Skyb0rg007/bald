@@ -21,10 +21,22 @@ impl<'a> Cursor<'a> {
             .checked_add(width)
             .context("bitstream offset overflow")?;
         ensure!(end <= self.bytes.len() * 8, "truncated bitstream");
-        let mut value = 0;
-        for shift in 0..width {
-            value |= u64::from((self.bytes[self.bit / 8] >> (self.bit % 8)) & 1) << shift;
-            self.bit += 1;
+        if width == 0 {
+            return Ok(0);
+        }
+        // At most nine bytes contribute; even an unaligned 64-bit field
+        // starts its last contributing byte below bit 64.
+        let first = self.bit / 8;
+        let offset = self.bit % 8;
+        let mut value = u64::from(self.bytes[first] >> offset);
+        let mut shift = 8 - offset;
+        for &byte in &self.bytes[first + 1..end.div_ceil(8)] {
+            value |= u64::from(byte) << shift;
+            shift += 8;
+        }
+        self.bit = end;
+        if width < 64 {
+            value &= (1u64 << width) - 1;
         }
         Ok(value)
     }

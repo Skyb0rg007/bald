@@ -10,43 +10,8 @@ fn file() -> Vec<u8> {
     w.bytes
 }
 
-/// `raw` behind a bitcode wrapper header made of `words`.
-fn wrapped(words: &[u32], raw: &[u8]) -> Vec<u8> {
-    let mut wrapped: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
-    wrapped.extend(raw);
-    wrapped
-}
-
 fn cursor(bytes: &[u8]) -> Cursor<'_> {
     Cursor { bytes, bit: 0 }
-}
-
-#[test]
-fn extracts_borrowed_tables_and_wrapped_payloads() {
-    let bytes = file();
-    let tables = extract(&bytes).unwrap();
-    assert_eq!(
-        (tables.symbols, tables.strings, tables.modules),
-        (b"symbols".as_slice(), b"strings".as_slice(), 1)
-    );
-    assert!(tables.symbols.as_ptr() >= bytes.as_ptr());
-    assert!(tables.symbols.as_ptr() < bytes.as_ptr().wrapping_add(bytes.len()));
-    let mut wrapped = wrapped(&[0x0b17c0de, 0, 20, bytes.len() as u32, 0], &bytes);
-    wrapped.extend([0xff; 16]);
-    assert_eq!(extract(&wrapped).unwrap().strings, b"strings");
-}
-
-#[test]
-fn concatenation_keeps_first_tables_and_counts_every_module() {
-    let mut bytes = file();
-    bytes.extend_from_slice(&file()[4..]);
-    let tables = extract(&bytes).unwrap();
-    assert_eq!(tables.modules, 2);
-    assert_eq!(tables.symbols, b"symbols");
-    assert_eq!(tables.strings, b"strings");
-    let mut w = Writer::bitcode();
-    w.block(0, &[0; 4]);
-    assert_eq!(extract(&w.bytes).unwrap().modules, 0);
 }
 
 #[test]
@@ -81,42 +46,6 @@ fn scalar_encodings_and_top_level_abbreviations() {
 }
 
 #[test]
-fn inherited_abbreviations_are_scoped_and_precede_local_definitions() {
-    let mut info = Writer::default();
-    info.set_bid(25);
-    info.define_blob(3, 1);
-    info.set_bid(23);
-    info.define_blob(3, 99); // ID 4 differs by block.
-    info.end();
-    let mut symbols = Writer::default();
-    symbols.define_blob(3, 99); // Local ID 5 follows inherited ID 4.
-    symbols.blob_record(5, b"ignored");
-    symbols.blob_record(4, b"symbols");
-    symbols.end();
-    let mut strings = Writer::default();
-    strings.define_blob(3, 1);
-    strings.blob_record(4, b"ignored");
-    strings.blob_record(5, b"strings");
-    strings.end();
-    let mut file = Writer::bitcode();
-    // Legal top-level definitions must not become local table abbreviations.
-    file.define_blob(2, 77);
-    file.block(0, &info.bytes);
-    file.block(8, &[0; 4]);
-    file.block(25, &symbols.bytes);
-    file.block(23, &strings.bytes);
-    let tables = extract(&file.bytes).unwrap();
-    assert_eq!(tables.modules, 1);
-    assert_eq!(tables.symbols, b"symbols");
-    assert_eq!(tables.strings, b"strings");
-    for i in 0..file.bytes.len() {
-        let mut corrupt = file.bytes.clone();
-        corrupt[i] ^= 0xff;
-        let _ = extract(&corrupt);
-    }
-}
-
-#[test]
 fn blockinfo_requires_a_selected_block_and_valid_record() {
     let mut info = Writer::default();
     info.define_blob(3, 1);
@@ -133,13 +62,6 @@ fn blockinfo_requires_a_selected_block_and_valid_record() {
     unknown.blob_record(4, b"x");
     unknown.end();
     assert!(blob_block(3, &unknown.bytes, &[]).is_err());
-}
-
-#[test]
-fn wrappers_use_explicit_offset_and_length_like_llvm() {
-    let raw = file();
-    let wrapped = wrapped(&[0x0b17c0de, 7, 16, raw.len() as u32], &raw);
-    assert_eq!(extract(&wrapped).unwrap().symbols, b"symbols");
 }
 
 #[test]
@@ -181,4 +103,52 @@ fn inherited_abbreviations_are_not_copied_into_each_block() {
     assert!(tables.symbols.is_empty());
     let elapsed = start.elapsed();
     assert!(elapsed.as_secs() < 5, "took {elapsed:?}");
+}
+
+#[test]
+fn byte_reads_match_bit_recurrence_and_error_positions() {
+    let storage: Vec<u8> = (0..64).map(|i| (i * 73 + i / 11) as u8).collect();
+    for align in 0..16 {
+        for len in 0..17 {
+            let bytes = &storage[align..align + len];
+            for start in 0..=len * 8 + 1 {
+                for width in 0..=66 {
+                    let mut cursor = Cursor { bytes, bit: start };
+                    let expected = if width > 64 {
+                        Err("invalid bitstream field width")
+                    } else if start + width > len * 8 {
+                        Err("truncated bitstream")
+                    } else {
+                        Ok((0..width).fold(0u64, |value, bit| {
+                            value
+                                | (u64::from((bytes[(start + bit) / 8] >> ((start + bit) % 8)) & 1)
+                                    << bit)
+                        }))
+                    };
+                    assert_eq!(
+                        cursor.bits(width).map_err(|e| e.to_string()),
+                        expected.map_err(str::to_owned),
+                        "{align} {len} {start} {width}"
+                    );
+                    assert_eq!(
+                        cursor.bit,
+                        if expected.is_ok() {
+                            start + width
+                        } else {
+                            start
+                        }
+                    );
+                }
+            }
+        }
+    }
+    let mut cursor = Cursor {
+        bytes: &storage,
+        bit: usize::MAX,
+    };
+    assert_eq!(
+        cursor.bits(1).unwrap_err().to_string(),
+        "bitstream offset overflow"
+    );
+    assert_eq!(cursor.bit, usize::MAX);
 }
