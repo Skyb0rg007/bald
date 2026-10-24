@@ -51,6 +51,8 @@ fn compact_relocations(path: &std::path::Path) {
 #[test]
 fn compressed_inputs_preserve_cross_object_size_dependencies() {
     for (compression, crel) in [
+        ("none", false),
+        ("none", true),
         ("zlib", false),
         ("zstd", false),
         ("zlib", true),
@@ -71,11 +73,13 @@ fn compressed_inputs_preserve_cross_object_size_dependencies() {
                     ),
                     false,
                 );
-                checked(
-                    Command::new("llvm-objcopy")
-                        .current_dir(dir)
-                        .args([&format!("--compress-debug-sections={compression}"), "ref.o"]),
-                );
+                if compression != "none" {
+                    checked(
+                        Command::new("llvm-objcopy")
+                            .current_dir(dir)
+                            .args([&format!("--compress-debug-sections={compression}"), "ref.o"]),
+                    );
+                }
                 if crel {
                     compact_relocations(&dir.join("ref.o"));
                 }
@@ -111,12 +115,90 @@ fn compressed_inputs_preserve_cross_object_size_dependencies() {
                     );
                     let log = link(dir, &args, false);
                     fresh_equal(dir, &args);
+                    let bytes = std::fs::read(dir.join("out")).unwrap();
+                    let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
+                    let data = (0..view.section_count())
+                        .filter_map(|i| view.section(i))
+                        .find(|s| {
+                            s.section_type() == bald_elf_types::SHT_PROGBITS
+                                && s.flags() & bald_elf_types::SHF_WRITE != 0
+                        })
+                        .unwrap();
+                    let range = data.file_range(bytes.len()).unwrap();
+                    assert_eq!(
+                        u32::from_le_bytes(bytes[range.start..range.start + 4].try_into().unwrap()),
+                        if size_reloc { size } else { 7 }
+                    );
                     if step > 0 {
                         assert_eq!(log.contains("patch-link:"), !size_reloc, "{log}");
                     }
                     assert!(link(dir, &args, false).contains("null-link:"));
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn both_size_widths_and_signed_addends_survive_provider_extent_edits() {
+    for scheme in ["none", "zlib", "zstd"] {
+        let temp = fixture();
+        let dir = temp.path();
+        compile(
+            dir,
+            "x86_64-linux-gnu",
+            "ref",
+            ".data\n.globl reference\nreference: .quad foo@SIZE+7\n.long foo@SIZE-3\n.section .debug_blob,\"\",@progbits\n.space 4096\n",
+            false,
+        );
+        if scheme != "none" {
+            checked(
+                Command::new("llvm-objcopy")
+                    .current_dir(dir)
+                    .args([&format!("--compress-debug-sections={scheme}"), "ref.o"]),
+            );
+        }
+        let args = [
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-e",
+            "foo",
+            "provider.o",
+            "ref.o",
+        ];
+        for size in [8u64, 0, 32, 1, 8] {
+            compile(
+                dir,
+                "x86_64-linux-gnu",
+                "provider",
+                &format!(
+                    ".text\n.globl foo\n.type foo,@function\nfoo: ret\n.space 63\n.size foo,{size}\n"
+                ),
+                false,
+            );
+            link(dir, &args, false);
+            fresh_equal(dir, &args);
+            let bytes = std::fs::read(dir.join("out")).unwrap();
+            let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
+            let section = (0..view.section_count())
+                .filter_map(|i| view.section(i))
+                .find(|s| {
+                    s.section_type() == bald_elf_types::SHT_PROGBITS
+                        && s.flags() & bald_elf_types::SHF_WRITE != 0
+                })
+                .unwrap();
+            let at = section.file_range(bytes.len()).unwrap().start;
+            assert_eq!(
+                u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()),
+                size + 7
+            );
+            assert_eq!(
+                u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()),
+                (size as u32).wrapping_sub(3)
+            );
+            assert!(link(dir, &args, false).contains("null-link:"));
         }
     }
 }

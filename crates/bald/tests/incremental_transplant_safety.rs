@@ -225,3 +225,26 @@ fn unrelocated_jump_edits_recheck_the_branch_planners_fast_gate() {
         }
     }
 }
+
+#[test]
+fn branch_cycles_and_code_data_reclassification_match_fresh_graphs() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("start.s", ".text\n.globl _start\n_start: mov $42,%edi; mov $60,%eax; syscall\n.data\n.quad foo,bridge\n", &[]);
+    let flags = [FLAGS, &["--branch-to-branch", "--no-relax"]].concat();
+    for (attributes, target) in [
+        ("ax", "bridge"),
+        ("ax", "foo"),
+        ("aw", "foo"),
+        ("ax", "bridge"),
+        ("ax", "foo"),
+    ] {
+        t.objects.truncate(1);
+        t.compile("graph.s", &format!(".section .graph,\"{attributes}\",@progbits\n.globl foo,bridge\n.hidden foo,bridge\n.type foo,@function\n.type bridge,@function\nfoo: jmp {target}\n.size foo,.-foo\nbridge: jmp foo\n.size bridge,.-bridge\n"), &[]);
+        // The graph itself is cyclic. A separate entry executes, while linking
+        // must terminate and both retained pointers keep their identities.
+        check(&t, &flags, 42);
+    }
+}

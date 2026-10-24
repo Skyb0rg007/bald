@@ -212,6 +212,25 @@ fn serialized_effect_transactions_restore_every_rejected_prefix() {
     };
     assert!(!validate(&record, &unsupported));
     assert!(unsupported.events.borrow().is_empty());
+    // With no reads after an effect, validation needs no checkpoint and
+    // must leave terminal effects for the single commit phase.
+    let terminal = Record {
+        reads: vec![Read {
+            effects: 0,
+            method: 0,
+            name: None,
+            section: None,
+            value: serde_json::json!(0),
+        }],
+        effects: vec![Effect::Data(11, 12), Effect::Relro(13, 14, 15)],
+        result: (1, SymbolSection::Absolute),
+    };
+    assert!(validate(&terminal, &unsupported));
+    assert!(unsupported.events.borrow().is_empty());
+    for effect in &terminal.effects {
+        apply(effect, &unsupported);
+    }
+    assert_eq!(*unsupported.events.borrow(), [(11, 12, 0), (13, 14, 15)]);
     for obsolete in [
         b"{}".as_slice(),
         b"{\"effects\":[{\"Relro\":[1,2]}]}".as_slice(),

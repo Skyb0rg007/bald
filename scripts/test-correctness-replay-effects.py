@@ -11,6 +11,7 @@ with tempfile.TemporaryDirectory(prefix='bald-effect-replay-') as d:
     root = Path(d)
     (root/'entry.s').write_text('.text\n.globl _start\n_start: mov $60,%eax; mov $42,%edi; syscall\n.section .data.rel.ro,"aw"\n.quad _start\n.data\n.quad 7\n')
     subprocess.run(['as',root/'entry.s','-o',root/'entry.o'],check=True)
+    (root/'ld.lld').symlink_to(binary)
     for lld in [False,True]:
         for page in [4096,8192,4096]:
             script = root/'script.ld'
@@ -19,10 +20,10 @@ with tempfile.TemporaryDirectory(prefix='bald-effect-replay-') as d:
                 '.data.rel.ro : { *(.data.rel.ro) } . = DATA_SEGMENT_RELRO_END(0,.); '
                 '.data : { *(.data) } . = DATA_SEGMENT_END(.); ASSERT(SIZEOF(.data)==8,"data extent") }')
             out = root/'out'
-            args = [*(['-flavor','ld.lld'] if lld else []),'--no-fork','--stats','-T',str(script),'-z','relro',str(root/'entry.o'),'-o',str(out)]
+            args = ['--no-fork','--stats','-T',str(script),'-z','relro',str(root/'entry.o'),'-o',str(out)]
             saved = None
             for cache in [str(root/'cache'),str(root/'cache'),'0',str(root/'cache')]:
-                p = subprocess.run([binary,*args],env=dict(os.environ,BALD_CACHE=cache),capture_output=True,timeout=60)
+                p = subprocess.run([str(root/'ld.lld') if lld else binary,*args],env=dict(os.environ,BALD_CACHE=cache),capture_output=True,timeout=60)
                 assert p.returncode==0,p.stderr
                 actual = out.read_bytes()
                 if saved is None: saved=actual
