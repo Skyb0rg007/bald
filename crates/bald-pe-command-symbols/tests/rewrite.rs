@@ -151,3 +151,127 @@ fn redirect_retargets_relocations_stored_after_the_original_tables() {
         b"__wrap_f"
     );
 }
+
+mod reference;
+
+// Build independently of the benchmark: start from absolute_object's symbol
+// and string tables, widen records for BigObj, then add section/relocation data.
+fn ranked_fixture(
+    count: usize,
+    width: usize,
+    big: bool,
+    trailing: bool,
+    skipped: usize,
+) -> (Vec<u8>, Vec<String>) {
+    let names: Vec<_> = (0..count)
+        .map(|i| format!("{}{:08x}", "n".repeat(width - 8), i))
+        .chain(std::iter::once("unwrapped".into()))
+        .collect();
+    let absolute = absolute_object(
+        0x8664,
+        &names.iter().map(|s| (s.clone(), 0)).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let header = if big { 56 } else { 20 };
+    let size = if big { 20 } else { 18 };
+    let relocations = count * 3 + 1;
+    let table = header + 40 + if trailing { 0 } else { 4 + relocations * 10 };
+    let mut out = vec![0; table];
+    for i in 0..names.len() {
+        let record = &absolute[20 + i * 18..20 + (i + 1) * 18];
+        let mut encoded = vec![0; size];
+        encoded[..12].copy_from_slice(&record[..12]);
+        encoded[12] = 1;
+        encoded[size - 4..].copy_from_slice(&record[14..18]);
+        out.extend_from_slice(&encoded);
+    }
+    out.extend_from_slice(&absolute[20 + names.len() * 18..]);
+    let raw = if trailing { out.len() } else { header + 40 };
+    let relocs = raw + 4;
+    out.resize(out.len().max(relocs + relocations * 10), 0);
+    out[raw..raw + 4].copy_from_slice(b"data");
+    for i in 0..relocations {
+        put32(&mut out, relocs + i * 10 + 4, i * 37 % names.len());
+        out[relocs + i * 10 + 8..relocs + i * 10 + 10].copy_from_slice(&4u16.to_le_bytes());
+    }
+    if big {
+        out[..56].copy_from_slice(&bigobj()[..56]);
+        out[6..8].copy_from_slice(&0x8664u16.to_le_bytes());
+        put32(&mut out, 48, table);
+        put32(&mut out, 52, names.len());
+    } else {
+        out[..20].copy_from_slice(&absolute[..20]);
+        out[2..4].copy_from_slice(&1u16.to_le_bytes());
+        put32(&mut out, 8, table);
+    }
+    let name: &[u8] = if skipped == 1 {
+        b".pdata"
+    } else if skipped == 2 {
+        b".debug$S"
+    } else {
+        b".text"
+    };
+    out[header..header + name.len()].copy_from_slice(name);
+    put32(&mut out, header + 16, 4);
+    put32(&mut out, header + 20, raw);
+    put32(&mut out, header + 24, relocs);
+    out[header + 32..header + 34].copy_from_slice(&(relocations as u16).to_le_bytes());
+    put32(
+        &mut out,
+        header + 36,
+        0x60000020 | if skipped == 2 { 0x02000000 } else { 0 },
+    );
+    (out, names)
+}
+
+#[test]
+fn wrapper_ranks_match_the_frozen_writer_for_many_names_and_aliases() {
+    use rustc_hash::FxHashMap;
+    for count in [0, 1, 2, 7, 8, 9, 16, 63, 64, 65, 191, 192, 193, 257] {
+        for width in [8, 9, 16, 257] {
+            for big in [false, true] {
+                for trailing in [false, true] {
+                    for skipped in 0..3 {
+                        let (bytes, names) = ranked_fixture(count, width, big, trailing, skipped);
+                        for aliases in [false, true] {
+                            let wrapped: FxHashMap<Vec<u8>, Vec<u8>> = names[..count]
+                                .iter()
+                                .enumerate()
+                                .map(|(i, name)| {
+                                    let target = if aliases { i / 3 } else { i };
+                                    let mut value = vec![0xff; width];
+                                    value.extend_from_slice(names[target].as_bytes());
+                                    (name.as_bytes().to_vec(), value)
+                                })
+                                .collect();
+                            let actual = redirect::redirect_definitions(&bytes, &wrapped);
+                            assert_eq!(
+                                actual,
+                                reference::redirect_definitions(&bytes, &wrapped),
+                                "count={count} width={width} big={big} trailing={trailing} skipped={skipped} aliases={aliases}"
+                            );
+                            assert_eq!(actual.is_some(), count != 0);
+                            let object = CoffObject::parse(
+                                "ranked.obj",
+                                actual.as_deref().unwrap_or(&bytes),
+                            )
+                            .unwrap();
+                            for (i, relocation) in object.relocs(0).enumerate() {
+                                let original = names[i * 37 % names.len()].as_bytes();
+                                let expected = if skipped == 0 {
+                                    wrapped.get(original).map_or(original, Vec::as_slice)
+                                } else {
+                                    original
+                                };
+                                assert_eq!(
+                                    object.symbol_name(&object.symbols[relocation.symbol.index()]),
+                                    expected
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -12,7 +12,19 @@ anyhow.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-coff = { path = "../bald-coff" }
 
 [lints]
 workspace = true
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
+
+[[bench]]
+name = "redirect"
+harness = false
+
+[[bench]]
+name = "redirect_system"
+harness = false

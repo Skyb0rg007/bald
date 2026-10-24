@@ -8002,7 +8002,9 @@ name = "bald-pe-command-symbols"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
  "bald-coff",
+ "mold-mimalloc-sys",
  "rustc-hash",
 ]
 
