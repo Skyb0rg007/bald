@@ -102,7 +102,6 @@ pub(crate) fn parse<const EXPORTS: bool>(
         if index == 0 && live {
             dylib.allowable_clients.extend(
                 entries(library, "allowable_clients")
-                    .filter(|entry| entry_live(entry))
                     .flat_map(|entry| strings(entry, "clients").map(str::to_owned)),
             );
         }

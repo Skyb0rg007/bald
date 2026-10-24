@@ -164,6 +164,39 @@ class Z6(unittest.TestCase):
                     self.link([obj, library], ['-dylib', '-client_name', 'Allowed'], reference=ref)
                     self.link([obj, library], ['-dylib', '-client_name', 'Denied'], reference=ref, success=False)
 
+    def test_multitarget_clients(self):
+        import json
+        obj = self.cc('.data\n.globl _ref\n_ref: .quad _foo\n')
+        for target in ['arm64-macos', 'x86_64-macos']:
+            for reversed_fields in [False, True]:
+                fields = [f'targets: [ {target} ]', 'clients: [ Allowed ]']
+                if reversed_fields:
+                    fields.reverse()
+                yaml = self.stub('allowable-clients:\n  - ' + fields[0] +
+                                 '\n    ' + fields[1] + '\nexports:\n'
+                                 '  - targets: [ arm64-macos ]\n    symbols: [ _foo ]\n')
+                old = self.root / 'old.tbd'
+                old.write_text('--- !tapi-tbd-v3\narchs: [ arm64, x86_64 ]\n'
+                               'platform: macosx\ninstall-name: /old\nexports:\n'
+                               f'  - archs: [ {target.split("-")[0]} ]\n'
+                               '    allowable-clients: [ Allowed ]\n'
+                               '  - archs: [ arm64 ]\n    symbols: [ _foo ]\n...\n')
+                v5 = self.root / 'v5.tbd'
+                v5.write_text(json.dumps({'tapi_tbd_version': 5, 'main_library': {
+                    'target_info': [{'target': t, 'min_deployment': '11.0'}
+                                    for t in ['arm64-macos', 'x86_64-macos']],
+                    'install_names': [{'name': '/v5'}],
+                    'allowable_clients': [{'targets': [target], 'clients': ['Allowed']}],
+                    'exported_symbols': [{'targets': ['arm64-macos'],
+                                          'data': {'global': ['_foo']}}]}}))
+                for library in [yaml, old, v5]:
+                    for reference in [True, False]:
+                        for client in ['Allowed', 'Denied']:
+                            with self.subTest(target=target, reverse=reversed_fields,
+                                              format=library.name, reference=reference, client=client):
+                                self.link([obj, library], ['-dylib', '-client_name', client],
+                                          reference=reference, success=client == 'Allowed')
+
     def test_incremental_client_restrictions(self):
         obj = self.cc('.data\n.globl _ref\n_ref: .quad _foo\n.text\n.space 65536\n')
         library = self.stub('allowable-clients:\n  - targets: [ arm64-macos ]\n    clients: [ Allowed ]\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ _foo ]\n')

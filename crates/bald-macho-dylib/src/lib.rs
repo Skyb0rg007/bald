@@ -614,8 +614,8 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
             if let Some((key, value)) = body.split_once(':') {
                 match key.trim() {
-                    "targets" | "archs" => entry_live = arch_matches(value),
-                    "clients" if doc_index <= 0 && document_live && entry_live => {
+                    // Client restrictions apply to the whole library, unlike exports.
+                    "clients" if doc_index <= 0 && document_live => {
                         allowable_clients.extend(tbd_list(value).map(str::to_owned));
                     }
                     _ => {}
@@ -653,7 +653,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         };
         match key.trim() {
             "targets" | "archs" => entry_live = arch_matches(value),
-            "allowable-clients" | "allowed-clients" if document_live && entry_live => {
+            "allowable-clients" | "allowed-clients" if document_live => {
                 document.allowable_clients = true;
                 if doc_index <= 0 {
                     allowable_clients.extend(tbd_list(value).map(str::to_owned));
