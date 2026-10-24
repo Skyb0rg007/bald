@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-pdb-linker = { path = "../bald-pdb-linker" }
 anyhow.workspace = true
+hashbrown.workspace = true
 bald-codeview-types = { path = "../bald-codeview-types" }
 bald-pdb-model = { path = "../bald-pdb-model" }
 bald-pdb-sections = { path = "../bald-pdb-sections" }
@@ -26,4 +27,11 @@ workspace = true
 
 [[bench]]
 name = "modules"
+harness = false
+
+[dev-dependencies]
+bald-pdb-dbi = { path = "../bald-pdb-dbi" }
+
+[[bench]]
+name = "file_info"
 harness = false

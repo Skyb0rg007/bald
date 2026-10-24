@@ -97,6 +97,8 @@ pub fn add_modules(dbi: &mut Vec<u8>, new: &[((&str, &str), u16, u16)]) -> Resul
     Ok(())
 }
 
+type FileNames = hashbrown::HashMap<Vec<u8>, u32, rustc_hash::FxBuildHasher>;
+
 /// The DBI file-info substream, read for editing: its place in the
 /// stream, each module's file count and the files' name offsets, and the
 /// names buffer with each name's offset.
@@ -106,7 +108,7 @@ struct FileInfo {
     counts: Vec<u16>,
     offsets: Vec<u32>,
     buffer: Vec<u8>,
-    ids: FxHashMap<Vec<u8>, u32>,
+    ids: FileNames,
 }
 
 impl FileInfo {
@@ -130,7 +132,7 @@ impl FileInfo {
         let names = info.get(names_at..).context("truncated DBI file names")?;
         // The names buffer ends after its last name; padding follows.
         let mut buffer_len = 0;
-        let mut ids: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
+        let mut ids = FileNames::default();
         for &offset in &offsets {
             let at = offset as usize;
             let end = at
@@ -138,7 +140,7 @@ impl FileInfo {
                     .get(at..)
                     .and_then(|n| n.iter().position(|&b| b == 0))
                     .context("bad file name")?;
-            ids.insert(names[at..end].to_vec(), offset);
+            index_file_name(&mut ids, &names[at..end], offset);
             buffer_len = buffer_len.max(end + 1);
         }
         Ok(Self {
@@ -186,6 +188,14 @@ impl FileInfo {
         dbi[36..40].copy_from_slice(&new_len.to_le_bytes());
         Ok(())
     }
+}
+
+// Isolate hashing so its length arithmetic stays out of the NUL-scanning loop.
+#[inline(never)]
+fn index_file_name(ids: &mut FileNames, name: &[u8], offset: u32) {
+    ids.entry_ref(name)
+        .and_modify(|old| *old = offset)
+        .or_insert(offset);
 }
 
 /// Append new modules' source files to the DBI file-info substream, the
