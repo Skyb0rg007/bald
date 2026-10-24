@@ -418,6 +418,7 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
             String::from_utf8_lossy(&out.stderr)
         );
     }
+    // Require read-only storage: some GNU target defaults permit DT_TEXTREL.
     let src = t.path("ro.c");
     std::fs::write(
         &src,
@@ -429,7 +430,7 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
     .unwrap();
     let refused = Command::new(&cc)
         .arg(format!("-B{}", bdir.display()))
-        .args(["-O0", "-no-pie", "-fno-pie", "-o"])
+        .args(["-O0", "-no-pie", "-fno-pie", "-Wl,-z,text", "-o"])
         .arg(t.path("ro.out"))
         .arg(&src)
         .args(libs)

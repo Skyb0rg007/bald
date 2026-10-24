@@ -58,7 +58,23 @@ fn exact_unchanged_bytes_do_not_dirty_the_mapping() {
         .unwrap()
     );
     assert_eq!(&map[..], expected);
-    assert_ne!(file.metadata().unwrap().modified().unwrap(), old);
+    // Some virtualized filesystems do not update mtime after a read fault
+    // has populated a writable PTE. Establish that observation independently;
+    // unchanged-output mtime and changed bytes above are always checked.
+    let mut control = tempfile::tempfile().unwrap();
+    control.write_all(&[0; 4096]).unwrap();
+    // SAFETY: this control file is exclusively owned and never resized.
+    let mut probe = unsafe { memmap2::MmapMut::map_mut(&control).unwrap() };
+    control
+        .set_times(std::fs::FileTimes::new().set_modified(old))
+        .unwrap();
+    std::hint::black_box(probe[0]);
+    probe[0] = 1;
+    if control.metadata().unwrap().modified().unwrap() != old {
+        assert_ne!(file.metadata().unwrap().modified().unwrap(), old);
+    } else {
+        eprintln!("skipping: changed-mmap mtime control unsupported after a read fault");
+    }
 }
 
 #[test]

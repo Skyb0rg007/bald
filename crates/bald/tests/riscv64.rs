@@ -2562,8 +2562,8 @@ fn plt32_and_got32_pcrel_words_resolve() {
         ".text\n.globl _start\n_start:\nlla a0, pt\nlw a1, 0(a0)\nadd a1, a1, a0\n\
          lla a2, f_far\nsub a3, a1, a2\nlw a4, 4(a0)\naddi a5, a0, 4\nadd a4, a4, a5\n\
          ld a4, 0(a4)\nlla a5, s1\nsub a4, a4, a5\nor a0, a3, a4\nli a7, 93\necall\n\
-         .globl f_far\nf_far: ret\n.data\n.globl pt\npt: .word f_far@plt - .\n\
-         .word s1@gotpcrel\n.globl s1\ns1: .quad 5\n",
+         .globl f_far\nf_far: ret\n.data\n.globl pt\npt: .reloc ., R_RISCV_PLT32, f_far\n.word 0\n\
+         .reloc ., R_RISCV_GOT32_PCREL, s1\n.word 0\n.globl s1\ns1: .quad 5\n",
         "rv64gc",
         "lp64",
     );

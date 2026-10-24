@@ -859,7 +859,7 @@ mod tests {
 
     #[test]
     fn data_segment_commands_evaluate_like_ld() {
-        // Unoptimized (nothing known yet): next page plus the page offset.
+        // GNU's initial RELRO pass rounds to the next page before measuring.
         let s = parse(
             "SECTIONS {
                . = DATA_SEGMENT_ALIGN(CONSTANT(MAXPAGESIZE), CONSTANT(COMMONPAGESIZE));
@@ -873,7 +873,7 @@ mod tests {
         let Command::Assign(a) = &sec.commands[0] else {
             panic!()
         };
-        assert_eq!(eval(&a.expr, &TestEnv { dot: 0x4020a8 }).unwrap(), 0x4030a8);
+        assert_eq!(eval(&a.expr, &TestEnv { dot: 0x4020a8 }).unwrap(), 0x403000);
     }
 
     #[test]

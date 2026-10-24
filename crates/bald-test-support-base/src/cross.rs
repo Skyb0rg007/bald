@@ -16,7 +16,6 @@ pub fn gnu_and_qemu(
     available(gcc).then_some((gcc, qemu))
 }
 
-/// Ask a cross GCC where it keeps one of its runtime files.
 pub fn gcc_file(gcc: &str, name: &str) -> PathBuf {
     let output = Command::new(gcc)
         .arg(format!("-print-file-name={name}"))
@@ -36,6 +35,11 @@ pub fn link_glibc(gcc: &str, obj: &Path, exe: &Path, interp: Option<&str>) {
     let libc = gcc_file(gcc, "libc.a");
     let mut link = Command::new(crate::bald_executable());
     link.arg("--no-fork");
+    let sysroot = Command::new(gcc).arg("--print-sysroot").output().unwrap();
+    let sysroot = String::from_utf8_lossy(&sysroot.stdout);
+    if !sysroot.trim().is_empty() {
+        link.arg(format!("--sysroot={}", sysroot.trim()));
+    }
     let (crt1, begin, end, libs) = match interp {
         None => {
             link.arg("-static");

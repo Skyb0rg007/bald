@@ -660,10 +660,11 @@ fn generic_relative_words_refuse_loader_bound_weak_symbols_in_pie() {
                 &["-pie", "--dynamic-linker=/lib/ld.so"],
                 threads,
             );
-            if triple.starts_with("i386") {
-                // i386 has a dynamic R_386_PC32 the loader fills, as GNU ld
-                // and LLD write it (Y30-4).
+            if triple.starts_with("i386") || triple.starts_with("powerpc-") {
+                // i386 and PPC32 have loader-supported dynamic displacements.
+                // GNU ld emits R_386_PC32 / R_PPC_REL32 for these weak refs.
                 assert!(out.status.success(), "{triple}: {out:?}");
+                assert!(readelf_stdout(&["-rW"], &t.path("image")).contains(rtype));
                 continue;
             }
             assert!(

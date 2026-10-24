@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::elf_core::{TestDir, output_ok};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 
@@ -94,9 +93,16 @@ fn interrupts_between_working_file_mutation_and_registration_leave_no_files() {
                     std::fs::create_dir(&directory).unwrap();
                     let output = directory.join("out");
                     if operation == "rename" {
-                        std::fs::write(&output, b"old output").unwrap();
-                        std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o755))
-                            .unwrap();
+                        // Let the linker create a reusable mode under this
+                        // process's umask; a hard-coded 0755 can force replacement.
+                        output_ok(
+                            Command::new(&binary)
+                                .env("BALD_CACHE", "0")
+                                .args(["--no-fork", "--threads=1", "-o"])
+                                .arg(&output)
+                                .arg(&start),
+                            "preparing reusable output",
+                        );
                     }
                     let mut command = Command::new(&binary);
                     command

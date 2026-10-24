@@ -2,6 +2,8 @@
 
 //! ELF end-to-end tests: cross arch.
 
+use std::process::Command;
+
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::{available, readelf, readelf_stdout};
 use bald_test_support_dynamic::elf_cross_dynamic::{
@@ -254,6 +256,20 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
             continue;
         }
         let t = TestDir::new();
+        if cc == ["gcc", "-m32"] {
+            write_file(&t, "multilib.c", "int main(void) { return 0; }\n");
+            let probe = Command::new("gcc")
+                .args(["-m32", "multilib.c", "-o", "multilib"])
+                .current_dir(t.dir.path())
+                .output()
+                .unwrap();
+            if !probe.status.success() {
+                eprintln!(
+                    "skipping gcc -m32: reference multilib startup objects/libraries unavailable"
+                );
+                continue;
+            }
+        }
         let build = |args: &[&str]| {
             let mut command = driver(&t, cc[0]);
             command.current_dir(t.dir.path()).args(&cc[1..]).args(args);

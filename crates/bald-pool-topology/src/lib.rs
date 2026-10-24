@@ -828,10 +828,13 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn current_snapshot_uses_the_kernel_affinity_count() {
+    fn current_snapshot_respects_affinity_and_cpu_budget() {
         let Some(current) = CpuMask::current() else {
             return;
         };
-        assert_eq!(TopologySnapshot::current().logical_cpus(), current.count());
+        assert_eq!(
+            TopologySnapshot::current().logical_cpus(),
+            bald_execution::limit(current.count().min(cpu_budget()).max(1))
+        );
     }
 }

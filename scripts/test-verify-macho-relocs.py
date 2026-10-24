@@ -6,15 +6,18 @@ of an output and require the verifier to notice.
     scripts/test-verify-macho-relocs.py [BALD]
 
 BALD defaults to target/debug/bald. Needs clang with Apple targets and
-llvm-objdump-18; skips (exit 0) without them.
+llvm-objdump (LLVM_OBJDUMP override); skips (exit 0) without them.
 """
 
 import itertools
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+OBJDUMP = os.environ.get("LLVM_OBJDUMP") or shutil.which("llvm-objdump") or "llvm-objdump-18"
 
 ROOT = Path(__file__).resolve().parent.parent
 VERIFY = ROOT / "scripts" / "verify-macho-relocs.py"
@@ -65,8 +68,8 @@ OPTIONS = ([], ["-dead_strip"], ["--icf=all"], ["-O1"])
 
 def main():
     bald = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "target" / "debug" / "bald"
-    if not shutil.which("clang") or not shutil.which("llvm-objdump-18"):
-        print("test-verify-macho-relocs: skipped (needs clang and llvm-objdump-18)")
+    if not shutil.which("clang") or not shutil.which(OBJDUMP):
+        print("test-verify-macho-relocs: skipped (needs clang and llvm-objdump)")
         return 0
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -106,16 +109,16 @@ def main():
         # The verifier must notice a wrong branch.
         image, link_map = tmp / "arm64-O0-13.0-.dylib", tmp / "arm64-O0-13.0-.map"
         data = bytearray(image.read_bytes())
-        listing = subprocess.run(["llvm-objdump-18", "--macho", "-d", "--no-show-raw-insn", str(image)],
+        listing = subprocess.run([OBJDUMP, "--macho", "-d", "--no-show-raw-insn", str(image)],
                                  capture_output=True, text=True, check=True).stdout
         branch = next(int(line.split(":")[0], 16) for line in listing.splitlines()
                       if "\tbl\t" in line)
         text = next(line for line in subprocess.run(
-            ["llvm-objdump-18", "--macho", "--section-headers", str(image)],
+            [OBJDUMP, "--macho", "--section-headers", str(image)],
             capture_output=True, text=True, check=True).stdout.splitlines() if " __text " in line)
         text_addr = int(text.split()[3], 16)
         file_offset = int.from_bytes(data[0:0], "little")  # replaced below
-        segment = subprocess.run(["llvm-objdump-18", "--macho", "--private-headers", str(image)],
+        segment = subprocess.run([OBJDUMP, "--macho", "--private-headers", str(image)],
                                  capture_output=True, text=True, check=True).stdout
         section = segment[segment.index("sectname __text"):]
         file_offset = int(section.split("offset ")[1].split()[0]) + branch - text_addr

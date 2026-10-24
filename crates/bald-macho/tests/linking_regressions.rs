@@ -58,7 +58,7 @@ fn arm64e_final_images_advertise_the_versioned_userland_abi() {
         "pac.s",
         ".text\n.globl _main\n.p2align 2\n_main: ret\n",
     );
-    for flags in [&["-static"][..], &["-dylib"], &["-bundle"]] {
+    for flags in [&["-static", "-e", "_main"][..], &["-dylib"], &["-bundle"]] {
         let image = linked(&t, "pac", "arm64e", &[&object], flags);
         let bytes = std::fs::read(image).unwrap();
         let subtype = i32::from_le_bytes(bytes[8..12].try_into().unwrap());
@@ -83,7 +83,7 @@ fn x86_pointer_addends_keep_and_address_displaced_literals() {
     let object = t.cc_for("x86_64-apple-macos11", "pointer.s", ".text\n.globl _main\n_main: movq _ptr(%rip),%rax\nret\n.data\n.globl _ptr\n_ptr: .quad l_base+8\n.cstring\nl_base: .asciz \"abcdefg\"\n.asciz \"XYZ\"\n.subsections_via_symbols\n");
     for flags in [
         &["-dylib", "-dead_strip", "-no_fixup_chains"][..],
-        &["-static", "--incremental", "-dead_strip"],
+        &["-static", "-e", "_main", "--incremental", "-dead_strip"],
     ] {
         let image = linked(&t, "pointer", "x86_64", &[&object], flags);
         assert_string(&image, pointer(&image, "_ptr", 0));
@@ -111,7 +111,7 @@ fn x86_pc_relative_addends_follow_reordered_literal_atoms() {
         (
             "address",
             vec![object.as_path()],
-            vec!["-static", "--incremental", "-dead_strip"],
+            vec!["-static", "-e", "_main", "--incremental", "-dead_strip"],
         ),
         (
             "folded-address",
@@ -329,7 +329,7 @@ fn cached_x86_liveness_follows_implicit_addend_edits() {
                 name,
                 "x86_64",
                 &[&object],
-                &["-static", "--incremental", "-dead_strip"],
+                &["-static", "-e", "_main", "--incremental", "-dead_strip"],
             );
             let bytes = std::fs::read(&image).unwrap();
             let address = pointer(&image, "_ptr", 0);

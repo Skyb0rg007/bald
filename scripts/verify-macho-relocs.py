@@ -21,6 +21,8 @@ if any checked relocation is wrong.
 """
 
 import bisect
+import os
+import shutil
 import re
 import struct
 import subprocess
@@ -28,7 +30,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-OBJDUMP = "llvm-objdump-18"
+OBJDUMP = os.environ.get("LLVM_OBJDUMP") or shutil.which("llvm-objdump") or "llvm-objdump-18"
 MASK64 = (1 << 64) - 1
 CPU_ARM64, CPU_X86_64 = 0x0100000C, 0x01000007
 N_TYPE, N_SECT, N_UNDF, N_EXT, N_STAB = 0x0E, 0x0E, 0x00, 0x01, 0xE0

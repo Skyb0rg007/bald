@@ -63,13 +63,25 @@ class FinalY(previous.FinalY):
         self.assertIn('requires runtime pseudo-relocations', result.stderr)
 
     def test_final_Y19_11_lld_auto_export_policy(self):
-        obj = self.pe_object('exports', '.data\n.globl plain, __profc_plain, _environ\n'
-                             'plain: .long 1\n__profc_plain: .long 2\n_environ: .quad 0\n')
-        self.run_tool([self.root / 'bald', '-m', 'i386pep', '-shared', '-o', 'out', obj])
-        exports = self.run_tool(['llvm-readobj', '--coff-exports', 'out']).stdout
-        self.assertIn('Name: plain', exports)
-        self.assertNotIn('Name: __profc_plain', exports)
-        self.assertNotIn('Name: _environ', exports)
+        # Exclusions match raw COFF names: _environ is an i386 spelling.
+        for i386 in [False, True]:
+            plain = '_plain' if i386 else 'plain'
+            entry = '_mainCRTStartup' if i386 else 'mainCRTStartup'
+            obj = self.obj('exports', f'.text\n.globl {entry}\n{entry}: ret\n'
+                                 f'.data\n.globl {plain}, __profc_plain, _environ\n'
+                                 f'{plain}: .long 1\n__profc_plain: .long 2\n_environ: .quad 0\n',
+                                 target='i686-w64-windows-gnu' if i386 else 'x86_64-w64-windows-gnu')
+            observations = []
+            for linker in [reference_lld('ld.lld'), self.root / 'ld.lld']:
+                self.run_tool([linker, '-m', 'i386pe' if i386 else 'i386pep',
+                               '-e', 'mainCRTStartup', '-shared', '-o', 'out', obj])
+                exports = self.run_tool(['llvm-readobj', '--coff-exports', 'out']).stdout
+                names = [line.strip() for line in exports.splitlines() if 'Name:' in line]
+                self.assertIn('Name: plain', names)
+                self.assertNotIn('Name: __profc_plain', names)
+                self.assertEqual('Name: _environ' in names, not i386)
+                observations.append(names)
+            self.assertEqual(*observations)
 
     def test_final_Y27_9_mixed_option_policy(self):
         obj = self.pe_object('mixed', '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n')

@@ -119,7 +119,8 @@ fn ast_paths_match_reference_debug_map() {
                 .arg("-add_ast_path")
                 .arg(&second)
                 // No dylib: Bald, like Apple ld, then wants -static.
-                .args((linker != lld).then_some("-static")),
+                .args((linker != lld).then_some("-static"))
+                .args(["-e", "_main"]),
         );
         let table = success(Command::new("dsymutil").arg("-s").arg(&out));
         let rows: Vec<_> = table

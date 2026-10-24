@@ -73,10 +73,33 @@ fn insn32(image: &Path, va: u64) -> u32 {
 fn rvc_lui_writes_c_lui_or_c_li_and_checks_range() {
     let Some(dir) = setup() else { return };
     let dir = dir.path();
-    // `c.lui a0, 0` placeholder carrying the relocation.
+    // LLVM 22's .reloc parser lacks R_RISCV_RVC_LUI (and numeric kinds).
+    // Assemble a HI20 placeholder, then replace its ELF64 relocation type.
     let source = ".text\n.globl _start\n_start:\n.2byte 0x6501\n\
-                  .reloc .-2, R_RISCV_RVC_LUI, v\nret\n";
+                  .reloc .-2, R_RISCV_HI20, v\nret\n";
     let object = compile(dir, "rvc_lui", "rv64gc", source).unwrap();
+    let mut bytes = std::fs::read(&object).unwrap();
+    let sections = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+    let width = u16::from_le_bytes(bytes[58..60].try_into().unwrap()) as usize;
+    let count = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
+    let mut replaced = 0;
+    for index in 0..count {
+        let header = sections + index * width;
+        if u32::from_le_bytes(bytes[header + 4..header + 8].try_into().unwrap()) != 4 {
+            continue;
+        }
+        let start =
+            u64::from_le_bytes(bytes[header + 24..header + 32].try_into().unwrap()) as usize;
+        let size = u64::from_le_bytes(bytes[header + 32..header + 40].try_into().unwrap()) as usize;
+        for record in bytes[start..start + size].chunks_exact_mut(24) {
+            if u32::from_le_bytes(record[8..12].try_into().unwrap()) == 26 {
+                record[8..12].copy_from_slice(&46u32.to_le_bytes());
+                replaced += 1;
+            }
+        }
+    }
+    assert_eq!(replaced, 1);
+    std::fs::write(&object, bytes).unwrap();
     for flavor in ["ld", "ld.lld"] {
         for (value, expected) in [
             // (0x12345 + 0x800) >> 12 = 0x12: c.lui a0, 0x12.

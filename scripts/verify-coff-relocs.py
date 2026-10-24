@@ -19,6 +19,8 @@ Shares no code with Bald: objects are parsed here; base relocations and
 imports come from llvm-readobj. Exits 1 if any checked relocation is wrong.
 """
 
+import os
+import shutil
 import re
 import struct
 import subprocess
@@ -26,7 +28,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-READOBJ = "llvm-readobj-18"
+READOBJ = os.environ.get("LLVM_READOBJ") or shutil.which("llvm-readobj") or "llvm-readobj-18"
 AMD64, ARM64 = 0x8664, 0xAA64
 MASK64 = (1 << 64) - 1
 X64 = {1: "ADDR64", 2: "ADDR32", 3: "ADDR32NB", 4: "REL32", 5: "REL32_1", 6: "REL32_2",

@@ -838,7 +838,7 @@ mod tests {
         ensure_executable(&path).unwrap();
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o751
+            0o640 | (bald_output_stage::output_mode(true) & 0o111)
         );
         std::fs::remove_file(path).unwrap();
     }

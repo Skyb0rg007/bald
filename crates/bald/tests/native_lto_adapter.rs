@@ -119,7 +119,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
                     Some(sdk) => c.args(["-syslibroot", sdk, "-lSystem"]),
                     // Without an SDK there is no libSystem to link, and an
                     // executable that links no dylib must say it is static.
-                    None => c.arg("-static"),
+                    None => c.args(["-static", "-e", "_main"]),
                 };
             }
             if modern {
