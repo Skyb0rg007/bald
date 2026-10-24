@@ -33,17 +33,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .elf_link
                 .set_unresolved(bald_args_elf::Unresolved::ReportAll);
         }
-        // A linker optimization level. Only branch-to-branch follows it, as
-        // lld's does (from -O2); everything else is always at its best. It
-        // lands where the Mach-O parser records joined `-O<digit>`, so the
-        // last level given wins whatever its spelling.
+        // Like lld, only branch-to-branch optimization follows -O (from -O2).
+        // The joined Mach-O spelling shares this state, so the last option wins.
         "-O" => state.macho.optimize = opt_level(next("-O")?)?,
         s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {
             state.macho.optimize = opt_level(&s[2..])?;
         }
-        // Leave an input of a machine no backend knows to be linked: bald
-        // still names such an input as unsupported, a known machine other
-        // than the link's as a mismatch, as ld does with the option.
+        // Accept unknown-architecture options; unsupported machines and known
+        // architecture mismatches still receive the usual input diagnostics.
         "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
         "--enable-non-contiguous-regions-warnings" => bail!(
             "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
@@ -74,8 +71,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--verbose" => state.elf_link.verbose = true,
         s if s.starts_with("--verbose=") => state.elf_link.verbose = true,
-        // --gc-sections normally keeps a shared library's exports alive;
-        // this asks for the same in an executable.
+        // Keep executable exports alive as --gc-sections does for shared libraries.
         "--gc-keep-exported" => state.elf_link.gc_keep_exported = true,
         "--ignore-unresolved-symbol" => state
             .elf_link

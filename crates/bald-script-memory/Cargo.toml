@@ -15,3 +15,11 @@ bald-script-sections = { path = "../bald-script-sections" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-script-decls = { path = "../bald-script-decls" }
+bald-script-operators = { path = "../bald-script-operators" }
+
+[[bench]]
+name = "regions"
+harness = false

@@ -572,9 +572,7 @@ pub fn finish_link_expanded<'link>(
             && !args.elf.diagnostics.debug_names
             && args.elf.diagnostics.separate_debug_file.is_none()
         {
-            // Deduplicated strings are known by now too (TensorFlow debug:
-            // 4.3 GB of .debug_str); without them the write waited 200 ms
-            // for the remaining allocation.
+            // Include deduplicated strings now (TensorFlow: 4.3 GB, 200 ms allocation wait).
             prepared.grow_to(|| {
                 let bytes = live_unmerged_section_bytes(&files, &discarded);
                 let merged = pre_core.as_ref().map_or(0, |pre| pre.merged_bytes());

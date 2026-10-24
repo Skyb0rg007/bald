@@ -11038,7 +11038,9 @@ name = "bald-script-memory"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-script-decls",
  "bald-script-expr",
+ "bald-script-operators",
  "bald-script-sections",
  "rustc-hash",
 ]
