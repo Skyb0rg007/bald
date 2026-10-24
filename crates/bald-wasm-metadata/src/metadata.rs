@@ -42,14 +42,19 @@ fn append_fresh(
 ) {
     let mut p = vec![];
     if opts.keep_metadata("producers") {
-        let mut producers = BTreeMap::<String, BTreeMap<String, String>>::new();
-        for (object, _) in objects.iter().zip(active).filter(|(_, active)| **active) {
+        // Inputs outlive serialization, including repeated field/tool keys.
+        let mut producers = BTreeMap::<&str, BTreeMap<&str, &str>>::new();
+        for (object, _) in objects
+            .iter()
+            .zip(active)
+            .filter(|(object, active)| **active && !object.producers.is_empty())
+        {
             for (field, tool, version) in &object.producers {
                 producers
-                    .entry(field.clone())
+                    .entry(field)
                     .or_default()
-                    .entry(tool.clone())
-                    .or_insert_with(|| version.clone());
+                    .entry(tool)
+                    .or_insert(version);
             }
         }
         if !producers.is_empty() {
@@ -57,11 +62,11 @@ fn append_fresh(
             name(&mut p, "producers");
             uint(&mut p, producers.len() as u32);
             for (field, tools) in producers {
-                name(&mut p, &field);
+                name(&mut p, field);
                 uint(&mut p, tools.len() as u32);
                 for (tool, version) in tools {
-                    name(&mut p, &tool);
-                    name(&mut p, &version);
+                    name(&mut p, tool);
+                    name(&mut p, version);
                 }
             }
             section(output, 0, &p);

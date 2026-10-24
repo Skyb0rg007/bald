@@ -20,3 +20,7 @@ hashbrown.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "producers"
+harness = false
