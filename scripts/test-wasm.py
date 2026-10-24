@@ -2513,6 +2513,35 @@ helper:
         b = self.obj('b', 'int twice(int x) { return x*2; }')
         self.compare([a, b], ['--export=result'], 'e.result(21)', 42)
 
+    def test_repeated_indirect_type_relocations_drop_dead_signatures(self):
+        source = ('int inc(int x){return x+1;} '
+                  'long long wide(long long x,long long y){return x+y+2;} '
+                  'double unused(double x){return x+3;} '
+                  'int (*volatile p)(int)=inc; '
+                  'long long (*volatile q)(long long,long long)=wide; '
+                  'double (*volatile r)(double)=unused; volatile int flag; ')
+        for i in range(64):
+            call = 'r(1)' if i >= 32 else ('q(1,2)' if i % 2 else 'p(0)')
+            guard = ('if(flag) return (int)((float (*)(float,float))p)(1,2);'
+                     if i < 32 else '')
+            source += (f'__attribute__((noinline)) int fn{i}(void){{' + guard + 'return '
+                       + '+'.join([f'(int){call}'] * 8) + f'+{i};}}')
+        source += 'int result(void){return ' + '+'.join(f'fn{i}()' for i in range(32)) + ';}'
+        for wide in [False, True]:
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            obj = self.obj('dense-type-owners', source, *(['--target=wasm64'] if wide else []))
+            relocs = run('llvm-readobj', '--relocations', obj).stdout
+            self.assertGreaterEqual(relocs.count('R_WASM_TYPE_INDEX_LEB'), 544)
+            flags = ['-mwasm64'] if wide else []
+            partial = self.partial([obj], *flags)
+            for inputs in [[obj], [partial]]:
+                for compression in [[], ['--strip-all', '--compress-relocations']]:
+                    for linker in [BINARY, LLD]:
+                        out = self.link(inputs, *flags, *compression, '--export=result', linker=linker)
+                        self.assertEqual(self.execute(out, 'e.result()'), 1264)
+                        types = next(payload for kind, payload in wasm_sections(out.read_bytes()) if kind == 1)
+                        self.assertEqual(read_leb(types, 0)[0], 4)
+
     def test_stack_and_data_pointer_addend(self):
         a = self.obj('a', 'extern int sum(int*); int result(void) { int x[3] = {10,20,12}; return sum(x); }')
         b = self.obj('b', 'int sum(int *x) { return x[0]+x[1]+x[2]; }')

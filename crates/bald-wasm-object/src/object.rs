@@ -236,14 +236,58 @@ impl<'a> Object<'a> {
     /// Each R_WASM_TYPE_INDEX_LEB relocation's function (code chunk) and
     /// type index, in order, from one pass over the relocations.
     pub fn type_relocs(&self, mut f: impl FnMut(usize, u32)) {
+        if self.relocations.is_empty() || self.code.is_empty() {
+            return;
+        }
+        // A handful of membership checks avoid bisection and lookup state.
+        if self.code.len() <= 4 {
+            self.relocations.each_of_kind(6, |position, index| {
+                if let Some(owner) = self.code.iter().position(|c| c.relocs.contains(&position)) {
+                    f(owner, index);
+                }
+            });
+            return;
+        }
+        let (mut owner, mut end, mut next) = (None, 0, 0);
         self.relocations.each_of_kind(6, |position, index| {
-            let at = self.code.partition_point(|c| c.relocs.end <= position);
-            let chunk = match self.code.get(at) {
-                Some(c) if c.relocs.contains(&position) => Some(at),
-                _ => self.code.iter().position(|c| c.relocs.contains(&position)),
+            // Positions increase and parsed chunks own disjoint ranges. Cache
+            // owned runs and unowned prefixes/tails without changing interior lookups.
+            if position < end {
+                if let Some(owner) = owner {
+                    f(owner, index);
+                }
+                return;
+            }
+            let mut at = 0;
+            let chunk = match self.code.get(next) {
+                Some(c) if c.relocs.contains(&position) => Some(next),
+                _ => {
+                    let found = type_reloc_owner(&self.code, position);
+                    at = found.1;
+                    found.0
+                }
             };
             if let Some(chunk) = chunk {
+                owner = Some(chunk);
+                end = self.code[chunk].relocs.end;
+                next = chunk + 1;
                 f(chunk, index);
+            } else {
+                owner = None;
+                end = position + 1;
+                if at == self.code.len() {
+                    if self.code.iter().all(|c| c.relocs.end <= position) {
+                        end = usize::MAX;
+                    }
+                } else if at == 0 {
+                    end = self
+                        .code
+                        .iter()
+                        .filter(|c| !c.relocs.is_empty() && c.relocs.start > position)
+                        .map(|c| c.relocs.start)
+                        .min()
+                        .unwrap_or(usize::MAX);
+                }
             }
         });
     }
@@ -379,4 +423,16 @@ impl<'a> Object<'a> {
             }
         })
     }
+}
+
+// Keep the rare bisection/linear fallback independent of the scan's cache
+// state, so unordered inputs retain the original tight range-search loop.
+#[inline(never)]
+fn type_reloc_owner(code: &[Chunk<'_>], position: usize) -> (Option<usize>, usize) {
+    let at = code.partition_point(|c| c.relocs.end <= position);
+    let owner = match code.get(at) {
+        Some(c) if c.relocs.contains(&position) => Some(at),
+        _ => code.iter().position(|c| c.relocs.contains(&position)),
+    };
+    (owner, at)
 }
