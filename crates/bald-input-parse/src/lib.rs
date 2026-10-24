@@ -641,8 +641,8 @@ fn parse_comdat_tables<'link>(
         let Some((&flags, members)) = content.split_first() else {
             continue;
         };
-        let sections = headers.sections.len();
-        if members.iter().any(|&member| member as usize >= sections) {
+        let last = headers.sections.len() - 1;
+        if members.iter().any(|&m| m.wrapping_sub(1) as usize >= last) {
             bail!("{name}: section group references a missing section");
         }
         let sig_idx = shdr.sh_info as usize;

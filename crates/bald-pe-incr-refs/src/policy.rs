@@ -72,6 +72,17 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
             }
         }
     }
+    // A re-placing patch retires exception records by code ownership. Raw
+    // or externally owned begin RVAs lack that proof; any edit of their input
+    // must rebuild. Normal compiler tables keep their existing body-edit route.
+    if object.sections.iter().enumerate().any(|(si, _)| {
+        let name = object.section_name_at(si);
+        (name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata."))
+            && crate::exception::opaque(object, si)
+    }) {
+        bytes.push(3);
+        write_blob(&mut bytes, object.data);
+    }
     for (index, symbol) in object.symbols.iter().enumerate() {
         if ROOTS
             && !public_boundary

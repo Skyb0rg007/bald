@@ -72,7 +72,11 @@ pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec
                 renamed.push((table + index * size, new));
             }
         }
-        index += 1 + usize::from(record[size - 1]);
+        let next = index + 1 + usize::from(record[size - 1]);
+        if next > count as usize {
+            return None;
+        }
+        index = next;
     }
     if renamed.is_empty() {
         return None;

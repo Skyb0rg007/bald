@@ -228,7 +228,6 @@ pub fn parse(
                     .context("invalid optimization level")?
                     .min(255) as u8
             }
-            "-flavor" => ensure!(value()? == "wasm", "expected wasm linker flavor"),
             "-mllvm" | "--mllvm" => opts.llvm_args.push(value()?.to_owned()),
             "--page-size" => {
                 opts.page_size = value()?.parse().context("invalid memory page size")?;

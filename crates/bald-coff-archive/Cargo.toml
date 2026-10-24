@@ -20,8 +20,20 @@ bald-binary-read = { path = "../bald-binary-read" }
 workspace = true
 
 [dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-test-support-codecs = { path = "../bald-test-support-codecs" }
 
 [[bench]]
 name = "long_names"
 harness = false
+
+[[bench]]
+name = "member_names"
+harness = false
+
+[[bench]]
+name = "member_names_system"
+harness = false
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }

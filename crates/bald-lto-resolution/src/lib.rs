@@ -313,7 +313,13 @@ fn resolve_one(
                 // outlive an internalized winner) and partial links need the
                 // original symbol. Dynamic roots apply only to symbols the
                 // output can export.
-                let exportable = !excluded
+                // LLD lets a matching version-script global override
+                // --exclude-libs. GNU keeps the archive localized.
+                let explicit_export = excluded
+                    && options
+                        .version_script
+                        .is_some_and(|script| script.overrides_archive_exclusion(name));
+                let exportable = (!excluded || explicit_export)
                     && !matches!(
                         visibility.get(name).copied().unwrap_or(symbol.visibility),
                         1 | 2

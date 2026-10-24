@@ -56,10 +56,11 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     let table = table as usize;
     let strings = table.checked_add((count as usize).checked_mul(size)?)?;
     let strings_size = u32_at(data, strings).map_or(0, |size| size as usize);
-    // The symbol and string tables must end the object, as LLVM writes them.
-    if strings.checked_add(strings_size.max(4))? != data.len() {
+    if (1..4).contains(&strings_size) {
         return None;
     }
+    let strings_end = strings.checked_add(strings_size.max(4))?;
+    data.get(strings..strings_end)?;
     let mut targets: FxHashMap<u32, &[u8]> = FxHashMap::default();
     let mut index = 0;
     while index < count as usize {
@@ -76,7 +77,7 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
             || class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
         {
             let name = if record[..4] == [0; 4] {
-                let rest = data.get(strings + u32_at(record, 4)? as usize..)?;
+                let rest = data.get(strings + u32_at(record, 4)? as usize..strings_end)?;
                 &rest[..rest.iter().position(|&byte| byte == 0)?]
             } else {
                 let end = record[..8].iter().position(|&byte| byte == 0).unwrap_or(8);
@@ -86,7 +87,11 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
                 targets.insert(u32::try_from(index).ok()?, new);
             }
         }
-        index += 1 + usize::from(record[size - 1]);
+        let next = index + 1 + usize::from(record[size - 1]);
+        if next > count as usize {
+            return None;
+        }
+        index = next;
     }
     if targets.is_empty() {
         return None;
@@ -97,10 +102,10 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     added.dedup();
     let new_index = |name: &[u8]| count + added.iter().position(|n| *n == name).unwrap() as u32;
     let mut out = data[..strings].to_vec();
-    let mut string_table = if strings_size >= 4 {
-        data[strings..].to_vec()
-    } else {
+    let mut string_table = if strings_size == 0 {
         4u32.to_le_bytes().to_vec()
+    } else {
+        data[strings..strings_end].to_vec()
     };
     for name in &added {
         let mut record = vec![0u8; size];
@@ -120,6 +125,17 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     let new_count = count.checked_add(u32::try_from(added.len()).ok()?)?;
     let at = if bigobj { 52 } else { 12 };
     out[at..at + 4].copy_from_slice(&new_count.to_le_bytes());
+    if strings_end < data.len() {
+        // Keep original section/relocation offsets valid when raw payload follows
+        // the tables. Only the replacement tables move, to the end of the file.
+        let replacement = out.get(table..)?.to_vec();
+        out = data.to_vec();
+        let offset = u32::try_from(out.len()).ok()?;
+        let header = if bigobj { 48 } else { 8 };
+        out[header..header + 4].copy_from_slice(&offset.to_le_bytes());
+        out[at..at + 4].copy_from_slice(&new_count.to_le_bytes());
+        out.extend_from_slice(&replacement);
+    }
     for section in 0..sections as usize {
         let header = data.get(headers + section * 40..headers + (section + 1) * 40)?;
         let characteristics = u32_at(header, 36)?;

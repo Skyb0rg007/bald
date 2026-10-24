@@ -23,15 +23,20 @@ pub fn reserve_scales(context: &InputContext<'_>) -> Vec<(Vec<u8>, u32)> {
     reserve_path(context.cache_read())
         .and_then(|path| read_bounded(&path, 1 << 16))
         .and_then(|bytes| String::from_utf8(bytes).ok())
-        .map(|text| {
-            text.lines()
-                .filter_map(|line| {
-                    let (name, scale) = line.rsplit_once(' ')?;
-                    Some((name.as_bytes().to_vec(), scale.parse().ok()?))
-                })
-                .collect()
-        })
+        .map(|text| parse_scales(&text))
         .unwrap_or_default()
+}
+
+fn parse_scales(text: &str) -> Vec<(Vec<u8>, u32)> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, scale) = line.rsplit_once(' ')?;
+            let scale = scale.parse::<u32>().ok()?;
+            (1..=16)
+                .contains(&scale)
+                .then(|| (name.as_bytes().to_vec(), scale))
+        })
+        .collect()
 }
 
 pub fn grow_reserve(context: &InputContext<'_>, reason: &str) {
@@ -47,7 +52,7 @@ pub fn grow_reserve(context: &InputContext<'_>, reason: &str) {
     };
     let mut scales = reserve_scales(context);
     match scales.iter_mut().find(|(n, _)| n == name.as_bytes()) {
-        Some((_, scale)) => *scale = (*scale * 2).min(16),
+        Some((_, scale)) => *scale = scale.saturating_mul(2).min(16),
         None => scales.push((name.as_bytes().to_vec(), 2)),
     }
     let text: String = scales
@@ -236,4 +241,18 @@ pub fn churn_hash(cache: bald_input_cache_state::CacheRead<'_>) -> Option<[u8; 8
         return None;
     }
     header[64..72].try_into().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn corrupt_reserve_scales_cannot_overflow_or_disable_growth() {
+        let scales = super::parse_scales(
+            ".text 0\n.data 4294967295\n.rdata 2147483648\n.pdata 17\n.tls 1\n.CRT 16\n",
+        );
+        assert_eq!(scales, vec![(b".tls".to_vec(), 1), (b".CRT".to_vec(), 16)]);
+        for scale in 1..=16 {
+            assert_eq!(super::parse_scales(&format!(".text {scale}"))[0].1, scale);
+        }
+    }
 }

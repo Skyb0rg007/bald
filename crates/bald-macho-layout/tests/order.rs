@@ -236,7 +236,7 @@ fn legacy_key(sections: &[OutSec], header: &HeaderOptions) -> [u8; 16] {
         platform_version: (1, 0x000b_0000, 0),
     };
     let mut key = Key::default();
-    key.bytes(b"macho-layout-v2");
+    key.bytes(b"macho-layout-v3");
     key.bytes(format!("{options:?}").as_bytes());
     key.bytes(b"out");
     for word in [
@@ -306,4 +306,85 @@ fn borrowed_serialization_preserves_original_keys_bytes_and_replay() {
             snapshot(&expected)
         );
     }
+}
+
+#[test]
+fn section_then_segment_rename_accepts_an_absent_source() {
+    for arch in [Arch::Arm64, Arch::X86_64] {
+        for reverse in [false, true] {
+            let mut header = HeaderOptions::default();
+            header.section_renames.push([
+                "__DATA".into(),
+                "__original".into(),
+                "__CUSTOM".into(),
+                "__final".into(),
+            ]);
+            header
+                .segment_renames
+                .push(("__DATA".into(), "__CUSTOM".into()));
+            if reverse {
+                header
+                    .segment_renames
+                    .insert(0, ("__absent".into(), "__CUSTOM".into()));
+            }
+            let (_, sections) = run(
+                vec![section("__original", 0, false), {
+                    let mut empty = section("__data", 0, false);
+                    empty.size = 0;
+                    empty
+                }],
+                &header,
+                arch,
+                OutputMode::Dylib,
+                None,
+            );
+            assert_eq!(sections[0].segname, "__CUSTOM");
+            assert_eq!(sections[0].sectname, "__final");
+        }
+    }
+}
+
+#[test]
+fn explicit_section_placement_overrides_automatic_const_data() {
+    for name in ["__const", "__original"] {
+        let mut header = HeaderOptions {
+            data_const: Some(true),
+            ..HeaderOptions::default()
+        };
+        header.section_renames.push([
+            "__DATA".into(),
+            name.into(),
+            "__DATA".into(),
+            "__const".into(),
+        ]);
+        // Identity renames are explicitly rejected; use a distinct target.
+        header.section_renames[0][3] = "__placed".into();
+        let (_, sections) = run(
+            vec![section(name, 0, false)],
+            &header,
+            Arch::Arm64,
+            OutputMode::Dylib,
+            None,
+        );
+        assert_eq!(sections[0].segname, "__DATA");
+        assert_eq!(sections[0].sectname, "__placed");
+    }
+    let mut header = HeaderOptions {
+        data_const: Some(true),
+        ..HeaderOptions::default()
+    };
+    header.section_renames.push([
+        "__DATA".into(),
+        "__original".into(),
+        "__DATA".into(),
+        "__const".into(),
+    ]);
+    let (_, sections) = run(
+        vec![section("__original", 0, false)],
+        &header,
+        Arch::Arm64,
+        OutputMode::Dylib,
+        None,
+    );
+    assert_eq!(sections[0].segname, "__DATA");
 }

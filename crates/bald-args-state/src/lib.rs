@@ -253,6 +253,7 @@ pub struct CommonState {
     pub thumb_entry: bool,
     pub entry_from_script: bool,
     pub relocatable: bool,
+    pub relocatable_seen: bool,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     pub chroot: Option<PathBuf>,
     /// `-v`/`-V`: print the version, then link any inputs named.
@@ -735,6 +736,7 @@ impl Default for CommonState {
             thumb_entry: false,
             entry_from_script: false,
             relocatable: false,
+            relocatable_seen: false,
             chroot: None,
             print_version: false,
             lld: false,

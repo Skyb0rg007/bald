@@ -76,3 +76,58 @@ fn wrap_keeps_raw_data_after_the_string_table_at_its_original_offset() {
     assert_eq!(object.symbol_name(&object.symbols[0]), b"__wrap_malloc");
     assert_eq!(object.section_data(&object.sections[0]), b"retained");
 }
+
+#[test]
+fn malformed_auxiliary_counts_are_not_repaired_into_valid_objects() {
+    for at in [129, 149] {
+        let mut bytes = bigobj();
+        bytes[at] = 255;
+        assert!(rewrite(&bytes, &wrap_renames(&["f".into()], false)).is_none());
+        assert!(
+            redirect::redirect_definitions(
+                &bytes,
+                &redirect::wrapped_definitions(&["f".into()], false),
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn redirect_preserves_trailing_payload_and_weak_auxiliary_identity() {
+    let mut bytes = bigobj();
+    // A weak external f with a fallback index of one, followed by its auxiliary.
+    bytes.splice(130..130, [0; 20]);
+    bytes[128] = 105;
+    bytes[129] = 1;
+    put32(&mut bytes, 130, 2);
+    put32(&mut bytes, 134, 3);
+    put32(&mut bytes, 52, 3);
+    bytes.extend_from_slice(b"trailing sentinel");
+    let rewritten = redirect::redirect_definitions(
+        &bytes,
+        &redirect::wrapped_definitions(&["f".into()], false),
+    )
+    .unwrap();
+    assert_eq!(&rewritten[130..150], &bytes[130..150]);
+    assert_eq!(&rewritten[174..191], b"trailing sentinel");
+    let object = CoffObject::parse("weak.obj", &rewritten).unwrap();
+    let relocation = object.relocs(0).next().unwrap();
+    assert_eq!(
+        object.symbol_name(&object.symbols[relocation.symbol.index()]),
+        b"__wrap_f"
+    );
+}
+
+#[test]
+fn redirect_accepts_empty_string_tables_but_refuses_truncated_ones() {
+    let wrapped = redirect::wrapped_definitions(&["f".into()], false);
+    let mut bytes = bigobj();
+    put32(&mut bytes, 150, 0);
+    let rewritten = redirect::redirect_definitions(&bytes, &wrapped).unwrap();
+    assert!(CoffObject::parse("empty.obj", &rewritten).is_ok());
+    for size in [1, 2, 3, 5, 100] {
+        put32(&mut bytes, 150, size);
+        assert!(redirect::redirect_definitions(&bytes, &wrapped).is_none());
+    }
+}
