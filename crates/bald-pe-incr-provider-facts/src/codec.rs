@@ -16,7 +16,8 @@ pub struct Owner {
 }
 impl Owner {
     pub fn encode(&self) -> Vec<u8> {
-        let mut b = b"PEABSOW3".to_vec();
+        let mut b = Vec::with_capacity(40 + 23 * self.bindings.len() + 24 * self.alignments.len());
+        b.extend_from_slice(b"PEABSOW3");
         write_u64(&mut b, self.guard);
         write_u64(&mut b, self.fixed);
         write_usize(&mut b, self.bindings.len());
@@ -95,7 +96,8 @@ pub fn encode_definers(rows: &[Definer]) -> Vec<u8> {
     encode_selection(1, rows, &[])
 }
 pub fn encode_selection(alignment: u64, rows: &[Definer], aligners: &[Aligner]) -> Vec<u8> {
-    let mut b = b"PEABSDF4".to_vec();
+    let mut b = Vec::with_capacity(32 + 17 * rows.len() + 20 * aligners.len());
+    b.extend_from_slice(b"PEABSDF4");
     write_u64(&mut b, alignment);
     write_usize(&mut b, rows.len());
     for row in rows {

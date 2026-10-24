@@ -8963,6 +8963,7 @@ dependencies = [
 name = "bald-pe-incr-provider-facts"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-cache-codec",
  "bald-relink-reuse",
 ]
