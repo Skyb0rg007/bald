@@ -39,7 +39,7 @@ class ImportContracts(edges.Edges):
                     self.assertIn('duplicate', duplicate.stderr.lower())
 
     def test_f200_absolute_and_alias_delay_helpers(self):
-        obj = self.entry(extra='call api\n')
+        obj = self.entry(extra='call api\ncall unused\n')
         for definition, flags in [
             ('.globl __delayLoadHelper2\n__delayLoadHelper2=0x401000\n', []),
             ('.text\n.globl replacement\nreplacement:ret\n.data\n.quad replacement\n', ['/alternatename:__delayLoadHelper2=replacement']),
@@ -61,7 +61,7 @@ class ImportContracts(edges.Edges):
         for symbol in ('api', '__imp_api'):
             obj = self.entry(extra='.data\n.quad ' + symbol + '\n' + self.debug(symbol))
             for binary in (BINARY, edges.reference_lld('lld-link')):
-                image, dump = self.pdb('merged-debug', [obj, self.imp()], '/merge:.rdata=.data', binary=binary)
+                image, dump = self.pdb('merged-debug', [obj, self.imp()], '/merge:.rdata=.data', '/merge:.text=.code', binary=binary)
                 rva = int.from_bytes(image.section(b'.data')[:8], 'little') - image.base
                 number, offset = image.coordinate(rva)
                 self.assertRegex(dump, rf'`v`\s+type = .*addr = {number:04d}:{offset:04d}')
@@ -72,18 +72,19 @@ class ImportContracts(edges.Edges):
                         '.long 0,0\n.short 0,0\n.rva dllname\n.long 1,1,1\n.rva funcs,names,ordinals\n'
                         'funcs:.rva entry\nnames:.rva exportname\nordinals:.short 0\n'
                         'dllname:.asciz "literal.dll"\nexportname:.asciz "literal"\n')
-        for binary in (BINARY, edges.reference_lld('lld-link')):
-            image = self.link('literal', [self.entry(), table], '/export:entry', '/implib:literal.lib', binary=binary)
-            rva, size = image.directory(0)
-            self.assertGreater(size, 0)
-            directory = image.bytes(rva, 40)
-            names = edges.u32(directory, 32)
-            name = edges.u32(image.bytes(names, 4))
-            self.assertEqual(image.bytes(name, 8), b'literal\0')
-            dump = self.tool(['llvm-nm', 'literal.lib']).stdout
-            # Record the frontend's policy: literal tables own the directory,
-            # explicit requests still drive import-library production.
-            self.assertIn('entry', dump)
+        for merge in ([], ['/merge:.edata=.rdata'], ['/merge:.edata=.text']):
+            for binary in (BINARY, edges.reference_lld('lld-link')):
+                image = self.link('literal', [self.entry(), table], '/export:entry', '/implib:literal.lib', *merge, binary=binary)
+                rva, size = image.directory(0)
+                self.assertGreater(size, 0)
+                directory = image.bytes(rva, 40)
+                names = edges.u32(directory, 32)
+                name = edges.u32(image.bytes(names, 4))
+                self.assertEqual(image.bytes(name, 8), b'literal\0')
+                dump = self.tool(['llvm-nm', 'literal.lib']).stdout
+                # Record the frontend's policy: literal tables own the directory,
+                # explicit requests still drive import-library production.
+                self.assertIn('entry', dump)
 
 class FoldContracts(symbols.CoffSymbols):
     def test_f203_interior_symbols_and_warm_alignment_changes(self):
