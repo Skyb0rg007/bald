@@ -110,3 +110,36 @@ fn clipped_branch_fields_require_fixed_records_opcodes_and_logical_bounds() {
         }
     }
 }
+
+#[test]
+fn generated_old_and_new_overlap_matrix_rejects_ambiguity_before_publication() {
+    for old_second in 0..17u64 {
+        for new_second in 0..17u64 {
+            for reversed in [false, true] {
+                let mut old = [
+                    record(0, R_AARCH64_ABS64),
+                    record(old_second, R_AARCH64_ABS64),
+                ];
+                let mut new = [
+                    record(8, R_AARCH64_ABS64),
+                    record(new_second, R_AARCH64_ABS64),
+                ];
+                if reversed {
+                    old.reverse();
+                    new.reverse();
+                }
+                let old = old.concat();
+                let new = new.concat();
+                let mut shape = section();
+                shape.unchanged_windows = false;
+                let got = prepare(shape, &old, &new);
+                let expected = old_second >= 8 && (new_second == 0 || new_second >= 16);
+                assert_eq!(
+                    got.is_some(),
+                    expected,
+                    "old={old_second} new={new_second} reversed={reversed}"
+                );
+            }
+        }
+    }
+}
