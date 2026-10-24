@@ -149,6 +149,26 @@ fn vector_hash(values: &[u32]) -> u64 {
 /// For each symbol, the first symbol with an identical CU vector, given each
 /// vector's `vector_hash`.
 fn canonical_vectors(symbols: &[(&[u8], CuVector)], hashes: &[u64], count: u32) -> Vec<u32> {
+    if rayon::current_num_threads() == 1 || symbols.len() < CHUNK {
+        // A serial lookup avoids shard buckets and atomic result storage when
+        // there is no parallel work to distribute (or only one small batch).
+        let mut firsts: HashTable<(u64, u32)> = HashTable::with_capacity(symbols.len());
+        return hashes
+            .iter()
+            .enumerate()
+            .map(|(i, &hash)| {
+                firsts
+                    .entry(
+                        hash,
+                        |&(_, first)| symbols[first as usize].1 == symbols[i].1,
+                        |&(hash, _)| hash,
+                    )
+                    .or_insert((hash, i as u32))
+                    .get()
+                    .1
+            })
+            .collect();
+    }
     let buckets: Vec<[Vec<(u64, u32)>; SHARDS]> = hashes
         .par_chunks(CHUNK)
         .enumerate()
