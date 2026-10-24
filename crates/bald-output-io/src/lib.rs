@@ -304,6 +304,10 @@ impl OutputTransaction {
         state
             .displaced
             .drain(..)
+            .filter(|output| {
+                output.identity.is_some()
+                    && bald_output_stage::entry_identity(&output.aside).ok() == output.identity
+            })
             .map(|output| output.aside)
             .collect()
     }
