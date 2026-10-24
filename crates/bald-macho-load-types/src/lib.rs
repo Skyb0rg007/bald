@@ -185,13 +185,13 @@ pub enum LoadedInput<'link> {
     WholeArchive(Vec<macho_input::MachoObject<'link>>),
     ObjcArchive(
         Vec<macho_input::MachoObject<'link>>,
-        Vec<macho_input::MachoObject<'link>>,
+        Vec<ArchiveMember<'link>>,
     ),
     /// A bitcode input, with its path.
     Bitcode(String, &'link [u8]),
     ArchiveBitcode {
         forced: Vec<macho_input::MachoObject<'link>>,
-        members: Vec<macho_input::MachoObject<'link>>,
+        members: Vec<ArchiveMember<'link>>,
         bitcode: Vec<(String, &'link [u8])>,
         whole: bool,
     },

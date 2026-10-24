@@ -23,12 +23,21 @@ class Defaults(unittest.TestCase):
                 source.write_text('.text\n.globl _start\n_start:\n.byte 0\n')
                 cc = subprocess.run(['clang', '-target', target, '-c', str(source), '-o', str(obj)], capture_output=True, text=True)
                 self.assertEqual(cc.returncode, 0, cc.stderr)
+                shared = root / 'libinput.so'
+                dso = subprocess.run([BALD, '--no-fork', '--threads=1', '--shared', str(obj), '-o', str(shared)], capture_output=True, text=True, timeout=30)
+                self.assertEqual(dso.returncode, 0, dso.stderr)
                 for stack in ['execstack', 'noexecstack']:
-                    for loader in ['/audit/loader', '']:
+                    for loader in [None, '/audit/loader', '']:
                         out = root / 'out'
-                        flags = ['--dynamic-linker=' + loader] if loader else ['--no-dynamic-linker']
+                        flags = [] if loader is None else (['--dynamic-linker=' + loader, '-z', 'max-page-size=8192'] if loader else ['--no-dynamic-linker'])
+                        inferred = {'x86_64-linux-gnu': '/lib64/ld-linux-x86-64.so.2', 'i386-linux-gnu': '/lib/ld-linux.so.2',
+                                    'aarch64-linux-gnu': '/lib/ld-linux-aarch64.so.1', 'aarch64_be-linux-gnu': '/lib/ld-linux-aarch64_be.so.1',
+                                    'riscv64-linux-gnu': '/lib/ld-linux-riscv64-lp64d.so.1', 'powerpc64le-linux-gnu': '/lib64/ld64.so.2',
+                                    's390x-linux-gnu': '/lib/ld64.so.1'}[target]
+                        expected_loader = inferred if loader is None else loader
+                        expected_page = 8192 if loader else (65536 if target.startswith(('aarch64', 'powerpc')) else 4096)
                         result = subprocess.run([BALD, '--no-fork', '--threads=1', '-pie', '-z', stack,
-                                                 *flags, str(obj), '-o', str(out)], capture_output=True, text=True,
+                                                 *flags, str(obj), '--no-as-needed', str(shared), '-o', str(out)], capture_output=True, text=True,
                                                 env=dict(os.environ, BALD_CACHE='0'), timeout=30)
                         with self.subTest(target=target, stack=stack, loader=loader):
                             self.assertEqual(result.returncode, 0, result.stderr)
@@ -45,11 +54,14 @@ class Defaults(unittest.TestCase):
                                     offset, _, _, size = struct.unpack_from(endian + 'QQQQ', data, at + 8)
                                 else:
                                     offset, _, _, size, _, perms = struct.unpack_from(endian + 'IIIIII', data, at + 4)
+                                if kind == 1:
+                                    alignment = struct.unpack_from(endian + ('Q' if wide else 'I'), data, at + (48 if wide else 28))[0]
+                                    self.assertEqual(alignment, expected_page)
                                 if kind == 3:
                                     interps.append(data[offset:offset + size].rstrip(b'\0').decode())
                                 if kind == 0x6474e551:
                                     stacks.append(bool(perms & 1))
-                            self.assertEqual(interps, [loader] if loader else [])
+                            self.assertEqual(interps, [expected_loader] if expected_loader else [])
                             self.assertEqual(stacks, [stack == 'execstack'])
 
 

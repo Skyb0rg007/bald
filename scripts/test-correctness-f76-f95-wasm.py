@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Additional F79-F88 contract checks using independently decoded bytes/Node."""
 import hashlib
+import ctypes
+import ctypes.util
 import subprocess
 import unittest
 from script_support import load_script
@@ -33,6 +35,35 @@ class Contracts(a.LinkingAudit):
                 previous = value
                 if not partial:
                     self.assertTrue(self.execute(out, 'true'))
+
+    def test_fast_ids_use_independent_xxhash_chunk_tree_and_fixed_ids_stay_fixed(self):
+        library = ctypes.util.find_library('xxhash')
+        if not library:
+            self.skipTest('independent fast-ID oracle requires libxxhash')
+        xxh = ctypes.CDLL(library).XXH3_64bits
+        xxh.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        xxh.restype = ctypes.c_uint64
+        def hash_bytes(data):
+            return xxh(bytes(data), len(data)).to_bytes(8, 'little')
+        for partial in [False, True]:
+            for size in [1, 1048575, 1048577, 1]:
+                obj = self.object('fast-changing', custom=[('payload', b'x' * size)])
+                flags = ['-r'] if partial else []
+                out = self.link([obj], *flags, '--build-id=fast')
+                data = bytearray(out.read_bytes())
+                value = bytes(data[-16:])
+                data[-16:] = b' ' * 16
+                chunks = b''.join(hash_bytes(data[i:i + 1048576])
+                                  for i in range(0, len(data), 1048576))
+                expected = bytearray(hashlib.sha1(bytes.fromhex('a1fa482d0e22038d338b521cd6d212b2')
+                                                   + hash_bytes(chunks)).digest()[:16])
+                expected[6] = 0x50 | (expected[6] & 15)
+                expected[8] = 0x80 | (expected[8] & 63)
+                self.assertEqual(value, expected)
+                out = self.link([obj], *flags, '--build-id=0x1234')
+                self.assertTrue(out.read_bytes().endswith(b'\x12\x34'))
+                out = self.link([obj], *flags, '--build-id=none')
+                self.assertFalse(any(k == 0 and p.startswith(f.name('build_id')) for k, p in self.parts(out)))
 
     def test_stub_dependency_waivers_and_recovery(self):
         stub = self.dir / 'host.stub'
