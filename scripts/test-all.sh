@@ -114,7 +114,8 @@ for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py
              test-correctness-explicit-format.py test-correctness-f204.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
              test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
-             test-correctness-fifth-search.py test-correctness-fifth-output.py; do
+             test-correctness-fifth-search.py test-correctness-fifth-output.py \
+             test-correctness-sixth-elf.py test-correctness-sixth-expanded-elf.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
 done
 python3 scripts/test-correctness-third-last-options.py target/release/bald || exit 1
@@ -178,6 +179,8 @@ uv run --managed-python --script scripts/test-pe-coff-symbol-audit.py target/rel
 uv run --managed-python --script scripts/test-correctness-pe-families.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-last-ten-pe.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-new-findings.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-correctness-sixth-pe.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-correctness-sixth-expanded-pe.py target/release/bald || exit 1
 echo
 
 echo "== Wasm semantic regressions =="
