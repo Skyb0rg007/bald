@@ -17,6 +17,48 @@ fn map(indices: impl IntoIterator<Item = usize>) -> Map {
 }
 
 #[test]
+fn complete_encoded_tables_match_reference_for_shared_and_unsorted_offsets() {
+    for count in [0, 1, 2, 17, 257, 4096, 65536] {
+        let types: Vec<_> = (0..count)
+            .map(|i| [0, 1, 0x8000, u16::MAX][i % 4])
+            .collect();
+        for modules in [1, 3, 65] {
+            for shape in 0..4 {
+                let mut references = vec![Vec::new(); modules];
+                let mut state = 0x123456789abcdef0u64;
+                for i in 0..count {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    let offset = match shape {
+                        0 => (count - i - 1) as u32 * 8,
+                        1 => (state as u32) % (count as u32 / 16).max(1),
+                        2 => u32::MAX,
+                        _ => [0, 0x8000_0000, u32::MAX][i % 3],
+                    };
+                    references[i % modules].push(offset);
+                }
+                let guid = std::array::from_fn(|i| i as u8 * 17);
+                let actual = encode(guid, &types, &references);
+                assert_eq!(
+                    actual,
+                    reference::encode(guid, &types, &references),
+                    "count={count}, modules={modules}, shape={shape}"
+                );
+                let uses = Uses::decode(&actual[0], &actual[1], &guid).unwrap();
+                for (i, &expected) in types.iter().enumerate() {
+                    assert_eq!(uses.type_count(FIRST + i as u32), expected);
+                }
+            }
+        }
+    }
+    assert_eq!(
+        encode([0; 16], &[], &[]),
+        reference::encode([0; 16], &[], &[])
+    );
+}
+
+#[test]
 fn fixed_entries_preserve_complete_write_plans_and_buffer_capacities() {
     for len in [0, 1, 2, 16, 64, 65, 66, 127, 128, 129, 4096] {
         let counts: Vec<_> = (0..len)
