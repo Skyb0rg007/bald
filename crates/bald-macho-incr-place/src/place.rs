@@ -1,5 +1,4 @@
-//! The changed objects as a small link of their own: parsed and split as
-//! the full link split them, their names resolved against the recorded
+//! Changed objects split as in the full link, with names resolved against the recorded
 //! image, their live atoms found and placed in the room the image kept.
 
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, Placement};
@@ -14,6 +13,7 @@ use bald_macho_incr_refs::implicit_addresses;
 use bald_macho_incr_state::{AtomState, GlobalState, StateView};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// How the full link split objects into atoms.
@@ -121,7 +121,7 @@ pub fn prepare(
     removed: &[usize],
     linker_held: &(dyn Fn(&str) -> bool + Sync),
     required: &(dyn Fn(&str) -> bool + Sync),
-    visibility: bald_macho_incr_live::Visibility<'_>,
+    visibility: (Option<&[BytePattern]>, Option<&[BytePattern]>),
 ) -> Result<Mini, Refusal> {
     let mut objects = parsed;
     if objects

@@ -58,13 +58,18 @@ fn file_lists_accumulate_with_files_and_individual_requests() {
             }
             .unwrap();
             let middle = if reverse {
-                [b"_bar".as_slice(), b"_foo"]
+                ["_bar", "_foo"]
             } else {
-                [b"_foo".as_slice(), b"_bar"]
+                ["_foo", "_bar"]
             };
             assert_eq!(
-                names,
-                [b"_first".as_slice(), middle[0], middle[1], b"_last"].map(<[u8]>::to_vec)
+                names.iter().map(|name| name.as_bytes()).collect::<Vec<_>>(),
+                [
+                    b"_first".as_slice(),
+                    middle[0].as_bytes(),
+                    middle[1].as_bytes(),
+                    b"_last"
+                ]
             );
         }
         let state = parse(&[file, empty.to_str().unwrap()]);
@@ -110,55 +115,16 @@ fn order_qualifiers_survive_late_and_changed_architecture() {
             assert_eq!(
                 selected,
                 if arch.starts_with("arm") {
-                    [b"_foo".as_slice(), b"_bar"]
+                    ["_foo", "_bar"]
                 } else {
-                    [b"_bar".as_slice(), b"_foo"]
+                    ["_bar", "_foo"]
                 }
             );
         }
     }
     assert_eq!(
-        bald_args_macho::order_file_symbol(b"x86_64:lib.a(foo.o):-[Foo setBar:]", "x86_64"),
-        Some(b"-[Foo setBar:]".as_slice())
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn shared_name_reader_preserves_bytes_and_ascii_padding() {
-    let dir = std::env::temp_dir().join(format!("bald-byte-list-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("names");
-    std::fs::write(
-        &file,
-        b" # comment\r\n\t_foo\xc2\xa0 \t# suffix\n\x85_foo\n_foo\xff\n",
-    )
-    .unwrap();
-    let expected = vec![
-        b"_foo\xc2\xa0".to_vec(),
-        b"\x85_foo".to_vec(),
-        b"_foo\xff".to_vec(),
-    ];
-    for option in [
-        "-exported_symbols_list",
-        "-unexported_symbols_list",
-        "-reexported_symbols_list",
-        "-order_file",
-        "-non_global_symbols_strip_list",
-    ] {
-        let state = parse(&[option, file.to_str().unwrap()]);
-        let names = match option {
-            "-exported_symbols_list" => state.exported_symbols,
-            "-unexported_symbols_list" => state.unexported_symbols,
-            "-reexported_symbols_list" => state.reexported_symbols,
-            "-order_file" => state.order_file,
-            _ => state.local_symbols.map(|(_, names)| names),
-        };
-        assert_eq!(names.as_ref(), Some(&expected));
-    }
-    assert_eq!(
-        bald_args_macho::order_file_symbol(b"arm64:lib.a(foo.o):_foo\xff", "arm64e"),
-        Some(b"_foo\xff".as_slice())
+        bald_args_macho::order_file_symbol("x86_64:lib.a(foo.o):-[Foo setBar:]", "x86_64"),
+        Some("-[Foo setBar:]")
     );
     std::fs::remove_dir_all(dir).unwrap();
 }

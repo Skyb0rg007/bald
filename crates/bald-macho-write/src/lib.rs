@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_commands::out_sec_number;
@@ -44,16 +45,16 @@ pub struct SymtabInputs<'a> {
     pub ast_paths: &'a [String],
     /// -exported_symbols_list: the only names that stay EXTERNAL. Anything
     /// else defined here becomes a local symbol.
-    pub exported: Option<&'a [Vec<u8>]>,
+    pub exported: Option<&'a [BytePattern]>,
     /// -unexported_symbols_list: names forced local whatever `exported` says.
-    pub unexported: Option<&'a [Vec<u8>]>,
+    pub unexported: Option<&'a [BytePattern]>,
     /// -alias: (existing symbol, new name). Each becomes a second external
     /// entry at the same address, so both names resolve to one definition.
     pub aliases: &'a [(String, String)],
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,
     /// `-non_global_symbols_(no_)strip_list`: (keep the matches, patterns).
-    pub local_symbols: Option<(bool, &'a [Vec<u8>])>,
+    pub local_symbols: Option<(bool, &'a [String])>,
 }
 
 pub struct BuiltSymtab {

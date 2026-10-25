@@ -2,6 +2,7 @@ use bald_macho_atoms::{Folds, IcfMode};
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameTable, ObjectNames};
+use bald_symbol_pattern::bytes::BytePattern;
 
 pub struct Plan {
     pub folds: Folds,
@@ -23,8 +24,8 @@ pub struct AtomOptions<'a> {
     pub why_live: &'a [String],
     /// `-u`: names dead stripping keeps.
     pub undefined: &'a [String],
-    pub exported: Option<&'a [Vec<u8>]>,
-    pub unexported: Option<&'a [Vec<u8>]>,
+    pub exported: Option<&'a [BytePattern]>,
+    pub unexported: Option<&'a [BytePattern]>,
     /// `-order_file` given: symbols are placed one by one.
     pub ordered: bool,
     /// `--incremental`: every symbol gets its own atom, and so its own

@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-ids = { path = "../bald-macho-ids" }

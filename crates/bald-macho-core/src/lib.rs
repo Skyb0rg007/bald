@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write32;
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
@@ -270,7 +271,7 @@ pub struct HeaderOptions {
     /// `--deduplicate-strings` / `--no-deduplicate-strings`, when given.
     pub deduplicate_strings: Option<bool>,
     /// `-non_global_symbols_(no_)strip_list`: (keep the matches, patterns).
-    pub local_symbols: Option<(bool, Vec<Vec<u8>>)>,
+    pub local_symbols: Option<(bool, Vec<String>)>,
 }
 
 impl HeaderOptions {
@@ -335,13 +336,13 @@ pub struct MachoOpts<'a> {
     /// the plugin is loaded into a rustc that already has its own copy of
     /// std, and exporting everything would put two definitions of the same
     /// names in one flat namespace.
-    pub exported_symbols: Option<&'a [Vec<u8>]>,
+    pub exported_symbols: Option<&'a [BytePattern]>,
     /// `-unexported_symbols_list`: names forced to local, whatever else says.
-    pub unexported_symbols: Option<&'a [Vec<u8>]>,
+    pub unexported_symbols: Option<&'a [BytePattern]>,
     /// `-reexported_symbols_list`: dylib symbols the export trie re-exports.
-    pub reexported_symbols: Option<&'a [Vec<u8>]>,
+    pub reexported_symbols: Option<&'a [BytePattern]>,
     /// `-order_file`: symbols in the order their atoms should be laid out.
-    pub order_file: Option<&'a [Vec<u8>]>,
+    pub order_file: Option<&'a [String]>,
     /// `--icf`: fold identical code atoms. `Safe` folds nothing on Mach-O —
     /// there is no address-significance table to prove it by (see
     /// bald-macho-icf).
@@ -923,10 +924,10 @@ pub fn rpaths_size(paths: &[String]) -> Result<u32> {
 
 /// Match the ld64 glob patterns (`*`, `?`, `[...]`) accepted by Mach-O
 /// symbol-list options. Symbol names are byte strings, not necessarily UTF-8.
-pub fn matches_symbol_pattern(name: &[u8], patterns: &[Vec<u8>]) -> bool {
+pub fn matches_symbol_pattern<P: AsRef<[u8]>>(name: &[u8], patterns: &[P]) -> bool {
     patterns
         .iter()
-        .any(|pattern| bald_symbol_pattern::matches_glob_bytes(pattern, name))
+        .any(|pattern| bald_symbol_pattern::matches_glob_bytes(pattern.as_ref(), name))
 }
 
 /// Append `bytes` at `*off` in the output buffer, advancing the cursor.

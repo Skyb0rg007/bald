@@ -33,6 +33,7 @@
 //! constants having distinct addresses, and a partial object is exactly the
 //! input a later link might take such a difference from.
 
+use bald_symbol_pattern::bytes::BytePattern;
 mod layout;
 mod reachability;
 mod relocations;
@@ -51,8 +52,8 @@ use bald_macho_rel_symbols::{
 /// `-r` then makes static (bar `-keep_private_externs`), as ld64 -r does.
 pub fn hide_unexported(
     objects: &mut [MachoObject],
-    exported: Option<&[Vec<u8>]>,
-    unexported: Option<&[Vec<u8>]>,
+    exported: Option<&[BytePattern]>,
+    unexported: Option<&[BytePattern]>,
 ) {
     if exported.is_none() && unexported.is_none() {
         return;

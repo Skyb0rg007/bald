@@ -1,6 +1,7 @@
 //! Shell-style symbol-name patterns, as version scripts, dynamic lists and
 //! linker scripts spell them: `*`, `?` and `[...]` classes.
 
+pub mod bytes;
 pub mod set;
 
 /// A symbol-name pattern from a `global:`/`local:` list.
@@ -164,7 +165,7 @@ pub fn matches_glob(pattern: &str, name: &[u8]) -> bool {
     matches_glob_bytes(pattern.as_bytes(), name)
 }
 
-/// Match a raw byte pattern without requiring UTF-8.
+/// Match a byte-oriented pattern without UTF-8 conversion.
 pub fn matches_glob_bytes(pattern: &[u8], name: &[u8]) -> bool {
     if pattern
         .iter()

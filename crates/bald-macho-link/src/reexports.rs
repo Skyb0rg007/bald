@@ -8,6 +8,7 @@ use bald_macho_core::{Def, MachoOpts, OutputMode, matches_symbol_pattern};
 use bald_macho_ids::DylibOrdinal;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable};
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(crate) struct Request<'a> {
@@ -53,32 +54,26 @@ pub(crate) fn plan<'a>(
                 .get(&canonical(id))
                 .is_some_and(|ordinal| ordinal.raw() > 0)
     };
-    let plain = |patterns: Option<&'a [Vec<u8>]>| {
+    let plain = |patterns: Option<&'a [BytePattern]>| {
         (patterns.into_iter().flatten())
-            .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
+            .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
     };
     for name in plain(reexported) {
-        match names.find(name.as_slice()) {
+        match names.find(name.as_bytes()) {
             Some(id) if from_dylib(&id) => {}
             Some(id) if globals.contains_key(&id) => {
                 let from = match globals[&id] {
                     Def::Section { obj, .. } => objects[obj.index()].name.as_str(),
                     _ => "the linker",
                 };
-                bail!(
-                    "requested re-export symbol {} is not from a dylib, but from {from}",
-                    String::from_utf8_lossy(name)
-                );
+                bail!("requested re-export symbol {name} is not from a dylib, but from {from}");
             }
-            _ => bail!(
-                "undefined symbol {}, referenced from -reexported_symbols_list",
-                String::from_utf8_lossy(name)
-            ),
+            _ => bail!("undefined symbol {name}, referenced from -reexported_symbols_list"),
         }
     }
     let listed = (opts.undefined.iter().map(String::as_bytes))
-        .chain(plain(opts.exported_symbols).map(Vec::as_slice))
-        .chain(plain(reexported).map(Vec::as_slice));
+        .chain(plain(opts.exported_symbols).map(BytePattern::as_bytes))
+        .chain(plain(reexported).map(BytePattern::as_bytes));
     for name in listed {
         if let Some(id) = names.find(name).filter(from_dylib) {
             imports.insert(canonical(&id));
@@ -94,7 +89,7 @@ pub(crate) fn plan<'a>(
         .into_iter()
         .chain(opts.exported_symbols)
         .flatten()
-        .any(|name| name.iter().any(|byte| b"*?[".contains(byte)))
+        .any(|name| name.bytes().any(|byte| b"*?[".contains(&byte)))
     {
         for id in import_ordinal.keys().filter(|id| from_dylib(id)) {
             let name = &names[*id];

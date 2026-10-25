@@ -7,6 +7,7 @@ use bald_macho_core::Arch;
 use bald_macho_dylib::MachoDylib;
 use bald_macho_input::MachoObject;
 use bald_macho_load_types::DylibKind;
+use bald_symbol_pattern::bytes::BytePattern;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ pub struct DylibRequest<'a, 'link> {
     pub platform: u32,
     /// The minimum OS version, packed: what `$ld$` directives match.
     pub min_os: u32,
-    pub export_patterns: &'a [Vec<u8>],
+    pub export_patterns: &'a [BytePattern],
     pub syslibroot: &'a Option<PathBuf>,
     /// The output, when it is an executable: what `@executable_path` in a
     /// re-exported library's install name names.
@@ -451,7 +452,7 @@ fn keep_imported_exports(
     is_stub: &[bool],
     (objects, roots): (&[MachoObject], &[&[u8]]),
     subtract_definitions: bool,
-    patterns: &[Vec<u8>],
+    patterns: &[BytePattern],
 ) {
     const IMPORTED: u8 = 1;
     const DEFINED: u8 = 2;

@@ -7,6 +7,7 @@ use bald_macho_input::MachoObject;
 use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_types::{S_THREAD_LOCAL_VARIABLES, SECTION_TYPE};
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct ExportInputs<'a, 'image> {
@@ -20,8 +21,8 @@ pub struct ExportInputs<'a, 'image> {
     pub common_symbols: &'a [CommonSymbol],
     pub names: &'a NameTable<'a>,
     pub aliases: &'a [(String, String)],
-    pub exported: Option<&'a [Vec<u8>]>,
-    pub unexported: Option<&'a [Vec<u8>]>,
+    pub exported: Option<&'a [BytePattern]>,
+    pub unexported: Option<&'a [BytePattern]>,
     /// Names linked dylibs export as weak definitions.
     pub dylib_weak_exports: &'a FxHashSet<&'a [u8]>,
     pub mode: OutputMode,
@@ -242,8 +243,8 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
 
 fn filter_exports(
     exports: &mut Vec<Export<'_>>,
-    exported: Option<&[Vec<u8>]>,
-    unexported: Option<&[Vec<u8>]>,
+    exported: Option<&[BytePattern]>,
+    unexported: Option<&[BytePattern]>,
 ) {
     if let Some(patterns) = exported {
         exports.retain(|export| matches_symbol_pattern(export.name, patterns));
@@ -260,8 +261,8 @@ pub struct WeakDefinitionInputs<'a> {
     pub object_names: &'a ObjectNames,
     pub names: &'a NameTable<'a>,
     pub aliases: &'a [(String, String)],
-    pub exported: Option<&'a [Vec<u8>]>,
-    pub unexported: Option<&'a [Vec<u8>]>,
+    pub exported: Option<&'a [BytePattern]>,
+    pub unexported: Option<&'a [BytePattern]>,
     /// Names linked dylibs export as weak definitions.
     pub dylib_weak_exports: &'a FxHashSet<&'a [u8]>,
     pub mode: OutputMode,

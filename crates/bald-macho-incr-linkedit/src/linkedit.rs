@@ -8,6 +8,7 @@ use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_slots::NewSlots;
 use bald_macho_incr_state::StateView;
 use bald_macho_types::{N_STAB, N_TYPE, Nlist64};
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs::File;
 
@@ -31,8 +32,8 @@ pub struct SymbolOptions<'a> {
     pub header_symbol: &'static [u8],
     pub discard_locals: bool,
     pub debug_map: bool,
-    pub exported: Option<&'a [Vec<u8>]>,
-    pub unexported: Option<&'a [Vec<u8>]>,
+    pub exported: Option<&'a [BytePattern]>,
+    pub unexported: Option<&'a [BytePattern]>,
     /// `-alias` pairs, (real name, alias).
     pub aliases: &'a [(String, String)],
 }

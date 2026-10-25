@@ -32,11 +32,11 @@ fn output_mode_resolves_executable_dependencies_without_invalid_states() {
 
 #[test]
 fn symbol_patterns_match_raw_names() {
-    let patterns = vec![b"_exact".to_vec(), b"_prefix*".to_vec()];
+    let patterns = vec!["_exact".to_string(), "_prefix*".to_string()];
     assert!(matches_symbol_pattern(b"_exact", &patterns));
     assert!(matches_symbol_pattern(b"_prefix\xff", &patterns));
     assert!(!matches_symbol_pattern(b"_exact_suffix", &patterns));
-    assert!(!matches_symbol_pattern(b"\xff", &[Vec::new()]));
+    assert!(!matches_symbol_pattern(b"\xff", &[String::new()]));
     assert!(matches_symbol_pattern(b"_raw\xff", &[b"_raw\xff".to_vec()]));
     assert!(matches_symbol_pattern(
         b"_raw\xfftail",

@@ -1,4 +1,5 @@
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
+use bald_symbol_pattern::bytes::BytePattern;
 mod atoms;
 mod sections;
 use bald_macho_symbol_plan as symbols;
@@ -43,7 +44,7 @@ pub struct PrepareOptions<'a> {
     pub kind: OutputKind,
     pub entry: &'a str,
     pub demangle: bool,
-    pub order_file: Option<&'a [Vec<u8>]>,
+    pub order_file: Option<&'a [String]>,
     pub icf: bald_macho_atoms::IcfMode,
     pub flat_namespace: bool,
     pub dead_strip: bool,
@@ -57,8 +58,8 @@ pub struct PrepareOptions<'a> {
     pub header: &'a bald_macho_core::HeaderOptions,
     /// `-u`: names that must be defined, by an object or a dylib.
     pub undefined: &'a [String],
-    pub exported: Option<&'a [Vec<u8>]>,
-    pub unexported: Option<&'a [Vec<u8>]>,
+    pub exported: Option<&'a [BytePattern]>,
+    pub unexported: Option<&'a [BytePattern]>,
     /// `-static`: an executable may load no dylib.
     pub static_executable: bool,
     pub aliases: &'a [(String, String)],
@@ -275,19 +276,16 @@ pub fn prepare<'link>(
     }
     for name in
         opts.exported.into_iter().flatten().filter(|name| {
-            !opts.undefined_dynamic && !name.iter().any(|byte| b"*?[".contains(byte))
+            !opts.undefined_dynamic && !name.bytes().any(|byte| b"*?[".contains(&byte))
         })
     {
-        if !names.find(name.as_slice()).is_some_and(|id| {
+        if !names.find(name.as_bytes()).is_some_and(|id| {
             globals.contains_key(&id)
                 || commons.contains_key(&id)
                 || dylib_plan.import_ordinal.contains_key(&id)
                 || import_aliases.contains_key(&id)
         }) {
-            anyhow::bail!(
-                "undefined symbol {}, referenced from -exported_symbol(s_list)",
-                String::from_utf8_lossy(name)
-            );
+            anyhow::bail!("undefined symbol {name}, referenced from -exported_symbol(s_list)");
         }
     }
     phase("macho-resolve");

@@ -1,6 +1,7 @@
 //! Which of a patch's changed objects' atoms are live, as the full link
 //! found them, and the keys that match an atom to its recorded self.
 
+use bald_symbol_pattern::bytes::BytePattern;
 pub mod imports;
 pub mod match_atoms;
 pub mod placement;
@@ -12,9 +13,6 @@ use bald_macho_incr_state::{StateView, key};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
-
-/// Export and hide policy used when rebuilding patch liveness.
-pub type Visibility<'a> = (Option<&'a [Vec<u8>]>, Option<&'a [Vec<u8>]>);
 
 /// Each atom's defined symbols, by index, in symbol-table order.
 pub fn atom_symbols(object: &MachoObject) -> Vec<Vec<usize>> {
@@ -89,7 +87,7 @@ pub fn live_atoms(
     old: &[usize],
     dead_strip: bool,
     keep_all_globals: bool,
-    (exported, unexported): Visibility<'_>,
+    (exported, unexported): (Option<&[BytePattern]>, Option<&[BytePattern]>),
     weak: &FxHashSet<NameId>,
 ) -> Vec<Vec<bool>> {
     if !dead_strip {

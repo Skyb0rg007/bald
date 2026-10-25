@@ -22,7 +22,7 @@ struct Kept {
 }
 
 pub fn merge(
-    order_file: Option<&[Vec<u8>]>,
+    order_file: Option<&[String]>,
     objects: &[MachoObject],
     folds: &Folds,
     live: Option<&LiveSections>,
@@ -188,7 +188,7 @@ fn should_skip(
         || live.is_some_and(|sections| sections.get(atom) != Some(true))
 }
 
-fn visit_order(order_file: Option<&[Vec<u8>]>, objects: &[MachoObject]) -> Vec<AtomId> {
+fn visit_order(order_file: Option<&[String]>, objects: &[MachoObject]) -> Vec<AtomId> {
     let default = || {
         objects
             .iter()
@@ -205,7 +205,7 @@ fn visit_order(order_file: Option<&[Vec<u8>]>, objects: &[MachoObject]) -> Vec<A
     let mut rank: FxHashMap<&[u8], usize> =
         FxHashMap::with_capacity_and_hasher(order.len(), Default::default());
     for (index, name) in order.iter().enumerate() {
-        rank.entry(name.as_slice()).or_insert(index);
+        rank.entry(name.as_bytes()).or_insert(index);
     }
     let mut ranked = Vec::new();
     let mut rest = Vec::new();

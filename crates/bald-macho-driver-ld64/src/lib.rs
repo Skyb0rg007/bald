@@ -447,32 +447,3 @@ pub fn warn_undefined_roots(
         }
     }
 }
-
-/// The patch root tracker uses UTF-8; exact raw-byte roots require rebuilding.
-pub fn patch_roots<'a>(
-    entries: &'a [String],
-    init: Option<&'a str>,
-    undefined: &'a [String],
-    args: &'a MachoArgs,
-) -> (Vec<&'a str>, bool) {
-    let mut raw = false;
-    let roots = entries
-        .iter()
-        .map(String::as_str)
-        .chain(init)
-        .chain(undefined.iter().map(String::as_str))
-        .chain(
-            args.exported_symbols
-                .iter()
-                .flatten()
-                .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
-                .filter_map(|name| {
-                    let text = std::str::from_utf8(name).ok();
-                    raw |= text.is_none();
-                    text
-                }),
-        )
-        .chain(args.aliases.iter().map(|(real, _)| real.as_str()))
-        .collect();
-    (roots, raw)
-}
