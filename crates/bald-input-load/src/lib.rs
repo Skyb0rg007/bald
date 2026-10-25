@@ -21,7 +21,7 @@ impl<T> LockIgnoringPoison<T> for Mutex<T> {
         self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
-pub type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
+pub type Remap<'a> = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync + 'a>;
 #[cfg(target_os = "linux")]
 type MappingKey = (u64, u64, u64, i64, i64, i64, i64);
 #[cfg(target_os = "linux")]
@@ -44,7 +44,7 @@ pub struct InputContext<'a> {
     /// rank: GNU ld adds them to its path, for DT_NEEDED entries too.
     search_dirs: Mutex<Vec<(u32, String)>>,
     verbose: bool,
-    remap: Option<Remap>,
+    remap: Option<Remap<'a>>,
     sysroot: Option<PathBuf>,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     chroot: Option<PathBuf>,
@@ -73,7 +73,7 @@ impl<'a> InputContext<'a> {
         cache: cache::CacheRecorder<'a>,
         record_dependencies: bool,
         verbose: bool,
-        remap: Option<Remap>,
+        remap: Option<Remap<'a>>,
     ) -> Self {
         Self {
             lld: false,

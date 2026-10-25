@@ -679,7 +679,7 @@ pub struct OptimizationState {
     /// The byte order the `-m` emulation names.
     pub emulation: Option<bald_elf_types::Arch>,
     pub emulation_error: Option<String>,
-    pub remap_inputs: Vec<(String, String)>,
+    pub remap_inputs: Vec<(Vec<u8>, PathBuf)>,
     pub android_relr_tags: bool,
     pub memtag_mode: Option<MemtagMode>,
     pub memtag_heap: bool,

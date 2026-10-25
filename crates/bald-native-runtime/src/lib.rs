@@ -5,7 +5,7 @@ use bald_args_types::Args;
 use bald_elf_types::Arch as ElfArch;
 use bald_error::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
-use bald_input_format::{Detection, InputFormat, detect_with_elf_metadata};
+use bald_input_format::{Detection, InputFormat, detect_with_remap};
 use bald_native_types::{
     CliFailure, Completion, Invocation, LinkExecution, LinkRequest, LinkRuntime, NativeBackend,
 };
@@ -249,10 +249,11 @@ fn run(
     {
         (Detection::Recognized(InputFormat::Coff), None, false)
     } else {
-        detect_with_elf_metadata(
+        detect_with_remap(
             parsed.common.chroot.as_deref(),
             &parsed.common.inputs,
             &parsed.pe.definitions,
+            input_remap.as_deref(),
         )
     };
     // RISC-V relaxation alternates serial planning with short parallel

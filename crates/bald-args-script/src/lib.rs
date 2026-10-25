@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind, NamedFilePosition};
 use bald_args_defsym_order::append_assignments;
-use bald_args_values::{fnv1a, parse_remap_rule};
+use bald_args_values::{fnv1a, parse_remap_bytes};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -98,19 +98,24 @@ pub fn read_remap_file(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,
     path: &str,
-    rules: &mut Vec<(String, String)>,
+    rules: &mut Vec<(Vec<u8>, PathBuf)>,
     aux_hash: &mut u64,
 ) -> Result<()> {
     aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(root, path))
-        .with_context(|| format!("cannot read {path}"))?;
-    *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
-    for line in text.lines() {
+    let text = std::fs::read(chroot(root, path)).with_context(|| format!("cannot read {path}"))?;
+    *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(&text);
+    for line in text.split(|b| *b == b'\n') {
         // LLD trims ASCII separators and recognizes only whole-line comments.
         // Hashes and Unicode whitespace within a rule are filename bytes.
-        let line = line.trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
-        if !line.is_empty() && !line.starts_with('#') {
-            rules.push(parse_remap_rule(line)?);
+        let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
+        let start = line.iter().position(|b| !space(b)).unwrap_or(line.len());
+        let end = line
+            .iter()
+            .rposition(|b| !space(b))
+            .map_or(start, |i| i + 1);
+        let line = &line[start..end];
+        if !line.is_empty() && !line.starts_with(b"#") {
+            rules.push(parse_remap_bytes(line)?);
         }
     }
     Ok(())

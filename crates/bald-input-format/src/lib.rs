@@ -122,8 +122,11 @@ fn archive_input_format<'input>(
     path: &'input Path,
     elf_arch: &mut Option<ElfArch>,
     elf_dense: &mut bool,
+    remap: Option<&(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync)>,
 ) -> Detection<'input> {
-    let data = match std::fs::read(bald_chroot::resolve(root, path)) {
+    let mapped = remap.and_then(|remap| remap(path));
+    let archive_name = mapped.as_deref().unwrap_or(path);
+    let data = match std::fs::read(bald_chroot::resolve(root, archive_name)) {
         Ok(data) => data,
         Err(source) => {
             return Detection::Unreadable(UnreadableInput { path, source });
@@ -131,11 +134,16 @@ fn archive_input_format<'input>(
     };
     let thin = data.starts_with(bald_ar::THIN_MAGIC);
     let storage = bald_input_storage::LinkStorage::new();
-    let archive_path = storage.retain(path.display().to_string());
+    let archive_path = storage.retain(archive_name.display().to_string());
     let data = storage.retain(data);
-    let input_context =
-        bald_input_load::InputContext::new(&storage, Default::default(), false, false, None)
-            .with_chroot(root);
+    let input_context = bald_input_load::InputContext::new(
+        &storage,
+        Default::default(),
+        false,
+        false,
+        remap.map(|f| Box::new(f) as bald_input_load::Remap<'_>),
+    )
+    .with_chroot(root);
     let mut saw_bitcode = false;
     if let Ok(members) = archive::parse_archive(&input_context, archive_path, data, thin) {
         for member in members {
@@ -205,9 +213,26 @@ pub fn detect_with_elf_metadata<'input>(
     inputs: &'input [Input<'_>],
     pe_definitions: &[PathBuf],
 ) -> (Detection<'input>, Option<ElfArch>, bool) {
+    detect_with_remap(root, inputs, pe_definitions, None)
+}
+
+/// Inspect the same remapped logical path that the ELF loader will open.
+pub fn detect_with_remap<'input>(
+    root: Option<&Path>,
+    inputs: &'input [Input<'_>],
+    pe_definitions: &[PathBuf],
+    remap: Option<&(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync)>,
+) -> (Detection<'input>, Option<ElfArch>, bool) {
     let mut elf_arch = None;
     let mut elf_dense = false;
-    let detection = detect_inner(root, inputs, pe_definitions, &mut elf_arch, &mut elf_dense);
+    let detection = detect_inner(
+        root,
+        inputs,
+        pe_definitions,
+        &mut elf_arch,
+        &mut elf_dense,
+        remap,
+    );
     (detection, elf_arch, elf_dense)
 }
 
@@ -217,6 +242,7 @@ fn detect_inner<'input>(
     pe_definitions: &[PathBuf],
     elf_arch: &mut Option<ElfArch>,
     elf_dense: &mut bool,
+    remap: Option<&(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync)>,
 ) -> Detection<'input> {
     let mut first_archive: Option<&Path> = None;
     let mut first_unknown: Option<&Path> = None;
@@ -245,10 +271,10 @@ fn detect_inner<'input>(
             continue;
         }
         let read = if index < SERIAL {
-            read_header(root, path)
+            read_remapped_header(root, path, remap)
         } else {
             if later.is_empty() {
-                later = read_headers(root, &inputs[SERIAL..], pe_definitions);
+                later = read_headers(root, &inputs[SERIAL..], pe_definitions, remap);
             }
             later[index - SERIAL]
                 .take()
@@ -280,7 +306,7 @@ fn detect_inner<'input>(
         }
     }
     if let Some(path) = first_archive {
-        match archive_input_format(root, path, elf_arch, elf_dense) {
+        match archive_input_format(root, path, elf_arch, elf_dense, remap) {
             Detection::Unknown { .. } => {
                 first_unknown.get_or_insert(path);
             }
@@ -307,6 +333,15 @@ fn detect_inner<'input>(
 /// header. ELF64 needs 64 bytes to retain its section-count hint too.
 type Header = ([u8; 64], usize);
 
+fn read_remapped_header(
+    root: Option<&Path>,
+    path: &Path,
+    remap: Option<&(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync)>,
+) -> std::io::Result<Header> {
+    let mapped = remap.and_then(|remap| remap(path));
+    read_header(root, mapped.as_deref().unwrap_or(path))
+}
+
 fn read_header(root: Option<&Path>, path: &Path) -> std::io::Result<Header> {
     let mut file = std::fs::File::open(bald_chroot::resolve(root, path))?;
     let mut header = [0u8; 64];
@@ -320,12 +355,16 @@ fn read_headers(
     root: Option<&Path>,
     inputs: &[Input<'_>],
     pe_definitions: &[PathBuf],
+    remap: Option<&(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync)>,
 ) -> Vec<Option<std::io::Result<Header>>> {
     let read = |input: &Input<'_>| match &input.kind {
-        InputKind::NativeFile(path) if !input.binary => Some(read_header(root, path)),
+        InputKind::NativeFile(path) if !input.binary => {
+            Some(read_remapped_header(root, path, remap))
+        }
         InputKind::File(path) if !input.binary => {
             let path = Path::new(path.as_ref());
-            (!is_module_definition_input(pe_definitions, path)).then(|| read_header(root, path))
+            (!is_module_definition_input(pe_definitions, path))
+                .then(|| read_remapped_header(root, path, remap))
         }
         _ => None,
     };
@@ -461,7 +500,11 @@ mod input_format_tests {
             detect(&inputs, &[]),
             Detection::Unknown { path: None }
         ));
-        assert!(read_headers(None, &inputs, &[]).iter().all(Option::is_none));
+        assert!(
+            read_headers(None, &inputs, &[], None)
+                .iter()
+                .all(Option::is_none)
+        );
         let native = dir.path().join("native.o");
         std::fs::write(&native, bald_elf_types::ELF_MAGIC).unwrap();
         let args = bald_args::parse([native.to_str().unwrap()].into_iter())
@@ -494,7 +537,7 @@ mod input_format_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("only.a");
         std::fs::write(&path, ar_with_member(body)).unwrap();
-        match archive_input_format(None, &path, &mut None, &mut false) {
+        match archive_input_format(None, &path, &mut None, &mut false, None) {
             Detection::Recognized(format) => format,
             other => panic!("expected recognized archive, got {other:?}"),
         }
