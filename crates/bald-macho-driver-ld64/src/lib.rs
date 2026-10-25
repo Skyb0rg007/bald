@@ -7,6 +7,21 @@ use bald_args_macho::MachoArgs;
 use bald_macho_core::{Arch, DylibUse, OutputKind};
 use std::path::{Path, PathBuf};
 
+/// Select order-file entries after input inference and `-arch` overrides settle.
+pub fn order_file(options: &MachoArgs, cputype: i32) -> Option<Vec<String>> {
+    options.order_file.as_ref().map(|lines| {
+        let arch = if cputype == bald_macho_types::CPU_TYPE_ARM64 {
+            "arm64"
+        } else {
+            "x86_64"
+        };
+        lines
+            .iter()
+            .filter_map(|line| bald_args_macho::order_file_symbol(line, arch).map(str::to_string))
+            .collect()
+    })
+}
+
 pub fn common_roots<'a>(
     treatment: bald_args_macho::Commons,
     objects: &'a [bald_macho_input::MachoObject<'_>],
