@@ -4,7 +4,7 @@ use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_io::read_stable_patch_candidate;
 use bald_input_cache_patch::PatchFile;
-use bald_input_fingerprint::probe_hash;
+use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, probe_hash};
 use bald_input_name::{MetadataIdentity, NoteTime};
 use bald_performance_policy::fast_relink::{InspectionRoute, PRODUCTION as FAST_RELINK_POLICY};
 
@@ -13,26 +13,16 @@ pub(crate) struct Inspection<P> {
     pub patch_files: Vec<P>,
 }
 
-impl<P> Default for Inspection<P> {
-    fn default() -> Self {
-        Self {
-            repairs: Vec::new(),
-            patch_files: Vec::new(),
-        }
-    }
-}
-
-/// What a changed input becomes: its cache check, new bytes, new content
-/// hash and proven timestamp in; a patch, or `None` to refuse, out.
+/// Build a proved patch from a candidate, or decline with `None`.
 pub(crate) type Build<'a, P> =
     dyn Fn(&FileCheck<'_>, InputBytes, u64, Option<NoteTime>) -> Option<P> + Sync + 'a;
 
-/// How a proof reads changed inputs: at most `limit` bytes in all, and
-/// mapped rather than copied when `map`.
+/// Bounded changed-input reads, mapped rather than copied when `map`.
 #[derive(Clone, Copy)]
 pub(crate) struct Reads {
     pub limit: u64,
     pub map: bool,
+    pub requires_patch_entry: bool,
     /// The most changed files the proof takes.
     pub max_files: usize,
 }
@@ -54,14 +44,6 @@ impl std::ops::Deref for InputBytes {
 }
 
 impl InputBytes {
-    /// The bytes as a vector, copying a mapping.
-    pub fn into_vec(self) -> Vec<u8> {
-        match self {
-            Self::Read(bytes) => bytes,
-            Self::Mapped(map) => map.to_vec(),
-        }
-    }
-
     /// The bytes for the rest of the process.
     pub fn leak(self) -> &'static [u8] {
         match self {
@@ -77,6 +59,13 @@ enum Inspected<P> {
 }
 
 impl<P> Inspection<P> {
+    fn empty() -> Self {
+        Self {
+            repairs: Vec::new(),
+            patch_files: Vec::new(),
+        }
+    }
+
     fn push(&mut self, item: Inspected<P>) {
         match item {
             Inspected::Repair(repair) => self.repairs.push(repair),
@@ -156,7 +145,7 @@ pub(crate) fn inspect<P: Send>(
     build: &Build<'_, P>,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
     if candidates.is_empty() {
-        return Ok(Inspection::default());
+        return Ok(Inspection::empty());
     }
     let bytes = inspection_bytes(candidates);
     if bytes > limit.limit {
@@ -182,13 +171,22 @@ fn inspect_candidate<P>(
     build: &Build<'_, P>,
 ) -> Result<Inspected<P>, FastRelinkMiss> {
     let check = candidate.check;
-    // A resized file cannot be an identical-content timestamp repair. Once
-    // the patch quota is exhausted, reading and hashing it cannot help.
-    if !can_patch && candidate.kind == CandidateKind::SizeChanged {
+    let cannot_repair =
+        candidate.kind == CandidateKind::SizeChanged || check.chash == UNKNOWN_CONTENT_HASH;
+    // Neither size changes nor unknown digests can prove timestamp repairs.
+    // Once the quota is exhausted, their bytes cannot change the verdict.
+    if !can_patch && cannot_repair {
         return Err(FastRelinkMiss::InspectionFilePolicy {
             candidates: candidate_count,
             limit: limit.max_files,
         });
+    }
+    // No entry means no ELF patch; an unknown digest cannot prove a repair.
+    if limit.requires_patch_entry
+        && cannot_repair
+        && !loaded.index.contains_key(check.cache_path.as_bytes())
+    {
+        return Err(FastRelinkMiss::PatchProofFailed);
     }
     let (data, verified_time) =
         read_candidate(check, observed, limit).ok_or(FastRelinkMiss::InputProofFailed)?;
@@ -222,7 +220,7 @@ fn inspect_serial<P>(
     limit: Reads,
     build: &Build<'_, P>,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
-    let mut result = Inspection::default();
+    let mut result = Inspection::empty();
     for candidate in candidates {
         // If the sweep found more candidates than the measured patch ceiling,
         // inspect at most eight actual edits before falling back. Timestamp-
@@ -269,7 +267,7 @@ fn inspect_parallel<P: Send>(
             )
         })
         .collect();
-    let mut result = Inspection::default();
+    let mut result = Inspection::empty();
     for item in inspected? {
         result.push(item);
     }
@@ -318,7 +316,7 @@ fn inspect_bulk_rename<P: Send>(
         })
         .collect();
     let probed = probed.ok_or(FastRelinkMiss::InputProofFailed)?;
-    let mut result = Inspection::default();
+    let mut result = Inspection::empty();
     let mut changed = Vec::new();
     for item in probed {
         match item {
@@ -382,7 +380,10 @@ pub(crate) fn build_patch_file(
             chash_field_off: candidate.chash_field_off,
             path_field_off: candidate.path_field_off,
         },
-        data.into_vec(),
+        match data {
+            InputBytes::Read(bytes) => bytes,
+            InputBytes::Mapped(map) => map.to_vec(),
+        },
         new_content_hash,
         verified_time,
     )
@@ -393,9 +394,7 @@ mod tests {
     use super::{FileCheck, Reads, read_candidate};
     use bald_input_name::note_time;
 
-    /// A changed input's bytes come with the times they were read under,
-    /// whether or not the sweep observed the file: the cache records those,
-    /// not the file's at commit, which a rewrite since may have moved.
+    /// Record each read's own timestamps, which may differ from a later commit.
     #[test]
     fn candidate_reads_prove_their_times() {
         let path = std::env::temp_dir().join(format!(
@@ -426,6 +425,7 @@ mod tests {
             let reads = Reads {
                 limit: 1 << 20,
                 map,
+                requires_patch_entry: false,
                 max_files: 1,
             };
             let (data, time) = read_candidate(&check, None, reads).unwrap();

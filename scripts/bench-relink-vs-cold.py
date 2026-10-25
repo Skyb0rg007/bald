@@ -33,27 +33,30 @@ def summarize(rows):
     result = []
     for case, binary in sorted({(row["case"], row["binary"]) for row in rows}):
         selected = [r for r in rows if r["case"] == case and r["binary"] == binary]
-        for metric in ("wall_ms", "cpu_ms"):
-            pairs = {}
-            for row in selected:
-                pairs.setdefault(row["pair"], {})[row["mode"]] = row[metric]
-            ratios = [p["incremental"] / p["cold"] for p in pairs.values()]
-            rng = random.Random(1749)
-            samples = sorted(statistics.median(rng.choices(ratios, k=len(ratios)))
-                             for _ in range(4000))
-            interval = [samples[100], samples[3899]]
-            result.append(dict(case=case, binary=binary, metric=metric,
-                               incremental_median=statistics.median(p["incremental"] for p in pairs.values()),
-                               cold_median=statistics.median(p["cold"] for p in pairs.values()),
-                               paired_ratio=statistics.median(ratios), confidence_95=interval,
-                               verdict=("slower" if interval[0] > 1 else
-                                        "faster" if interval[1] < 1 else "inconclusive")))
+        references = ["cold"] + (["cold-cache"] if any(r["mode"] == "cold-cache" for r in selected) else [])
+        for reference in references:
+            for metric in ("wall_ms", "cpu_ms"):
+                pairs = {}
+                for row in selected:
+                    pairs.setdefault(row["pair"], {})[row["mode"]] = row[metric]
+                ratios = [p["incremental"] / p[reference] for p in pairs.values()]
+                rng = random.Random(1749)
+                samples = sorted(statistics.median(rng.choices(ratios, k=len(ratios)))
+                                 for _ in range(4000))
+                interval = [samples[100], samples[3899]]
+                result.append(dict(case=case, binary=binary, reference=reference, metric=metric,
+                                   incremental_median=statistics.median(p["incremental"] for p in pairs.values()),
+                                   cold_median=statistics.median(p[reference] for p in pairs.values()),
+                                   paired_ratio=statistics.median(ratios), confidence_95=interval,
+                                   verdict=("slower" if interval[0] > 1 else
+                                            "faster" if interval[1] < 1 else "inconclusive")))
     return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bald", type=Path, required=True)
+    parser.add_argument("--cold-cache", action="store_true", help="Also compare with a full link that creates reusable cache state")
     parser.add_argument("--baseline", type=Path, help="Also measure a baseline in the same paired rounds")
     parser.add_argument("--clang", default="clang")
     parser.add_argument("--work", type=Path, required=True, help="New directory; refuses existing paths")
@@ -91,10 +94,13 @@ def main():
     command = [str(binary), "--no-fork", f"--threads={args.threads}", "--build-id=none",
                "-e", "entry", "entry.o", "@inputs.rsp", "-o", "out"]
 
-    def stage(case, command):
+    def clear_cache():
         for path in work.glob("cache*"):
             if path.is_file():
                 path.unlink()
+
+    def stage(case, command):
+        clear_cache()
         for name in inputs:
             shutil.copyfile(work / "base.o", work / name)
         if args.settle_ms:
@@ -122,7 +128,8 @@ def main():
             probe_command = [str(executable), *command[1:]]
             stage(case, probe_command)
             probes[f"{label}/{case}"] = checked([*probe_command, "--stats"], work, env)
-        schedule = [(label, mode) for label in binaries for mode in ["incremental", "cold"]]
+        modes = ["incremental", "cold"] + (["cold-cache"] if args.cold_cache else [])
+        schedule = [(label, mode) for label in binaries for mode in modes]
         rng.shuffle(schedule)
         for pair in range(args.rounds):
             offset = pair % len(schedule)
@@ -131,9 +138,11 @@ def main():
             for label, mode in order:
                 run_command = [str(binaries[label]), *command[1:]]
                 input_hash = stage(case, run_command)
+                if mode == "cold-cache":
+                    clear_cache()
                 before = resource.getrusage(resource.RUSAGE_CHILDREN)
                 start = time.perf_counter_ns()
-                checked(run_command, work, env if mode == "incremental" else cold_env)
+                checked(run_command, work, cold_env if mode == "cold" else env)
                 wall = (time.perf_counter_ns() - start) / 1e6
                 after = resource.getrusage(resource.RUSAGE_CHILDREN)
                 cpu = (after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime) * 1000
@@ -148,12 +157,12 @@ def main():
     if any(digest(path) != identities[label]["sha256"] for label, path in binaries.items()):
         raise RuntimeError("A linker binary changed during measurement")
     report = dict(binaries=identities, command=command,
-                  rounds=args.rounds, objects=args.objects, bytes=args.bytes, threads=args.threads, relocations=args.relocations, settle_ms=args.settle_ms, affinity=sorted(os.sched_getaffinity(0)),
+                  rounds=args.rounds, objects=args.objects, bytes=args.bytes, threads=args.threads, relocations=args.relocations, cold_cache=args.cold_cache, settle_ms=args.settle_ms, affinity=sorted(os.sched_getaffinity(0)),
                   protocol="warm inputs; reused output; no fork; seed outside timing; balanced pairs; median bootstrap; intervals unadjusted across cases",
                   probes=probes, rows=rows, summary=summarize(rows))
     args.json.write_text(json.dumps(report, indent=2) + "\n")
     for row in report["summary"]:
-        print(f"{row['binary']} {row['case']} {row['metric']}: {row['paired_ratio']:.3f} {row['verdict']}")
+        print(f"{row['binary']} {row['case']} {row['metric']} vs {row['reference']}: {row['paired_ratio']:.3f} {row['verdict']}")
     return 1 if any(r["binary"] == "candidate" and r["verdict"] == "slower" for r in report["summary"]) else 0
 
 
