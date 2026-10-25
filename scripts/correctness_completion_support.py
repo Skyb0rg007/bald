@@ -1,12 +1,14 @@
 """Independent binary readers and retained/fresh controls for F36--F74 audits."""
 import json
 import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
 import unittest
 from reference_lld import reference_lld
+from script_support import require_gnu_ld
 
 
 class Audit(unittest.TestCase):
@@ -22,6 +24,11 @@ class Audit(unittest.TestCase):
         self.routes = []
 
     def tool(self, args, cache=False):
+        if args[0] == 'objcopy' and not shutil.which('objcopy'):
+            objcopy = shutil.which('gobjcopy')
+            if objcopy is None and '--compress-debug-sections=zlib-gnu' in args:
+                self.skipTest('legacy zlib-gnu compression requires GNU objcopy (gobjcopy)')
+            args = [objcopy or 'llvm-objcopy', *args[1:]]
         return subprocess.run(list(map(str, args)), cwd=self.root,
                               env=dict(os.environ, BALD_CACHE=str(self.root / 'cache') if cache else 'off'),
                               capture_output=True, timeout=90)
@@ -41,6 +48,8 @@ class Audit(unittest.TestCase):
     def link(self, flavor, objects, flags=(), output='out', warm=False, reference=False):
         destination = self.root / output
         if reference:
+            if flavor == 'bald':
+                require_gnu_ld(self)
             binary = 'ld' if flavor == 'bald' else reference_lld(flavor)
             process = []
         else:
