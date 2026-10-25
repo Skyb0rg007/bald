@@ -143,16 +143,13 @@ fn update_indexed(
         }
         return (nodes, 0);
     }
-    let mut union = FxHashMap::<Id, Vec<Id>>::default();
     let mut changed = Vec::new();
     for node in previous {
-        union.entry(node.id).or_default().extend(&node.edges);
         if !indices.contains(&node.id) {
             changed.push(node.id);
         }
     }
     for node in &nodes {
-        union.entry(node.id).or_default().extend(&node.edges);
         if old
             .get(&node.id)
             .is_none_or(|old| old.root != node.root || old.edges != node.edges)
@@ -161,9 +158,44 @@ fn update_indexed(
         }
     }
     let mut dirty = FxHashSet::default();
-    while let Some(id) = changed.pop() {
-        if dirty.insert(id) {
-            changed.extend(union.get(&id).into_iter().flatten().copied());
+    if unique && old.len() == previous.len() {
+        if changed.is_empty() {
+            // Nothing can enter or leave the live closure. Preserve identity
+            // state directly, including when nodes were reordered.
+            for node in &mut nodes {
+                node.live = old[&node.id].live || node.root;
+            }
+            return (nodes, ids.len());
+        }
+        // The union walk only needs both adjacency views. Borrow them instead
+        // of copying every old and new edge into separately allocated rows.
+        let current: FxHashMap<_, _> = nodes.iter().map(|node| (node.id, node)).collect();
+        while let Some(id) = changed.pop() {
+            if dirty.insert(id) {
+                changed.extend(
+                    old.get(&id)
+                        .into_iter()
+                        .flat_map(|node| node.edges.iter().copied()),
+                );
+                changed.extend(
+                    current
+                        .get(&id)
+                        .into_iter()
+                        .flat_map(|node| node.edges.iter().copied()),
+                );
+            }
+        }
+    } else {
+        // Duplicate identities can have several adjacency rows. Preserve the
+        // original union of all rows rather than letting a map discard any.
+        let mut union = FxHashMap::<Id, Vec<Id>>::default();
+        for node in previous.iter().chain(&nodes) {
+            union.entry(node.id).or_default().extend(&node.edges);
+        }
+        while let Some(id) = changed.pop() {
+            if dirty.insert(id) {
+                changed.extend(union.get(&id).into_iter().flatten().copied());
+            }
         }
     }
     let mut queue = Vec::new();
