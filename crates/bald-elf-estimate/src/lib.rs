@@ -178,7 +178,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
         let library = match &input.kind {
             InputKind::Lib(_) | InputKind::Framework(_) => true,
             InputKind::File(path) if names_shared_library(path) => true,
-            InputKind::File(_) => {
+            InputKind::File(_) | InputKind::NativeFile(_) => {
                 direct_files += 1;
                 false
             }

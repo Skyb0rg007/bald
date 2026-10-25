@@ -255,20 +255,23 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-ObjC" => state.macho.objc_load = true,
         "-filelist" => {
             let spec = next("-filelist")?;
-            let paths = bald_args_macho::read_filelist(spec)
-                .map_err(|error| anyhow::anyhow!("-filelist {spec}: {error}"))?;
-            // The command line names only the list, so the inputs it holds
-            // fold into the relink cache's argument identity.
-            for path in paths {
-                let hash = &mut state.common.aux_hash;
-                *hash = hash.rotate_left(17)
-                    ^ bald_args_values::fnv1a(path.as_os_str().as_encoded_bytes());
-                let kind = match path.into_os_string().into_string() {
-                    Ok(path) => InputKind::File(path.into()),
-                    Err(path) => InputKind::NativeFile(path.into()),
+            bald_args_macho::for_filelist(spec, |path| {
+                // List-selected inputs fold into the relink argument identity.
+                let (bytes, kind) = match path {
+                    bald_args_macho::FilelistPath::Text(path) => (
+                        bald_args_values::fnv1a(path.as_bytes()),
+                        InputKind::File(path.into()),
+                    ),
+                    bald_args_macho::FilelistPath::Native(path) => (
+                        bald_args_values::fnv1a(path.as_os_str().as_encoded_bytes()),
+                        InputKind::NativeFile(path),
+                    ),
                 };
+                let hash = &mut state.common.aux_hash;
+                *hash = hash.rotate_left(17) ^ bytes;
                 state.input.push(kind);
-            }
+            })
+            .map_err(|error| anyhow::anyhow!("-filelist {spec}: {error}"))?;
         }
         "-force_load" => {
             let kind = InputKind::File(next("-force_load")?.into());

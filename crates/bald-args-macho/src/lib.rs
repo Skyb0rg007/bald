@@ -288,7 +288,26 @@ impl Default for MachoArgs {
 /// The inputs an ld64 `-filelist path[,dirname]` names: one path per line,
 /// each under `dirname` if one is given. SwiftPM and Xcode pass every
 /// object this way.
-pub fn read_filelist(spec: &str) -> std::io::Result<Vec<std::path::PathBuf>> {
+pub enum FilelistPath {
+    Text(String),
+    Native(PathBuf),
+}
+
+pub fn read_filelist(spec: &str) -> std::io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for_filelist(spec, |path| {
+        paths.push(match path {
+            FilelistPath::Text(path) => path.into(),
+            FilelistPath::Native(path) => path,
+        })
+    })?;
+    Ok(paths)
+}
+
+/// Append parsed paths directly to the argument input list. Ordinary UTF-8
+/// lists validate once and keep owned strings; no intermediate path vector or
+/// per-path UTF-8 validation is needed.
+pub fn for_filelist(spec: &str, mut push: impl FnMut(FilelistPath)) -> std::io::Result<()> {
     // ld64 tries the literal path first, then treats the last comma as the
     // optional directory separator. A file list's own path may contain commas.
     let (file, directory) = match std::fs::File::open(spec) {
@@ -305,10 +324,24 @@ pub fn read_filelist(spec: &str) -> std::io::Result<Vec<std::path::PathBuf>> {
     let mut bytes = Vec::new();
     let mut file = file;
     file.read_to_end(&mut bytes)?;
-    bytes
-        .split(|byte| *byte == b'\n')
-        // LLVM StringRef::trim uses these six ASCII bytes, not Unicode spaces.
-        .map(|line| {
+    // Keep the vectorized UTF-8 and line scanner for ordinary build lists.
+    if let Ok(text) = std::str::from_utf8(&bytes) {
+        for line in text.lines() {
+            let line = line.trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            push(FilelistPath::Text(match directory {
+                Some(directory) if !line.starts_with('/') => format!("{directory}/{line}"),
+                _ => line.to_owned(),
+            }));
+        }
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        for line in bytes.split(|byte| *byte == b'\n') {
             let padding = |byte: &u8| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c);
             let start = line
                 .iter()
@@ -319,28 +352,25 @@ pub fn read_filelist(spec: &str) -> std::io::Result<Vec<std::path::PathBuf>> {
                 .iter()
                 .rposition(|byte| !padding(byte))
                 .map_or(0, |end| end + 1);
-            &line[..end]
-        })
-        .filter(|line| !line.is_empty() && line[0] != b'#')
-        .map(|line| {
-            #[cfg(unix)]
-            let path = {
-                use std::os::unix::ffi::OsStrExt;
-                std::path::PathBuf::from(std::ffi::OsStr::from_bytes(line))
-            };
-            #[cfg(not(unix))]
-            let path =
-                std::path::PathBuf::from(std::str::from_utf8(line).map_err(|error| {
-                    std::io::Error::new(std::io::ErrorKind::InvalidData, error)
-                })?);
-            Ok(match directory {
+            let line = &line[..end];
+            if line.is_empty() || line[0] == b'#' {
+                continue;
+            }
+            let path = std::path::Path::new(std::ffi::OsStr::from_bytes(line));
+            push(FilelistPath::Native(match directory {
                 Some(directory) if !path.is_absolute() => {
                     std::path::Path::new(directory).join(path)
                 }
-                _ => path,
-            })
-        })
-        .collect()
+                _ => path.to_owned(),
+            }));
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "filelist path is not UTF-8",
+    ))
 }
 
 #[cfg(test)]
