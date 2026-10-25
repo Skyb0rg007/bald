@@ -264,12 +264,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // (`arm64:foo.o:_main`); bald keys on the symbol alone.
         "-order_file" => {
             let names = read_name_list(state.common, arg, next(arg)?, 13)?;
-            let arch = state.macho.arch.as_deref();
-            state.macho.order_file = Some(
-                (names.iter())
-                    .filter_map(|line| order_file_symbol(line, arch))
-                    .collect(),
-            );
+            state.macho.order_file = Some(names);
         }
         "-no_fixup_chains" => state.macho.fixup_chains = Some(false),
         "-fixup_chains" => state.macho.fixup_chains = Some(true),
@@ -421,37 +416,4 @@ fn read_name_list(
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect())
-}
-
-/// The symbol an order-file line names, as ld64.lld reads it: an
-/// architecture prefix (`arm64:`) drops the line for any other `-arch`, and
-/// an object prefix (`foo.o:`, `libx.a(foo.o):`) is skipped. Only those
-/// prefixes are, so a colon in a name like `-[Foo setBar:]` stays.
-fn order_file_symbol(line: &str, arch: Option<&str>) -> Option<String> {
-    // The CPU type each architecture name selects.
-    fn cpu(name: &str) -> Option<&str> {
-        match name {
-            "arm64" | "arm64e" => Some("arm64"),
-            "x86_64" | "x86_64h" => Some("x86_64"),
-            "ppc" | "ppc64" | "i386" | "armv7" => Some(name),
-            _ => None,
-        }
-    }
-    let mut line = line.trim();
-    if let Some((prefix, rest)) = line.split_once(':')
-        && let Some(prefix) = cpu(prefix)
-    {
-        if arch.is_some_and(|arch| cpu(arch).unwrap_or(arch) != prefix) {
-            return None;
-        }
-        line = rest;
-    }
-    for end in [".o:", ".o):"] {
-        if let Some(at) = line.find(end) {
-            line = &line[at + end.len()..];
-            break;
-        }
-    }
-    let symbol = line.trim();
-    (!symbol.is_empty()).then(|| symbol.to_string())
 }

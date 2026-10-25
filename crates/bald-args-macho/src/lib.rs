@@ -369,3 +369,36 @@ impl MachoArgs {
         }
     }
 }
+
+/// The symbol an order-file line names, as ld64.lld reads it: an
+/// architecture prefix (`arm64:`) drops the line for any other `-arch`, and
+/// an object prefix (`foo.o:`, `libx.a(foo.o):`) is skipped. Only those
+/// prefixes are, so a colon in a name like `-[Foo setBar:]` stays.
+pub fn order_file_symbol<'a>(line: &'a str, arch: &str) -> Option<&'a str> {
+    // The CPU type each architecture name selects.
+    fn cpu(name: &str) -> Option<&str> {
+        match name {
+            "arm64" | "arm64e" => Some("arm64"),
+            "x86_64" | "x86_64h" => Some("x86_64"),
+            "ppc" | "ppc64" | "i386" | "armv7" => Some(name),
+            _ => None,
+        }
+    }
+    let mut line = line.trim_ascii();
+    if let Some((prefix, rest)) = line.split_once(':')
+        && let Some(prefix) = cpu(prefix)
+    {
+        if cpu(arch).unwrap_or(arch) != prefix {
+            return None;
+        }
+        line = rest;
+    }
+    for end in [".o:", ".o):"] {
+        if let Some(at) = line.find(end) {
+            line = &line[at + end.len()..];
+            break;
+        }
+    }
+    let symbol = line.trim_ascii();
+    (!symbol.is_empty()).then_some(symbol)
+}

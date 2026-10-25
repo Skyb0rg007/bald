@@ -67,10 +67,21 @@ pub struct Inlined {
 
 /// A dotted version packed into 16 major, 8 minor and 8 patch bits.
 fn parse_dotted(v: &str) -> Option<u32> {
-    let mut it = v.trim().split('.');
-    let major: u32 = it.next()?.trim().parse().ok()?;
-    let minor: u32 = it.next().map_or(Ok(0), |t| t.trim().parse()).ok()?;
-    let patch: u32 = it.next().map_or(Ok(0), |t| t.trim().parse()).ok()?;
+    fn component(text: &str) -> Option<u32> {
+        if text.is_empty() {
+            return None;
+        }
+        text.bytes().try_fold(0u32, |value, byte| {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            value.checked_mul(10)?.checked_add(u32::from(byte - b'0'))
+        })
+    }
+    let mut it = v.split('.');
+    let major = component(it.next()?)?;
+    let minor = it.next().map_or(Some(0), component)?;
+    let patch = it.next().map_or(Some(0), component)?;
     if it.next().is_some() || major > 0xffff || minor > 0xff || patch > 0xff {
         return None;
     }
@@ -604,24 +615,17 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             document.allowable_clients |= trimmed.starts_with("allowable-clients:")
                 || trimmed.starts_with("allowed-clients:");
             if let Some(v) = trimmed.strip_prefix("current-version:") {
-                document.current_version = parse_dotted(tbd_unquote(v)).unwrap_or(0x1_0000);
+                document.current_version =
+                    parse_dotted(tbd_unquote(v)).context("invalid current-version")?;
+                if doc_index <= 0 {
+                    tbd_current = Some(document.current_version);
+                }
             }
             if let Some(v) = trimmed.strip_prefix("compatibility-version:") {
-                document.compatibility_version = parse_dotted(tbd_unquote(v)).unwrap_or(0x1_0000);
-            }
-            // A client records these in its LC_LOAD_DYLIB and dyld enforces
-            // them at load time. Written dotted-decimal, and a stub may give
-            // only a major ("1319"). FIRST DOCUMENT only: the later ones
-            // describe the libraries it re-exports.
-            if doc_index <= 0 {
-                if let Some(v) = trimmed.strip_prefix("current-version:") {
-                    tbd_current =
-                        Some(parse_dotted(tbd_unquote(v)).context("invalid current-version")?);
-                }
-                if let Some(v) = trimmed.strip_prefix("compatibility-version:") {
-                    tbd_compat = Some(
-                        parse_dotted(tbd_unquote(v)).context("invalid compatibility-version")?,
-                    );
+                document.compatibility_version =
+                    parse_dotted(tbd_unquote(v)).context("invalid compatibility-version")?;
+                if doc_index <= 0 {
+                    tbd_compat = Some(document.compatibility_version);
                 }
             }
             continue;
