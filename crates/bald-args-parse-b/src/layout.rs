@@ -75,11 +75,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             )?;
         }
         "-Ttext" | "-Tdata" | "-Tbss" => {
-            let value = next(arg)?;
-            let addr = if value.is_empty() && !state.common.lld {
-                0
-            } else {
-                parse_section_address(value, state.common.lld)?
+            let addr = match next(arg)? {
+                "" if !state.common.lld => 0,
+                value => parse_section_address(value, state.common.lld)?,
             };
             state.elf_layout.set_section_start(
                 (format!(".{}", &arg[2..]), addr),
