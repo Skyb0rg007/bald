@@ -338,7 +338,13 @@ const STATEMENTS: [&str; 14] = [
 #[inline]
 fn is_attribute(token: &Token, keyword: &str, gnu: bool) -> bool {
     token.word().is_some_and(|(word, quoted)| {
-        !quoted && (word == keyword || (gnu && word == keyword.to_ascii_lowercase()))
+        !quoted
+            && (word == keyword
+                || (gnu
+                    && word.len() == keyword.len()
+                    && word
+                        .bytes()
+                        .eq(keyword.bytes().map(|byte| byte.to_ascii_lowercase()))))
     })
 }
 
