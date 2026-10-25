@@ -160,19 +160,19 @@ fn abbreviation(cursor: &mut Cursor<'_>) -> Result<Vec<Op>> {
     Ok(ops)
 }
 /// Reads one abbreviated record: its code, blob and first operand, and with
-/// `all`, every scalar operand.
+/// `text`, the low byte of every scalar operand for an identification string.
 fn record<'a>(
     cursor: &mut Cursor<'a>,
     ops: &[Op],
-    mut all: Option<&mut Vec<u64>>,
+    mut text: Option<&mut Vec<u8>>,
 ) -> Result<(u64, &'a [u8], Option<u64>)> {
     let code = scalar(cursor, *ops.first().context("empty abbreviation")?)?;
     let mut blob = &[][..];
     let mut first = None;
     let mut keep = |value: u64, first: &mut Option<u64>| {
         first.get_or_insert(value);
-        if let Some(all) = all.as_deref_mut() {
-            all.push(value);
+        if let Some(text) = text.as_deref_mut() {
+            text.push(value as u8);
         }
     };
     let mut i = 1;
@@ -212,7 +212,7 @@ fn record<'a>(
 }
 fn unabridged(
     cursor: &mut Cursor<'_>,
-    mut all: Option<&mut Vec<u64>>,
+    mut text: Option<&mut Vec<u8>>,
 ) -> Result<(u64, Option<u64>)> {
     let code = cursor.vbr(6)?;
     let count = cursor.vbr(6)?;
@@ -224,8 +224,8 @@ fn unabridged(
     for _ in 0..count {
         let value = cursor.vbr(6)?;
         first.get_or_insert(value);
-        if let Some(all) = all.as_deref_mut() {
-            all.push(value);
+        if let Some(text) = text.as_deref_mut() {
+            text.push(value as u8);
         }
     }
     Ok((code, first))
@@ -370,7 +370,7 @@ pub fn identification(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
         };
         // IDENTIFICATION_CODE_STRING.
         if code == 1 {
-            return Ok(Some(values.into_iter().map(|c| c as u8).collect()));
+            return Ok(Some(values));
         }
     }
 }
