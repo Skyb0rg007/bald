@@ -305,3 +305,53 @@ fn paired_byte_fields_preserve_the_existing_key_encoding_for_every_view() {
         }
     }
 }
+#[test]
+fn large_retention_preflight_keeps_exact_fits_and_retries_after_publication() {
+    let tmp = tempfile::tempdir().unwrap();
+    for len in [4 << 20, (4 << 20) + 1] {
+        let path = tmp.path().join(format!("reuse-{len}"));
+        let s = session(path.clone(), Store::default());
+        let bytes = vec![0x5a; len];
+        let first = [1; 16];
+        let retry = [2; 16];
+        // Model budget charged to prior history: this payload exactly fills
+        // the remaining capacity, then current-only publication releases it.
+        s.retained.store(LIMIT - 56 - 48 - len, Ordering::Relaxed);
+        s.record(first, &bytes);
+        assert_eq!(s.retained.load(Ordering::Relaxed), LIMIT - 56);
+        s.record(retry, &bytes);
+        assert!(!s.next.lock().unwrap().contains_key(&retry));
+        s.save_current();
+        s.record(retry, &bytes);
+        assert!(s.next.lock().unwrap().contains_key(&retry));
+        s.save_current();
+        let stored = Store::open(&path, [7; 16]).unwrap();
+        assert_eq!(&*stored.load(&first).unwrap(), bytes);
+        assert_eq!(&*stored.load(&retry).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn concurrent_large_recordings_keep_the_final_budget_check() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("reuse");
+    let s = session(path.clone(), Store::default());
+    let bytes: Arc<[u8]> = Arc::from(vec![0xa5; 6 << 20]);
+    s.retained
+        .store(LIMIT - 56 - 2 * (48 + bytes.len()), Ordering::Relaxed);
+    std::thread::scope(|scope| {
+        for worker in 0..8u8 {
+            let s = &s;
+            let bytes = &bytes;
+            scope.spawn(move || s.record([worker; 16], bytes));
+        }
+    });
+    let keys: Vec<_> = s.next.lock().unwrap().keys().copied().collect();
+    assert_eq!(keys.len(), 2);
+    assert_eq!(s.retained.load(Ordering::Relaxed), LIMIT - 56);
+    s.save_current();
+    let stored = Store::open(&path, [7; 16]).unwrap();
+    for key in keys {
+        assert_eq!(&*stored.load(&key).unwrap(), bytes.as_ref());
+    }
+}
