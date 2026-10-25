@@ -181,6 +181,7 @@ echo "== PE relocation verifier =="
 uv run --managed-python --script scripts/test-verify-coff-relocs.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-pe-link-regressions.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-pe-coff-audit.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-pe-def-boundaries.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-pe.py target/release/bald -k f14 || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-elf.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-expanded-pe.py target/release/bald || exit 1
