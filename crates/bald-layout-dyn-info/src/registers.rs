@@ -1,7 +1,8 @@
 //! SPARC register reservations have no definition address, but do have a register number.
 use anyhow::{Context, Result, bail};
+use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_elf_abi::Sym;
-use bald_input_types::{DynamicSymbolId, FileRef};
+use bald_input_types::{DsoId, DynamicSymbolId, FileRef};
 use bald_layout_types::DynamicSymbolHash;
 use bald_resolve_types::Resolution;
 
@@ -10,6 +11,8 @@ pub(super) fn build(
     resolution: &Resolution<'_>,
     symbols: &mut super::dynsym::BuiltSymbols,
     aliases: usize,
+    dsos: &[SharedObject<'_>],
+    retained: &[DsoId],
 ) -> Result<Vec<(DynamicSymbolId, Sym)>> {
     let mut reservations: [Option<&[u8]>; 8] = [None; 8];
     let mut records = Vec::new();
@@ -35,6 +38,24 @@ pub(super) fn build(
                 continue;
             }
             reservations[register] = Some(name);
+            if !name.is_empty() {
+                for &id in retained {
+                    let library = dsos
+                        .get(id.index())
+                        .context("SPARC retained DSO index is out of range")?;
+                    if library.defs.contains_key(name)
+                        || library.refs.iter().any(|reference| {
+                            reference.kind != DsoRefKind::Needed && reference.name == name
+                        })
+                    {
+                        bail!(
+                            "{}: symbol {} has both SPARC register and ordinary types",
+                            library.name,
+                            String::from_utf8_lossy(name)
+                        );
+                    }
+                }
+            }
             let existing = resolution
                 .lookup_idx(name)
                 .and_then(|g| symbols.map.get(g))

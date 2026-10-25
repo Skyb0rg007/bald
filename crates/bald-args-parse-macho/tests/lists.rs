@@ -128,3 +128,17 @@ fn order_qualifiers_survive_late_and_changed_architecture() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn order_subtype_qualifiers_do_not_match_the_base_cpu() {
+    for (cpu, alias) in [("arm64", "arm64e"), ("x86_64", "x86_64h")] {
+        assert_eq!(
+            bald_args_macho::order_file_symbol(&format!("{alias}:_foo"), cpu),
+            None
+        );
+        assert_eq!(
+            bald_args_macho::order_file_symbol(&format!("{cpu}:_foo"), alias),
+            Some("_foo")
+        );
+    }
+}

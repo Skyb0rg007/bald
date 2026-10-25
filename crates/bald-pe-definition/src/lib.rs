@@ -199,33 +199,45 @@ const WORD_END: [[bool; 256]; 2] = {
     }
     table
 };
+type LexedLine<'a> = (Vec<(usize, Token<'a>)>, usize, usize);
 
 fn lex_line<'a>(
     source: &str,
-    line_number: usize,
+    mut line_number: usize,
     line: &'a str,
     gnu: bool,
-) -> Result<Vec<Token<'a>>> {
+) -> Result<LexedLine<'a>> {
     let bytes = line.as_bytes();
     let mut tokens = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
+        if bytes[at] == b'\n' {
+            line_number += 1;
+            at += 1;
+            break;
+        }
         if separator(bytes[at], gnu) || bytes[at] == 0x0c {
             at += 1;
             continue;
         }
         match bytes[at] {
-            b';' => break,
+            b';' => {
+                at = line[at..].find('\n').map_or(bytes.len(), |n| {
+                    line_number += 1;
+                    at + n + 1
+                });
+                break;
+            }
             b'=' if bytes.get(at + 1) == Some(&b'=') => {
-                tokens.push(Token::EqualEqual);
+                tokens.push((line_number, Token::EqualEqual));
                 at += 2;
             }
             b'=' => {
-                tokens.push(Token::Equal);
+                tokens.push((line_number, Token::Equal));
                 at += 1;
             }
             b',' => {
-                tokens.push(Token::Comma);
+                tokens.push((line_number, Token::Comma));
                 at += 1;
             }
             quote @ b'"' | quote @ b'\'' if quote == b'"' || gnu => {
@@ -237,10 +249,14 @@ fn lex_line<'a>(
                 if at == bytes.len() {
                     bail!("{source}:{line_number}: unterminated quoted identifier");
                 }
-                tokens.push(Token::Word {
-                    text: &line[start..at],
-                    quoted: true,
-                });
+                tokens.push((
+                    line_number,
+                    Token::Word {
+                        text: &line[start..at],
+                        quoted: true,
+                    },
+                ));
+                line_number += bytes[start..at].iter().filter(|&&b| b == b'\n').count();
                 at += 1;
             }
             _ => {
@@ -248,14 +264,17 @@ fn lex_line<'a>(
                 while at < bytes.len() && !WORD_END[usize::from(gnu)][bytes[at] as usize] {
                     at += 1;
                 }
-                tokens.push(Token::Word {
-                    text: &line[start..at],
-                    quoted: false,
-                });
+                tokens.push((
+                    line_number,
+                    Token::Word {
+                        text: &line[start..at],
+                        quoted: false,
+                    },
+                ));
             }
         }
     }
-    Ok(tokens)
+    Ok((tokens, at, line_number))
 }
 
 /// Whether `token` is `keyword`. Statement keywords are case sensitive in

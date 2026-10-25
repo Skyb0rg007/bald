@@ -389,6 +389,8 @@ impl GsymMeta {
     pub const GROUPED_DEFINITION: u32 = 4;
     /// A function or processor-specific definition cannot upgrade COMMON.
     pub const NON_DATA_DEFINITION: u32 = 8;
+    /// Addressless SPARC reservation; not an archive extraction demand.
+    pub const REGISTER_REFERENCE: u32 = 16;
 }
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.

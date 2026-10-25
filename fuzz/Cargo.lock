@@ -1355,9 +1355,18 @@ dependencies = [
  "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
+ "bald-layout-section-init",
  "bald-script-expr",
  "bald-script-sections",
+ "hashbrown 0.15.5",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-section-init"
+version = "1.0.0"
+dependencies = [
+ "bald-layout-merge-types",
 ]
 
 [[package]]
@@ -2351,6 +2360,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-version-collating"
+version = "1.0.0"
+dependencies = [
+ "bald-version-script-lex",
+]
+
+[[package]]
 name = "bald-version-script"
 version = "1.0.0"
 dependencies = [
@@ -2358,6 +2374,7 @@ dependencies = [
  "bald-error",
  "bald-itanium-demangle",
  "bald-symbol-pattern",
+ "bald-version-collating",
  "bald-version-script-lex",
  "rustc-hash",
 ]
