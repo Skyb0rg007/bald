@@ -23,3 +23,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 [[bench]]
 name = "closure"
 harness = false
+
+[[bench]]
+name = "closure_system"
+harness = false

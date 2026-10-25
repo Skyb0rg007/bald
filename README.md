@@ -102,7 +102,13 @@ building a matching helper. See [LTO.md](crates/bald-wasm/LTO.md).
 `bald` and the standalone native linkers are dynamically linked and load
 LLVM libraries and GNU linker plugins in their own processes.
 
-**Using it from a compiler.** Give the linker's absolute path:
+**Using it from a compiler.** Select Bald as the linker using the options
+below; keep the compiler's usual link and LTO options. Ordinary builds need
+no Bald-specific LTO selection flags: Bald discovers the LLVM runtime and
+matching helper automatically, or uses the backend supplied by a packaged
+toolchain. LTO still requires an installed LLVM runtime as described above.
+
+Give the linker's absolute path:
 
 | Compiler and target | Option |
 |---|---|

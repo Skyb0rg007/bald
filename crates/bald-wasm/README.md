@@ -33,7 +33,8 @@ clang --target=wasm32-unknown-unknown -nostdlib \
   -Wl,--no-entry -Wl,--export=answer example.c -o example.wasm
 ```
 
-`bald-wasm --help` lists the supported options.
+`bald-wasm --help` lists the ordinary link options. Advanced LTO runtime
+and helper overrides are documented in [LTO.md](LTO.md#advanced-overrides).
 
 On Linux/glibc, Cargo also builds `bald-wasm-lto`. Keep it beside `bald-wasm`
 when installing the binaries manually. Larger LTO invocations hand off to this
@@ -463,9 +464,11 @@ are rejected. Dynamic TLS requires `--shared-memory`.
 
 ## LTO
 
-Full and ThinLTO need a helper matching the compiler's LLVM version; pass
-`--lto-library=PATH` when the SDK does not ship libLTO. [LTO.md](LTO.md) covers
-packaging, backend selection, SDK builds and the helper.
+Full and ThinLTO use automatically discovered libLTO and a matching helper,
+or the pair supplied by a packaged toolchain. Use the compiler's usual LTO
+flags; no Bald-specific selection flags are needed for an ordinary build.
+The LLVM runtime must be installed; see [LTO.md](LTO.md) for prerequisites,
+packaging and advanced troubleshooting overrides.
 `--lto-O0`..`--lto-O3` set the optimization level. `--thinlto-jobs=N` sets
 backend concurrency independently of `--threads`. `--lto-obj-path=PATH` saves
 generated objects (extra objects get numbered suffixes). `--disable-verify`

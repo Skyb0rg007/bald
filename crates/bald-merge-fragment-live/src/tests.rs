@@ -1,7 +1,20 @@
 use super::FragLive;
+use std::sync::atomic::Ordering;
 
 fn check(counts: &[(usize, bool)]) {
     let live = FragLive::new(counts.iter().copied());
+    let total: usize = counts.iter().map(|&(count, _)| count).sum();
+    assert_eq!(live.words.len(), total.div_ceil(64));
+    assert_eq!(live.words.capacity(), live.words.len());
+    let check_padding = || {
+        if !total.is_multiple_of(64) {
+            assert_eq!(
+                live.words.last().unwrap().load(Ordering::Relaxed) >> (total % 64),
+                0
+            );
+        }
+    };
+    check_padding();
     for (si, &(count, all)) in counts.iter().enumerate() {
         for fi in 0..count {
             assert_eq!(live.get(si, fi), all, "section={si}, fragment={fi}");
@@ -18,6 +31,7 @@ fn check(counts: &[(usize, bool)]) {
             assert_eq!(live.get(si, fi), all || fi % 3 == 0);
         }
     }
+    check_padding();
 }
 
 #[test]

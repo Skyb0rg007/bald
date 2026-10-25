@@ -19,19 +19,24 @@ Native LTO uses the same helper with different fallbacks; see
 
 ## Backend selection
 
+### Default discovery
+
+Ordinary compiler invocations need no Bald-specific LTO flags. Select Bald
+as the linker and keep the compiler's usual LTO options. Bald discovers the
+LLVM runtime and matching helper automatically; a packaged toolchain supplies
+the pair without requiring LLVM development files on the user's machine.
+A standalone install still needs an installed LLVM runtime as described below.
+
 1. A packaged installation's `lib/bald/wasm-lto/backend.json` (relative to the
    running linker) selects libLTO and the helper as a pair. Links verify the
    recorded helper SHA-256. A broken installed backend fails rather than
    falling back to another SDK.
-2. `--lto-backend=DIR` selects a backend directory explicitly.
-3. `--lto-library=PATH`, `--lto-adapter=PATH` and `BALD_LTO_ADAPTER` bypass the
-   package. They cannot be combined with `--lto-backend`.
-4. Without a package or `--lto-library`, the installed libLTO selected during
-   `cargo build` is used. If it is no longer installed, libLTO is found beside
-   Clang on `PATH` (`../lib/libLTO.so`, `../lib/libLTO.dylib`, `LTO.dll` or
+2. Without a package or an explicit runtime override, the installed libLTO
+   selected during `cargo build` is used. If it is no longer installed,
+   libLTO is found beside Clang on `PATH` (`../lib/libLTO.so`, `../lib/libLTO.dylib`, `LTO.dll` or
    MSYS2's `libLTO.dll`).
-5. LLVM reads bitcode only from its own release or an older one. When the
-   link's bitcode comes from a newer LLVM than the libLTO step 4 finds,
+3. LLVM reads bitcode only from its own release or an older one. When the
+   link's bitcode comes from a newer LLVM than the libLTO step 2 finds,
    libLTO comes from the nearest installed LLVM at least as new: `clang` and
    `clang-<major>` on `PATH` (through their symlinks, to `../lib`),
    `/usr/lib/llvm-<major>` (Debian, Ubuntu, apt.llvm.org),
@@ -90,6 +95,26 @@ Cargo-installed bald also needs that runtime installed; if no matching helper
 is available, its first link needs the development files described above.
 The packaged installations below carry both the runtime and its helper and
 avoid those setup requirements, within the packaged LLVM's bitcode support.
+
+### Advanced overrides
+
+These controls are for toolchain packaging, troubleshooting discovery, or
+selecting an unusual LLVM installation. They remain supported escape hatches;
+compilers do not need to recognize or generate them. Prefer default discovery
+for ordinary builds and use `--verbose` to inspect the selected runtime and
+helper before overriding them.
+
+| Control | Purpose |
+| --- | --- |
+| `--lto-backend=DIR` | Select a packaged Wasm backend directory explicitly. Toolchain packagers should normally install it at `lib/bald/wasm-lto/backend.json` relative to the linker so users need no flag. |
+| `--lto-library=PATH` | Select libLTO explicitly, bypassing the installed backend package. An SDK without libLTO needs a compatible runtime installed; this flag selects that library, it does not supply one. |
+| `--lto-adapter=PATH` or `BALD_LTO_ADAPTER` | Select Bald's matching shared helper explicitly, bypassing the installed backend package. Use for helper development or diagnosing an unusual LLVM installation. |
+
+`--lto-backend` cannot be combined with `--lto-library`, `--lto-adapter` or
+`BALD_LTO_ADAPTER`. Explicit selections are strict: an invalid package or helper
+is an error, rather than silently falling back to another installation.
+The helper override also applies to Mach-O and PE LTO; ELF uses the compiler's
+GNU linker plugin selected with standard `--plugin` options instead.
 
 ## Building from source
 

@@ -1,7 +1,7 @@
 //! Which shared libraries a dynamic link keeps and the loader reaches.
 use std::collections::VecDeque;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_input_types::{DsoId, GlobalId};
@@ -88,6 +88,31 @@ pub fn loaded_closure(
     retained: &[DsoId],
     identities: &[DsoId],
 ) -> Vec<DsoId> {
+    if retained.is_empty() {
+        return Vec::new();
+    }
+    if dsos.len() > 32 {
+        indexed_closure(dsos, retained, identities)
+    } else {
+        closure_impl::<false>(dsos, retained, identities)
+    }
+}
+
+#[inline(never)]
+fn indexed_closure(dsos: &[SharedObject], retained: &[DsoId], identities: &[DsoId]) -> Vec<DsoId> {
+    closure_impl::<true>(dsos, retained, identities)
+}
+
+// Inline the specialization into its entry point, leaving all indexing state
+// out of the small-input traversal.
+#[inline(always)]
+fn closure_impl<const INDEXED: bool>(
+    dsos: &[SharedObject],
+    retained: &[DsoId],
+    identities: &[DsoId],
+) -> Vec<DsoId> {
+    let mut by_soname = None;
+    let mut scanned = 0usize;
     let mut loaded_identities = FxHashSet::default();
     let mut loaded = Vec::new();
     let mut pending = VecDeque::from(retained.to_vec());
@@ -101,15 +126,44 @@ pub fn loaded_closure(
             if reference.kind != DsoRefKind::Needed {
                 continue;
             }
-            if let Some(provider) = dsos
-                .iter()
-                .position(|dso| dso.soname.as_slice() == reference.name)
-            {
+            let provider = if INDEXED && dsos[0].soname.as_slice() == reference.name {
+                // Repeated first-provider hits are already constant time.
+                Some(0)
+            } else {
+                if INDEXED && by_soname.is_none() && scanned >= dsos.len().saturating_mul(2) {
+                    by_soname = Some(soname_index(dsos));
+                }
+                if INDEXED && let Some(names) = &by_soname {
+                    names.get(reference.name).copied()
+                } else {
+                    let from = usize::from(INDEXED);
+                    let provider = dsos[from..]
+                        .iter()
+                        .position(|dso| dso.soname.as_slice() == reference.name)
+                        .map(|at| at + from);
+                    if INDEXED {
+                        scanned = scanned.saturating_add(provider.map_or(dsos.len(), |at| at + 1));
+                    }
+                    provider
+                }
+            };
+            if let Some(provider) = provider {
                 pending.push_back(DsoId::from_usize_unchecked(provider));
             }
         }
     }
     loaded
+}
+
+#[inline(never)]
+fn soname_index<'a>(dsos: &'a [SharedObject<'_>]) -> FxHashMap<&'a [u8], usize> {
+    let mut names = FxHashMap::with_capacity_and_hasher(dsos.len(), Default::default());
+    for (index, dso) in dsos.iter().enumerate() {
+        // SONAMEs can repeat: the first input is the provider, independently
+        // of the identity deduplication applied by the traversal.
+        names.entry(dso.soname.as_slice()).or_insert(index);
+    }
+    names
 }
 
 #[cfg(test)]
