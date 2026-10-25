@@ -4,12 +4,14 @@ use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
 
 type Map = FxHashMap<InputSectionId, InputSectionId>;
+// The outer index already identifies the source file.
+type FileMap = FxHashMap<SectionId, InputSectionId>;
 
 pub struct TwinIndex<'link> {
     files: Vec<FileRef<'link>>,
     kept: FxHashMap<(u64, u32), (usize, &'link [SectionId])>,
     dropped: Vec<Box<[bool]>>,
-    maps: Vec<OnceLock<Map>>,
+    maps: Vec<OnceLock<FileMap>>,
     legacy: OnceLock<Map>,
     has_linkonce: bool,
     lld: bool,
@@ -64,7 +66,7 @@ impl<'link> TwinIndex<'link> {
     pub fn get(&self, section: &InputSectionId) -> Option<&InputSectionId> {
         let fi = section.file().index();
         let map = self.maps.get(fi)?.get_or_init(|| self.file_map(fi));
-        map.get(section).or_else(|| {
+        map.get(&section.section()).or_else(|| {
             self.has_linkonce
                 .then(|| {
                     self.legacy.get_or_init(|| {
@@ -86,9 +88,9 @@ impl<'link> TwinIndex<'link> {
         self.dropped[file].get(section).is_none_or(|&flag| flag)
     }
 
-    fn file_map(&self, fi: usize) -> Map {
+    fn file_map(&self, fi: usize) -> FileMap {
         let object = self.files[fi];
-        let mut found = Map::default();
+        let mut found = FileMap::default();
         for group in object.comdat_groups {
             let Some(&(kf, members)) = self.kept.get(&(group.confirm, group.sig_len)) else {
                 continue;
@@ -112,7 +114,7 @@ impl<'link> TwinIndex<'link> {
                         && survivor.section_geometry(section).0 == size
                 }) {
                     found.insert(
-                        InputSectionId::new(FileId::from_usize_unchecked(fi), member),
+                        member,
                         InputSectionId::new(FileId::from_usize_unchecked(kf), twin),
                     );
                 }
@@ -127,7 +129,7 @@ impl<'link> TwinIndex<'link> {
             .maps
             .iter()
             .filter_map(OnceLock::get)
-            .map(Map::len)
+            .map(FileMap::len)
             .sum();
         normal
             + self.legacy.get().map_or(0, |legacy| {
@@ -136,7 +138,7 @@ impl<'link> TwinIndex<'link> {
                     .filter(|section| {
                         self.maps[section.file().index()]
                             .get()
-                            .is_none_or(|map| !map.contains_key(section))
+                            .is_none_or(|map| !map.contains_key(&section.section()))
                     })
                     .count()
             })

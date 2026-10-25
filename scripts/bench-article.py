@@ -2,6 +2,7 @@
 """Short paired development comparisons on article inputs, with byte validation."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import statistics
@@ -18,6 +19,16 @@ from elf_exports import dynamic_exports
 from large_cpp_validate import runtime_environment, smoke
 from large_cpp_corpus import captured_flavor
 from script_support import sha256_file as digest
+
+
+def export_receipt(names):
+    """Retain identity without serializing millions of names into each report."""
+    hasher = hashlib.sha256()
+    encoder = json.JSONEncoder(ensure_ascii=True, separators=(",", ":"))
+    for piece in encoder.iterencode(names):
+        hasher.update(piece.encode("ascii"))
+    return {"count": len(names), "sha256": hasher.hexdigest(),
+            "encoding": "compact JSON array, ensure_ascii=True, ASCII"}
 
 
 def main():
@@ -168,6 +179,10 @@ def main():
                                 out.unlink()
                     if a.allow_layout_change:
                         assert validation["base"]["exports"] == validation["candidate"]["exports"], (key, "export mismatch")
+                        # Compare the complete lists first. Only their retained
+                        # representation changes; this runs outside timing.
+                        for arm in bins:
+                            validation[arm]["exports"] = export_receipt(validation[arm]["exports"])
                     else:
                         assert hashes["base"] == hashes["candidate"], (key, hashes)
                     for k in bins:
