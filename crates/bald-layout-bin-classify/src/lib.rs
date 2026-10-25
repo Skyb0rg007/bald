@@ -120,6 +120,11 @@ impl<'link> NameLookup<'link> {
                 return index;
             }
             let index = names.len();
+            // Only the packed Place indices can be read by pack_file. Other
+            // names are recomputed there, so do not retain unusable entries.
+            if index > PreSec::PACKED_PLACE_MAX as usize {
+                return PLACE_OVERFLOW as usize;
+            }
             names.push(key);
             hashed.insert(key, index);
             return index;
@@ -960,5 +965,36 @@ mod tests {
             7
         );
         assert_eq!(entries.len(), names.len());
+    }
+
+    #[test]
+    fn overflow_names_do_not_displace_the_packed_cache() {
+        let names = distinct_names(300);
+        let mut entries = Vec::new();
+        let mut lookup = NameLookup::default();
+        for (index, &name) in names.iter().enumerate() {
+            let expected = if index <= PreSec::PACKED_PLACE_MAX as usize {
+                index
+            } else {
+                PLACE_OVERFLOW as usize
+            };
+            assert_eq!(
+                lookup.intern(&mut entries, name, ContribRank::ORPHAN),
+                expected
+            );
+        }
+        assert_eq!(entries.len(), PreSec::PACKED_PLACE_MAX as usize + 1);
+        for (index, &name) in names[..entries.len()].iter().enumerate().rev() {
+            assert_eq!(
+                lookup.intern(&mut entries, name, ContribRank::ORPHAN),
+                index
+            );
+        }
+        let rank = ContribRank::named(bald_script_sections::InputSpecId::from_u32(0)).unwrap();
+        assert_eq!(
+            lookup.intern(&mut entries, names[0], rank),
+            PLACE_OVERFLOW as usize
+        );
+        assert_eq!(entries.len(), lookup.hashed.as_ref().unwrap().len());
     }
 }
