@@ -753,6 +753,25 @@ pub enum DefsymRhs {
     Expr(String),
 }
 
+// Bit 0 is GNU statement-name syntax; bit 1 is LLD syntax.
+const DEFSYM_NAME_BYTES: [u8; 256] = {
+    let mut table = [0; 256];
+    let mut index = 0;
+    while index < 256 {
+        let byte = index as u8;
+        table[index] = if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'$' | b'-')
+        {
+            3
+        } else if matches!(byte, b'/' | b'~' | b'\\') {
+            1
+        } else {
+            0
+        };
+        index += 1;
+    }
+    table
+};
+
 pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
     parse_defsym_for(s, lld, None)
 }
@@ -769,11 +788,9 @@ fn parse_defsym_for(
         // Keep ordinary options allocation-equivalent to the direct path.
         if !name.is_empty()
             && !val.is_empty()
-            && name.bytes().all(|b| {
-                b.is_ascii_alphanumeric()
-                    || matches!(b, b'_' | b'.' | b'$' | b'-')
-                    || (!lld && matches!(b, b'/' | b'~' | b'\\'))
-            })
+            && name
+                .bytes()
+                .all(|b| DEFSYM_NAME_BYTES[b as usize] & if lld { 2 } else { 1 } != 0)
             && !name.starts_with('-')
             && (lld || !name.as_bytes()[0].is_ascii_digit())
             && !name.ends_with('-')
