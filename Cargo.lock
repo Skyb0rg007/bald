@@ -7801,6 +7801,7 @@ dependencies = [
  "bald-pdb-linker",
  "bald-pdb-model",
  "bald-pdb-msf",
+ "bald-pdb-msf-write",
  "bald-pdb-sections",
  "rustc-hash",
 ]
