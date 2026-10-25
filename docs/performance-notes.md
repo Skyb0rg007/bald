@@ -475,3 +475,14 @@ Buffers below 1 KiB retain AES-NI. Full-link screens remain inconclusive,
 including several slower point estimates; no whole-link gain is claimed.
 A repeated-discarded-symbol COMDAT cache was rejected. See
 [measurements and reproduction](../scripts/results/vector-aes-2026-10-25/README.md).
+
+## Whole links: bound the packed output-name cache (2026-10-25)
+
+The classification pre-pass now retains only the 251 output-name indices its
+packed stream can address. Later names already use the overflow path, so
+retaining them wasted hash-table growth and temporary memory. Sixteen
+independent-copy blocks on Ryzen 9 7950X3D confirm 2.70% lower whole-link
+latency on custom sections with one worker and fresh ext4 output; the adjusted
+upper change bound is −2.59%. Ordinary-object and A/A controls pass the 1%
+budget. Four-worker campaigns remain unqualified because their A/A parity
+checks fail. See [evidence and limits](../scripts/results/packed-name-cache-2026-10-25/README.md).
