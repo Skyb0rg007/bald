@@ -10,7 +10,12 @@ pub(super) fn read<'a>(source: &str, text: &'a str, gnu: bool) -> Result<Vec<Vec
     let (mut exports, mut sections) = (false, false);
     for (index, line) in text.lines().enumerate() {
         let line_number = index + 1;
-        let tokens = lex_line(source, line_number, line.trim(), gnu)?;
+        let tokens = lex_line(
+            source,
+            line_number,
+            if gnu { line.trim() } else { line },
+            gnu,
+        )?;
         if tokens.is_empty() {
             continue;
         }
