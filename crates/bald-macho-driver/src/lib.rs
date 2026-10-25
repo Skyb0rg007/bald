@@ -159,8 +159,7 @@ fn link_inner(
     // LLD's LTO options are checked whether or not an input is bitcode.
     let lto = bald_macho_driver_lto::settings::settings(macho_args)?.adapter;
     let (index_only, emit_llvm) = (lto.index_only, lto.emit_llvm);
-    // The null-link proof covers the image, not the requested LTO side file
-    // or diagnostics only a full link gives.
+    // Null-link proofs cover the image, not LTO side files or full-link diagnostics.
     if macho_args.object_path_lto.is_none()
         && !index_only
         && !emit_llvm
@@ -320,7 +319,8 @@ fn link_inner(
                                 &macho_args.dylib_files,
                                 !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
                                 macho_args.platform_version.0,
-                            ),
+                            )
+                            .with_min_os(macho_args.platform_version.1),
                             static_executable,
                             required: &required,
                             entry,
