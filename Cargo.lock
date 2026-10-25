@@ -48,6 +48,7 @@ dependencies = [
  "bald-elf-types",
  "bald-elf64-view",
  "bald-error",
+ "bald-input-fingerprint",
  "bald-lib",
  "bald-link-api",
  "bald-llvm-lto",

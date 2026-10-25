@@ -18,7 +18,7 @@ use bald_elf_types::{
 };
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
 use bald_input_fingerprint::relocation_windows;
-use bald_input_fingerprint::{Fingerprint, SectionCheck, aggregate_hash, fingerprint};
+use bald_input_fingerprint::{Fingerprint, SectionCheck, aggregate_hash, fingerprint_for_patch};
 use bald_input_patch_compare::matches_output;
 use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies, merged_windows};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
@@ -321,7 +321,9 @@ pub fn build_patch_file(
         return None;
     }
     let pb = decode_patch_blob(cached.patch)?;
-    let fp = fingerprint(&data)?;
+    let fp = fingerprint_for_patch(&data, &|i| {
+        pb.check(SectionId::from_usize_unchecked(i)) == SectionCheck::Output
+    })?;
     if fp.arch != pb.arch
         || fp.secs.len() != pb.sechash.len()
         || fp.shdr_hash != pb.shdr_hash

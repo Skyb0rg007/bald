@@ -85,7 +85,7 @@ def main():
     cold_env = dict(env, BALD_CACHE="0")
     for name, size, value in [("base", args.bytes, 1), ("body", args.bytes, 2),
                               ("resize", args.bytes + 16, 3)]:
-        (work / f"{name}.s").write_text(f".data\n.local payload\npayload:\n.rept {args.relocations}\n.quad entry\n.endr\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
+        (work / f"{name}.s").write_text(f".data\n.local payload\npayload:\n.rept {args.relocations}\n.quad entry\n.endr\n.fill {32 if args.relocations else 0},1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
         checked([args.clang, "-target", "x86_64-linux-gnu", "-c", f"{name}.s", "-o", f"{name}.o"], work)
     (work / "entry.s").write_text(".text\n.globl entry\nentry: ret\n.section .note.GNU-stack,\"\",@progbits\n")
     checked([args.clang, "-target", "x86_64-linux-gnu", "-c", "entry.s", "-o", "entry.o"], work)
