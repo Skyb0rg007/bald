@@ -46,3 +46,7 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 [[bench]]
 name = "script_fill"
 harness = false
+
+[[bench]]
+name = "aux_relocs"
+harness = false
