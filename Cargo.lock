@@ -11544,8 +11544,17 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
- "memchr",
+ "bald-temporal-text",
  "miniz_oxide",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-temporal-text"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "memchr",
  "rustc-hash",
 ]
 

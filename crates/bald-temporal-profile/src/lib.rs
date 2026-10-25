@@ -1,7 +1,6 @@
 //! Read LLVM temporal traces without decoding unrelated counter profiles.
 mod name_hash;
 mod raw;
-mod text;
 
 use anyhow::{Context, Result, ensure};
 use bald_binary_read::{read_u16_le, read_u64_le};
@@ -15,7 +14,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     } else if raw::has_format(bytes) {
         raw::read(bytes)
     } else {
-        text::read(bytes)
+        bald_temporal_text::read(bytes)
     }
 }
 

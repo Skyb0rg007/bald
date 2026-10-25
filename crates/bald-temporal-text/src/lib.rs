@@ -133,9 +133,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
         for (&name, seen) in &mut names {
             if name.is_empty()
                 || name.contains(&b':')
-                || matches!(name[0], b'#' | b'$')
-                || number(name, 0).is_ok()
-                || number(name, 10).is_ok()
+                || matches!(name[0], b'#' | b'$' | b'0'..=b'9')
             {
                 continue;
             }
