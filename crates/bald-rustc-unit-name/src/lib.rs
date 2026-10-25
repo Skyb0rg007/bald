@@ -13,21 +13,47 @@ use std::borrow::Cow;
 /// has in every build: rustc's per-invocation component dropped from a
 /// codegen unit's object. Other names are their own.
 pub fn unit_name(file: &str) -> Cow<'_, str> {
-    let Some(stem) = file.strip_suffix(".rcgu.o") else {
+    let Some(head) = file.strip_suffix(".rcgu.o").and_then(session_head) else {
         return file.into();
     };
-    let Some((head, session)) = stem.rsplit_once('.') else {
-        return file.into();
-    };
-    let random = session.len() == 7
+    format!("{head}.rcgu.o").into()
+}
+
+fn session_head(stem: &str) -> Option<&str> {
+    let (head, session) = stem.rsplit_once('.')?;
+    (session.len() == 7
         && session
             .bytes()
             .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
-        && head.contains('.');
-    if random {
-        format!("{head}.rcgu.o").into()
-    } else {
-        file.into()
+        && head.contains('.'))
+    .then_some(head)
+}
+
+#[derive(PartialEq, Eq)]
+struct UnitKey<'a> {
+    stem: &'a str,
+    codegen: bool,
+}
+impl<'a> UnitKey<'a> {
+    fn new(file: &'a str) -> Self {
+        match file.strip_suffix(".rcgu.o") {
+            Some(stem) => Self {
+                stem: session_head(stem).unwrap_or(stem),
+                codegen: true,
+            },
+            None => Self {
+                stem: file,
+                codegen: false,
+            },
+        }
+    }
+}
+impl std::hash::Hash for UnitKey<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write(self.stem.as_bytes());
+        // Both terminators are impossible within UTF-8. Distinguish the
+        // implicit .rcgu.o suffix without constructing a normalized string.
+        state.write_u8(if self.codegen { 0xfe } else { 0xff });
     }
 }
 
@@ -50,10 +76,10 @@ pub fn match_units<'a>(
         return now.into_iter().map(|_| None).collect();
     }
     let mut next = Vec::new();
-    let mut by_unit: rustc_hash::FxHashMap<Cow<'a, str>, (usize, usize)> =
+    let mut by_unit: rustc_hash::FxHashMap<UnitKey<'a>, (usize, usize)> =
         rustc_hash::FxHashMap::default();
     for (index, name) in recorded.enumerate() {
-        match by_unit.entry(unit_name(name)) {
+        match by_unit.entry(UnitKey::new(name)) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert((index, index));
             }
@@ -74,7 +100,7 @@ pub fn match_units<'a>(
     }
     (now.into_iter())
         .map(|name| {
-            let (head, tail) = by_unit.get_mut(&unit_name(name))?;
+            let (head, tail) = by_unit.get_mut(&UnitKey::new(name))?;
             let index = *head;
             if index > *tail {
                 return None;
@@ -93,13 +119,16 @@ fn match_unsized<'a>(
     recorded: impl Iterator<Item = &'a str>,
     now: impl IntoIterator<Item = &'a str>,
 ) -> Vec<Option<usize>> {
-    let mut by_unit: rustc_hash::FxHashMap<Cow<'a, str>, std::collections::VecDeque<usize>> =
+    let mut by_unit: rustc_hash::FxHashMap<UnitKey<'a>, std::collections::VecDeque<usize>> =
         rustc_hash::FxHashMap::default();
     for (index, name) in recorded.enumerate() {
-        by_unit.entry(unit_name(name)).or_default().push_back(index);
+        by_unit
+            .entry(UnitKey::new(name))
+            .or_default()
+            .push_back(index);
     }
     (now.into_iter())
-        .map(|name| by_unit.get_mut(&unit_name(name))?.pop_front())
+        .map(|name| by_unit.get_mut(&UnitKey::new(name))?.pop_front())
         .collect()
 }
 

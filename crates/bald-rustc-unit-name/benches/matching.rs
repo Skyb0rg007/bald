@@ -1,5 +1,5 @@
 //! Complete codegen-unit matching; input generation and validation are untimed.
-use bald_rustc_unit_name::match_units;
+use bald_rustc_unit_name::{match_units, unit_name};
 use std::{hint::black_box, time::Instant};
 
 fn fixture(count: usize, shape: &str, current: bool) -> Vec<String> {
@@ -8,14 +8,20 @@ fn fixture(count: usize, shape: &str, current: bool) -> Vec<String> {
             let index = match shape {
                 "reverse" if current => count - index - 1,
                 "duplicate" => index % 8,
+                "incremental-duplicate" => index % 8,
                 "single" => 0,
+                "incremental-single" => 0,
                 "pairs" => index / 2,
                 "skew" => usize::from(index % 5 == 0),
                 "missing" if current => index + count,
                 _ => index,
             };
             match shape {
-                "incremental" | "unicode" | "long" => format!(
+                "incremental"
+                | "incremental-duplicate"
+                | "incremental-single"
+                | "unicode"
+                | "long" => format!(
                     "{}crate-{index:016x}.codegen{index:025x}.{}.rcgu.o",
                     if shape == "unicode" {
                         "编译单元/λ/".into()
@@ -56,12 +62,20 @@ fn run(recorded: &[String], current: &[String], unknown_size: bool) -> Vec<Optio
     }
 }
 
+#[inline(never)]
+fn normalize(recorded: &[String]) {
+    for name in black_box(recorded) {
+        black_box(unit_name(black_box(name)));
+    }
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().filter(|a| a != "--bench").collect();
     let count: usize = args[1].parse().unwrap();
     let shape = args[2].as_str();
     let iterations: usize = args[3].parse().unwrap();
     let unknown_size = args.get(4).is_some_and(|a| a == "unknown");
+    let normalization = args.get(4).is_some_and(|a| a == "normalize");
     let recorded = fixture(count, shape, false);
     let current = fixture(count, shape, true);
     let output = run(&recorded, &current, unknown_size);
@@ -79,7 +93,11 @@ fn main() {
     drop(output);
     let start = Instant::now();
     for _ in 0..iterations {
-        black_box(run(&recorded, &current, unknown_size));
+        if normalization {
+            normalize(&recorded);
+        } else {
+            black_box(run(&recorded, &current, unknown_size));
+        }
     }
     println!(
         "{{\"ns\":{},\"count\":{},\"fingerprint\":{fingerprint}}}",
