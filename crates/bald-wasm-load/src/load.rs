@@ -117,16 +117,19 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             for line in std::str::from_utf8(bytes)?
                 .lines()
                 .skip(1)
-                .map(str::trim)
+                // LLVM trims ASCII whitespace around records, but only spaces
+                // within the colon/comma-separated fields.
+                .map(|line| line.trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']))
                 .filter(|line| !line.is_empty() && !line.starts_with('#'))
             {
                 // As in wasm-ld, a symbol without a colon has no dependencies.
                 let (symbol, deps) = line.split_once(':').unwrap_or((line, ""));
                 stubs.insert(
-                    symbol.trim().to_owned(),
-                    deps.split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
+                    symbol.trim_matches(' ').to_owned(),
+                    // Empty leading/interior slots are mandatory dependencies;
+                    // an empty list or one trailing delimiter adds no slot.
+                    deps.split_terminator(',')
+                        .map(|name| name.trim_matches(' '))
                         .map(str::to_owned)
                         .collect(),
                 );
