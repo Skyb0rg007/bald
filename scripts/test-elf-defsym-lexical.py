@@ -53,6 +53,15 @@ def main():
                         assert run([out]).returncode == expected
                         symbols = success(['nm', out]).stdout.decode()
                         assert any(line.endswith(' A ' + name) for line in symbols.splitlines()), symbols
+                    for value in [42, 43, 42]:
+                        edit_text = text.rsplit('=', 1)[0] + '=' + str(value)
+                        edit_opts = ['--defsym=' + edit_text] if joined else ['--defsym', edit_text]
+                        success([candidate, '--incremental', *edit_opts, objects[name], '-o', w / 'lexical-cached'])
+                        for old in w.glob('lexical-fresh*'):
+                            old.unlink()
+                        success([candidate, '--incremental', *edit_opts, objects[name], '-o', w / 'lexical-fresh'])
+                        assert (w / 'lexical-cached').read_bytes() == (w / 'lexical-fresh').read_bytes()
+                        assert run([w / 'lexical-cached']).returncode == value
                     cases.append((program, joined, text, expected))
                 for text in ['foo bar=42', 'foo;bar=42', 'foo\tbar=42'] + (['fooébar=42', 'foo@bar=42', 'foo/*comment*/=42'] if program == 'ld' else []):
                     opts = ['--defsym=' + text] if joined else ['--defsym', text]
