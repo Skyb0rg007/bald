@@ -57,6 +57,12 @@ impl Key {
             self.word(value);
         }
     }
+    /// Finish one structured key and retain its buffer for the next key.
+    pub fn finish_reset(&mut self) -> [u8; 16] {
+        let digest = hash(&self.0);
+        self.0.clear();
+        digest
+    }
     pub fn finish(self) -> [u8; 16] {
         hash(&self.0)
     }

@@ -14,13 +14,27 @@ pub fn append(
         return append_fresh(output, objects, active, features, opts);
     };
     let mut key = bald_relink_reuse::Key::default();
-    key.bytes(b"wasm-metadata-v1");
+    key.bytes(b"wasm-metadata-v2");
     key.word(u64::from(opts.keep_metadata("producers")));
     key.word(u64::from(opts.keep_metadata("target_features")));
-    key.bytes(format!("{features:?}").as_bytes());
+    // Hash nested tables through one reusable buffer: the outer key still
+    // retains just one digest per table, without formatting temporary strings.
+    let mut table = bald_relink_reuse::Key::default();
+    table.word(features.len() as u64);
+    for (name, prefix) in &features {
+        table.compact_bytes(name.as_bytes());
+        table.word(u64::from(*prefix));
+    }
+    key.bytes(&table.finish_reset());
     for (object, active) in objects.iter().zip(active) {
         if *active {
-            key.bytes(format!("{:?}", object.producers).as_bytes());
+            table.word(object.producers.len() as u64);
+            for (field, tool, version) in &object.producers {
+                for text in [field, tool, version] {
+                    table.compact_bytes(text.as_bytes());
+                }
+            }
+            key.bytes(&table.finish_reset());
         }
     }
     let bytes = session

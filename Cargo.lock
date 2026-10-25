@@ -12445,6 +12445,9 @@ dependencies = [
 name = "bald-wasm-metadata"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
  "bald-itanium-demangle",
  "bald-msvc-demangle",
  "bald-rayon",
@@ -12454,6 +12457,7 @@ dependencies = [
  "bald-wasm-options",
  "hashbrown 0.15.5",
  "rustc-demangle",
+ "tempfile",
 ]
 
 [[package]]
