@@ -95,7 +95,11 @@ class UpstreamSuites(unittest.TestCase):
                           'ln -s ../../ld-new testsuite/gcctestdir/ld\n'
                           "cat > testsuite/Makefile <<'EOF'\n" + makefile + "EOF\n")
         status.chmod(0o755)
-        found = gold.check(tree, self.work, "reference", reference, 1, 5)
+        # Darwin's temporary directory normally contains a symlink (/var).
+        # Exercise that spelling on every host without weakening shim identity.
+        alias = self.work / "work alias"
+        alias.symlink_to(self.work, target_is_directory=True)
+        found = gold.check(tree, alias, "reference", reference, 1, 5)
         self.assertEqual(set(found), {"broken.sh", "working.sh"})
         self.assertEqual(found["working.sh"]["status"], "PASS")
         self.assertEqual(json.loads((self.work / "reference-status.json").read_text())["fixture_build"], 2)

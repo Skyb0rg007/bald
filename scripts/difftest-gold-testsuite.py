@@ -119,7 +119,7 @@ def check(tree, work, side, linker, jobs, timeout):
     test_code = run(["make", "-k", f"-j{jobs}", "check-TESTS", "check_PROGRAMS=",
                      "check_SCRIPTS=", "TESTS=" + " ".join(names)], directory,
                     work / f"{side}-check.log", env=env, timeout=timeout)
-    if not ld.is_symlink() or ld.resolve() != shim:
+    if not ld.is_symlink() or ld.resolve() != shim.resolve():
         raise SystemExit("make replaced the linker shim; refusing an invalid comparison")
     if not trace.exists() or not trace.stat().st_size:
         raise SystemExit(f"{side}: no linker invocations captured; inspect build-tests.log")
