@@ -1,2 +1,3 @@
-//! Frozen resolution loop from 9e8ca3b06.
+//! Frozen alias algorithms; each module records its source revision.
+pub mod expand;
 pub mod resolve;

@@ -1,5 +1,5 @@
 //! Alias collection and resolution, with input construction outside the timer.
-use bald_macho_aliases::{collect, resolve::resolve};
+use bald_macho_aliases::{collect, expand_names, resolve::resolve};
 use bald_macho_core::Def;
 use bald_macho_names::NameTable;
 use bald_macho_types::{N_ABS, N_EXT, Nlist64};
@@ -23,7 +23,7 @@ fn main() {
     let operation = parts[0];
     let count: usize = parts[1].parse().unwrap();
     let shape = parts[2];
-    assert!(matches!(operation, "collect" | "resolve"));
+    assert!(matches!(operation, "collect" | "resolve" | "expand"));
     assert!(matches!(
         shape,
         "direct" | "forward" | "reverse" | "blocks" | "missing"
@@ -100,6 +100,31 @@ fn main() {
         let start = Instant::now();
         for _ in 0..iterations {
             let _ = black_box(run());
+        }
+        (fingerprint, start.elapsed().as_nanos())
+    } else if operation == "expand" {
+        let seed: FxHashSet<&[u8]> = definitions.keys().map(Vec::as_slice).collect();
+        let run = || {
+            let mut touched = seed.clone();
+            expand_names(&mut touched, black_box(&aliases));
+            touched
+        };
+        let output = run();
+        assert_eq!(output.len(), seed.len() + expected.len());
+        for name in seed
+            .iter()
+            .copied()
+            .chain(expected.keys().map(Vec::as_slice))
+        {
+            assert!(output.contains(name));
+        }
+        let mut sorted: Vec<_> = output.iter().copied().collect();
+        sorted.sort_unstable();
+        let fingerprint = sorted.into_iter().fold(0, |h, name| hash(h, name, 0));
+        drop(output);
+        let start = Instant::now();
+        for _ in 0..iterations {
+            black_box(run());
         }
         (fingerprint, start.elapsed().as_nanos())
     } else {
