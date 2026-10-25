@@ -89,10 +89,10 @@ class NativeScripts(Audit):
         wrapper = self.obj('wrapper', '.text\n.globl exported\nexported: jmp value@PLT\n')
         library = self.root / os.fsdecode(b'library\xff.so')
         for value in [11, 22]:
-            self.checked(['ld.lld', '-shared', self.objects[value], '-o', library])
+            self.checked(['ld.lld', '-shared', '-z', 'noexecstack', self.objects[value], '-o', library])
             self.source.write_bytes(b'INPUT(wrapper.o "' + os.fsencode(library) + b'")\n')
             for flavor in ['bald', 'ld.lld']:
-                flags = ['--shared', '-T', self.source]
+                flags = ['--shared', '--section-start=.text=0x1000', '-z', 'noexecstack', '-T', self.source]
                 result, reference = self.link(flavor, [], flags, output='reference', reference=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 image, _ = self.compare(flavor, [], flags)
