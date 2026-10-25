@@ -17,31 +17,40 @@ def main():
     article = load_script("bench-article.py", "bench_article_test")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
-        for arm in ("base", "candidate"):
+        for arm in ("base", "candidate", "reference"):
             (root / arm).write_bytes(arm.encode())
         names = ["alpha\nline", "nonascii_\u2603", "byte_\udcff"]
         names += ["export_" + str(i) + "x" * 1024 for i in range(1000)]
         reference = json.dumps(names, ensure_ascii=True, separators=(",", ":")).encode("ascii")
         assert article.export_receipt(names)["sha256"] == hashlib.sha256(reference).hexdigest()
 
+        calls = []
+
         def run(command, **_kwargs):
+            calls.append(command)
             output = Path(command[command.index("-o") + 1])
             output.write_bytes(b"deterministic mock image")
             return 1.0, 0, True, ""
 
-        def exercise(destination, candidate_names):
+        def exercise(destination, candidate_names, *, reference_names=None, base_names=None, identities=None):
             argv = ["bench-article.py", "--control", str(root / "base"),
                     "--candidate", str(root / "candidate"), "--name", "test",
                     "--rounds", "3", "--workloads", "fixture", "--modes", "fresh",
                     "--allow-layout-change", "--input-root", str(root),
                     "--output-dir", str(destination)]
+            export_sets = [set(names if base_names is None else base_names), set(candidate_names)]
+            if reference_names is not None:
+                argv += ["--reference", str(root / "reference")]
+                export_sets.insert(0, set(reference_names))
             with (
                 mock.patch.object(sys, "argv", argv),
                 mock.patch.object(article, "assert_no_compilers"),
                 mock.patch.object(article, "captured_flavor", return_value=("ld", [])),
                 mock.patch.object(article.subprocess, "check_output", return_value="ext4\n"),
+                mock.patch.object(article.subprocess, "run", side_effect=run),
                 mock.patch.object(article, "run", side_effect=run),
-                mock.patch.object(article, "dynamic_exports", side_effect=[set(names), set(candidate_names)]),
+                mock.patch.object(article, "dynamic_exports", side_effect=export_sets),
+                mock.patch.object(article, "elf_identity", return_value={"class": 2, "type": 3, "machine": 62}, side_effect=identities),
                 mock.patch.object(article, "runtime_environment", return_value={}),
                 mock.patch.object(article, "smoke", return_value={"status": "passed"}),
                 contextlib.redirect_stdout(io.StringIO()),
@@ -68,6 +77,32 @@ def main():
             assert "export mismatch" in str(error), error
         else:
             raise AssertionError("an export mismatch was accepted")
+
+        required = names[:3]
+        exercise(root / "reference-extra", names, reference_names=required,
+                 base_names=names + ["extra_version_node"])
+        report = json.loads((root / "reference-extra/test.json").read_text())
+        cell = report["cells"][0]
+        assert len(cell["samples"]) == 8
+        assert cell["reference_validation"]["required_exports"]["count"] == len(required)
+        assert all(not value["missing_required_exports"] for value in cell["validation"].values())
+        assert cell["validation"]["base"]["exports"] != cell["validation"]["candidate"]["exports"]
+        calls_before = len(calls)
+        try:
+            exercise(root / "reference-missing", required[:-1], reference_names=required)
+        except AssertionError as error:
+            assert "required reference exports missing" in str(error), error
+        else:
+            raise AssertionError("a missing reference-required export was accepted")
+        assert len(calls) - calls_before == 3  # Reference plus two warmups; no timed links.
+        try:
+            exercise(root / "wrong-identity", names, reference_names=required,
+                     identities=[{"class": 2, "type": 3, "machine": 62},
+                                 {"class": 1, "type": 3, "machine": 62}])
+        except AssertionError as error:
+            assert "ELF identity mismatch" in str(error), error
+        else:
+            raise AssertionError("a mismatched ELF identity was accepted")
     print("bench-article: exact export checks and compact reports OK")
 
 
