@@ -73,6 +73,7 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
         for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
             *slot = match *symbol {
                 LazySym::WeakUndef(_) => None,
+                LazySym::StrongUndef(_) if meta.flags & GsymMeta::REGISTER_REFERENCE != 0 => None,
                 LazySym::StrongUndef(name) if self.has_wrap => match (self.rename)(name) {
                     Some(renamed) => self.lazy.entry(
                         name_hash(renamed),
