@@ -138,6 +138,7 @@ name = "bald-ar"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "memchr",
 ]
 
 [[package]]
