@@ -3,13 +3,13 @@
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
 from elf_facts import Elf
 from gold_semantic_support import loader
 from gold_semantics import gate
+from reference_lld import reference_lld
 
 
 class GateTests(unittest.TestCase):
@@ -36,21 +36,29 @@ class GateTests(unittest.TestCase):
                 gate({"a": {"status": "PASS"}}, path)
 
 
-@unittest.skipUnless(sys.platform == 'linux' and shutil.which("gcc"),
-                     "ELF validation controls require a Linux GCC toolchain")
+@unittest.skipUnless(shutil.which("clang"), "ELF validation controls require clang")
 class ElfTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.directory = tempfile.TemporaryDirectory()
         image = Path(cls.directory.name) / "probe"
-        subprocess.run(["gcc", "-x", "c", "-", "-o", image], input=b"int main(void){return 0;}", check=True)
+        obj = image.with_suffix('.o')
+        subprocess.run(['clang', '--target=x86_64-linux-gnu', '-x', 'assembler',
+                        '-c', '-', '-o', obj], input=b'.text\n.globl _start\n_start: ret\n', check=True)
+        # These are structural controls, never executed. Keep PT_INTERP's
+        # existence check meaningful without depending on a Linux sysroot.
+        interpreter = image.with_suffix('.interpreter')
+        lld = reference_lld('ld.lld')
+        subprocess.run([lld, '-e', '_start', obj, '-o', interpreter], check=True)
+        subprocess.run([lld, '-pie', '-e', '_start',
+                        '--dynamic-linker=' + str(interpreter), obj, '-o', image], check=True)
         cls.data = image.read_bytes()
 
     @classmethod
     def tearDownClass(cls):
         cls.directory.cleanup()
 
-    def test_real_system_linker_output_is_loadable(self):
+    def test_reference_linker_output_is_loadable(self):
         loader(Elf(self.data))
 
     def test_oversize_interpreter_is_rejected(self):

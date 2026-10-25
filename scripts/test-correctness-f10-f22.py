@@ -19,7 +19,10 @@ class Contracts(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='bald-f10-f22-')
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        # llvm-ar mixes getcwd's physical spelling with the absolute archive
+        # path when making thin member names. /var -> /private/var otherwise
+        # produces an archive that even llvm-ar cannot read back.
+        self.root = Path(tmp.name).resolve()
         self.driver = self.root / 'lld-link'
         self.driver.symlink_to(BINARY)
         self.env = dict(os.environ, BALD_CACHE=str(self.root / 'cache'))
