@@ -21,8 +21,57 @@ enum Redirect {
     Only,
 }
 
+// Directories merge at parse time; remaps and files retain encounter order.
+#[derive(Default)]
+struct Node {
+    name: String,
+    children: Vec<Node>,
+    entry: Option<usize>,
+}
+
+impl Node {
+    fn directory(&mut self, name: &str) -> &mut Self {
+        let index = self
+            .children
+            .iter()
+            .position(|n| n.entry.is_none() && n.name == name);
+        let index = index.unwrap_or_else(|| {
+            self.children.push(Node {
+                name: name.to_owned(),
+                ..Self::default()
+            });
+            self.children.len() - 1
+        });
+        &mut self.children[index]
+    }
+
+    // An earlier file also owns the path when traversal continues below it.
+    fn lookup(&self, parts: &[String], sensitive: bool) -> Option<&Self> {
+        for node in &self.children {
+            if if sensitive {
+                node.name == parts[0]
+            } else {
+                node.name.eq_ignore_ascii_case(&parts[0])
+            } {
+                if node.entry.is_some() {
+                    return Some(node);
+                }
+                if parts.len() > 1 {
+                    if let Some(entry) = node.lookup(&parts[1..], sensitive) {
+                        return Some(entry);
+                    }
+                } else {
+                    return Some(node);
+                }
+            }
+        }
+        None
+    }
+}
+
 pub struct Overlay {
     entries: Vec<Entry>,
+    tree: Node,
     case_sensitive: bool,
     redirect: Redirect,
     cwd: PathBuf,
@@ -73,6 +122,7 @@ impl Overlay {
         };
         let mut overlay = Self {
             entries: Vec::new(),
+            tree: Node::default(),
             case_sensitive: boolean(doc, "case-sensitive", !cfg!(windows))?,
             redirect,
             cwd: cwd.clone(),
@@ -118,6 +168,21 @@ impl Overlay {
         let name = string(entry, "name")?;
         ensure!(!name.is_empty(), "Invalid vfs overlay: empty entry name");
         let virtual_path = absolute(Path::new(name), parent);
+        let parts: Vec<_> = virtual_path
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        let mut node = &mut self.tree;
+        for part in &parts[..parts.len() - usize::from(kind != "directory")] {
+            node = node.directory(part);
+        }
+        if kind != "directory" {
+            node.children.push(Node {
+                name: parts.last().unwrap().clone(),
+                entry: Some(self.entries.len()),
+                children: Vec::new(),
+            });
+        }
         if kind == "directory" {
             for child in entry["contents"]
                 .as_vec()
@@ -162,21 +227,21 @@ impl Overlay {
             return path.to_path_buf();
         }
         let absolute = absolute(path, &self.cwd);
-        let folded = self.fold(&absolute);
-        let mut best: Option<(&Entry, usize)> = None;
-        for entry in &self.entries {
-            let prefix = self.fold(&entry.virtual_path);
-            let matches = folded == prefix
-                || entry.directory
-                    && folded.strip_prefix(&prefix).is_some_and(|tail| {
-                        prefix.ends_with(std::path::MAIN_SEPARATOR)
-                            || tail.starts_with(std::path::MAIN_SEPARATOR)
-                    });
-            if matches && best.is_none_or(|(_, length)| prefix.len() > length) {
-                best = Some((entry, prefix.len()));
+        let parts: Vec<_> = absolute
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        if let Some(node) = self.tree.lookup(&parts, self.case_sensitive) {
+            let Some(index) = node.entry else {
+                return path.to_path_buf();
+            };
+            let entry = &self.entries[index];
+            // A file match cannot be traversed as a directory.
+            if !entry.directory
+                && absolute.components().count() != entry.virtual_path.components().count()
+            {
+                return path.to_path_buf();
             }
-        }
-        if let Some((entry, _)) = best {
             let mut external = entry.external_path.clone();
             if entry.directory {
                 // Paths were normalized before matching; retain the caller's
@@ -199,15 +264,6 @@ impl Overlay {
         // On VFS failure lld-link tries the original name with sys::fs.
         // A redirect-only overlay therefore does not hide a real COFF input.
         path.to_path_buf()
-    }
-
-    fn fold(&self, path: &Path) -> String {
-        let text = path.to_string_lossy();
-        if self.case_sensitive {
-            text.into_owned()
-        } else {
-            text.to_ascii_lowercase()
-        }
     }
 }
 
@@ -319,6 +375,39 @@ mod tests {
             assert_eq!(overlay.resolve(&neighbour, |_| true), neighbour);
             assert_eq!(overlay.resolve(&virtual_file, |_| false), virtual_file);
         }
+    }
+
+    #[test]
+    fn overlapping_roots_follow_merged_directory_encounter_order() {
+        let cwd = std::env::current_dir().unwrap();
+        let remap = "{type: directory-remap, name: virt, external-contents: real}";
+        let file = "{type: file, name: virt/entry.obj, external-contents: two.obj}";
+        let directory = "{type: directory, name: virt, contents: [{type: file, name: entry.obj, external-contents: two.obj}]}";
+        let unrelated = "{type: directory, name: virt, contents: [{type: file, name: other.obj, external-contents: other.obj}]}";
+        for (roots, expected) in [
+            (format!("{remap}, {file}"), "real/entry.obj"),
+            (format!("{file}, {remap}"), "two.obj"),
+            (format!("{remap}, {directory}"), "real/entry.obj"),
+            (format!("{directory}, {remap}"), "two.obj"),
+            // A later child merges into the earlier directory, before remap.
+            (format!("{unrelated}, {remap}, {directory}"), "two.obj"),
+        ] {
+            let text = format!("version: 0\nroots: [{roots}]");
+            let overlay = Overlay::parse(&text, &cwd.join("map.yaml")).unwrap();
+            assert_eq!(
+                overlay.resolve(Path::new("virt/entry.obj"), |_| true),
+                cwd.join(expected),
+                "{roots}"
+            );
+        }
+        let overlay = Overlay::parse(
+            &format!("version: 0\nroots: [{remap}, {file}]"),
+            &cwd.join("map.yaml"),
+        )
+        .unwrap();
+        // A missing external remap must not expose the later file mapping.
+        let input = Path::new("virt/entry.obj");
+        assert_eq!(overlay.resolve(input, |p| p == cwd.join("two.obj")), input);
     }
 
     #[test]
