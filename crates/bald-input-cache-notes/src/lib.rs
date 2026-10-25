@@ -6,6 +6,7 @@ use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_binary_write::{write_u32_le as put_u32, write_u64_le as put_u64};
 use bald_input_name::NoteTime;
 pub mod dependencies;
+pub mod retained;
 
 const NOTES_HEADER_LEN: usize = 16;
 const NOTE_RECORD_HEADER_LEN: usize = 32;

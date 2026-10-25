@@ -388,30 +388,6 @@ pub fn disown_output_best_effort(cache: CacheCommit<'_>) {
 
 const FOREGROUND_HASH_LIMIT: usize = 4 << 20;
 
-/// Whether any file this link read differs from the cache's note of it
-/// (size, times, or a racy read), or has none: archives and shared
-/// libraries keep no parse tables to go stale, so only their notes say
-/// they changed. Kept, an old note would prove a later link against
-/// contents this link did not read.
-fn notes_moved(stored: &[u8], offset: usize, notes: &[bald_input_cache_state::Note<'_>]) -> bool {
-    let Some(mut decoded) = bald_input_cache_notes::DecodedCacheNotes::decode(stored, offset)
-    else {
-        return true;
-    };
-    let mut known = std::collections::HashMap::with_capacity(decoded.counts.notes);
-    for _ in 0..decoded.counts.notes {
-        let Some(note) = decoded.cursor.next_note() else {
-            return true;
-        };
-        known.insert(note.path, (note.size, note.mtime_ns, note.stamp));
-    }
-    notes.iter().any(|note| {
-        note.racy
-            || known.get(note.path.as_str())
-                != Some(&(note.size, note.time.mtime_ns, note.time.stamp))
-    })
-}
-
 struct EntryPlan<'r, 'link> {
     meta: usize,
     sig: usize,
@@ -466,7 +442,16 @@ fn try_persist(
     let stored = read.loaded();
     let needs_rewrite = cache_stale(read)
         || stored.is_none_or(|l| l.args_hash != eff_args || (l.notes.is_empty() && eff_args != 0))
-        || stored.is_some_and(|l| notes_moved(l.notes, l.notes_off, &pending.notes));
+        || stored.is_some_and(|l| {
+            bald_input_cache_notes::retained::notes_moved(
+                l.notes,
+                l.notes_off,
+                pending
+                    .notes
+                    .iter()
+                    .map(|n| (n.path.as_str(), n.size, n.time, n.racy)),
+            )
+        });
     if !needs_rewrite {
         if let Some(loaded) = stored {
             let file = open_loaded_cache(path, loaded.file).ok_or_else(|| {
@@ -582,8 +567,18 @@ fn try_persist(
     )
     .into_iter()
     .collect::<std::io::Result<Vec<_>>>()?;
-    // Teardown hashes inputs after releasing the build system. Recheck times
-    // so a concurrent rewrite cannot pair new bytes with old metadata.
+    // Recheck identities at publication, including retained digests. Build
+    // their index only for substantial warm recordings to amortize its cost.
+    let retained = stored.and_then(|l| {
+        bald_input_cache_notes::retained::RetainedNotes::for_large_inputs(
+            l.notes,
+            l.notes_off,
+            notes
+                .iter()
+                .filter(|n| !n.racy && n.content_hash.is_none())
+                .map(|n| n.data.len()),
+        )
+    });
     let note_hashes = parallel_map(
         &notes,
         |note| note.data.len(),
@@ -592,7 +587,12 @@ fn try_persist(
                 if foreground && !note.racy && note.data.len() > FOREGROUND_HASH_LIMIT {
                     return UNKNOWN_CONTENT_HASH;
                 }
-                let hash = probe_hash(note.data);
+                let hash = retained
+                    .as_ref()
+                    .filter(|_| !note.racy)
+                    .and_then(|r| r.content_hash(&note.path, note.size, note.time))
+                    .filter(|&hash| hash != UNKNOWN_CONTENT_HASH)
+                    .unwrap_or_else(|| probe_hash(note.data));
                 if time_now(source_path(read, &note.path), note.size) == Some(note.time)
                     || bald_input_cache_io::vanished(source_path(read, &note.path))
                 {
