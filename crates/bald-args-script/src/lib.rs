@@ -219,10 +219,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let found = find_command_file(root, path, state.lib_dirs, state.aux_hash);
     let path = found.as_str();
     state.aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(root, path))
+    let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read linker script {path}"))?;
-    // The null-link fast path must relink when the content changes.
-    *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+    *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
+    let text = bald_script_text::decode(bytes)
+        .with_context(|| format!("cannot decode linker script {path}"))?;
     // `INCLUDE "file"` resolves against the including script's directory,
     // then the -L search path, as GNU ld resolves it. Included content is
     // folded into the aux hash too, so editing one re-links.
@@ -236,6 +237,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let replay = std::cell::RefCell::new(Vec::<String>::new().into_iter());
     let texts = std::cell::RefCell::new(Vec::<String>::new());
     let included_files = std::cell::RefCell::new(Vec::<PathBuf>::new());
+    let include_hash = std::cell::Cell::new(*state.aux_hash);
     let load = |name: &str| -> bald_error::Result<String> {
         if let Some(text) = replay.borrow_mut().next() {
             return Ok(text);
@@ -250,9 +252,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 .unwrap_or_else(|| PathBuf::from(name))
         };
         included_files.borrow_mut().push(found.clone());
-        let text = std::fs::read_to_string(chroot(root, &found))
+        let bytes = std::fs::read(chroot(root, &found))
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
+        include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
+        let text = bald_script_text::decode(bytes).with_kind(ErrorKind::Environment)?;
         texts.borrow_mut().push(text.clone());
         Ok(text)
     };
@@ -262,9 +266,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
     state.aux_files.extend(included_files.take());
-    for text in &includes {
-        *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
-    }
+    *state.aux_hash = include_hash.get();
     let inserting = |sections: &bald_script_sections::Sections| {
         sections
             .insert()
@@ -455,10 +457,12 @@ pub fn load_version_script(
     let found = find_command_file(root, path, lib_dirs, aux_hash);
     let path = found.as_str();
     aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(root, path))
+    let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read version script {path}"))?;
-    // The null-link fast path must relink when the content changes.
-    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
+    let text = bald_script_text::decode(bytes)
+        .with_context(|| format!("cannot decode version script {path}"))?;
+    // The original file bytes were hashed before comment decoding.
     // Parsed here only to report a syntax error against the file it came
     // from; the accumulated text is parsed and validated as one script
     // later, so a node may inherit from another file's, as in ld and lld.
@@ -478,10 +482,12 @@ pub fn load_dynamic_list(
     let found = find_command_file(root, path, lib_dirs, aux_hash);
     let path = found.as_str();
     aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(root, path))
+    let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read dynamic list {path}"))?;
-    // The null-link fast path must relink when the content changes.
-    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
+    let text = bald_script_text::decode(bytes)
+        .with_context(|| format!("cannot decode dynamic list {path}"))?;
+    // The original file bytes were hashed before comment decoding.
     list.get_or_insert_with(Default::default)
         .add_file_for(&text, lld)
         .with_context(|| path.to_string())?;

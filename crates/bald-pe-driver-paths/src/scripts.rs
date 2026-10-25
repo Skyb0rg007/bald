@@ -101,7 +101,7 @@ impl<'a> Expansion<'_, 'a> {
         let load = |name: &str| -> bald_error::Result<String> {
             let found = self.find(name, parent).with_kind(ErrorKind::Environment)?;
             mmap_input(self.context, &found)
-                .and_then(|bytes| Ok(std::str::from_utf8(bytes)?.to_owned()))
+                .and_then(|bytes| Ok(bald_script_text::decode(bytes.to_vec())?))
                 .with_kind(ErrorKind::Environment)
         };
         let mut script = bald_input_script::parse(data, Some(&load))

@@ -462,6 +462,7 @@ dependencies = [
  "bald-script-fold",
  "bald-script-sections",
  "bald-script-sort-section",
+ "bald-script-text",
  "bald-script-types",
  "bald-script-wrap",
  "bald-version-script",
@@ -2392,6 +2393,7 @@ dependencies = [
  "bald-input-types",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-script-text",
  "bytemuck",
 ]
 
@@ -2870,6 +2872,7 @@ dependencies = [
  "bald-script",
  "bald-script-expr",
  "bald-script-sections",
+ "bald-script-text",
  "bald-script-types",
 ]
 
@@ -8421,6 +8424,7 @@ dependencies = [
  "bald-llvm-lto",
  "bald-pe-extract-types",
  "bald-rayon",
+ "bald-script-text",
  "bald-symbol-pattern",
  "bald-vfs-overlay",
  "bstr",
@@ -11456,6 +11460,10 @@ dependencies = [
  "bald-script-sections",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-script-text"
+version = "1.0.0"
 
 [[package]]
 name = "bald-script-types"

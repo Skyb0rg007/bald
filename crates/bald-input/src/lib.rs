@@ -794,7 +794,7 @@ fn expand_input_script<'link>(
             .find_map(|candidate| probe(context.input, candidate).ok())
             .unwrap_or_else(|| PathBuf::from(name));
         let text = mmap_input(context.input, &found)
-            .and_then(|data| Ok(std::str::from_utf8(data)?.to_owned()))
+            .and_then(|data| Ok(bald_script_text::decode(data.to_vec())?))
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
         Ok(text)
