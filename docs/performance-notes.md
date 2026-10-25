@@ -345,3 +345,21 @@ flat or higher cycles: that work already overlaps its misses. Per-symbol
 stall samples need `-c 1000003` or more on 16 threads here
 (`perf_event_max_sample_rate` is 5000); smaller periods throttle and track
 wall time instead.
+
+## Component audit: C³ survivor collection (2026-10-25)
+
+Starting at `1b7e1e96b`, C³ now retains surviving leaders in its existing
+participating-node order vector. This removes a second vector allocation and
+replaces a scan over every input node with a scan over graph participants.
+The final density/node-ID comparator still defines the same complete order.
+
+Twelve balanced A/B rounds, Rust 1.99 release profile, five-CPU Linux container:
+sparse graphs took 0.836 times baseline (95% paired interval 0.823–0.849).
+Mixed and chain cases were neutral (0.997 and 0.994); isolated zero-weight
+edges measured 1.026 (0.998–1.056). All fingerprints matched. Full samples and
+binary hashes are in `docs/perf/2026-10-25/c3.json`. These are component timings,
+not end-to-end linker claims. The existing randomized C³ reference tests,
+including saturating weights, rounded density ties and zero-size nodes, passed.
+
+A separate stable-to-unstable sort experiment was rejected: although node IDs
+make stability unnecessary for correctness, mixed graphs regressed about 5%.
