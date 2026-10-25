@@ -39,9 +39,63 @@ pub fn match_units<'a>(
     recorded: impl IntoIterator<Item = &'a str>,
     now: impl IntoIterator<Item = &'a str>,
 ) -> Vec<Option<usize>> {
+    let recorded = recorded.into_iter();
+    let (capacity, upper) = recorded.size_hint();
+    // The archive callers supply exact sizes. Keep unsized iterators on
+    // separate queues rather than over-allocating a shared link buffer.
+    if upper != Some(capacity) {
+        return match_unsized(recorded, now);
+    }
+    if capacity == 0 {
+        return now.into_iter().map(|_| None).collect();
+    }
+    let mut next = Vec::new();
+    let mut by_unit: rustc_hash::FxHashMap<Cow<'a, str>, (usize, usize)> =
+        rustc_hash::FxHashMap::default();
+    for (index, name) in recorded.enumerate() {
+        match by_unit.entry(unit_name(name)) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert((index, index));
+            }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                let (_, tail) = entry.get_mut();
+                // Adjacent occurrences form an implicit range. Only gaps
+                // between duplicates need links in the shared buffer.
+                if *tail + 1 != index {
+                    if next.is_empty() {
+                        next.reserve(capacity);
+                    }
+                    next.resize(next.len().max(*tail + 1), 0);
+                    next[*tail] = index;
+                }
+                *tail = index;
+            }
+        }
+    }
+    (now.into_iter())
+        .map(|name| {
+            let (head, tail) = by_unit.get_mut(&unit_name(name))?;
+            let index = *head;
+            if index > *tail {
+                return None;
+            }
+            *head = next
+                .get(index)
+                .copied()
+                .filter(|&next| next != 0)
+                .unwrap_or(index + 1);
+            Some(index)
+        })
+        .collect()
+}
+
+fn match_unsized<'a>(
+    recorded: impl Iterator<Item = &'a str>,
+    now: impl IntoIterator<Item = &'a str>,
+) -> Vec<Option<usize>> {
     let mut by_unit: rustc_hash::FxHashMap<Cow<'a, str>, std::collections::VecDeque<usize>> =
         rustc_hash::FxHashMap::default();
-    for (index, name) in recorded.into_iter().enumerate() {
+    for (index, name) in recorded.enumerate() {
         by_unit.entry(unit_name(name)).or_default().push_back(index);
     }
     (now.into_iter())
