@@ -3145,11 +3145,13 @@ name = "bald-layout-assign-symbols"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
  "bald-elf-abi",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
  "bald-elf-types",
  "bald-error",
+ "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",

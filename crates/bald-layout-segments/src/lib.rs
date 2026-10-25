@@ -123,9 +123,25 @@ fn empty_segment(flags: u32, pos: usize) -> Segment {
 /// `bald_layout_placement::symbol_section`.
 pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<u32> {
     let mut indices = vec![0u32; outsecs.len()];
+    if order.is_empty() {
+        return indices;
+    }
     for (position, &section) in order.iter().enumerate() {
         indices[section.index()] = u32::try_from(position + 1).unwrap_or(u32::MAX);
     }
+    // Inspect each output once. Zero/one omission needs no address index;
+    // multiple omissions share the existing sorted lookup.
+    let mut missing = outsecs
+        .iter()
+        .enumerate()
+        .filter(|(i, o)| indices[*i] == 0 && o.flags & SHF_ALLOC != 0);
+    let Some((first_missing, first)) = missing.next() else {
+        return indices;
+    };
+    let Some((second_missing, _)) = missing.next() else {
+        indices[first_missing] = single_header_index(outsecs, order, &indices, first.addr);
+        return indices;
+    };
     let mut by_addr: Vec<(u64, u64, u32)> = order
         .iter()
         .map(|&s| (&outsecs[s.index()], indices[s.index()]))
@@ -133,22 +149,63 @@ pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> V
         .map(|(o, index)| (o.addr, o.size, index))
         .collect();
     by_addr.sort_unstable();
-    for (i, o) in outsecs.iter().enumerate() {
-        if indices[i] != 0 || o.flags & SHF_ALLOC == 0 {
-            continue;
-        }
-        let below = by_addr.partition_point(|&(addr, _, _)| addr <= o.addr);
-        let around = by_addr[..below]
-            .iter()
-            .rev()
-            .find(|&&(addr, size, _)| o.addr < addr + size.max(1))
-            .or_else(|| by_addr[..below].last())
-            .or_else(|| by_addr.get(below));
-        if let Some(&(_, _, index)) = around {
-            indices[i] = index;
+    indices[first_missing] = nearby_header_index(&by_addr, first.addr);
+    for (i, o) in outsecs.iter().enumerate().skip(second_missing) {
+        if indices[i] == 0 && o.flags & SHF_ALLOC != 0 {
+            indices[i] = nearby_header_index(&by_addr, o.addr);
         }
     }
     indices
+}
+
+fn nearby_header_index(by_addr: &[(u64, u64, u32)], address: u64) -> u32 {
+    let below = by_addr.partition_point(|&(addr, _, _)| addr <= address);
+    by_addr[..below]
+        .iter()
+        .rev()
+        .find(|&&(addr, size, _)| address < addr + size.max(1))
+        .or_else(|| by_addr[..below].last())
+        .or_else(|| by_addr.get(below))
+        .map_or(0, |&(_, _, index)| index)
+}
+
+fn single_header_index(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    indices: &[u32],
+    address: u64,
+) -> u32 {
+    let (mut below, mut above, mut containing, mut overflowing) = (None, None, None, None);
+    for &id in order {
+        let s = &outsecs[id.index()];
+        if s.flags & SHF_ALLOC == 0 {
+            continue;
+        }
+        let key = (s.addr, s.size, indices[id.index()]);
+        if s.addr <= address {
+            below = Some(below.map_or(key, |old| key.max(old)));
+            match s.addr.checked_add(s.size.max(1)) {
+                Some(end) if address < end => {
+                    containing = Some(containing.map_or(key, |old| key.max(old)))
+                }
+                None => overflowing = Some(overflowing.map_or(key, |old| key.max(old))),
+                _ => {}
+            }
+        } else {
+            above = Some(above.map_or(key, |old| key.min(old)));
+        }
+    }
+    // Only additions preceding the sorted search's first containing key
+    // may overflow. Preserve that behavior even with overflow checks enabled.
+    if let Some(key) = overflowing
+        && containing.is_none_or(|valid| key > valid)
+    {
+        let _ = key.0 + key.1.max(1);
+    }
+    containing
+        .or(below)
+        .or(above)
+        .map_or(0, |(_, _, index)| index)
 }
 
 /// Where ld's `_bfd_nearby_section` moves the symbols of the script's
