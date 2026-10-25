@@ -1,0 +1,155 @@
+//! Share group election globally; materialize twins only for queried files.
+use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
+use rustc_hash::FxHashMap;
+use std::sync::OnceLock;
+
+type Map = FxHashMap<InputSectionId, InputSectionId>;
+
+pub struct TwinIndex<'link> {
+    files: Vec<FileRef<'link>>,
+    kept: FxHashMap<(u64, u32), (usize, &'link [SectionId])>,
+    dropped: Vec<Box<[bool]>>,
+    maps: Vec<OnceLock<Map>>,
+    legacy: OnceLock<Map>,
+    has_linkonce: bool,
+    lld: bool,
+}
+
+impl<'link> TwinIndex<'link> {
+    pub fn new(
+        files: &[FileRef<'link>],
+        lld: bool,
+        dropped: impl Fn(usize, usize) -> bool,
+    ) -> Self {
+        let mut kept = FxHashMap::default();
+        let mut discarded = Vec::with_capacity(files.len());
+        for (fi, &object) in files.iter().enumerate() {
+            let mut flags = if object.comdat_groups.is_empty() && !object.has_linkonce {
+                Vec::new()
+            } else {
+                vec![true; object.sections.len()]
+            };
+            if object.has_linkonce {
+                for (section, flag) in flags.iter_mut().enumerate() {
+                    *flag = dropped(fi, section);
+                }
+            }
+            for group in object.comdat_groups {
+                let mut eligible = false;
+                for &member in group.members {
+                    let section = member.index();
+                    if let Some(flag) = flags.get_mut(section) {
+                        *flag = dropped(fi, section);
+                        eligible |= wanted(object, section, lld);
+                    }
+                }
+                if eligible {
+                    kept.entry((group.confirm, group.sig_len))
+                        .or_insert((fi, group.members));
+                }
+            }
+            discarded.push(flags.into_boxed_slice());
+        }
+        Self {
+            files: files.to_vec(),
+            kept,
+            dropped: discarded,
+            maps: (0..files.len()).map(|_| OnceLock::new()).collect(),
+            legacy: OnceLock::new(),
+            has_linkonce: files.iter().any(|object| object.has_linkonce),
+            lld,
+        }
+    }
+
+    pub fn get(&self, section: &InputSectionId) -> Option<&InputSectionId> {
+        let fi = section.file().index();
+        let map = self.maps.get(fi)?.get_or_init(|| self.file_map(fi));
+        map.get(section).or_else(|| {
+            self.has_linkonce
+                .then(|| {
+                    self.legacy.get_or_init(|| {
+                        let mut map = Map::default();
+                        super::legacy::extend(
+                            &self.files,
+                            &|object, section| wanted(object, section, self.lld),
+                            &|file, section| self.is_dropped(file, section),
+                            &mut map,
+                        );
+                        map
+                    })
+                })?
+                .get(section)
+        })
+    }
+
+    fn is_dropped(&self, file: usize, section: usize) -> bool {
+        self.dropped[file].get(section).is_none_or(|&flag| flag)
+    }
+
+    fn file_map(&self, fi: usize) -> Map {
+        let object = self.files[fi];
+        let mut found = Map::default();
+        for group in object.comdat_groups {
+            let Some(&(kf, members)) = self.kept.get(&(group.confirm, group.sig_len)) else {
+                continue;
+            };
+            if kf == fi {
+                continue;
+            }
+            let survivor = self.files[kf];
+            for &member in group.members {
+                let section = member.index();
+                if !wanted(object, section, self.lld) || !self.is_dropped(fi, section) {
+                    continue;
+                }
+                let name = object.section_name(&object.sections[section]);
+                let size = object.section_geometry(section).0;
+                if let Some(&twin) = members.iter().find(|member| {
+                    let section = member.index();
+                    section < survivor.sections.len()
+                        && !self.is_dropped(kf, section)
+                        && survivor.section_name(&survivor.sections[section]) == name
+                        && survivor.section_geometry(section).0 == size
+                }) {
+                    found.insert(
+                        InputSectionId::new(FileId::from_usize_unchecked(fi), member),
+                        InputSectionId::new(FileId::from_usize_unchecked(kf), twin),
+                    );
+                }
+            }
+        }
+        found
+    }
+
+    /// Entries materialized so far; reporting never triggers another scan.
+    pub fn len(&self) -> usize {
+        let normal: usize = self
+            .maps
+            .iter()
+            .filter_map(OnceLock::get)
+            .map(Map::len)
+            .sum();
+        normal
+            + self.legacy.get().map_or(0, |legacy| {
+                legacy
+                    .keys()
+                    .filter(|section| {
+                        self.maps[section.file().index()]
+                            .get()
+                            .is_none_or(|map| !map.contains_key(section))
+                    })
+                    .count()
+            })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+fn wanted(object: FileRef<'_>, section: usize, lld: bool) -> bool {
+    object
+        .sections
+        .get(section)
+        .is_some_and(|header| super::debug_twin_candidate(lld, header.sh_type, header.sh_flags))
+}

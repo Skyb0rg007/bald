@@ -227,18 +227,11 @@ pub fn kept_twin(
     }
     let twins = layout.debug_twins.get_or_init(|| {
         let placements = layout.placements;
-        bald_comdat_twins::twins(
-            layout.files,
-            |obj, shndx| {
-                let header = &obj.sections[shndx];
-                bald_comdat_twins::debug_twin_candidate(layout.lld, header.sh_type, header.sh_flags)
-            },
-            |fi, shndx| {
-                placements[fi]
-                    .get(shndx)
-                    .is_none_or(|p| p.out_sec == DROPPED)
-            },
-        )
+        bald_comdat_twins::index::TwinIndex::new(layout.files, layout.lld, |fi, shndx| {
+            placements[fi]
+                .get(shndx)
+                .is_none_or(|p| p.out_sec == DROPPED)
+        })
     });
     let twin = twins.get(&InputSectionId::new(job.section.file(), section))?;
     let placement = layout.placements[twin.file().index()][twin.section().index()];
