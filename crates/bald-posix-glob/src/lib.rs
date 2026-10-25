@@ -27,6 +27,10 @@ pub fn matches(pattern: &[u8], name: &[u8]) -> anyhow::Result<bool> {
                 anyhow::bail!("cannot initialize ld.so.conf glob locale");
             }
             let previous = (api.uselocale)(locale);
+            if previous.is_null() {
+                (api.freelocale)(locale);
+                anyhow::bail!("cannot install ld.so.conf glob locale");
+            }
             let result = (api.fnmatch)(pattern.as_ptr(), name.as_ptr(), libc::FNM_PERIOD);
             (api.uselocale)(previous);
             (api.freelocale)(locale);
