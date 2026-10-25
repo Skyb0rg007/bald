@@ -7,7 +7,9 @@ mod more;
 use anyhow::{Context as _, Result, bail};
 use bald_args_macho::MachoArgs;
 use bald_args_state::{CommonState, ElfLinkState};
-use bald_args_values::{fnv1a, parse_dylib_version, parse_macho_platform, parse_prot};
+use bald_args_values::{
+    fnv1a, parse_deployment_version, parse_dylib_version, parse_macho_platform, parse_prot,
+};
 use std::path::PathBuf;
 
 pub struct State<'state> {
@@ -72,8 +74,9 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.macho.ld64_syntax = true;
             // clang's Mach-O driver passes: -platform_version <plat> <min> <sdk>
             let platform = parse_macho_platform(next(arg)?)?;
-            let minos = parse_dylib_version(next(arg)?)?;
-            let sdk = parse_dylib_version(next(arg)?)?;
+            let minos =
+                parse_deployment_version(next(arg)?).context("-platform_version minimum")?;
+            let sdk = parse_deployment_version(next(arg)?).context("-platform_version SDK")?;
             state.macho.platform_version = (platform, minos, sdk);
             state.macho.explicit_platform_version = true;
         }
@@ -170,10 +173,12 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Dylib versions, recorded in LC_ID_DYLIB. The clang driver passes
         // them on with a -dylib_ prefix.
         "-compatibility_version" | "-dylib_compatibility_version" => {
-            state.macho.compatibility_version = Some(parse_dylib_version(next(arg)?)?)
+            state.macho.compatibility_version =
+                Some(parse_dylib_version(next(arg)?).with_context(|| arg.to_owned())?)
         }
         "-current_version" | "-dylib_current_version" => {
-            state.macho.current_version = Some(parse_dylib_version(next(arg)?)?)
+            state.macho.current_version =
+                Some(parse_dylib_version(next(arg)?).with_context(|| arg.to_owned())?)
         }
         // Export nothing: the same mechanism as an empty -exported_symbols_list.
         "-no_exported_symbols" => state.macho.exported_symbols = Some(Vec::new()),
@@ -284,14 +289,14 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if version_min_platform(s).is_some() => {
             state.macho.ld64_syntax = true;
             let platform = version_min_platform(s).unwrap_or(1);
-            let minos = parse_dylib_version(next(arg)?)?;
+            let minos = parse_deployment_version(next(arg)?).with_context(|| arg.to_owned())?;
             let sdk = state.macho.sdk_version.unwrap_or(minos);
             state.macho.platform_version = (platform, minos, sdk);
         }
         // ld64 ignores -sdk_version beside -platform_version, which names
         // the SDK itself.
         "-sdk_version" => {
-            let sdk = parse_dylib_version(next(arg)?)?;
+            let sdk = parse_deployment_version(next(arg)?).with_context(|| arg.to_owned())?;
             state.macho.sdk_version = Some(sdk);
             if !state.macho.explicit_platform_version {
                 state.macho.platform_version.2 = sdk;

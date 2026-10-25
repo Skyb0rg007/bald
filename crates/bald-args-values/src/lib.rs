@@ -477,11 +477,18 @@ pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
 /// ranges are not the same and a value that overflows its field would silently
 /// corrupt the next one — `1.0.256` must be rejected, not wrapped.
 pub fn parse_dylib_version(v: &str) -> Result<u32> {
-    let mut parts = v.split('.');
+    if v.bytes().all(|b| b == b'.') {
+        bail!("bad dylib version \"{v}\": expected a decimal component");
+    }
+    // ld64 skips empty components in dylib identities, unlike deployments.
+    let mut parts = v.split('.').filter(|part| !part.is_empty());
     let mut field = |max: u32, what: &str| -> Result<u32> {
         match parts.next() {
             None | Some("") => Ok(0),
             Some(t) => {
+                if !t.bytes().all(|b| b.is_ascii_digit()) {
+                    bail!("bad dylib version \"{v}\": {what} is not unsigned decimal");
+                }
                 let n: u32 = t.parse().map_err(|_| {
                     anyhow::anyhow!("bad dylib version \"{v}\": {what} is not a number")
                 })?;
@@ -499,6 +506,14 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
         bail!("bad dylib version \"{v}\": expected at most x.y.z");
     }
     Ok((major << 16) | (minor << 8) | patch)
+}
+
+/// Deployment versions require every explicitly spelled component to be present.
+pub fn parse_deployment_version(v: &str) -> Result<u32> {
+    if v.split('.').any(str::is_empty) {
+        bail!("bad deployment version \"{v}\": empty component");
+    }
+    parse_dylib_version(v)
 }
 
 /// Validate an emulation and retain its complete ELF target identity.
