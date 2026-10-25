@@ -13,3 +13,7 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "intern"
+harness = false
