@@ -11212,6 +11212,7 @@ name = "bald-response"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-spelling",
  "bald-error",
  "libc",
 ]

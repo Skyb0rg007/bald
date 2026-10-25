@@ -74,6 +74,7 @@ pub struct Arguments {
     decoded: Vec<u8>,
     expanded: Vec<Span>,
     windows_quoting: bool,
+    gnu_response: bool,
     /// Nothing has chosen the quoting yet: the first response file read
     /// selects Windows quoting if it names an lld-link output (`/out:`).
     quoting_open: bool,
@@ -116,7 +117,7 @@ impl Arguments {
         };
         #[cfg(not(target_os = "linux"))]
         let mut unexpanded = arguments.push_environment_args()?;
-        arguments.take_flavor(&mut unexpanded);
+        let explicit_flavor = arguments.take_flavor(&mut unexpanded);
         // lld-link's flavour reads response files with Windows quoting, as
         // lld does: chosen by the program name (`lld-link`, `link.exe`), or
         // by an lld-link output option on the command line or, failing
@@ -141,10 +142,26 @@ impl Arguments {
         }
         arguments.windows_quoting = cfg!(windows)
             || program_is_link
-            || unexpanded
-                .iter()
-                .any(|&span| names_lld_link_output(arguments.text(span).as_bytes()));
-        arguments.quoting_open = !arguments.windows_quoting;
+            || (!explicit_flavor
+                && unexpanded
+                    .iter()
+                    .any(|&span| names_lld_link_output(arguments.text(span).as_bytes())));
+        arguments.quoting_open = !arguments.windows_quoting && !explicit_flavor;
+        arguments.gnu_response = !explicit_flavor
+            && !arguments.windows_quoting
+            && !arguments
+                .program()
+                .is_some_and(bald_args_spelling::names_ld_lld)
+            && !arguments
+                .program()
+                .and_then(|p| std::path::Path::new(p).file_stem())
+                .and_then(|p| p.to_str())
+                .is_some_and(|p| {
+                    matches!(
+                        p,
+                        "ld64" | "ld64.lld" | "bald-macho" | "wasm-ld" | "bald-wasm"
+                    )
+                });
         let mut options = unexpanded.iter();
         while let Some(&span) = options.next() {
             let mode = match arguments.text(span) {
@@ -190,18 +207,19 @@ impl Arguments {
     /// `rust-lld -flavor gnu` and `lld-link -flavor link`): drop both and
     /// take that personality's program name instead of argv[0], so every
     /// later reader (response quoting, option parsing, replay) sees it.
-    fn take_flavor(&mut self, unexpanded: &mut Vec<Span>) {
+    fn take_flavor(&mut self, unexpanded: &mut Vec<Span>) -> bool {
         let [flag, name, ..] = unexpanded[..] else {
-            return;
+            return false;
         };
         if self.text(flag) != "-flavor" {
-            return;
+            return false;
         }
         let Some(program) = flavor_program(self.text(name)) else {
-            return;
+            return false;
         };
         self.program = Some(Program::Environment(program.into()));
         unexpanded.drain(..2);
+        true
     }
 
     /// Expanded arguments, excluding argv[0].
@@ -220,8 +238,6 @@ impl Arguments {
 
     /// Exercise response-token decoding without filesystem I/O.
     ///
-    /// This is compiled only for the external cargo-fuzz package; ordinary
-    /// builds expose no extra API or code.
     #[cfg(feature = "fuzzing")]
     #[doc(hidden)]
     pub fn fuzz_tokenize(text: &str) {
@@ -329,6 +345,7 @@ impl Arguments {
             self.windows_quoting =
                 (spans.iter()).any(|&span| names_lld_link_output(self.text(span).as_bytes()));
             if self.windows_quoting {
+                self.gnu_response = false;
                 return self.expand_all(spans, response_depth + 1);
             }
             self.decoded.truncate(decoded);
@@ -371,6 +388,13 @@ impl Arguments {
             return Ok(spans);
         }
 
+        let nul = nul_len(bytes);
+        let has_nul = !self.gnu_response && nul != bytes.len();
+        let bytes = if self.gnu_response {
+            &bytes[..nul]
+        } else {
+            bytes
+        };
         while index < bytes.len() {
             while index < bytes.len() && response_whitespace(bytes[index]) {
                 index += 1;
@@ -419,11 +443,15 @@ impl Arguments {
                 .map_err(|_| anyhow::anyhow!("non-UTF-8 argument in response file"))?;
             spans.push(Span::decoded(decoded_start, self.decoded.len()));
         }
+        if has_nul {
+            self.truncate_nul(&mut spans);
+        }
         Ok(spans)
     }
 
     fn tokenize_windows_response(&mut self, buffer: usize) -> Result<Vec<Span>> {
         let bytes = self.buffers[buffer].as_bytes();
+        let has_nul = nul_len(bytes) != bytes.len();
         let mut spans = Vec::new();
         let mut index = 0;
         while index < bytes.len() {
@@ -476,7 +504,16 @@ impl Arguments {
             std::str::from_utf8(&self.decoded[decoded_start..])?;
             spans.push(Span::decoded(decoded_start, self.decoded.len()));
         }
+        if has_nul {
+            self.truncate_nul(&mut spans);
+        }
         Ok(spans)
+    }
+
+    fn truncate_nul(&self, spans: &mut [Span]) {
+        for span in spans {
+            span.end = span.start + nul_len(self.text(*span).as_bytes());
+        }
     }
 
     #[cfg(test)]
@@ -542,6 +579,16 @@ fn decode_response(bytes: Vec<u8>) -> Result<String> {
     }
 }
 
+fn nul_len(bytes: &[u8]) -> usize {
+    // SAFETY: memchr reads only the supplied slice, and its result is within it.
+    let nul = unsafe { libc::memchr(bytes.as_ptr().cast(), 0, bytes.len()) };
+    if nul.is_null() {
+        bytes.len()
+    } else {
+        nul as usize - bytes.as_ptr() as usize
+    }
+}
+
 fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
     // A compiler-driver invocation nearly always crosses Vec's first
     // four-element growth boundary (argv[0], inputs/response, and `-o out`).
@@ -564,7 +611,7 @@ fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
 
 #[inline]
 fn windows_response_whitespace(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
+    matches!(byte, 0 | b' ' | b'\t' | b'\r' | b'\n')
 }
 
 #[inline]
@@ -590,7 +637,6 @@ mod tests {
         );
     }
     use super::*;
-
     #[test]
     fn windows_and_gnu_separator_bytes_have_independent_contracts() {
         for separator in [' ', '\t', '\n', '\r', '\u{b}', '\u{c}'] {
@@ -626,7 +672,6 @@ mod tests {
             }
         }
     }
-
     #[test]
     fn leading_flavor_selects_the_lld_personality() {
         let link = Arguments::from_strings(&["-flavor", "link", "/nologo", "a.obj"]).unwrap();
@@ -643,7 +688,6 @@ mod tests {
         assert_eq!(flavor_program("wasm"), Some("wasm-ld"));
         assert_eq!(flavor_program("bogus"), None);
     }
-
     fn response_file(contents: &str) -> std::path::PathBuf {
         let nonce = std::time::SystemTime::UNIX_EPOCH
             .elapsed()
@@ -654,7 +698,6 @@ mod tests {
         std::fs::write(&path, contents).unwrap();
         path
     }
-
     fn response_reference(path: &std::path::Path) -> String {
         let escaped = path
             .display()
@@ -663,7 +706,6 @@ mod tests {
             .replace('"', "\\\"");
         format!("\"@{escaped}\"")
     }
-
     #[test]
     fn windows_quoting_preserves_paths_and_apostrophes() {
         let mut args = Arguments { buffers: vec![r#"/OUT:"C:\build path\app.dll" C:\obj\one.obj 'literal' "" a\\\"b "a""b" "trailing\\" C:\end\ next"#.into()], windows_quoting: true, ..Arguments::default() };
@@ -683,10 +725,6 @@ mod tests {
             ]
         );
     }
-
-    /// With nothing on the command line choosing, the first response file
-    /// read picks Windows quoting when it names an lld-link output, and its
-    /// choice holds for the files after it.
     #[test]
     fn first_response_file_naming_an_lld_link_output_picks_windows_quoting() {
         let link = response_file(r"/out:a.exe C:\nonexist\p.obj");
@@ -719,7 +757,6 @@ mod tests {
         std::fs::remove_file(link).unwrap();
         std::fs::remove_file(gnu).unwrap();
     }
-
     /// rustc quotes an lld-link output path with a space in it; the quoted
     /// option still picks Windows quoting, so backslashes survive.
     #[test]
@@ -737,7 +774,6 @@ mod tests {
         );
         std::fs::remove_file(link).unwrap();
     }
-
     #[test]
     fn decodes_response_byte_order_marks_and_rejects_corrupt_utf16() {
         let text = "/OUT:C:\\build path\\日本.dll";
@@ -763,7 +799,6 @@ mod tests {
         assert!(decode_response(vec![0xff, 0xfe, 0]).is_err());
         assert!(decode_response(vec![0xff, 0xfe, 0, 0xd8]).is_err());
     }
-
     #[test]
     fn expands_borrowed_and_decoded_tokens() {
         let path = response_file("one \"two three\" four\\ five 'six seven'\x0b eight");
@@ -775,7 +810,6 @@ mod tests {
         );
         std::fs::remove_file(path).unwrap();
     }
-
     #[test]
     fn unreadable_response_files_stay_literal_arguments() {
         let arguments = Arguments::from_strings(&["@/no/such/bald/response.rsp", "a.o"]).unwrap();
@@ -784,7 +818,6 @@ mod tests {
             ["@/no/such/bald/response.rsp", "a.o"]
         );
     }
-
     #[test]
     fn unreadable_at_values_stay_literal() {
         for flag in LITERAL_VALUE_OPTS {
@@ -808,7 +841,6 @@ mod tests {
             ]
         );
     }
-
     #[test]
     fn readable_values_expand_across_response_boundaries() {
         let value_file = response_file("input.o");
@@ -829,7 +861,6 @@ mod tests {
         }
         std::fs::remove_file(value_file).unwrap();
     }
-
     #[test]
     fn option_values_expand_multiple_tokens_and_empty_nested_files() {
         let values = response_file("chosen -rpath second");
@@ -862,7 +893,6 @@ mod tests {
             std::fs::remove_file(file).unwrap();
         }
     }
-
     #[test]
     fn literal_value_that_looks_like_a_flag_does_not_consume_another_value() {
         let path = response_file("input.o");
@@ -874,7 +904,6 @@ mod tests {
         );
         std::fs::remove_file(path).unwrap();
     }
-
     #[test]
     fn file_names_after_the_option_separator_do_not_suppress_response_expansion() {
         let path = response_file("input.o");
@@ -895,7 +924,6 @@ mod tests {
         std::fs::remove_file(separator).unwrap();
         std::fs::remove_file(path).unwrap();
     }
-
     #[test]
     fn response_failures_are_returned() {
         let path = response_file("");
@@ -905,7 +933,6 @@ mod tests {
         assert!(error.to_string().contains("nesting exceeds"));
         std::fs::remove_file(path).unwrap();
     }
-
     #[test]
     fn missing_literal_at_the_depth_limit_does_not_open_another_response() {
         let leaf = response_file("-rpath @loader_path/no-such-bald-response-depth-test");
@@ -932,7 +959,6 @@ mod tests {
             std::fs::remove_file(file).unwrap();
         }
     }
-
     #[test]
     #[cfg(target_os = "linux")]
     fn proc_splitting_preserves_empty_arguments() {
@@ -944,7 +970,6 @@ mod tests {
         assert_eq!(arguments.program(), Some(std::ffi::OsStr::new("bald")));
         assert_eq!(arguments.iter().collect::<Vec<_>>(), ["first", "", "last"]);
     }
-
     #[test]
     #[cfg(target_os = "linux")]
     fn response_expansion_does_not_replace_program_name() {
@@ -960,7 +985,6 @@ mod tests {
         assert_eq!(arguments.iter().collect::<Vec<_>>(), ["first", "second"]);
         std::fs::remove_file(path).unwrap();
     }
-
     #[test]
     fn environment_fallback_retains_original_program_name() {
         let expected = std::env::args_os().next();
