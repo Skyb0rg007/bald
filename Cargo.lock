@@ -8113,6 +8113,7 @@ dependencies = [
  "anyhow",
  "bald-args-spelling",
  "bald-error",
+ "memchr",
 ]
 
 [[package]]

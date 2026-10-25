@@ -20,7 +20,9 @@ pub struct ModuleDefinition {
     pub stack: Option<(u64, Option<u64>)>,
     pub heap: Option<(u64, Option<u64>)>,
     pub image_version: Option<(u16, u16)>,
-    /// `/EXPORT:`-compatible specifications.
+    /// Explicit export specifications. Ordinary names use `/EXPORT:` syntax;
+    /// delimiter-bearing names use the private NUL-separated representation
+    /// consumed by `bald_pe_export_request::parse_explicit_export`.
     pub exports: Vec<String>,
     /// Section attributes translated to the shared /SECTION grammar.
     pub directives: Vec<String>,
@@ -179,7 +181,7 @@ impl Token<'_> {
 // LLVM's DEF lexer treats VT as a separator and FF as identity content.
 const fn separator(byte: u8, gnu: bool) -> bool {
     if gnu {
-        byte.is_ascii_whitespace()
+        byte.is_ascii_whitespace() || byte == 0x0b
     } else {
         matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0b)
     }
@@ -481,10 +483,7 @@ fn export_spec(
     if public.is_empty() {
         bail!("{source}:{line}: export name is empty");
     }
-    if public.contains(',') || public.contains('=') {
-        bail!("{source}:{line}: export name contains a reserved delimiter");
-    }
-    let mut out;
+    let mut alias = None;
     *at += 1;
     if matches!(token(*at), Some(Token::Equal)) {
         *at += 1;
@@ -494,19 +493,11 @@ fn export_spec(
         if target.is_empty() {
             bail!("{source}:{line}: export target is empty");
         }
-        if target.contains(',') {
-            bail!("{source}:{line}: export target contains a reserved delimiter");
-        }
         if target.contains('.') && (target.starts_with('.') || target.ends_with('.')) {
             bail!("{source}:{line}: export forwarder has an empty module or symbol");
         }
-        out = String::with_capacity(public.len() + 1 + target.len());
-        out.push_str(public);
-        out.push('=');
-        out.push_str(target);
+        alias = Some(target);
         *at += 1;
-    } else {
-        out = public.to_owned();
     }
     let mut ordinal = None;
     let mut attributes = Vec::new();
@@ -630,12 +621,50 @@ fn export_spec(
     if !gnu && attributes.contains(&"NONAME") && ordinal.is_none() {
         bail!("{source}:{line}: a NONAME export requires an explicit ordinal");
     }
+    // Size the request once after parsing attributes, so ordinary definitions
+    // do not repeatedly grow their strings for ordinal and attribute suffixes.
+    let suffix: usize = attributes.iter().map(|name| name.len() + 1).sum();
+    let mut out = String::with_capacity(
+        public.len()
+            + alias.map_or(0, |target| target.len() + 1)
+            + suffix
+            + usize::from(ordinal.is_some()) * 8,
+    );
+    out.push_str(public);
+    if let Some(target) = alias {
+        out.push('=');
+        out.push_str(target);
+    }
+    let options_start = out.len();
     if let Some(ordinal) = ordinal {
         out.push_str(&format!(",@{ordinal}"));
     }
     for attribute in attributes {
         out.push(',');
         out.push_str(attribute);
+    }
+    // DEF identifiers can contain the command-line grammar's separators.
+    // NUL is rejected in the input and cannot occur in argv: frame those
+    // rare identities separately, retaining the ordinary allocation path.
+    if memchr::memchr2(b',', b'=', public.as_bytes()).is_some()
+        || alias.is_some_and(|name| memchr::memchr(b',', name.as_bytes()).is_some())
+        || import_name.is_some_and(|name| name.contains(','))
+        || export_as.is_some_and(|name| name.contains(','))
+    {
+        let mut framed = format!(
+            "\0{public}\0{}\0{}{}\0",
+            alias.unwrap_or(public),
+            if alias.is_some() { "x=x" } else { "x" },
+            &out[options_start..]
+        );
+        for name in [import_name, export_as] {
+            if let Some(name) = name {
+                framed.push('1');
+                framed.push_str(name);
+            }
+            framed.push('\0');
+        }
+        return Ok(framed);
     }
     // The shared grammar's spellings: `==name` for lld-link's import name
     // (a translated `.def` file's own), and EXPORTAS, which comes last.
@@ -796,18 +825,11 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
                     bail!("{source}:{line_number}: unexpected tokens after image base");
                 }
             }
-            if !gnu {
+            if gnu && name.is_none() && tokens.len() == 1 {
+                bail!("{source}:{line_number}: module name expected");
+            }
+            if !gnu || name.is_some() {
                 result.name = name;
-                result.library = is_keyword(&tokens[0], "LIBRARY");
-            } else if let Some(name) = name {
-                if let Some(previous) = &result.name
-                    && previous != &name
-                {
-                    bail!(
-                        "{source}:{line_number}: conflicting module names `{previous}` and `{name}`"
-                    );
-                }
-                result.name = Some(name);
                 result.library = is_keyword(&tokens[0], "LIBRARY");
             }
             continue;

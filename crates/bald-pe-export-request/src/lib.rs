@@ -1,7 +1,7 @@
 //! PE export requests: the `/EXPORT:` grammar the command line, `.drectve`
 //! sections and translated `.def` files share.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
 use bald_pe_write_types::ExportRenames;
 
@@ -179,6 +179,62 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     })
 }
 
+/// Parse an explicit request, including the lossless representation emitted
+/// for DEF identifiers containing command-line delimiters. This representation
+/// never passes through the command-line or object-directive parser.
+pub fn parse_explicit_export(value: &[u8], source: &str) -> Result<ExportRequest> {
+    if value.first() == Some(&0) {
+        return parse_definition_export(value, source);
+    }
+    parse_export(value, source)
+}
+
+#[cold]
+fn parse_definition_export(value: &[u8], source: &str) -> Result<ExportRequest> {
+    let text = std::str::from_utf8(value)
+        .with_context(|| format!("{source}: invalid encoded DEF export"))?;
+    let mut fields = text[1..].split('\0');
+    let mut field = || fields.next().context("truncated encoded DEF export");
+    let name = field()?;
+    let target = field()?;
+    let options = field()?;
+    let import = field()?;
+    let export = field()?;
+    ensure!(
+        !name.is_empty() && !target.is_empty(),
+        "empty encoded DEF name"
+    );
+    ensure!(
+        fields.next() == Some("") && fields.next().is_none(),
+        "invalid encoded DEF fields"
+    );
+    let mut request = parse_export(options.as_bytes(), source)?;
+    let aliased = options.starts_with("x=x");
+    request.forwarder = aliased && target.contains('.');
+    request.name = name.to_owned();
+    request.target = target.to_owned();
+    let rename = |value: &str| -> Result<Option<String>> {
+        if value.is_empty() {
+            Ok(None)
+        } else {
+            value
+                .strip_prefix('1')
+                .map(|name| Some(name.to_owned()))
+                .context("invalid encoded DEF rename")
+        }
+    };
+    let import_name = rename(import)?;
+    let export_as = rename(export)?;
+    if import_name.is_some() || export_as.is_some() {
+        request.renames = Some(Box::new(ExportRenames {
+            import_name,
+            export_as,
+            ..ExportRenames::default()
+        }));
+    }
+    Ok(request)
+}
+
 pub fn collect_exports(objects: &[CoffObject], explicit: &[String]) -> Result<Vec<ExportRequest>> {
     let mut out = Vec::new();
     for object in objects {
@@ -195,7 +251,7 @@ pub fn collect_exports(objects: &[CoffObject], explicit: &[String]) -> Result<Ve
         }
     }
     for value in explicit {
-        out.push(parse_export(value.as_bytes(), "command line")?);
+        out.push(parse_explicit_export(value.as_bytes(), "command line")?);
     }
     Ok(out)
 }

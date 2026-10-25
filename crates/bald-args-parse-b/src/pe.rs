@@ -202,14 +202,14 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--export" => {
             let value = next("--export")?;
-            if value.is_empty() {
+            if value.is_empty() || value.starts_with('\0') {
                 bail!("--export: missing export specification");
             }
             pe.exports.push(value.to_string());
         }
         s if s.starts_with("--export=") => {
             let value = &s["--export=".len()..];
-            if value.is_empty() {
+            if value.is_empty() || value.starts_with('\0') {
                 bail!("--export: missing export specification");
             }
             pe.exports.push(value.to_string());

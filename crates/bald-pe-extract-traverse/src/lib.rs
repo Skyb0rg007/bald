@@ -8,7 +8,7 @@ use std::sync::Arc;
 use bald_pe_driver_lto::lto;
 use bald_pe_extract_types::{
     ArchiveSymbols, ExportRoots, ExtractionCache, ParsedCoff, PlannedSymbols,
-    cached_archive_symbols, cached_archive_symbols_all, coff_local_export_target,
+    cached_archive_symbols, cached_archive_symbols_all,
 };
 mod command_line;
 mod export_roots;
@@ -84,7 +84,7 @@ pub fn extract<'a>(
     let export_roots: Vec<(usize, &[u8])> = exports
         .requests
         .iter()
-        .filter_map(|spec| coff_local_export_target(spec.as_bytes()))
+        .filter_map(|spec| bald_pe_extract_types::explicit_local_export_target(spec.as_bytes()))
         .map(|name| (names.intern(name), name))
         .collect();
     // `/ALTERNATENAME:from=to` is a weak fallback, not an eager reference to

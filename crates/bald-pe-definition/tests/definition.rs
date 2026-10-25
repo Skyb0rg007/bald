@@ -94,9 +94,6 @@ fn rejects_exports_the_shared_export_grammar_would_reject() {
         ("EXPORTS\nfoo PRIVATE NONAME\n", false),
         ("EXPORTS\nfoo=.target\n", false),
         ("EXPORTS\nfoo=target.\n", false),
-        ("EXPORTS\n\"foo,bar\"\n", false),
-        ("EXPORTS\n\"foo=bar\"\n", false),
-        ("EXPORTS\nfoo=\"bar,baz\"\n", false),
     ] {
         assert!(
             parse_module_definition("api.def", definition.as_bytes(), gnu).is_err(),
@@ -290,7 +287,6 @@ fn import_names_and_exportas_read_as_lld_link_reads_them() {
         "EXPORTS\nfoo EXPORTAS\n",
         "EXPORTS\nEXPORTAS foo\n",
         "EXPORTS\nfoo EXPORTAS y == x\n",
-        "EXPORTS\nfoo == \"a,b\"\n",
     ] {
         assert!(
             parse_module_definition("api.def", definition.as_bytes(), false).is_err(),
