@@ -132,6 +132,7 @@ fn write_reproduction(
         output_transaction,
         args.common.chroot.as_deref(),
         elf,
+        args.pe.lld_link,
         &binary_inputs,
         |file, error| {
             diagnostics.warn(format_args!(
