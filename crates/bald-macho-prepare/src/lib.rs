@@ -44,7 +44,7 @@ pub struct PrepareOptions<'a> {
     pub kind: OutputKind,
     pub entry: &'a str,
     pub demangle: bool,
-    pub order_file: Option<&'a [String]>,
+    pub order_file: Option<&'a [BytePattern]>,
     pub icf: bald_macho_atoms::IcfMode,
     pub flat_namespace: bool,
     pub dead_strip: bool,

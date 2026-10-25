@@ -110,21 +110,21 @@ fn order_qualifiers_survive_late_and_changed_architecture() {
                 .as_ref()
                 .unwrap()
                 .iter()
-                .filter_map(|line| bald_args_macho::order_file_symbol(line, arch))
+                .filter_map(|line| bald_args_macho::order_file_symbol(line.as_bytes(), arch))
                 .collect();
             assert_eq!(
                 selected,
                 if arch.starts_with("arm") {
-                    ["_foo", "_bar"]
+                    [b"_foo".as_slice(), b"_bar"]
                 } else {
-                    ["_bar", "_foo"]
+                    [b"_bar".as_slice(), b"_foo"]
                 }
             );
         }
     }
     assert_eq!(
-        bald_args_macho::order_file_symbol("x86_64:lib.a(foo.o):-[Foo setBar:]", "x86_64"),
-        Some("-[Foo setBar:]")
+        bald_args_macho::order_file_symbol(b"x86_64:lib.a(foo.o):-[Foo setBar:]", "x86_64"),
+        Some(b"-[Foo setBar:]".as_slice())
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -133,12 +133,12 @@ fn order_qualifiers_survive_late_and_changed_architecture() {
 fn order_subtype_qualifiers_do_not_match_the_base_cpu() {
     for (cpu, alias) in [("arm64", "arm64e"), ("x86_64", "x86_64h")] {
         assert_eq!(
-            bald_args_macho::order_file_symbol(&format!("{alias}:_foo"), cpu),
+            bald_args_macho::order_file_symbol(format!("{alias}:_foo").as_bytes(), cpu),
             None
         );
         assert_eq!(
-            bald_args_macho::order_file_symbol(&format!("{cpu}:_foo"), alias),
-            Some("_foo")
+            bald_args_macho::order_file_symbol(format!("{cpu}:_foo").as_bytes(), alias),
+            Some(b"_foo".as_slice())
         );
     }
 }
