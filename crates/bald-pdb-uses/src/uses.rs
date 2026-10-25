@@ -169,13 +169,14 @@ impl<'a> Uses<'a> {
     pub fn move_types(&mut self, old: &Map, new: &Map, len: usize) -> Result<FxHashSet<u32>> {
         ensure!(len >= self.type_len(), "the TPI stream shrank");
         self.new_types.resize(len - self.types.len(), 0);
-        let slots = |map: &Map| -> Vec<u32> {
+        fn slots(map: &Map) -> impl Iterator<Item = u32> + '_ {
             (map.records.iter())
                 .filter(|index| index.space == Space::Type && index.value != u32::MAX)
                 .map(|index| index.value)
-                .collect()
-        };
-        let (old, new) = (slots(old), slots(new));
+        }
+        // Old slots are revisited after additions to determine retirement. Keep
+        // that compact list, but consume new slots directly without a copy.
+        let old: Vec<_> = slots(old).collect();
         let end = FIRST as usize + len;
         for &index in &old {
             ensure!((index as usize) < end, "a type use is out of range");
@@ -187,7 +188,7 @@ impl<'a> Uses<'a> {
                 self.set_type((index - FIRST) as usize, count);
             }
         }
-        for &index in &new {
+        for index in slots(new) {
             ensure!((index as usize) < end, "a type use is out of range");
             let count = self.type_count(index).saturating_add(1);
             self.set_type((index - FIRST) as usize, count);
@@ -341,6 +342,68 @@ mod tests {
             file[*at as usize..*at as usize + bytes.len()].copy_from_slice(bytes);
         }
         file
+    }
+
+    #[test]
+    fn moving_mixed_slots_preserves_duplicates_and_saturation() {
+        let old = Map::embedded(vec![
+            Index {
+                space: Space::Type,
+                value: FIRST,
+            },
+            Index {
+                space: Space::Type,
+                value: FIRST,
+            },
+            Index {
+                space: Space::Type,
+                value: FIRST + 1,
+            },
+            Index {
+                space: Space::Id,
+                value: 0,
+            },
+            Index {
+                space: Space::Type,
+                value: u32::MAX,
+            },
+        ]);
+        let new = Map::embedded(vec![
+            Index {
+                space: Space::Id,
+                value: u32::MAX,
+            },
+            Index {
+                space: Space::Type,
+                value: FIRST,
+            },
+            Index {
+                space: Space::Type,
+                value: FIRST + 2,
+            },
+            Index {
+                space: Space::Type,
+                value: FIRST + 2,
+            },
+        ]);
+        let [types, globals] = encode([7; 16], &[2, u16::MAX], &[]);
+        let mut uses = Uses::decode(&types, &globals, &[7; 16]).unwrap();
+        assert!(uses.move_types(&old, &new, 3).unwrap().is_empty());
+        assert_eq!(
+            (0..3)
+                .map(|i| uses.type_count(FIRST + i))
+                .collect::<Vec<_>>(),
+            [1, u16::MAX, 2]
+        );
+        assert_eq!(
+            uses.move_types(&new, &Map::default(), 3).unwrap(),
+            FxHashSet::from_iter([FIRST, FIRST + 2])
+        );
+        assert_eq!(uses.type_count(FIRST + 1), u16::MAX);
+        assert!(
+            uses.move_types(&Map::default(), &map(&[FIRST + 3]), 3)
+                .is_err()
+        );
     }
 
     #[test]
