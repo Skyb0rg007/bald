@@ -81,7 +81,13 @@ pub fn solve(
     if let Some(session) = session.filter(|_| unique)
         && let Some(bytes) = codec::encode(&nodes)
     {
-        session.record(key, &bytes);
+        // Tiny headers need less space as a slice than as a Vec descriptor.
+        // Larger snapshots keep the encoder's buffer instead of copying it.
+        if bytes.len() <= std::mem::size_of::<Vec<u8>>() {
+            session.record(key, &bytes);
+        } else {
+            session.record_owned(key, bytes);
+        }
     }
     if let Some(session) = session {
         session.account_plans(phase, reused, nodes.len() - reused);

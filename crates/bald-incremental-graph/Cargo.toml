@@ -25,3 +25,7 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-env = { path = "../bald-env" }
 tempfile.workspace = true
+
+[[bench]]
+name = "persistence"
+harness = false
