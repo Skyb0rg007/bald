@@ -119,13 +119,10 @@ pub fn automatic_route(
     )
 }
 
-/// The byte-large route's widths for a fresh output, as (link workers,
-/// write workers): the phases before the write use every worker the
-/// host's default allows, while the write keeps the route's width.
-/// Allocating a fresh output's pages does not scale past that (see
-/// `reused_output_route`), but extraction, resolution and layout do: Godot
-/// release linked 6% faster with 24 workers and a 12-worker write. `None`
-/// for any other width, including a reused output's already widened one.
+/// Fresh byte-large link and writer widths. Compact homogeneous SMT hosts
+/// keep one narrow pool: extra workers slowed the archive-heavy front end.
+/// Other hosts retain the wider front end and bounded writer. Reused outputs
+/// are widened before this point and do not take this route.
 pub fn fresh_output_widths(post_workers: usize) -> Option<(usize, usize)> {
     if post_workers != PRODUCTION.wide_workers() {
         return None;
@@ -133,7 +130,14 @@ pub fn fresh_output_widths(post_workers: usize) -> Option<(usize, usize)> {
     let topology = TopologySnapshot::place_on_performance_cores();
     let widest =
         PRODUCTION.cap_default_workers(topology.worker_capacity(), topology.logical_per_core());
-    (widest > post_workers).then_some((widest, post_workers))
+    let link = bald_performance_policy::pool::fresh_route_link_workers(
+        widest,
+        post_workers,
+        topology.physical_cores(),
+        topology.logical_per_core(),
+        topology.performance_cores().is_some() || bald_pool_topology::linux_hybrid_host(),
+    );
+    (widest > post_workers).then_some((link, post_workers))
 }
 
 /// Widen a route for inputs of at least 256 MiB when its output is reused:

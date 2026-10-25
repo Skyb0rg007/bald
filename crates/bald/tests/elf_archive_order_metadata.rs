@@ -69,7 +69,14 @@ fn weak_archive_winners_survive_materialization_and_member_edits() {
         return;
     }
     let bald = bald_executable();
-    for (padding_bytes, copies) in [(0, 0), (0, 256), (1 << 20, 0), (5 << 20, 0), (5 << 20, 256)] {
+    for (padding_bytes, copies, dense) in [
+        (0, 0, false),
+        (0, 256, false),
+        (1 << 20, 0, false),
+        (5 << 20, 0, false),
+        (5 << 20, 256, false),
+        (5 << 20, 0, true),
+    ] {
         let t = TestDir::new();
         assemble(&t, "empty", ".text\n");
         assemble(
@@ -89,11 +96,19 @@ fn weak_archive_winners_survive_materialization_and_member_edits() {
             "start",
             ".text\n.globl _start\n_start: call root_b\nmov %eax,%edi\nmov $60,%eax\nsyscall\n",
         );
+        // A partitioned namespace exercises the direct GNU ordered route too.
+        let namespace = if dense {
+            (0..16_384)
+                .map(|index| format!(".globl pad_{index}\n.set pad_{index},1\n"))
+                .collect::<String>()
+        } else {
+            String::new()
+        };
         assemble(
             &t,
             "a",
             &format!(
-                ".text\n.globl root_a\nroot_a: ret\n.weak choice\n.type choice,@function\nchoice: mov $17,%eax\nret\n{padding}"
+                ".text\n.globl root_a\nroot_a: ret\n.weak choice\n.type choice,@function\nchoice: mov $17,%eax\nret\n{padding}{namespace}"
             ),
         );
         let b = |value| {

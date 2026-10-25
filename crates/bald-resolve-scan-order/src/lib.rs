@@ -147,6 +147,16 @@ impl ScanOrder {
             || end.is_some_and(|end| self.rank[end] == rank)
     }
 
+    /// Whether group-rescan bookkeeping might be needed. Monotone ranks
+    /// shared only by members of one archive cannot revisit another archive.
+    /// Nonmonotone ranks conservatively retain the full tracker.
+    pub fn needs_group_tracking(&self) -> bool {
+        self.rank
+            .windows(2)
+            .zip(self.start.windows(2))
+            .any(|(rank, start)| rank[1] < rank[0] || (rank[1] == rank[0] && start[1] != start[0]))
+    }
+
     /// How many inputs there are.
     pub fn inputs(&self) -> usize {
         self.rank.len()
@@ -297,6 +307,7 @@ mod tests {
         // Nothing GNU ld passed for good is visited again.
         assert_eq!(order.next_visit(0, again), again);
         assert!(order.grouped(2) && order.grouped(3) && !order.grouped(0));
+        assert!(order.needs_group_tracking());
     }
 
     #[test]
@@ -315,6 +326,7 @@ mod tests {
         assert_eq!(order.next_sweep(1, (visit, 0), 2), (visit, 1));
         // One visit takes up every reference.
         assert!(!order.grouped(2));
+        assert!(!order.needs_group_tracking());
     }
 
     #[test]

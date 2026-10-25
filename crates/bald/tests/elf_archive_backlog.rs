@@ -433,6 +433,12 @@ fn permitted_shlib_references_do_not_extract_backward_in_gnu_mode() {
 /// shared library's reference keeps no --as-needed library.
 #[test]
 fn an_as_needed_library_before_an_archive_shadows_its_member() {
+    for dense in [false, true] {
+        as_needed_archive_shadow(dense);
+    }
+}
+
+fn as_needed_archive_shadow(dense: bool) {
     if !elf_x86_64_host() {
         return;
     }
@@ -462,9 +468,16 @@ fn an_as_needed_library_before_an_archive_shadows_its_member() {
             .arg(&libuser),
         "libuser",
     );
+    let namespace = if dense {
+        (0..16_384)
+            .map(|index| format!(".globl pad_{index}\n.set pad_{index},1\n"))
+            .collect::<String>()
+    } else {
+        String::new()
+    };
     let member = t.obj(
         "member.s",
-        ".text\n.globl foo\nfoo: ret\n.globl marker\n.set marker,23\n",
+        &format!(".text\n.globl foo\nfoo: ret\n.globl marker\n.set marker,23\n{namespace}"),
         &[],
     );
     let archive = t.path("libmember.a");
@@ -472,6 +485,20 @@ fn an_as_needed_library_before_an_archive_shadows_its_member() {
         Command::new("ar").arg("rcs").arg(&archive).arg(&member),
         "ar",
     );
+    if dense {
+        // Keep lazy inputs in the majority even in the two-DSO case.
+        for index in 0..3 {
+            let padding = t.obj(
+                &format!("padding{index}.s"),
+                &format!(".globl spare_{index}\n.set spare_{index},1\n"),
+                &[],
+            );
+            output_ok(
+                Command::new("ar").arg("rs").arg(&archive).arg(padding),
+                "ar padding",
+            );
+        }
+    }
     let caller = t.obj(
         "caller.s",
         ".text\n.globl caller\ncaller: call foo@PLT\n",

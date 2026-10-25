@@ -9,6 +9,7 @@ use bald_resolve_scan_order::Visit;
 
 pub struct GroupTracking<'link>(Mode<'link>);
 enum Mode<'link> {
+    Inactive,
     All(GroupPasses<'link>),
     Dense(Box<DensePasses<'link>>),
 }
@@ -26,6 +27,10 @@ impl<'link> GroupTracking<'link> {
         keys: &'link NameHashKeys,
         rename: &R,
     ) {
+        if !lazy.order().needs_group_tracking() {
+            self.0 = Mode::Inactive;
+            return;
+        }
         let mut base = GroupPasses::default();
         self.0 = if lazy.is_partitioned() {
             base.seed(files, lazy.order(), &[], rename);
@@ -40,6 +45,7 @@ impl<'link> GroupTracking<'link> {
     }
     pub fn allows(&mut self, visit: Visit) -> bool {
         match &mut self.0 {
+            Mode::Inactive => true,
             Mode::All(base) => base.allows(visit),
             Mode::Dense(dense) => dense.allows(visit),
         }
@@ -54,6 +60,7 @@ impl<'link> GroupTracking<'link> {
         rename: &R,
     ) {
         match &mut self.0 {
+            Mode::Inactive => {}
             Mode::All(base) => base.extracted(lazy, visit, symbols, entries, rename),
             Mode::Dense(dense) => {
                 dense.extracted_member(lazy, (member, visit), symbols, metadata, entries, rename)

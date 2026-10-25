@@ -41,14 +41,13 @@ fn two_stage_plan(
             .then(|| pool::fresh_output_widths(plan.post_workers))
             .flatten();
         TwoStagePlan {
-            // Expanding a byte-large link scans every archive member's
-            // symbols; on eight workers Godot release spent 11 ms there, on
-            // the link's width 7 ms, for 1 ms more pool construction.
+            // Fresh byte-large links share the selected pool for expansion
+            // and later phases; other routes retain their bootstrap width.
             bootstrap_workers: fresh.map_or(plan.bootstrap_workers, |(link, _)| link),
             post_workers: fresh.map_or(plan.post_workers, |(link, _)| link),
             precreate_post: automatic,
             late_post: plan.late_post,
-            write_workers: fresh.map(|(_, write)| write),
+            write_workers: fresh.and_then(|(link, write)| (link != write).then_some(write)),
         }
     })
 }
