@@ -241,7 +241,7 @@ fn inject_explicit_definitions<'link>(
         }
         for node in inputs.version_nodes {
             let Some(name) = &node.name else { continue };
-            let name = arena.aligned_copy(name.as_bytes());
+            let name = arena.aligned_copy(name.as_slice());
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
             let borrowed = bald_resolve_defsym::JustSymbol {
