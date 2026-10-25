@@ -8,13 +8,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from script_support import require_linux_x86_64
 from correctness_elf_support import Elf
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
 ROWS = []
 
+
 class FourthTen(unittest.TestCase):
     def setUp(self):
+        require_linux_x86_64(self)
         self.tmp = tempfile.TemporaryDirectory(prefix='bald-fourth-')
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)

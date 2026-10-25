@@ -6,13 +6,18 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from script_support import require_linux_x86_64
 
 from correctness_elf_support import Elf
 
 BALD = str(Path(sys.argv.pop(1)).resolve())
 
 
+
 class Depfiles(unittest.TestCase):
+    def setUp(self):
+        require_linux_x86_64(self)
+
     def test_special_paths_repeated_inputs_and_generated_auxiliaries_replay(self):
         with tempfile.TemporaryDirectory(prefix='bald-depfile-f233-') as name:
             root = Path(name)

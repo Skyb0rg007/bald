@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from script_support import require_gnu_ld
 
 class AuditBase(unittest.TestCase):
     def setUp(self):
@@ -27,10 +28,12 @@ class AuditBase(unittest.TestCase):
         p = self.root/name
         p.write_text(text)
         o = p.with_suffix('.o')
-        self.run_tool(['clang', *flags, '-c', p, '-o', o])
+        self.run_tool(['clang', '-target', 'x86_64-linux-gnu', *flags, '-c', p, '-o', o])
         return o
 
     def link(self, driver, objects, flags=(), ok=True, output=None, cache=False):
+        if driver == 'gnu':
+            require_gnu_ld(self)
         self.serial += 1
         out = output or self.root/f'out{self.serial}'
         cmd = {'gnu':['ld'], 'lld':[self.lld], 'bald-gnu':[self.bald, '--no-fork'],

@@ -6,7 +6,7 @@ import subprocess
 import struct
 import unittest
 
-from script_support import load_script
+from script_support import load_script, require_linux_x86_64
 from reference_lld import reference_lld
 
 base = load_script('test-cataloged-options.py', 'open_y_support')
@@ -110,6 +110,7 @@ class SecondOpenY(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
 
     def test_fat_lto_uses_ir_and_preserves_archive_selection(self):
+        require_linux_x86_64(self)
         (self.root / 'ir.c').write_text('int value(void) { return 42; }')
         self.run_tool(['clang', '-emit-llvm', '-c', 'ir.c', '-o', 'ir.bc'])
         self.obj('fat', '.text\n.globl value\n.type value,@function\n'

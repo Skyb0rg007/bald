@@ -4,6 +4,7 @@ from pathlib import Path
 import struct
 import sys
 import unittest
+from script_support import require_linux_x86_64
 
 from correctness_audit_support import AuditBase
 from correctness_elf_support import Elf
@@ -12,7 +13,12 @@ from reference_lld import reference_lld
 BALD = str(Path(sys.argv.pop(1)).resolve())
 
 
+
 class Families(AuditBase):
+    def setUp(self):
+        require_linux_x86_64(self)
+        super().setUp()
+
     bald = BALD
     lld = str(reference_lld('ld.lld'))
     drivers = ['gnu', 'lld', 'bald-gnu', 'bald-lld']

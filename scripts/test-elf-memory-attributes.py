@@ -10,12 +10,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from script_support import require_gnu_ld
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
 
 
 class MemoryAttributes(unittest.TestCase):
     def setUp(self):
+        require_gnu_ld(self)
         tmp = tempfile.TemporaryDirectory(prefix='bald-memory-attributes-')
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)

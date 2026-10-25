@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from reference_lld import reference_lld
+from script_support import require_gnu_ld
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
 LLD = str(reference_lld('lld-link'))
@@ -105,6 +106,7 @@ class Findings(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'posix', 'control-byte filenames require a POSIX host')
     def test_gnu_separators_and_escapes_keep_their_own_reference_policy(self):
+        require_gnu_ld(self)
         obj = self.object('elf', '.text\n.globl _start\n_start: ret\n', 'x86_64-linux-gnu')
         for separator, form in itertools.product(SEPARATORS, ['plain', 'quoted', 'escaped']):
             filename = self.root / ('input' + separator + 'λ.o')

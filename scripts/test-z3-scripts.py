@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from script_support import require_linux_x86_64
 
 from reference_lld import reference_lld
 
@@ -14,8 +15,10 @@ BINARY = Path(sys.argv.pop(1)).resolve()
 LLD = reference_lld('ld.lld')
 
 
+
 class Scripts(unittest.TestCase):
     def setUp(self):
+        require_linux_x86_64(self)
         tmp = tempfile.TemporaryDirectory(prefix='bald-z3-')
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)

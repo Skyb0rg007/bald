@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import tempfile
 import unittest
 
 from reference_lld import reference_lld
+from script_support import require_gnu_ld
 
 BINARY = Path(sys.argv.pop(1)).resolve()
 LLD = reference_lld('ld.lld')
@@ -33,6 +35,10 @@ class CatalogedOptions(unittest.TestCase):
                  '.section .note.GNU-stack,"",@progbits\n')
 
     def run_tool(self, args, success=True):
+        if str(args[0]) == GNU:
+            require_gnu_ld(self, GNU)
+        if args[0] == 'readelf' and not shutil.which('readelf'):
+            args = [shutil.which('greadelf') or 'llvm-readelf', *args[1:]]
         if Path(args[0]).parent == self.root and Path(args[0]).name in ['bald', 'ld.lld', 'lld-link']:
             args = [args[0], '--no-fork', *args[1:]]
         result = subprocess.run(list(map(str, args)), cwd=self.root, env=self.env,

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from script_support import require_linux_x86_64
 
 from correctness_elf_support import Elf
 from reference_lld import reference_lld
@@ -18,8 +19,10 @@ LLD = str(reference_lld('ld.lld'))
 ROOT = Path(__file__).resolve().parent.parent
 
 
+
 class Families(unittest.TestCase):
     def setUp(self):
+        require_linux_x86_64(self)
         temporary = tempfile.TemporaryDirectory(prefix='bald-elf-families-')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
