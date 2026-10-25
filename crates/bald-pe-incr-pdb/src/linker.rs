@@ -64,10 +64,10 @@ pub fn edits(
             continue;
         }
         edits.thunks.push(NewThunk {
-            dll: spec.dll.clone(),
+            dll: spec.dll.to_string(),
             library: library(&spec.library),
             thunk: ImportThunk {
-                name: String::from_utf8_lossy(name).into_owned(),
+                name: name.to_vec(),
                 section,
                 offset,
                 size,

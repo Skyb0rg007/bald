@@ -64,7 +64,7 @@ fn indexed_thunks_match_sequential_dbi_and_stream_bytes_across_case_and_duplicat
                                 },
                                 library: format!("library_{i}.lib"),
                                 thunk: ImportThunk {
-                                    name: format!("thunk_{i}"),
+                                    name: format!("thunk_{i}").into_bytes(),
                                     section: 1,
                                     offset: (i * 16) as u32,
                                     size: 6,

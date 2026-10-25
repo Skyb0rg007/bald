@@ -20,17 +20,17 @@ pub fn run() {
                 _ => format!("function_{i:08x}"),
             };
             ExportSymbol {
-                symbol: (shape == "flags").then(|| format!("_internal_{i:08x}@8")),
+                symbol: (shape == "flags").then(|| format!("_internal_{i:08x}@8").into()),
                 forwarder: (shape == "flags" && i.is_multiple_of(7))
-                    .then(|| format!("library.function_{i}")),
+                    .then(|| format!("library.function_{i}").into()),
                 renames: (shape == "flags" && i.is_multiple_of(5)).then(|| {
                     Box::new(ExportRenames {
-                        export_as: Some(format!("visible_{i:08x}")),
+                        export_as: Some(format!("visible_{i:08x}").into()),
                         import_name: None,
                         ..Default::default()
                     })
                 }),
-                name,
+                name: name.into(),
                 ordinal: [0, 1, 9, 10, 99, 100, 999, 1000, 9999, 10000, u16::MAX][i % 11],
                 explicit_ordinal: i.is_multiple_of(3),
                 is_data: shape == "flags" && i.is_multiple_of(2),
@@ -42,8 +42,8 @@ pub fn run() {
         .collect();
     let run = || match mode {
         "lld" => lld_link_definition_file(black_box(&exports)),
-        "gnu32" => definition_file(Some("example.dll"), black_box(&exports), Some(true)),
-        "gnu64" => definition_file(Some("example.dll"), black_box(&exports), Some(false)),
+        "gnu32" => definition_file(Some(b"example.dll"), black_box(&exports), Some(true)),
+        "gnu64" => definition_file(Some(b"example.dll"), black_box(&exports), Some(false)),
         "plain" => definition_file(None, black_box(&exports), None),
         _ => panic!("unknown mode"),
     };

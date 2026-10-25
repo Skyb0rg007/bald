@@ -53,7 +53,7 @@ pub fn run() {
     };
     let run = || {
         write_named(
-            black_box(dll),
+            black_box(dll.as_bytes()),
             black_box(&members),
             black_box(&names),
             black_box(&symbols),

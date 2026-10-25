@@ -39,7 +39,7 @@ fn main() {
         .collect();
     let run = || {
         write_named(
-            black_box("example.dll"),
+            black_box(b"example.dll"),
             black_box(&members),
             black_box(&names),
             black_box(&symbols),

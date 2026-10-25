@@ -142,9 +142,7 @@ pub fn reserve(
                                 .symbol_name(symbol)
                                 .strip_prefix(b"__imp_")
                                 .unwrap_or(object.symbol_name(symbol));
-                            if let Ok(name) = std::str::from_utf8(name)
-                                && let Some(&offset) = prepared.delay_plan.load_thunks.get(name)
-                            {
+                            if let Some(&offset) = prepared.delay_plan.load_thunks.get(name) {
                                 entries[0].push(Target::Delay(oi, offset));
                             }
                         }
@@ -197,7 +195,7 @@ pub fn reserve(
             if !export.forwarder {
                 tables[0]
                     .entries
-                    .push(Target::Named(export.target.as_bytes().to_vec()));
+                    .push(Target::Named(export.target.as_slice().to_vec()));
             }
         }
         for table in &mut tables[..SAFE_SEH] {
@@ -501,9 +499,8 @@ fn named(
                 && (!typed || function()))
         .then_some(def.rva);
     }
-    let name = std::str::from_utf8(name).ok()?;
     if kind == 1 {
-        imports.slots.get(name.strip_prefix("__imp_")?).copied()
+        imports.slots.get(name.strip_prefix(b"__imp_")?).copied()
     } else {
         imports.thunks.get(name).copied()
     }

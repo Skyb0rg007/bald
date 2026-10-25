@@ -2,6 +2,7 @@ use bald_pe_driver_directives as directives;
 use bald_pe_driver_types::LinkRequest;
 use bald_pe_incr_files as relink_files;
 use bald_pe_resources::resources;
+use bstr::BString;
 
 use anyhow::{Context, Result, ensure};
 use bald_coff as coff;
@@ -94,8 +95,10 @@ pub fn finish<'link>(
     directives::excluded_symbols(&objects, &mut excluded_symbols);
     // The import library's DLL name: a `LIBRARY` or `NAME`'s, or the
     // output's. lld-link's export directory names the output regardless.
-    let output_name = name.file_name().map(|name| name.to_string_lossy());
-    let output_name = output_name.map_or_else(|| "a.dll".to_string(), |name| name.into_owned());
+    let output_name = name.file_name().map_or_else(
+        || BString::from("a.dll"),
+        |name| BString::from(name.as_encoded_bytes()),
+    );
     let import_name = module_definition
         .as_ref()
         .and_then(|definition| definition.image_name(!pe_args.lld_link, dll))
@@ -607,7 +610,7 @@ pub fn finish<'link>(
             } else {
                 // ld.lld's MinGW driver and lld-link write no internal names.
                 definition_file(
-                    dll.then_some(opts.dll_name.as_str()),
+                    dll.then_some(opts.dll_name.as_slice()),
                     &linked.exports,
                     (!ld_lld && !pe_args.lld_link).then_some(i386),
                 )

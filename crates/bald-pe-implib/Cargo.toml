@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-implib-names = { path = "../bald-pe-implib-names" }
+bstr.workspace = true
 bald-pe-implib-archive = { path = "../bald-pe-implib-archive" }
 bald-coff-types = { path = "../bald-coff-types" }
 anyhow.workspace = true

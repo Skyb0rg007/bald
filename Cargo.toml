@@ -16,6 +16,7 @@ edition = "2024"
 rust-version = "1.99"
 
 [workspace.dependencies]
+bstr = { version = "1.13.1", default-features = false, features = ["std"] }
 itoa = "1.0.18"
 aho-corasick = "1.1.4"
 anyhow = "1.0.103"

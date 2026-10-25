@@ -8,6 +8,7 @@ use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
 use bald_pdb_model::{CoffGroup, Contribution, ImportModule, ImportThunk};
 use bald_pe_pdb_chunks::{Chunk, Image};
 use bald_pe_write_prepare::Prepared;
+use bstr::BString;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -24,7 +25,7 @@ pub struct Inputs<'a> {
     /// The short imports, in the order extraction selected them.
     pub imports: &'a [ShortImport],
     /// Each import thunk's RVA, by its name.
-    pub thunks: &'a FxHashMap<String, u64>,
+    pub thunks: &'a FxHashMap<BString, u64>,
     pub image: &'a [u8],
     pub section_numbers: &'a [u16],
     /// The objects' contributions: a table an input provides is not the
@@ -59,11 +60,11 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
     let mut thunks: Vec<(u64, &ShortImport)> = inputs
         .imports
         .iter()
-        .filter(|import| seen.insert(import.name.as_str()))
+        .filter(|import| seen.insert(import.name.as_slice()))
         .filter_map(|import| Some((*inputs.thunks.get(&import.name)?, import)))
         .collect();
     thunks.sort_by_key(|&(rva, import)| (import.member, rva));
-    let mut by_dll: FxHashMap<String, usize> = FxHashMap::default();
+    let mut by_dll: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     for (rva, import) in thunks {
         let Some((section, offset, characteristics)) = image.place(rva) else {
             continue;
@@ -72,7 +73,7 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
             .entry(import.dll.to_ascii_lowercase())
             .or_insert_with(|| {
                 out.imports.push(ImportModule {
-                    dll: import.dll.clone(),
+                    dll: import.dll.to_string(),
                     library: (inputs.library)(&import.library),
                     thunks: Vec::new(),
                     characteristics,
@@ -80,7 +81,7 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
                 out.imports.len() - 1
             });
         out.imports[index].thunks.push(ImportThunk {
-            name: import.name.clone(),
+            name: import.name.as_slice().to_vec(),
             section,
             offset,
             size,

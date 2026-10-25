@@ -184,9 +184,9 @@ pub fn record(
     for import in imports {
         for bytes in [
             &import.machine.to_le_bytes()[..],
-            import.dll.as_bytes(),
-            import.name.as_bytes(),
-            import.import_name.as_bytes(),
+            import.dll.as_slice(),
+            import.name.as_slice(),
+            import.import_name.as_slice(),
             &import.import_type.to_le_bytes(),
             &import.name_type.to_le_bytes(),
             &import.ordinal_or_hint.to_le_bytes(),

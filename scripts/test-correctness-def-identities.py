@@ -224,12 +224,22 @@ def main():
         gnu_rows.append(dict(label=label,rejected=rejected,import_identity=None if rejected else [expected_dll,name]))
     for label,separator in [('vt','\v'),('ff','\f')]:
         case=work/('gnu-split-'+label);case.mkdir(exist_ok=True)
-        coff(case/'p.obj',['a','foo']);(case/'x.def').write_bytes(('EXPORTS\na'+separator+'b=foo\n').encode())
+        coff(case/'p.obj',['a','foo'])
+        definition=case/'x.def'
         for mode,driver in [('reference',['ld','-m','i386pep']),*([] if args.reference_only else [('candidate',[str(args.bald.resolve()),'--no-fork','-m','i386pep'])])]:
-            image=case/(mode+'.dll')
-            run([*driver,'--shared',case/'p.obj',case/'x.def','-o',image])
-            assert exports(image)=={'a':'31c0c3','b':'31c0c3'},(label,mode,exports(image))
-        gnu_rows.append(dict(label='split-'+label,exports=['a','b']))
+            image,library=case/(mode+'.dll'),case/(mode+'.lib')
+            command=[*driver,'--shared',case/'p.obj',definition,'--out-implib',library,'-o',image]
+            for edited in [separator,' ','\t',separator]:
+                definition.write_bytes(('LIBRARY x\nEXPORTS\na'+edited+'b=foo\n').encode())
+                for flags in ([[],['--incremental'],['--incremental']] if mode=='candidate' else [[]]):
+                    run([*command,*flags],cache=bool(flags))
+                    assert exports(image)=={'a':'31c0c3','b':'31c0c3'},(label,mode,exports(image))
+                    for public in ['a','b']:
+                        coff(case/'consumer.obj',['entry'],'__imp_'+public)
+                        executable=case/'consumer.exe'
+                        run([*driver,'--entry','entry',case/'consumer.obj',library,'-o',executable])
+                        assert decode_imports(executable)==[('x.dll',public)],(label,mode,public)
+        gnu_rows.append(dict(label='split-'+label,exports=['a','b'],retained_whitespace_edits=not args.reference_only))
     # Export aliases also root definitions that only exist in LLVM IR.
     source=work/'lto.c';source.write_text('int foo(void) { return 0; }\n')
     bitcode=work/'lto.obj'
@@ -243,8 +253,8 @@ def main():
             assert exports(image)=={name:'31c0c3'},(mode,'LTO',exports(image))
         lto_rows.append(dict(public=name,exports={name:'31c0c3'}))
     if not args.reference_only:
-        # Response files can carry NUL although argv itself cannot. They must
-        # never opt command-line exports into the private DEF representation.
+        # Response files can carry NUL although argv itself cannot. Invalid
+        # command-line strings must not enter structured DEF requests.
         for label,command,value in [
             ('slash',bald,'/export:'),
             ('gnu-joined',[str(args.bald.resolve()),'--no-fork','-m','i386pep'],'--export='),

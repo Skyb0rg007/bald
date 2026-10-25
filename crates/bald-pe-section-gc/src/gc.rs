@@ -7,6 +7,7 @@ use bald_pe_comdat::Comdat;
 use bald_pe_export_request::ExportRequest;
 use bald_pe_write_plan::collect_forced_symbols;
 use bald_pe_write_types::InputSectionRef;
+use bstr::ByteSlice;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 

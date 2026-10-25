@@ -2,26 +2,27 @@ use bald_pe_export::Edata;
 use bald_pe_export_request::{AssignedExport, ExportRequest};
 use bald_pe_write_exports::{ExportOptions, plan};
 use bald_pe_write_types::{ExportRenames, StdcallExports};
+use bstr::{BString, ByteSlice};
 use rustc_hash::FxHashMap;
 
 #[allow(dead_code)]
 mod reference;
 
-type Entry = (String, String, u16, [bool; 6], Option<Box<ExportRenames>>);
+type Entry = (BString, BString, u16, [bool; 6], Option<Box<ExportRenames>>);
 #[derive(Debug, PartialEq, Eq)]
 struct Snapshot {
     entries: Vec<Entry>,
     edata: Option<Vec<u8>>,
     warnings: Vec<String>,
-    dropped: Vec<(String, String)>,
+    dropped: Vec<(BString, BString)>,
 }
 
 fn snapshot(
     requests: Vec<AssignedExport>,
     edata: Option<Edata>,
     warnings: Vec<String>,
-    dropped: Vec<(String, String)>,
-    rvas: &FxHashMap<String, u64>,
+    dropped: Vec<(BString, BString)>,
+    rvas: &FxHashMap<BString, u64>,
 ) -> Snapshot {
     Snapshot {
         entries: requests
@@ -56,15 +57,15 @@ fn compare(
     i386: bool,
     literal: bool,
 ) -> bool {
-    let command_line = vec![String::new(); input.len() - prefix];
+    let command_line = vec![request("unused".into()); input.len() - prefix];
     let opts = ExportOptions {
         requests: &command_line,
         all_symbols: false,
         filter: Default::default(),
-        dll_name: "audit.dll",
+        dll_name: b"audit.dll",
         stdcall,
     };
-    let rvas: FxHashMap<String, u64> = input
+    let rvas: FxHashMap<BString, u64> = input
         .iter()
         .flat_map(|r| [&r.name, &r.target])
         .map(|name| {
@@ -105,8 +106,8 @@ fn compare(
 
 fn request(name: String) -> ExportRequest {
     ExportRequest {
-        target: name.clone(),
-        name,
+        target: name.clone().into(),
+        name: name.into(),
         ordinal: None,
         forwarder: false,
         noname: false,
@@ -131,7 +132,7 @@ fn identical_keys_keep_the_first_request_from_the_preferred_source() {
             false,
             false,
         );
-        let command_line = vec![String::new(); 2 - prefix];
+        let command_line = vec![request("unused".into()); 2 - prefix];
         let result = plan(
             &[],
             &[],
@@ -140,7 +141,7 @@ fn identical_keys_keep_the_first_request_from_the_preferred_source() {
                 requests: &command_line,
                 all_symbols: false,
                 filter: Default::default(),
-                dll_name: "audit.dll",
+                dll_name: b"audit.dll",
                 stdcall: StdcallExports::default(),
             },
             false,
@@ -167,7 +168,7 @@ fn keys_flags_diagnostics_and_encoded_tables_match_original() {
                 let value = state;
                 let mut r = request(format!("export_{}", value % 11));
                 if value & 1 != 0 {
-                    r.target = format!("target_{}", value % 5);
+                    r.target = format!("target_{}", value % 5).into();
                 }
                 if value & 2 != 0 {
                     r.ordinal = Some((value % 17 + 1) as u16);
@@ -177,7 +178,7 @@ fn keys_flags_diagnostics_and_encoded_tables_match_original() {
                 }
                 r.forwarder = value & 4 != 0;
                 if r.forwarder {
-                    r.target = format!("other.function_{}", value % 7);
+                    r.target = format!("other.function_{}", value % 7).into();
                 }
                 r.noname = value & 8 != 0;
                 r.data = value & 16 != 0;
@@ -185,8 +186,10 @@ fn keys_flags_diagnostics_and_encoded_tables_match_original() {
                 r.constant = value & 64 != 0;
                 if value & 128 != 0 {
                     r.renames = Some(Box::new(ExportRenames {
-                        export_as: (value & 256 != 0).then(|| format!("listed_{}", value % 7)),
-                        import_name: (value & 512 != 0).then(|| format!("import_{}", value % 3)),
+                        export_as: (value & 256 != 0)
+                            .then(|| format!("listed_{}", value % 7).into()),
+                        import_name: (value & 512 != 0)
+                            .then(|| format!("import_{}", value % 3).into()),
                         mangled_from: None,
                         unprefixed: value & 1024 != 0,
                     }));
@@ -232,7 +235,7 @@ fn stdcall_renames_and_large_reverse_sorted_lists_match_original() {
             let mut r = request(format!("function_{i:08}_{}@8", "x".repeat(192)));
             if i % 8 == 0 {
                 r.renames = Some(Box::new(ExportRenames {
-                    export_as: Some(format!("listed_{i:08}")),
+                    export_as: Some(format!("listed_{i:08}").into()),
                     ..Default::default()
                 }));
             }

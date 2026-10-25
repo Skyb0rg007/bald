@@ -72,7 +72,7 @@ fn main() {
     let output = run();
     let mut wire = output.archive;
     for name in std::iter::once(output.name).chain(output.exports) {
-        wire.extend_from_slice(name.as_bytes());
+        wire.extend_from_slice(name.as_slice());
         wire.push(0);
     }
     if let Some(path) = args.get(6) {

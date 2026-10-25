@@ -1,17 +1,20 @@
 //! Parser for the export-bearing subset of Windows module-definition files.
 //!
-//! The image writer already has one `/EXPORT:` grammar. This module translates
-//! `.def` export lines into that grammar so aliases, forwarders, ordinals and
-//! attributes have exactly one implementation.
+//! DEF identifiers remain byte strings in structured export requests. Command-line
+//! exports and DEF statements share emission without serializing names through
+//! the delimiter-sensitive `/EXPORT:` grammar.
 
 use anyhow::{Context, Result, bail, ensure};
+use bald_pe_export_request::ExportRequest;
+use bald_pe_write_types::ExportRenames;
+use bstr::{BStr, BString, ByteSlice};
 
 mod statements;
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct ModuleDefinition {
     /// `LIBRARY` or `NAME` argument, used as the export-directory/import name.
-    pub name: Option<String>,
+    pub name: Option<BString>,
     /// Whether `name` is a `LIBRARY`'s (a DLL's) rather than a `NAME`'s.
     pub library: bool,
     /// Nonzero values override command-line/default PE settings, matching
@@ -20,10 +23,8 @@ pub struct ModuleDefinition {
     pub stack: Option<(u64, Option<u64>)>,
     pub heap: Option<(u64, Option<u64>)>,
     pub image_version: Option<(u16, u16)>,
-    /// Explicit export specifications. Ordinary names use `/EXPORT:` syntax;
-    /// delimiter-bearing names use the private NUL-separated representation
-    /// consumed by `bald_pe_export_request::parse_explicit_export`.
-    pub exports: Vec<String>,
+    /// Structured requests retaining literal DEF identifier bytes.
+    pub exports: Vec<ExportRequest>,
     /// Section attributes translated to the shared /SECTION grammar.
     pub directives: Vec<String>,
     /// GNU ld's `IMPORTS`.
@@ -35,21 +36,21 @@ pub struct ModuleDefinition {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DefImport {
     /// The name the link refers to it by; the import's own name if none.
-    pub internal: Option<String>,
+    pub internal: Option<BString>,
     /// The DLL, with `.dll` unless the entry named an extension.
-    pub module: String,
+    pub module: BString,
     /// The name to import, or `None` for `ordinal`.
-    pub name: Option<String>,
+    pub name: Option<BString>,
     pub ordinal: Option<u16>,
     /// `== its_name`: the name the DLL exports it by, if not `name`.
-    pub its_name: Option<String>,
+    pub its_name: Option<BString>,
 }
 
 impl DefImport {
     /// The symbol name the link resolves, without i386's `_`.
-    pub fn symbol(&self) -> &str {
-        (self.internal.as_deref())
-            .or(self.name.as_deref())
+    pub fn symbol(&self) -> &BStr {
+        (self.internal.as_ref().map(|s| s.as_bstr()))
+            .or(self.name.as_ref().map(|s| s.as_bstr()))
             .unwrap_or_default()
     }
 }
@@ -71,19 +72,25 @@ fn import_specs(source: &str, line: usize, tokens: &[Token]) -> Result<Vec<DefIm
         }
         let target = word(at).with_context(|| format!("{source}:{line}: import expected"))?;
         at += 1;
-        let parts: Vec<&str> = target.split('.').collect();
+        let parts: Vec<&BStr> = target
+            .split(|&b| b == b'.')
+            .map(ByteSlice::as_bstr)
+            .collect();
         let (module, ext, last) = match parts[..] {
             [module, ext, last] => (module, ext, last),
-            [module, last] => (module, "dll", last),
+            [module, last] => (module, b"dll".as_bstr(), last),
             _ => bail!("{source}:{line}: `{target}` is not module.name or module.ext.name"),
         };
         ensure!(
             !module.is_empty() && !last.is_empty(),
             "{source}:{line}: `{target}` is not module.name or module.ext.name"
         );
-        import.module = format!("{module}.{ext}");
-        if last.bytes().all(|b| b.is_ascii_digit()) {
+        import.module = BString::from(module);
+        import.module.push(b'.');
+        import.module.extend_from_slice(ext);
+        if last.iter().copied().all(|b| b.is_ascii_digit()) {
             let ordinal = last
+                .to_str()?
                 .parse()
                 .with_context(|| format!("{source}:{line}: bad ordinal {last}"))?;
             import.ordinal = Some(ordinal);
@@ -110,16 +117,16 @@ impl ModuleDefinition {
     /// `/OUT`: `name` itself, directory included, with `.dll` for a
     /// `LIBRARY` or `.exe` for a `NAME` unless its file name has an
     /// extension.
-    pub fn output_name(&self) -> Option<String> {
-        let name = self.name.as_deref()?;
-        let base = name.rsplit(std::path::is_separator).next().unwrap_or(name);
-        if base.contains('.') {
-            return Some(name.to_owned());
+    pub fn output_name(&self) -> Option<BString> {
+        let name = self.name.as_ref()?;
+        let base = name
+            .rsplit(|&b| b == b'/' || cfg!(windows) && b == b'\\')
+            .next()?;
+        let mut result = name.clone();
+        if !base.contains(&b'.') {
+            result.extend_from_slice(if self.library { b".dll" } else { b".exe" });
         }
-        Some(format!(
-            "{name}{}",
-            if self.library { ".dll" } else { ".exe" }
-        ))
+        Some(result)
     }
 
     /// The DLL name `name` gives the import library, without its
@@ -129,28 +136,27 @@ impl ModuleDefinition {
     /// names the export directory too, drops a directory after either
     /// separator and takes `.dll` for a `LIBRARY` or `.exe` for a `NAME`
     /// (def_image_name).
-    pub fn image_name(&self, gnu: bool, dll: bool) -> Option<String> {
-        let name = self.name.as_deref()?;
-        let separator = |c| {
-            if gnu {
-                matches!(c, '/' | '\\')
+    pub fn image_name(&self, gnu: bool, dll: bool) -> Option<BString> {
+        let name = self.name.as_ref()?;
+        let base = name
+            .rsplit(|&b| b == b'/' || (gnu || cfg!(windows)) && b == b'\\')
+            .next()?;
+        let mut result = BString::from(base);
+        if !base.contains(&b'.') {
+            result.extend_from_slice(if if gnu { self.library } else { dll } {
+                b".dll"
             } else {
-                std::path::is_separator(c)
-            }
-        };
-        let base = name.rsplit(separator).next().unwrap_or(name);
-        if base.contains('.') {
-            return Some(base.to_owned());
+                b".exe"
+            });
         }
-        let dll = if gnu { self.library } else { dll };
-        Some(format!("{base}{}", if dll { ".dll" } else { ".exe" }))
+        Some(result)
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Token<'a> {
     Word {
-        text: &'a str,
+        text: &'a BStr,
         quoted: bool,
     },
     Equal,
@@ -160,7 +166,7 @@ enum Token<'a> {
 }
 
 impl Token<'_> {
-    fn word(&self) -> Option<(&str, bool)> {
+    fn word(&self) -> Option<(&BStr, bool)> {
         match self {
             Token::Word { text, quoted } => Some((text, *quoted)),
             _ => None,
@@ -168,12 +174,12 @@ impl Token<'_> {
     }
 
     /// The token as written, a quoted word without its quotes.
-    fn text(&self) -> &str {
+    fn text(&self) -> &BStr {
         match self {
             Token::Word { text, .. } => text,
-            Token::Equal => "=",
-            Token::EqualEqual => "==",
-            Token::Comma => ",",
+            Token::Equal => b"=".as_bstr(),
+            Token::EqualEqual => b"==".as_bstr(),
+            Token::Comma => b",".as_bstr(),
         }
     }
 }
@@ -193,8 +199,9 @@ const WORD_END: [[bool; 256]; 2] = {
     while frontend < 2 {
         let mut byte = 0;
         while byte < 256 {
-            table[frontend][byte] =
-                separator(byte as u8, frontend == 1) || matches!(byte as u8, b'=' | b',' | b';');
+            table[frontend][byte] = separator(byte as u8, frontend == 1)
+                || frontend == 1 && byte >= 128
+                || matches!(byte as u8, b'=' | b',' | b';');
             byte += 1;
         }
         frontend += 1;
@@ -206,10 +213,10 @@ type LexedLine<'a> = (Vec<(usize, Token<'a>)>, usize, usize);
 fn lex_line<'a>(
     source: &str,
     mut line_number: usize,
-    line: &'a str,
+    line: &'a [u8],
     gnu: bool,
 ) -> Result<LexedLine<'a>> {
-    let bytes = line.as_bytes();
+    let bytes = line;
     let mut tokens = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
@@ -218,13 +225,13 @@ fn lex_line<'a>(
             at += 1;
             break;
         }
-        if separator(bytes[at], gnu) || bytes[at] == 0x0c {
+        if separator(bytes[at], gnu) || bytes[at] == 0x0c || gnu && !bytes[at].is_ascii() {
             at += 1;
             continue;
         }
         match bytes[at] {
             b';' => {
-                at = line[at..].find('\n').map_or(bytes.len(), |n| {
+                at = line[at..].find_byte(b'\n').map_or(bytes.len(), |n| {
                     line_number += 1;
                     at + n + 1
                 });
@@ -254,7 +261,7 @@ fn lex_line<'a>(
                 tokens.push((
                     line_number,
                     Token::Word {
-                        text: &line[start..at],
+                        text: line[start..at].as_bstr(),
                         quoted: true,
                     },
                 ));
@@ -269,7 +276,7 @@ fn lex_line<'a>(
                 tokens.push((
                     line_number,
                     Token::Word {
-                        text: &line[start..at],
+                        text: line[start..at].as_bstr(),
                         quoted: false,
                     },
                 ));
@@ -291,9 +298,12 @@ fn is_keyword(token: &Token, keyword: &str) -> bool {
 /// A `.def` number as its reader takes it: GNU ld's through `strtoul(n,
 /// 0, 0)` ([`gnu_number`]), lld-link 23's through LLVM's auto-sensed radix
 /// (`0x`, `0b`, `0o`, or `0` for octal), so `010` is 8 in both.
-fn parse_number(source: &str, line: usize, what: &str, text: &str, gnu: bool) -> Result<u64> {
+fn parse_number(source: &str, line: usize, what: &str, text: &BStr, gnu: bool) -> Result<u64> {
+    let text = text
+        .to_str()
+        .with_context(|| format!("{source}:{line}: invalid {what}"))?;
     let parsed = if gnu {
-        gnu_number(text)
+        gnu_number(text.as_bytes())
     } else {
         let (radix, digits) = bald_args_spelling::auto_radix_digits(text);
         // from_str_radix takes a sign; LLVM's reading does not.
@@ -350,6 +360,9 @@ fn image_version(source: &str, line: usize, tokens: &[Token], gnu: bool) -> Resu
     if tokens.len() != 1 {
         bail!("{source}:{line}: unexpected tokens after VERSION");
     }
+    let version = version
+        .to_str()
+        .with_context(|| format!("{source}:{line}: invalid VERSION"))?;
     let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
     let parse = |part: &str| {
         let value = if gnu {
@@ -395,7 +408,8 @@ fn is_attribute(token: &Token, keyword: &str, gnu: bool) -> bool {
                 || (gnu
                     && word.len() == keyword.len()
                     && word
-                        .bytes()
+                        .iter()
+                        .copied()
                         .eq(keyword.bytes().map(|byte| byte.to_ascii_lowercase()))))
     })
 }
@@ -403,7 +417,7 @@ fn is_attribute(token: &Token, keyword: &str, gnu: bool) -> bool {
 /// The export statements of an EXPORTS block, each line's tokens with its
 /// number. As in lld-link and GNU ld, an export may span lines and a line
 /// may hold several: a word that is no attribute starts the next export.
-fn export_specs(source: &str, tokens: &[(usize, Token)], gnu: bool) -> Result<Vec<String>> {
+fn export_specs(source: &str, tokens: &[(usize, Token)], gnu: bool) -> Result<Vec<ExportRequest>> {
     let mut specs = Vec::new();
     let mut at = 0;
     while at < tokens.len() {
@@ -414,16 +428,17 @@ fn export_specs(source: &str, tokens: &[(usize, Token)], gnu: bool) -> Result<Ve
 
 /// Whether GNU ld's lexer reads `word` as an ordinal's: `@` alone or before
 /// a digit. Any other `@` word, a fastcall `@name@N`, is a name.
-fn gnu_ordinal(word: &str) -> bool {
-    word.strip_prefix('@')
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit()))
+fn gnu_ordinal(word: &[u8]) -> bool {
+    word.strip_prefix(b"@")
+        .is_some_and(|rest| rest.is_empty() || rest.first().is_some_and(u8::is_ascii_digit))
 }
 
 /// GNU ld's reading of a number: its lexer's digits (hex digits and `x`)
 /// through `strtoul(digits, 0, 0)`, so `0x10` is 16 and `010` is 8, and
 /// reading stops at the first character the base has no digit for.
 /// `None` for a word with other characters, or past `u64`.
-fn gnu_number(text: &str) -> Option<u64> {
+fn gnu_number(text: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(text).ok()?;
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_hexdigit() || b == b'x') {
         return None;
     }
@@ -467,7 +482,7 @@ fn export_spec(
     tokens: &[(usize, Token)],
     at: &mut usize,
     gnu: bool,
-) -> Result<String> {
+) -> Result<ExportRequest> {
     let line = tokens[*at].0;
     let token = |at: usize| tokens.get(at).map(|(_, token)| token);
     let Some((public, _)) = token(*at).and_then(Token::word) else {
@@ -483,21 +498,25 @@ fn export_spec(
     if public.is_empty() {
         bail!("{source}:{line}: export name is empty");
     }
-    let mut alias = None;
+    let target;
+    let mut forwarder = false;
     *at += 1;
     if matches!(token(*at), Some(Token::Equal)) {
         *at += 1;
-        let Some((target, _)) = token(*at).and_then(Token::word) else {
+        let Some((alias, _)) = token(*at).and_then(Token::word) else {
             bail!("{source}:{line}: export target expected after `=`");
         };
-        if target.is_empty() {
+        if alias.is_empty() {
             bail!("{source}:{line}: export target is empty");
         }
-        if target.contains('.') && (target.starts_with('.') || target.ends_with('.')) {
+        if alias.contains(&b'.') && (alias.starts_with(b".") || alias.ends_with(b".")) {
             bail!("{source}:{line}: export forwarder has an empty module or symbol");
         }
-        alias = Some(target);
+        target = alias;
+        forwarder = alias.contains(&b'.');
         *at += 1;
+    } else {
+        target = public;
     }
     let mut ordinal = None;
     let mut attributes = Vec::new();
@@ -549,12 +568,13 @@ fn export_spec(
         let Some((option, quoted)) = next.word() else {
             bail!("{source}:{line}: unexpected `=` in export definition");
         };
-        if !gnu && option.starts_with('@') {
+        if !gnu && option.starts_with(b"@") {
             // lld-link reads `@N`, or `@` and whatever token follows, as
             // an ordinal, keeping the last one; 0 or a number it cannot
             // read is none. An `@` word that is no number is the next
             // export.
-            let number = |text: &str| {
+            let number = |text: &[u8]| {
+                let text = std::str::from_utf8(text).ok()?;
                 (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
                     .then(|| text.parse::<u16>().ok())
                     .flatten()
@@ -593,12 +613,15 @@ fn export_spec(
         }
         // `@ 7`, the ordinal apart from its `@`, is `@7`.
         let spaced = match (option, token(*at + 1).and_then(Token::word)) {
-            ("@", Some((number, false))) => Some(format!("@{number}")),
+            (word, Some((number, false))) if word == "@" => Some(format!("@{number}")),
             _ => None,
         };
-        let option = spaced.as_deref().unwrap_or(option);
+        let option = spaced
+            .as_ref()
+            .map(|s| s.as_bytes().as_bstr())
+            .unwrap_or(option);
         *at += usize::from(spaced.is_some());
-        if let Some(number) = option.strip_prefix('@') {
+        if let Some(number) = option.strip_prefix(b"@") {
             if attributed {
                 bail!("{source}:{line}: export ordinal `{option}` after an attribute");
             }
@@ -621,63 +644,23 @@ fn export_spec(
     if !gnu && attributes.contains(&"NONAME") && ordinal.is_none() {
         bail!("{source}:{line}: a NONAME export requires an explicit ordinal");
     }
-    // Size the request once after parsing attributes, so ordinary definitions
-    // do not repeatedly grow their strings for ordinal and attribute suffixes.
-    let suffix: usize = attributes.iter().map(|name| name.len() + 1).sum();
-    let mut out = String::with_capacity(
-        public.len()
-            + alias.map_or(0, |target| target.len() + 1)
-            + suffix
-            + usize::from(ordinal.is_some()) * 8,
-    );
-    out.push_str(public);
-    if let Some(target) = alias {
-        out.push('=');
-        out.push_str(target);
-    }
-    let options_start = out.len();
-    if let Some(ordinal) = ordinal {
-        out.push_str(&format!(",@{ordinal}"));
-    }
-    for attribute in attributes {
-        out.push(',');
-        out.push_str(attribute);
-    }
-    // DEF identifiers can contain the command-line grammar's separators.
-    // NUL is rejected in the input and cannot occur in argv: frame those
-    // rare identities separately, retaining the ordinary allocation path.
-    if memchr::memchr2(b',', b'=', public.as_bytes()).is_some()
-        || alias.is_some_and(|name| memchr::memchr(b',', name.as_bytes()).is_some())
-        || import_name.is_some_and(|name| name.contains(','))
-        || export_as.is_some_and(|name| name.contains(','))
-    {
-        let mut framed = format!(
-            "\0{public}\0{}\0{}{}\0",
-            alias.unwrap_or(public),
-            if alias.is_some() { "x=x" } else { "x" },
-            &out[options_start..]
-        );
-        for name in [import_name, export_as] {
-            if let Some(name) = name {
-                framed.push('1');
-                framed.push_str(name);
-            }
-            framed.push('\0');
-        }
-        return Ok(framed);
-    }
-    // The shared grammar's spellings: `==name` for lld-link's import name
-    // (a translated `.def` file's own), and EXPORTAS, which comes last.
-    for (prefix, name) in [(",==", import_name), (",EXPORTAS,", export_as)] {
-        if let Some(name) = name {
-            if name.contains(',') {
-                bail!("{source}:{line}: export name `{name}` contains a reserved delimiter");
-            }
-            out.push_str(prefix);
-            out.push_str(name);
-        }
-    }
-    Ok(out)
+    Ok(ExportRequest {
+        name: public.to_owned(),
+        target: target.to_owned(),
+        forwarder,
+        ordinal,
+        noname: attributes.contains(&"NONAME"),
+        data: attributes.contains(&"DATA"),
+        private: attributes.contains(&"PRIVATE"),
+        constant: attributes.contains(&"CONSTANT"),
+        renames: (export_as.is_some() || import_name.is_some()).then(|| {
+            Box::new(ExportRenames {
+                export_as: export_as.map(BStr::to_owned),
+                import_name: import_name.map(BStr::to_owned),
+                ..ExportRenames::default()
+            })
+        }),
+    })
 }
 
 fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
@@ -686,7 +669,7 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
         .and_then(Token::word)
         .context("section name expected")?;
     ensure!(
-        !name.is_empty() && !name.contains(','),
+        !name.is_empty() && !name.contains(&b','),
         "{source}:{line}: invalid section name"
     );
     let mut at = 1;
@@ -707,11 +690,11 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
         let (word, _) = token
             .word()
             .with_context(|| format!("{source}:{line}: section attribute expected"))?;
-        flags.push(match word.to_ascii_uppercase().as_str() {
-            "READ" => 'R',
-            "WRITE" => 'W',
-            "EXECUTE" => 'E',
-            "SHARED" => 'S',
+        flags.push(match word.to_ascii_uppercase().as_slice() {
+            b"READ" => 'R',
+            b"WRITE" => 'W',
+            b"EXECUTE" => 'E',
+            b"SHARED" => 'S',
             _ => bail!("{source}:{line}: unsupported section attribute {word}"),
         });
     }
@@ -719,6 +702,9 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
         !flags.is_empty(),
         "{source}:{line}: section attributes expected"
     );
+    let name = name
+        .to_str()
+        .context("non-UTF-8 section names are unsupported")?;
     Ok(format!("/section:{name},{flags}"))
 }
 
@@ -728,16 +714,16 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
 ///
 /// `gnu`: read export attributes as GNU ld does rather than lld-link.
 pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<ModuleDefinition> {
-    let text = std::str::from_utf8(data).with_context(|| format!("{source}: not UTF-8"))?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    // LLVM trims file-ending whitespace before lexing. FF remains part of
-    // interior or quoted identifiers, but not an unquoted final token.
-    let text = if gnu {
-        text
-    } else {
-        text.trim_end_matches([' ', '\t', '\r', '\n', '\u{b}', '\u{c}'])
-    };
-    if text.as_bytes().contains(&0) {
+    let mut text = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+    if !gnu {
+        while text
+            .last()
+            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c))
+        {
+            text = &text[..text.len() - 1];
+        }
+    }
+    if text.contains(&0) {
         bail!("{source}: module-definition file contains a NUL byte");
     }
     let mut result = ModuleDefinition::default();
@@ -795,7 +781,7 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
                 // GNU ld's `LIBRARY BASE=...`: BASE is its keyword, the
                 // name optional.
                 Some(_) if gnu && is_keyword(&tokens[1], "BASE") => None,
-                Some((name, _)) if !name.is_empty() => Some(name.to_string()),
+                Some((name, _)) if !name.is_empty() => Some(name.to_owned()),
                 Some(_) if gnu => bail!("{source}:{line_number}: module name is empty"),
                 Some(_) => None,
                 None => None,
@@ -900,7 +886,10 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
                 .push(section_spec(source, line_number, &tokens)?);
             continue;
         }
-        let word = tokens[0].word().map(|value| value.0).unwrap_or("=");
+        let word = tokens[0]
+            .word()
+            .map(|value| value.0)
+            .unwrap_or(b"=".as_bstr());
         bail!("{source}:{line_number}: unknown module-definition directive `{word}`");
     }
     result.exports.extend(export_specs(source, &exports, gnu)?);

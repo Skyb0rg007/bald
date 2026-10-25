@@ -1,11 +1,12 @@
 use super::assign_ordinals;
 use bald_pe_export_request::ExportRequest;
+use bstr::ByteSlice;
 use rustc_hash::FxHashMap;
 
 fn request(name: String, ordinal: Option<u16>) -> ExportRequest {
     ExportRequest {
-        target: name.clone(),
-        name,
+        target: name.clone().into(),
+        name: name.into(),
         ordinal,
         forwarder: false,
         noname: false,
@@ -29,7 +30,7 @@ fn explicit_ordinals_and_implicit_policies_preserve_name_order() {
         let assigned = assign_ordinals(map, gnu).unwrap();
         let actual: Vec<_> = assigned
             .iter()
-            .map(|e| (e.name.as_str(), e.ordinal, e.explicit_ordinal))
+            .map(|e| (e.name.to_str().unwrap(), e.ordinal, e.explicit_ordinal))
             .collect();
         assert_eq!(
             actual,
@@ -68,7 +69,13 @@ fn renamed_exports_number_listed_names_with_source_name_ties() {
         let assigned = assign_ordinals(map, gnu).unwrap();
         let actual: Vec<_> = assigned
             .iter()
-            .map(|request| (request.table_name(), request.name.as_str(), request.ordinal))
+            .map(|request| {
+                (
+                    request.table_name().to_str().unwrap(),
+                    request.name.to_str().unwrap(),
+                    request.ordinal,
+                )
+            })
             .collect();
         assert_eq!(
             actual,

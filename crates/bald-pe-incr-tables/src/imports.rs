@@ -5,8 +5,8 @@
 /// An import a patch adds: the DLL, the name (by ordinal when `None`), and
 /// the hint or ordinal.
 pub struct Added<'a> {
-    pub dll: &'a str,
-    pub name: Option<&'a str>,
+    pub dll: &'a [u8],
+    pub name: Option<&'a [u8]>,
     pub hint: u16,
 }
 
@@ -32,7 +32,7 @@ pub fn descriptors(directory: &[u8]) -> &[u8] {
 /// Lay out the directory at `rva`, keeping `existing` descriptors first.
 pub fn directory(existing: &[u8], added: &[Added<'_>], rva: u64, pe32: bool) -> Option<Directory> {
     let width = if pe32 { 4 } else { 8 };
-    let mut dlls: Vec<&str> = Vec::new();
+    let mut dlls: Vec<&[u8]> = Vec::new();
     for import in added {
         if !dlls.contains(&import.dll) {
             dlls.push(import.dll);
@@ -61,7 +61,7 @@ pub fn directory(existing: &[u8], added: &[Added<'_>], rva: u64, pe32: bool) -> 
                     bytes.resize(bytes.len().next_multiple_of(2), 0);
                     let hint_name = bytes.len();
                     bytes.extend_from_slice(&import.hint.to_le_bytes());
-                    bytes.extend_from_slice(name.as_bytes());
+                    bytes.extend_from_slice(name);
                     bytes.push(0);
                     u64::from(at(hint_name)?)
                 }
@@ -74,7 +74,7 @@ pub fn directory(existing: &[u8], added: &[Added<'_>], rva: u64, pe32: bool) -> 
             slots[i] = rva + (address + entry * width) as u64;
         }
         let name = bytes.len();
-        bytes.extend_from_slice(dll.as_bytes());
+        bytes.extend_from_slice(dll);
         bytes.push(0);
         let descriptor = existing.len() + d * 20;
         bytes[descriptor..descriptor + 4].copy_from_slice(&at(lookup)?.to_le_bytes());
@@ -97,18 +97,18 @@ mod tests {
         let existing = [7u8; 20];
         let added = [
             Added {
-                dll: "a.dll",
-                name: Some("F"),
+                dll: b"a.dll",
+                name: Some(b"F"),
                 hint: 5,
             },
             Added {
-                dll: "b.dll",
+                dll: b"b.dll",
                 name: None,
                 hint: 9,
             },
             Added {
-                dll: "a.dll",
-                name: Some("G"),
+                dll: b"a.dll",
+                name: Some(b"G"),
                 hint: 6,
             },
         ];

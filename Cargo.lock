@@ -823,6 +823,7 @@ dependencies = [
  "bald-error",
  "bald-input-name",
  "bald-test-support-codecs",
+ "bstr",
  "memchr",
  "mold-mimalloc-sys",
  "rustc-hash",
@@ -8066,6 +8067,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "bald-rayon",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -8116,7 +8118,9 @@ dependencies = [
  "anyhow",
  "bald-args-spelling",
  "bald-error",
- "memchr",
+ "bald-pe-export-request",
+ "bald-pe-write-types",
+ "bstr",
 ]
 
 [[package]]
@@ -8144,6 +8148,7 @@ dependencies = [
  "bald-pe-definition",
  "bald-pe-implib",
  "bald-pe-write-types",
+ "bstr",
 ]
 
 [[package]]
@@ -8231,6 +8236,7 @@ dependencies = [
  "bald-relink-reuse",
  "bald-response",
  "bald-timing",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -8257,6 +8263,7 @@ dependencies = [
  "bald-pe-driver-lto",
  "bald-pe-driver-paths",
  "bald-pe-driver-types",
+ "bald-pe-export-request",
  "bald-pe-extract-types",
  "bald-pe-write-plan",
  "bald-pe-write-types",
@@ -8286,6 +8293,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "bald-rayon",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -8308,6 +8316,7 @@ dependencies = [
  "bald-rayon",
  "bald-symbol-pattern",
  "bald-vfs-overlay",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -8388,6 +8397,7 @@ dependencies = [
  "bald-output-io",
  "bald-pe-definition",
  "bald-pe-driver-directives",
+ "bald-pe-export-request",
  "bald-pe-write-plan",
  "bald-pool-policy",
  "bald-version-script",
@@ -8398,6 +8408,7 @@ name = "bald-pe-export"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -8410,6 +8421,7 @@ dependencies = [
  "bald-coff",
  "bald-error",
  "bald-pe-write-types",
+ "bstr",
  "memchr",
 ]
 
@@ -8457,7 +8469,9 @@ dependencies = [
  "bald-input-name",
  "bald-llvm-lto-types",
  "bald-name-table",
+ "bald-pe-definition",
  "bald-pe-driver-lto",
+ "bald-pe-export-request",
  "bald-rayon",
  "hashbrown 0.15.5",
  "memchr",
@@ -8608,6 +8622,7 @@ dependencies = [
  "bald-pe-write-types",
  "bald-rayon",
  "bald-relink-reuse",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -8672,7 +8687,9 @@ dependencies = [
  "bald-coff-types",
  "bald-error",
  "bald-pe-implib-archive",
+ "bald-pe-implib-names",
  "bald-pe-write-types",
+ "bstr",
  "mold-mimalloc-sys",
 ]
 
@@ -8687,6 +8704,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-implib-names"
+version = "1.0.0"
+dependencies = [
+ "bald-coff-archive",
+ "bald-coff-types",
+ "bald-pe-write-types",
+ "bstr",
+]
+
+[[package]]
 name = "bald-pe-import"
 version = "1.0.0"
 dependencies = [
@@ -8694,6 +8721,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-arithmetic",
  "bald-error",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -9235,6 +9263,7 @@ dependencies = [
  "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -9300,6 +9329,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-rayon",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -9636,6 +9666,7 @@ dependencies = [
  "bald-pe-write-prepare",
  "bald-pe-write-types",
  "bald-rayon",
+ "bstr",
  "cpp_demangle",
  "libc",
  "rustc-hash",
@@ -9704,6 +9735,7 @@ dependencies = [
  "bald-pe-write-prepare",
  "bald-pe-write-types",
  "bald-rayon",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -9815,6 +9847,7 @@ dependencies = [
  "bald-pe-write-types",
  "bald-rayon",
  "bald-relink-reuse",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -9836,6 +9869,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "bald-relink-reuse",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -9940,6 +9974,7 @@ dependencies = [
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
  "bald-rayon",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -9985,6 +10020,7 @@ dependencies = [
  "bald-pe-export-request",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -10056,6 +10092,7 @@ dependencies = [
  "bald-coff-types",
  "bald-error",
  "bald-input-types",
+ "bald-pe-export-request",
  "bald-pe-guid",
  "bald-pe-import",
  "bald-pe-names",
@@ -10063,6 +10100,7 @@ dependencies = [
  "bald-rayon",
  "bald-relink-reuse",
  "bald-version-script",
+ "bstr",
  "rustc-hash",
  "twox-hash",
 ]
@@ -10093,6 +10131,7 @@ dependencies = [
  "bald-pe-write-symbols",
  "bald-pe-write-types",
  "bald-relink-reuse",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -10110,6 +10149,7 @@ dependencies = [
  "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -10148,6 +10188,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "bald-rayon",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -10158,6 +10199,7 @@ dependencies = [
  "bald-bumpalloc",
  "bald-id",
  "bald-pdb-model",
+ "bstr",
  "mold-mimalloc-sys",
 ]
 
@@ -13012,6 +13054,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "bstr"
+version = "1.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bb31b46c14244e20ee9984b11bf5c992b91fb6939fea616e3512c8baecdbe5f"
+dependencies = [
+ "memchr",
+ "serde_core",
 ]
 
 [[package]]
