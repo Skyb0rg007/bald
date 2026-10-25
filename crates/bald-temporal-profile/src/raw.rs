@@ -1,6 +1,6 @@
 //! Decode the temporal counters and names of LLVM raw instrumentation profiles.
 use super::{name_hash, take};
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use bald_binary_read::leb128::read_uleb128;
 use bald_binary_read::{
     read_u16_be, read_u16_le, read_u32_be, read_u32_le, read_u64_be, read_u64_le,

@@ -2,7 +2,7 @@
 mod name_hash;
 mod raw;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use bald_binary_read::{read_u16_le, read_u64_le};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -139,6 +139,19 @@ fn indexed(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     Ok(traces)
 }
 
+fn trim(bytes: &[u8]) -> &[u8] {
+    let whitespace = |b: &u8| matches!(*b, b' ' | b'\t'..=b'\r');
+    let start = bytes
+        .iter()
+        .position(|b| !whitespace(b))
+        .unwrap_or(bytes.len());
+    let end = bytes[start..]
+        .iter()
+        .rposition(|b| !whitespace(b))
+        .map_or(start, |n| start + n + 1);
+    &bytes[start..end]
+}
+
 fn text_number(line: Option<&[u8]>, missing: &str) -> Result<u64> {
     Ok(std::str::from_utf8(line.with_context(|| missing.to_owned())?)?.parse()?)
 }
@@ -146,7 +159,7 @@ fn text_number(line: Option<&[u8]>, missing: &str) -> Result<u64> {
 fn text(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     let mut lines = bytes
         .split(|&b| b == b'\n')
-        .map(<[u8]>::trim_ascii)
+        .map(trim)
         .filter(|l| !l.is_empty() && !l.starts_with(b"#"));
     while let Some(line) = lines.next() {
         if line.eq_ignore_ascii_case(b":temporal_prof_traces") {
@@ -161,7 +174,7 @@ fn text(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
                 result.push(
                     trace
                         .split(|&b| b == b',')
-                        .map(<[u8]>::trim_ascii)
+                        .map(trim)
                         .filter(|n| !n.is_empty())
                         .map(<[u8]>::to_vec)
                         .collect(),
