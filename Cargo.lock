@@ -4627,6 +4627,7 @@ dependencies = [
  "bald-llvm-wasm-metadata",
  "bald-lto-built",
  "bald-lto-request",
+ "bald-test-support-lto",
  "tempfile",
 ]
 
@@ -4645,6 +4646,7 @@ dependencies = [
  "bald-lto-built",
  "bald-lto-request",
  "bald-sha256",
+ "bald-test-support-lto",
  "serde_json",
  "tempfile",
 ]

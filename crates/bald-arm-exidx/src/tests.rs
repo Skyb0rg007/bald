@@ -35,7 +35,7 @@ fn unwind_references_preserve_membership_for_arbitrary_offsets() {
 /// Run with --release --ignored --nocapture. Measures the membership work
 /// in unwind reservation, including temporary allocation and destruction.
 #[test]
-#[ignore]
+#[ignore = "component performance measurement"]
 fn unwind_reference_scaling() {
     use std::{hint::black_box, time::Instant};
     for count in [1, 16, 1024, 16_384] {

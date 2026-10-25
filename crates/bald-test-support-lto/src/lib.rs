@@ -1,6 +1,7 @@
 //! Native LTO test support: the LLVM toolchain, and the shared helper bald
 //! loads beside libLTO, built on demand into the target directory.
 
+pub mod audit;
 pub mod helper;
 pub mod newer;
 
@@ -82,7 +83,8 @@ pub fn llvm_toolchain() -> (PathBuf, PathBuf) {
 }
 
 /// The `llvm-config` the test lane uses: `$LLVM_CONFIG`, else `llvm-config`,
-/// else the newest versioned `llvm-config-N` on PATH.
+/// else the newest versioned `llvm-config-N` on PATH, then Homebrew's
+/// standard keg-only LLVM locations on macOS.
 pub fn llvm_config_program() -> Option<OsString> {
     let runs = |program: &OsString| {
         Command::new(program)
@@ -97,6 +99,15 @@ pub fn llvm_config_program() -> Option<OsString> {
             (14..=30)
                 .rev()
                 .map(|major| format!("llvm-config-{major}").into()),
+        )
+        .chain(
+            [
+                "/opt/homebrew/opt/llvm/bin/llvm-config",
+                "/usr/local/opt/llvm/bin/llvm-config",
+            ]
+            .into_iter()
+            .filter(|_| cfg!(target_os = "macos"))
+            .map(OsString::from),
         )
         .find(runs)
 }

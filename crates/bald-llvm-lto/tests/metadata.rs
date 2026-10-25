@@ -10,6 +10,7 @@ use bald_llvm_lto_adapter::adapter::{self, Backend, Options, Request};
 use bald_llvm_lto_bridge::Compiler;
 use bald_llvm_lto_types::{Module, ModuleMetadata, Resolutions};
 use bald_llvm_wasm_metadata::wasm_metadata::Reader;
+use bald_test_support_lto::audit::Toolchain;
 
 /// Runs `clang <args> <source> -o <output>` and requires success.
 fn clang<S: AsRef<OsStr>>(
@@ -93,16 +94,26 @@ fn fields<Name: AsRef<[u8]>>(metadata: &ModuleMetadata<Name>) -> BTreeMap<Vec<u8
 }
 
 #[test]
-#[ignore = "requires packaged SDK and matching Clang; run --test metadata -- --ignored"]
 fn resolution_fields_match_liblto_reader() {
-    let backend = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND")
-        .expect("packaged SDK required: set BALD_TEST_WASM_METADATA_BACKEND");
-    let clang_path = std::env::var_os("BALD_TEST_CLANG").expect("matching Clang required");
-    let backend = Backend::discover(Some(Path::new(&backend)), false)
-        .unwrap()
-        .unwrap();
-    let liblto = Session::open(&backend.library).unwrap();
-    let reader = Reader::open(&backend.helper, liblto.runtime()).unwrap();
+    let (library, helper, clang_path) =
+        if let Some(directory) = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND") {
+            let backend = Backend::discover(Some(Path::new(&directory)), false)
+                .unwrap()
+                .unwrap();
+            let clang = std::env::var_os("BALD_TEST_CLANG").expect("matching Clang required");
+            (backend.library, backend.helper, clang)
+        } else {
+            let Some(toolchain) = Toolchain::discover() else {
+                return;
+            };
+            (
+                toolchain.library,
+                toolchain.helper,
+                toolchain.clang.into_os_string(),
+            )
+        };
+    let liblto = Session::open(&library).unwrap();
+    let reader = Reader::open(&helper, liblto.runtime()).unwrap();
     for triple in [
         b"wasm32-unknown-emscripten".as_slice(),
         b"wasm64-unknown-emscripten",
@@ -140,7 +151,7 @@ fn resolution_fields_match_liblto_reader() {
             .unwrap()
     );
     {
-        let compiler = Compiler::open(&backend.helper, liblto.runtime()).unwrap();
+        let compiler = Compiler::open(&helper, liblto.runtime()).unwrap();
         let encode = |modules: &[Module<'_>]| {
             let records: Vec<_> = modules
                 .iter()
@@ -264,7 +275,7 @@ fn resolution_fields_match_liblto_reader() {
     }
     // Alternate per-request optimization levels within one process.
     {
-        let compiler = Compiler::open(&backend.helper, liblto.runtime()).unwrap();
+        let compiler = Compiler::open(&helper, liblto.runtime()).unwrap();
         let source = directory.path().join("repeated.c");
         let object = source.with_extension("bc");
         fs::write(

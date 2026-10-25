@@ -436,7 +436,7 @@ mod tests {
 
     // `cargo test -p bald-sha256 --release throughput -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "component performance measurement"]
     fn throughput() {
         use std::time::Instant;
         let buf = vec![0x61u8; 16 << 20];

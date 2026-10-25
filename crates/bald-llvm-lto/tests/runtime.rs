@@ -3,12 +3,9 @@ use bald_llvm_lto::native::NativeInput;
 use bald_llvm_lto::Session;
 use bald_llvm_lto_bridge::Compiler;
 use bald_llvm_lto_types::{CompileOptions, NativeSymbols};
-use std::path::{Path, PathBuf};
+use bald_test_support_lto::audit::Toolchain;
+use std::path::Path;
 use std::process::Command;
-
-fn env_path(name: &str) -> PathBuf {
-    PathBuf::from(std::env::var_os(name).expect(name))
-}
 
 fn clang(clang: &Path, args: &[&str], source: &Path, output: &Path) {
     assert!(Command::new(clang)
@@ -22,9 +19,11 @@ fn clang(clang: &Path, args: &[&str], source: &Path, output: &Path) {
 }
 
 #[test]
-#[ignore = "requires matching LLVM library, adapter and clang"]
 fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
-    let library = env_path("BALD_TEST_LTO_LIBRARY");
+    let Some(toolchain) = Toolchain::discover() else {
+        return;
+    };
+    let library = toolchain.library;
     if std::env::var_os("BALD_TEST_CONFIGURED_RUNTIME_CHILD").is_some() {
         let options = ["-inline-threshold=7".to_owned()];
         let first = Session::open_with_options(&library, &options).unwrap();
@@ -39,14 +38,13 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
         .args([
             "--exact",
             "shared_runtime_sessions_are_stable_and_mismatches_fail",
-            "--ignored"
         ])
         .env("BALD_TEST_CONFIGURED_RUNTIME_CHILD", "1")
         .status()
         .unwrap()
         .success());
-    let adapter = env_path("BALD_TEST_LTO_ADAPTER");
-    let clang_path = env_path("BALD_TEST_CLANG");
+    let adapter = toolchain.helper;
+    let clang_path = toolchain.clang;
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("answer.c");
     let bitcode = temp.path().join("answer.bc");
