@@ -24,11 +24,11 @@ fn main() {
             };
             ExportSymbol {
                 symbol: if shape == "aliases" {
-                    Some(format!("_function_{:08x}@8", i / 2))
+                    Some(format!("_function_{:08x}@8", i / 2).into())
                 } else {
-                    (shape == "decorated").then(|| format!("_{name}@8"))
+                    (shape == "decorated").then(|| format!("_{name}@8").into())
                 },
-                name,
+                name: name.into(),
                 ordinal: i as u16,
                 explicit_ordinal: i % 3 == 0,
                 is_data: i % 7 == 0,
@@ -49,14 +49,14 @@ fn main() {
     };
     let run = |input: &[ExportSymbol]| {
         if mode.starts_with("dll") {
-            dll_import_library(machine, "example.dll", input)
+            dll_import_library(machine, b"example.dll", input)
         } else if mode.starts_with("msvc") {
-            lld_link_import_library(machine, "example.dll", input, false)
+            lld_link_import_library(machine, b"example.dll", input, false)
         } else if mode.starts_with("mingw") {
-            lld_link_import_library(machine, "example.dll", input, true)
+            lld_link_import_library(machine, b"example.dll", input, true)
         } else {
             assert!(mode.starts_with("gnu"));
-            import_library(machine, "example.dll", input)
+            import_library(machine, b"example.dll", input)
         }
         .unwrap()
     };

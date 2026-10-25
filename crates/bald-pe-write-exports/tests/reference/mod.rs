@@ -3,6 +3,7 @@
 //! ordinals.
 
 use anyhow::{Context, Result, bail};
+use bstr::{BStr, BString, ByteSlice};
 use rustc_hash::FxHashMap;
 
 use bald_coff::CoffObject;
@@ -13,12 +14,13 @@ use bald_pe_export_request::{AssignedExport, ExportRequest, collect_exports};
 use bald_pe_write_plan::Placement;
 
 use bald_pe_write_types::{
-    StdcallExports, find_mangle, kill_at, lld_decorated, msvc_decorated, undecorate_export,
+    StdcallExports, find_mangle_bytes as find_mangle, kill_at_bytes as kill_at, lld_decorated,
+    msvc_decorated, undecorate_export_bytes as undecorate_export,
 };
 
 #[derive(Clone, Copy)]
 pub struct ExportOptions<'a> {
-    pub requests: &'a [String],
+    pub requests: &'a [ExportRequest],
     pub all_symbols: bool,
     pub filter: bald_pe_auto_export::filter::AutoExportFilter<'a>,
     pub dll_name: &'a str,
@@ -33,7 +35,7 @@ pub struct ExportPlan {
     /// lld-link: each (name, target) of a request for another target that
     /// merging ignored. lld-link takes every export's target as a reference
     /// before it merges them, so this target must resolve too.
-    pub dropped: Vec<(String, String)>,
+    pub dropped: Vec<(BString, BString)>,
 }
 
 /// The export requests in order, directives first, each target decorated
@@ -67,10 +69,10 @@ pub fn collect(
         };
         for request in &mut requests[..msvc] {
             // Its import library names the member for the name as written.
-            if !request.name.starts_with('_') && !msvc_decorated(request.name.as_bytes()) {
+            if !request.name.starts_with(b"_") && !msvc_decorated(request.name.as_slice()) {
                 request.renames.get_or_insert_default().unprefixed = true;
             }
-            request.name = undecorate_export(&request.name).to_owned();
+            request.name = undecorate_export(&request.name).into();
         }
         decorate_targets(&mut requests[msvc..], objects, imports, true, opts.stdcall)?;
     } else if opts.stdcall.msvc {
@@ -159,8 +161,8 @@ fn merge_requests(
     requests: Vec<ExportRequest>,
     directives: usize,
     warnings: &mut Vec<String>,
-    dropped: &mut Vec<(String, String)>,
-) -> Result<FxHashMap<String, ExportRequest>> {
+    dropped: &mut Vec<(BString, BString)>,
+) -> Result<FxHashMap<BString, ExportRequest>> {
     let mut seen_directives = rustc_hash::FxHashSet::default();
     let requests: Vec<(ExportRequest, bool)> = requests
         .into_iter()
@@ -182,7 +184,7 @@ fn merge_requests(
             );
         }
     }
-    let mut merged: FxHashMap<String, (ExportRequest, bool)> = FxHashMap::default();
+    let mut merged: FxHashMap<BString, (ExportRequest, bool)> = FxHashMap::default();
     for (request, directive) in requests {
         // lld-link merges by the name the table lists: EXPORTAS's.
         let Some((previous, previous_directive)) = merged.get_mut(request.table_name()) else {
@@ -227,18 +229,18 @@ fn merge_gnu_requests(
     requests: Vec<ExportRequest>,
     directives: usize,
     mut warnings: Option<&mut Vec<String>>,
-) -> Result<FxHashMap<String, ExportRequest>> {
+) -> Result<FxHashMap<BString, ExportRequest>> {
     let mut requests: Vec<(usize, ExportRequest)> = requests.into_iter().enumerate().collect();
     // The `.def` file's and command line's first, each in its order.
     requests.sort_by_key(|&(index, _)| (index < directives, index));
     // GNU ld's key also holds the `== name` the table lists (none first),
     // which only the first of a name's entries keeps.
-    type Key = (String, String, Option<String>, i32);
+    type Key = (BString, BString, Option<BString>, i32);
     let mut entries: std::collections::BTreeMap<Key, ExportRequest> =
         std::collections::BTreeMap::new();
     for (_, request) in requests {
         let ordinal = request.ordinal.map_or(-1, i32::from);
-        let export_as = request.export_as().map(str::to_owned);
+        let export_as = request.export_as().map(BStr::to_owned);
         let key = (
             request.name.clone(),
             request.target.clone(),
@@ -247,7 +249,7 @@ fn merge_gnu_requests(
         );
         entries.entry(key).or_insert(request);
     }
-    let mut merged: FxHashMap<String, ExportRequest> = FxHashMap::default();
+    let mut merged: FxHashMap<BString, ExportRequest> = FxHashMap::default();
     for (_, request) in entries {
         let Some(first) = merged.get_mut(&request.name) else {
             merged.insert(request.name.clone(), request);
@@ -276,7 +278,7 @@ fn merge_gnu_requests(
 /// A request in `/EXPORT:` syntax, for diagnostics.
 fn spec(request: &ExportRequest) -> String {
     let mut spec = if request.name == request.target {
-        request.name.clone()
+        request.name.to_string()
     } else {
         format!("{}={}", request.name, request.target)
     };
@@ -303,7 +305,7 @@ fn spec(request: &ExportRequest) -> String {
 }
 
 fn add_all_symbols(
-    requests: &mut FxHashMap<String, ExportRequest>,
+    requests: &mut FxHashMap<BString, ExportRequest>,
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
     commons: &FxHashMap<&[u8], u64>,
@@ -362,10 +364,10 @@ fn add_all_symbols(
             let target = String::from_utf8_lossy(symbol_name).into_owned();
             let name = String::from_utf8_lossy(c_name).into_owned();
             requests
-                .entry(name.clone())
+                .entry(name.clone().into())
                 .or_insert_with(|| ExportRequest {
-                    target,
-                    name,
+                    target: target.into(),
+                    name: name.into(),
                     forwarder: false,
                     ordinal: None,
                     noname: false,
@@ -380,7 +382,7 @@ fn add_all_symbols(
 
 /// Match the listed-name ordinal contract repaired in 57035dc0.
 fn assign_ordinals(
-    requests: FxHashMap<String, ExportRequest>,
+    requests: FxHashMap<BString, ExportRequest>,
     gnu: bool,
     _by_table_name: bool,
 ) -> Result<Vec<AssignedExport>> {
@@ -496,7 +498,7 @@ fn decorate_targets(
                 .map(|s| object.symbol_name(s))
         })
         .chain(aliases.iter().map(|&(from, _)| from))
-        .chain(imports.iter().map(|import| import.name.as_bytes()))
+        .chain(imports.iter().map(|import| import.name.as_slice()))
         .chain(slots.iter().map(String::as_bytes))
         .collect();
     let exact: rustc_hash::FxHashSet<&[u8]> = defined.iter().copied().collect();
@@ -507,11 +509,11 @@ fn decorate_targets(
         // own spelling is defined (`_foo` is `__foo`).
         let as_written = !i386
             || if stdcall.msvc {
-                lld_decorated(request.target.as_bytes(), stdcall.mingw)
+                lld_decorated(request.target.as_slice(), stdcall.mingw)
             } else {
-                request.target.starts_with('@')
+                request.target.starts_with(b"@")
             };
-        if request.forwarder || (as_written && exact.contains(request.target.as_bytes())) {
+        if request.forwarder || (as_written && exact.contains(request.target.as_slice())) {
             continue;
         }
         // lld-link looks a decorated name up as it is, and finds no other.
@@ -519,7 +521,7 @@ fn decorate_targets(
             continue;
         }
         let symbol = if i386 && !as_written {
-            format!("_{}", request.target)
+            BString::from([b"_".as_slice(), request.target.as_slice()].concat())
         } else {
             request.target.clone()
         };
@@ -531,7 +533,7 @@ fn decorate_targets(
             .then(|| find_mangle(&symbol, i386, !stdcall.msvc, defined.iter().copied()))
             .flatten();
         if let Some(mangled) = mangled {
-            request.target = String::from_utf8_lossy(mangled).into_owned();
+            request.target = BString::from(mangled);
             if stdcall.msvc {
                 request.renames.get_or_insert_default().mangled_from = Some(symbol);
             }
@@ -546,19 +548,22 @@ fn decorate_targets(
 /// `--kill-at` exports each `name@N` (or fastcall `@name@N`) as `name`;
 /// `--add-stdcall-alias` exports it as both. Whether `--kill-at` renamed
 /// any.
-fn stdcall_names(requests: &mut FxHashMap<String, ExportRequest>, stdcall: StdcallExports) -> bool {
+fn stdcall_names(
+    requests: &mut FxHashMap<BString, ExportRequest>,
+    stdcall: StdcallExports,
+) -> bool {
     if !stdcall.kill_at && !stdcall.add_alias {
         return false;
     }
     // GNU ld kills the `@` of a `name == other` export's name, not of
     // `other`.
-    let decorated: Vec<String> = requests
+    let decorated: Vec<BString> = requests
         .keys()
         .filter(|name| kill_at(name).is_some())
         .cloned()
         .collect();
     for name in &decorated {
-        let plain = kill_at(name).expect("listed above").to_owned();
+        let plain = BString::from(kill_at(name).expect("listed above"));
         let request = if stdcall.kill_at {
             requests.remove(name).expect("listed above")
         } else {

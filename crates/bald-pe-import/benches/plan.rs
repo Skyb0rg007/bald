@@ -16,17 +16,18 @@ fn main() {
                 _ => i % 64,
             };
             Needed {
-                dll: format!("library_{dll:08x}.dll"),
+                dll: format!("library_{dll:08x}.dll").into(),
                 symbol: format!(
                     "__imp_symbol_{:08x}",
                     if shape == "ties" { i % 31 } else { i }
-                ),
+                )
+                .into(),
                 name: if i % 7 == 0 {
-                    String::new()
+                    String::new().into()
                 } else if shape == "long" {
-                    format!("{}function_{i:08x}", "Namespace".repeat(24))
+                    format!("{}function_{i:08x}", "Namespace".repeat(24)).into()
                 } else {
-                    format!("function_{i:08x}")
+                    format!("function_{i:08x}").into()
                 },
                 hint: i as u16,
                 by_ordinal: i % 7 == 0,

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bstr.workspace = true
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-layout-sequence = { path = "../bald-layout-sequence" }
 bald-pe-symbol-events = { path = "../bald-pe-symbol-events" }

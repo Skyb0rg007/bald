@@ -91,7 +91,7 @@ impl<'a> Plan<'a> {
                 .definitions
                 .get(indirect.as_bytes())
                 .map(|d| d.rva)
-                .or_else(|| imports.slots.get(name).copied())
+                .or_else(|| imports.slots.get(name.as_bytes()).copied())
                 .context("auto-import has no IAT slot")?;
             let mut found = None;
             for descriptor in descriptors.as_chunks::<20>().0 {

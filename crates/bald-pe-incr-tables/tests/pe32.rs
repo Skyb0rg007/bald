@@ -4,12 +4,12 @@ use bald_pe_incr_tables::imports::{Added, directory};
 fn pe32_imports_use_four_byte_name_and_ordinal_entries() {
     let added = [
         Added {
-            dll: "a.dll",
-            name: Some("F"),
+            dll: b"a.dll",
+            name: Some(b"F"),
             hint: 5,
         },
         Added {
-            dll: "a.dll",
+            dll: b"a.dll",
             name: None,
             hint: 9,
         },

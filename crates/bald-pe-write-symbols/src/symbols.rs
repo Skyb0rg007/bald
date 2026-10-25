@@ -141,11 +141,11 @@ pub fn constant_import_aliases<'a>(
 ) {
     for import in imports {
         if import.import_type != bald_coff_archive::IMPORT_TYPE_CONST
-            || defined.contains_key(import.name.as_bytes())
+            || defined.contains_key(import.name.as_slice())
         {
             continue;
         }
-        let name: &'a [u8] = Box::leak(import.name.as_bytes().into());
+        let name: &'a [u8] = Box::leak(import.name.as_slice().into());
         let slot: &'a [u8] = Box::leak([b"__imp_", name].concat().into_boxed_slice());
         alternate_by_source.insert(name, slot);
     }
@@ -224,7 +224,7 @@ fn one_hop_alternate_names<'a>(
     // A data import defines only its `__imp_` name.
     let imported: FxHashSet<Vec<u8>> = (one_hop.imports.iter())
         .flat_map(|import| {
-            let name = import.name.as_bytes();
+            let name = import.name.as_slice();
             let code = import.import_type == bald_coff_archive::IMPORT_TYPE_CODE;
             [
                 code.then(|| name.to_vec()),

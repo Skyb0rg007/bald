@@ -1,6 +1,7 @@
 //! Shared PE32/PE32+ writer options, layouts, symbol roots and import plans.
 
 use bald_pe_guid::{GuidHash, GuidImports};
+use bstr::BString;
 
 pub mod image_base;
 use bald_pe_names::names;
@@ -188,8 +189,8 @@ pub type ArchiveIndex = (String, [u8; 16], Vec<(u64, u64)>);
 /// ordinal when `None`), the hint or ordinal, and the import library.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ImportSpec {
-    pub dll: String,
-    pub name: Option<String>,
+    pub dll: BString,
+    pub name: Option<BString>,
     pub hint: u16,
     pub library: String,
 }
@@ -364,13 +365,13 @@ pub struct PeOptions {
     pub version_script: Option<bald_version_script::VersionScript>,
     pub no_default_excludes: bool,
     /// Explicit `/EXPORT:` specifications supplied by the command line.
-    pub exports: Vec<String>,
+    pub exports: Vec<bald_pe_export_request::ExportRequest>,
     pub large_address_aware: bool,
     pub allow_multiple_definition: bool,
     /// Build a DLL (`-shared` / `/dll`): IMAGE_FILE_DLL, an export table, and
     /// an optional (possibly empty) entry point.
     pub dll: bool,
-    pub dll_name: String,
+    pub dll_name: BString,
     /// Each object's name as the link map shows it; `Some` requests a map:
     /// lld-link's `/LLDMAP` (`lld_map`), its link.exe-style `/MAP`
     /// (`msvc_map`), or both.
@@ -514,9 +515,9 @@ pub fn codeview_guid_and_digests(
     for import in imports {
         import_hash.record([
             import.machine.to_le_bytes().as_slice(),
-            import.dll.as_bytes(),
-            import.name.as_bytes(),
-            import.import_name.as_bytes(),
+            import.dll.as_slice(),
+            import.name.as_slice(),
+            import.import_name.as_slice(),
             import.import_type.to_le_bytes().as_slice(),
             import.name_type.to_le_bytes().as_slice(),
             import.ordinal_or_hint.to_le_bytes().as_slice(),
@@ -640,11 +641,11 @@ pub struct ImportSelection<'a> {
     pub alternate_names: &'a FxHashMap<&'a [u8], &'a [u8]>,
     pub defined: &'a names::NameMap<'a, ()>,
     pub coff_weak: &'a FxHashMap<&'a [u8], &'a [u8]>,
-    pub available: &'a FxHashMap<&'a str, &'a ShortImport>,
+    pub available: &'a FxHashMap<&'a [u8], &'a ShortImport>,
     pub needed: &'a mut Vec<import::Needed>,
-    pub needed_seen: &'a mut FxHashSet<String>,
-    pub thunk_symbols: &'a mut Vec<String>,
-    pub thunk_seen: &'a mut FxHashSet<String>,
+    pub needed_seen: &'a mut FxHashSet<BString>,
+    pub thunk_symbols: &'a mut Vec<BString>,
+    pub thunk_seen: &'a mut FxHashSet<BString>,
 }
 
 pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
@@ -659,10 +660,8 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
             current = next;
             continue;
         }
-        let Ok(symbol) = std::str::from_utf8(current) else {
-            return false;
-        };
-        let (base, slot, import) = match symbol.strip_prefix("__imp_") {
+        let symbol = current;
+        let (base, slot, import) = match symbol.strip_prefix(b"__imp_") {
             Some(base) => match selection.available.get(base) {
                 Some(import) => (base, true, Some(import)),
                 None => (symbol, false, selection.available.get(symbol)),
@@ -671,10 +670,10 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
         };
         if let Some(import) = import {
             if !selection.needed_seen.contains(base) {
-                selection.needed_seen.insert(base.to_string());
+                selection.needed_seen.insert(BString::from(base));
                 selection.needed.push(import::Needed {
                     dll: import.dll.clone(),
-                    symbol: base.to_string(),
+                    symbol: BString::from(base),
                     name: import.import_name.clone(),
                     hint: import.ordinal_or_hint,
                     by_ordinal: import.name_type == IMPORT_NAME_ORDINAL,
@@ -687,8 +686,8 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
                 && import.import_type == IMPORT_TYPE_CODE
                 && !selection.thunk_seen.contains(base)
             {
-                selection.thunk_seen.insert(base.to_string());
-                selection.thunk_symbols.push(base.to_string());
+                selection.thunk_seen.insert(BString::from(base));
+                selection.thunk_symbols.push(BString::from(base));
             }
             return true;
         }

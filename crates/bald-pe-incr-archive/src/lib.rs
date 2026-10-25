@@ -275,7 +275,7 @@ fn import_candidates(
             if import.import_type != bald_coff_archive::IMPORT_TYPE_DATA
                 || delay_load
                     .iter()
-                    .any(|dll| dll.eq_ignore_ascii_case(&import.dll))
+                    .any(|dll| dll.as_bytes().eq_ignore_ascii_case(&import.dll))
             {
                 continue;
             }
@@ -301,12 +301,12 @@ fn import_candidates(
         };
         let delayed = delay_load
             .iter()
-            .any(|dll| dll.eq_ignore_ascii_case(&import.dll));
+            .any(|dll| dll.as_bytes().eq_ignore_ascii_case(&import.dll));
         // A CODE export can itself begin with __imp_. The short import's
         // exact advertised names determine the role, not its spelling prefix.
-        let slot = if name == import.name.as_bytes() {
+        let slot = if name == import.name.as_slice() {
             false
-        } else if name.strip_prefix(b"__imp_") == Some(import.name.as_bytes()) {
+        } else if name.strip_prefix(b"__imp_") == Some(import.name.as_slice()) {
             true
         } else {
             continue;
@@ -428,7 +428,7 @@ mod tests {
         let exports: Vec<bald_pe_write_types::ExportSymbol> = (0..40)
             .map(|i| bald_pe_write_types::ExportSymbol {
                 symbol: None,
-                name: format!("function_{i}"),
+                name: format!("function_{i}").into(),
                 ordinal: i + 1,
                 explicit_ordinal: false,
                 is_data: i % 7 == 0,
@@ -441,7 +441,7 @@ mod tests {
             .collect();
         let mut data = bald_pe_implib::import_library(
             bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
-            "example.dll",
+            b"example.dll",
             &exports,
         )
         .unwrap();
@@ -534,7 +534,7 @@ mod tests {
         };
         let data = bald_pe_implib::import_library(
             bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
-            "provider.dll",
+            b"provider.dll",
             &[export],
         )
         .unwrap();

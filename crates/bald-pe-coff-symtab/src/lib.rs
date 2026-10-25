@@ -13,6 +13,7 @@ use bald_coff_types::{
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, OutSec, Placement};
 use bald_pe_write_types::OutputSectionId;
+use bstr::BString;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
@@ -32,8 +33,8 @@ pub struct Inputs<'a> {
     pub definitions: &'a NameMap<'a, Def>,
     pub absolutes: &'a FxHashMap<&'a [u8], u64>,
     /// Import address slots (`__imp_NAME`) and jump thunks (`NAME`) by name.
-    pub import_slots: &'a FxHashMap<String, u64>,
-    pub import_thunks: &'a FxHashMap<String, u64>,
+    pub import_slots: &'a FxHashMap<BString, u64>,
+    pub import_thunks: &'a FxHashMap<BString, u64>,
     /// Whether to list symbols, or only hold long section names.
     pub symbols: bool,
     /// lld-link's table: the linker's own symbols only where an input
@@ -266,12 +267,12 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
         place(Cow::Borrowed(name), definition.rva, Some(definition.out), 0);
     }
     for (name, &rva) in inputs.import_thunks {
-        if !listed.contains(name.as_bytes()) && !inputs.definitions.contains_key(name.as_bytes()) {
-            place(Cow::Borrowed(name.as_bytes()), rva, None, FUNCTION);
+        if !listed.contains(name.as_slice()) && !inputs.definitions.contains_key(name.as_slice()) {
+            place(Cow::Borrowed(name.as_slice()), rva, None, FUNCTION);
         }
     }
     for (name, &rva) in inputs.import_slots {
-        let slot = [b"__imp_".as_slice(), name.as_bytes()].concat();
+        let slot = [b"__imp_".as_slice(), name.as_slice()].concat();
         if !listed.contains(slot.as_slice()) && !inputs.definitions.contains_key(&slot) {
             place(Cow::Owned(slot), rva, None, 0);
         }

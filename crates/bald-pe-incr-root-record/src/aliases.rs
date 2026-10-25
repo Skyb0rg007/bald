@@ -58,11 +58,10 @@ fn direct(inputs: &Inputs<'_, '_>, name: &[u8]) -> Option<Direct> {
     if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
         return Some(Direct::Fixed);
     }
-    if let Ok(text) = std::str::from_utf8(name)
-        && (inputs.import_thunks.contains_key(text)
-            || text
-                .strip_prefix("__imp_")
-                .is_some_and(|n| inputs.import_slots.contains_key(n)))
+    if inputs.import_thunks.contains_key(name)
+        || name
+            .strip_prefix(b"__imp_")
+            .is_some_and(|n| inputs.import_slots.contains_key(n))
     {
         return Some(Direct::Provider(name_key(name)));
     }

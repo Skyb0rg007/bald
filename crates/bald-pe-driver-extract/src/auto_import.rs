@@ -43,12 +43,12 @@ impl Aliases {
         let data_imports: FxHashSet<_> = imports
             .iter()
             .filter(|i| i.import_type == coff_archive::IMPORT_TYPE_DATA)
-            .map(|i| i.name.as_bytes())
+            .map(|i| i.name.as_slice())
             .collect();
         let code_imports: FxHashSet<_> = imports
             .iter()
             .filter(|i| i.import_type == coff_archive::IMPORT_TYPE_CODE)
-            .map(|i| i.name.as_bytes())
+            .map(|i| i.name.as_slice())
             .collect();
         let mut directives = Vec::new();
         let candidates = objects

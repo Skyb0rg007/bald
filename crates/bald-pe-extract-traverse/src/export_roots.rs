@@ -1,7 +1,7 @@
 //! Decorated export roots activated only after ordinary extraction stalls.
 use bald_archive_extract::IdState;
 use bald_pe_extract_types::{ExportRoots, names::ArchiveNames};
-use bald_pe_write_types::{find_mangle, lld_decorated};
+use bald_pe_write_types::{find_mangle_bytes as find_mangle, lld_decorated};
 use rustc_hash::FxHashSet;
 
 pub(super) struct Candidates<'a, 'data> {
@@ -77,7 +77,7 @@ pub(super) fn activate(
             let mut definitions: Vec<_> = names.iter().filter(|&(id, _)| known(id)).collect();
             definitions.sort_unstable_by_key(|&(id, _)| id);
             if let Some(symbol) = find_mangle(
-                &String::from_utf8_lossy(&symbol),
+                &symbol,
                 options.i386,
                 !options.msvc,
                 definitions.iter().map(|&(_, name)| name),

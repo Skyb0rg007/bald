@@ -13,7 +13,7 @@ pub struct LoadedInputs<'link> {
     pub thin_paths: Vec<PathBuf>,
     pub resource_paths: Vec<PathBuf>,
     pub module_definition: Option<ModuleDefinition>,
-    pub explicit_exports: Vec<String>,
+    pub explicit_exports: Vec<bald_pe_export_request::ExportRequest>,
     pub auto_import_names: Vec<String>,
     /// lld-link's inferred subsystem, when the command line gave none and
     /// the entry functions decide it.

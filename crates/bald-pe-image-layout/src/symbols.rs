@@ -5,6 +5,7 @@ use bald_pe_names::names::NameMap;
 use bald_pe_symbol_events::Definition;
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
+use bstr::BString;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -36,8 +37,8 @@ impl<'a> Symbols<'a> {
 
 pub struct ImportAddresses {
     pub idata_rva: u64,
-    pub slots: FxHashMap<String, u64>,
-    pub thunks: FxHashMap<String, u64>,
+    pub slots: FxHashMap<BString, u64>,
+    pub thunks: FxHashMap<BString, u64>,
 }
 
 pub fn resolve<'a>(
@@ -400,7 +401,7 @@ pub fn import_addresses(prepared: &Prepared<'_>) -> ImportAddresses {
         .idata_section
         .map(|section| prepared.outsecs[section.id().index()].rva)
         .unwrap_or(0);
-    let mut slots: FxHashMap<String, u64> = prepared
+    let mut slots: FxHashMap<BString, u64> = prepared
         .idata_plan
         .slot_off
         .iter()

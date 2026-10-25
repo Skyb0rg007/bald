@@ -337,8 +337,8 @@ pub fn load<'link>(
                     imports
                         .exports
                         .iter()
-                        .filter(|name| !name.contains('@'))
-                        .map(|name| format!("_{name}").into_bytes()),
+                        .filter(|name| !name.contains(&b'@'))
+                        .map(|name| [b"_".as_slice(), name.as_slice()].concat()),
                 );
                 let archive = input_context.storage().retain(imports.archive).as_slice();
                 dlls.push((imports.name, path, archive));
@@ -550,9 +550,13 @@ pub fn load<'link>(
         }
     }
     timer.phase("pe-load");
-    let mut explicit_exports = pe_args.exports.clone();
-    if let Some(definition) = &module_definition {
-        explicit_exports.extend(definition.exports.iter().cloned());
+    let mut explicit_exports = pe_args
+        .exports
+        .iter()
+        .map(|value| bald_pe_export_request::parse_export(value.as_bytes(), "command line"))
+        .collect::<Result<Vec<_>>>()?;
+    if let Some(definition) = &mut module_definition {
+        explicit_exports.append(&mut definition.exports);
     }
     // Default-library discovery can revisit extraction. Thin members are real
     // inputs: stage each path once and retain the same bytes for every round.

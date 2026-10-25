@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 /// members, the `//` long-name table when the DLL's name does not fit the
 /// 16-byte header field, then the members.
 pub fn write(
-    dll_name: &str,
+    dll_name: &[u8],
     members: &[Vec<u8>],
     index_symbols: &[(Vec<u8>, usize)],
 ) -> Result<Vec<u8>> {
@@ -18,7 +18,7 @@ pub fn write(
 /// themselves rather than for the DLL: object files an import library
 /// carries whole, as GNU ld's `--exclude-modules-for-implib` adds them.
 pub fn write_named(
-    dll_name: &str,
+    dll_name: &[u8],
     members: &[Vec<u8>],
     names: &[(usize, String)],
     index_symbols: &[(Vec<u8>, usize)],
@@ -43,20 +43,20 @@ pub fn write_named(
     // table's terminator must follow the DLL's imports. A name longer than
     // the header's 15 bytes and its `/` lives in the `//` table instead.
     let mut long_names = Vec::new();
-    let mut header_name = |name: &str| {
+    let mut header_name = |name: &[u8]| {
         if name.len() < 16 {
-            format!("{name}/")
+            [name, b"/"].concat()
         } else {
             let at = format!("/{}", long_names.len());
-            long_names.extend_from_slice(name.as_bytes());
+            long_names.extend_from_slice(name);
             long_names.push(0);
-            at
+            at.into_bytes()
         }
     };
     let member_name = header_name(dll_name);
-    let mut own_names: Vec<(usize, String)> = names
+    let mut own_names: Vec<(usize, Vec<u8>)> = names
         .iter()
-        .map(|(index, name)| (*index, header_name(name)))
+        .map(|(index, name)| (*index, header_name(name.as_bytes())))
         .collect();
     // Encode in input order to preserve the long-name table's offsets. A stable
     // sort then keeps the first override for duplicates while allowing one scan.
@@ -137,7 +137,7 @@ pub fn write_named(
     Ok(out)
 }
 
-fn push_member(out: &mut Vec<u8>, name: &str, body: &[u8], file: bool) -> Result<()> {
+fn push_member(out: &mut Vec<u8>, name: impl AsRef<[u8]>, body: &[u8], file: bool) -> Result<()> {
     push_header(out, name, body.len(), file)?;
     out.extend_from_slice(body);
     push_padding(out, body.len());
@@ -150,9 +150,9 @@ fn push_padding(out: &mut Vec<u8>, size: usize) {
     }
 }
 
-fn push_header(out: &mut Vec<u8>, name: &str, size: usize, file: bool) -> Result<()> {
+fn push_header(out: &mut Vec<u8>, name: impl AsRef<[u8]>, size: usize, file: bool) -> Result<()> {
     let mut header = [b' '; 60];
-    let name = name.as_bytes();
+    let name = name.as_ref();
     header[..name.len().min(16)].copy_from_slice(&name[..name.len().min(16)]);
     // Date, user and group 0; an import member's mode 644, as llvm-lib's.
     // The `//` table leaves them blank.

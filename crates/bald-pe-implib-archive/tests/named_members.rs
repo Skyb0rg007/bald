@@ -41,7 +41,7 @@ fn named_archives_match_frozen_writer() {
                 names.push((usize::MAX, "ignored_long_object_name.o".into()));
                 for dll in ["t.dll", "a_library_with_a_long_name.dll"] {
                     let expected = reference::write_named(dll, &members, &names, &symbols).unwrap();
-                    let actual = write_named(dll, &members, &names, &symbols).unwrap();
+                    let actual = write_named(dll.as_bytes(), &members, &names, &symbols).unwrap();
                     assert_eq!(
                         actual, expected,
                         "count={count}, named={named}, order={order}, dll={dll}"
@@ -50,7 +50,7 @@ fn named_archives_match_frozen_writer() {
             }
         }
         assert_eq!(
-            write("t.dll", &members, &symbols).unwrap(),
+            write(b"t.dll", &members, &symbols).unwrap(),
             reference::write("t.dll", &members, &symbols).unwrap()
         );
     }
@@ -61,7 +61,7 @@ fn indexed_member_number_limit_keeps_its_error() {
     let members = vec![Vec::new(); 65536];
     let symbols = vec![(b"last".to_vec(), 65535)];
     let names = vec![(65535, "last_object.o".into())];
-    let error = write_named("t.dll", &members, &names, &symbols).unwrap_err();
+    let error = write_named(b"t.dll", &members, &names, &symbols).unwrap_err();
     let expected = reference::write_named("t.dll", &members, &names, &symbols).unwrap_err();
     assert_eq!(error.to_string(), expected.to_string());
     assert!(error.downcast_ref::<std::num::TryFromIntError>().is_some());
@@ -103,7 +103,7 @@ fn index_payloads_preserve_padding_sort_stability_and_member_offsets() {
                 }
                 for dll in ["x.dll", "long_library_name.dll"] {
                     assert_eq!(
-                        write(dll, &members, &symbols).unwrap(),
+                        write(dll.as_bytes(), &members, &symbols).unwrap(),
                         reference::write(dll, &members, &symbols).unwrap()
                     );
                 }
@@ -123,7 +123,7 @@ fn unreferenced_members_above_the_u16_limit_remain_valid() {
         ],
     ] {
         assert_eq!(
-            write("x.dll", &members, &symbols).unwrap(),
+            write(b"x.dll", &members, &symbols).unwrap(),
             reference::write("x.dll", &members, &symbols).unwrap()
         );
     }
@@ -137,7 +137,7 @@ fn invalid_offsets_still_panic_before_member_number_errors() {
             (b"number_overflow".to_vec(), 65535),
             (b"invalid".to_vec(), invalid),
         ];
-        assert!(std::panic::catch_unwind(|| write("x.dll", &members, &symbols)).is_err());
+        assert!(std::panic::catch_unwind(|| write(b"x.dll", &members, &symbols)).is_err());
         assert!(
             std::panic::catch_unwind(|| reference::write("x.dll", &members, &symbols)).is_err()
         );

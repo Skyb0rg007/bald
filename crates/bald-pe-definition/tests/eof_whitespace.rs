@@ -1,3 +1,4 @@
+mod common;
 use bald_pe_definition::parse_module_definition;
 
 #[test]
@@ -9,7 +10,7 @@ fn llvm_trims_file_ending_whitespace_without_rewriting_interior_names() {
         "EXPORTS\na\u{c}\u{b}\n",
     ] {
         let def = parse_module_definition("end.def", text.as_bytes(), false).unwrap();
-        assert_eq!(def.exports, ["a"], "{text:?}");
+        assert_eq!(common::specs(&def.exports), ["a"], "{text:?}");
     }
     for text in [
         "EXPORTS\na=foo\u{c}\n",
@@ -17,7 +18,7 @@ fn llvm_trims_file_ending_whitespace_without_rewriting_interior_names() {
         "EXPORTS\na=foo\u{c}\r\n",
     ] {
         let def = parse_module_definition("end.def", text.as_bytes(), false).unwrap();
-        assert_eq!(def.exports, ["a=foo"], "{text:?}");
+        assert_eq!(common::specs(&def.exports), ["a=foo"], "{text:?}");
     }
     for (text, expected) in [
         ("EXPORTS\n\"a\u{c}\"=foo\n", "a\u{c}=foo"),
@@ -28,6 +29,6 @@ fn llvm_trims_file_ending_whitespace_without_rewriting_interior_names() {
         ("EXPORTS\na=foo\u{c}\nSTACKSIZE 8192\n", "a=foo\u{c}"),
     ] {
         let def = parse_module_definition("end.def", text.as_bytes(), false).unwrap();
-        assert_eq!(def.exports, [expected], "{text:?}");
+        assert_eq!(common::specs(&def.exports), [expected], "{text:?}");
     }
 }

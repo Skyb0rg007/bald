@@ -23,7 +23,7 @@ fn requests(count: usize, length: usize, shape: &str) -> Vec<ExportRequest> {
 fn fingerprint(plan: &ExportPlan) -> u64 {
     let mut hash = 0u64;
     for entry in &plan.requests {
-        for byte in entry.name.bytes().chain(entry.target.bytes()) {
+        for byte in entry.name.iter().chain(entry.target.iter()).copied() {
             hash = hash.wrapping_mul(31).wrapping_add(u64::from(byte));
         }
         hash = hash.wrapping_mul(31).wrapping_add(u64::from(entry.ordinal));
@@ -56,13 +56,13 @@ fn main() {
             input.swap(i, state as usize % (i + 1));
         }
     }
-    let command_line = vec![String::new(); count / 2];
+    let command_line: Vec<_> = input.iter().take(count / 2).cloned().collect();
     let commons = FxHashMap::default();
     let opts = ExportOptions {
         requests: &command_line,
         all_symbols: false,
         filter: Default::default(),
-        dll_name: "audit.dll",
+        dll_name: b"audit.dll",
         stdcall: StdcallExports {
             msvc: parts[1] == "msvc",
             ..Default::default()

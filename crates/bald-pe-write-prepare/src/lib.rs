@@ -1,5 +1,6 @@
 //! Input-section planning for the PE image writer.
 
+use bstr::{BString, ByteSlice};
 pub mod data_crcs;
 pub mod synthetics;
 
@@ -59,7 +60,7 @@ pub struct Prepared<'a> {
     pub common_spans: Vec<(u64, u64)>,
     pub forced_symbols: Vec<&'a [u8]>,
     pub forced_imports: FxHashSet<&'a [u8]>,
-    pub thunk_syms: Vec<String>,
+    pub thunk_syms: Vec<BString>,
     pub idata_plan: import::Idata,
     pub delay_plan: import::delay::Plan,
     pub delay_layout: Option<DelayLayout>,
@@ -67,7 +68,7 @@ pub struct Prepared<'a> {
     pub export_requests: Vec<AssignedExport>,
     /// lld-link's: the export requests merging ignored whose other targets
     /// must resolve too (`bald_pe_write_exports::ExportPlan::dropped`).
-    pub dropped_exports: Vec<(String, String)>,
+    pub dropped_exports: Vec<(BString, BString)>,
     pub edata_plan: Option<export::Edata>,
     pub thunk_base: u64,
     pub text_idx: Option<OutputSectionId>,
@@ -312,7 +313,7 @@ pub fn prepare_timed<'a>(
     // become absolute zero, which an ARM64 branch reaches through a thunk.
     let force_unresolved = opts.synthetics.force_unresolved && arm64;
     let thunk_names: FxHashSet<&[u8]> = if force_unresolved {
-        imports.thunk_syms.iter().map(String::as_bytes).collect()
+        imports.thunk_syms.iter().map(|s| s.as_slice()).collect()
     } else {
         FxHashSet::default()
     };

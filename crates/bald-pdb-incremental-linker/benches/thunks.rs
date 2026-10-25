@@ -54,7 +54,7 @@ fn main() {
                     ),
                     library: format!("library_{index}.lib"),
                     thunk: ImportThunk {
-                        name: format!("function_{i}"),
+                        name: format!("function_{i}").into_bytes(),
                         section: 1,
                         offset: (i * 8) as u32,
                         size: 6,
