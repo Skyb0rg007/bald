@@ -114,7 +114,8 @@ class NativeScripts(Audit):
         for flavor in ['bald', 'ld.lld']:
             for name in ['ascii.o', 'unicode\u00e9.o']:
                 (self.root / name).write_bytes(self.objects[11].read_bytes())
-                self.source.write_text('INPUT(entry.o "' + name + '")\n')
+                self.source.write_text('INPUT(entry.o "' + name + '")\n'
+                    'SECTIONS { . = 0x400000; .text : { *(.text) } }\n')
                 self.check_link(flavor, 11)
                 result, _ = self.link(flavor, [], ['--section-start=.text=0x400000', '-T', self.source], warm=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
