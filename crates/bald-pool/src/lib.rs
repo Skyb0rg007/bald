@@ -488,6 +488,8 @@ where
 
 /// A single process-lifetime worker runs on the caller without a handoff.
 /// Pools priced at most one MiB with up to eight workers recruit the caller.
+/// Teams of four to eight also recruit it through four MiB, amortizing startup
+/// over enough lanes without changing the two- and three-worker handoff.
 /// Embedded links need a removable registry; wider pools retain their workers.
 /// A caller already in Rayon must not replace its existing thread-local state.
 /// Larger, wider or unpriced links retain dedicated workers and their local heaps.
@@ -497,8 +499,10 @@ pub fn build_for_link(
     input_bytes: Option<u64>,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let workers = builder.get_num_threads();
+    let caller_bytes = if workers >= 4 { 4 << 20 } else { 1 << 20 };
     let use_caller = one_shot
-        && (workers == 1 || (workers <= 8 && input_bytes.is_some_and(|bytes| bytes <= 1 << 20)));
+        && (workers == 1
+            || (workers <= 8 && input_bytes.is_some_and(|bytes| bytes <= caller_bytes)));
     build_seeded(builder, None, use_caller, StartupWait::Backoff)
 }
 
@@ -683,7 +687,7 @@ mod tests {
                             worker_starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         }),
                     true,
-                    Some(1 << 20),
+                    Some(if workers >= 4 { 4 << 20 } else { 1 << 20 }),
                 )
                 .unwrap();
                 assert_eq!(pool.current_num_threads(), workers);
@@ -744,9 +748,18 @@ mod tests {
     #[test]
     fn larger_or_unpriced_parallel_links_keep_dedicated_workers() {
         let caller = std::thread::current().id();
-        for bytes in [Some((1 << 20) + 1), Some(2 << 30), None] {
-            let pool = build_for_link(rayon::ThreadPoolBuilder::new().num_threads(2), true, bytes)
-                .unwrap();
+        for (workers, bytes) in [
+            (2, Some((1 << 20) + 1)),
+            (4, Some((4 << 20) + 1)),
+            (8, Some(2 << 30)),
+            (4, None),
+        ] {
+            let pool = build_for_link(
+                rayon::ThreadPoolBuilder::new().num_threads(workers),
+                true,
+                bytes,
+            )
+            .unwrap();
             assert_ne!(pool.install(|| std::thread::current().id()), caller);
             drop(pool);
             assert_eq!(rayon::current_thread_index(), None);
