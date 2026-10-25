@@ -11,6 +11,19 @@ fn leb(bytes: &[u8], cursor: &mut usize) -> Option<()> {
     }
     None
 }
+fn length(bytes: &[u8], cursor: &mut usize) -> Option<usize> {
+    let mut value = 0usize;
+    for shift in (0..70).step_by(7) {
+        let byte = *bytes.get(*cursor)?;
+        *cursor += 1;
+        let scale = 1usize.checked_shl(shift)?;
+        value = value.checked_add(usize::from(byte & 0x7f).checked_mul(scale)?)?;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
 /// The encoding byte and pointer field of a 64-bit absolute personality.
 /// This reads only CIEs, and accepts the same version 1/3 augmentation forms
 /// as the existing .eh_frame reader. Other encodings retain their own path.
@@ -28,27 +41,39 @@ pub fn absolute(cie: &[u8]) -> Option<(usize, usize)> {
     leb(cie, &mut cursor)?;
     leb(cie, &mut cursor)?;
     if version == 1 {
+        cie.get(cursor)?;
         cursor += 1;
     } else {
         leb(cie, &mut cursor)?;
     }
     let sized = augmentation.first() == Some(&b'z');
-    if sized {
-        leb(cie, &mut cursor)?;
-    }
+    let bounded = if sized {
+        let size = length(cie, &mut cursor)?;
+        cie.get(..cursor.checked_add(size)?)?
+    } else {
+        cie
+    };
+    let mut personality = None;
     for &code in &augmentation[usize::from(sized)..] {
         match code {
-            b'L' | b'R' => cursor += 1,
+            b'L' | b'R' => {
+                bounded.get(cursor)?;
+                cursor += 1;
+            }
             b'S' | b'B' | b'G' => {}
             b'P' => {
-                let encoding = *cie.get(cursor)?;
-                cie.get(cursor + 1..cursor + 9)?;
-                return matches!(encoding, 0 | 4).then_some((cursor, cursor + 1));
+                let encoding = *bounded.get(cursor)?;
+                if !matches!(encoding, 0 | 4) {
+                    return None;
+                }
+                bounded.get(cursor + 1..cursor + 9)?;
+                personality.get_or_insert((cursor, cursor + 1));
+                cursor += 9;
             }
             _ => return None,
         }
     }
-    None
+    personality
 }
 /// Sorted input coordinates, built once for a section's scan.
 pub fn fields(section: &[u8], big: bool) -> Vec<(usize, usize)> {
