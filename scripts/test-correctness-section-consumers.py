@@ -8,7 +8,15 @@ import tempfile
 
 
 def run(args):
-    return subprocess.run(list(map(str, args)), capture_output=True, timeout=120)
+    result = subprocess.run(list(map(str, args)), capture_output=True, timeout=120)
+    tool = Path(str(args[0]))
+    if result.returncode == 0 and tool.name in ('ld', 'ld.lld') and tool.is_symlink():
+        out = Path(str(args[args.index('-o') + 1]))
+        before = out.read_bytes()
+        repeated = subprocess.run(list(map(str, args)), capture_output=True, timeout=120)
+        assert repeated.returncode == 0, repeated.stderr
+        assert out.read_bytes() == before, 'unchanged retained link changed output'
+    return result
 
 
 def section(path, name):
@@ -61,7 +69,7 @@ def main():
         assert run(['clang', '-c', work / 'entry.s', '-o', work / 'entry.o']).returncode == 0
         count = 0
         # Reuse each output/cache path while changing the script and personality.
-        for vma in [0x400000, 0x600000, 0]:
+        for vma in [0x400000, 0x800000, 0]:
             for offset in [0, 1, 7]:
                 for expr in ['start ? 11 : 22', '. ? 11 : 22', 'ADDR(.text) ? 11 : 22', '(start ? 1 : 0) ? 11 : 22', 'ALIGN(start)', 'ALIGN(., start)', 'ALIGN(ABSOLUTE(start))']:
                     script = f'SECTIONS {{ . = {vma}; .text : {{ start = .; . += {offset}; chosen = {expr}; *(.text) }} }}'
@@ -88,6 +96,19 @@ def main():
                     if r.returncode:
                         assert not out.exists()
                 assert results[0] == results[1], (vma, expr, results)
+                count += 1
+        for mode, linker in [('ld', 'ld'), ('ld.lld', reference)]:
+            for expr in ['ALIGN(0)', 'ALIGN(1)', 'ALIGN(3)', 'ALIGN(16)', 'ALIGN(0,0)', 'ALIGN(0,3)', 'ALIGN(.,3)', 'ALIGN(start)', 'ALIGN(.,start)']:
+                (work / 'layout.ld').write_text(f'SECTIONS {{ .text 0x600000 : {{ start = .; . += 1; chosen = {expr}; *(.text) }} }}')
+                results = []
+                for tool, name in [(work / mode, 'candidate'), (linker, 'reference')]:
+                    out = work / name
+                    out.unlink(missing_ok=True)
+                    r = run([tool, '-T', work / 'layout.ld', work / 'entry.o', '-o', out])
+                    results.append((r.returncode == 0, symbols(out).get('chosen') if r.returncode == 0 else None))
+                    if r.returncode:
+                        assert not out.exists()
+                assert results[0] == results[1], (mode, expr, results)
                 count += 1
         for mode, linker in [('ld', 'ld'), ('ld.lld', reference)]:
             for text in ['', 'abc', r'a\400b', r'a\401b', r'a\477b', r'a\500b', r'a\600b', r'a\777b', r'a\7777b', r'a\377b', r'a\378b', r'a\000b', r'a\1234b', r'a\nb']:

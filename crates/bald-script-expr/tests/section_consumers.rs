@@ -77,9 +77,33 @@ fn lld_unary_alignment_matches_explicit_absolute_alignment() {
                 let unary = Expr::Align(None, Box::new(align.clone()));
                 let explicit = Expr::Align(None, Box::new(Expr::Absolute(Box::new(align))));
                 assert_eq!(
-                    eval_in(&unary, &env, Some(".text")).unwrap(),
-                    eval_in(&explicit, &env, Some(".text")).unwrap()
+                    eval_in(&unary, &env, Some(".text")).map_err(|e| e.to_string()),
+                    eval_in(&explicit, &env, Some(".text")).map_err(|e| e.to_string())
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn alignment_power_policy_is_lld_only_and_zero_is_allowed() {
+    for lld in [false, true] {
+        let env = Context {
+            lld,
+            vma: 0x600000,
+            offset: 1,
+        };
+        for align in [
+            Expr::Num(0),
+            Expr::Num(1),
+            Expr::Num(3),
+            Expr::Num(16),
+            Expr::Addr(".text".into()),
+        ] {
+            let valid = !matches!(align, Expr::Num(3) | Expr::Addr(_));
+            for value in [None, Some(Box::new(Expr::Dot))] {
+                let expr = Expr::Align(value, Box::new(align.clone()));
+                assert_eq!(eval_in(&expr, &env, Some(".text")).is_ok(), !lld || valid);
             }
         }
     }

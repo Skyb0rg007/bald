@@ -1,9 +1,7 @@
 //! Script values and relocation bases: GNU numbers, absolute addresses, and
 //! section offsets follow ldexp.c; LLD arithmetic differences use the dialect flag.
-
 use crate::{ConstantKind, Env, Expr, SectionRef};
 use bald_script_operators::BinOp;
-
 /// What a value is relative to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Base {
@@ -68,6 +66,13 @@ impl Evaluator<'_> {
     }
     fn scalar(&self, v: &Val) -> u64 {
         if self.lld { self.absolute(v) } else { v.value }
+    }
+    fn alignment(&self, v: &Val) -> Result<u64, Error> {
+        let value = self.scalar(v);
+        if self.lld && value != 0 && !value.is_power_of_two() {
+            return Err("alignment must be power of 2".into());
+        }
+        Ok(value)
     }
     fn make_abs(&mut self, v: Val) -> Val {
         self.from_dot = false;
@@ -341,16 +346,11 @@ impl Evaluator<'_> {
             }
             Expr::Cond(c, a, b) => {
                 let condition = self.eval(c)?;
-                if self.scalar(&condition) != 0 {
-                    self.eval(a)?
-                } else {
-                    self.eval(b)?
-                }
+                self.eval(if self.scalar(&condition) != 0 { a } else { b })?
             }
             Expr::Align(None, a) => {
                 let a = self.eval(a)?;
-                let a = self.scalar(&a);
-                let value = align_n(env.dot(), a);
+                let value = align_n(env.dot(), self.alignment(&a)?);
                 if self.lld {
                     self.number(value)
                 } else {
@@ -360,7 +360,7 @@ impl Evaluator<'_> {
             Expr::Align(Some(v), a) => {
                 let (v, a) = (self.eval(v)?, self.eval(a)?);
                 if self.lld {
-                    let value = align_n(self.absolute(&v), self.absolute(&a));
+                    let value = align_n(self.absolute(&v), self.alignment(&a)?);
                     let offset = if let Base::Section(ref section) = v.base {
                         self.vma(section)
                     } else {
