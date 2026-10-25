@@ -337,6 +337,49 @@ fn secs_symsize_commits(
         .collect()
 }
 
+/// A bounded rejection hint; accepted proofs keep their original hash order.
+/// Large raw x86-64 inputs with compact fingerprints amortize the extra decode.
+pub fn rejects_ordinary_resize(
+    loaded: &bald_input_cache_format::Loaded<'_>,
+    path: &str,
+    data: &[u8],
+) -> bool {
+    if loaded.incremental || data.len() <= 4 << 20 || data.get(..6) != Some(b"\x7fELF\x02\x01") {
+        return false;
+    }
+    let Ok(view) = bald_elf64_view::Elf64View::parse(data) else {
+        return false;
+    };
+    if view.machine() != bald_elf_types::EM_X86_64 || view.section_count() > 64 {
+        return false;
+    }
+    let Some(entry) = loaded
+        .index
+        .get(path.as_bytes())
+        .filter(|entry| entry.patch.len() <= 1024 && entry.patch_intact())
+    else {
+        return false;
+    };
+    let Some(old) = decode_patch_blob(entry.patch) else {
+        return false;
+    };
+    if old.arch != Arch::X86_64 || old.sechash.len() != view.section_count() {
+        return false;
+    }
+    old.jobs.keys().any(|&section| {
+        matches!(
+            old.check(section),
+            SectionCheck::Hashed | SectionCheck::Output
+        ) && view.section(section.index()).is_some_and(|current| {
+            current.section_type() != bald_elf_types::SHT_NOBITS
+                && old
+                    .sizes
+                    .get(section.index())
+                    .is_some_and(|&size| current.size() != u64::from(size))
+        })
+    })
+}
+
 /// Shape-check one changed object against its cached fingerprint and build
 /// its patch instructions. None on any shape drift or missing state — the
 /// caller falls back to a full link.

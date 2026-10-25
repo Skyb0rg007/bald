@@ -3,7 +3,7 @@ use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_io::read_stable_patch_candidate;
-use bald_input_cache_patch::{InputBytes, PatchFile};
+use bald_input_cache_patch::{InputBytes, PatchFile, rejects_ordinary_resize};
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, probe_hash};
 use bald_input_name::{MetadataIdentity, NoteTime};
 use bald_performance_policy::fast_relink::{InspectionRoute, PRODUCTION as FAST_RELINK_POLICY};
@@ -48,9 +48,7 @@ impl<P> Inspection<P> {
     }
 }
 
-/// Read a candidate's bytes through a stable file-handle read, which also
-/// proves the timestamp the cache records beside what was read: against
-/// the identity the sweep observed, or else the one seen before the read.
+/// Read or map bytes with a stable identity and the timestamp to record.
 fn read_candidate(
     check: &FileCheck<'_>,
     observed: Option<MetadataIdentity>,
@@ -169,6 +167,12 @@ fn inspect_candidate<P>(
     }
     let (data, verified_time) =
         read_candidate(check, observed, limit).ok_or(FastRelinkMiss::InputProofFailed)?;
+    if limit.requires_patch_entry
+        && candidate.kind == CandidateKind::SizeChanged
+        && rejects_ordinary_resize(loaded, check.cache_path, &data)
+    {
+        return Err(FastRelinkMiss::PatchProofFailed);
+    }
     let new_content_hash = probe_hash(&data);
     if candidate.kind == CandidateKind::SameSize {
         if data.len() as u64 != check.size {

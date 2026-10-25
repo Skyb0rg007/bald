@@ -25,6 +25,8 @@ bald-native-process = { path = "../bald-native-process" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 
 [dev-dependencies]
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 serde_json = "1"
