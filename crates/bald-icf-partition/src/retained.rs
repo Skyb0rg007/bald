@@ -54,6 +54,13 @@ pub fn refine<D: Iterator<Item = usize>>(
         let r = root(&mut parents, i);
         groups.entry(r).or_default().push(i);
     }
+    // Components are disjoint and cover the node domain. Union-find is now
+    // finished, so reuse its slots for each node's component-local index.
+    for members in groups.values() {
+        for (local, &node) in members.iter().enumerate() {
+            parents[node] = local;
+        }
+    }
     let (signatures, _) = crate::partition(
         n,
         |i| hash(i, &initial),
@@ -63,22 +70,16 @@ pub fn refine<D: Iterator<Item = usize>>(
     let mut work = initial.clone();
     let mut reused = 0;
     for members in groups.values() {
-        let index: BTreeMap<_, _> = members
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(i, n)| (n, i))
-            .collect();
         let mut key = Key::default();
         key.bytes(b"icf-component-v1");
         key.bytes(phase.as_bytes());
         key.word(members.len() as u64);
         for &i in members {
-            key.word(index[&(initial[i] as usize)] as u64);
-            key.word(index[&(signatures[i] as usize)] as u64);
+            key.word(parents[initial[i] as usize] as u64);
+            key.word(parents[signatures[i] as usize] as u64);
             key.word(edges[i].len() as u64);
             for j in &edges[i] {
-                key.word(index[j] as u64);
+                key.word(parents[*j] as u64);
             }
         }
         let key = key.finish();
@@ -108,15 +109,9 @@ pub fn refine<D: Iterator<Item = usize>>(
                 result[members[i]] = members[c as usize] as u32;
             }
         }
-        let index: BTreeMap<_, _> = members
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(i, n)| (n, i))
-            .collect();
         let classes: Vec<_> = members
             .iter()
-            .map(|&i| index[&(result[i] as usize)] as u32)
+            .map(|&i| parents[result[i] as usize] as u32)
             .collect();
         if let Ok(bytes) = serde_json::to_vec(&classes) {
             session.record(key, &bytes);

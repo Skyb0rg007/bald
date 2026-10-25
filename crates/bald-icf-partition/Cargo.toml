@@ -22,3 +22,11 @@ tempfile = "3"
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-env = { path = "../bald-env" }
+
+[[bench]]
+name = "partition"
+harness = false
+
+[[bench]]
+name = "retained"
+harness = false
