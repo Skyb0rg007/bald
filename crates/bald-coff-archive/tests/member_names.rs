@@ -71,7 +71,7 @@ fn check(names: &[String], gnu: bool, metadata: usize, thin: bool) {
         match &archive.members[i + metadata].1 {
             Member::Thin(path) => {
                 assert!(thin);
-                assert_eq!(*path, original);
+                assert_eq!(*path, std::path::Path::new(original));
             }
             Member::Coff(body) => {
                 assert!(!thin);
@@ -143,4 +143,24 @@ fn raw_regular_member_labels_do_not_reject_byte_named_import_libraries() {
     let archive = Archive::parse(&bytes).unwrap();
     assert_eq!(archive.names[0], "<non-UTF-8>");
     assert!(matches!(archive.members[0].1, Member::Coff(b"payload")));
+}
+
+#[cfg(unix)]
+#[test]
+fn thin_external_paths_preserve_raw_bytes_and_do_not_alias_unicode_labels() {
+    use std::os::unix::ffi::OsStrExt;
+    for name in [b"dir/member-\xff.obj".as_slice(), b"/tmp/member-\xc3.obj"] {
+        let mut bytes = b"!<thin>\n".to_vec();
+        archive_member(&mut bytes, "//", &[name, b"/\n"].concat());
+        let at = bytes.len();
+        archive_member(&mut bytes, "/0", b"external");
+        bytes.truncate(at + 60);
+        let archive = Archive::parse(&bytes).unwrap();
+        let Member::Thin(path) = &archive.members[1].1 else {
+            panic!("not thin")
+        };
+        assert_eq!(path.as_os_str().as_bytes(), name);
+        assert!(archive.names[1].starts_with("\0raw-path:"));
+        assert_ne!(archive.names[1], String::from_utf8_lossy(name));
+    }
 }

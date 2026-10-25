@@ -95,7 +95,10 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
                         .parent()
                         .unwrap_or_else(|| std::path::Path::new("."))
                         .join(member);
-                    present.insert(format!("{path}({})", source.display()));
+                    present.insert(format!(
+                        "{path}({})",
+                        bald_coff_archive::path_identity(&source)
+                    ));
                 }
                 _ => {}
             }

@@ -25,7 +25,7 @@ fn member<'s, 'a>(cache: &'s ExtractionCache<'a>, loc: Location) -> Option<&'s M
     let index = members.binary_search_by_key(&loc.1, |(at, _)| *at).ok()?;
     Some(&members[index].1)
 }
-fn thin_path(paths: &[PathBuf], loc: Location, name: &str) -> Option<PathBuf> {
+fn thin_path(paths: &[PathBuf], loc: Location, name: &Path) -> Option<PathBuf> {
     Some(
         paths
             .get(loc.0)?
@@ -135,7 +135,11 @@ impl Plan {
                         let data = lto.load_thin(&path).ok()?;
                         (
                             data,
-                            format!("{}({})", paths.get(loc.0)?.display(), path.display()),
+                            format!(
+                                "{}({})",
+                                paths.get(loc.0)?.display(),
+                                bald_coff_archive::path_identity(&path)
+                            ),
                         )
                     }
                     _ => return None,

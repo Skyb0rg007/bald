@@ -43,7 +43,7 @@ pub struct ShortImport {
 
 pub enum Member<'a> {
     Coff(&'a [u8]),
-    Thin(&'a str),
+    Thin(&'a std::path::Path),
     Import(&'a [u8]),
     Meta,
 }
@@ -144,14 +144,15 @@ impl<'a> Archive<'a> {
                         .context("thin archive name offset is out of bounds")?;
                     let end = bald_ar::long_name_end(entry, 0)
                         .context("unterminated thin archive member name")?;
-                    std::str::from_utf8(&entry[..end]).context("thin archive path is not UTF-8")?
+                    &entry[..end]
                 } else {
-                    name.trim_end_matches('/')
+                    let field = header.name_field().trim_ascii_end();
+                    field.strip_suffix(b"/").unwrap_or(field)
                 };
                 if path.is_empty() {
                     bail!("empty thin archive member path");
                 }
-                Member::Thin(path)
+                Member::Thin(thin_path(path)?)
             } else if !is_bigobj(body)
                 && FixedRecord::<4>::at(body, 0).is_some_and(|prefix| {
                     prefix.u16_le::<0>() == 0 && prefix.u16_le::<2>() == 0xffff
@@ -181,7 +182,7 @@ impl<'a> Archive<'a> {
             };
             names.push(match member {
                 Member::Meta => "".into(),
-                Member::Thin(path) => path.into(),
+                Member::Thin(path) => path_identity(path),
                 _ => bald_input_name::stable_input_name(
                     member_name(name, long_names)
                         .context("invalid or unterminated archive member name")?,
@@ -225,6 +226,36 @@ impl<'a> Archive<'a> {
             sorted_index,
         })
     }
+}
+
+/// Borrow native member paths without an allocation or Unicode normalization.
+pub fn thin_path(bytes: &[u8]) -> Result<&std::path::Path> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(std::path::Path::new(std::ffi::OsStr::from_bytes(bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(std::path::Path::new(
+            std::str::from_utf8(bytes).context("thin archive path is not UTF-8 on this host")?,
+        ))
+    }
+}
+
+/// String-only retained object labels must never alias lossy Unicode paths.
+/// The NUL tag cannot occur in a filesystem path and forces unsupported
+/// native manifest reopening to fall back rather than open a different file.
+pub fn path_identity(path: &std::path::Path) -> std::borrow::Cow<'_, str> {
+    if let Some(path) = path.to_str() {
+        return path.into();
+    }
+    use std::fmt::Write;
+    let mut label = String::from("\0raw-path:");
+    for byte in path.as_os_str().as_encoded_bytes() {
+        write!(label, "{byte:02x}").unwrap();
+    }
+    label.into()
 }
 
 /// A member header's name: inline (`name/` in GNU archives) or, as `/N`, the
