@@ -122,3 +122,25 @@ fn thin_member_paths_remain_borrowed_and_unnormalized() {
         check(&names, gnu, 1, true);
     }
 }
+
+#[test]
+fn raw_regular_member_labels_do_not_reject_byte_named_import_libraries() {
+    let name = b"long-import-library-name-\xff.dll";
+    for terminator in [b"/\n".as_slice(), b"\0"] {
+        let mut bytes = b"!<arch>\n".to_vec();
+        archive_member(&mut bytes, "//", &[name.as_slice(), terminator].concat());
+        archive_member(&mut bytes, "/0", b"payload");
+        let archive = Archive::parse(&bytes).unwrap();
+        assert_eq!(archive.names[1], "<non-UTF-8>");
+        assert!(matches!(archive.members[1].1, Member::Coff(b"payload")));
+    }
+    let mut bytes = b"!<arch>\n".to_vec();
+    archive_member(
+        &mut bytes,
+        &format!("#1/{}", name.len()),
+        &[name.as_slice(), b"payload"].concat(),
+    );
+    let archive = Archive::parse(&bytes).unwrap();
+    assert_eq!(archive.names[0], "<non-UTF-8>");
+    assert!(matches!(archive.members[0].1, Member::Coff(b"payload")));
+}

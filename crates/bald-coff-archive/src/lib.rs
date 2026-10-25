@@ -102,8 +102,8 @@ impl<'a> Archive<'a> {
                 let member = header
                     .regular_member(data, &mut long_names)
                     .context("invalid BSD archive inline member name")?;
-                let name = std::str::from_utf8(member.name.unwrap_or_default())
-                    .context("BSD archive member name is not UTF-8")?;
+                let name =
+                    std::str::from_utf8(member.name.unwrap_or_default()).unwrap_or("<non-UTF-8>");
                 (name, member.data)
             } else {
                 (name, body)
@@ -235,7 +235,7 @@ fn member_name<'a>(field: &'a str, long_names: &'a [u8]) -> Option<&'a str> {
     };
     let entry = long_names.get(offset.trim().parse::<usize>().ok()?..)?;
     let end = bald_ar::long_name_end(entry, 0)?;
-    std::str::from_utf8(&entry[..end]).ok()
+    Some(std::str::from_utf8(&entry[..end]).unwrap_or("<non-UTF-8>"))
 }
 
 fn parse_first_linker_member<'a>(

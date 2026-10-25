@@ -97,6 +97,9 @@ def main():
                     ('invalid-public-80', b'a\x80b', b'foo', b'identity.dll', False, b'', None),
                     ('invalid-target', b'public', b'a\xffb', b'identity.dll', True, b'', None),
                     ('invalid-module', b'public', b'foo', b'x\xff.dll', True, b'', None),
+                    ('invalid-module-long', b'public', b'foo', b'long-import-library-name-\xff.dll', True, b'', None),
+                    ('invalid-public-long', b'long-public-identifier-\xff-name', b'foo', b'identity.dll', True, b'', None),
+                    ('invalid-target-long', b'public', b'long-native-target-\xff-name', b'identity.dll', True, b'', None),
                     ('invalid-comment', b'public', b'foo', b'identity.dll', True, b'; ignored \xff\n', None),
                     ('unicode', 'a\u00a0b'.encode(), b'foo', b'identity.dll', True, b'', None),
                     ('replacement-char', 'a\ufffdb'.encode(), b'foo', b'identity.dll', True, b'', None),
@@ -107,7 +110,7 @@ def main():
                     variants.append(('invalid-decorated-target', b'public', b'a\xffb', b'identity.dll', True, b'', None))
                 routed = [(*v, 'loose') for v in variants]
                 for mode in ['archive', 'thin']:
-                    routed.extend((*v, mode) for v in variants if v[0] in ('comma-public', 'invalid-target', 'invalid-public-ff', 'invalid-decorated-target') and not (frontend == 'gnu' and v[0] == 'invalid-decorated-target'))
+                    routed.extend((*v, mode) for v in variants if v[0] in ('comma-public', 'invalid-target', 'invalid-public-ff', 'invalid-decorated-target', 'invalid-public-long', 'invalid-target-long') and not (frontend == 'gnu' and v[0] == 'invalid-decorated-target'))
                 for mode in (['full-lto', 'thin-lto'] if frontend == 'lld' else []):
                     routed.extend((*v, mode) for v in variants if v[0] in ('comma-public', 'invalid-public-ff'))
                 for label, public, target, module, quoted, comment, renamed, route in routed:
