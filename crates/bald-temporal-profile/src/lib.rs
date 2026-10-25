@@ -2,7 +2,7 @@
 mod name_hash;
 mod raw;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{bail, ensure, Context, Result};
 use bald_binary_read::{read_u16_le, read_u64_le};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -139,43 +139,37 @@ fn indexed(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     Ok(traces)
 }
 
+fn text_number(line: Option<&[u8]>, missing: &str) -> Result<u64> {
+    Ok(std::str::from_utf8(line.with_context(|| missing.to_owned())?)?.parse()?)
+}
+
 fn text(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
-    let text =
-        std::str::from_utf8(bytes).context("expected an LLVM indexed or text temporal profile")?;
-    let mut lines = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let mut lines = bytes
+        .split(|&b| b == b'\n')
+        .map(<[u8]>::trim_ascii)
+        .filter(|l| !l.is_empty() && !l.starts_with(b"#"));
     while let Some(line) = lines.next() {
-        if line.eq_ignore_ascii_case(":temporal_prof_traces") {
-            let count: usize = lines
-                .next()
-                .context("missing temporal trace count")?
-                .parse()?;
-            let _: u64 = lines
-                .next()
-                .context("missing temporal stream size")?
-                .parse()?;
+        if line.eq_ignore_ascii_case(b":temporal_prof_traces") {
+            let count =
+                usize::try_from(text_number(lines.next(), "missing temporal trace count")?)?;
+            text_number(lines.next(), "missing temporal stream size")?;
             ensure!(count <= bytes.len(), "invalid temporal trace count");
             let mut result = Vec::new();
             for _ in 0..count {
-                let _: u64 = lines
-                    .next()
-                    .context("missing temporal sample weight")?
-                    .parse()?;
+                text_number(lines.next(), "missing temporal sample weight")?;
                 let trace = lines.next().context("missing temporal trace")?;
                 result.push(
                     trace
-                        .split(',')
-                        .map(str::trim)
+                        .split(|&b| b == b',')
+                        .map(<[u8]>::trim_ascii)
                         .filter(|n| !n.is_empty())
-                        .map(|n| n.as_bytes().to_vec())
+                        .map(<[u8]>::to_vec)
                         .collect(),
                 );
             }
             return Ok(result);
         }
-        if !line.starts_with(':') {
+        if !line.starts_with(b":") {
             break;
         }
     }
