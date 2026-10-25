@@ -63,7 +63,7 @@ pub fn record(
                     .export_requests
                     .iter()
                     .filter(|export| !export.forwarder)
-                    .map(|export| symbol_key(export.target.as_bytes())),
+                    .map(|export| symbol_key(export.target.as_slice())),
             )
             .chain(std::iter::once(symbol_key(opts.entry.as_bytes()))),
         active.iter().map(|(key, name)| (*key, name.as_slice())),

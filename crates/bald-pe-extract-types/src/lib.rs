@@ -15,7 +15,7 @@ pub type ParsedCoff<'a> = Arc<coff::CoffObject<'a>>;
 
 #[derive(Clone, Copy)]
 pub struct ExportRoots<'a> {
-    pub requests: &'a [String],
+    pub requests: &'a [bald_pe_export_request::ExportRequest],
     pub i386: bool,
     /// The lld-link driver, rather than a GNU-style (MinGW) one.
     pub msvc: bool,
@@ -46,18 +46,11 @@ pub fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
     }
 }
 
-/// Explicit DEF requests may frame names separately from option syntax. Keep
-/// archive-root discovery borrowed even for delimiter-bearing identities.
-pub fn explicit_local_export_target(value: &[u8]) -> Option<&[u8]> {
-    if value.first() != Some(&0) {
-        return coff_local_export_target(value);
-    }
-    let mut fields = value[1..].split(|&byte| byte == 0);
-    fields.next()?;
-    let target = fields.next()?;
-    let options = fields.next()?;
-    (!target.is_empty() && !(options.starts_with(b"x=x") && target.contains(&b'.')))
-        .then_some(target)
+/// A structured DEF request's byte-exact native root, excluding forwarders.
+pub fn explicit_local_export_target(
+    request: &bald_pe_export_request::ExportRequest,
+) -> Option<&[u8]> {
+    (!request.forwarder).then_some(request.target.as_slice())
 }
 
 pub struct CachedArchive<'a> {

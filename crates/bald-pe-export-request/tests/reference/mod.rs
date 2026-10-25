@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, bail};
 use bald_pe_export_request::ExportRequest;
 use bald_pe_write_types::ExportRenames;
+use bstr::BString;
 
 pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     let spec_end = value
@@ -27,7 +28,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             bail!("{source}: /EXPORT forwarder has an empty module or symbol");
         }
     }
-    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let text = |bytes: &[u8]| BString::from(bytes);
     let mut ordinal = None;
     let mut noname = false;
     let mut data = false;

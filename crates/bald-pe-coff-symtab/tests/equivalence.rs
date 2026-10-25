@@ -76,8 +76,8 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
     ];
     let mut groups = vec![Vec::new()];
     let mut absolutes = FxHashMap::default();
-    let mut thunks = FxHashMap::default();
-    let mut slots = FxHashMap::default();
+    let mut thunks = FxHashMap::<bstr::BString, u64>::default();
+    let mut slots = FxHashMap::<bstr::BString, u64>::default();
     for (i, name) in names.iter().enumerate() {
         let rva = 0x1000 + i as u64;
         let def = match (i + seed) % 6 {
@@ -95,10 +95,10 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
         absolutes.insert(name.as_slice(), i as u64 * 7);
         if let Ok(name) = std::str::from_utf8(name) {
             if i % 2 == 0 {
-                thunks.insert(name.to_owned(), rva);
+                thunks.insert(name.to_owned().into(), rva);
             }
             if i % 3 == 0 {
-                slots.insert(name.to_owned(), rva);
+                slots.insert(name.to_owned().into(), rva);
             }
         }
     }

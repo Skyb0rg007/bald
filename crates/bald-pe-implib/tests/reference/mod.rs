@@ -1,5 +1,6 @@
 //! Frozen definition writers from main da95c85fd.
 use bald_pe_write_types::ExportSymbol;
+use bstr::ByteSlice;
 
 pub fn definition_file(
     dll_name: Option<&str>,
@@ -10,18 +11,18 @@ pub fn definition_file(
     out.push_str("EXPORTS\n");
     for symbol in exports {
         out.push_str("  ");
-        out.push_str(&symbol.name);
+        out.push_str(&symbol.name.to_string());
         if let Some(forwarder) = &symbol.forwarder {
             out.push('=');
-            out.push_str(forwarder);
+            out.push_str(&forwarder.to_string());
         } else if let (Some(i386), Some(local)) = (internal, &symbol.symbol) {
-            let c_name = match local.strip_prefix('_') {
+            let c_name = match local.strip_prefix(b"_") {
                 Some(c_name) if i386 => c_name,
                 _ => local,
             };
             if c_name != symbol.name {
                 out.push_str(" = ");
-                out.push_str(c_name);
+                out.push_str(std::str::from_utf8(c_name).unwrap());
             }
         }
         out.push_str(&format!(" @{}", symbol.ordinal));
@@ -46,7 +47,7 @@ pub fn lld_link_definition_file(exports: &[ExportSymbol]) -> Vec<u8> {
     let mut out = String::from("EXPORTS\n");
     for symbol in exports {
         let data = if symbol.is_data { " DATA" } else { "" };
-        let name = symbol.export_as().unwrap_or(&symbol.name);
+        let name = symbol.export_as().unwrap_or(symbol.name.as_bstr());
         out.push_str(&format!("    {name} @{}{data}\n", symbol.ordinal));
     }
     out.into_bytes()

@@ -10,6 +10,7 @@ use bald_coff_types::{
     IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_I386_DIR32NB, IMAGE_SCN_CNT_INITIALIZED_DATA,
     IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
 };
+use bstr::ByteSlice;
 
 const IMAGE_SYM_CLASS_SECTION: u8 = 104;
 const ALIGN_2: u32 = 0x0020_0000;
@@ -29,12 +30,14 @@ struct Section<'a> {
 type Symbol<'a> = (&'a [u8], i16, u8);
 
 /// The three members and the symbols each defines, in archive order.
-pub(crate) fn members(machine: u16, dll_name: &str) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+pub(crate) fn members(machine: u16, dll_name: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     // llvm's sys::path::stem: `nd.dll` is `nd`.
-    let library = dll_name.rsplit_once('.').map_or(dll_name, |(stem, _)| stem);
-    let descriptor = format!("__IMPORT_DESCRIPTOR_{library}").into_bytes();
+    let library = dll_name
+        .rfind_byte(b'.')
+        .map_or(dll_name, |at| &dll_name[..at]);
+    let descriptor = bstr::concat([b"__IMPORT_DESCRIPTOR_".as_slice(), library]);
     let null_descriptor = b"__NULL_IMPORT_DESCRIPTOR".to_vec();
-    let null_thunk = format!("\x7f{library}_NULL_THUNK_DATA").into_bytes();
+    let null_thunk = bstr::concat([b"\x7f".as_slice(), library, b"_NULL_THUNK_DATA".as_slice()]);
     let wide = matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64);
     let rva = match machine {
         IMAGE_FILE_MACHINE_AMD64 => IMAGE_REL_AMD64_ADDR32NB,

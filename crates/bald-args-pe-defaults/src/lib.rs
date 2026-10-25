@@ -14,7 +14,7 @@ pub fn apply(state: &mut ParseState<'_>) {
     if state.common.output == Path::new("a.out")
         && let Some(name) = definition_output(state)
     {
-        state.common.output = name.into();
+        state.common.output = name;
     }
     let extension = if state.common.shared {
         "dll"
@@ -48,13 +48,20 @@ pub fn apply(state: &mut ParseState<'_>) {
 
 /// The output name a `/DEF` file's `LIBRARY` or `NAME` gives. A file that
 /// cannot be read or parsed gives none here; loading it reports why.
-fn definition_output(state: &ParseState<'_>) -> Option<String> {
+fn definition_output(state: &ParseState<'_>) -> Option<std::path::PathBuf> {
     let path = state.pe.definitions.first()?;
     let data = std::fs::read(bald_chroot::resolve(state.common.chroot.as_deref(), path)).ok()?;
     let source = path.display().to_string();
     let definition =
         bald_pe_definition::parse_module_definition(&source, &data, !state.pe.lld_link).ok()?;
-    definition.output_name()
+    let name: Vec<u8> = definition.output_name()?.into();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Some(std::ffi::OsString::from_vec(name).into())
+    }
+    #[cfg(not(unix))]
+    Some(String::from_utf8(name).ok()?.into())
 }
 
 /// `/OPT` choices the command line left open. `/PROFILE` turns REF on and

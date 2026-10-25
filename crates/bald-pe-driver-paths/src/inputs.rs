@@ -3,6 +3,7 @@
 //! `/INCLUDEGLOB` roots.
 use anyhow::{Context, Result};
 use bald_coff_archive as coff_archive;
+use bstr::BString;
 use std::path::PathBuf;
 
 /// How a command-line input takes part in the link.
@@ -122,7 +123,7 @@ pub fn unique_whole_imports(
     let mut names = rustc_hash::FxHashSet::default();
     let mut duplicate = None;
     imports.retain(|import| {
-        let slot = format!("__imp_{}", import.name);
+        let slot = BString::from(bstr::concat([b"__imp_".as_slice(), import.name.as_slice()]));
         let public = import.import_type != coff_archive::IMPORT_TYPE_DATA;
         let fresh = (!public || !names.contains(&import.name)) && !names.contains(&slot);
         if fresh {

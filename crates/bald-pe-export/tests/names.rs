@@ -37,7 +37,7 @@ fn nul_in_forwarder() {
 #[test]
 fn empty_forwarder() {
     let mut e = entry("foo", 1);
-    e.forwarder = Some(String::new());
+    e.forwarder = Some(String::new().into());
     assert!(plan(&[e], "valid.dll").is_err());
 }
 

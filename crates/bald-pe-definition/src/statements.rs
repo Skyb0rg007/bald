@@ -1,10 +1,11 @@
 //! Logical DEF statements retain token locations across physical lines.
 use crate::{STATEMENTS, Token, is_keyword, lex_line};
 use anyhow::Result;
+use bstr::ByteSlice;
 
 type Located<'a> = (usize, Token<'a>);
 
-pub(super) fn read<'a>(source: &str, text: &'a str, gnu: bool) -> Result<Vec<Vec<Located<'a>>>> {
+pub(super) fn read<'a>(source: &str, text: &'a [u8], gnu: bool) -> Result<Vec<Vec<Located<'a>>>> {
     let mut statements = Vec::new();
     let mut current = Vec::new();
     let (mut exports, mut sections) = (false, false);
@@ -12,11 +13,12 @@ pub(super) fn read<'a>(source: &str, text: &'a str, gnu: bool) -> Result<Vec<Vec
     let mut line_number = 1;
     while !remaining.is_empty() {
         let (tokens, consumed, next_line) = if gnu {
-            // Retain GNU's established line-edge normalization. A quoted
-            // identifier spanning lines is uncommon: retry against the full
-            // input only when the single-line lexer needs its closing quote.
-            let end = remaining.find('\n').map_or(remaining.len(), |n| n + 1);
-            match lex_line(source, line_number, remaining[..end].trim(), true) {
+            // Try one physical line first; retry against the full byte input
+            // when a quoted identifier needs its closing quote on a later line.
+            let end = remaining
+                .find_byte(b'\n')
+                .map_or(remaining.len(), |n| n + 1);
+            match lex_line(source, line_number, remaining[..end].trim_ascii(), true) {
                 Ok((tokens, _, _)) => (tokens, end, line_number + 1),
                 Err(_) => lex_line(source, line_number, remaining, true)?,
             }

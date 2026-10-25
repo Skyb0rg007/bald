@@ -10,27 +10,39 @@ use bald_coff_types::{
     IMAGE_SCN_LNK_INFO, IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
     IMAGE_SYM_CLASS_WEAK_EXTERNAL,
 };
+use bstr::{BStr, ByteSlice};
 
 const IMAGE_WEAK_EXTERN_SEARCH_ALIAS: u8 = 3;
 
 /// The name the loader looks up for a member named for `symbol` with
 /// `name_type` (llvm's applyNameType): NOPREFIX drops a leading `?`, `@`
 /// or `_`, UNDECORATE that and everything from the next `@`.
-pub(crate) fn applied(name_type: u16, symbol: &str) -> &str {
-    let trimmed = || symbol.strip_prefix(['?', '@', '_']).unwrap_or(symbol);
+pub fn applied(name_type: u16, symbol: &[u8]) -> &BStr {
+    let trimmed = || {
+        if symbol
+            .first()
+            .is_some_and(|b| matches!(b, b'?' | b'@' | b'_'))
+        {
+            &symbol[1..]
+        } else {
+            symbol
+        }
+    };
     match name_type {
-        IMPORT_NAME_NOPREFIX => trimmed(),
+        IMPORT_NAME_NOPREFIX => trimmed().as_bstr(),
         IMPORT_NAME_UNDECORATE => {
             let name = trimmed();
-            name.split_once('@').map_or(name, |(base, _)| base)
+            name.find_byte(b'@')
+                .map_or(name, |at| &name[..at])
+                .as_bstr()
         }
-        _ => symbol,
+        _ => symbol.as_bstr(),
     }
 }
 
 /// The name type that makes a member named for `symbol` import `wanted`,
 /// tried in llvm's order: on i386 UNDECORATE, then NOPREFIX; then NAME.
-pub(crate) fn expressed(symbol: &str, i386: bool, wanted: &str) -> Option<u16> {
+pub fn expressed(symbol: &[u8], i386: bool, wanted: &[u8]) -> Option<u16> {
     [IMPORT_NAME_UNDECORATE, IMPORT_NAME_NOPREFIX]
         .into_iter()
         .filter(|_| i386)
@@ -41,7 +53,7 @@ pub(crate) fn expressed(symbol: &str, i386: bool, wanted: &str) -> Option<u16> {
 /// An object, as llvm's createWeakExternal writes it, whose `alias` is a
 /// weak external standing for `target`: an empty `.drectve` section and
 /// the symbols `@comp.id`, `@feat.00`, `target` and `alias`.
-pub(crate) fn weak_alias(machine: u16, target: &str, alias: &str) -> Vec<u8> {
+pub fn weak_alias(machine: u16, target: &[u8], alias: &[u8]) -> Vec<u8> {
     const SYMBOLS: u32 = 5;
     let mut out = Vec::with_capacity(20 + 40 + 18 * 5 + 4 + target.len() + alias.len() + 2);
     out.extend_from_slice(&machine.to_le_bytes());
@@ -99,24 +111,27 @@ mod tests {
 
     #[test]
     fn name_types_apply_as_llvm_applies_them() {
-        assert_eq!(applied(IMPORT_NAME_NOPREFIX, "_foo@4"), "foo@4");
-        assert_eq!(applied(IMPORT_NAME_UNDECORATE, "@foo@8"), "foo");
-        assert_eq!(applied(IMPORT_NAME_UNDECORATE, "?foo@@YAXXZ"), "foo");
-        assert_eq!(applied(IMPORT_NAME_EXPORTAS, "_foo"), "_foo");
-        assert_eq!(expressed("_foo", true, "foo"), Some(IMPORT_NAME_UNDECORATE));
+        assert_eq!(applied(IMPORT_NAME_NOPREFIX, b"_foo@4"), "foo@4");
+        assert_eq!(applied(IMPORT_NAME_UNDECORATE, b"@foo@8"), "foo");
+        assert_eq!(applied(IMPORT_NAME_UNDECORATE, b"?foo@@YAXXZ"), "foo");
+        assert_eq!(applied(IMPORT_NAME_EXPORTAS, b"_foo"), "_foo");
         assert_eq!(
-            expressed("_foo@4", true, "foo@4"),
+            expressed(b"_foo", true, b"foo"),
+            Some(IMPORT_NAME_UNDECORATE)
+        );
+        assert_eq!(
+            expressed(b"_foo@4", true, b"foo@4"),
             Some(IMPORT_NAME_NOPREFIX)
         );
-        assert_eq!(expressed("_foo", true, "_foo"), Some(IMPORT_NAME_NAME));
-        assert_eq!(expressed("foo", false, "foo"), Some(IMPORT_NAME_NAME));
-        assert_eq!(expressed("_foo", false, "foo"), None);
-        assert_eq!(expressed("foo", true, "bar"), None);
+        assert_eq!(expressed(b"_foo", true, b"_foo"), Some(IMPORT_NAME_NAME));
+        assert_eq!(expressed(b"foo", false, b"foo"), Some(IMPORT_NAME_NAME));
+        assert_eq!(expressed(b"_foo", false, b"foo"), None);
+        assert_eq!(expressed(b"foo", true, b"bar"), None);
     }
 
     #[test]
     fn weak_aliases_are_laid_out_as_llvm_writes_them() {
-        let object = weak_alias(0x8664, "bar", "foo");
+        let object = weak_alias(0x8664, b"bar", b"foo");
         assert_eq!(object.len(), 0xa2);
         assert_eq!(&object[0x96..], b"\x0c\0\0\0bar\0foo\0");
         assert_eq!(&object[0x80..0x84], b"\0\0\x69\x01");

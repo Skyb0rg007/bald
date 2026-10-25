@@ -1,5 +1,6 @@
 //! Shared PE writer output records.
 
+use bstr::{BStr, BString, ByteSlice};
 bald_id::define_u32_id! {
     #[derive(Default)]
     /// Identity of an output section within one PE link.
@@ -129,12 +130,16 @@ pub struct StdcallExports {
 /// `@fm@8` are `mul` and `fm`, pe-dll.c's `lead_at`); C++ names and names
 /// without an `@N` suffix have none.
 pub fn kill_at(name: &str) -> Option<&str> {
-    if name.starts_with('?') {
+    std::str::from_utf8(kill_at_bytes(name.as_bytes())?).ok()
+}
+pub fn kill_at_bytes(name: &[u8]) -> Option<&[u8]> {
+    if name.starts_with(b"?") {
         return None;
     }
-    let (plain, size) = name.strip_prefix('@').unwrap_or(name).rsplit_once('@')?;
-    (!plain.is_empty() && !size.is_empty() && size.bytes().all(|b| b.is_ascii_digit()))
-        .then_some(plain)
+    let name = name.strip_prefix(b"@").unwrap_or(name);
+    let at = name.iter().rposition(|&b| b == b'@')?;
+    let (plain, size) = (&name[..at], &name[at + 1..]);
+    (!plain.is_empty() && !size.is_empty() && size.iter().all(u8::is_ascii_digit)).then_some(plain)
 }
 
 /// lld-link's findMangle(): the decorated definition standing for the
@@ -147,14 +152,21 @@ where
     I: IntoIterator<Item = &'a [u8]>,
     I::IntoIter: Clone,
 {
+    find_mangle_bytes(name.as_bytes(), i386, gnu, defined)
+}
+pub fn find_mangle_bytes<'a, I>(name: &[u8], i386: bool, gnu: bool, defined: I) -> Option<&'a [u8]>
+where
+    I: IntoIterator<Item = &'a [u8]>,
+    I::IntoIter: Clone,
+{
     let defined = defined.into_iter();
     if !i386 && gnu {
         return None;
     }
-    let c_name = if i386 { name.strip_prefix('_')? } else { name };
+    let c_name = if i386 { name.strip_prefix(b"_")? } else { name };
     let mut short = [0u8; 64];
     let mut long = Vec::new();
-    let mut find = |head: &[u8], body: &str, tail: &[u8]| {
+    let mut find = |head: &[u8], body: &[u8], tail: &[u8]| {
         let size = head.len() + body.len() + tail.len();
         let prefix = if size <= short.len() {
             &mut short[..size]
@@ -168,7 +180,7 @@ where
         };
         let middle = head.len() + body.len();
         prefix[..head.len()].copy_from_slice(head);
-        prefix[head.len()..middle].copy_from_slice(body.as_bytes());
+        prefix[head.len()..middle].copy_from_slice(body);
         prefix[middle..].copy_from_slice(tail);
         defined.clone().find(|symbol| symbol.starts_with(prefix))
     };
@@ -204,8 +216,11 @@ pub fn lld_decorated(name: &[u8], mingw: bool) -> bool {
 
 /// MSVC's `_add` exports `add`; stdcall, fastcall and C++ retain decoration.
 pub fn undecorate_export(symbol: &str) -> &str {
-    match symbol.strip_prefix('_') {
-        Some(name) if !name.contains('@') => name,
+    std::str::from_utf8(undecorate_export_bytes(symbol.as_bytes())).unwrap()
+}
+pub fn undecorate_export_bytes(symbol: &[u8]) -> &[u8] {
+    match symbol.strip_prefix(b"_") {
+        Some(name) if !name.contains(&b'@') => name,
         _ => symbol,
     }
 }
@@ -226,10 +241,10 @@ impl Default for StdcallExports {
 
 #[derive(Clone, Debug)]
 pub struct ExportSymbol {
-    pub name: String,
+    pub name: BString,
     /// The local symbol it exports, unless it forwards: an i386 import
     /// library names its import by it.
-    pub symbol: Option<String>,
+    pub symbol: Option<BString>,
     pub ordinal: u16,
     /// Whether the request named `ordinal`; lld-link's import library
     /// gives others a hint of 0.
@@ -242,23 +257,35 @@ pub struct ExportSymbol {
     /// lld-link's CONSTANT: an IMPORT_OBJECT_CONST member.
     pub is_constant: bool,
     /// Loader destination for a forwarded export (`MODULE.symbol`).
-    pub forwarder: Option<String>,
+    pub forwarder: Option<BString>,
     /// The names it goes by besides `name`, which still names import
     /// libraries' symbols.
     pub renames: Option<Box<ExportRenames>>,
 }
 
 impl ExportSymbol {
-    pub fn export_as(&self) -> Option<&str> {
-        self.renames.as_ref()?.export_as.as_deref()
+    pub fn export_as(&self) -> Option<&BStr> {
+        self.renames
+            .as_ref()?
+            .export_as
+            .as_ref()
+            .map(|s| s.as_bstr())
     }
 
-    pub fn import_name(&self) -> Option<&str> {
-        self.renames.as_ref()?.import_name.as_deref()
+    pub fn import_name(&self) -> Option<&BStr> {
+        self.renames
+            .as_ref()?
+            .import_name
+            .as_ref()
+            .map(|s| s.as_bstr())
     }
 
-    pub fn mangled_from(&self) -> Option<&str> {
-        self.renames.as_ref()?.mangled_from.as_deref()
+    pub fn mangled_from(&self) -> Option<&BStr> {
+        self.renames
+            .as_ref()?
+            .mangled_from
+            .as_ref()
+            .map(|s| s.as_bstr())
     }
 
     pub fn unprefixed(&self) -> bool {
@@ -275,14 +302,14 @@ pub struct ExportRenames {
     /// EXPORTAS (lld-link 23), or a GNU-style `.def` file's
     /// `name == other`: the name the export table lists instead, and the
     /// one import libraries import.
-    pub export_as: Option<String>,
+    pub export_as: Option<BString>,
     /// lld-link's `.def` `name == other`: the name import libraries
     /// import, where the export table lists the export's own.
-    pub import_name: Option<String>,
+    pub import_name: Option<BString>,
     /// lld-link: the symbol the export's target named (on i386 with the
     /// C name's `_`), where findMangle() found a decorated one for it
     /// instead (`std` names `_std`, found as `_std@4`).
-    pub mangled_from: Option<String>,
+    pub mangled_from: Option<BString>,
     /// lld-link on i386: the export's name, as its import library takes
     /// it, has no `_` added: a `.drectve` export, named as written, or one
     /// whose target is a symbol without the `_`.

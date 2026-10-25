@@ -6,6 +6,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bstr.workspace = true
 rayon.workspace = true
 bald-pe-incr-weak-state = { path = "../bald-pe-incr-weak-state" }
 bald-pe-incr-boundary-proof = { path = "../bald-pe-incr-boundary-proof" }

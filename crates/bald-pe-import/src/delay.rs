@@ -1,4 +1,5 @@
 //! Delayed imports and resolver thunks for x64, ARM64 and i386 PE images.
+use bstr::{BString, ByteSlice};
 mod arm64;
 use super::{Needed, group};
 use anyhow::{Context, Result, ensure};
@@ -11,8 +12,8 @@ pub struct Plan {
     pub writable_size: u64,
     pub directory_size: u64,
     pub text_size: u64,
-    pub slots: FxHashMap<String, u64>,
-    pub load_thunks: FxHashMap<String, u64>,
+    pub slots: FxHashMap<BString, u64>,
+    pub load_thunks: FxHashMap<BString, u64>,
     pub dlls: Vec<Dll>,
 }
 pub struct Dll {
@@ -21,7 +22,7 @@ pub struct Dll {
     iat: u64,
     int: u64,
     resolver: u64,
-    name: String,
+    name: BString,
     name_off: u64,
     imports: Vec<Import>,
 }
@@ -156,7 +157,7 @@ impl Plan {
         let mut out = Vec::new();
         for dll in &self.dlls {
             out.push((
-                format!("__tailMerge_{}", dll.name.to_ascii_lowercase()),
+                format!("__tailMerge_{}", dll.name.to_ascii_lowercase().as_bstr()),
                 dll.resolver,
             ));
             for import in dll.imports.iter().filter(|i| !i.entry.by_ordinal) {
@@ -284,7 +285,7 @@ pub fn write(
                 let at = import.entry.hint_name_off as usize;
                 data[at..at + 2].copy_from_slice(&import.entry.hint.to_le_bytes());
                 data[at + 2..at + 2 + import.entry.name.len()]
-                    .copy_from_slice(import.entry.name.as_bytes());
+                    .copy_from_slice(import.entry.name.as_slice());
                 data_rva + import.entry.hint_name_off
             };
             let int = dll.int as usize + i * word;

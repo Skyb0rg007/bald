@@ -7,18 +7,19 @@ use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::{RelocTargetContext, resolve_name, resolve_target};
+use bstr::BString;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 /// Own option-root spellings separately from the mutable output-section plan.
 /// Only /FORCE needs to retain these additional absolute-zero definitions.
-pub fn roots(prepared: &Prepared<'_>, entry: Option<&str>, force: bool) -> Vec<String> {
+pub fn roots(prepared: &Prepared<'_>, entry: Option<&str>, force: bool) -> Vec<BString> {
     if !force {
         return Vec::new();
     }
     entry
         .into_iter()
-        .map(str::to_owned)
+        .map(BString::from)
         .chain(
             prepared
                 .export_requests
@@ -50,7 +51,7 @@ pub fn report<'a>(
     symbols: &mut Symbols<'a>,
     (imports, library_imports): (&ImportAddresses, &[ShortImport]),
     (force, lld_link): (bool, bool),
-    roots: &'a [String],
+    roots: &'a [BString],
     warnings: &mut Vec<String>,
 ) -> Result<()> {
     if !force && !lld_link {
@@ -85,7 +86,7 @@ pub fn report<'a>(
         };
         let missing: FxHashSet<_> = roots
             .iter()
-            .map(String::as_bytes)
+            .map(|s| s.as_slice())
             .filter(|name| resolve_name(name, &context, || None).is_err())
             .collect();
         let mut missing: Vec<_> = missing.into_iter().collect();

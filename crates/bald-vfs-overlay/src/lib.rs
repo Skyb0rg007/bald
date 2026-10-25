@@ -146,20 +146,15 @@ impl Overlay {
         let directory = yaml_path.parent().unwrap_or(&cwd);
         let root_base = match optional_string(doc, "root-relative")?.unwrap_or("cwd") {
             "cwd" => &cwd,
-            "overlay-dir" => directory,
+            "overlay-dir" if scalars::before_roots(doc, "root-relative") => directory,
+            "overlay-dir" => &cwd,
             other => bail!("Invalid vfs overlay root-relative: {other}"),
         };
         let external_names = boolean(doc, "use-external-names", true)?;
         let overlay_relative = boolean(doc, "overlay-relative", false)?;
         // LLVM resolves external paths while reading roots. A later setting
         // cannot change paths that have already been read.
-        let overlay_relative = overlay_relative
-            && doc
-                .as_hash()
-                .unwrap()
-                .keys()
-                .take_while(|key| key.as_str() != Some("roots"))
-                .any(|key| key.as_str() == Some("overlay-relative"));
+        let overlay_relative = overlay_relative && scalars::before_roots(doc, "overlay-relative");
         let fallthrough = boolean(doc, "fallthrough", true)?;
         ensure!(
             doc["fallthrough"].is_badvalue() || doc["redirecting-with"].is_badvalue(),
@@ -249,9 +244,14 @@ impl Overlay {
         let kind = string(entry, "type")?;
         let allowed: &[&str] = match kind {
             "directory" => &["type", "name", "contents", "external-contents"],
-            "file" | "directory-remap" => {
-                &["type", "name", "external-contents", "use-external-name"]
-            }
+            "file" => &[
+                "type",
+                "name",
+                "external-contents",
+                "use-external-name",
+                "contents",
+            ],
+            "directory-remap" => &["type", "name", "external-contents", "use-external-name"],
             other => bail!("Invalid vfs overlay entry type: {other}"),
         };
         keys(entry, allowed)?;
@@ -260,6 +260,38 @@ impl Overlay {
             && (depth == 0 || scalars::contained(Path::new(name)))
             && !(name.is_empty() && (kind == "file" || (depth == 0 && kind == "directory-remap")));
         let virtual_path = absolute(Path::new(name), parent);
+        if kind == "file" && !entry["contents"].is_badvalue() {
+            ensure!(
+                entry["external-contents"].is_badvalue(),
+                "Invalid vfs overlay: conflicting file contents"
+            );
+            let external_name = boolean(entry, "use-external-name", external_names)?;
+            for child in entry["contents"]
+                .as_vec()
+                .context("Invalid vfs overlay: file needs contents")?
+            {
+                self.entry(
+                    child,
+                    &virtual_path,
+                    directory,
+                    relative,
+                    external_names,
+                    depth + 1,
+                    false,
+                    directories,
+                )?;
+            }
+            if reachable {
+                self.entries.push(Entry {
+                    virtual_path,
+                    external_path: PathBuf::new(),
+                    directory: false,
+                    external_name,
+                    empty_child: false,
+                });
+            }
+            return Ok(());
+        }
         if kind == "directory" {
             if reachable {
                 directories.push((self.entries.len(), virtual_path.clone()));
@@ -338,6 +370,10 @@ impl Overlay {
                 && exists(&entry.external_path)
             {
                 entry.external_path.clone()
+            } else if matched.is_some_and(|entry| {
+                entry.external_name && entry.external_path.as_os_str().is_empty()
+            }) {
+                PathBuf::new()
             } else {
                 path.to_path_buf()
             };
@@ -372,6 +408,9 @@ impl Overlay {
                     path.to_path_buf()
                 };
             }
+            if external.as_os_str().is_empty() && entry.external_name {
+                return external;
+            }
         }
         // On VFS failure lld-link tries the original name with sys::fs.
         // A redirect-only overlay therefore does not hide a real COFF input.
@@ -395,10 +434,11 @@ fn keys(value: &Yaml, allowed: &[&str]) -> Result<()> {
     Ok(())
 }
 fn optional_string<'a>(value: &'a Yaml, key: &str) -> Result<Option<&'a str>> {
-    if value[key].is_badvalue() {
+    let field = &value[key];
+    if field.is_badvalue() {
         return Ok(None);
     }
-    value[key]
+    field
         .as_str()
         .map(Some)
         .with_context(|| format!("Invalid vfs overlay: {key} must be a string"))
@@ -426,7 +466,7 @@ fn boolean(value: &Yaml, key: &str, default: bool) -> Result<bool> {
     }
 }
 fn absolute(path: &Path, base: &Path) -> PathBuf {
-    normalize(&if path.is_absolute() {
+    normalize(&if path.is_absolute() || scalars::foreign_absolute(path) {
         path.to_path_buf()
     } else {
         base.join(path)

@@ -177,7 +177,7 @@ pub fn bind(
             .iter()
             .map(|spec| imports::Added {
                 dll: &spec.dll,
-                name: spec.name.as_deref(),
+                name: spec.name.as_ref().map(|n| n.as_slice()),
                 hint: spec.hint,
             })
             .collect();

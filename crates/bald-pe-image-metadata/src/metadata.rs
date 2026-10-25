@@ -56,7 +56,7 @@ pub fn write_exports(
                 request.name, request.target
             )
         };
-        match resolve_name(request.target.as_bytes(), &context, || None) {
+        match resolve_name(request.target.as_slice(), &context, || None) {
             Ok(target) if target.absolute => {
                 let rva = target.rva.wrapping_sub(image_base) & u64::from(u32::MAX);
                 rvas.insert(request.target.clone(), rva);
@@ -68,7 +68,7 @@ pub fn write_exports(
         }
     }
     for (name, target) in &prepared.dropped_exports {
-        if resolve_name(target.as_bytes(), &context, || None).is_err() {
+        if resolve_name(target.as_slice(), &context, || None).is_err() {
             bail!(
                 "exported symbol `{name}` targets symbol `{target}` in an ignored duplicate \
                  export, which is undefined"
@@ -84,7 +84,7 @@ pub fn write_exports(
         let mut ordered: Vec<_> = rvas.iter().collect();
         ordered.sort_by_key(|(name, _)| *name);
         for (name, rva) in ordered {
-            key.bytes(name.as_bytes());
+            key.bytes(name.as_slice());
             key.word(*rva);
         }
         session.generate("export-metadata", key.finish(), || {
@@ -552,7 +552,7 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
             let inferred_data = !request.forwarder
                 && symbols
                     .definitions
-                    .get(request.target.as_bytes())
+                    .get(request.target.as_slice())
                     .is_some_and(|definition| {
                         // Code is executable or flagged code; a function in
                         // an executable section lacking CNT_CODE still needs
@@ -594,13 +594,13 @@ fn import_publics(
         })
     };
     let slots = imports.slots.iter().map(|(name, &rva)| {
-        let name = format!("__imp_{name}");
-        (name.into_bytes(), rva, false)
+        let name = [b"__imp_".as_slice(), name.as_slice()].concat();
+        (name, rva, false)
     });
     let thunks = imports
         .thunks
         .iter()
-        .map(|(name, &rva)| (name.as_bytes().to_vec(), rva, true));
+        .map(|(name, &rva)| (name.as_slice().to_vec(), rva, true));
     // lld-link's synthetic symbols of the delay-load code, which its PDB
     // lists as publics that are no functions.
     let delay = prepared.delay_layout.map(|layout| {

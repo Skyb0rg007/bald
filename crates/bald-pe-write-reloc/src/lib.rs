@@ -1,5 +1,6 @@
 //! AMD64, ARM64 and i386 PE relocation application.
 
+use bstr::BString;
 mod discarded;
 pub mod imports;
 
@@ -36,8 +37,8 @@ pub struct RelocTargetContext<'a, 'data> {
     pub coff_weak: &'a FxHashMap<&'data [u8], &'data [u8]>,
     pub local_rvas: &'a [u64],
     pub placements: &'a [Placement],
-    pub import_slot_rvas: &'a FxHashMap<String, u64>,
-    pub thunk_rvas: &'a FxHashMap<String, u64>,
+    pub import_slot_rvas: &'a FxHashMap<BString, u64>,
+    pub thunk_rvas: &'a FxHashMap<BString, u64>,
 }
 
 /// Resolve a relocation's target symbol to an image RVA and, when applicable,
@@ -157,10 +158,9 @@ pub fn resolve_name(
             name = fallback_name;
             continue;
         }
-        let ns = String::from_utf8_lossy(name);
         // `__imp_<X>` is the address of X's IAT slot; a bare code import
         // resolves to its jump thunk.
-        if let Some(x) = ns.strip_prefix("__imp_")
+        if let Some(x) = name.strip_prefix(b"__imp_")
             && let Some(&slot) = context.import_slot_rvas.get(x)
         {
             return Ok(RelocTarget {
@@ -169,7 +169,7 @@ pub fn resolve_name(
                 out: None,
             });
         }
-        if let Some(&t) = context.thunk_rvas.get(ns.as_ref()) {
+        if let Some(&t) = context.thunk_rvas.get(name) {
             return Ok(RelocTarget {
                 absolute: false,
                 rva: t,

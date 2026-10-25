@@ -158,7 +158,7 @@ pub fn thunk_symbols(
     push16(out, thunk.section);
     push16(out, thunk.size);
     out.push(0); // THUNK_ORDINAL::NOTYPE, lld's "standard"
-    out.extend_from_slice(thunk.name.as_bytes());
+    out.extend_from_slice(thunk.name.as_slice());
     out.push(0);
     finish_symbol_record(out, record)?;
     let record = begin_symbol_record(out, 0x0006);

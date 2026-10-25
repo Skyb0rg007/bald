@@ -27,8 +27,8 @@ fn main() {
     let id = OutputSectionId::from_usize_unchecked(0);
     let mut groups = vec![Vec::new()];
     let mut absolutes = FxHashMap::default();
-    let mut thunks = FxHashMap::default();
-    let mut slots = FxHashMap::default();
+    let mut thunks = FxHashMap::<bstr::BString, u64>::default();
+    let mut slots = FxHashMap::<bstr::BString, u64>::default();
     for (i, name) in names.iter().enumerate() {
         let kind = match shape {
             "synthetic" => 0,
@@ -46,14 +46,14 @@ fn main() {
                 absolutes.insert(name.as_slice(), rva);
             }
             2 => {
-                thunks.insert(String::from_utf8(name.clone()).unwrap(), rva);
+                thunks.insert(bstr::BString::from(name.clone()), rva);
             }
             3 => {
-                slots.insert(String::from_utf8(name.clone()).unwrap(), rva);
+                slots.insert(bstr::BString::from(name.clone()), rva);
             }
             4 => {
                 absolutes.insert(name.as_slice(), rva);
-                thunks.insert(String::from_utf8(name.clone()).unwrap(), rva);
+                thunks.insert(bstr::BString::from(name.clone()), rva);
             }
             _ => unreachable!(),
         }

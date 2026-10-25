@@ -262,7 +262,7 @@ impl Table<'_> {
                 .definitions
                 .get(indirect.as_bytes())
                 .map(|d| d.rva)
-                .or_else(|| imports.slots.get(entry.import).copied())
+                .or_else(|| imports.slots.get(entry.import.as_bytes()).copied())
                 .with_context(|| format!("auto-import `{}` has no IAT slot", entry.import))?;
             let site = prepared.outsecs[entry.out.index()].rva + entry.offset;
             for (dst, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([

@@ -1,4 +1,5 @@
 //! Record concrete image fields and selection obligations behind external roots.
+use bstr::BString;
 mod aliases;
 pub mod observations;
 mod private;
@@ -10,8 +11,8 @@ pub struct Inputs<'r, 'a> {
     pub names: &'r bald_pe_incr_names::Names<'a>,
     pub merges: &'r [(Vec<u8>, u32)],
     pub absolutes: &'r rustc_hash::FxHashMap<&'a [u8], u64>,
-    pub import_slots: &'r rustc_hash::FxHashMap<String, u64>,
-    pub import_thunks: &'r rustc_hash::FxHashMap<String, u64>,
+    pub import_slots: &'r rustc_hash::FxHashMap<BString, u64>,
+    pub import_thunks: &'r rustc_hash::FxHashMap<BString, u64>,
     pub entry: &'r str,
     pub image: &'r [u8],
 }
@@ -97,7 +98,7 @@ pub fn record(inputs: &Inputs<'_, '_>, observed: &[(&[u8], bald_pe_write_plan::D
     }
     let headers = Headers::parse(inputs.image);
     for export in &p.export_requests {
-        push(export.name.as_bytes(), Action::Selection);
+        push(export.name.as_slice(), Action::Selection);
         let action = if export.forwarder {
             Action::Selection
         } else {
@@ -106,7 +107,7 @@ pub fn record(inputs: &Inputs<'_, '_>, observed: &[(&[u8], bald_pe_write_plan::D
                 .and_then(|h| export_slot(inputs.image, h, export.ordinal))
                 .map_or(Action::Unknown, Action::Export)
         };
-        push(export.target.as_bytes(), action);
+        push(export.target.as_slice(), action);
     }
     // Declarations keep selection facts; active aliases also record the exact
     // terminal provider selected by the full resolver.
@@ -139,9 +140,7 @@ pub fn record(inputs: &Inputs<'_, '_>, observed: &[(&[u8], bald_pe_write_plan::D
             candidates.push(candidate);
         }
         if def.source().is_none()
-            && !std::str::from_utf8(name)
-                .ok()
-                .is_some_and(|name| inputs.import_thunks.get(name) == Some(&def.rva))
+            && (inputs.import_thunks.get::<[u8]>(name) != Some(&def.rva))
             && let Some(target) = name.strip_prefix(b"__imp_")
             && inputs.definitions.contains_key(target)
         {

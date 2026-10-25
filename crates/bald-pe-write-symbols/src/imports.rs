@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use bstr::BString;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -14,7 +15,7 @@ use bald_pe_write_types::OutputSectionId;
 pub struct ImportPlan<'a> {
     pub forced_symbols: Vec<&'a [u8]>,
     pub forced_imports: FxHashSet<&'a [u8]>,
-    pub thunk_syms: Vec<String>,
+    pub thunk_syms: Vec<BString>,
     pub idata: import::Idata,
     pub delay: import::delay::Plan,
     pub mixed_out: Option<OutputSectionId>,
@@ -32,7 +33,7 @@ pub fn plan<'a>(
 ) -> Result<ImportPlan<'a>> {
     let available = imports
         .iter()
-        .map(|import| (import.name.as_str(), import))
+        .map(|import| (import.name.as_slice(), import))
         .collect();
     let forced_symbols = collect_forced_symbols(objects)?;
     let mut forced_imports = FxHashSet::default();
@@ -67,11 +68,11 @@ pub fn plan<'a>(
     let (delayed, needed): (Vec<_>, Vec<_>) = needed.into_iter().partition(|n| {
         delay_load
             .iter()
-            .any(|dll| dll.eq_ignore_ascii_case(&n.dll))
+            .any(|dll| dll.as_bytes().eq_ignore_ascii_case(&n.dll))
     });
     for needed in &delayed {
         ensure!(
-            available[needed.symbol.as_str()].import_type == 0,
+            available[needed.symbol.as_slice()].import_type == 0,
             "cannot delay-load data symbol {} from {}",
             needed.symbol,
             needed.dll

@@ -3,6 +3,7 @@
 //! `__declspec(dllexport)` produces).
 
 use bald_error::{Diagnostic, ErrorKind};
+use bstr::{BString, ByteSlice};
 use std::sync::Arc;
 
 type DiagnosticResult<T> = std::result::Result<T, Diagnostic>;
@@ -18,7 +19,7 @@ fn invariant(message: impl Into<String>) -> Diagnostic {
 }
 
 /// The offset past a NUL-terminated `text` placed at `offset`.
-fn after_string(offset: u64, text: &str) -> DiagnosticResult<u64> {
+fn after_string(offset: u64, text: &[u8]) -> DiagnosticResult<u64> {
     offset
         .checked_add(text.len() as u64 + 1)
         .ok_or_else(|| malformed("PE export-table layout overflows u64"))
@@ -27,28 +28,28 @@ use rustc_hash::FxHashMap;
 
 pub struct Entry {
     /// The name the name table lists.
-    pub name: String,
+    pub name: BString,
     /// The key of the export's RVA in `write`'s map, when not `name`
     /// (and the export does not forward).
-    pub target: Option<String>,
+    pub target: Option<BString>,
     pub ordinal: u16,
     pub noname: bool,
-    pub forwarder: Option<String>,
+    pub forwarder: Option<BString>,
 }
 
 #[derive(Debug)]
 struct NamePlan {
-    name: Arc<str>,
+    name: Arc<[u8]>,
     name_off: u64,
     ordinal_index: u16,
 }
 
 #[derive(Clone, Debug)]
 struct FunctionPlan {
-    name: Arc<str>,
+    name: Arc<[u8]>,
     /// The key of its RVA, when not `name`.
-    target: Option<Box<str>>,
-    forwarder: Option<String>,
+    target: Option<Box<[u8]>>,
+    forwarder: Option<BString>,
     forwarder_off: u64,
 }
 
@@ -68,13 +69,13 @@ pub struct Edata {
     /// exports still occupy `functions` but deliberately do not appear here.
     names: Vec<NamePlan>,
     dllname_off: u64,
-    dllname: String,
+    dllname: BString,
 }
 
 /// Plan `.edata`: a possibly sparse export-address table covering the lowest
 /// through highest ordinal, followed by the lexically sorted name tables and
 /// their strings.
-pub fn plan(exports: &[Entry], dll_name: &str) -> bald_error::Result<Edata> {
+pub fn plan(exports: &[Entry], dll_name: impl AsRef<[u8]>) -> bald_error::Result<Edata> {
     plan_with(exports, dll_name, false)
 }
 
@@ -83,9 +84,10 @@ pub fn plan(exports: &[Entry], dll_name: &str) -> bald_error::Result<Edata> {
 /// beside an export of `other`.
 pub fn plan_with(
     exports: &[Entry],
-    dll_name: &str,
+    dll_name: impl AsRef<[u8]>,
     duplicate_names: bool,
 ) -> bald_error::Result<Edata> {
+    let dll_name = dll_name.as_ref();
     validate_strings(exports, dll_name)
         .and_then(|()| plan_inner(exports, dll_name, duplicate_names))
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
@@ -93,12 +95,12 @@ pub fn plan_with(
 
 // Validate borrowed source strings once, before the allocation/copy loops.
 #[inline(never)]
-fn validate_strings(exports: &[Entry], dll_name: &str) -> DiagnosticResult<()> {
-    let invalid = |text: &str| text.is_empty() || text.as_bytes().contains(&0);
+fn validate_strings(exports: &[Entry], dll_name: &[u8]) -> DiagnosticResult<()> {
+    let invalid = |text: &[u8]| text.is_empty() || text.contains(&0);
     if invalid(dll_name)
-        || exports
-            .iter()
-            .any(|entry| invalid(&entry.name) || entry.forwarder.as_deref().is_some_and(invalid))
+        || exports.iter().any(|entry| {
+            invalid(&entry.name) || entry.forwarder.as_ref().is_some_and(|s| invalid(s))
+        })
     {
         return Err(malformed(
             "PE export-table strings must be nonempty and NUL-free",
@@ -107,7 +109,11 @@ fn validate_strings(exports: &[Entry], dll_name: &str) -> DiagnosticResult<()> {
     Ok(())
 }
 
-fn plan_inner(exports: &[Entry], dll_name: &str, duplicate_names: bool) -> DiagnosticResult<Edata> {
+fn plan_inner(
+    exports: &[Entry],
+    dll_name: &[u8],
+    duplicate_names: bool,
+) -> DiagnosticResult<Edata> {
     let base_ordinal = exports.iter().map(|entry| entry.ordinal).min().unwrap_or(1);
     let max_ordinal = exports
         .iter()
@@ -129,8 +135,8 @@ fn plan_inner(exports: &[Entry], dll_name: &str, duplicate_names: bool) -> Diagn
             )));
         }
         functions[index] = Some(FunctionPlan {
-            name: Arc::from(entry.name.as_str()),
-            target: entry.target.as_deref().map(Box::from),
+            name: Arc::from(entry.name.as_slice()),
+            target: entry.target.as_ref().map(|s| Box::from(s.as_slice())),
             forwarder: entry.forwarder.clone(),
             forwarder_off: 0,
         });
@@ -188,18 +194,26 @@ fn plan_inner(exports: &[Entry], dll_name: &str, duplicate_names: bool) -> Diagn
         functions,
         names,
         dllname_off,
-        dllname: dll_name.to_string(),
+        dllname: dll_name.into(),
     })
 }
 
 /// Serialize `.edata` at image RVA `rva`; `rva_of` gives each export's
 /// target's RVA.
-pub fn write(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> bald_error::Result<Vec<u8>> {
+pub fn write(
+    ed: &Edata,
+    rva: u64,
+    rva_of: &FxHashMap<BString, u64>,
+) -> bald_error::Result<Vec<u8>> {
     write_inner(ed, rva, rva_of)
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }
 
-fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> DiagnosticResult<Vec<u8>> {
+fn write_inner(
+    ed: &Edata,
+    rva: u64,
+    rva_of: &FxHashMap<BString, u64>,
+) -> DiagnosticResult<Vec<u8>> {
     let function_count =
         u32::try_from(ed.functions.len()).map_err(|_| invariant("PE export count exceeds u32"))?;
     let name_count = u32::try_from(ed.names.len())
@@ -256,7 +270,7 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Diagnos
     let ordinal = range(ed.ord_off, ordinal_width, "ordinal table")?;
 
     let mut buf = vec![0u8; size];
-    let put_string = |buf: &mut [u8], offset: u64, text: &str, field: &str| {
+    let put_string = |buf: &mut [u8], offset: u64, text: &[u8], field: &str| {
         let width = text
             .len()
             .checked_add(1)
@@ -288,16 +302,16 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Diagnos
             }
             Some(function) => {
                 let key = function.target.as_deref().unwrap_or(&function.name);
-                u32::try_from(*rva_of.get(key).ok_or_else(|| {
+                u32::try_from(*rva_of.get(key.as_bstr()).ok_or_else(|| {
                     invariant(format!(
                         "PE export `{}` has no resolved target RVA",
-                        function.name
+                        function.name.as_bstr()
                     ))
                 })?)
                 .map_err(|_| {
                     invariant(format!(
                         "PE export `{}` target RVA exceeds u32",
-                        function.name
+                        function.name.as_bstr()
                     ))
                 })?
             }
@@ -330,18 +344,18 @@ mod tests {
     fn entries() -> Vec<Entry> {
         vec![
             Entry {
-                name: "answer".to_string(),
+                name: BString::from("answer"),
                 target: None,
                 ordinal: 2,
                 noname: false,
                 forwarder: None,
             },
             Entry {
-                name: "forwarded".to_string(),
+                name: "forwarded".to_string().into(),
                 target: None,
                 ordinal: 4,
                 noname: false,
-                forwarder: Some("other.target".to_string()),
+                forwarder: Some("other.target".to_string().into()),
             },
         ]
     }
@@ -350,7 +364,7 @@ mod tests {
     fn writes_sparse_local_and_forwarded_exports() {
         let plan = plan(&entries(), "sample.dll").unwrap();
         let mut rvas = FxHashMap::default();
-        rvas.insert("answer".to_string(), 0x2000);
+        rvas.insert(BString::from("answer"), 0x2000);
         let bytes = write(&plan, 0x3000, &rvas).unwrap();
         let get32 =
             |offset: usize| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
@@ -377,7 +391,7 @@ mod tests {
         );
 
         let mut rvas = FxHashMap::default();
-        rvas.insert("answer".to_string(), u64::from(u32::MAX) + 1);
+        rvas.insert(BString::from("answer"), u64::from(u32::MAX) + 1);
         let error = write(&plan, 0x3000, &rvas).unwrap_err();
         assert!(error.to_string().contains("target RVA"), "{error}");
     }
@@ -386,7 +400,7 @@ mod tests {
     fn table_rvas_must_fit_pe_fields() {
         let plan = plan(&entries(), "sample.dll").unwrap();
         let mut rvas = FxHashMap::default();
-        rvas.insert("answer".to_string(), 0x2000);
+        rvas.insert(BString::from("answer"), 0x2000);
         let error = write(&plan, u64::from(u32::MAX), &rvas).unwrap_err();
         assert!(error.to_string().contains("exceeds u32"), "{error}");
     }
@@ -395,7 +409,7 @@ mod tests {
     fn noname_exports_stay_out_of_the_name_tables() {
         let plan = plan(
             &[Entry {
-                name: "ordinal_only".to_string(),
+                name: "ordinal_only".to_string().into(),
                 target: None,
                 ordinal: 7,
                 noname: true,
@@ -405,7 +419,7 @@ mod tests {
         )
         .unwrap();
         let mut rvas = FxHashMap::default();
-        rvas.insert("ordinal_only".to_string(), 0x2000);
+        rvas.insert(BString::from("ordinal_only"), 0x2000);
         let bytes = write(&plan, 0x3000, &rvas).unwrap();
         assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 0);
     }
@@ -414,14 +428,14 @@ mod tests {
     fn duplicate_ordinals_are_rejected_during_planning() {
         let entries = [
             Entry {
-                name: "first".to_string(),
+                name: "first".to_string().into(),
                 target: None,
                 ordinal: 4,
                 noname: false,
                 forwarder: None,
             },
             Entry {
-                name: "second".to_string(),
+                name: "second".to_string().into(),
                 target: None,
                 ordinal: 4,
                 noname: false,

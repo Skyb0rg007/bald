@@ -157,7 +157,7 @@ fn imports_present(
                     );
                 }
                 if !string(image, headers, u64::from(word(row, 12)?))?
-                    .eq_ignore_ascii_case(spec.dll.as_bytes())
+                    .eq_ignore_ascii_case(spec.dll.as_slice())
                 {
                     return Err("retired IAT DLL disagrees with its archive provider".into());
                 }
@@ -166,7 +166,7 @@ fn imports_present(
                 } else {
                     spec.name.as_ref().is_some_and(|name| {
                         string(image, headers, value + 2)
-                            .is_ok_and(|actual| actual == name.as_bytes())
+                            .is_ok_and(|actual| actual == name.as_slice())
                     })
                 };
                 if !matches || !found.insert(slot) {

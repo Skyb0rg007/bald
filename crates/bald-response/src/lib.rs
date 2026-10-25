@@ -7,8 +7,9 @@ use bald_error::{ErrorKind, ResultExt as _};
 /// self-reference or mutual cycle far from exhausting the process stack.
 const MAX_RESPONSE_DEPTH: usize = 64;
 
-/// Options whose value may legitimately begin with `@` and therefore must
-/// never have that value treated as a response file.
+/// Options whose values commonly contain a literal `@` path. Expansion still
+/// tries readable response files before leaving an unreadable spelling alone.
+#[cfg(test)]
 const LITERAL_VALUE_OPTS: &[&str] = &[
     "-install_name",
     "--install_name",
@@ -76,10 +77,6 @@ pub struct Arguments {
     /// Nothing has chosen the quoting yet: the first response file read
     /// selects Windows quoting if it names an lld-link output (`/out:`).
     quoting_open: bool,
-    /// A flag in the expanded stream still needs its literal value, even
-    /// when the flag and value arrive from different response files.
-    literal_value_pending: bool,
-    end_of_options: bool,
 }
 
 impl Arguments {
@@ -287,38 +284,37 @@ impl Arguments {
         }
     }
 
-    /// Expand one argument list with one token of lookbehind. The lookbehind
-    /// is local to each response file, matching GNU response-file scoping.
+    /// Response expansion precedes option interpretation, including values and
+    /// tokens after `--`. Unreadable `@` spellings remain ordinary arguments.
     fn expand_all(&mut self, spans: Vec<Span>, response_depth: usize) -> Result<()> {
-        for span in spans {
-            if self.literal_value_pending {
-                self.literal_value_pending = false;
-                self.expanded.push(span);
-            } else if !self.text(span).starts_with('@') {
-                self.literal_value_pending =
-                    !self.end_of_options && LITERAL_VALUE_OPTS.contains(&self.text(span));
-                self.end_of_options |= self.text(span) == "--";
-                self.expanded.push(span);
-            } else {
-                self.expand_response(span, response_depth)?;
-            }
+        // Copy ordinary runs together, with one capacity check and allocation
+        // per run rather than repeated token-array growth on long commands.
+        let mut remaining = spans.as_slice();
+        while let Some(index) = remaining
+            .iter()
+            .position(|&span| self.text(span).starts_with('@'))
+        {
+            self.expanded.extend_from_slice(&remaining[..index]);
+            self.expand_response(remaining[index], response_depth)?;
+            remaining = &remaining[index + 1..];
         }
+        self.expanded.extend_from_slice(remaining);
         Ok(())
     }
 
     fn expand_response(&mut self, argument: Span, response_depth: usize) -> Result<()> {
-        if response_depth >= MAX_RESPONSE_DEPTH {
-            bail!(
-                "response-file nesting exceeds {MAX_RESPONSE_DEPTH} levels at {}",
-                self.text(argument)
-            );
-        }
         // libiberty's expandargv leaves an `@file` it cannot open as a plain
         // argument, which ld then reports as a missing input.
         let Ok(bytes) = std::fs::read(&self.text(argument)[1..]) else {
             self.expanded.push(argument);
             return Ok(());
         };
+        if response_depth >= MAX_RESPONSE_DEPTH {
+            bail!(
+                "response-file nesting exceeds {MAX_RESPONSE_DEPTH} levels at {}",
+                self.text(argument)
+            );
+        }
         let data = decode_response(bytes)
             .with_context(|| format!("cannot decode {}", self.text(argument)))?;
         let buffer = self.buffers.len();
@@ -790,7 +786,7 @@ mod tests {
     }
 
     #[test]
-    fn literal_at_values_are_not_response_files() {
+    fn unreadable_at_values_stay_literal() {
         for flag in LITERAL_VALUE_OPTS {
             let arguments = Arguments::from_strings(&[flag, "@literal"]).unwrap();
             assert_eq!(arguments.iter().collect::<Vec<_>>(), [*flag, "@literal"]);
@@ -814,25 +810,57 @@ mod tests {
     }
 
     #[test]
-    fn literal_values_follow_flags_across_response_boundaries() {
+    fn readable_values_expand_across_response_boundaries() {
         let value_file = response_file("input.o");
         let value = format!("@{}", value_file.display());
         for flag in LITERAL_VALUE_OPTS {
+            let direct = Arguments::from_strings(&[flag, &value]).unwrap();
+            assert_eq!(direct.iter().collect::<Vec<_>>(), [*flag, "input.o"]);
             let flag_file = response_file(flag);
             let flag_reference = format!("@{}", flag_file.display());
             let nested_file = response_file(&response_reference(&flag_file));
             let nested_reference = format!("@{}", nested_file.display());
             for reference in [&flag_reference, &nested_reference] {
                 let arguments = Arguments::from_strings(&[reference, &value]).unwrap();
-                assert_eq!(
-                    arguments.iter().collect::<Vec<_>>(),
-                    [*flag, value.as_str()]
-                );
+                assert_eq!(arguments.iter().collect::<Vec<_>>(), [*flag, "input.o"]);
             }
             std::fs::remove_file(flag_file).unwrap();
             std::fs::remove_file(nested_file).unwrap();
         }
         std::fs::remove_file(value_file).unwrap();
+    }
+
+    #[test]
+    fn option_values_expand_multiple_tokens_and_empty_nested_files() {
+        let values = response_file("chosen -rpath second");
+        let empty = response_file("");
+        let nested = response_file(&format!(
+            "{} {}",
+            response_reference(&empty),
+            response_reference(&values)
+        ));
+        let arguments =
+            Arguments::from_strings(&["-rpath", &format!("@{}", nested.display())]).unwrap();
+        assert_eq!(
+            arguments.iter().collect::<Vec<_>>(),
+            ["-rpath", "chosen", "-rpath", "second"]
+        );
+        // A process handoff is already expanded. It must neither re-open a
+        // response file nor reinterpret an unreadable special path spelling.
+        let serialized = arguments
+            .iter()
+            .chain(["@loader_path"])
+            .flat_map(|s| s.bytes().chain([0]))
+            .collect::<Vec<_>>();
+        std::fs::write(&values, "changed").unwrap();
+        let restored = Arguments::from_expanded(None, serialized).unwrap();
+        assert_eq!(
+            restored.iter().collect::<Vec<_>>(),
+            ["-rpath", "chosen", "-rpath", "second", "@loader_path"]
+        );
+        for file in [values, empty, nested] {
+            std::fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]
@@ -876,6 +904,33 @@ mod tests {
         let error = Arguments::from_strings(&[&response]).err().unwrap();
         assert!(error.to_string().contains("nesting exceeds"));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn missing_literal_at_the_depth_limit_does_not_open_another_response() {
+        let leaf = response_file("-rpath @loader_path/no-such-bald-response-depth-test");
+        let mut files = vec![leaf.clone()];
+        for _ in 1..MAX_RESPONSE_DEPTH {
+            files.push(response_file(&response_reference(files.last().unwrap())));
+        }
+        let top = format!("@{}", files.last().unwrap().display());
+        let args = Arguments::from_strings(&[&top]).unwrap();
+        assert_eq!(
+            args.iter().collect::<Vec<_>>(),
+            ["-rpath", "@loader_path/no-such-bald-response-depth-test"]
+        );
+        let extra = response_file("unreachable.o");
+        std::fs::write(&leaf, response_reference(&extra)).unwrap();
+        assert!(
+            Arguments::from_strings(&[&top])
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("nesting exceeds")
+        );
+        for file in files.into_iter().chain([extra]) {
+            std::fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]

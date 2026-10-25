@@ -60,7 +60,7 @@ fn gnu_extra_objects_keep_names_bodies_and_index_targets() {
         }];
         let bytes = gnu_import_library(
             machine,
-            "example.dll",
+            b"example.dll",
             &exports,
             GnuExtras { objects: &objects },
         )
