@@ -196,35 +196,32 @@ pub fn garbage_collection(
     if !opts.print_gc || !opts.gc {
         return;
     }
-    // Like wasm-ld, name a global or tag by the symbol that defines it.
-    fn defined<'a>(o: &Object<'a>, kind: u8, index: usize) -> &'a str {
-        o.symbols
-            .iter()
-            .find(|s| s.kind == kind && !s.undefined() && s.index as usize == index)
-            .map_or("<anonymous>", |s| s.name)
-    }
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        let mut functions =
+            crate::gc_names::Names::<0>::new(&o.symbols, o.imports.len(), o.code.len());
         for ci in 0..o.code.len() {
             if !code.contains(&(oi, ci)) {
-                let name = o
-                    .symbols
-                    .iter()
-                    .find(|s| s.kind == 0 && s.index as usize == o.imports.len() + ci)
-                    .map_or("<anonymous>", |s| s.name);
+                let name = functions.get(ci);
                 println!("removing unused section {}:({name})", member(&o.name));
             }
         }
+        drop(functions);
         for (di, name) in o.data_names.iter().enumerate() {
             if !data.contains(&(oi, di)) {
                 println!("removing unused section {}:({name})", member(&o.name));
             }
         }
+        let mut global_names =
+            crate::gc_names::Names::<2>::new(&o.symbols, o.globals.len(), o.defined_globals.len());
         for gi in (0..o.defined_globals.len()).filter(|gi| !globals.contains(&(oi, *gi))) {
-            let name = defined(o, 2, o.globals.len() + gi);
+            let name = global_names.get(gi);
             println!("removing unused section {}:({name})", member(&o.name));
         }
+        drop(global_names);
+        let mut tag_names =
+            crate::gc_names::Names::<4>::new(&o.symbols, o.tag_imports.len(), o.tags.len());
         for ti in (0..o.tags.len()).filter(|ti| !tags.contains(&(oi, *ti))) {
-            let name = defined(o, 4, o.tag_imports.len() + ti);
+            let name = tag_names.get(ti);
             println!("removing unused section {}:({name})", member(&o.name));
         }
     }
