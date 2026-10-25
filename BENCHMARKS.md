@@ -902,8 +902,13 @@ existing output and no fork; seed links and edits are outside timing. Randomized
 Williams blocks balance positions and ordered within-round predecessor pairs
 over complete blocks. Blocks contain one round per role for even role counts,
 twice that for odd counts; a trailing partial block may be unbalanced. Reports
-retain binary hashes, untimed route probes, paired wall/CPU samples, output
-hashes, role positions, input ages and child page-fault counts. `--cold-cache`
+retain binary hashes, untimed route probes, every timed route/log, paired wall/CPU
+samples, output hashes, role positions, input ages and child page-fault counts.
+Wall time uses the shared ready/go launcher, excluding driver subprocess setup;
+child CPU accounting includes the small launcher setup. Every timed invocation
+uses `--stats`. Earlier reports that timed Python subprocess setup or omitted
+timed route logs retain their original protocol and must not be pooled with
+these observations. `--cold-cache`
 adds a cache-producing full-link reference by removing
 cache files outside timing; it retains the cache-disabled reference and gate.
 All reference arms use the same existing output. Outputs must agree across all
