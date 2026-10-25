@@ -10,6 +10,17 @@ pub fn numbered(role: Option<Comdat<'_>>) -> bool {
         Some(Comdat::Leader { .. } | Comdat::Associative { .. })
     )
 }
+fn append_number(key: &mut Vec<u8>, prefix: &[u8], value: usize) {
+    let mut buffer = itoa::Buffer::new();
+    let digits = buffer.format(value).as_bytes();
+    // Reserve the full suffix once, just as the old single-slice append did.
+    // Writing the prefix and digits independently without this reservation
+    // could grow a short key twice at a decimal-width boundary.
+    key.reserve(prefix.len() + digits.len());
+    key.extend_from_slice(prefix);
+    key.extend_from_slice(digits);
+}
+
 fn base_key(
     object: &CoffObject<'_>,
     role: Option<Comdat<'_>>,
@@ -36,10 +47,10 @@ fn base_key(
             // One leader can own several equally named contributions. Their
             // input order distinguishes siblings, just as for plain sections.
             if ordinal != 0 {
-                key.extend_from_slice(format!("\0#{ordinal}").as_bytes());
+                append_number(&mut key, b"\0#", ordinal);
             }
         }
-        _ => key.extend_from_slice(format!("\0#{ordinal}").as_bytes()),
+        _ => append_number(&mut key, b"\0#", ordinal),
     }
     if !matches!(role, Some(Comdat::Associative { .. })) {
         compact(&mut key, name);
@@ -134,7 +145,7 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
         // Keep this helper bounded for a malformed graph as well.
         if status[current] == 1 && pending.last().copied() != Some(current) {
             for &index in &pending {
-                keys[index].extend_from_slice(format!("\0cycle#{index}").as_bytes());
+                append_number(&mut keys[index], b"\0cycle#", index);
                 status[index] = 2;
             }
         }
@@ -143,9 +154,21 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
                 continue;
             }
             if let Some(Some(Comdat::Associative { parent })) = comdats.get(index) {
-                let parent = keys[parent.index()].clone();
-                keys[index].extend_from_slice(b"\0a\0");
-                keys[index].extend_from_slice(&parent);
+                let parent = parent.index();
+                if parent == index {
+                    // Preserve the bounded malformed self-association case
+                    // without allocating a copy of the pre-marker key.
+                    let key = &mut keys[index];
+                    let end = key.len();
+                    key.extend_from_slice(b"\0a\0");
+                    key.extend_from_within(..end);
+                } else {
+                    let [key, parent_key] = keys
+                        .get_disjoint_mut([index, parent])
+                        .expect("distinct section indices are in range");
+                    key.extend_from_slice(b"\0a\0");
+                    key.extend_from_slice(parent_key);
+                }
             }
             compact(&mut keys[index], object.section_name_at(index));
             status[index] = 2;

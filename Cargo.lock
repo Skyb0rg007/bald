@@ -8894,6 +8894,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-incr-refs",
  "bald-pe-write-types",
+ "itoa",
  "rustc-hash",
  "twox-hash",
 ]
