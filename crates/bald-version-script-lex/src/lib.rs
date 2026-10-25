@@ -60,7 +60,8 @@ pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str>
             byte if !lld
                 && depth == 0
                 && !tag_byte(byte)
-                && !matches!(byte, b'{' | b'}' | b';' | b'#' | b'/')
+                && !matches!(byte, b'{' | b'}' | b';' | b'#')
+                && !(byte == b'/' && b.get(i + 1) == Some(&b'*'))
                 && !byte.is_ascii_whitespace() =>
             {
                 i += 1;

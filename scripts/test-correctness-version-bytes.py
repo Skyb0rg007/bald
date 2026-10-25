@@ -80,6 +80,14 @@ def main():
     root = args.work_dir or Path(tempfile.mkdtemp(prefix='bald-version-bytes-'))
     root.mkdir(parents=True, exist_ok=True)
     references = [('gnu', 'ld'), ('lld', reference_lld('ld.lld'))]
+    drivers = {}
+    if args.bald:
+        for frontend, filename in [('gnu', 'ld'), ('lld', 'ld.lld')]:
+            driver = root / 'candidate-drivers' / filename
+            driver.parent.mkdir(parents=True, exist_ok=True)
+            driver.unlink(missing_ok=True)
+            driver.symlink_to(args.bald.resolve())
+            drivers[frontend] = driver
     names = [b'\xffchosen', b'chosen\xff', b'\xc3chosen', b'chosen\xc3', b'chosen', 'chosené'.encode()]
     rows = []
     for frontend, linker in references:
@@ -109,7 +117,7 @@ def main():
                     reference = d / 'reference.elf'
                     candidate = d / 'candidate.elf'
                     def link(binary, image, bald=False):
-                        return [binary, *(['-flavor', 'ld.lld' if frontend == 'lld' else 'ld'] if bald else []), *flags, '--' + option + '=' + str(auxiliary), d / 'input.o', '-o', image]
+                        return [drivers[frontend] if bald else binary, *flags, '--' + option + '=' + str(auxiliary), d / 'input.o', '-o', image]
                     for edit, selected in enumerate([name, other, name]):
                         auxiliary.write_bytes(content(selected))
                         checked(link(linker, reference))

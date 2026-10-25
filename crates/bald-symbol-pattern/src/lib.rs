@@ -28,6 +28,7 @@ pub enum Pattern {
 }
 
 impl Pattern {
+    #[inline]
     pub fn parse_bytes(bytes: &[u8], lld: bool) -> Result<Self, &'static str> {
         if let Ok(text) = std::str::from_utf8(bytes) {
             return if lld {

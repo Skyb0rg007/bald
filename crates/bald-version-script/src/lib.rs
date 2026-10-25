@@ -706,11 +706,21 @@ impl Parser<'_> {
             Err("expected ';' in version script".into())
         }
     }
+    #[inline]
     fn word_pattern(&self, word: &[u8]) -> Result<Pattern, ParseError> {
+        // The lexer emits ASCII word runs or one isolated high byte. GNU
+        // collating normalization preserves that invariant. Quoted byte names
+        // take the separate literal path and are never decoded unchecked.
+        if matches!(word, [byte] if !byte.is_ascii()) {
+            return Pattern::parse_bytes(word, self.lld).map_err(Into::into);
+        }
+        debug_assert!(word.is_ascii());
+        // SAFETY: only ASCII word runs reach this branch, as established above.
+        let text = unsafe { std::str::from_utf8_unchecked(word) };
         if self.lld {
-            Pattern::parse_bytes(word, true).map_err(Into::into)
+            Pattern::parse_lld(text).map_err(Into::into)
         } else {
-            Pattern::parse_bytes(word, false).map_err(Into::into)
+            Ok(Pattern::parse(text))
         }
     }
     fn push_pattern(node: &mut VersionNode, global: bool, cpp: bool, pattern: Pattern) {
