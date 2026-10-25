@@ -3418,6 +3418,7 @@ dependencies = [
  "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-store",
+ "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-merge-core",
@@ -3429,6 +3430,7 @@ dependencies = [
  "bytemuck",
  "hashbrown 0.15.5",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
