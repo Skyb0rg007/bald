@@ -100,7 +100,7 @@ class GuardBindings(unittest.TestCase):
                 entry = (f'stp x29,x30,[sp,#-16]!\nbl {fn}\nldp x29,x30,[sp],#16\nadrp x1,{observer}\nadd x1,x1,:lo12:{observer}\nldr w1,[x1,#{width}]\nadd w0,w0,w1\nret' if arm else
                          f'call {fn}\naddl {observer}+{width},%eax\nret' if x86 else
                          f'subq $40,%rsp\ncall {fn}\naddq $40,%rsp\naddl {observer}+{width}(%rip),%eax\nret')
-                asm('fixed', f'.text\n.globl {prefix}entry\n{prefix}entry:{entry}\n.data\n.p2align 3\n.globl {observer}\n{observer}:\n'+''.join(f'{word} {table},{count}\n' for table,count in names))
+                asm('fixed', f'.text\n.def {prefix}entry; .scl 2; .type 32; .endef\n.globl {prefix}entry\n{prefix}entry:{entry}\n.data\n.p2align 3\n.globl {observer}\n{observer}:\n'+''.join(f'{word} {table},{count}\n' for table,count in names))
                 if original:
                     asm('original',f'.data\n.p2align 3\n.globl {prefix}__guard_eh_cont_table,{prefix}original_table\n{prefix}__guard_eh_cont_table:\n{prefix}original_table:{word} 42\n')
                 if delayed:
@@ -206,7 +206,7 @@ class GuardBindings(unittest.TestCase):
                 def asm(name,text):
                     (d/(name+'.s')).write_text('.def @feat.00; .scl 3; .type 0; .endef\n.globl @feat.00\n.set @feat.00,0x801\n'+text)
                     run(['clang','-target',target+'-pc-windows-msvc','-c',name+'.s','-o',name+'.obj'])
-                asm('fixed',f'.text\n.globl {prefix}entry,{prefix}target\n{prefix}entry:'+('mov w0,#7' if arm else 'movl $7,%eax')+f'\nret\n{prefix}target:ret\n')
+                asm('fixed',f'.text\n.def {prefix}entry; .scl 2; .type 32; .endef\n.globl {prefix}entry,{prefix}target\n{prefix}entry:'+('mov w0,#7' if arm else 'movl $7,%eax')+f'\nret\n{prefix}target:ret\n')
                 def contributor(name,active):asm(name,f'.globl {prefix}target\n.data\n.long 0\n.section .gfids$y,"dr"\n'+(f'.symidx {prefix}target\n' if active else ''))
                 def count(path):
                     image=pe.parse(path.read_bytes());rva,_=image.directory(10)

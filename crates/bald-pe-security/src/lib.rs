@@ -69,11 +69,22 @@ pub fn reserve(
                 );
                 for (si, section) in object.sections.iter().enumerate() {
                     if object.section_name_at(si) == b".sxdata" {
-                        for bytes in object.section_data(section).as_chunks::<4>().0 {
+                        let data = object.section_data(section);
+                        ensure!(
+                            data.len().is_multiple_of(4),
+                            "{}: malformed SafeSEH symbol-index section",
+                            object.name
+                        );
+                        for bytes in data.as_chunks::<4>().0 {
                             let index = u32::from_le_bytes(*bytes);
                             ensure!(
                                 (index as usize) < object.symbols.len(),
                                 "{}: .sxdata names symbol {index} past the table",
+                                object.name
+                            );
+                            ensure!(
+                                object.symbols[index as usize].storage_class != 0,
+                                "{}: SafeSEH metadata references an auxiliary symbol",
                                 object.name
                             );
                             entries[SAFE_SEH].push(Target::Input(
