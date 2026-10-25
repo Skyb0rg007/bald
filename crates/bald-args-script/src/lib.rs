@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind, NamedFilePosition};
 use bald_args_defsym_order::append_assignments;
@@ -8,8 +7,7 @@ use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 
-/// Where a named file is read: under the `--chroot` root when it is absolute.
-/// The logical name is what the aux-file record and diagnostics keep.
+/// Resolve absolute files under `--chroot`, retaining logical names for records.
 fn chroot<'p, P: AsRef<Path> + ?Sized>(
     root: Option<&Path>,
     path: &'p P,
@@ -462,7 +460,6 @@ pub fn load_version_script(
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     let text = bald_script_text::decode(bytes)
         .with_context(|| format!("cannot decode version script {path}"))?;
-    // The original file bytes were hashed before comment decoding.
     // Parsed here only to report a syntax error against the file it came
     // from; the accumulated text is parsed and validated as one script
     // later, so a node may inherit from another file's, as in ld and lld.
@@ -487,7 +484,6 @@ pub fn load_dynamic_list(
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     let text = bald_script_text::decode(bytes)
         .with_context(|| format!("cannot decode dynamic list {path}"))?;
-    // The original file bytes were hashed before comment decoding.
     list.get_or_insert_with(Default::default)
         .add_file_for(&text, lld)
         .with_context(|| path.to_string())?;
