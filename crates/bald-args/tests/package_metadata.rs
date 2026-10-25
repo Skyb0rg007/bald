@@ -24,9 +24,13 @@ fn frontend_scalar_policy_and_replacement_order() {
             selected("ld.lld", &[&joined, "a.o"]),
             (Some(payload.into()), 0)
         );
-        assert_eq!(
-            selected("ld.lld", &["--package-metadata", payload, "a.o"]),
-            (Some(payload.into()), 0)
+        assert!(
+            parse_with_diagnostics_and_program(
+                &Diagnostics::default(),
+                ["--package-metadata", payload, "a.o"].into_iter(),
+                Some(OsStr::new("ld.lld")),
+            )
+            .is_err()
         );
     }
     assert_eq!(

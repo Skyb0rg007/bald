@@ -133,10 +133,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // GNU's optional JSON argument requires `=`.
         "--package-metadata" if !state.common.lld => state.elf_layout.package_metadata = None,
-        "--package-metadata" => {
-            let json = next("--package-metadata")?;
-            state.elf_layout.package_metadata = parse_package_metadata(json, true, diagnostics)?;
-        }
         "--eh-frame-hdr" | "--no-eh-frame-hdr" => {
             state.elf_layout.eh_frame_hdr = arg == "--eh-frame-hdr";
             state.elf_layout.eh_frame_hdr_explicit = true;
