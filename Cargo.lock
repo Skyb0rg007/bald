@@ -8325,6 +8325,7 @@ dependencies = [
  "bald-coff",
  "bald-error",
  "bald-pe-write-types",
+ "memchr",
 ]
 
 [[package]]
@@ -8374,6 +8375,7 @@ dependencies = [
  "bald-pe-driver-lto",
  "bald-rayon",
  "hashbrown 0.15.5",
+ "memchr",
  "rustc-hash",
 ]
 

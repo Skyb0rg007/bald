@@ -30,20 +30,19 @@ pub const COMPACT_INPUT_ARENA_BLOCK: usize = 512 * 1024;
 /// The local symbol an `/EXPORT:` specification roots, or `None` for a
 /// forwarder.
 pub fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
-    let end = value
-        .iter()
-        .position(|&byte| byte == b',')
-        .unwrap_or(value.len());
-    let spec = &value[..end];
-    match spec.iter().position(|&byte| byte == b'=') {
-        Some(equal) => {
-            let target = &spec[equal + 1..];
-            // An aliased target containing a dot is a PE forwarder string,
-            // not a local definition to extract. An unaliased dotted public
-            // name remains an ordinary COFF root.
-            (!target.is_empty() && !target.contains(&b'.')).then_some(target)
+    match memchr::memchr2(b',', b'=', value) {
+        Some(equal) if value[equal] == b'=' => {
+            let rest = &value[equal + 1..];
+            // A dot before the first comma makes a forwarder. Search both
+            // at once instead of scanning the target again for its dot.
+            match memchr::memchr2(b',', b'.', rest) {
+                Some(at) if rest[at] == b'.' => None,
+                Some(end) => (end != 0).then_some(&rest[..end]),
+                None => (!rest.is_empty()).then_some(rest),
+            }
         }
-        None => (!spec.is_empty()).then_some(spec),
+        Some(end) => (end != 0).then_some(&value[..end]),
+        None => (!value.is_empty()).then_some(value),
     }
 }
 
