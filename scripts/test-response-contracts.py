@@ -15,6 +15,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('--evidence', type=Path)
+    parser.add_argument('--pe-binary', type=Path)
     args = parser.parse_args()
     binary = args.binary.resolve()
     lld = reference_lld('ld.lld')
@@ -93,6 +94,43 @@ def main():
                 records.append(result)
             assert paths[0] == paths[1], (trigger, in_response, override, records, paths)
             rows.append(dict(finding='F281', trigger=trigger, in_response=in_response, override=override, process=process, commands=records, runpath=paths[0]))
+    if args.pe_binary:
+        pe_binary = args.pe_binary.resolve()
+        with tempfile.TemporaryDirectory(prefix='bald-pe-response-contracts-') as tmp:
+            root = Path(tmp)
+            for name in ('main', 'extra'):
+                source = root / (name + '.s')
+                source.write_text(f'.text\n.globl {name}\n{name}: ret\n.section .drectve,"yn"\n.ascii " /EXPORT:{name}"\n')
+                result = run(['clang', '-target', 'x86_64-windows-msvc', '-c', source, '-o', root / (name + '.obj')])
+                assert result['status'] == 0, result
+            a, b = str(root / 'main.obj'), str(root / 'extra.obj')
+            shapes = [('joined', a + '\0' + b), ('spaced', a + '\0 ' + b),
+                      ('quoted', '"' + a + '\0suffix" ' + b), ('trailing', a + '\0'),
+                      ('leading', '\0 ' + a), ('quoted-empty', '"\0" ' + a), ('control', a + ' ' + b)]
+            for (shape, payload), encoding, nested, process, explicit in itertools.product(
+                    shapes, ('utf8', 'utf16le', 'utf16be'), (False, True), ('default', 'no-fork'), (False, True)):
+                rsp = root / 'inner.rsp'
+                if encoding == 'utf8':
+                    rsp.write_bytes(payload.encode())
+                else:
+                    rsp.write_bytes((b'\xff\xfe' if encoding == 'utf16le' else b'\xfe\xff') + payload.encode('utf-16-le' if encoding == 'utf16le' else 'utf-16-be'))
+                if nested:
+                    outer = root / 'outer.rsp'
+                    outer.write_text('@' + str(rsp))
+                    rsp = outer
+                outputs = []
+                commands = []
+                for tool, flags in [(reference_lld('lld-link'), []),
+                                    (pe_binary, (['-flavor', 'link'] if explicit else []) + ([] if process == 'default' else ['--no-fork']))]:
+                    output = root / ('image-' + str(len(outputs)) + '.exe')
+                    result = run([tool, *flags, '/entry:main', '/subsystem:console', '/nodefaultlib', '/out:' + str(output), '@' + str(rsp)])
+                    assert result['status'] == 0, (shape, encoding, nested, process, explicit, result)
+                    decoded = run(['llvm-readobj', '--coff-exports', output])
+                    assert decoded['status'] == 0, decoded
+                    outputs.append(sorted(line.strip().split('Name: ', 1)[1] for line in decoded['stdout'].splitlines() if line.strip().startswith('Name: ')))
+                    commands.append(result)
+                assert outputs[0] == outputs[1], (shape, encoding, nested, process, explicit, outputs)
+                rows.append(dict(finding='F261-R1-PE', shape=shape, encoding=encoding, nested=nested, process=process, explicit=explicit, commands=commands, exports=outputs[0]))
     evidence = dict(rows=rows, count=len(rows))
     if args.evidence:
         args.evidence.parent.mkdir(parents=True, exist_ok=True)
