@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+
 bald-macho-dylib-merge = { path = "../bald-macho-dylib-merge" }
 bald-macho-tbd-syntax = { path = "../bald-macho-tbd-syntax" }
 bald-input-probe = { path = "../bald-input-probe" }

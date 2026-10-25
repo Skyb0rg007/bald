@@ -1,3 +1,4 @@
+use bald_symbol_pattern::bytes::BytePattern;
 use std::path::PathBuf;
 
 /// Options consumed only by the Mach-O backend.
@@ -33,10 +34,10 @@ pub struct MachoArgs {
     pub segprot: Vec<(String, i32, i32)>,
     pub sectalign: Vec<(String, String, u32)>,
     pub order_file: Option<Vec<String>>,
-    pub unexported_symbols: Option<Vec<String>>,
+    pub unexported_symbols: Option<Vec<BytePattern>>,
     /// `-reexported_symbols_list`: patterns of dylib symbols a dylib
     /// re-exports through its export trie.
-    pub reexported_symbols: Option<Vec<String>>,
+    pub reexported_symbols: Option<Vec<BytePattern>>,
     pub headerpad: Option<u64>,
     pub headerpad_max: bool,
     /// SDK root used to re-root ld64 search paths.
@@ -56,7 +57,7 @@ pub struct MachoArgs {
     /// `-deduplicate` / `-no_deduplicate`, when given.
     pub deduplicate: Option<bool>,
     pub ignore_optimization_hints: bool,
-    pub exported_symbols: Option<Vec<String>>,
+    pub exported_symbols: Option<Vec<BytePattern>>,
     /// `-why_load`: report the symbol that selected each archive member.
     pub why_load: bool,
     /// `-demangle`: render C++ symbol names readably in diagnostics.
@@ -386,7 +387,7 @@ pub fn order_file_symbol<'a>(line: &'a str, arch: &str) -> Option<&'a str> {
     }
     let mut line = line.trim_ascii();
     if let Some((prefix, rest)) = line.split_once(':')
-        && let Some(prefix) = cpu(prefix)
+        && cpu(prefix).is_some()
     {
         if cpu(arch).unwrap_or(arch) != prefix {
             return None;
@@ -401,4 +402,43 @@ pub fn order_file_symbol<'a>(line: &'a str, arch: &str) -> Option<&'a str> {
     }
     let symbol = line.trim_ascii();
     (!symbol.is_empty()).then_some(symbol)
+}
+
+impl MachoArgs {
+    pub fn order_for_arch(&self, arch: &str) -> Option<Vec<String>> {
+        self.order_file.as_ref().map(|lines| {
+            lines
+                .iter()
+                .filter_map(|line| order_file_symbol(line, arch).map(str::to_string))
+                .collect()
+        })
+    }
+    /// Retained snapshots currently encode symbol spellings as UTF-8.
+    pub fn byte_policies_fit_snapshot(&self) -> bool {
+        self.exported_symbols
+            .iter()
+            .flatten()
+            .chain(self.unexported_symbols.iter().flatten())
+            .chain(self.reexported_symbols.iter().flatten())
+            .all(|name| std::str::from_utf8(name.as_bytes()).is_ok())
+    }
+}
+
+impl MachoArgs {
+    pub fn export_patterns(&self) -> impl Iterator<Item = &BytePattern> {
+        self.exported_symbols
+            .iter()
+            .flatten()
+            .chain(self.reexported_symbols.iter().flatten())
+    }
+}
+
+impl MachoArgs {
+    pub fn literal_export_names(&self) -> impl Iterator<Item = &[u8]> {
+        self.exported_symbols
+            .iter()
+            .flatten()
+            .map(BytePattern::as_bytes)
+            .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
+    }
 }

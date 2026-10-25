@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-execution = { path = "../bald-execution" }
 bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
 bald-sha256 = { path = "../bald-sha256" }

@@ -322,7 +322,7 @@ pub fn prepare_link_expanded<'link>(
             layout_prepopulate,
         )?;
         return secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
-            .and_then(resume_output_preparation);
+            .and_then(|prepared| resume_output_preparation(prepared, args));
     }
     let loaded = input_materialize::materialize_raw(input_context.storage(), raw)?;
     timer.phase("parse");
@@ -339,19 +339,22 @@ pub fn prepare_link_expanded<'link>(
         layout_prepopulate,
     )?;
     secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
-        .and_then(resume_output_preparation)
+        .and_then(|prepared| resume_output_preparation(prepared, args))
 }
 
 // Input mappings and archive parsing are complete; deferred output faults
 // can now overlap resolution and layout without delaying those input writes.
-fn resume_output_preparation(prepared: PreparedLink<'_>) -> Result<PreparedLink<'_>> {
+fn resume_output_preparation<'link>(
+    prepared: PreparedLink<'link>,
+    args: &LinkArgs<'_, '_>,
+) -> Result<PreparedLink<'link>> {
     if prepared
         .files
         .iter()
         .find(|file| file.e_machine != 0)
         .is_some_and(|file| file.e_machine == bald_elf_types::EM_SPARCV9)
     {
-        registers::validate(&prepared.files)?;
+        registers::validate(&prepared.files, args)?;
     }
     // Split-stack callers of ordinary functions need prologue/call rewriting.
     // Accepting their marker without implementing that can link successfully

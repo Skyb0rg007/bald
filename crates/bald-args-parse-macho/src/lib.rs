@@ -243,7 +243,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.macho.sectcreate.push((seg, sect, bytes));
         }
         "-exported_symbols_list" => {
-            let names = read_name_list(state.common, arg, next(arg)?, 9)?;
+            let names = read_symbol_list(state.common, arg, next(arg)?, 9)?;
             state
                 .macho
                 .exported_symbols
@@ -252,7 +252,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // The names that must not be external.
         "-unexported_symbols_list" => {
-            let names = read_name_list(state.common, arg, next(arg)?, 11)?;
+            let names = read_symbol_list(state.common, arg, next(arg)?, 11)?;
             state
                 .macho
                 .unexported_symbols
@@ -272,10 +272,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-rpath" | "--rpath" => state.common.rpath.push(next(arg)?.to_string()),
         // One name at a time, the same lists as the `_list` files.
         "-exported_symbol" => {
-            (state.macho.exported_symbols.get_or_insert_default()).push(next(arg)?.to_string())
+            (state.macho.exported_symbols.get_or_insert_default()).push(next(arg)?.into())
         }
         "-unexported_symbol" => {
-            (state.macho.unexported_symbols.get_or_insert_default()).push(next(arg)?.to_string())
+            (state.macho.unexported_symbols.get_or_insert_default()).push(next(arg)?.into())
         }
         // The pre-LC_BUILD_VERSION spellings of the deployment target,
         // which clang's Darwin driver passes when it does not know the
@@ -412,8 +412,31 @@ fn read_name_list(
     common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(text.as_bytes());
     Ok(text
         .lines()
-        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .map(|l| l.split('#').next().unwrap_or("").trim_ascii())
         .filter(|l| !l.is_empty())
         .map(str::to_string)
+        .collect())
+}
+
+fn read_symbol_list(
+    common: &mut CommonState,
+    flag: &str,
+    file: &str,
+    rotate: u32,
+) -> Result<Vec<bald_symbol_pattern::bytes::BytePattern>> {
+    let path = PathBuf::from(file);
+    common.aux_files.push(path.clone());
+    let bytes = std::fs::read(&path).with_context(|| format!("cannot read {flag} {file}"))?;
+    common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(&bytes);
+    Ok(bytes
+        .split(|&b| b == b'\n')
+        .filter_map(|line| {
+            let name = line
+                .split(|&b| b == b'#')
+                .next()
+                .unwrap_or_default()
+                .trim_ascii();
+            (!name.is_empty()).then(|| bald_symbol_pattern::bytes::BytePattern::new(name.to_vec()))
+        })
         .collect())
 }

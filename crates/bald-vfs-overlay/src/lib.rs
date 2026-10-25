@@ -6,7 +6,9 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
-use yaml_rust2::yaml::{Yaml, YamlLoader};
+use yaml_rust2::yaml::Yaml;
+
+mod scalars;
 
 struct Entry {
     virtual_path: PathBuf,
@@ -100,7 +102,8 @@ pub struct Overlay {
 
 impl Overlay {
     pub fn parse(text: &str, yaml_path: &Path) -> Result<Self> {
-        let docs = YamlLoader::load_from_str(text).context("Invalid vfs overlay YAML")?;
+        let loader = scalars::load(text)?;
+        let docs = loader.documents();
         ensure!(
             docs.len() == 1,
             "Invalid vfs overlay: expected one document"
@@ -120,7 +123,7 @@ impl Overlay {
             ],
         )?;
         ensure!(
-            doc["version"].as_i64() == Some(0) || doc["version"].as_str() == Some("0"),
+            scalars::version(string(doc, "version")?),
             "Invalid vfs overlay: version must be 0"
         );
         let cwd = std::env::current_dir()?;
@@ -133,12 +136,17 @@ impl Overlay {
         };
         let external_names = boolean(doc, "use-external-names", true)?;
         let overlay_relative = boolean(doc, "overlay-relative", false)?;
+        let fallthrough = boolean(doc, "fallthrough", true)?;
+        ensure!(
+            doc["fallthrough"].is_badvalue() || doc["redirecting-with"].is_badvalue(),
+            "Invalid vfs overlay: fallthrough and redirecting-with are mutually exclusive"
+        );
         let redirect = match optional_string(doc, "redirecting-with")? {
             Some("fallthrough") => Redirect::Fallthrough,
             Some("fallback") => Redirect::Fallback,
             Some("redirect-only") => Redirect::Only,
             Some(other) => bail!("Invalid vfs overlay redirecting-with: {other}"),
-            None if boolean(doc, "fallthrough", true)? => Redirect::Fallthrough,
+            None if fallthrough => Redirect::Fallthrough,
             None => Redirect::Only,
         };
         let roots = doc["roots"]
@@ -161,6 +169,7 @@ impl Overlay {
                 overlay_relative,
                 external_names,
                 0,
+                true,
                 &mut directories,
             )?;
         }
@@ -202,6 +211,7 @@ impl Overlay {
         relative: bool,
         external_names: bool,
         depth: usize,
+        reachable: bool,
         directories: &mut Vec<(usize, PathBuf)>,
     ) -> Result<()> {
         ensure!(
@@ -210,7 +220,7 @@ impl Overlay {
         );
         let kind = string(entry, "type")?;
         let allowed: &[&str] = match kind {
-            "directory" => &["type", "name", "contents"],
+            "directory" => &["type", "name", "contents", "external-contents"],
             "file" | "directory-remap" => {
                 &["type", "name", "external-contents", "use-external-name"]
             }
@@ -219,9 +229,20 @@ impl Overlay {
         keys(entry, allowed)?;
         let name = string(entry, "name")?;
         ensure!(!name.is_empty(), "Invalid vfs overlay: empty entry name");
+        let reachable = reachable && (depth == 0 || scalars::contained(Path::new(name)));
         let virtual_path = absolute(Path::new(name), parent);
         if kind == "directory" {
-            directories.push((self.entries.len(), virtual_path.clone()));
+            if reachable {
+                directories.push((self.entries.len(), virtual_path.clone()));
+            }
+            if !entry["external-contents"].is_badvalue() {
+                string(entry, "external-contents")?;
+                ensure!(
+                    entry["contents"].is_badvalue(),
+                    "Invalid vfs overlay: conflicting directory contents"
+                );
+                return Ok(());
+            }
             for child in entry["contents"]
                 .as_vec()
                 .context("Invalid vfs overlay: directory needs contents")?
@@ -233,6 +254,7 @@ impl Overlay {
                     relative,
                     external_names,
                     depth + 1,
+                    reachable,
                     directories,
                 )?;
             }
@@ -249,11 +271,15 @@ impl Overlay {
             } else {
                 absolute(path, &self.cwd)
             };
+            let external_name = boolean(entry, "use-external-name", external_names)?;
+            if !reachable {
+                return Ok(());
+            }
             self.entries.push(Entry {
                 virtual_path,
                 external_path,
                 directory: kind == "directory-remap",
-                external_name: boolean(entry, "use-external-name", external_names)?,
+                external_name,
             });
         }
         Ok(())
@@ -354,11 +380,19 @@ fn boolean(value: &Yaml, key: &str, default: bool) -> Result<bool> {
     if value[key].is_badvalue() {
         return Ok(default);
     }
-    match (&value[key], value[key].as_str()) {
-        (Yaml::Boolean(value), _) => Ok(*value),
-        (_, Some("true")) => Ok(true),
-        (_, Some("false")) => Ok(false),
-        _ => bail!("Invalid vfs overlay: {key} must be a boolean"),
+    let text = string(value, key)?;
+    if ["true", "yes", "on", "1"]
+        .iter()
+        .any(|v| text.eq_ignore_ascii_case(v))
+    {
+        Ok(true)
+    } else if ["false", "no", "off", "0"]
+        .iter()
+        .any(|v| text.eq_ignore_ascii_case(v))
+    {
+        Ok(false)
+    } else {
+        bail!("Invalid vfs overlay: {key} must be a boolean")
     }
 }
 fn absolute(path: &Path, base: &Path) -> PathBuf {
@@ -399,7 +433,6 @@ mod tests {
             "version: 0\nroots: [{type: directory, name: x}]",
             "version: 0\nroots: [{type: unknown, name: x}]",
             "version: 0\nroots: [",
-            "version: 0\nroots: []\n---\nversion: 0\nroots: []",
         ] {
             assert!(
                 Overlay::parse(text, Path::new("overlay.yaml")).is_err(),

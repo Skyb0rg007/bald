@@ -871,9 +871,13 @@ contributions. `--settle-ms 50` waits outside timing before each seed link to
 exercise settled input identities; the default also covers freshly written
 inputs. `--cpu` pins measurement to an allowed Linux CPU, and repeatable
 `--case` selects focused cases. Both arms use warm inputs, the same paths and arguments, an
-existing output and no fork; seed links and edits are outside timing. Reports
-retain binary hashes, untimed route probes, paired wall/CPU samples and output
-hashes. `--cold-cache` adds a cache-producing full-link reference by removing
+existing output and no fork; seed links and edits are outside timing. Randomized
+Williams blocks balance positions and ordered within-round predecessor pairs
+over complete blocks. Blocks contain one round per role for even role counts,
+twice that for odd counts; a trailing partial block may be unbalanced. Reports
+retain binary hashes, untimed route probes, paired wall/CPU samples, output
+hashes, role positions, input ages and child page-fault counts. `--cold-cache`
+adds a cache-producing full-link reference by removing
 cache files outside timing; it retains the cache-disabled reference and gate.
 All reference arms use the same existing output. Outputs must agree across all
 arms. Exit 1 flags a candidate

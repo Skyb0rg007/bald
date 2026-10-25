@@ -333,6 +333,7 @@ fn scan_member_impl<'link>(
         });
     }
     let view = checked_elf64_view(name, data)?;
+    let sparc_registers = view.machine() == bald_elf_types::EM_SPARCV9;
     let shnum = view.section_count();
     let shstr = view.section_name_table();
 
@@ -467,6 +468,9 @@ fn scan_member_impl<'link>(
             ) || (0xff00..=0xff1f).contains(&st_shndx)
             {
                 globals[gi].flags |= GsymMeta::NON_DATA_DEFINITION;
+            }
+            if sparc_registers && st_info & 15 == 13 {
+                globals[gi].flags |= GsymMeta::REGISTER_REFERENCE;
             }
             let binding = st_info >> 4;
             let section = match st_shndx {

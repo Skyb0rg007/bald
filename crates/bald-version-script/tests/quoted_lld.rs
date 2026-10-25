@@ -27,6 +27,7 @@ fn ordinary_quoted_patterns_follow_the_frontend() {
 fn lld_node_and_dependency_quotes_are_identity_bytes() {
     for name in ["V1", "V one"] {
         let text = format!("\"{name}\" {{ global: foo; }}; V2 {{ global: bar; }} \"{name}\";");
+        assert!(VersionScript::check_syntax(&text).is_ok());
         let script = VersionScript::parse_with(&text, true).unwrap();
         assert_eq!(
             script.nodes[0].name.as_deref(),

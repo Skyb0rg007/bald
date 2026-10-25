@@ -118,16 +118,29 @@ where
             };
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
-                    collect_object_seed(
-                        name_hash_keys,
-                        file_index,
-                        object,
-                        lazy,
-                        rename,
-                        has_wrap,
-                        want_why,
-                        &mut seed,
-                    );
+                    if object.e_machine == bald_elf_types::EM_SPARCV9 {
+                        collect_object_seed::<true, _>(
+                            name_hash_keys,
+                            file_index,
+                            object,
+                            lazy,
+                            rename,
+                            has_wrap,
+                            want_why,
+                            &mut seed,
+                        );
+                    } else {
+                        collect_object_seed::<false, _>(
+                            name_hash_keys,
+                            file_index,
+                            object,
+                            lazy,
+                            rename,
+                            has_wrap,
+                            want_why,
+                            &mut seed,
+                        );
+                    }
                     if let Some(demand) = demand {
                         demand.note_object(name_hash_keys, object, &mut seed.demand_hits);
                     }
@@ -401,7 +414,7 @@ fn rescan(
     clippy::too_many_arguments,
     reason = "object scanning keeps position, hash, rename, and reporting inputs explicit"
 )]
-fn collect_object_seed<'link, 'table, R>(
+fn collect_object_seed<'link, 'table, const SPARC: bool, R>(
     name_hash_keys: &NameHashKeys,
     file_index: usize,
     object: &ObjectFile<'link>,
@@ -439,7 +452,7 @@ fn collect_object_seed<'link, 'table, R>(
             let Some(target) = lazy.entry(hash, confirm, name.len()) else {
                 continue;
             };
-            record_object_hit(lazy, file_index, symbol, name, target, want_why, seed);
+            record_object_hit::<SPARC>(lazy, file_index, symbol, name, target, want_why, seed);
         }
         return;
     }
@@ -460,7 +473,7 @@ fn collect_object_seed<'link, 'table, R>(
         let Some(target) = lazy.entry(hash, confirm, name.len()) else {
             continue;
         };
-        record_object_hit(lazy, file_index, symbol, name, target, want_why, seed);
+        record_object_hit::<SPARC>(lazy, file_index, symbol, name, target, want_why, seed);
     }
 }
 
@@ -510,7 +523,7 @@ fn dso_reference<'table>(
 }
 
 #[inline(always)]
-fn record_object_hit<'link, 'table>(
+fn record_object_hit<'link, 'table, const SPARC: bool>(
     lazy: &'table LazyTable,
     file_index: usize,
     symbol: &Sym,
@@ -519,6 +532,9 @@ fn record_object_hit<'link, 'table>(
     want_why: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
+    if SPARC && symbol.sym_type() == 13 {
+        return;
+    }
     if symbol.is_undef() {
         if symbol.binding() != STB_WEAK {
             // Only a definition in the output satisfies a reference with a
@@ -633,6 +649,9 @@ fn collect_summary_seed<'link, 'table, R>(
 {
     debug_assert_eq!(symbols.len(), metadata.len());
     for (symbol, meta) in symbols.iter().zip(metadata) {
+        if meta.flags & GsymMeta::REGISTER_REFERENCE != 0 {
+            continue;
+        }
         if has_wrap
             && let LazySym::StrongUndef(name) = *symbol
             && let Some(renamed) = rename(name)
