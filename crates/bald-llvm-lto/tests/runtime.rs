@@ -68,7 +68,7 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
             "{error:#}"
         );
         // A same-version library with its own static identity is not the runtime.
-        if cfg!(target_os = "linux") {
+        if cfg!(unix) {
             let fake = temp.path().join("fake.c");
             let shared = temp.path().join("fake.so");
             std::fs::write(

@@ -63,10 +63,15 @@ fn capability_checks_reject_stale_and_incompatible_helpers() {
                 Ok(())
             })
             .unwrap();
-        assert!(
-            probed.contains(&fake),
-            "must reject the host's actual helper filename"
-        );
-        assert_eq!(selected, lib_dir.join("../bin").join(HELPER_FILE_NAME));
+        if selected == linked {
+            // Source-built SDKs may embed a usable helper in libLTO itself.
+            bald_llvm_lto_bridge::Compiler::open(&linked, lib.runtime()).unwrap();
+        } else {
+            assert!(
+                probed.contains(&fake),
+                "must reject the host's actual helper filename"
+            );
+            assert_eq!(selected, lib_dir.join("../bin").join(HELPER_FILE_NAME));
+        }
     }
 }

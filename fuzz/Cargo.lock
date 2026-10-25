@@ -984,6 +984,7 @@ dependencies = [
  "bald-input-patch-relocs",
  "bald-input-patch-spans",
  "bald-input-types",
+ "memmap2",
 ]
 
 [[package]]
