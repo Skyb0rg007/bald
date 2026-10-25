@@ -278,13 +278,13 @@ fn dedup_linkonce<'link>(
     // Parse already looked at every section's name (it has to, for
     // `.gnu.lto_`) and recorded the answer; rescanning here is measurable on
     // large links for a construction no current compiler emits.
-    if files.iter().all(|obj| !obj.has_linkonce) {
+    if files.iter().all(|obj| !obj.section_features.has_linkonce()) {
         return masks;
     }
     let found: Vec<FileLinkonceSections<'link>> = files
         .par_iter()
         .enumerate()
-        .filter(|(_, obj)| obj.has_linkonce)
+        .filter(|(_, obj)| obj.section_features.has_linkonce())
         .map(|(fi, obj)| {
             let mut hits: Vec<LinkonceSection<'link>> = obj
                 .sections

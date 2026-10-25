@@ -80,7 +80,7 @@ struct SectionScan<'link> {
     has_relocations: bool,
     has_compressed: bool,
     has_lto: bool,
-    has_linkonce: bool,
+    section_features: bald_section_class::features::SectionFeatures,
     has_cg_profile: bool,
     has_deplibs: bool,
     attributes_section: Option<NonZeroU32>,
@@ -209,7 +209,7 @@ fn scan_sections<'link>(
         has_relocations: false,
         has_compressed: false,
         has_lto: false,
-        has_linkonce: false,
+        section_features: Default::default(),
         has_cg_profile: false,
         has_deplibs: false,
         attributes_section: None,
@@ -234,18 +234,14 @@ fn scan_sections<'link>(
         // asked for the probe (the expansion path, where a plugin may claim
         // the file), stop immediately — the bits are the plugin's problem.
         let nm = name_at(headers.shstrtab, shdr.sh_name);
+        scan.section_features.observe(shdr, nm);
         // Prehashed globals can also come from a declined LTO archive
         // member. Reusing hashes must not bypass slim-LTO rejection.
-        // `.gnu.lto_` and `.gnu.linkonce.` share their first six bytes,
-        // so the common case pays one comparison for both.
-        if nm.starts_with(b".gnu.l") {
-            if nm.starts_with(b".gnu.lto_") {
-                if options.probe_lto {
-                    return Ok(None);
-                }
-                scan.has_lto = true;
+        if nm.starts_with(b".gnu.lto_") {
+            if options.probe_lto {
+                return Ok(None);
             }
-            scan.has_linkonce |= nm.starts_with(b".gnu.linkonce.");
+            scan.has_lto = true;
         }
         if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
             scan.has_compressed = true;
@@ -865,7 +861,7 @@ fn object_parse_impl<'link>(
             e_flags: headers.ehdr.e_flags,
             origin: Default::default(),
             gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
-            has_linkonce: scan.has_linkonce,
+            section_features: scan.section_features,
             common_storage: None,
             has_cg_profile: scan.has_cg_profile,
             has_deplibs: scan.has_deplibs,

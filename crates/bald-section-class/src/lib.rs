@@ -3,6 +3,8 @@
 
 use bald_elf_abi::Shdr;
 
+pub mod features;
+
 /// Header facts section walks filter on, one byte per section, so a walk
 /// skips relocation and group sections without reading their headers.
 #[repr(transparent)]

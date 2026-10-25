@@ -141,34 +141,19 @@ pub fn check_script_discarded_references(
             .iter()
             .any(|command| matches!(command, bald_script_sections::Command::Discard(_)))
     });
-    // Split-DWARF `.dwo` sections are SHF_EXCLUDE too but define nothing:
-    // skipping them keeps `-gsplit-dwarf` links on the early return. lld
-    // places `.gnu.warning.*` like any other section.
     let excluded = |file: &FileRef<'_>, shdr: &Shdr| {
-        if shdr.sh_flags & SHF_ALLOC != 0 {
-            return shdr.sh_flags & SHF_EXCLUDE != 0;
-        }
-        if name_irrelevant_type(shdr.sh_type) {
-            return false;
-        }
-        if shdr.sh_flags & SHF_EXCLUDE != 0 {
-            let name = file.section_name(shdr);
-            return !name.starts_with(b".debug_") && !name.starts_with(b".zdebug_");
-        }
-        // Only prefixes and one exact name matter here. Avoid recovering a
-        // cached name length (or scanning for NUL) for every ordinary section.
-        excluded_name(
+        bald_section_class::features::excluded(
+            shdr,
             file.shstrtab
                 .get(shdr.sh_name as usize..)
                 .unwrap_or_default(),
-            shdr.sh_size != 0,
             lld,
         )
     };
     if script.is_none()
         && !files
-            .par_iter()
-            .any(|file| file.sections.iter().any(|shdr| excluded(file, shdr)))
+            .iter()
+            .any(|file| file.section_features.has_excluded(lld))
     {
         return Ok(());
     }
@@ -299,16 +284,6 @@ pub fn check_script_discarded_references(
         eprintln!("bald: error: {text} (--noinhibit-exec: writing the output anyway)");
     }
     Ok(())
-}
-
-#[inline]
-fn excluded_name(tail: &[u8], nonempty: bool, lld: bool) -> bool {
-    tail.starts_with(b".gnu.lto_")
-        || (!lld && tail.starts_with(b".gnu.warning."))
-        || (nonempty
-            && tail
-                .strip_prefix(b".note.GNU-stack")
-                .is_some_and(|rest| rest.first().is_none_or(|&byte| byte == 0)))
 }
 
 /// `--zero-to-bss`: give every writable data section that holds nothing but
@@ -461,23 +436,4 @@ fn check_local_references(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::excluded_name;
-
-    #[test]
-    fn exclusion_names_stop_at_nul_and_keep_personality_and_size_rules() {
-        assert!(excluded_name(b".gnu.lto_x\0.text", false, true));
-        assert!(!excluded_name(b".gnu\0.lto_x", false, false));
-        assert!(excluded_name(b".gnu.warning.f\0.text", false, false));
-        assert!(!excluded_name(b".gnu.warning.f\0.text", false, true));
-        assert!(excluded_name(b".note.GNU-stack\0.text", true, true));
-        assert!(excluded_name(b".note.GNU-stack", true, false));
-        assert!(!excluded_name(b".note.GNU-stack.extra\0", true, false));
-        assert!(!excluded_name(b".note.GNU-stack\0", false, false));
-        assert!(!excluded_name(b".note.GNU\0-stack", true, false));
-        assert!(!excluded_name(b"", true, false));
-    }
 }

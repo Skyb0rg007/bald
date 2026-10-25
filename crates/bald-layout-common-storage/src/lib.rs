@@ -274,7 +274,7 @@ fn materialize_owned<'link>(
                 common_storage: std::num::NonZeroU32::new(
                     u32::try_from(owner_index).context("COMMON owner exceeds input limits")? + 1,
                 ),
-                has_linkonce: false,
+                section_features: Default::default(),
                 has_cg_profile: false,
                 has_deplibs: false,
                 attributes_section: None,
