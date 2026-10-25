@@ -35,3 +35,19 @@ fn lld_ignores_empty_standalone_tokens_but_preserves_empty_values() {
         assert_eq!(args.common.rpath, [""]);
     }
 }
+
+#[test]
+fn lld_link_ignores_empty_positionals_before_its_output_options() {
+    for program in ["lld-link", "bald"] {
+        let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            ["", "a.obj", "", "/entry:main", "/out:a.exe"].into_iter(),
+            Some(OsStr::new(program)),
+        )
+        .unwrap() else {
+            panic!("unexpected print request")
+        };
+        assert_eq!(args.common.inputs.len(), 1);
+        assert!(matches!(&args.common.inputs[0].kind, InputKind::File(path) if path == "a.obj"));
+    }
+}

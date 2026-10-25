@@ -101,9 +101,13 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.common.chroot = chroot;
     state.set_lld(lld, argv.lld_library_dirs());
 
+    let mut empty_input = false;
     while let Some(arg) = argv.next() {
-        if lld && arg.is_empty() {
-            continue;
+        if arg.is_empty() {
+            if lld {
+                continue;
+            }
+            empty_input = true;
         }
         // Relative files and nested absolute paths cannot be options. Avoid
         // PE option dispatch and lowercasing for ordinary absolute inputs.
@@ -245,6 +249,12 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         "-shared and -pie may not be used together"
     );
     slash::finish(&mut state, pe_flags)?;
+    if empty_input && state.pe.lld_link {
+        state.input.inputs.retain(|input| {
+            !matches!(&input.kind,
+            InputKind::File(path) if input.direct && path.is_empty())
+        });
+    }
     Ok(ControlFlow::Continue(state))
 }
 
