@@ -9,11 +9,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from script_support import require_linux_x86_64
 from reference_lld import reference_lld
 BINARY=Path(sys.argv.pop(1)).resolve()
 
+
 class Lto(unittest.TestCase):
     def setUp(self):
+        require_linux_x86_64(self)
         self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.d=Path(self.tmp.name)
         for name in ('ld','ld.lld'): (self.d/name).symlink_to(BINARY)

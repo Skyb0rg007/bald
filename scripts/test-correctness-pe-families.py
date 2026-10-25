@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 from reference_lld import reference_lld
+from script_support import require_gnu_ld
 
 BALD = str(Path(sys.argv.pop(1)).resolve())
 LLD = str(reference_lld('lld-link'))
@@ -122,6 +123,7 @@ class Families(unittest.TestCase):
                         self.assertNotEqual(flags & 0x4000_0000, 0)
 
     def test_f211_gnu_user_exclusions_keep_stdcall_and_fastcall_identity(self):
+        require_gnu_ld(self)
         for arch in ['x86_64', 'i686']:
             prefix = '_' if arch == 'i686' else ''
             names = [prefix + 'user', '_user_std@4', '@user_fast@4']
@@ -184,7 +186,7 @@ class Families(unittest.TestCase):
         source = self.root / 'elf.s'
         source.write_text('.text\n.globl _start\n_start:ret\n')
         obj = source.with_suffix('.o')
-        self.run_tool(['clang', '-c', source, '-o', obj])
+        self.run_tool(['clang', '-target', 'x86_64-linux-gnu', '-c', source, '-o', obj])
         image = self.root / 'elf'
         self.run_tool([BALD, '--no-fork', obj, '-o', image])
         before = image.read_bytes()

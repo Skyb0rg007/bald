@@ -8,12 +8,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from script_support import require_linux_x86_64
 from correctness_elf_support import Elf
 from reference_lld import reference_lld
 BALD=str(Path(sys.argv.pop(1)).resolve())
 
+
 class Contracts(unittest.TestCase):
     def setUp(self):
+        require_linux_x86_64(self)
         t=tempfile.TemporaryDirectory(prefix='bald-sixth-');self.addCleanup(t.cleanup)
         self.root=Path(t.name)
         for name in ('ld','ld.bfd','ld.lld'):(self.root/name).symlink_to(BALD)

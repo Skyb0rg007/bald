@@ -12,7 +12,7 @@ use rustc_hash::FxHashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-mod directives;
+pub mod directives;
 
 pub struct DylibRequest<'a, 'link> {
     pub input_context: &'a InputContext<'link>,

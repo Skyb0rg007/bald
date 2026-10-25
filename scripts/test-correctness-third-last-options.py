@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from reference_lld import reference_lld
+from script_support import require_gnu_ld
 
 BINARY = Path(sys.argv.pop(1)).resolve()
 
@@ -21,7 +22,7 @@ class Options(unittest.TestCase):
         for name in ('ld.lld', 'ld', 'lld-link', 'rust-lld', 'ld64.lld', 'wasm-ld'):
             (self.d / name).symlink_to(BINARY)
         (self.d / 'a.s').write_text('.text\n.globl _start\n_start: ret\n.globl global\nglobal: ret\nlocal: ret\n.Ltemporary: ret\n.data\n.quad global\n.section .debug_info,"",@progbits\n.byte 1,2,3,4\n')
-        self.run_tool(['clang', '-c', '-Wa,-L', 'a.s', '-o', 'a.o'])
+        self.run_tool(['clang', '-target', 'x86_64-linux-gnu', '-c', '-Wa,-L', 'a.s', '-o', 'a.o'])
 
     def run_tool(self, args, ok=True, cache="off"):
         if Path(args[0]).parent == self.d and Path(args[0]).name != 'wasm-ld' and args[1:3] != ['-flavor','wasm']:
@@ -41,6 +42,7 @@ class Options(unittest.TestCase):
         return kind, 3 in types
 
     def test_F131_output_mode_pairs_and_triples(self):
+        require_gnu_ld(self)
         opts = ['-shared', '-pie', '-no-pie', '-static', '-r']
         for n in (2, 3):
             for flags in itertools.product(opts, repeat=n):
@@ -53,6 +55,7 @@ class Options(unittest.TestCase):
                     self.assertEqual(*results, f'{ref}: {flags}')
 
     def test_F133_strip_discard_symbols_and_relocation_targets(self):
+        require_gnu_ld(self)
         opts = ['-s', '-S', '-x', '-X', '--discard-none']
         for n in (2, 3):
             for flags in itertools.product(opts, repeat=n):

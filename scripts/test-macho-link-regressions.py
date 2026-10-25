@@ -184,11 +184,15 @@ class Linking(unittest.TestCase):
             flags = ['--incremental', '-exported_symbol', '_api']
             padding = self.cc(arch, 'required-padding', '.text\n.globl _padding\n_padding:.space 65536\n')
             self.link(arch, [padding, obj], flags, cache=True, output=output)
+            previous = output.read_bytes()
             obj = self.cc(arch, 'edit-export', '.text\n.globl _other\n_other:ret\n')
             result = self.link(arch, [padding, obj], flags, cache=True, output=output, success=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('_api', result.stderr)
-            self.assertFalse(output.exists(), 'failed link left a stale image')
+            # A staged failure may restore the previous valid output (Darwin
+            # needs fresh inodes); in-place reuse may remove it instead.
+            if output.exists():
+                self.assertEqual(output.read_bytes(), previous, 'failed link published changed bytes')
 
     def test_flat_namespace_aliases_are_bound_by_alias_name(self):
         for arch in ARCHES:

@@ -7,9 +7,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from script_support import require_linux_x86_64
 BALD = str(Path(sys.argv.pop(1)).resolve())
 
+
 class Records(unittest.TestCase):
+    def setUp(self):
+        require_linux_x86_64(self)
+
     def test_splices_and_interrupted_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)

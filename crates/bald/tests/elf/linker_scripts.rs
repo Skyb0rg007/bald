@@ -2045,10 +2045,10 @@ fn compatibility_flags_are_classified_by_effect() {
     ] {
         // -static: on a Mach-O host the object is Mach-O, and an executable
         // that links no dylib must say it is static.
-        t.link_ok(&[flag, "-static"]);
+        t.link_ok(&[flag, "-static", "-e", "_start"]);
     }
     for flag in ["--be8", "--bss-plt"] {
-        let (_, out) = t.link(&[flag, "-static"]);
+        let (_, out) = t.link(&[flag, "-static", "-e", "_start"]);
         assert!(
             !out.status.success(),
             "{flag} was silently accepted even though Bald does not implement it"

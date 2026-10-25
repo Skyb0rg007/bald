@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from script_support import require_linux_x86_64
 
 from reference_lld import reference_lld
 
@@ -16,8 +17,10 @@ GNU = os.environ.get('BALD_REFERENCE_GNU_LD', 'ld')
 LLD = reference_lld('ld.lld')
 
 
+
 class Z1(unittest.TestCase):
     def setUp(self):
+        require_linux_x86_64(self)
         directory = tempfile.TemporaryDirectory(prefix='bald-z1-')
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)

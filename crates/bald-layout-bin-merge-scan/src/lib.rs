@@ -35,15 +35,15 @@ use bald_parallel_write::assume_init_prefix;
 pub struct MergePipeline<'link> {
     slots: Vec<std::sync::OnceLock<Vec<(SectionId, LargeScan<'link>)>>>,
     debug: DebugOutput,
-    /// Record each fragment's second hash and feed `sketches`: only the
-    /// giant-link dedup uses either.
+    /// Record second hashes for byte-free deduplication; cardinality sketches
+    /// are reserved separately for giant populations.
     hash2: bool,
     sketches: Option<ScanSketches<'link>>,
 }
 
 impl<'link> MergePipeline<'link> {
     /// `archive_bytes` are what the archive parse will scan; it decides
-    /// whether the giant-link dedup's second hash is worth recording.
+    /// whether the byte-free dedup's second hash is worth recording.
     pub fn new(n: usize, debug: DebugOutput, archive_bytes: u64) -> Self {
         let hash2 =
             bald_performance_policy::merge::PRODUCTION.second_hash_for_archives(archive_bytes);
@@ -51,7 +51,9 @@ impl<'link> MergePipeline<'link> {
             slots: (0..n).map(|_| std::sync::OnceLock::new()).collect(),
             debug,
             hash2,
-            sketches: hash2.then(ScanSketches::default),
+            sketches: bald_performance_policy::merge::PRODUCTION
+                .sketch_archives(archive_bytes)
+                .then(ScanSketches::default),
         }
     }
 
@@ -107,10 +109,7 @@ impl<'link> MergePipeline<'link> {
     }
 
     fn estimates(&self) -> Option<bald_layout_bin_merge_core::sketch::NameEstimates<'link>> {
-        // Disabled sketches previously reported a complete, empty name set.
-        self.sketches
-            .as_ref()
-            .map_or_else(|| Some(Vec::new()), ScanSketches::estimates)
+        self.sketches.as_ref().and_then(ScanSketches::estimates)
     }
 
     fn get(&self, idx: usize, section: SectionId) -> Option<LargeScan<'link>> {
@@ -925,13 +924,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pipeline_sketches_keep_empty_and_incomplete_estimates_distinct() {
-        for archive_bytes in [0, (1 << 30) - 1, 1 << 30, u64::MAX] {
+    fn pipeline_sketches_report_only_complete_recorded_populations() {
+        for archive_bytes in [
+            0,
+            (32 << 20) - 1,
+            32 << 20,
+            (1 << 30) - 1,
+            1 << 30,
+            u64::MAX,
+        ] {
             let pipeline = MergePipeline::new(4, DebugOutput::Keep, archive_bytes);
             let sketch = pipeline.sketch(b".debug_str");
             if archive_bytes < 1 << 30 {
                 assert!(sketch.is_none());
-                assert!(pipeline.estimates().unwrap().is_empty());
+                assert!(pipeline.estimates().is_none());
             } else {
                 let (sketches, slot) = sketch.unwrap();
                 sketches.insert(slot, 0x123456789abcdef0);

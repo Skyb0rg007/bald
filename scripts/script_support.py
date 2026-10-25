@@ -7,9 +7,29 @@ import hashlib
 import importlib.util
 import json
 import os
+import platform
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
+
+
+def require_linux_x86_64(test) -> None:
+    """Native ELF execution and the host GNU assembler need this host."""
+    if sys.platform != "linux" or platform.machine() not in ("x86_64", "AMD64"):
+        test.skipTest("requires native x86-64 Linux ELF execution and GNU binutils")
+
+
+def require_gnu_ld(test, linker="ld") -> None:
+    """Do not use Apple's ld as a GNU reference merely because its name matches."""
+    try:
+        result = subprocess.run([linker, "--version"], capture_output=True, text=True,
+                                timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        result = None
+    if result is None or result.returncode or "GNU ld" not in result.stdout:
+        test.skipTest(f"requires a GNU ld reference ({linker})")
 
 
 def positive_int(text: str) -> int:

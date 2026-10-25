@@ -31,6 +31,7 @@ pub struct DylibSearch<'a> {
     pub implicit_dylibs: bool,
     pub platform: u32,
     pub overrides: &'a [(String, PathBuf)],
+    min_os: Option<u32>,
     recorded: std::cell::OnceCell<FxHashMap<String, Option<PathBuf>>>,
 }
 
@@ -46,8 +47,15 @@ impl<'a> DylibSearch<'a> {
             overrides,
             implicit_dylibs,
             platform,
+            min_os: None,
             recorded: std::cell::OnceCell::new(),
         }
+    }
+
+    /// Match SDK export directives to the full link's deployment target.
+    pub fn with_min_os(mut self, min_os: u32) -> Self {
+        self.min_os = Some(min_os);
+        self
     }
 
     /// Install names need not exist on the build machine. Recover their proven
@@ -149,7 +157,7 @@ fn parse(
     let path = locate(context, search, install)
         .or_else(|| search.recorded_path(context, (arch, subtype), install))?;
     let data = bald_input_load::mmap_input(context, &path).ok()?;
-    let dylib = if bald_macho_dylib::is_tbd(data) {
+    let mut dylib = if bald_macho_dylib::is_tbd(data) {
         bald_macho_dylib::parse_tbd_bytes(
             &path,
             data,
@@ -170,9 +178,34 @@ fn parse(
         )
         .ok()
     }?;
-    // `$ld$` directives depend on the deployment target; the full link
-    // applies them.
-    (!dylib.exports.iter().any(|name| name.starts_with(b"$ld$"))).then_some(dylib)
+    if dylib.exports.iter().any(|name| name.starts_with(b"$ld$")) {
+        let install_name = dylib.install_name.clone();
+        let inlined_names: Vec<_> = dylib
+            .inlined
+            .iter()
+            .map(|lib| lib.install_name.clone())
+            .collect();
+        let moved = bald_macho_driver_dylibs::directives::apply(
+            &mut dylib,
+            bald_macho_driver_dylibs::directives::Target {
+                platform: search.platform,
+                min_os: search.min_os?,
+            },
+        );
+        // Changing library ownership still needs the full link's load-command
+        // planning. Hide/add directives only change this provider's exports.
+        if !moved.is_empty()
+            || dylib.install_name != install_name
+            || dylib
+                .inlined
+                .iter()
+                .zip(&inlined_names)
+                .any(|(lib, name)| &lib.install_name != name)
+        {
+            return None;
+        }
+    }
+    Some(dylib)
 }
 
 /// A dylib's exports: its own, and those of the libraries it re-exports.

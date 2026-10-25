@@ -6,12 +6,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from script_support import require_linux_x86_64
 from reference_lld import reference_lld
 
 BALD = str(Path(sys.argv.pop(1)).resolve())
 
 class ZeroDefinitions(unittest.TestCase):
     def test_winning_identity_survives_zero_nonzero_edits(self):
+        require_linux_x86_64(self)
         with tempfile.TemporaryDirectory(prefix='bald-f204-') as directory:
             root = Path(directory)
             def run(args, ok=True, env=None):

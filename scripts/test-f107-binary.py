@@ -7,11 +7,16 @@ import sys
 import tempfile
 import tarfile
 import unittest
+from script_support import require_linux_x86_64
 from reference_lld import reference_lld
 
 BALD = str(Path(sys.argv.pop(1)).resolve())
 
+
 class BinaryNames(unittest.TestCase):
+    def setUp(self):
+        require_linux_x86_64(self)
+
     def test_names_values_payloads_and_collisions(self):
         with tempfile.TemporaryDirectory(prefix='bald-f107-') as tmp:
             root = Path(tmp)

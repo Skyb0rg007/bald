@@ -182,6 +182,14 @@ fn inspect_candidate<P>(
     build: &Build<'_, P>,
 ) -> Result<Inspected<P>, FastRelinkMiss> {
     let check = candidate.check;
+    // A resized file cannot be an identical-content timestamp repair. Once
+    // the patch quota is exhausted, reading and hashing it cannot help.
+    if !can_patch && candidate.kind == CandidateKind::SizeChanged {
+        return Err(FastRelinkMiss::InspectionFilePolicy {
+            candidates: candidate_count,
+            limit: limit.max_files,
+        });
+    }
     let (data, verified_time) =
         read_candidate(check, observed, limit).ok_or(FastRelinkMiss::InputProofFailed)?;
     let new_content_hash = probe_hash(&data);
@@ -425,19 +433,16 @@ mod tests {
             assert_eq!(time, Some(read_time), "map={map}");
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
-        std::fs::write(&path, b"BBBB").unwrap();
+        std::fs::write(&path, b"BBBBB").unwrap();
         assert_ne!(note_time(&std::fs::metadata(&path).unwrap()), read_time);
         let candidate = super::Candidate {
             check: &check,
             kind: super::CandidateKind::SizeChanged,
-            observed: Some(bald_input_name::MetadataIdentity {
-                size: 100,
-                mtime_ns: 0,
-                inode: 0,
-                device: 0,
-            }),
+            observed: Some(bald_input_cache_io::stat_id(
+                &std::fs::metadata(&path).unwrap(),
+            )),
         };
-        assert_eq!(super::inspection_bytes(&[candidate]), 100);
+        assert_eq!(super::inspection_bytes(&[candidate]), 5);
         std::fs::remove_file(&path).unwrap();
     }
 }

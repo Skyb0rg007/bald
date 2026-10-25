@@ -3214,3 +3214,30 @@ fn repeated_edits_reuse_symbol_names_and_keep_the_signature_in_place() {
         }
     }
 }
+
+/// SDKs retain old deployment directives in otherwise ordinary stubs. New
+/// imports must use the same hide/add policy as the full link, on every host.
+#[test]
+fn incremental_imports_apply_sdk_deployment_directives() {
+    let Some(mut p) = Project::new() else { return };
+    p.sdk = Sdk::stand_in();
+    for name in ["libSystem.tbd", "libSystem.B.tbd"] {
+        let path = Path::new(p.sdk.lib_dir()).join(name);
+        let stub = std::fs::read_to_string(&path).unwrap();
+        let stub = stub.replace(
+            "_printf,",
+            "_printf, '$ld$hide$os10.4$_puts', '$ld$add$os14.0$_new_api',",
+        );
+        std::fs::write(path, stub).unwrap();
+    }
+    let padding = p.object("padding.c", "const char padding[65536] = {1};");
+    let main = p.object("main.c", "int main(void) { return 0; }");
+    link_incremental(&p, &[&main, &padding], true);
+    p.settle();
+    let main = p.object(
+        "main.c",
+        "extern int new_api(void); int main(void) { return new_api(); }",
+    );
+    let (_, stats) = link_incremental(&p, &[&main, &padding], true);
+    assert!(patched(&stats), "{stats}");
+}

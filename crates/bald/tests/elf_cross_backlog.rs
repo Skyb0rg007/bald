@@ -87,7 +87,14 @@ fn riscv_attributes_segment_survives_binutils_rewrites() {
     );
     for flags in [&[][..], &["-pie"][..]] {
         let exe = t.ok("exe", flags, &[&obj]);
-        assert!(readelf_stdout(&["-Wl"], &exe).contains("RISCV_ATTRIBUT"));
+        let headers = readelf_stdout(&["-Wl"], &exe);
+        assert!(
+            headers.lines().any(|line| matches!(
+                line.split_whitespace().next(),
+                Some("RISCV_ATTRIBUT" | "RISCV_ATTRIBUTES" | "ATTRIBUTES")
+            )),
+            "{headers}"
+        );
         for tool in ["riscv64-linux-gnu-strip", "riscv64-linux-gnu-objcopy"] {
             if available(tool) {
                 let copied = t.path("rewritten");
