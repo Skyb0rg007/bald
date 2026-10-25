@@ -128,6 +128,88 @@ fn unsorted_eh_frame_relocations_are_sorted() {
     );
 }
 
+#[test]
+fn unsorted_unwind_edges_collect_dead_functions_across_record_runs() {
+    use bald_test_support_base::bald_executable;
+    use std::fmt::Write as _;
+    if !cfg!(target_os = "linux") || !x86_64_host() {
+        return;
+    }
+    let Some(reference_ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let mut source = String::new();
+    for i in 0..6144 {
+        writeln!(source, ".section .text.f{i},\"ax\",@progbits\nf{i}:\n.cfi_startproc\nmov $42,%eax\nadd ${i},%eax\nsub ${i},%eax\nret\n.cfi_endproc").unwrap();
+    }
+    source.push_str(".data\ntable:\n");
+    for i in 0..6144 {
+        if i % 4 != 0 {
+            writeln!(source, ".quad f{i}").unwrap();
+        }
+    }
+    source.push_str(".section .text.start,\"ax\",@progbits\n.globl _start\n_start:\nlea table(%rip),%rbx\ncall *(%rbx)\ncmp $42,%eax\njne 1f\ncall *36856(%rbx)\ncmp $42,%eax\njne 1f\nmov $42,%edi\njmp 2f\n1: mov $99,%edi\n2: mov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n");
+    let object = t.obj("cursor.s", &source, &[]);
+    let image = t.path("cursor");
+    let cache_path = t.path("cursor.cache");
+    for reversed in [false, true] {
+        if reversed {
+            edit_relocations(&object, ".rela.eh_frame", |records| records.reverse());
+        }
+        for gc in [false, true] {
+            let flag = if gc {
+                "--gc-sections"
+            } else {
+                "--no-gc-sections"
+            };
+            let expected = if gc { 4608 } else { 6144 };
+            if !reversed {
+                output_ok(
+                    Command::new(reference_ld)
+                        .args([flag, "--eh-frame-hdr"])
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&image),
+                    "link cursor oracle",
+                );
+                assert_eq!(run(&image).status.code(), Some(42));
+                assert_eq!(search_table(&image).len(), expected);
+            }
+            for (threads, cache) in [(1, false), (4, false), (4, true), (4, true)] {
+                output_ok(
+                    Command::new(bald_executable())
+                        .env(
+                            "BALD_CACHE",
+                            if cache {
+                                cache_path.as_path()
+                            } else {
+                                Path::new("0")
+                            },
+                        )
+                        .args([
+                            "--no-fork",
+                            "--eh-frame-hdr",
+                            // Force a full link so repeated cache-enabled
+                            // runs exercise saved GC/FDE precomputation.
+                            "--build-id=uuid",
+                            flag,
+                            &format!("--threads={threads}"),
+                        ])
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&image),
+                    "link cursor runs",
+                );
+                assert_eq!(run(&image).status.code(), Some(42));
+                let table = search_table(&image);
+                assert_eq!(table.len(), expected, "gc={gc}, reversed={reversed}");
+                assert!(table.windows(2).all(|pair| pair[0].0 < pair[1].0));
+            }
+        }
+    }
+}
+
 /// A relocatable link that discards a duplicate COMDAT function turns its
 /// FDE's reference into R_*_NONE (lld's `-r` does). That FDE describes
 /// nothing: like GNU ld and lld, the final link drops it, rather than
