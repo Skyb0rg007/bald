@@ -1656,9 +1656,8 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-layout-dyn-common",
+ "bald-posix-glob",
  "bald-script-text",
- "bald-symbol-pattern",
- "libc",
  "rustc-hash",
  "tempfile",
 ]
@@ -10370,6 +10369,15 @@ dependencies = [
  "bald-execution",
  "libc",
  "tempfile",
+]
+
+[[package]]
+name = "bald-posix-glob"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-symbol-pattern",
+ "libc",
 ]
 
 [[package]]

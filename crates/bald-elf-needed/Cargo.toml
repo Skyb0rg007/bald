@@ -9,8 +9,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-libc.workspace = true
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-posix-glob = { path = "../bald-posix-glob" }
 bald-script-text = { path = "../bald-script-text" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-dynamic = { path = "../bald-dynamic" }

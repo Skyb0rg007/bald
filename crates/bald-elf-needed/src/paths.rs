@@ -5,6 +5,7 @@
 
 use bald_elf_types::Arch;
 use bald_input_load::{InputContext, mmap_input};
+use bald_posix_glob::matches;
 use std::path::{Path, PathBuf};
 
 /// `ldelf_add_sysroot`: the sysroot in front of each absolute entry.
@@ -252,39 +253,6 @@ fn expand(
     }
     paths.sort();
     Ok(paths)
-}
-
-/// Existing star/question patterns keep their allocation-free byte matcher.
-/// POSIX adds libc's complete bracket/collation grammar for complex patterns.
-fn matches(pattern: &[u8], name: &[u8]) -> anyhow::Result<bool> {
-    if name.starts_with(b".") && !(pattern.starts_with(b".") || pattern.starts_with(b"\\.")) {
-        return Ok(false);
-    }
-    #[cfg(unix)]
-    if pattern.iter().any(|b| matches!(b, b'[' | b'\\'))
-        || (!name.is_ascii() && pattern.contains(&b'?'))
-    {
-        let pattern = std::ffi::CString::new(pattern)?;
-        let name = std::ffi::CString::new(name)?;
-        // SAFETY: locale objects are thread-local while installed. Both
-        // strings are live; no panicking Rust code runs before restoration.
-        return unsafe {
-            let mask = libc::LC_CTYPE_MASK | libc::LC_COLLATE_MASK;
-            let mut locale = libc::newlocale(mask, c"".as_ptr(), std::ptr::null_mut());
-            if locale.is_null() {
-                locale = libc::newlocale(mask, c"C".as_ptr(), std::ptr::null_mut());
-            }
-            if locale.is_null() {
-                anyhow::bail!("cannot initialize ld.so.conf glob locale");
-            }
-            let previous = libc::uselocale(locale);
-            let result = libc::fnmatch(pattern.as_ptr(), name.as_ptr(), libc::FNM_PERIOD);
-            libc::uselocale(previous);
-            libc::freelocale(locale);
-            Ok(result == 0)
-        };
-    }
-    Ok(bald_symbol_pattern::matches_wildcard_bytes(pattern, name))
 }
 
 /// String-only cache proofs cannot certify native byte paths. The existing
