@@ -2070,6 +2070,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
+ "bald-reloc-records",
  "bald-script-sections",
  "bald-section-class",
  "bald-x86-features",
