@@ -151,7 +151,7 @@ fn search<'link>(
         search_dirs: (args.elf.script.search_dirs.iter())
             .cloned()
             .chain(default_dirs.into_iter().map(PathBuf::from))
-            .chain(input_context.search_dirs().into_iter().map(PathBuf::from))
+            .chain(input_context.search_dirs())
             .collect(),
         sysroot,
         ld_so_conf: None,

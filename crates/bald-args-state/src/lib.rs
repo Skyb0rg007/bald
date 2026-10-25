@@ -653,8 +653,8 @@ impl ParseState<'_> {
 /// each INCLUDE takes the text its own script found.
 #[derive(Default)]
 pub struct InsertScripts {
-    pub text: String,
-    pub includes: Vec<String>,
+    pub text: Vec<u8>,
+    pub includes: Vec<Vec<u8>>,
 }
 
 pub struct OptimizationState {

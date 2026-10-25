@@ -175,9 +175,7 @@ pub fn apply_linker_script(
 ) -> Result<()> {
     match load_linker_script(path, &mut state)? {
         ScriptInputs::None => {}
-        // A file list and nothing else: hand the script itself to the input
-        // expansion, which resolves the entries the way GNU ld does (script
-        // directory, then the search path) and keeps AS_NEEDED scoped.
+        // Input expansion resolves list-only scripts and scopes AS_NEEDED.
         ScriptInputs::WholeScript => state.inputs.push(Input {
             kind: InputKind::File(path.to_owned().into()),
             direct: false,
@@ -220,8 +218,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read linker script {path}"))?;
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
-    let text = bald_script_text::decode(bytes)
-        .with_context(|| format!("cannot decode linker script {path}"))?;
+    let text = bytes;
     // `INCLUDE "file"` resolves against the including script's directory,
     // then the -L search path, as GNU ld resolves it. Included content is
     // folded into the aux hash too, so editing one re-links.
@@ -230,13 +227,12 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         .unwrap_or(Path::new("."))
         .to_path_buf();
     let dirs = state.lib_dirs.clone();
-    // Read again with a later script, an earlier script's INCLUDEs take the
-    // text found next to it: `replay` serves those, in the order read.
-    let replay = std::cell::RefCell::new(Vec::<String>::new().into_iter());
-    let texts = std::cell::RefCell::new(Vec::<String>::new());
+    // Replay earlier INCLUDEs in source order when joining INSERT scripts.
+    let replay = std::cell::RefCell::new(Vec::<Vec<u8>>::new().into_iter());
+    let texts = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
     let included_files = std::cell::RefCell::new(Vec::<PathBuf>::new());
     let include_hash = std::cell::Cell::new(*state.aux_hash);
-    let load = |name: &str| -> bald_error::Result<String> {
+    let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         if let Some(text) = replay.borrow_mut().next() {
             return Ok(text);
         }
@@ -254,12 +250,12 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
         include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
-        let text = bald_script_text::decode(bytes).with_kind(ErrorKind::Environment)?;
+        let text = bytes;
         texts.borrow_mut().push(text.clone());
         Ok(text)
     };
     let mut script =
-        bald_script::parse_linking_for(&text, Some(&load), state.linker_version, state.lld)
+        bald_script::parse_linking_bytes_for(&text, Some(&load), state.linker_version, state.lld)
             .with_context(|| format!("failed to parse linker script {path}"))?;
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
@@ -284,12 +280,16 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         // as one, each INSERT moving the commands since the last, into
         // the built-in layout or into the SECTIONS of a script after them.
         let earlier = std::mem::take(state.insert_text);
-        text = format!("{}\n{text}", earlier.text);
+        text = [earlier.text, vec![b'\n'], text].concat();
         includes = [earlier.includes, includes].concat();
         *replay.borrow_mut() = includes.clone().into_iter();
-        let joined =
-            bald_script::parse_linking_for(&text, Some(&load), state.linker_version, state.lld)
-                .with_context(|| format!("failed to parse linker script {path}"))?;
+        let joined = bald_script::parse_linking_bytes_for(
+            &text,
+            Some(&load),
+            state.linker_version,
+            state.lld,
+        )
+        .with_context(|| format!("failed to parse linker script {path}"))?;
         script.sections = joined.sections;
         if full && let Some(sections) = script.sections.as_mut() {
             splice_inserts(sections).with_context(|| format!("linker script {path}"))?;
@@ -394,9 +394,6 @@ fn insert_position(commands: &[Command], insert: &bald_script_decls::Insert) -> 
     Ok(commands.len())
 }
 
-/// Turn a script's INPUT/GROUP entries into inputs. A `-lfoo` entry searches
-/// like any other -l; a relative name resolves against the script's own
-/// directory first, as GNU ld resolves it.
 fn push_script_inputs<'arg>(
     entries: Vec<bald_script_types::ScriptInput>,
     script_path: &str,
@@ -413,16 +410,19 @@ fn push_script_inputs<'arg>(
     };
     for e in entries {
         let group = bald_args_common::script_entry_group(mode.group, base, e.group);
-        let kind = match e.path.strip_prefix("-l") {
+        let kind = match e.path.to_str().and_then(|path| path.strip_prefix("-l")) {
             Some(lib) => InputKind::Lib(lib.to_string()),
             None => {
                 let local = dir.join(&e.path);
                 let path = if chroot(root, &local).exists() {
-                    local.to_string_lossy().into_owned()
+                    local
                 } else {
                     e.path
                 };
-                InputKind::File(path.into())
+                match path.into_os_string().into_string() {
+                    Ok(path) => InputKind::File(path.into()),
+                    Err(path) => InputKind::NativeFile(path.into()),
+                }
             }
         };
         inputs.push(Input {

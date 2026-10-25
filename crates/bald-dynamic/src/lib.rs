@@ -227,6 +227,17 @@ impl<'link> SharedObject<'link> {
         data: &'link [u8],
         as_needed: bool,
     ) -> Result<Self> {
+        Self::parse_with_soname_bytes(storage, name, fallback_soname.as_bytes(), data, as_needed)
+    }
+    /// Native script paths can name a DSO outside UTF-8; its fallback
+    /// DT_NEEDED identity is an ELF byte string too.
+    pub fn parse_with_soname_bytes(
+        storage: &'link LinkStorage,
+        name: String,
+        fallback_soname: &[u8],
+        data: &'link [u8],
+        as_needed: bool,
+    ) -> Result<Self> {
         let ehdr: &Ehdr = &cast_slice(data, 0, 1, "ELF header")?[0];
         if ehdr.e_ident[..4] != ELF_MAGIC {
             bail!("{name}: not an ELF file");
@@ -552,7 +563,7 @@ impl<'link> SharedObject<'link> {
         // dependency identity. Direct files retain their exact path; a -l
         // search retains the requested library filename rather than the
         // filesystem path found through -L.
-        let soname = soname.unwrap_or_else(|| fallback_soname.as_bytes().to_vec());
+        let soname = soname.unwrap_or_else(|| fallback_soname.to_vec());
         if runpath.is_empty() {
             runpath = rpath;
         }

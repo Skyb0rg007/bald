@@ -49,23 +49,23 @@ struct Expansion<'c, 'a> {
     modes: Vec<InputMode>,
 }
 impl<'a> Expansion<'_, 'a> {
-    fn find(&self, name: &str, parent: &Path) -> Result<PathBuf> {
-        let names = if let Some(name) = name.strip_prefix("-l:") {
-            vec![name.to_owned()]
-        } else if let Some(name) = name.strip_prefix("-l") {
+    fn find(&self, name: &Path, parent: &Path) -> Result<PathBuf> {
+        let names = if let Some(name) = name.to_str().and_then(|name| name.strip_prefix("-l:")) {
+            vec![PathBuf::from(name)]
+        } else if let Some(name) = name.to_str().and_then(|name| name.strip_prefix("-l")) {
             vec![
-                format!("lib{name}.dll.a"),
-                format!("{name}.dll.a"),
-                format!("lib{name}.a"),
-                format!("{name}.lib"),
-                format!("lib{name}.lib"),
-                format!("lib{name}.dll"),
-                format!("{name}.dll"),
+                PathBuf::from(format!("lib{name}.dll.a")),
+                PathBuf::from(format!("{name}.dll.a")),
+                PathBuf::from(format!("lib{name}.a")),
+                PathBuf::from(format!("{name}.lib")),
+                PathBuf::from(format!("lib{name}.lib")),
+                PathBuf::from(format!("lib{name}.dll")),
+                PathBuf::from(format!("{name}.dll")),
             ]
         } else {
-            vec![name.to_owned()]
+            vec![name.to_path_buf()]
         };
-        let library = name.starts_with("-l");
+        let library = name.to_str().is_some_and(|name| name.starts_with("-l"));
         let dirs = (!library)
             .then_some(Path::new(""))
             .into_iter()
@@ -82,7 +82,7 @@ impl<'a> Expansion<'_, 'a> {
                 }
             }
         }
-        bail!("cannot find {name} in linker script")
+        bail!("cannot find {} in linker script", name.display())
     }
 
     fn file(&mut self, path: PathBuf, data: &'a [u8], mode: InputMode) -> Result<()> {
@@ -98,10 +98,10 @@ impl<'a> Expansion<'_, 'a> {
             path.display()
         );
         let parent = path.parent().unwrap_or(Path::new(""));
-        let load = |name: &str| -> bald_error::Result<String> {
+        let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
             let found = self.find(name, parent).with_kind(ErrorKind::Environment)?;
             mmap_input(self.context, &found)
-                .and_then(|bytes| Ok(bald_script_text::decode(bytes.to_vec())?))
+                .map(|bytes| bytes.to_vec())
                 .with_kind(ErrorKind::Environment)
         };
         let mut script = bald_input_script::parse(data, Some(&load))

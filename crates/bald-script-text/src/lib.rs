@@ -67,3 +67,20 @@ pub fn native_path(bytes: &[u8]) -> Result<std::path::PathBuf, String> {
             .map_err(|error| format!("filename is not representable on this host: {error}"))
     }
 }
+
+/// The filename after a linker script's explicit sysroot prefix. Splitting
+/// native encoded bytes at ASCII syntax preserves the host's path encoding.
+pub fn sysroot_tail(input: &std::path::Path) -> Option<&std::path::Path> {
+    let bytes = input.as_os_str().as_encoded_bytes();
+    let mut tail = bytes
+        .strip_prefix(b"=")
+        .or_else(|| bytes.strip_prefix(b"${SYSROOT}"))
+        .or_else(|| bytes.strip_prefix(b"$SYSROOT"))?;
+    while tail.starts_with(b"/") {
+        tail = &tail[1..];
+    }
+    // SAFETY: the slice comes from as_encoded_bytes and is split only at
+    // ASCII boundaries, which cannot split a native multibyte encoding.
+    let name = unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(tail) };
+    Some(std::path::Path::new(name))
+}

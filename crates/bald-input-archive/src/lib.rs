@@ -37,7 +37,7 @@ pub fn parse_archive<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false>(context, archive_path, data, thin, true, false)
+    parse_archive_impl::<false>(context, archive_path, data, thin, true, false, None)
         .map(|archive| archive.members)
 }
 
@@ -52,7 +52,19 @@ pub fn parse_archive_with_stats<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<ExpandedArchive<'link>> {
-    parse_archive_impl::<false>(context, archive_path, data, thin, true, true)
+    parse_archive_impl::<false>(context, archive_path, data, thin, true, true, None)
+}
+
+/// Expand an archive opened through a native script path. The textual name
+/// is diagnostic only; thin members resolve against the original native path.
+pub fn parse_archive_at_path_with_stats<'link>(
+    context: &InputContext<'link>,
+    name: &'link str,
+    path: &Path,
+    data: &'link [u8],
+    thin: bool,
+) -> Result<ExpandedArchive<'link>> {
+    parse_archive_impl::<false>(context, name, data, thin, true, true, Some(path))
 }
 
 /// Include the member-header offset in each name. LLVM module identifiers and
@@ -64,7 +76,7 @@ pub fn parse_archive_with_unique_names<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, true, false)
+    parse_archive_impl::<true>(context, archive_path, data, thin, true, false, None)
         .map(|archive| archive.members)
 }
 
@@ -77,7 +89,7 @@ pub fn parse_archive_with_unique_names_serial<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, false, false)
+    parse_archive_impl::<true>(context, archive_path, data, thin, false, false, None)
         .map(|archive| archive.members)
 }
 
@@ -88,6 +100,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
     thin: bool,
     allow_parallel: bool,
     joined_thin_names: bool,
+    source_path: Option<&Path>,
 ) -> Result<ExpandedArchive<'link>> {
     // A library-search input was charged a nominal size during pool selection.
     if data.len() >= 16 << 20 {
@@ -168,7 +181,8 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
         };
     }
 
-    let archive_path = thin.then(|| context.remap_path(Path::new(archive_name)));
+    let archive_path =
+        thin.then(|| context.remap_path(source_path.unwrap_or_else(|| Path::new(archive_name))));
     let archive_parent = archive_path
         .as_deref()
         .and_then(Path::parent)

@@ -10,7 +10,7 @@ pub trait TopParser {
     fn script_into(&mut self, acc: &mut Acc) -> Result<()>;
     fn include(
         &mut self,
-        path: &str,
+        path: &std::path::Path,
         parse: impl FnOnce(&mut Parser<'_>, &mut Acc) -> Result<()>,
         acc: &mut Acc,
     ) -> Result<()>;
@@ -71,7 +71,7 @@ impl<'a> TopParser for Parser<'a> {
                         .for_each(|input| input.group = group + 1);
                 }
                 "AS_NEEDED" => self.file_group(&mut acc.script.inputs, true)?,
-                "SEARCH_DIR" => acc.script.search_dirs.extend(parenthesized_words(self)?),
+                "SEARCH_DIR" => acc.script.search_dirs.extend(self.file_words()?),
                 "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
                 // `OUTPUT("name")`: where to write, when -o did not say.
                 "OUTPUT" => {
@@ -164,7 +164,7 @@ impl<'a> TopParser for Parser<'a> {
     /// order across the whole script.
     fn include(
         &mut self,
-        path: &str,
+        path: &std::path::Path,
         parse: impl FnOnce(&mut Parser<'_>, &mut Acc) -> Result<()>,
         acc: &mut Acc,
     ) -> Result<()> {
@@ -172,16 +172,20 @@ impl<'a> TopParser for Parser<'a> {
             return Err(bald_error::Diagnostic::at(
                 bald_error::ErrorKind::UnsupportedFeature,
                 self.pos,
-                format!("INCLUDE \"{path}\" is not supported here"),
+                format!("INCLUDE {} is not supported here", path.display()),
             ));
         };
         if self.st.include_depth >= 128 {
-            return Err(format!("maximum include depth exceeded while reading {path}").into());
+            return Err(format!(
+                "maximum include depth exceeded while reading {}",
+                path.display()
+            )
+            .into());
         }
         let text = load(path)?;
         self.st.include_depth += 1;
         let mut sub = Parser {
-            src: text.as_bytes(),
+            src: &text,
             pos: 0,
             st: self.st,
             load: self.load,
@@ -196,7 +200,7 @@ impl<'a> TopParser for Parser<'a> {
             .map_err(|error| {
                 error
                     .at_if_missing(sub.pos)
-                    .context(format_args!("in {path}"))
+                    .context(format_args!("in {}", path.display()))
             });
         self.st.include_depth -= 1;
         result
@@ -209,7 +213,7 @@ impl<'a> TopParser for Parser<'a> {
         let start = self.pos;
         let mut depth = 1usize;
         while depth > 0 {
-            self.skip_ws();
+            self.skip_file_noise();
             if let Some(error) = self.st.lex_error.take() {
                 return Err(error);
             }
@@ -246,15 +250,17 @@ impl<'a> TopParser for Parser<'a> {
             let rooted = self.eat("=");
             // A file name may hold a colon: `-l:libfoo.a` names the archive
             // exactly, as on the command line.
-            let mut w = self.wild_word()?;
+            let mut w = self.file_word()?;
             if rooted {
-                w.insert(0, '=');
+                let mut name = std::ffi::OsString::from("=");
+                name.push(w);
+                w = name.into();
             }
-            if w == "AS_NEEDED" {
+            if w.as_os_str() == std::ffi::OsStr::new("AS_NEEDED") {
                 self.file_group(out, true)?;
                 continue;
             }
-            if self.peek() == Some(b'(') && w != "-l" {
+            if self.peek() == Some(b'(') && w.as_os_str() != std::ffi::OsStr::new("-l") {
                 // A nested group spelled without AS_NEEDED: not a filename.
                 self.pos = save;
                 return Err(format!("unexpected `(` in a file list {}", self.here()).into());
@@ -336,7 +342,7 @@ impl<'a> TopParser for Parser<'a> {
                     out.push(Command::Discard(specs));
                 }
                 "INCLUDE" => {
-                    let path = self.word()?;
+                    let path = self.file_word()?;
                     self.eat(";");
                     let mut acc = Acc::default();
                     self.include(
@@ -681,7 +687,7 @@ fn section_items(
         }
         let save = p.pos;
         if p.word().is_ok_and(|word| word == "INCLUDE") {
-            let path = p.word()?;
+            let path = p.file_word()?;
             p.eat(";");
             p.include(
                 &path,
@@ -815,7 +821,7 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         }
         let name = parser.word()?;
         if name == "INCLUDE" {
-            let path = parser.word()?;
+            let path = parser.file_word()?;
             parser.eat(";");
             parser.include(&path, |p, acc| memory_regions(p, acc, true), acc)?;
             continue;
@@ -950,7 +956,7 @@ fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()
 
 // INCLUDE "file": parse it here into the same script and document order.
 fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
-    let path = parser.word()?;
+    let path = parser.file_word()?;
     parser.eat(";");
     parser.include(&path, |included, acc| included.script_into(acc), acc)
 }

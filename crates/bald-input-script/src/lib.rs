@@ -67,17 +67,10 @@ pub fn parse_for(
 ) -> Result<Option<Script>> {
     // Scripts are text and small; the bound keeps a stray binary (NUL bytes
     // included) out of the parser rather than describing any real script.
-    if data.len() > (1 << 20) || data.contains(&0) {
+    if data.len() > (1 << 20) || data.contains(&0) || data.starts_with(b"\x7fELF") {
         return Ok(None);
     }
-    let text = match std::str::from_utf8(data) {
-        Ok(text) => std::borrow::Cow::Borrowed(text),
-        Err(_) => match bald_script_text::decode(data.to_vec()) {
-            Ok(text) => std::borrow::Cow::Owned(text),
-            Err(_) => return Ok(None),
-        },
-    };
-    let script = bald_script::parse_linking_for(&text, load, false, lld)
+    let script = bald_script::parse_linking_bytes_for(data, load, false, lld)
         .map_err(bald_error::Error::into_anyhow)?;
     // A script can expose large inputs outside the initial file-size estimate.
     bald_memory_advice::process_heap::advise();
@@ -132,7 +125,7 @@ mod tests {
         let got: Vec<_> = script
             .inputs
             .iter()
-            .map(|entry| (entry.path.as_str(), entry.as_needed))
+            .map(|entry| (entry.path.to_str().unwrap(), entry.as_needed))
             .collect();
         assert_eq!(
             got,

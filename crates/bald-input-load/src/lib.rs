@@ -42,7 +42,7 @@ pub struct InputContext<'a> {
     record_dependencies: bool,
     /// The `SEARCH_DIR`s of the scripts read as inputs, by the script's
     /// rank: GNU ld adds them to its path, for DT_NEEDED entries too.
-    search_dirs: Mutex<Vec<(u32, String)>>,
+    search_dirs: Mutex<Vec<(u32, PathBuf)>>,
     verbose: bool,
     remap: Option<Remap<'a>>,
     sysroot: Option<PathBuf>,
@@ -98,14 +98,14 @@ impl<'a> InputContext<'a> {
     }
 
     /// Note the `SEARCH_DIR`s of a script read as an input at `rank`.
-    pub fn note_search_dirs(&self, rank: u32, dirs: &[String]) {
+    pub fn note_search_dirs(&self, rank: u32, dirs: &[PathBuf]) {
         let mut noted = self.search_dirs.lock_ignoring_poison();
         noted.extend(dirs.iter().map(|dir| (rank, dir.clone())));
     }
 
     /// The `SEARCH_DIR`s of the scripts read as inputs, in command-line
     /// order.
-    pub fn search_dirs(&self) -> Vec<String> {
+    pub fn search_dirs(&self) -> Vec<PathBuf> {
         let mut noted = self.search_dirs.lock_ignoring_poison().clone();
         noted.sort_by_key(|&(rank, _)| rank);
         noted.into_iter().map(|(_, dir)| dir).collect()
@@ -227,17 +227,9 @@ impl<'a> InputContext<'a> {
     /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there.
     /// Explicit `=` and `$SYSROOT` names request this even in outside scripts.
     pub fn script_input_path(&self, script: &Path, input: &Path) -> PathBuf {
-        let text = input.to_string_lossy();
-        let forced = text
-            .strip_prefix('=')
-            .or_else(|| text.strip_prefix("${SYSROOT}"))
-            .or_else(|| text.strip_prefix("$SYSROOT"));
+        let forced = bald_script_text::sysroot_tail(input);
         if let Some(tail) = forced {
-            return self
-                .sysroot
-                .as_deref()
-                .unwrap_or(Path::new("/"))
-                .join(tail.trim_start_matches('/'));
+            return self.sysroot.as_deref().unwrap_or(Path::new("/")).join(tail);
         }
         if input.is_absolute()
             && let Some(root) = &self.sysroot
@@ -250,7 +242,7 @@ impl<'a> InputContext<'a> {
             if inside {
                 // Retain the configured path (including symlinks) so cache
                 // dependency checks observe a changed sysroot target.
-                return root.join(text.trim_start_matches('/'));
+                return root.join(input.strip_prefix("/").unwrap_or(input));
             }
         }
         input.to_path_buf()

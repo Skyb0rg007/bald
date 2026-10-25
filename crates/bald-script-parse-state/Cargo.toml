@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-text = { path = "../bald-script-text" }
 memchr.workspace = true
 rustc-hash.workspace = true
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
