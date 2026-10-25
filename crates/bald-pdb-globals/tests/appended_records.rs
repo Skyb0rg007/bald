@@ -69,3 +69,54 @@ fn appended_local_and_global_procedure_refs_preserve_module_and_input_offsets() 
         ]
     );
 }
+
+#[test]
+fn malformed_saved_public_indices_leave_existing_records_untouched() {
+    let empty = hash_stream(&[]).unwrap();
+    let mut psi = vec![0; 28];
+    psi[..4].copy_from_slice(&(empty.len() as u32).to_le_bytes());
+    psi.extend(empty);
+    let old = PublicSymbol {
+        name: b"original",
+        section: 1,
+        offset: 8,
+        function: true,
+    };
+    let mut records = Vec::new();
+    let saved = replace_publics(&psi, &mut records, &[old], None).unwrap();
+    let original_records = records.clone();
+    let changed = PublicSymbol {
+        name: b"replacement",
+        section: 1,
+        offset: 16,
+        function: false,
+    };
+    let hash_len = u32::from_le_bytes(saved[..4].try_into().unwrap()) as usize;
+    // Corrupt PSI map framing, GSI record framing, bitmap/count agreement,
+    // and the 12-byte bucket coordinate. All must reject before appending.
+    let mut mutations = vec![
+        (4, 1u32),
+        (4, u32::MAX),
+        (28 + 8, 7),
+        (28 + 12, 516),
+        (28 + 16, 0),
+        (28 + 16 + 8 + 516, 1),
+    ];
+    mutations.push((28 + hash_len, u32::MAX));
+    for (at, value) in mutations {
+        let mut bad = saved.clone();
+        bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        let result = replace_publics(
+            &bad,
+            &mut records,
+            std::slice::from_ref(&changed),
+            Some(&|_| false),
+        );
+        assert!(result.is_err(), "accepted mutation {at}={value}");
+        assert_eq!(records, original_records, "mutation {at} changed records");
+        assert_eq!(
+            saved,
+            replace_publics(&saved, &mut records, &[], None).unwrap()
+        );
+    }
+}
