@@ -391,7 +391,12 @@ fn run(
             }
             if one_shot {
                 bald_memory_advice::configure(input_bytes);
-                bald_bumpalloc::prefer_huge_pages();
+                // On x86-64, small metadata sets waste partially used huge magazines.
+                if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                    || input_bytes >= 256 << 20
+                {
+                    bald_bumpalloc::prefer_huge_pages();
+                }
             }
         }
         let sized_threads = parsed.common.threads.or_else(|| {
