@@ -230,7 +230,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
         }
         // -segprot <segment> <maxprot> <initprot>: override a segment's
-        // protections, each spelled as some of "rwx" (or "-"/"none").
+        // protections, each spelled with lowercase "rwx" and optional dashes.
         "-segprot" => {
             let seg = next(arg)?.to_string();
             let mx = parse_prot(next(arg)?)?;
