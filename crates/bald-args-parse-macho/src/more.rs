@@ -238,7 +238,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // which is what -order_file does for every section.
         "-sectorder" => {
             let (_, _, file) = (value(name)?, value(name)?, value(name)?);
-            let names = crate::read_name_list(state.common, name, &file, 17)?;
+            let names = crate::read_symbol_list(state.common, name, &file, 17)?;
             (macho.order_file.get_or_insert_default()).extend(names);
         }
         "-allowable_client" => macho.allowable_clients.push(value(name)?),

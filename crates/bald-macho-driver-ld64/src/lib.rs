@@ -5,10 +5,11 @@ use anyhow::{Result, bail};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_macho::MachoArgs;
 use bald_macho_core::{Arch, DylibUse, OutputKind};
+use bald_symbol_pattern::bytes::BytePattern;
 use std::path::{Path, PathBuf};
 
 /// Select order-file entries after input inference and `-arch` overrides settle.
-pub fn order_file(options: &MachoArgs, cputype: i32) -> Option<Vec<String>> {
+pub fn order_file(options: &MachoArgs, cputype: i32) -> Option<Vec<BytePattern>> {
     let arch = if cputype == bald_macho_types::CPU_TYPE_ARM64 {
         "arm64"
     } else {

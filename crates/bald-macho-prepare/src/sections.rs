@@ -4,6 +4,7 @@ use bald_macho_core::{MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, InputSectionId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_live_state::LiveSections;
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::FxHashMap;
 
 pub struct Plan {
@@ -22,7 +23,7 @@ struct Kept {
 }
 
 pub fn merge(
-    order_file: Option<&[String]>,
+    order_file: Option<&[BytePattern]>,
     objects: &[MachoObject],
     folds: &Folds,
     live: Option<&LiveSections>,
@@ -188,7 +189,7 @@ fn should_skip(
         || live.is_some_and(|sections| sections.get(atom) != Some(true))
 }
 
-fn visit_order(order_file: Option<&[String]>, objects: &[MachoObject]) -> Vec<AtomId> {
+fn visit_order(order_file: Option<&[BytePattern]>, objects: &[MachoObject]) -> Vec<AtomId> {
     let default = || {
         objects
             .iter()
