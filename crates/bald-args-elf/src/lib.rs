@@ -700,7 +700,6 @@ pub struct OptimizationArgs {
 pub type InputRemap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
 
 impl OptimizationArgs {
-    /// Compile input path rewrites; `None` without rules.
     pub fn input_remap(&self) -> Option<InputRemap> {
         if self.remap_inputs.is_empty() {
             return None;
@@ -709,21 +708,23 @@ impl OptimizationArgs {
             .remap_inputs
             .iter()
             .map(|(from, to)| {
-                let pattern = std::str::from_utf8(from).map(bald_symbol_pattern::Pattern::parse);
-                (pattern, from.clone(), to.clone())
+                let pattern = std::str::from_utf8(from)
+                    .map(bald_symbol_pattern::Pattern::parse)
+                    .map_err(|_| from.clone());
+                (pattern, to.clone())
             })
             .collect();
         Some(Box::new(move |path: &Path| {
             let name = path.as_os_str().as_encoded_bytes();
             rules
                 .iter()
-                .find(|(pattern, raw, _)| {
+                .find(|(pattern, _)| {
                     pattern.as_ref().map_or_else(
-                        |_| bald_symbol_pattern::matches_wildcard_bytes(raw, name),
+                        |raw| bald_symbol_pattern::matches_wildcard_bytes(raw, name),
                         |pattern| pattern.matches(name),
                     )
                 })
-                .map(|(_, _, to)| to.clone())
+                .map(|(_, to)| to.clone())
         }))
     }
 }
