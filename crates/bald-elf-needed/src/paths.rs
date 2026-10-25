@@ -5,7 +5,7 @@
 
 use bald_elf_types::Arch;
 use bald_input_load::{InputContext, mmap_input};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `ldelf_add_sysroot`: the sysroot in front of each absolute entry.
 pub fn add_sysroot(path: &str, sysroot: &str) -> String {
@@ -86,10 +86,7 @@ pub fn native(arch: Arch) -> bool {
 
 /// Read GNU's indirect-dependency configuration in encounter order. Native
 /// paths stay native through sysroot prefixing and the dependency search.
-pub fn ld_so_conf(
-    context: &InputContext<'_>,
-    sysroot: &str,
-) -> anyhow::Result<Vec<std::path::PathBuf>> {
+pub fn ld_so_conf(context: &InputContext<'_>, sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
     let mut dirs = Vec::new();
     let mut budget = 65536usize;
     if !parse_conf(
@@ -129,7 +126,7 @@ fn spend(budget: &mut usize) -> anyhow::Result<()> {
 fn parse_conf(
     context: &InputContext<'_>,
     filename: &Path,
-    dirs: &mut Vec<std::path::PathBuf>,
+    dirs: &mut Vec<PathBuf>,
     depth: usize,
     budget: &mut usize,
 ) -> anyhow::Result<bool> {
@@ -178,7 +175,7 @@ fn include(
     context: &InputContext<'_>,
     filename: &Path,
     pattern: &[u8],
-    dirs: &mut Vec<std::path::PathBuf>,
+    dirs: &mut Vec<PathBuf>,
     depth: usize,
     budget: &mut usize,
 ) -> anyhow::Result<()> {
@@ -207,19 +204,22 @@ fn expand(
     context: &InputContext<'_>,
     pattern: &Path,
     budget: &mut usize,
-) -> anyhow::Result<Vec<std::path::PathBuf>> {
-    use std::path::PathBuf;
+) -> anyhow::Result<Vec<PathBuf>> {
     let mut paths = vec![if pattern.is_absolute() {
         PathBuf::from("/")
     } else {
         PathBuf::new()
     }];
-    for part in pattern
-        .as_os_str()
-        .as_encoded_bytes()
-        .split(|&b| b == b'/')
-        .filter(|part| !part.is_empty())
-    {
+    let bytes = pattern.as_os_str().as_encoded_bytes();
+    for part in bytes.split(|&b| b == b'/').filter(|part| !part.is_empty()) {
+        // An escaped separator is still a separator in glob(3).
+        let part = part
+            .strip_suffix(b"\\")
+            .filter(|_| {
+                part.as_ptr_range().end != bytes.as_ptr_range().end
+                    && part.iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 1
+            })
+            .unwrap_or(part);
         let wildcard = part.iter().any(|b| matches!(b, b'*' | b'?' | b'[' | b'\\'));
         let mut next = Vec::new();
         for base in paths {
@@ -336,10 +336,10 @@ fn note_listing(context: &InputContext<'_>, dir: &Path) {
 /// Replace loader tokens only when present; ordinary candidate paths retain
 /// their existing allocation. Raw origin directories never pass through UTF-8.
 pub fn expand_native(
-    mut filename: std::path::PathBuf,
-    origin: impl Fn() -> std::path::PathBuf,
+    mut filename: PathBuf,
+    origin: impl Fn() -> PathBuf,
     lib: &str,
-) -> anyhow::Result<std::path::PathBuf> {
+) -> anyhow::Result<PathBuf> {
     let mut offset = 0;
     while let Some(at) = filename.as_os_str().as_encoded_bytes()[offset..]
         .iter()
@@ -466,7 +466,7 @@ mod tests {
         std::fs::create_dir(&etc).unwrap();
         std::fs::write(
             etc.join("ld.so.conf"),
-            b"/raw\xff\ninclude a\xff.conf\ninclude literal\\[x\\].conf\n",
+            b"/raw\xff\ninclude a\xff.conf\ninclude .\\/literal\\[x\\].conf\n",
         )
         .unwrap();
         std::fs::write(etc.join(native_path(b"a\xff.conf").unwrap()), b"/raw\xc3\n").unwrap();

@@ -119,6 +119,8 @@ def main():
         ('directory-set', b'conf.[de]/a.conf', b'conf.d/a.conf'),
         ('several-components', b'conf.[ab]/sub?/[!z].conf', b'conf.a/sub1/a.conf'),
         ('escaped-star', b'conf.d/literal\\*.conf', b'conf.d/literal*.conf'),
+        ('escaped-separator', b'conf.d\\/a.conf', b'conf.d/a.conf'),
+        ('escaped-backslash', b'conf.d/a\\\\b.conf', b'conf.d/a\\b.conf'),
         ('escaped-brackets', b'conf.d/\\[a\\].conf', b'conf.d/[a].conf'),
         ('unclosed-bracket', b'conf.d/[a.conf', b'conf.d/[a.conf'),
         ('hidden-explicit', b'conf.d/\\.hidden.conf', b'conf.d/.hidden.conf'),
