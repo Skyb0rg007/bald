@@ -7,6 +7,8 @@ pub enum InputKind<'arg> {
     /// Command-line paths borrow the owned argument buffer; generated paths
     /// own their text.
     File(std::borrow::Cow<'arg, str>),
+    /// A generated path whose native bytes cannot be represented as UTF-8.
+    NativeFile(PathBuf),
     Lib(String),
     /// `-framework Foo`, resolved under the framework search paths.
     Framework(String),

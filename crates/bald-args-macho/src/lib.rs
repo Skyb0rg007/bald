@@ -288,7 +288,7 @@ impl Default for MachoArgs {
 /// The inputs an ld64 `-filelist path[,dirname]` names: one path per line,
 /// each under `dirname` if one is given. SwiftPM and Xcode pass every
 /// object this way.
-pub fn read_filelist(spec: &str) -> std::io::Result<Vec<String>> {
+pub fn read_filelist(spec: &str) -> std::io::Result<Vec<std::path::PathBuf>> {
     // ld64 tries the literal path first, then treats the last comma as the
     // optional directory separator. A file list's own path may contain commas.
     let (file, directory) = match std::fs::File::open(spec) {
@@ -301,14 +301,46 @@ pub fn read_filelist(spec: &str) -> std::io::Result<Vec<String>> {
             None => return Err(error),
         },
     };
-    Ok(std::io::read_to_string(file)?
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| match directory {
-            Some(directory) if !line.starts_with('/') => format!("{directory}/{line}"),
-            _ => line.to_string(),
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let mut file = file;
+    file.read_to_end(&mut bytes)?;
+    bytes
+        .split(|byte| *byte == b'\n')
+        // LLVM StringRef::trim uses these six ASCII bytes, not Unicode spaces.
+        .map(|line| {
+            let padding = |byte: &u8| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c);
+            let start = line
+                .iter()
+                .position(|byte| !padding(byte))
+                .unwrap_or(line.len());
+            let line = &line[start..];
+            let end = line
+                .iter()
+                .rposition(|byte| !padding(byte))
+                .map_or(0, |end| end + 1);
+            &line[..end]
         })
-        .collect())
+        .filter(|line| !line.is_empty() && line[0] != b'#')
+        .map(|line| {
+            #[cfg(unix)]
+            let path = {
+                use std::os::unix::ffi::OsStrExt;
+                std::path::PathBuf::from(std::ffi::OsStr::from_bytes(line))
+            };
+            #[cfg(not(unix))]
+            let path =
+                std::path::PathBuf::from(std::str::from_utf8(line).map_err(|error| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, error)
+                })?);
+            Ok(match directory {
+                Some(directory) if !path.is_absolute() => {
+                    std::path::Path::new(directory).join(path)
+                }
+                _ => path,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -327,18 +359,38 @@ mod tests {
             ["b.o", "/abs/a.o", "c.o"].map(std::path::PathBuf::from)
         );
         let joined = read_filelist(&format!("{},/objs", list.display())).unwrap();
-        assert_eq!(joined, ["/objs/b.o", "/abs/a.o", "/objs/c.o"]);
+        assert_eq!(
+            joined,
+            ["/objs/b.o", "/abs/a.o", "/objs/c.o"].map(std::path::PathBuf::from)
+        );
         let comma = directory.join("with,comma");
         std::fs::write(&comma, "d.o\n").unwrap();
-        assert_eq!(read_filelist(comma.to_str().unwrap()).unwrap(), ["d.o"]);
+        assert_eq!(
+            read_filelist(comma.to_str().unwrap()).unwrap(),
+            [std::path::PathBuf::from("d.o")]
+        );
         assert_eq!(
             read_filelist(&format!("{},/objs/", comma.display())).unwrap(),
-            ["/objs/d.o"]
+            [std::path::PathBuf::from("/objs/d.o")]
         );
-        std::fs::write(&comma, [0xff]).unwrap();
+        #[cfg(unix)]
+        {
+            std::fs::write(&comma, [0xff]).unwrap();
+            assert_eq!(
+                read_filelist(comma.to_str().unwrap()).unwrap()[0]
+                    .as_os_str()
+                    .as_encoded_bytes(),
+                &[0xff]
+            );
+        }
+        std::fs::write(
+            &list,
+            b" \t#comment\r\n \x0b\x0c\n\r a b#c.o \r\n\xc2\xa0unicode.o\xc2\xa0\n\r eof.o\r",
+        )
+        .unwrap();
         assert_eq!(
-            read_filelist(comma.to_str().unwrap()).unwrap_err().kind(),
-            std::io::ErrorKind::InvalidData
+            read_filelist(list.to_str().unwrap()).unwrap(),
+            ["a b#c.o", "\u{a0}unicode.o\u{a0}", "eof.o"].map(std::path::PathBuf::from)
         );
         std::fs::remove_dir_all(&directory).unwrap();
     }

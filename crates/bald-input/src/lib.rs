@@ -137,6 +137,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         // (a handful per link) are retained by this link's storage.
         let (p, dso_name): (&'link str, Option<&'link str>) = match &input.kind {
             InputKind::File(Cow::Borrowed(p)) => (*p, None),
+            InputKind::NativeFile(path) => bail!(
+                "{}: non-UTF-8 filelist paths require a Mach-O link",
+                path.display()
+            ),
             InputKind::File(Cow::Owned(p)) => {
                 (retain_string(input_context.storage(), p.clone()), None)
             }

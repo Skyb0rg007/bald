@@ -238,6 +238,7 @@ fn detect_inner<'input>(
             InputKind::Framework(_) => return Detection::Recognized(InputFormat::Macho),
             InputKind::Lib(_) => continue,
             InputKind::File(path) => Path::new(path.as_ref()),
+            InputKind::NativeFile(path) => path,
         };
         if is_module_definition_input(pe_definitions, path) {
             saw_module_definition = true;
@@ -321,6 +322,7 @@ fn read_headers(
     pe_definitions: &[PathBuf],
 ) -> Vec<Option<std::io::Result<Header>>> {
     let read = |input: &Input<'_>| match &input.kind {
+        InputKind::NativeFile(path) if !input.binary => Some(read_header(root, path)),
         InputKind::File(path) if !input.binary => {
             let path = Path::new(path.as_ref());
             (!is_module_definition_input(pe_definitions, path)).then(|| read_header(root, path))

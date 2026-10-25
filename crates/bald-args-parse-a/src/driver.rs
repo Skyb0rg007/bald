@@ -261,8 +261,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             // fold into the relink cache's argument identity.
             for path in paths {
                 let hash = &mut state.common.aux_hash;
-                *hash = hash.rotate_left(17) ^ bald_args_values::fnv1a(path.as_bytes());
-                state.input.push(InputKind::File(path.into()));
+                *hash = hash.rotate_left(17)
+                    ^ bald_args_values::fnv1a(path.as_os_str().as_encoded_bytes());
+                let kind = match path.into_os_string().into_string() {
+                    Ok(path) => InputKind::File(path.into()),
+                    Err(path) => InputKind::NativeFile(path.into()),
+                };
+                state.input.push(kind);
             }
         }
         "-force_load" => {

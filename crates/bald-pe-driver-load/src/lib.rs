@@ -128,6 +128,10 @@ pub fn load<'link>(
     let mut module_definition: Option<ModuleDefinition> = None;
     for input in inputs {
         match &input.kind {
+            InputKind::NativeFile(path) => anyhow::bail!(
+                "{}: non-UTF-8 filelist paths require a Mach-O link",
+                path.display()
+            ),
             InputKind::File(p) => {
                 let mut path = std::path::PathBuf::from(p.as_ref());
                 // Native link commands name SDK libraries directly. As with
