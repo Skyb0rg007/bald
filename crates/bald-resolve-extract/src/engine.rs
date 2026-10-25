@@ -297,10 +297,28 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         && file_seeds
             .iter()
             .any(|seed| seed.as_needed && !seed.codegen_shadows.is_empty());
-    let mut chosen = initial_choice(
-        ld_lld,
-        compact || lazy.is_partitioned() || !forced.is_empty() || conditional,
-    );
+    let ordered_gnu = || {
+        let mut chosen = Chosen::in_scan_order(&lazy, files.len());
+        chosen.map_walk.track_commons(name_hash_keys, files, &lazy);
+        chosen
+            .group_passes
+            .seed(files, &lazy, undefined, name_hash_keys, &rename);
+        chosen
+    };
+    let direct_gnu = !ld_lld
+        && lazy.is_partitioned()
+        && EXTRACTION.ordered_gnu(
+            live.iter().filter(|&&is_live| !is_live).count(),
+            files.len(),
+        );
+    let mut chosen = if direct_gnu {
+        ordered_gnu()
+    } else {
+        initial_choice(
+            ld_lld,
+            compact || lazy.is_partitioned() || !forced.is_empty() || conditional,
+        )
+    };
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     // lld extracts in its own order, whatever GNU ld's scan would: depth
     // first, as it reads the inputs. That differs from the breadth-first
@@ -315,7 +333,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         chosen.lld_order = true;
         return extract(&link, &lazy, eager_inputs(files), &mut chosen, why);
     }
-    if ld_lld || !chosen.contested() {
+    if ld_lld || chosen.in_order() || !chosen.contested() {
         return Ok(selected);
     }
     // A name more than one archive provides may have taken another
@@ -325,11 +343,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if let Some(records) = why.as_deref_mut() {
         records.truncate(recorded);
     }
-    let mut chosen = Chosen::in_scan_order(&lazy, files.len());
-    chosen.map_walk.track_commons(name_hash_keys, files, &lazy);
-    chosen
-        .group_passes
-        .seed(files, &lazy, undefined, name_hash_keys, &rename);
+    let mut chosen = ordered_gnu();
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
 }
 /// Every input but the archive members, which start out not live.

@@ -35,6 +35,13 @@ pub const PRODUCTION: ExtractionPolicy = ExtractionPolicy {
 };
 
 impl ExtractionPolicy {
+    /// Ordered extraction saves replay work when archives supply most inputs.
+    /// Eager-heavy links retain the speculative path's lower setup cost.
+    #[inline]
+    pub fn ordered_gnu(self, lazy_inputs: usize, inputs: usize) -> bool {
+        lazy_inputs > inputs / 2
+    }
+
     /// On compact homogeneous physical-core hosts, discard known-invalid
     /// speculation instead of competing with its mandatory ordered replay.
     /// Wider, SMT and hybrid hosts retain the existing parsing warm-up: its
@@ -140,6 +147,20 @@ impl ExtractionPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_gnu_order_preserves_eager_heavy_routes() {
+        for (lazy, total, ordered) in [
+            (2_815, 2_883, true),
+            (17_294, 17_303, true),
+            (861, 3_443, false),
+            (0, 0, false),
+            (1, 2, false),
+            (2, 3, true),
+        ] {
+            assert_eq!(PRODUCTION.ordered_gnu(lazy, total), ordered);
+        }
+    }
 
     #[test]
     fn early_restart_preserves_wide_smt_and_hybrid_parsing() {

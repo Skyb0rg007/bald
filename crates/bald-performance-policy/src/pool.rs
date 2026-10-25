@@ -15,9 +15,42 @@ pub fn arm_fresh_single_workers(
     .then_some(16)
 }
 
+/// Compact homogeneous SMT hosts keep the fresh byte-large route narrow.
+/// Wider and hybrid hosts retain the existing link width.
+pub fn fresh_route_link_workers(
+    widest: usize,
+    post: usize,
+    cores: usize,
+    siblings: usize,
+    hybrid: bool,
+) -> usize {
+    if !hybrid && siblings > 1 && (1..=16).contains(&cores) {
+        post
+    } else {
+        widest
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::arm_fresh_single_workers;
+
+    #[test]
+    fn fresh_route_keeps_wide_and_hybrid_hosts() {
+        for (cores, siblings, hybrid, expected) in [
+            (16, 2, false, 12),
+            (8, 2, false, 12),
+            (24, 2, false, 24),
+            (16, 1, false, 24),
+            (16, 2, true, 24),
+            (0, 2, false, 24),
+        ] {
+            assert_eq!(
+                super::fresh_route_link_workers(24, 12, cores, siblings, hybrid),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn only_the_measured_census_band_narrows() {
