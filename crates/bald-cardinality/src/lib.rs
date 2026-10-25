@@ -39,7 +39,10 @@ impl Cardinality {
         let sum: f64 = self
             .registers
             .iter()
-            .map(|&r| 2f64.powi(-i32::from(r)))
+            // 2^-r is normal and exactly representable for every u8, even
+            // registers supplied through from_registers. Construct its biased
+            // exponent directly instead of exponentiating 512 times.
+            .map(|&r| f64::from_bits((1023 - u64::from(r)) << 52))
             .sum();
         let estimate = (0.7213 / (1.0 + 1.079 / 512.0)) * 512.0 * 512.0 / sum;
         let estimate = if estimate <= 2.5 * 512.0 && zero != 0 {
@@ -95,6 +98,53 @@ mod tests {
             assert!(
                 (count * 8 / 10..=count * 13 / 10).contains(&estimate),
                 "{count}: {estimate}"
+            );
+        }
+    }
+
+    #[test]
+    fn capacities_match_exponentiation_for_full_register_range() {
+        let reference = |registers: &[u8; 512]| {
+            let zero = registers.iter().filter(|&&r| r == 0).count();
+            let sum: f64 = registers.iter().map(|&r| 2f64.powi(-i32::from(r))).sum();
+            let estimate = (0.7213 / (1.0 + 1.079 / 512.0)) * 512.0 * 512.0 / sum;
+            let estimate = if estimate <= 2.5 * 512.0 && zero != 0 {
+                512.0 * (512.0 / zero as f64).ln()
+            } else {
+                estimate
+            };
+            (estimate * 1.1).ceil() as usize
+        };
+        for value in 0..=255 {
+            let mut registers = [value; 512];
+            assert_eq!(
+                Cardinality::from_registers(registers).capacity(),
+                reference(&registers)
+            );
+            registers[0] = 0;
+            assert_eq!(
+                Cardinality::from_registers(registers).capacity(),
+                reference(&registers)
+            );
+        }
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for case in 0..1024 {
+            let registers = std::array::from_fn(|i| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                // Include sparse sketches and the small-range correction's
+                // transition, as well as arbitrary caller-supplied bytes.
+                if i < case % 513 {
+                    0
+                } else {
+                    (seed % (1 + case % 256) as u64) as u8
+                }
+            });
+            assert_eq!(
+                Cardinality::from_registers(registers).capacity(),
+                reference(&registers),
+                "case={case}"
             );
         }
     }

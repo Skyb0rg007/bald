@@ -179,3 +179,51 @@ fn resolution_preserves_results_partial_state_errors_and_name_ids() {
         );
     }
 }
+
+#[test]
+fn touched_alias_closure_matches_frozen_scans_on_arbitrary_graphs() {
+    use bald_macho_aliases::expand_names;
+    use rustc_hash::FxHashSet;
+    let roots: Vec<_> = (0..4).map(|i| format!("root{i}").into_bytes()).collect();
+    for case in 0..600 {
+        let aliases = aliases(case);
+        for mask in [0, 1, 5, 15] {
+            let mut expected: FxHashSet<&[u8]> = roots
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, name)| name.as_slice())
+                .collect();
+            if case % 3 == 0 {
+                expected.extend(aliases.iter().step_by(7).map(|(_, name)| name.as_bytes()));
+            }
+            let mut actual = expected.clone();
+            reference::expand::expand_names(&mut expected, &aliases);
+            expand_names(&mut actual, &aliases);
+            assert_eq!(actual, expected, "case={case}, mask={mask}");
+        }
+    }
+    let mut chain: Vec<_> = (0..2048)
+        .map(|i| {
+            (
+                if i == 0 {
+                    "root0".into()
+                } else {
+                    format!("alias{}", i - 1)
+                },
+                format!("alias{i}"),
+            )
+        })
+        .collect();
+    chain.reverse();
+    chain.extend([
+        ("absent".into(), "cycle".into()),
+        ("cycle".into(), "absent".into()),
+    ]);
+    let mut expected = FxHashSet::from_iter([roots[0].as_slice()]);
+    let mut actual = expected.clone();
+    reference::expand::expand_names(&mut expected, &chain);
+    expand_names(&mut actual, &chain);
+    assert_eq!(actual, expected);
+    assert_eq!(actual.len(), 2049);
+}

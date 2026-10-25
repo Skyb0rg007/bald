@@ -19,10 +19,15 @@ bald-pdb-sections = { path = "../bald-pdb-sections" }
 rustc-hash.workspace = true
 
 [dev-dependencies]
+bald-pdb-msf-write = { path = "../bald-pdb-msf-write" }
 
 [lints]
 workspace = true
 
 [[bench]]
 name = "groups"
+harness = false
+
+[[bench]]
+name = "thunks"
 harness = false

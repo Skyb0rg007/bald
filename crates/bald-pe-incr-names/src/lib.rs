@@ -170,41 +170,99 @@ impl<'a> Names<'a> {
     }
 }
 
+// Find the next sorted key without walking every skipped wire row. Dense
+// subsets still check their next row once; exponential probes bound sparse
+// gaps before binary search, so the work follows log(gap), not the table size.
+#[inline]
+fn advance(rows: &[[u8; 32]], at: usize, wanted: u128) -> usize {
+    if at == rows.len() || key(&rows[at]) >= wanted {
+        return at;
+    }
+    let rest = &rows[at..];
+    let mut width = 1usize;
+    while width < rest.len() && key(&rest[width]) < wanted {
+        width = width.saturating_mul(2);
+    }
+    // The previous probe is strictly below wanted; the final probe, when
+    // present, is at least wanted. Neither needs to be read again.
+    let low = width / 2 + 1;
+    let high = width.min(rest.len());
+    at + low + rest[low..high].partition_point(|row| key(row) < wanted)
+}
+
 impl Names<'static> {
     /// Mark an already sorted, unique subset without another key directory.
     /// Validate the whole subset before changing any immutable wire row.
+    #[inline(always)]
     pub fn mark_strong(&mut self, keys: impl Iterator<Item = u128> + Clone) -> bool {
-        if keys.clone().next().is_none() {
+        let mut probe = keys.clone();
+        let Some(first) = probe.next() else {
             return true;
-        }
+        };
         let Bytes::Owned(bytes) = &mut self.0 else {
             return false;
         };
         let rows = bytes.as_chunks_mut::<32>().0;
-        let (mut at, mut previous) = (0usize, None);
-        for wanted in keys.clone() {
-            if previous.is_some_and(|old| old >= wanted) {
+        // A singleton has no ordering or later membership to validate. Locate
+        // it once and mark it only after the exact key check succeeds.
+        if probe.next().is_none() {
+            let at = advance(rows, 0, first);
+            if at == rows.len() || key(&rows[at]) != first {
                 return false;
             }
+            rows[at][16] |= 4;
+            return true;
+        }
+        // A bounded sparse subset benefits from skipping gaps. Dense and
+        // unknown-size iterators retain the original sequential walk.
+        if keys
+            .size_hint()
+            .1
+            .is_some_and(|count| count < rows.len() / 64)
+        {
+            mark_subset::<true>(rows, keys)
+        } else {
+            mark_subset::<false>(rows, keys)
+        }
+    }
+}
+
+#[inline(always)]
+fn mark_subset<const SPARSE: bool>(
+    rows: &mut [[u8; 32]],
+    keys: impl Iterator<Item = u128> + Clone,
+) -> bool {
+    let (mut at, mut previous) = (0usize, None);
+    for wanted in keys.clone() {
+        if previous.is_some_and(|old| old >= wanted) {
+            return false;
+        }
+        if SPARSE {
+            at = advance(rows, at, wanted);
+        } else {
             while at < rows.len() && key(&rows[at]) < wanted {
                 at += 1;
             }
-            if at == rows.len() || key(&rows[at]) != wanted {
-                return false;
-            }
-            previous = Some(wanted);
-            at += 1;
         }
-        at = 0;
-        for wanted in keys {
-            while key(&rows[at]) < wanted {
+        if at == rows.len() || key(&rows[at]) != wanted {
+            return false;
+        }
+        previous = Some(wanted);
+        at += 1;
+    }
+    at = 0;
+    for wanted in keys {
+        if SPARSE {
+            at = advance(rows, at, wanted);
+        } else {
+            while at < rows.len() && key(&rows[at]) < wanted {
                 at += 1;
             }
-            rows[at][16] |= 4;
-            at += 1;
         }
-        true
+        rows[at][16] |= 4;
+        at += 1;
     }
+    true
 }
 
 /// Hidden section coordinates occupy a separate hash domain from COFF names.

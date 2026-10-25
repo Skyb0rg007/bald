@@ -53,15 +53,53 @@ pub fn collect(
 
 /// Include every alias of a touched definition, regardless of chain order.
 pub fn expand_names<'a>(names: &mut FxHashSet<&'a [u8]>, aliases: &'a [(String, String)]) {
-    loop {
+    if names.is_empty() {
+        return;
+    }
+    let mut unresolved = 0;
+    // Ordinary forward chains finish in one scan; an unproductive scan also
+    // proves closure. Keep these paths free of dependency-index allocations.
+    for _ in 0..2 {
         let before = names.len();
+        unresolved = 0;
         for (real, alias) in aliases {
             if names.contains(real.as_bytes()) {
                 names.insert(alias.as_bytes());
+            } else {
+                unresolved += 1;
             }
         }
-        if names.len() == before {
-            break;
+        if unresolved == 0 || names.len() == before {
+            return;
+        }
+    }
+    // After repeated productive scans, visit each remaining edge once instead
+    // of rescanning the whole alias list for every link in a reversed chain.
+    // Every still-missing target had an unresolved source in the last scan.
+    // That count bounds both structures without another sizing pass.
+    let mut dependents: FxHashMap<&[u8], usize> =
+        FxHashMap::with_capacity_and_hasher(unresolved, Default::default());
+    let mut edges = Vec::with_capacity(unresolved);
+    for (real, alias) in aliases {
+        if !names.contains(alias.as_bytes()) {
+            let next = dependents.insert(real.as_bytes(), edges.len());
+            edges.push((alias.as_bytes(), next.unwrap_or(usize::MAX)));
+        }
+    }
+    let mut ready: Vec<_> = dependents
+        .keys()
+        .copied()
+        .filter(|name| names.contains(name))
+        .collect();
+    while let Some(real) = ready.pop() {
+        if let Some(mut edge) = dependents.remove(real) {
+            while edge != usize::MAX {
+                let (alias, next) = edges[edge];
+                if names.insert(alias) {
+                    ready.push(alias);
+                }
+                edge = next;
+            }
         }
     }
 }

@@ -2,10 +2,10 @@
 //! Recompute the downstream cone in the union of the previous/current graph.
 use bald_relink_reuse::{Key, Session};
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde::{Deserialize, Serialize};
 use twox_hash::XxHash3_128;
+mod codec;
 pub type Id = [u8; 16];
-#[derive(Serialize, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
 struct Node {
     id: Id,
     edges: Vec<Id>,
@@ -68,18 +68,18 @@ pub fn solve(
     // Duplicate identities must never inherit an unrelated node's state.
     let unique = indices.len() == ids.len();
     let mut key = Key::default();
-    key.bytes(b"incremental-graph-v1");
+    key.bytes(b"incremental-graph-v2");
     key.bytes(phase.as_bytes());
     let key = key.finish();
     let previous = session
         .filter(|_| unique)
         .and_then(|s| s.probe(key))
-        .and_then(|b| serde_json::from_slice::<Vec<Node>>(&b).ok())
+        .and_then(|b| codec::decode(&b))
         .unwrap_or_default();
     let (nodes, reused) = update_indexed(&previous, ids, edges, roots, &indices);
     let live = nodes.iter().map(|n| n.live).collect();
     if let Some(session) = session.filter(|_| unique)
-        && let Ok(bytes) = serde_json::to_vec(&nodes)
+        && let Some(bytes) = codec::encode(&nodes)
     {
         session.record(key, &bytes);
     }
