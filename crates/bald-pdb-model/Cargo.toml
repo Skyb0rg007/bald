@@ -24,3 +24,7 @@ harness = false
 [[bench]]
 name = "info"
 harness = false
+
+[[bench]]
+name = "heap_info"
+harness = false

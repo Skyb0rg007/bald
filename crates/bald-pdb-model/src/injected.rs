@@ -97,7 +97,20 @@ pub(crate) fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec
     Ok(out)
 }
 
-fn table<T: AsRef<[u8]>>(entries: &[(u32, u32, T)]) -> Result<Vec<u8>> {
+// Four header/count words, occupancy words and fixed-width key/value rows.
+// Injected-source descriptors have fixed 40-byte values. Size their output
+// without another entry pass; named-stream maps retain their existing writer.
+fn table_buffer<const N: usize>(entries: usize, capacity: usize) -> Result<Vec<u8>> {
+    let bytes = N
+        .checked_add(4)
+        .and_then(|record| entries.checked_mul(record))
+        .and_then(|records| capacity.div_ceil(32).checked_mul(4)?.checked_add(records))
+        .and_then(|bytes| bytes.checked_add(16))
+        .context("PDB hash-table output size overflows usize")?;
+    Ok(Vec::with_capacity(bytes))
+}
+
+fn table<const N: usize>(entries: &[(u32, u32, [u8; N])]) -> Result<Vec<u8>> {
     let capacity = entries
         .len()
         .checked_mul(2)
@@ -111,7 +124,11 @@ fn table<T: AsRef<[u8]>>(entries: &[(u32, u32, T)]) -> Result<Vec<u8>> {
         }
         buckets[bucket] = Some(index);
     }
-    let mut out = Vec::new();
+    let mut out = if N == 40 {
+        table_buffer::<N>(entries.len(), capacity)?
+    } else {
+        Vec::new()
+    };
     push32(&mut out, u32::try_from(entries.len())?);
     push32(&mut out, u32::try_from(capacity)?);
     push32(&mut out, u32::try_from(capacity.div_ceil(32))?);
@@ -126,7 +143,7 @@ fn table<T: AsRef<[u8]>>(entries: &[(u32, u32, T)]) -> Result<Vec<u8>> {
     push32(&mut out, 0); // no deleted buckets
     for index in buckets.into_iter().flatten() {
         push32(&mut out, entries[index].1);
-        out.extend_from_slice(entries[index].2.as_ref());
+        out.extend_from_slice(&entries[index].2);
     }
     Ok(out)
 }
