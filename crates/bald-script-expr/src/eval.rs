@@ -12,13 +12,11 @@ enum Base {
     Absolute,
     Section(SectionRef),
 }
-
 #[derive(Clone, Debug)]
 struct Val {
     value: u64,
     base: Base,
 }
-
 /// The section GNU ld gives a symbol a script assigns.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SymbolSection {
@@ -31,7 +29,6 @@ pub enum SymbolSection {
     /// Relative to this output section.
     Section(SectionRef),
 }
-
 type Error = bald_error::Diagnostic;
 
 struct Evaluator<'a> {
@@ -68,6 +65,9 @@ impl Evaluator<'_> {
             Base::Absolute => v.value,
             Base::Section(s) => v.value.wrapping_add(self.vma(s)),
         }
+    }
+    fn scalar(&self, v: &Val) -> u64 {
+        if self.lld { self.absolute(v) } else { v.value }
     }
     fn make_abs(&mut self, v: Val) -> Val {
         self.from_dot = false;
@@ -341,14 +341,15 @@ impl Evaluator<'_> {
             }
             Expr::Cond(c, a, b) => {
                 let condition = self.eval(c)?;
-                if condition.value != 0 {
+                if self.scalar(&condition) != 0 {
                     self.eval(a)?
                 } else {
                     self.eval(b)?
                 }
             }
             Expr::Align(None, a) => {
-                let a = self.eval(a)?.value;
+                let a = self.eval(a)?;
+                let a = self.scalar(&a);
                 let value = align_n(env.dot(), a);
                 if self.lld {
                     self.number(value)
@@ -400,7 +401,7 @@ impl Evaluator<'_> {
             }
             Expr::Log2Ceil(a) => {
                 let v = self.eval(a)?;
-                let v = if self.lld { self.absolute(&v) } else { v.value };
+                let v = self.scalar(&v);
                 self.plain(match v {
                     0 | 1 => 0,
                     v => u64::from(64 - (v - 1).leading_zeros()),
@@ -420,7 +421,7 @@ impl Evaluator<'_> {
             Expr::DataSegmentEnd(e) => self.eval(e)?,
             Expr::Assert(cond, msg) => {
                 let v = self.eval(cond)?;
-                if v.value == 0 && env.note_assert(msg) {
+                if self.scalar(&v) == 0 && env.note_assert(msg) {
                     return Err(msg.clone().into());
                 }
                 v
