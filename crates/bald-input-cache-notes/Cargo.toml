@@ -23,3 +23,7 @@ harness = false
 [[bench]]
 name = "forget"
 harness = false
+
+[[bench]]
+name = "snapshot"
+harness = false

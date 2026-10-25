@@ -95,24 +95,26 @@ impl Ledger {
             return Vec::new();
         };
         let mut seen = FxHashSet::default();
-        let mut paths: Vec<_> = state
-            .paths
-            .iter()
-            .filter(|path| seen.insert(*path))
-            .cloned()
-            .collect();
+        let unique = state.paths.iter().filter(|path| seen.insert(*path));
         // Other formats retain their serial open order. Restoring an ELF
         // ledger gives paths the same positions as its original full link.
-        if !state.positions.is_empty() {
-            let position = |path: &PathBuf| {
-                state
-                    .positions
-                    .get(path)
-                    .copied()
-                    .unwrap_or((usize::MAX, usize::MAX, usize::MAX))
-            };
-            paths.sort_unstable_by(|a, b| position(a).cmp(&position(b)).then_with(|| a.cmp(b)));
+        if state.positions.is_empty() {
+            return unique.cloned().collect();
         }
-        paths
+        // Resolve each unique path's rank once, before sorting. Comparisons
+        // then read integer keys instead of hashing and normalizing both
+        // paths repeatedly. Borrow until the final output order is known.
+        let mut ranked: Vec<_> = unique
+            .map(|path| {
+                let position = state.positions.get(path).copied().unwrap_or((
+                    usize::MAX,
+                    usize::MAX,
+                    usize::MAX,
+                ));
+                (position, path)
+            })
+            .collect();
+        ranked.sort_unstable();
+        ranked.into_iter().map(|(_, path)| path.clone()).collect()
     }
 }
