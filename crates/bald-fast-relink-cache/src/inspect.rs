@@ -2,7 +2,6 @@ use crate::manifest::FileCheck;
 use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
-use bald_input_cache_io::read_stable_patch_candidate;
 use bald_input_cache_patch::{PatchFile, rejects_ordinary_resize};
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, probe_hash};
 use bald_input_name::{MetadataIdentity, NoteTime};
@@ -56,23 +55,7 @@ fn read_candidate(
     observed: Option<MetadataIdentity>,
     reads: Reads,
 ) -> Option<(InputBytes, Option<NoteTime>)> {
-    let (data, time) = if reads.map {
-        InputBytes::map(&check.disk_path, observed, reads.limit)?
-    } else {
-        let observed = match observed {
-            Some(observed) => observed,
-            None => {
-                bald_input_cache_io::stat_path(std::path::Path::new(check.disk_path.as_ref()))?.1
-            }
-        };
-        if observed.size > 4 << 20 {
-            InputBytes::map(&check.disk_path, Some(observed), reads.limit)?
-        } else {
-            let (data, time) =
-                read_stable_patch_candidate(&check.disk_path, observed, reads.limit)?;
-            (InputBytes::Read(data), Some(time))
-        }
-    };
+    let (data, time) = InputBytes::read(&check.disk_path, observed, reads.limit, reads.map)?;
     // Equal thin-archive bytes in another directory can name different
     // member files. The old manifest only proves the old member paths.
     if check.renamed
@@ -410,7 +393,10 @@ mod tests {
                 let (data, time) = read_candidate(&check, None, reads).unwrap();
                 assert_eq!(&*data, &bytes, "map={map}, size={size}");
                 assert_eq!(time, Some(read_time), "map={map}, size={size}");
-                assert_eq!(matches!(data, InputBytes::Mapped(_)), map || size > 4 << 20);
+                assert_eq!(
+                    matches!(data, InputBytes::Mapped(..)),
+                    map || size > 4 << 20
+                );
                 assert!(read_candidate(&check, None, Reads { limit: 3, ..reads }).is_none());
             }
         }

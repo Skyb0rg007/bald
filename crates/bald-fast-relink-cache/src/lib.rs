@@ -114,6 +114,7 @@ pub fn foreign_relink<'arg>(
             Some(ChangedInput {
                 path: check.path.to_owned(),
                 cache_path: check.cache_path.to_owned(),
+                read_time: data.read_time(),
                 data: data.leak(),
                 content_hash: hash,
                 verified_time: mtime,

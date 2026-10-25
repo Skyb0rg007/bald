@@ -16,22 +16,22 @@ use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
 /// A complete read-only proof. Publication is a separate operation.
-pub struct Plan {
+pub struct Plan<'input> {
     pub source: std::fs::File,
     pub snapshot: Snapshot,
-    pub writes: Vec<(usize, Vec<u8>)>,
+    pub writes: Vec<(usize, std::borrow::Cow<'input, [u8]>)>,
     pub uuid: [u8; 16],
     pub code_limit: usize,
     /// Incremental state also records names; byte-only callers cannot refresh those.
     pub renamed: bool,
 }
 
-pub fn prove(
-    context: &InputContext<'_>,
+pub fn prove<'link>(
+    context: &InputContext<'link>,
     cache_path: &Path,
     output: &Path,
     changes: &ForeignChanges,
-) -> Result<Plan, String> {
+) -> Result<Plan<'link>, String> {
     let snapshot_path = path_beside(cache_path);
     let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
         .ok()
@@ -78,7 +78,11 @@ pub fn prove(
     if image.uuid != snapshot.uuid {
         return Err("the patch snapshot describes another image".into());
     }
-    let mut pages = Pages::new(&file, &image);
+    let mut pages = Pages::new(
+        &file,
+        &image,
+        changes.files.iter().all(|input| input.read_time.is_some()),
+    );
     // Debug-map object names to rewrite: archive members rustc renamed,
     // as `archive(member)` under the archive's old path.
     let mut member_renames = Vec::new();
@@ -114,11 +118,11 @@ pub fn prove(
         renamed: !renamed.is_empty() || !member_renames.is_empty(),
     })
 }
-fn patch_file(
-    context: &InputContext<'_>,
+fn patch_file<'link>(
+    context: &InputContext<'link>,
     record: &mut FileRecord,
     changed: &ChangedInput,
-    pages: &mut Pages<'_>,
+    pages: &mut Pages<'_, 'link>,
     member_renames: &mut Vec<(String, String)>,
 ) -> Result<(), String> {
     if !record.archive {
@@ -179,12 +183,12 @@ fn patch_file(
     Ok(())
 }
 
-fn patch_member(
+fn patch_member<'input>(
     record: &mut MemberRecord,
     name: &str,
-    data: &[u8],
+    data: &'input [u8],
     content: u64,
-    pages: &mut Pages<'_>,
+    pages: &mut Pages<'_, 'input>,
 ) -> Result<(), String> {
     // Loose inputs carry the stable-read hash already proved by inspection.
     if content == record.content {
@@ -215,10 +219,10 @@ fn patch_member(
     Ok(())
 }
 
-fn patch_object(
+fn patch_object<'input>(
     record: &mut ObjectRecord,
-    object: &MachoObject<'_>,
-    pages: &mut Pages<'_>,
+    object: &MachoObject<'input>,
+    pages: &mut Pages<'_, 'input>,
 ) -> Result<(), String> {
     if record.structure == 0 || !supported(object) {
         return Err("a changed object is of a kind a patch cannot rewrite".into());
@@ -281,21 +285,21 @@ fn patch_object(
 
 /// Copy an atom's bytes into place, leaving each window's output bytes:
 /// those hold what the linker made of the relocation, which is unchanged.
-fn copy_atom(
-    bytes: &[u8],
+fn copy_atom<'input>(
+    bytes: &'input [u8],
     windows: &[(u64, u64)],
     atom: &bald_macho_patch_snapshot::AtomRecord,
-    pages: &mut Pages<'_>,
+    pages: &mut Pages<'_, 'input>,
 ) -> Result<(), String> {
     let end = atom.start + atom.size;
     let mut at = atom.start;
-    let copy = |from: u64, to: u64, pages: &mut Pages<'_>| -> Result<(), String> {
+    let copy = |from: u64, to: u64, pages: &mut Pages<'_, 'input>| -> Result<(), String> {
         if from < to {
             let source = bytes
                 .get(from as usize..to as usize)
                 .ok_or_else(|| String::from("an atom lies outside its section"))?;
             pages
-                .write((atom.output + from - atom.start) as usize, source)
+                .write_input((atom.output + from - atom.start) as usize, source)
                 .ok_or_else(|| String::from("an atom lies outside the signed image"))?;
         }
         Ok(())
@@ -355,7 +359,7 @@ fn rename_debug_map(
     image: &OutputImage,
     renamed: &[(String, String)],
     member_renames: &[(String, String)],
-    pages: &mut Pages<'_>,
+    pages: &mut Pages<'_, '_>,
 ) -> Result<(), String> {
     const N_SO: u8 = 0x64;
     const N_OSO: u8 = 0x66;
@@ -442,3 +446,6 @@ impl<'a> Renames<'a> {
             .chain(self.paths.get(&name[..path]).copied())
     }
 }
+
+#[cfg(test)]
+mod tests;

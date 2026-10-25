@@ -175,6 +175,8 @@ pub struct ChangedInput {
     pub content_hash: u64,
     /// Present when a stable file-handle read proved the timestamp.
     pub verified_time: Option<bald_input_name::NoteTime>,
+    /// Raw file-handle identity for a later borrowed-byte publication check.
+    pub read_time: Option<bald_input_name::NoteTime>,
     pub note_size_off: usize,
     pub note_mtime_off: usize,
     pub note_chash_off: usize,

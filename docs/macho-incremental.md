@@ -40,7 +40,10 @@ Large byte-only edits with `--incremental` first try the same read-only proof.
 When names, section shapes, symbols, relocation windows and loading metadata
 remain unchanged, only affected output pages and signature hashes are written.
 The incremental state retains every layout table and receives the new image UUID
-and checksum; output retention follows the patched image. This avoids charging
+and checksum; output retention follows the patched image. Whole plain pages can
+borrow inspected input storage until publication. A final input-identity check
+discards the staged patch if those inputs moved; recently changed inputs on
+coarse timestamp clocks keep owned page copies. This avoids charging
 a one-byte edit for replacing an entire large object. A failed proof continues
 to the general incremental placer before anything is written.
 

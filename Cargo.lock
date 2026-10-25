@@ -6101,6 +6101,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-retain",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -6125,6 +6126,7 @@ dependencies = [
  "bald-sha256",
  "memmap2",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]

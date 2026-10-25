@@ -28,7 +28,7 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
 pub(crate) fn commit(
     request: &PatchRequest<'_, '_, '_>,
     changes: &ForeignChanges,
-    plan: bald_macho_patch_proof::Plan,
+    plan: bald_macho_patch_proof::Plan<'_>,
 ) -> Result<(), String> {
     let snapshot_path = path_beside(request.cache.cache_path().ok_or("no relink cache")?);
     let bald_macho_patch_proof::Plan {
@@ -54,7 +54,7 @@ pub(crate) fn commit(
     {
         let ranges: Vec<_> = writes
             .iter()
-            .map(|(at, bytes)| (*at as u64, bytes.as_slice()))
+            .map(|(at, bytes)| (*at as u64, bytes.as_ref()))
             .collect();
         let len = file.metadata().map_err(|error| error.to_string())?.len();
         let written = if dense {
@@ -74,6 +74,21 @@ pub(crate) fn commit(
         file.write_all_at(bytes, *at as u64)
             .map_err(|_| String::from("the output cannot be written"))?;
     }
+    // Borrowed pages were signed before the output writer read them again.
+    // Do not publish if their input identity moved during that interval.
+    if writes
+        .iter()
+        .any(|(_, bytes)| matches!(bytes, std::borrow::Cow::Borrowed(_)))
+        && !changes.files.iter().all(|input| {
+            input_unchanged(
+                &request.context.resolve(Path::new(&input.path)),
+                input.data.len(),
+                input.read_time,
+            )
+        })
+    {
+        return Err("a borrowed patch input changed before publication".into());
+    }
     request
         .transaction
         .publish()
@@ -91,4 +106,37 @@ pub(crate) fn commit(
         }
     });
     Ok(())
+}
+
+fn input_unchanged(path: &Path, size: usize, time: Option<bald_input_name::NoteTime>) -> bool {
+    std::fs::metadata(path)
+        .is_ok_and(|md| md.len() == size as u64 && time == Some(bald_input_name::note_time(&md)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::input_unchanged;
+    use std::io::Write as _;
+
+    #[test]
+    fn borrowed_input_publication_requires_the_inspected_identity() {
+        let mut input = tempfile::NamedTempFile::new().unwrap();
+        input.write_all(&[1; 37]).unwrap();
+        let metadata = input.as_file().metadata().unwrap();
+        let observed = Some(bald_input_name::note_time(&metadata));
+        assert!(input_unchanged(input.path(), 37, observed));
+        assert!(!input_unchanged(input.path(), 37, None));
+        assert!(!input_unchanged(input.path(), 36, observed));
+        let later = metadata.modified().unwrap() + std::time::Duration::from_secs(1);
+        input
+            .as_file()
+            .set_times(std::fs::FileTimes::new().set_modified(later))
+            .unwrap();
+        assert!(!input_unchanged(input.path(), 37, observed));
+        let latest = Some(bald_input_name::note_time(
+            &input.as_file().metadata().unwrap(),
+        ));
+        input.as_file().set_len(38).unwrap();
+        assert!(!input_unchanged(input.path(), 37, latest));
+    }
 }

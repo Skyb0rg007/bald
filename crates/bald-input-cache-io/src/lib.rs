@@ -114,11 +114,7 @@ pub fn open_loaded_cache(
 /// link's notes do: a same-size rewrite in the same timestamp tick would
 /// leave the times as read, and the next link must prove the content.
 pub fn stat_file_timed(file: &std::fs::File) -> Option<(MetadataIdentity, NoteTime)> {
-    let metadata = file.metadata().ok()?;
-    #[cfg(unix)]
-    let identity = stat_id(&metadata);
-    #[cfg(windows)]
-    let identity = file_identity(file, &metadata)?;
+    let (metadata, identity) = stat_file_with_metadata(file)?;
     let time = note_time(&metadata);
     let stamp = if changed_recently(&metadata) {
         0
@@ -126,6 +122,19 @@ pub fn stat_file_timed(file: &std::fs::File) -> Option<(MetadataIdentity, NoteTi
         time.stamp
     };
     Some((identity, NoteTime { stamp, ..time }))
+}
+
+/// Strong handle identity and its original metadata from one stat. Callers
+/// can retain unsanitized times without adding a second filesystem query.
+pub fn stat_file_with_metadata(
+    file: &std::fs::File,
+) -> Option<(std::fs::Metadata, MetadataIdentity)> {
+    let metadata = file.metadata().ok()?;
+    #[cfg(unix)]
+    let identity = stat_id(&metadata);
+    #[cfg(windows)]
+    let identity = file_identity(file, &metadata)?;
+    Some((metadata, identity))
 }
 
 pub fn stat_path(path: &std::path::Path) -> Option<(std::fs::Metadata, MetadataIdentity)> {
