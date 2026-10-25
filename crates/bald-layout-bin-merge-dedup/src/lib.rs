@@ -656,12 +656,12 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 // Repeated fragments should not inflate the reservation; a
                 // low estimate is safe because the exact table can grow.
                 let mut estimates = vec![Cardinality::default(); nnames];
-                for (si, &(scan, offsets)) in scanned.iter().enumerate() {
-                    if representatives[si].index() == si {
-                        let sketch = &mut estimates[sec_ni[si].index()];
-                        for fragment in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                            sketch.insert(fragment.h);
-                        }
+                for &section in &frag_table_sections {
+                    let si = section.index();
+                    let (scan, offsets) = scanned[si];
+                    let sketch = &mut estimates[sec_ni[si].index()];
+                    for fragment in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                        sketch.insert(fragment.h);
                     }
                 }
                 estimates
@@ -683,15 +683,15 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                     .map(|&n| Vec::with_capacity(n))
                     .collect::<Vec<_>>()
             });
-            for (si, &(scan, offsets)) in scanned.iter().enumerate() {
-                if representatives[si].index() != si {
-                    continue;
-                }
+            // Tables are created in first-representative order. Aliases have
+            // no fragments to deduplicate; do not revisit them in every shard.
+            for (table_id, &section) in frag_table_sections.iter().enumerate() {
+                let si = section.index();
+                let (scan, offsets) = scanned[si];
                 let own = &scan[offsets[sh] as usize..offsets[sh + 1] as usize];
                 if own.is_empty() {
                     continue;
                 }
-                let table_id = frag_table_of[si].index();
                 let ni = sec_ni[si];
                 let align = sec_align[si];
                 let data = merge_data[si];

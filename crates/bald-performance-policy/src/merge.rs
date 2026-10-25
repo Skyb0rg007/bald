@@ -21,7 +21,7 @@ pub const PRODUCTION: MergePolicy = MergePolicy {
     large_shards_min_bytes: 8 << 20,
     parallel_bin_min_sections: 8_192,
     reserve_outputs_min_names: 256,
-    whole_dedup_min_sections: 2_048,
+    whole_dedup_min_sections: 256,
     whole_dedup_max_bytes: 1 << 20,
     long_compare_min_fragments: 65_536,
     compact_radix_min_fragments: 8 << 20,
@@ -122,9 +122,9 @@ mod tests {
         assert!(PRODUCTION.parallel_bin(8_192));
         assert!(!PRODUCTION.large_shards((8 << 20) - 1));
         assert!(PRODUCTION.large_shards(8 << 20));
-        assert!(PRODUCTION.whole_dedup(2_048, 1 << 20));
-        assert!(!PRODUCTION.whole_dedup(2_047, 1 << 20));
-        assert!(!PRODUCTION.whole_dedup(2_048, (1 << 20) + 1));
+        assert!(PRODUCTION.whole_dedup(256, 1 << 20));
+        assert!(!PRODUCTION.whole_dedup(255, 1 << 20));
+        assert!(!PRODUCTION.whole_dedup(256, (1 << 20) + 1));
         assert_eq!(PRODUCTION.discovered_write_chunk(2_047), None);
         assert_eq!(PRODUCTION.discovered_write_chunk(2_048), Some(512));
     }

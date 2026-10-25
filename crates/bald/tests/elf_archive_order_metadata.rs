@@ -1,6 +1,7 @@
 //! Archive weak winners follow extraction order, including cached and pipelined parsing.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
+use bald_elf64_view::Elf64View;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
@@ -68,7 +69,7 @@ fn weak_archive_winners_survive_materialization_and_member_edits() {
         return;
     }
     let bald = bald_executable();
-    for (padded, copies) in [(false, 0), (false, 256), (true, 0), (true, 256)] {
+    for (padding_bytes, copies) in [(0, 0), (0, 256), (1 << 20, 0), (5 << 20, 0), (5 << 20, 256)] {
         let t = TestDir::new();
         assemble(&t, "empty", ".text\n");
         assemble(
@@ -76,11 +77,12 @@ fn weak_archive_winners_survive_materialization_and_member_edits() {
             "one",
             ".text\n.weak unused_marker\nunused_marker: ret\n",
         );
-        let padding = if padded {
-            // Both member bodies together exceed the parse-pipeline threshold.
-            ".section .debug_probe,\"\",@progbits\n.zero 5242880\n"
+        // The 2 MiB archive exercises automatic worker sizing; 10 MiB also
+        // exceeds the parse-pipeline threshold for the two member bodies.
+        let padding = if padding_bytes == 0 {
+            String::new()
         } else {
-            ""
+            format!(".section .debug_probe,\"\",@progbits\n.zero {padding_bytes}\n")
         };
         assemble(
             &t,
@@ -111,5 +113,104 @@ fn weak_archive_winners_survive_materialization_and_member_edits() {
         link(&t, Path::new("ld"), "gnu", Path::new("0"), 31, copies);
         link(&t, &bald, "cached", &t.path("cache"), 31, copies);
         link(&t, &bald, "scratch", Path::new("0"), 31, copies);
+    }
+}
+
+#[test]
+fn one_global_object_keeps_self_relocations_and_metadata() {
+    if !available("as") || !available("ld") {
+        return;
+    }
+    let t = TestDir::new();
+    assemble(
+        &t,
+        "start",
+        ".text\n.globl _start\n_start:\nmovabs $node,%rax\ncmp %rax,(%rax)\njne 1f\nmov $42,%edi\njmp 2f\n1: mov $1,%edi\n2: mov $60,%eax\nsyscall\n",
+    );
+    let keep = t.path("keep.txt");
+    std::fs::write(&keep, "_start\nnode\n").unwrap();
+    let bald = bald_executable();
+    for file_local in [false, true] {
+        let prefix = if file_local {
+            ".file \"provider.c\"\n"
+        } else {
+            ""
+        };
+        assemble(
+            &t,
+            "node",
+            &format!(
+                "{prefix}.data\n.globl node\n.type node,@object\nnode: .quad node\n.size node,8\n"
+            ),
+        );
+        let data = std::fs::read(t.path("node.o")).unwrap();
+        let view = Elf64View::parse(&data).unwrap();
+        let symbols = view
+            .sections()
+            .find(|section| view.section_name(*section) == Some(b".symtab"))
+            .unwrap();
+        assert_eq!(
+            (symbols.info(), symbols.size()),
+            if file_local { (2, 72) } else { (1, 48) }
+        );
+        for flags in [
+            vec![],
+            vec!["--emit-relocs"],
+            vec!["--incremental"],
+            vec!["--strip-all"],
+            vec!["--discard-all"],
+            vec!["--gc-sections"],
+            vec!["--emit-relocs", "--incremental"],
+            vec!["--emit-relocs", "--discard-all"],
+            vec!["--retain-symbols-file", keep.to_str().unwrap()],
+        ] {
+            let image = t.path("single.out");
+            let output = Command::new(&bald)
+                .args(&flags)
+                .arg("--no-fork")
+                .arg(t.path("start.o"))
+                .arg(t.path("node.o"))
+                .arg("-o")
+                .arg(&image)
+                .env("BALD_CACHE", "0")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+            let bytes = std::fs::read(&image).unwrap();
+            let elf = Elf64View::parse(&bytes).unwrap();
+            let files = elf
+                .sections()
+                .find(|section| elf.section_name(*section) == Some(b".symtab"))
+                .map_or(0, |section| {
+                    bytes[section.file_range(bytes.len()).unwrap()]
+                        .chunks_exact(24)
+                        .filter(|symbol| symbol[4] & 0xf == 4)
+                        .count()
+                });
+            let expected_file = file_local
+                && !flags.contains(&"--strip-all")
+                && !flags.contains(&"--discard-all")
+                && !flags.contains(&"--retain-symbols-file");
+            assert_eq!(files, usize::from(expected_file), "flags={flags:?}");
+        }
+        assert!(
+            Command::new("ld")
+                .arg(t.path("start.o"))
+                .arg(t.path("node.o"))
+                .arg("-o")
+                .arg(t.path("gnu.out"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(
+            Command::new(t.path("gnu.out")).status().unwrap().code(),
+            Some(42)
+        );
     }
 }

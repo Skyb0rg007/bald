@@ -1878,6 +1878,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-section-class",
 ]
 
 [[package]]

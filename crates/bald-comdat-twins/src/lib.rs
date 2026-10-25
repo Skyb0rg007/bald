@@ -35,7 +35,7 @@ pub fn twins<'link>(
     let mut found = FxHashMap::default();
     if files
         .iter()
-        .all(|obj| obj.comdat_groups.is_empty() && !obj.has_linkonce)
+        .all(|obj| obj.comdat_groups.is_empty() && !obj.section_features.has_linkonce())
     {
         return found;
     }
@@ -90,7 +90,7 @@ pub fn twins<'link>(
             }
         }
     }
-    if files.iter().any(|obj| obj.has_linkonce) {
+    if files.iter().any(|obj| obj.section_features.has_linkonce()) {
         legacy::extend(files, &wanted, &dropped, &mut found);
     }
     found

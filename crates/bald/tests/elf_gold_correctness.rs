@@ -77,6 +77,7 @@ fn split_stack_objects_are_rejected_only_when_selected() {
     let ordinary = t.compile(
         "ordinary.s",
         ".text\n.globl _start\n_start: ret\n\
+                             .section .note.GNU-split-stack.suffix,\"\",@progbits\n\
                              .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );

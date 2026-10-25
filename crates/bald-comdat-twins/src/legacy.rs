@@ -26,7 +26,7 @@ pub fn extend<'a>(
                 ));
             }
         }
-        if !obj.has_linkonce {
+        if !obj.section_features.has_linkonce() {
             continue;
         }
         for (gi, meta) in obj.gsym_meta_all().iter().enumerate() {

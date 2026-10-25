@@ -36,12 +36,13 @@ impl<'link> TwinIndex<'link> {
         let mut kept: HashTable<KeptGroup<'link>> = HashTable::new();
         let mut discarded = Vec::with_capacity(files.len());
         for (fi, &object) in files.iter().enumerate() {
-            let mut flags = if object.comdat_groups.is_empty() && !object.has_linkonce {
-                Vec::new()
-            } else {
-                vec![true; object.sections.len()]
-            };
-            if object.has_linkonce {
+            let mut flags =
+                if object.comdat_groups.is_empty() && !object.section_features.has_linkonce() {
+                    Vec::new()
+                } else {
+                    vec![true; object.sections.len()]
+                };
+            if object.section_features.has_linkonce() {
                 for (section, flag) in flags.iter_mut().enumerate() {
                     *flag = dropped(fi, section);
                 }
@@ -77,7 +78,9 @@ impl<'link> TwinIndex<'link> {
             dropped: discarded,
             maps: (0..files.len()).map(|_| OnceLock::new()).collect(),
             legacy: OnceLock::new(),
-            has_linkonce: files.iter().any(|object| object.has_linkonce),
+            has_linkonce: files
+                .iter()
+                .any(|object| object.section_features.has_linkonce()),
             lld,
         }
     }
