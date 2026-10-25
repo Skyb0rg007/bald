@@ -164,3 +164,25 @@ fn thin_external_paths_preserve_raw_bytes_and_do_not_alias_unicode_labels() {
         assert_ne!(archive.names[1], String::from_utf8_lossy(name));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn short_thin_raw_paths_and_distinct_raw_labels_are_lossless() {
+    use std::os::unix::ffi::OsStrExt;
+    let mut bytes = b"!<thin>\n".to_vec();
+    for byte in [0xff, 0xc3] {
+        let at = bytes.len();
+        archive_member(&mut bytes, "a.obj/", b"external");
+        bytes.truncate(at + 60);
+        bytes[at + 1] = byte;
+    }
+    let archive = Archive::parse(&bytes).unwrap();
+    for (index, byte) in [0xff, 0xc3].into_iter().enumerate() {
+        let Member::Thin(path) = &archive.members[index].1 else {
+            panic!("not thin")
+        };
+        assert_eq!(path.as_os_str().as_bytes(), &[b'a', byte, b'o', b'b', b'j']);
+    }
+    assert_ne!(archive.names[0], archive.names[1]);
+    assert!(archive.names.iter().all(|n| !n.is_empty()));
+}
