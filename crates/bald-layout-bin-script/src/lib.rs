@@ -805,33 +805,33 @@ fn fill_item(bytes: &[u8]) -> ScriptItem {
     }
 }
 
-/// The linker-made sections that exist, with their sizes and alignments as
-/// they stand now: what `Synthetic` items in a replay stand for.
 pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
+    let mut candidates = Vec::with_capacity(bald_script_sections::LINKER_MADE.len());
+    candidates.extend(
+        outsecs
+            .iter()
+            .enumerate()
+            .filter(|(_, section)| section.backend_metadata != 0),
+    );
     bald_script_sections::LINKER_MADE
         .iter()
         .filter_map(|&(name, _)| {
-            let id = outsecs
-                .iter()
-                .position(|o| o.name.as_ref() == name && o.backend_metadata != 0)?;
+            let &(id, section) = candidates.iter().find(|(_, o)| o.name.as_ref() == name)?;
+            let empty = section.backend_metadata & 64 != 0;
             Some(LinkerMade {
                 name,
                 id: Some(OutputSectionId::from_usize_unchecked(id)),
                 sh_type: if name == b".note.gnu.property" {
-                    outsecs[id].backend_type()
+                    section.backend_type()
                 } else {
                     linker_made_type(name)
                 },
-                size: if outsecs[id].backend_metadata & 64 != 0 {
-                    0
-                } else {
-                    outsecs[id].size
-                },
-                align: outsecs[id].backend_alignment(),
+                size: if empty { 0 } else { section.size },
+                align: section.backend_alignment(),
                 flags: if name.starts_with(b".note.") {
                     SHF_ALLOC
                 } else {
-                    bald_layout_script_types::backend_flags(name, outsecs[id].flags)
+                    bald_layout_script_types::backend_flags(name, section.flags)
                 },
             })
         })
