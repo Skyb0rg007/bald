@@ -1,21 +1,32 @@
 //! Load actual LLVM while rejecting filename-only helper impostors.
 use bald_llvm_lto_adapter::adapter::Options;
 use bald_llvm_lto_core::Lib;
-use std::path::PathBuf;
+use bald_test_support_lto::{audit::Toolchain, HELPER_FILE_NAME};
 use std::process::Command;
 
 #[test]
-#[ignore = "requires BALD_TEST_LTO_LIBRARY and BALD_TEST_LTO_ADAPTER"]
 fn capability_checks_reject_stale_and_incompatible_helpers() {
-    let library = PathBuf::from(std::env::var_os("BALD_TEST_LTO_LIBRARY").unwrap());
-    let helper = PathBuf::from(std::env::var_os("BALD_TEST_LTO_ADAPTER").unwrap());
+    let Some(toolchain) = Toolchain::discover() else {
+        return;
+    };
+    let library = toolchain.library;
+    let helper = toolchain.helper;
     let lib = Lib::open(&library).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("fake.c");
-    let fake = temp.path().join("libbald-lto.so");
+    let lib_dir = temp.path().join("lib");
+    let bin_dir = temp.path().join("bin");
+    std::fs::create_dir_all(&lib_dir).unwrap();
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let fake = lib_dir.join(HELPER_FILE_NAME);
     std::fs::write(&source, "int unrelated(void) { return 1; }").unwrap();
-    assert!(Command::new("cc")
-        .args(["-shared", "-fPIC"])
+    let flags: &[&str] = if cfg!(windows) {
+        &["-shared", "-nostdlib", "-fuse-ld=lld", "-Wl,/noentry"]
+    } else {
+        &["-shared", "-fPIC"]
+    };
+    assert!(Command::new(&toolchain.clang)
+        .args(flags)
         .arg(&source)
         .arg("-o")
         .arg(&fake)
@@ -25,7 +36,7 @@ fn capability_checks_reject_stale_and_incompatible_helpers() {
     let stale = temp.path().join("stale.so");
     #[cfg(unix)]
     std::os::unix::fs::symlink(temp.path().join("absent"), &stale).unwrap();
-    for path in [fake, stale, temp.path().join("missing.so")] {
+    for path in [fake.clone(), stale, temp.path().join("missing.so")] {
         let options = Options {
             helper: Some(path.clone()),
             ..Options::default()
@@ -39,9 +50,28 @@ fn capability_checks_reject_stale_and_incompatible_helpers() {
     };
     assert_eq!(options.helper(&library, lib.runtime()).unwrap(), helper);
     // Default discovery must skip the unrelated library next to a real libLTO.
-    let linked = temp.path().join("libLTO.so.22");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&library, &linked).unwrap();
-    let selected = Options::default().helper(&linked, lib.runtime()).unwrap();
-    assert!(selected.is_file());
+    {
+        let linked = lib_dir.join(library.file_name().unwrap());
+        std::os::unix::fs::symlink(&library, &linked).unwrap();
+        let installed = bin_dir.join(HELPER_FILE_NAME);
+        std::os::unix::fs::symlink(&helper, &installed).unwrap();
+        let mut probed = Vec::new();
+        let selected = Options::default()
+            .discover(&linked, lib.runtime(), |path| {
+                probed.push(path.to_owned());
+                Ok(())
+            })
+            .unwrap();
+        if selected == linked {
+            // Source-built SDKs may embed a usable helper in libLTO itself.
+            bald_llvm_lto_bridge::Compiler::open(&linked, lib.runtime()).unwrap();
+        } else {
+            assert!(
+                probed.contains(&fake),
+                "must reject the host's actual helper filename"
+            );
+            assert_eq!(selected, lib_dir.join("../bin").join(HELPER_FILE_NAME));
+        }
+    }
 }

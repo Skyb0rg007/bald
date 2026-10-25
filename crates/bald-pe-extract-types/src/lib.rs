@@ -46,6 +46,13 @@ pub fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
     }
 }
 
+/// A structured DEF request's byte-exact native root, excluding forwarders.
+pub fn explicit_local_export_target(
+    request: &bald_pe_export_request::ExportRequest,
+) -> Option<&[u8]> {
+    (!request.forwarder).then_some(request.target.as_slice())
+}
+
 pub struct CachedArchive<'a> {
     pub members: Vec<(u64, coff_archive::Member<'a>)>,
     /// Stored member names, parallel to `members`.

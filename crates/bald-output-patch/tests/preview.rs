@@ -35,7 +35,7 @@ fn file(mode: PatchMode, size: u64) -> PatchFile {
         branches_changed: false,
         symbol_sizes_changed: false,
         path: "edit.o".into(),
-        data: (0..24).collect(),
+        data: (0..24).collect::<Vec<_>>().into(),
         input_size: 24,
         secs: vec![PatchSec {
             out_off: Some(0x200),
@@ -180,7 +180,7 @@ fn window_queries_match_native_execution_at_dense_and_empty_boundaries() {
             },
             size as u64,
         );
-        patch.data = (0..size).map(|i| (i * 17) as u8).collect();
+        patch.data = (0..size).map(|i| (i * 17) as u8).collect::<Vec<_>>().into();
         patch.input_size = size as u64;
         let plan = PatchPlan {
             lld: false,

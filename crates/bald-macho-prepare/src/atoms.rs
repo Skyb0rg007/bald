@@ -150,16 +150,6 @@ pub fn plan(
                     roots.push(init.as_bytes());
                 }
                 roots.extend(opts.undefined.iter().map(|name| name.as_bytes()));
-                // The graph key already proves every definition. Key the
-                // export policy rather than formatting all expanded names.
-                let policy = format!(
-                    "{roots:?}|{dylib}|{:?}|{:?}|{}|{}|{:?}",
-                    opts.exported,
-                    opts.unexported,
-                    !opts.why_live.is_empty(),
-                    names.len(),
-                    opts.aliases
-                );
                 // Explicit exports root executable definitions too. Export
                 // lists localize the other dylib definitions, which may die.
                 let listed = opts.exported.is_some() || opts.unexported.is_some();
@@ -182,28 +172,44 @@ pub fn plan(
                     (globals.all || globals.exported.is_some_and(|keep| keep(alias.as_bytes())))
                         .then_some(alias.as_bytes())
                 }));
+                let build = || {
+                    bald_macho_live::compute_reusing(
+                        objects_view,
+                        &roots,
+                        globals,
+                        (names, object_names),
+                        edges,
+                        !opts.why_live.is_empty(),
+                        opts.reuse,
+                        opts.aliases,
+                    )
+                };
+                // A cold link has no retained graph to prove. In particular,
+                // do not hash all symbols and relocations just to discard the key.
+                let Some(reuse) = opts.reuse else {
+                    return Some(build());
+                };
+                // The graph key already proves every definition. Key the
+                // export policy rather than formatting all expanded names.
+                let policy = format!(
+                    "{roots:?}|{dylib}|{:?}|{:?}|{}|{}|{:?}",
+                    opts.exported,
+                    opts.unexported,
+                    !opts.why_live.is_empty(),
+                    names.len(),
+                    opts.aliases
+                );
                 let key = bald_macho_graph_key::key(objects_view, policy.as_bytes(), false);
                 let shape: Vec<_> = objects_view
                     .iter()
                     .map(|object| object.sections.len())
                     .collect();
                 Some(bald_macho_live_state::LiveSections::retained(
-                    opts.reuse,
+                    Some(reuse),
                     key,
                     &shape,
                     names.len(),
-                    || {
-                        bald_macho_live::compute_reusing(
-                            objects_view,
-                            &roots,
-                            globals,
-                            (names, object_names),
-                            edges,
-                            !opts.why_live.is_empty(),
-                            opts.reuse,
-                            opts.aliases,
-                        )
-                    },
+                    build,
                 ))
             }
             None if !opts.dead_strip => {

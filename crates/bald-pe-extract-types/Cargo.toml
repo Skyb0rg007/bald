@@ -21,6 +21,7 @@ hashbrown.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+bald-pe-definition = { path = "../bald-pe-definition" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
 

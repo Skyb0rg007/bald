@@ -51,7 +51,7 @@ fn plan(size: usize, windows: Vec<PatchWindow>) -> PatchPlan {
             branches_changed: false,
             symbol_sizes_changed: false,
             path: "edit.o".into(),
-            data: (0..size).map(|i| (i * 17) as u8).collect(),
+            data: (0..size).map(|i| (i * 17) as u8).collect::<Vec<_>>().into(),
             input_size: size as u64,
             secs: vec![PatchSec {
                 out_off: Some(0x200),

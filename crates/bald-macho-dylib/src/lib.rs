@@ -65,28 +65,7 @@ pub struct Inlined {
     pub allowable_clients: bool,
 }
 
-/// A dotted version packed into 16 major, 8 minor and 8 patch bits.
-fn parse_dotted(v: &str) -> Option<u32> {
-    fn component(text: &str) -> Option<u32> {
-        if text.is_empty() {
-            return None;
-        }
-        text.bytes().try_fold(0u32, |value, byte| {
-            if !byte.is_ascii_digit() {
-                return None;
-            }
-            value.checked_mul(10)?.checked_add(u32::from(byte - b'0'))
-        })
-    }
-    let mut it = v.split('.');
-    let major = component(it.next()?)?;
-    let minor = it.next().map_or(Some(0), component)?;
-    let patch = it.next().map_or(Some(0), component)?;
-    if it.next().is_some() || major > 0xffff || minor > 0xff || patch > 0xff {
-        return None;
-    }
-    Some((major << 16) | (minor << 8) | patch)
-}
+use bald_macho_tbd_syntax::{objc_name, parse_dotted};
 
 pub fn parse_dylib_bytes(
     name: &str,
@@ -462,17 +441,6 @@ pub fn parse_tbd_metadata_bytes(
     parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false).with_kind(ErrorKind::MalformedInput)
 }
 
-/// An Objective-C name from a stub's objc lists, without the underscore tbd
-/// v2 attached (`_NSObject`). Later versions write names bare, so a leading
-/// underscore there is part of the name, as in Swift's `_TtCs12_SwiftObject`.
-fn objc_name(name: &str, tbd_version: u32) -> &str {
-    if tbd_version <= 2 {
-        name.strip_prefix('_').unwrap_or(name)
-    } else {
-        name
-    }
-}
-
 #[doc(hidden)]
 pub fn parse_tbd_text<const EXPORTS: bool>(
     text: &str,
@@ -490,6 +458,23 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     if tbd_v5::is_json_tbd(text.as_bytes()) {
         return tbd_v5::parse::<EXPORTS>(text, arch, keep);
     }
+    if bald_macho_tbd_syntax::properties::has_properties(text) {
+        return tbd_v5::parse_value::<EXPORTS>(
+            bald_macho_tbd_syntax::properties::as_json(text, arch)?,
+            arch,
+            keep,
+        );
+    }
+    parse_yaml_records::<EXPORTS>(text, arch, keep)
+}
+
+// Keep ordinary streaming code separate from the uncommon tree normalization.
+#[inline(never)]
+fn parse_yaml_records<const EXPORTS: bool>(
+    text: &str,
+    arch: Option<&str>,
+    keep: &dyn Fn(&[u8]) -> bool,
+) -> Result<MachoDylib> {
     // v4 targets are "<arch>-<platform>"; v2/v3 archs are bare arch names.
     let arch_matches = |entries: &str| -> bool {
         match arch {
@@ -528,7 +513,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     let mut entry_live = true; // current "- targets/archs:" entry matches
 
     for raw in tbd_records(text) {
-        let line = raw.trim_end();
+        let line = raw.trim_end_matches([' ', '\t']);
         if line.is_empty() {
             continue;
         }
@@ -616,14 +601,14 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
                 || trimmed.starts_with("allowed-clients:");
             if let Some(v) = trimmed.strip_prefix("current-version:") {
                 document.current_version =
-                    parse_dotted(tbd_unquote(v)).context("invalid current-version")?;
+                    bald_macho_tbd_syntax::parse_version(v).context("invalid current-version")?;
                 if doc_index <= 0 {
                     tbd_current = Some(document.current_version);
                 }
             }
             if let Some(v) = trimmed.strip_prefix("compatibility-version:") {
-                document.compatibility_version =
-                    parse_dotted(tbd_unquote(v)).context("invalid compatibility-version")?;
+                document.compatibility_version = bald_macho_tbd_syntax::parse_version(v)
+                    .context("invalid compatibility-version")?;
                 if doc_index <= 0 {
                     tbd_compat = Some(document.compatibility_version);
                 }

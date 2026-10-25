@@ -104,10 +104,19 @@ fn node_reordering_and_removed_bridges_preserve_identity() {
 /// Measures reachability-state updates, including ID indexing, graph copies,
 /// dirty-cone discovery and destruction, with input construction untimed.
 #[test]
-#[ignore]
+#[ignore = "component performance measurement"]
 fn graph_update_scaling() {
+    graph_update_cases(&[32, 1024, 16_384, 65_536], true);
+}
+
+#[test]
+fn graph_update_cones_preserve_liveness_and_reuse() {
+    graph_update_cases(&[32, 1024, 16_384], false);
+}
+
+fn graph_update_cases(counts: &[usize], measure: bool) {
     use std::{hint::black_box, time::Instant};
-    for count in [32, 1024, 16_384, 65_536] {
+    for &count in counts {
         let ids: Vec<_> = (0..count)
             .map(|i| identity(b"graph-benchmark", i))
             .collect();
@@ -188,6 +197,9 @@ fn graph_update_scaling() {
                     _ => count,
                 }
             );
+            if !measure {
+                continue;
+            }
             let iterations = if count >= 65_536 { 5 } else { 20 };
             let start = Instant::now();
             for _ in 0..iterations {

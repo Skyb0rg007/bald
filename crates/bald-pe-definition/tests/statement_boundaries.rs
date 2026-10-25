@@ -85,5 +85,12 @@ fn diagnostics_after_multiline_quotes_keep_physical_locations() {
     let error = parse_module_definition("multi.def", b"EXPORTS\n\"a\nb\"=foo\nNONAME\n", false)
         .unwrap_err();
     assert!(error.to_string().contains("multi.def:4:"), "{error}");
-    assert!(parse_module_definition("gnu.def", b"EXPORTS\n\"a\nb\"=foo", true).is_err());
+    assert_eq!(
+        common::specs(
+            &parse_module_definition("gnu.def", b"EXPORTS\n\"a\nb\"=foo", true)
+                .unwrap()
+                .exports
+        ),
+        ["a\nb=foo"]
+    );
 }

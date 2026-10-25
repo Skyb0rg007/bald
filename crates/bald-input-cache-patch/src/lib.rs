@@ -118,6 +118,38 @@ impl PatchSec {
     }
 }
 
+/// A changed input's bytes: read into memory, or mapped.
+pub enum InputBytes {
+    Read(Vec<u8>),
+    Mapped(memmap2::Mmap),
+}
+
+impl std::ops::Deref for InputBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Read(bytes) => bytes,
+            Self::Mapped(map) => map,
+        }
+    }
+}
+
+impl InputBytes {
+    /// The bytes for the rest of the process.
+    pub fn leak(self) -> &'static [u8] {
+        match self {
+            Self::Read(bytes) => bytes.leak(),
+            Self::Mapped(map) => Box::leak(Box::new(map)),
+        }
+    }
+}
+
+impl From<Vec<u8>> for InputBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::Read(bytes)
+    }
+}
+
 pub struct PatchFile {
     pub protected_tails: Vec<bald_input_patch_spans::ProtectedTail>,
     /// Numeric-equivalent routes awaiting authoritative target proof.
@@ -127,7 +159,7 @@ pub struct PatchFile {
     pub branches_changed: bool,
     pub symbol_sizes_changed: bool,
     pub path: String,
-    pub data: Vec<u8>,
+    pub data: InputBytes,
     pub input_size: u64,
     pub secs: Vec<PatchSec>,
     /// Every section whose bytes or size drifted, placed in the output or not.
@@ -311,7 +343,7 @@ fn secs_symsize_commits(
 pub fn build_patch_file(
     cached: Option<CachedPatch<'_>>,
     c: &PatchCandidate,
-    data: Vec<u8>,
+    data: InputBytes,
     new_chash: u64,
     verified_time: Option<bald_input_name::NoteTime>,
     output: &[u8],

@@ -49,4 +49,28 @@ with tempfile.TemporaryDirectory(prefix='bald-effect-replay-') as d:
                 assert out.read_bytes() == output
                 assert subprocess.run([out]).returncode == 42
     assert re.search(rb'incremental script-expressions: reused [1-9][0-9]* groups',logs), logs
-    print('36 restarted replay/fresh geometry and execution checks passed; script-expression reuse observed')
+    # Rejected expressions must produce fresh diagnostics after a serialized
+    # restart, including after both state-producing operations have run.
+    valid_script = script.read_text()
+    diagnostic_checks = 0
+    for lld in [False, True]:
+        driver = str(root/'ld.lld') if lld else binary
+        before = out.read_bytes()
+        script.write_text(valid_script.replace('SIZEOF(.data)>=8', '0'))
+        errors = []
+        for cache in [str(root/'effects-cache'), '0']:
+            p = subprocess.run([driver,*args],env=dict(os.environ,BALD_CACHE=cache),
+                capture_output=True,timeout=60)
+            assert p.returncode != 0, p.stderr
+            assert b'data extent' in p.stderr, p.stderr
+            errors.append([line for line in p.stderr.splitlines() if b'data extent' in line])
+            assert out.read_bytes() == before, 'failed assertion changed prior image'
+            diagnostic_checks += 1
+        assert errors[0] == errors[1], errors
+        script.write_text(valid_script)
+        p = subprocess.run([driver,*args],env=dict(os.environ,BALD_CACHE=str(root/'effects-cache')),
+            capture_output=True,timeout=60)
+        assert p.returncode == 0, p.stderr
+        assert subprocess.run([out]).returncode == 42
+    print(f'36 restarted replay/fresh geometry and execution checks plus {diagnostic_checks} '
+          'cached/fresh assertion diagnostics passed; script-expression reuse observed')

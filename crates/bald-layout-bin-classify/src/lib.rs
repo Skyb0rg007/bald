@@ -893,7 +893,7 @@ fn pack_section<'link>(
                 size: 0,
                 align: 1,
             });
-            lookup.inserted(chunks, ci);
+            lookup.inserted(chunks, ci, shndx + 1, obj.sections.len());
             ci
         }
     };

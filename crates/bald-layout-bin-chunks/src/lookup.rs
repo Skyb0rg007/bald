@@ -34,22 +34,40 @@ impl<'link> ChunkLookup<'link> {
         })
     }
 
-    #[inline]
-    pub fn inserted(&mut self, chunks: &Chunks<'link>, index: usize) {
-        let chunk = &chunks.as_slice()[index];
+    #[inline(always)]
+    pub fn inserted(
+        &mut self,
+        chunks: &Chunks<'link>,
+        index: usize,
+        sections_seen: usize,
+        total_sections: usize,
+    ) {
         if let Some(hashed) = &mut self.hashed {
+            let chunk = &chunks.as_slice()[index];
             hashed.insert((chunk.name, rank_key(chunk.rank, chunk.sh_type)), index);
-        } else if chunks.as_slice().len() == HASHED_NAME_LOOKUP_THRESHOLD {
-            self.hashed = Some(
-                chunks
-                    .as_slice()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, chunk)| {
-                        ((chunk.name, rank_key(chunk.rank, chunk.sh_type)), index)
-                    })
-                    .collect(),
-            );
+        } else if total_sections >= HASHED_NAME_LOOKUP_THRESHOLD
+            && chunks.as_slice().len() == HASHED_NAME_LOOKUP_THRESHOLD
+        {
+            let capacity = if sections_seen <= HASHED_NAME_LOOKUP_THRESHOLD * 2 {
+                total_sections.clamp(HASHED_NAME_LOOKUP_THRESHOLD, 16_384)
+            } else {
+                HASHED_NAME_LOOKUP_THRESHOLD
+            };
+            self.promote(chunks, capacity);
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn promote(&mut self, chunks: &Chunks<'link>, capacity: usize) {
+        let mut hashed = FxHashMap::with_capacity_and_hasher(capacity, Default::default());
+        hashed.extend(
+            chunks
+                .as_slice()
+                .iter()
+                .enumerate()
+                .map(|(index, chunk)| ((chunk.name, rank_key(chunk.rank, chunk.sh_type)), index)),
+        );
+        self.hashed = Some(hashed);
     }
 }

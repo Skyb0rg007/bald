@@ -84,8 +84,7 @@ pub fn extract<'a>(
     let export_roots: Vec<(usize, &[u8])> = exports
         .requests
         .iter()
-        .filter(|request| !request.forwarder)
-        .map(|request| request.target.as_slice())
+        .filter_map(bald_pe_extract_types::explicit_local_export_target)
         .map(|name| (names.intern(name), name))
         .collect();
     // `/ALTERNATENAME:from=to` is a weak fallback, not an eager reference to

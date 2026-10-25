@@ -2,25 +2,23 @@
 use bald_dynamic_library::{library::DynamicLibrary, symbol};
 use bald_llvm_lto::Session;
 use bald_llvm_wasm_metadata::wasm_metadata::Reader;
+use bald_test_support_lto::audit::Toolchain;
 use std::{
     ffi::{c_char, c_int, c_void, CStr},
-    path::PathBuf,
     process::Command,
 };
 
-fn env_path(name: &str) -> PathBuf {
-    std::env::var_os(name).expect(name).into()
-}
-
 #[test]
-#[ignore = "API audit: requires BALD_TEST_LTO_LIBRARY and matching BALD_TEST_CLANG"]
 fn c_bitcode_writer_does_not_preserve_a_thinlto_summary() -> anyhow::Result<()> {
-    let session = Session::open(&env_path("BALD_TEST_LTO_LIBRARY")).unwrap();
+    let Some(toolchain) = Toolchain::discover() else {
+        return Ok(());
+    };
+    let session = Session::open(&toolchain.library).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("answer.c");
     let bitcode = source.with_extension("bc");
     std::fs::write(&source, "int answer(void){return 42;}\n").unwrap();
-    let output = Command::new(env_path("BALD_TEST_CLANG"))
+    let output = Command::new(&toolchain.clang)
         .args(["--target=x86_64-pc-windows-msvc", "-flto=thin", "-c"])
         .arg(&source)
         .arg("-o")
@@ -31,7 +29,7 @@ fn c_bitcode_writer_does_not_preserve_a_thinlto_summary() -> anyhow::Result<()> 
     let bytes = std::fs::read(bitcode).unwrap();
     let _operation = bald_llvm_lto_core::runtime::operation().unwrap();
     let core = DynamicLibrary::open(session.runtime().image()).unwrap();
-    let lto = DynamicLibrary::open(&env_path("BALD_TEST_LTO_LIBRARY")).unwrap();
+    let lto = DynamicLibrary::open(&toolchain.library).unwrap();
     type Handle = *mut c_void;
     let context_create = symbol!(&core, "LLVMContextCreate", unsafe extern "C" fn() -> Handle);
     let context_dispose = symbol!(&core, "LLVMContextDispose", unsafe extern "C" fn(Handle));
@@ -106,16 +104,18 @@ fn c_bitcode_writer_does_not_preserve_a_thinlto_summary() -> anyhow::Result<()> 
 }
 
 #[test]
-#[ignore = "API audit: requires matching BALD_TEST_LTO_LIBRARY and BALD_TEST_LTO_ADAPTER"]
 fn runtime_symbol_c_api_is_not_a_target_aware_replacement() -> anyhow::Result<()> {
-    let session = Session::open(&env_path("BALD_TEST_LTO_LIBRARY")).unwrap();
-    let reader = Reader::open(&env_path("BALD_TEST_LTO_ADAPTER"), session.runtime()).unwrap();
+    let Some(toolchain) = Toolchain::discover() else {
+        return Ok(());
+    };
+    let session = Session::open(&toolchain.library).unwrap();
+    let reader = Reader::open(&toolchain.helper, session.runtime()).unwrap();
     let target = reader
         .runtime_libcalls(b"wasm32-unknown-emscripten", &[])
         .unwrap();
     assert!(target.iter().any(|name| name == "memcpy"));
     let _operation = bald_llvm_lto_core::runtime::operation().unwrap();
-    let lto = DynamicLibrary::open(&env_path("BALD_TEST_LTO_LIBRARY")).unwrap();
+    let lto = DynamicLibrary::open(&toolchain.library).unwrap();
     let create = symbol!(
         &lto,
         "lto_codegen_create",
@@ -160,8 +160,8 @@ fn runtime_symbol_c_api_is_not_a_target_aware_replacement() -> anyhow::Result<()
     );
     if version.starts_with("LLVM version 18.") {
         assert_eq!(public, target);
-    } else if version.starts_with("LLVM version 22.") {
-        // LLVM 22 initializes this C list with an unknown Triple, whose
+    } else if version.starts_with("LLVM version 22.") || version.starts_with("LLVM version 23.") {
+        // LLVM 22 and 23 initialize this C list with an unknown Triple, whose
         // available-libcall set is empty. Its C++ query accepts the real target.
         assert!(public.is_empty(), "revisit the target-aware C++ query");
         assert!(!target.is_empty());

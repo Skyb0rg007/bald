@@ -79,7 +79,8 @@ pub fn private_directory() -> Result<PathBuf> {
     let root = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .context("set LOCALAPPDATA to store the embedded LTO helper")?;
-    std::fs::create_dir_all(&root)?;
+    std::fs::create_dir_all(&root)
+        .with_context(|| format!("creating LTO helper cache root {}", root.display()))?;
     let root = root.join("bald");
     create_private(&root)?;
     let root = root.join("lto");

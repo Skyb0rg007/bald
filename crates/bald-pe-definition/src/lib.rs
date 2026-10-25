@@ -187,7 +187,7 @@ impl Token<'_> {
 // LLVM's DEF lexer treats VT as a separator and FF as identity content.
 const fn separator(byte: u8, gnu: bool) -> bool {
     if gnu {
-        byte.is_ascii_whitespace()
+        byte.is_ascii_whitespace() || byte == 0x0b
     } else {
         matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0b)
     }
@@ -811,18 +811,11 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
                     bail!("{source}:{line_number}: unexpected tokens after image base");
                 }
             }
-            if !gnu {
+            if gnu && name.is_none() && tokens.len() == 1 {
+                bail!("{source}:{line_number}: module name expected");
+            }
+            if !gnu || name.is_some() {
                 result.name = name;
-                result.library = is_keyword(&tokens[0], "LIBRARY");
-            } else if let Some(name) = name {
-                if let Some(previous) = &result.name
-                    && previous != &name
-                {
-                    bail!(
-                        "{source}:{line_number}: conflicting module names `{previous}` and `{name}`"
-                    );
-                }
-                result.name = Some(name);
                 result.library = is_keyword(&tokens[0], "LIBRARY");
             }
             continue;

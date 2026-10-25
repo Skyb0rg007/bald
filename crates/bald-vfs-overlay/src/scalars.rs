@@ -12,18 +12,16 @@ struct Scalars {
 }
 
 impl MarkedEventReceiver for Scalars {
-    fn on_event(&mut self, event: Event, mark: Marker) {
-        self.aliases |= matches!(event, Event::Alias(_));
-        let event = match event {
-            Event::Scalar(text, _, anchor, _) => {
-                Event::Scalar(text, TScalarStyle::DoubleQuoted, anchor, None)
+    #[inline(always)]
+    fn on_event(&mut self, mut event: Event, mark: Marker) {
+        match &mut event {
+            Event::Scalar(_, style, _, _) if *style == TScalarStyle::Plain => {
+                *style = TScalarStyle::DoubleQuoted;
             }
-            Event::DocumentEnd => {
-                self.documents += 1;
-                Event::DocumentEnd
-            }
-            other => other,
-        };
+            Event::Alias(_) => self.aliases = true,
+            Event::DocumentEnd => self.documents += 1,
+            _ => {}
+        }
         self.loader.on_event(event, mark);
     }
 }
@@ -54,6 +52,11 @@ pub(super) fn version(text: &str) -> bool {
 // A normalized lookup cannot escape back into an enclosing directory node.
 pub(super) fn contained(path: &std::path::Path) -> bool {
     use std::path::Component;
+    let name = path.as_os_str().as_encoded_bytes();
+    // Ordinary child basenames cannot change directory ownership.
+    if !name.iter().any(|b| matches!(b, b'/' | b'\\' | b':')) {
+        return name != b"..";
+    }
     let mut depth = 0;
     for component in path.components() {
         match component {

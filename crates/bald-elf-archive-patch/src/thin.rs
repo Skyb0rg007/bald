@@ -153,7 +153,7 @@ pub(super) fn blob(data: &[u8]) -> Option<Vec<u8>> {
 pub(super) fn build(
     loaded: &bald_input_cache_format::Loaded<'_>,
     c: &bald_input_cache_patch::PatchCandidate<'_>,
-    data: Vec<u8>,
+    data: bald_input_cache_patch::InputBytes,
     hash: u64,
     time: Option<NoteTime>,
 ) -> Option<bald_input_cache_patch::PatchFile> {

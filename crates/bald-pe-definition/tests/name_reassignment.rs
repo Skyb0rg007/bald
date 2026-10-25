@@ -60,8 +60,28 @@ fn lld_separators_preserve_identity_bytes() {
     }
 }
 #[test]
-fn gnu_conflicting_names_keep_the_existing_policy() {
-    assert!(parse_module_definition("test.def", b"LIBRARY first\nLIBRARY second\n", true).is_err());
+fn gnu_replaces_names_but_rejects_missing_operands() {
+    let def =
+        parse_module_definition("test.def", b"LIBRARY first\nLIBRARY second\n", true).unwrap();
+    assert_eq!(def.name.as_ref().unwrap(), "second");
+    for keyword in ["LIBRARY", "NAME"] {
+        let text = format!("LIBRARY first\n{keyword}\nEXPORTS\nfoo\n");
+        assert!(parse_module_definition("test.def", text.as_bytes(), true).is_err());
+    }
+}
+
+#[test]
+fn gnu_preserves_multiline_names_and_splits_vt_ff() {
+    let def = parse_module_definition(
+        "test.def",
+        "EXPORTS\n\"a\r\nb\"=foo\na\u{b}b=foo\na\u{c}b=foo\n".as_bytes(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        common::specs(&def.exports),
+        ["a\r\nb=foo", "a", "b=foo", "a", "b=foo"]
+    );
 }
 
 #[test]

@@ -76,7 +76,7 @@ fn transplant_from(
         branches_changed: false,
         symbol_sizes_changed: false,
         path: "input.o".into(),
-        data: input,
+        data: input.into(),
         input_size: 16,
         secs: vec![PatchSec {
             out_off: Some(0x200),

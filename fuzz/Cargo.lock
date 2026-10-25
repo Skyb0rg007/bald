@@ -36,6 +36,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
 
 [[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
+
+[[package]]
 name = "bald-aarch64-encoding"
 version = "1.0.0"
 
@@ -190,6 +196,9 @@ dependencies = [
 [[package]]
 name = "bald-args-macho"
 version = "1.0.0"
+dependencies = [
+ "bald-symbol-pattern",
+]
 
 [[package]]
 name = "bald-args-package-metadata"
@@ -262,6 +271,7 @@ dependencies = [
  "bald-args-state",
  "bald-args-values",
  "bald-lld-lto-options",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -980,6 +990,7 @@ dependencies = [
  "bald-input-patch-relocs",
  "bald-input-patch-spans",
  "bald-input-types",
+ "memmap2",
 ]
 
 [[package]]
@@ -1626,7 +1637,10 @@ dependencies = [
 name = "bald-macho-tbd-syntax"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "memchr",
+ "serde_json",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -1890,6 +1904,7 @@ dependencies = [
  "anyhow",
  "bald-args-spelling",
  "bald-error",
+ "memchr",
 ]
 
 [[package]]
@@ -2376,11 +2391,19 @@ dependencies = [
  "bald-symbol-pattern",
  "bald-version-collating",
  "bald-version-script-lex",
+ "bald-version-script-quoted",
  "rustc-hash",
 ]
 
 [[package]]
 name = "bald-version-script-lex"
+version = "1.0.0"
+dependencies = [
+ "bald-symbol-pattern",
+]
+
+[[package]]
+name = "bald-version-script-quoted"
 version = "1.0.0"
 dependencies = [
  "bald-symbol-pattern",
@@ -3852,6 +3875,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hashlink"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
+dependencies = [
+ "hashbrown 0.17.1",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4136,6 +4168,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "yaml-rust2"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57e5b818a27a4cd30884ea380857a5e56f7ec3ba24a3990a3cc0b95af3238e18"
+dependencies = [
+ "arraydeque",
+ "hashlink",
 ]
 
 [[package]]

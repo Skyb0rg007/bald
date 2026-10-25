@@ -433,6 +433,21 @@ fn absolute(path: &Path, base: &Path) -> PathBuf {
     })
 }
 fn normalize(path: &Path) -> PathBuf {
+    #[cfg(unix)]
+    {
+        let bytes = path.as_os_str().as_encoded_bytes();
+        // Already-normalized ordinary paths need one copy, rather than
+        // rebuilding every component. Dot, duplicate and trailing separators
+        // retain the component walk below.
+        if (bytes.len() <= 1 || bytes.last() != Some(&b'/'))
+            && bytes.first() != Some(&b'.')
+            && !bytes
+                .windows(2)
+                .any(|p| p[0] == b'/' && matches!(p[1], b'/' | b'.'))
+        {
+            return path.to_path_buf();
+        }
+    }
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
@@ -537,5 +552,21 @@ mod tests {
         let input = PathBuf::from("sdk/input.lib");
         let actual = cwd.join("real.lib");
         assert_eq!(overlay.resolve(&input, |p| p == actual), input);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn normalized_paths_keep_dot_and_separator_semantics() {
+        for (input, expected) in [
+            ("/a/b.obj", "/a/b.obj"),
+            ("/a//b", "/a/b"),
+            ("/a/./b", "/a/b"),
+            ("/a/c/../b", "/a/b"),
+            ("./a", "a"),
+            ("/", "/"),
+            ("a/b/", "a/b"),
+            ("/a/.hidden", "/a/.hidden"),
+        ] {
+            assert_eq!(super::normalize(Path::new(input)).as_os_str(), expected);
+        }
     }
 }

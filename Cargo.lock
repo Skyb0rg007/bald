@@ -2496,6 +2496,7 @@ dependencies = [
  "bald-input-patch-relocs",
  "bald-input-patch-spans",
  "bald-input-types",
+ "memmap2",
 ]
 
 [[package]]
@@ -4627,6 +4628,7 @@ dependencies = [
  "bald-llvm-wasm-metadata",
  "bald-lto-built",
  "bald-lto-request",
+ "bald-test-support-lto",
  "tempfile",
 ]
 
@@ -4645,6 +4647,7 @@ dependencies = [
  "bald-lto-built",
  "bald-lto-request",
  "bald-sha256",
+ "bald-test-support-lto",
  "serde_json",
  "tempfile",
 ]
@@ -5107,6 +5110,7 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-input",
  "bald-macho-types",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -6248,7 +6252,10 @@ dependencies = [
 name = "bald-macho-tbd-syntax"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "memchr",
+ "serde_json",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -8462,6 +8469,7 @@ dependencies = [
  "bald-input-name",
  "bald-llvm-lto-types",
  "bald-name-table",
+ "bald-pe-definition",
  "bald-pe-driver-lto",
  "bald-pe-export-request",
  "bald-rayon",

@@ -12,17 +12,21 @@ pub(super) fn read<'a>(source: &str, text: &'a [u8], gnu: bool) -> Result<Vec<Ve
     let mut remaining = text;
     let mut line_number = 1;
     while !remaining.is_empty() {
-        let (input, physical_size) = if gnu {
+        let (tokens, consumed, next_line) = if gnu {
+            // Try one physical line first; retry against the full byte input
+            // when a quoted identifier needs its closing quote on a later line.
             let end = remaining
                 .find_byte(b'\n')
                 .map_or(remaining.len(), |n| n + 1);
-            (remaining[..end].trim_ascii(), end)
+            match lex_line(source, line_number, remaining[..end].trim_ascii(), true) {
+                Ok((tokens, _, _)) => (tokens, end, line_number + 1),
+                Err(_) => lex_line(source, line_number, remaining, true)?,
+            }
         } else {
-            (remaining, 0)
+            lex_line(source, line_number, remaining, false)?
         };
-        let (tokens, consumed, next_line) = lex_line(source, line_number, input, gnu)?;
-        line_number = if gnu { line_number + 1 } else { next_line };
-        remaining = &remaining[if gnu { physical_size } else { consumed }..];
+        line_number = next_line;
+        remaining = &remaining[consumed..];
         if tokens.is_empty() {
             continue;
         }
