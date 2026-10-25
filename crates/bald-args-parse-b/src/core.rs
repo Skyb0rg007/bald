@@ -223,6 +223,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             next(arg)?,
             state.common.lld,
             state.input_position,
+            diagnostics,
         )?,
         "-plugin" => state
             .elf_link

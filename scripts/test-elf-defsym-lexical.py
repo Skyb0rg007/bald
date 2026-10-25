@@ -39,7 +39,11 @@ def main():
                 'foo=42', ' foo = 42 ']]
             assignments += [('"' + name + '"=42', name, 42) for name in ['foo+', 'a b', 'a;b', 'a=b']]
             if program == 'ld':
+                assignments.extend([(text, 'foo', 42) for text in ['fooé=42', 'éfoo=42', 'foo@=42']])
                 assignments.append(('foo/=42', 'foo/', 42))
+                assignments.append(('foo/ /*comment*/=42', 'foo/', 42))
+            if program == 'ld.lld':
+                assignments.append(('foo/*comment*/=42', 'foo', 42))
             for joined in [False, True]:
                 for text, name, expected in assignments:
                     opts = ['--defsym=' + text] if joined else ['--defsym', text]
@@ -50,7 +54,7 @@ def main():
                         symbols = success(['nm', out]).stdout.decode()
                         assert any(line.endswith(' A ' + name) for line in symbols.splitlines()), symbols
                     cases.append((program, joined, text, expected))
-                for text in ['foo bar=42', 'foo;bar=42', 'foo\tbar=42']:
+                for text in ['foo bar=42', 'foo;bar=42', 'foo\tbar=42'] + (['fooébar=42', 'foo@bar=42', 'foo/*comment*/=42'] if program == 'ld' else []):
                     opts = ['--defsym=' + text] if joined else ['--defsym', text]
                     for tool in [reference, candidate]:
                         out = w / 'failed'
@@ -87,6 +91,10 @@ def main():
                             assert (w / 'cached').read_bytes() == (w / 'fresh').read_bytes()
                     cases.append((program, joined, op, expected if program == 'ld' else 'rejected'))
             if program == 'ld':
+                for tool in [reference, candidate]:
+                    p = success([tool, '--defsym=fooé=42', objects['foo'], '-o', w / 'warn'])
+                    assert p.stderr
+                    assert run([tool, '--fatal-warnings', '--defsym=fooé=42', objects['foo'], '-o', w / 'fatal']).returncode != 0
                 (w / 'member.s').write_text('.globl foo\nfoo: jmp missing_archive_dependency\n')
                 success(['clang', '-c', w / 'member.s', '-o', w / 'member.o'])
                 success(['ar', 'rcs', w / 'libfoo.a', w / 'member.o'])

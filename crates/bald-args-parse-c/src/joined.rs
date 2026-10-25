@@ -16,6 +16,7 @@ pub(super) struct State<'state, 'arg> {
 }
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
     mut state: State<'_, 'arg>,
@@ -120,6 +121,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             &s["--defsym=".len()..],
             state.common.lld,
             state.input.inputs.len(),
+            diagnostics,
         )?,
         // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib,
         // and zlib-gabi is GNU ld's name for the same SHF_COMPRESSED format.

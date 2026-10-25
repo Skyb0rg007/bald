@@ -214,6 +214,15 @@ name = "bald-args-common"
 version = "1.0.0"
 
 [[package]]
+name = "bald-args-defsym-lex"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-script-parse-state",
+]
+
+[[package]]
 name = "bald-args-defsym-order"
 version = "1.0.0"
 dependencies = [
@@ -504,13 +513,13 @@ name = "bald-args-values"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-defsym-lex",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-elf-formats",
  "bald-args-state",
  "bald-elf-types",
  "bald-layout-control",
- "bald-script-parse-state",
  "getrandom",
 ]
 

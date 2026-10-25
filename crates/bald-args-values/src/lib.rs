@@ -746,9 +746,7 @@ fn strtoul(text: &str) -> (Option<u64>, &str) {
     (Some(value), &digits[len..])
 }
 
-/// The right-hand side of a `--defsym name=<rhs>`: an absolute integer, the
-/// name of another symbol to alias, or any other linker-script expression,
-/// which GNU ld reads as the script assignment `name = expr;`.
+/// An absolute value, alias or deferred linker-script expression.
 pub enum DefsymRhs {
     Abs(u64),
     Alias(String),
@@ -756,6 +754,15 @@ pub enum DefsymRhs {
 }
 
 pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
+    parse_defsym_for(s, lld, None)
+}
+
+#[inline(always)]
+fn parse_defsym_for(
+    s: &str,
+    lld: bool,
+    diagnostics: Option<&Diagnostics>,
+) -> Result<(String, DefsymRhs)> {
     let text = s;
     if let Some((name, val)) = text.split_once('=') {
         let (name, val) = (name.trim_ascii(), val.trim_ascii());
@@ -765,7 +772,7 @@ pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
             && name.bytes().all(|b| {
                 b.is_ascii_alphanumeric()
                     || matches!(b, b'_' | b'.' | b'$' | b'-')
-                    || (!lld && (b >= 128 || matches!(b, b'/' | b'@' | b'~' | b'\\')))
+                    || (!lld && matches!(b, b'/' | b'~' | b'\\'))
             })
             && !name.starts_with('-')
             && (lld || !name.as_bytes()[0].is_ascii_digit())
@@ -774,7 +781,7 @@ pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
             return Ok((name.to_owned(), defsym_rhs(val, lld)));
         }
     }
-    let (name, val, op) = lex_defsym_name(text, lld)?;
+    let (name, val, op) = bald_args_defsym_lex::parse(text, lld, diagnostics)?;
     let val = val.trim_ascii();
     if val.is_empty() {
         bail!("--defsym expects name=value, got `{s}`");
@@ -813,68 +820,16 @@ fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
     }
 }
 
-#[cold]
-fn lex_defsym_name(text: &str, lld: bool) -> Result<(String, &str, Option<&'static str>)> {
-    use bald_script_parse_state::{Parser, State};
-    let mut state = State {
-        lld,
-        ..State::default()
-    };
-    let mut parser = Parser {
-        src: text.as_bytes(),
-        pos: 0,
-        st: &mut state,
-        load: None,
-        include_eof: false,
-        output_address: false,
-    };
-    parser.skip_ws();
-    let name = if !lld && parser.src.get(parser.pos) != Some(&b'"') {
-        let start = parser.pos;
-        while parser.src.get(parser.pos).is_some_and(|&b| {
-            b.is_ascii_alphanumeric()
-                || b >= 128
-                || matches!(b, b'_' | b'.' | b'$' | b'-' | b'/' | b'@' | b'~' | b'\\')
-        }) {
-            parser.pos += 1;
-        }
-        if parser.pos > start
-            && parser.src[parser.pos - 1] == b'-'
-            && parser.src.get(parser.pos) == Some(&b'=')
-        {
-            parser.pos -= 1;
-        }
-        if parser.pos == start || parser.src[start].is_ascii_digit() || parser.src[start] == b'-' {
-            bail!("--defsym expects an assignment name");
-        }
-        text[start..parser.pos].to_owned()
-    } else {
-        parser
-            .optional_statement_name()?
-            .ok_or_else(|| anyhow::anyhow!("--defsym expects an assignment name"))?
-    };
-    let op = if !lld {
-        ["<<", ">>", "+", "-", "*", "&", "|", "^"]
-            .into_iter()
-            .find(|op| parser.eat(&format!("{op}=")))
-    } else {
-        None
-    };
-    if op.is_none() {
-        parser.expect("=")?;
-    }
-    Ok((name, &text[parser.pos..], op))
-}
-
 /// Record one `--defsym` on the state its kind of value belongs to.
 pub fn push_defsym(
     state: &mut bald_args_state::ElfDynamicState,
     text: &str,
     lld: bool,
     position: usize,
+    diagnostics: &Diagnostics,
 ) -> Result<()> {
     use bald_args_state::DefsymKind;
-    let (name, rhs) = parse_defsym(text, lld)?;
+    let (name, rhs) = parse_defsym_for(text, lld, Some(diagnostics))?;
     if !lld {
         state
             .extraction_definitions
@@ -948,14 +903,10 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
-/// Ends, like GNU ld's, lld's and mold's, with a `<name>: supported targets:`
-/// line: libtool.m4 builds shared libraries only when `$LD --help` matches
-/// `: supported targets:.* elf`.
+/// Includes the supported-targets line required by libtool.
 pub const HELP: &str = include_str!("help.txt");
 
-/// The version line. Like mold's and lld's, it says "compatible with GNU
-/// linkers": meson's linker detection and libtool's `$LD -v | grep GNU`
-/// look for "GNU" to use GNU ld's options.
+/// Includes GNU compatibility for Meson and libtool detection.
 pub const VERSION: &str = concat!(
     "bald ",
     env!("CARGO_PKG_VERSION"),
