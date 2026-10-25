@@ -16,3 +16,7 @@ workspace = true
 [[bench]]
 name = "bindings"
 harness = false
+
+[[bench]]
+name = "strong"
+harness = false
