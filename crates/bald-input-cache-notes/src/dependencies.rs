@@ -101,10 +101,20 @@ impl Ledger {
         if state.positions.is_empty() {
             return unique.cloned().collect();
         }
+        // No ordering is needed for fewer than two unique paths.
+        let mut unique = unique;
+        let Some(first) = unique.next() else {
+            return Vec::new();
+        };
+        let Some(second) = unique.next() else {
+            return vec![first.clone()];
+        };
         // Resolve each unique path's rank once, before sorting. Comparisons
         // then read integer keys instead of hashing and normalizing both
         // paths repeatedly. Borrow until the final output order is known.
-        let mut ranked: Vec<_> = unique
+        let mut ranked: Vec<_> = [first, second]
+            .into_iter()
+            .chain(unique)
             .map(|path| {
                 let position = state.positions.get(path).copied().unwrap_or((
                     usize::MAX,
