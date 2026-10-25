@@ -215,14 +215,14 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         leader[this.index()] = pred;
     }
 
-    let mut live: Vec<NodeId> = (0..clusters.len())
-        .map(NodeId::from_usize_unchecked)
-        // lld orders only clusters with bytes in them.
-        .filter(|&node| !clusters[node.index()].merged && clusters[node.index()].size > 0)
-        .collect();
-    sort_densest_first(&clusters, &mut live);
     let mut out = Vec::with_capacity(order.len());
-    for mut node in live {
+    // Every surviving leader was a participating node. Reuse that list rather
+    // than allocating another and scanning even the untouched clusters. Its
+    // density order also leaves unchanged leaders in runs for the final sort.
+    // lld orders only clusters with bytes in them.
+    order.retain(|&node| !clusters[node.index()].merged && clusters[node.index()].size > 0);
+    sort_densest_first(&clusters, &mut order);
+    for mut node in order {
         loop {
             out.push(node);
             let next = clusters[node.index()].next;

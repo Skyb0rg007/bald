@@ -1,18 +1,29 @@
-// Vector-based C3 reference retained for exact-order differential tests.
+// Frozen C3 implementation from 1b7e1e96b.
+use std::num::NonZeroU64;
+
 use bald_call_graph_sort::{Edge, NodeId};
 
+/// A cluster stops growing here: past a megabyte the pages it spans stop
+/// being a locality argument.
 const MAX_CLUSTER_SIZE: u64 = 1024 * 1024;
 
 /// How much density a merge may cost, as a divisor of the parts' density.
 const MAX_DENSITY_DEGRADATION: f64 = 8.0;
 
 struct Cluster {
-    members: Vec<NodeId>,
+    // Intrusive member list, headed by the leader's node. A tail points to
+    // itself. Concatenation touches only the old tail and the leader, so a
+    // growing callee chain never copies its members into successive callers.
+    next: NodeId,
+    tail: NodeId,
     size: u64,
     weight: u64,
     /// The heaviest single call into this cluster's first section, and where
     /// it came from.
-    best_pred: Option<(NodeId, u64)>,
+    // A candidate edge always has positive weight; its niche pays for the
+    // cached density without growing the 64-byte cluster on 64-bit hosts.
+    best_pred: Option<(NodeId, NonZeroU64)>,
+    density: f64,
     /// The incoming weight this section had before any merging, which is
     /// what "a real share" is measured against.
     initial_weight: u64,
@@ -22,7 +33,7 @@ struct Cluster {
 
 impl Cluster {
     fn density(&self) -> f64 {
-        density(self.weight, self.size)
+        self.density
     }
 }
 
@@ -53,11 +64,14 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
     debug_assert!(u32::try_from(sizes.len()).is_ok());
     let mut clusters: Vec<Cluster> = sizes
         .iter()
-        .map(|&size| Cluster {
-            members: Vec::new(),
+        .enumerate()
+        .map(|(i, &size)| Cluster {
+            next: NodeId::from_usize_unchecked(i),
+            tail: NodeId::from_usize_unchecked(i),
             size,
             weight: 0,
             best_pred: None,
+            density: 0.0,
             initial_weight: 0,
             merged: true,
         })
@@ -65,31 +79,31 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
     // Only the nodes the graph mentions take part.
     for edge in edges {
         for node in [edge.from, edge.to] {
-            let c = &mut clusters[node.index()];
-            if c.merged {
-                c.merged = false;
-                c.members.push(node);
-            }
+            clusters[node.index()].merged = false;
         }
-    }
-    for edge in edges {
         // As in lld, a self-call adds to the section's weight (its density)
         // but is no candidate predecessor.
         let to = &mut clusters[edge.to.index()];
         to.weight = to.weight.saturating_add(edge.weight);
-        if edge.from == edge.to || edge.weight == 0 {
+        if edge.from == edge.to {
             continue;
         }
-        if to.best_pred.is_none_or(|(_, w)| edge.weight > w) {
-            to.best_pred = Some((edge.from, edge.weight));
+        let Some(weight) = NonZeroU64::new(edge.weight) else {
+            continue;
+        };
+        if to.best_pred.is_none_or(|(_, w)| weight > w) {
+            to.best_pred = Some((edge.from, weight));
         }
     }
     for c in &mut clusters {
         c.initial_weight = c.weight;
+        if !c.merged {
+            c.density = density(c.weight, c.size);
+        }
     }
 
-    // Union-find over cluster leaders: a merged cluster's members move, and
-    // every later edge into one of them means the cluster it joined.
+    // Union-find over cluster leaders: every later edge into a merged member
+    // means the cluster it joined.
     let mut leader: Vec<NodeId> = (0..clusters.len())
         .map(NodeId::from_usize_unchecked)
         .collect();
@@ -120,7 +134,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         }
         // A call that accounts for a tenth of what reaches this section is
         // not what the section is for.
-        if u128::from(weight) * 10 <= u128::from(clusters[node.index()].initial_weight) {
+        if u128::from(weight.get()) * 10 <= u128::from(clusters[node.index()].initial_weight) {
             continue;
         }
         let (size, weight_sum) = (
@@ -139,11 +153,15 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         if new_density < clusters[pred.index()].density() / MAX_DENSITY_DEGRADATION {
             continue;
         }
-        let moved = std::mem::take(&mut clusters[this.index()].members);
+        let tail = clusters[pred.index()].tail;
+        clusters[tail.index()].next = this;
+        let tail = clusters[this.index()].tail;
         let target = &mut clusters[pred.index()];
-        target.members.extend(moved);
+        target.tail = tail;
         target.size = size;
         target.weight = weight_sum;
+        target.density = new_density;
+        clusters[this.index()].density = 0.0;
         clusters[this.index()].merged = true;
         clusters[this.index()].size = 0;
         clusters[this.index()].weight = 0;
@@ -156,9 +174,16 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         .filter(|&node| !clusters[node.index()].merged && clusters[node.index()].size > 0)
         .collect();
     sort_densest_first(&clusters, &mut live);
-    let mut out = Vec::new();
-    for c in live {
-        out.extend_from_slice(&clusters[c.index()].members);
+    let mut out = Vec::with_capacity(order.len());
+    for mut node in live {
+        loop {
+            out.push(node);
+            let next = clusters[node.index()].next;
+            if next == node {
+                break;
+            }
+            node = next;
+        }
     }
     out
 }
