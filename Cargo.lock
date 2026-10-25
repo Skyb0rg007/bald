@@ -7665,6 +7665,7 @@ dependencies = [
  "bald-arm-a8",
  "bald-arm-errata",
  "bald-binary-write",
+ "bald-bumpalloc",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-arm",
