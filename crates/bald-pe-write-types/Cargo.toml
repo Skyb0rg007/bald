@@ -13,3 +13,17 @@ bald-pdb-model = { path = "../bald-pdb-model" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
+
+[[bench]]
+name = "mangle"
+harness = false
+
+[[bench]]
+name = "mangle_system"
+harness = false

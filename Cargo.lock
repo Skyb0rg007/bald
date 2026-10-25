@@ -10083,8 +10083,10 @@ dependencies = [
 name = "bald-pe-write-types"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-id",
  "bald-pdb-model",
+ "mold-mimalloc-sys",
 ]
 
 [[package]]
