@@ -3,11 +3,11 @@ use crate::{S_COFFGROUP, S_SECTION, group_of, kind};
 use anyhow::Result;
 use bald_codeview_types::u16_at;
 use bald_pdb_model::{CoffGroup, put32};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 type Key = (u16, Vec<u8>, u32);
 
-pub fn merge(records: &mut Vec<Vec<u8>>, groups: &[CoffGroup]) -> Result<()> {
+pub fn merge(records: &mut Vec<Cow<'_, [u8]>>, groups: &[CoffGroup]) -> Result<()> {
     if groups.len() <= 16 {
         for group in groups {
             merge_group(records, group)?;
@@ -51,8 +51,11 @@ pub fn merge(records: &mut Vec<Vec<u8>>, groups: &[CoffGroup]) -> Result<()> {
             let (_, _, _, offset, size) = group_of(&records[at])?;
             let start = offset.min(group.offset);
             let end = (offset + size).max(group.offset + group.size);
-            put32(&mut records[at], 12, start);
-            put32(&mut records[at], 4, end - start);
+            if start != offset || end - start != size {
+                let record = records[at].to_mut();
+                put32(record, 12, start);
+                put32(record, 4, end - start);
+            }
         } else {
             pending
                 .entry(key)
@@ -83,20 +86,20 @@ pub fn merge(records: &mut Vec<Vec<u8>>, groups: &[CoffGroup]) -> Result<()> {
         let mut merged = Vec::with_capacity(records.len() + extra);
         for (i, record) in records.drain(..).enumerate() {
             if let Some(added) = insertions.remove(&i) {
-                merged.extend(added);
+                merged.extend(added.into_iter().map(Cow::Owned));
             }
             merged.push(record);
         }
         // The only remaining insertion point is after the final old record.
         for added in insertions.into_values() {
-            merged.extend(added);
+            merged.extend(added.into_iter().map(Cow::Owned));
         }
         *records = merged;
     }
     Ok(())
 }
 
-fn merge_group(records: &mut Vec<Vec<u8>>, group: &CoffGroup) -> Result<()> {
+fn merge_group(records: &mut Vec<Cow<'_, [u8]>>, group: &CoffGroup) -> Result<()> {
     let key = (group.name.as_slice(), group.characteristics);
     let mut insert = None;
     for (i, record) in records.iter_mut().enumerate() {
@@ -110,8 +113,11 @@ fn merge_group(records: &mut Vec<Vec<u8>>, group: &CoffGroup) -> Result<()> {
                 if (name, characteristics) == key {
                     let start = offset.min(group.offset);
                     let end = (offset + size).max(group.offset + group.size);
-                    put32(record, 12, start);
-                    put32(record, 4, end - start);
+                    if start != offset || end - start != size {
+                        let record = record.to_mut();
+                        put32(record, 12, start);
+                        put32(record, 4, end - start);
+                    }
                     return Ok(());
                 }
                 if (name, characteristics) < key {
@@ -124,7 +130,7 @@ fn merge_group(records: &mut Vec<Vec<u8>>, group: &CoffGroup) -> Result<()> {
     if let Some(at) = insert {
         let mut record = Vec::new();
         bald_pdb_linker::group_record(&mut record, group)?;
-        records.insert(at, record);
+        records.insert(at, Cow::Owned(record));
     }
     Ok(())
 }

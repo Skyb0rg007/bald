@@ -2,6 +2,7 @@
 //! `* Linker *` module's `S_SECTION` and `S_COFFGROUP` records and its
 //! contributions, and the `Import:<dll>` modules of import thunks.
 mod groups;
+use std::borrow::Cow;
 pub mod modules;
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types::{u16_at, u32_at};
@@ -94,7 +95,10 @@ pub fn linker_stream(
     groups: &[CoffGroup],
 ) -> Result<Option<(Vec<u8>, u32)>> {
     let old = records(stream, symbols_size)?;
-    let mut new: Vec<Vec<u8>> = Vec::with_capacity(old.len() + groups.len());
+    let mut new: Vec<Cow<'_, [u8]>> = Vec::with_capacity(old.len() + groups.len());
+    // Dense updates will mutate most groups. Copy those during the sequential
+    // scan instead of allocating while probing the merge index.
+    let dense_groups = groups.len() > old.len() / 2;
     let mut seen = 0;
     for record in &old {
         match kind(record) {
@@ -114,36 +118,45 @@ pub fn linker_stream(
                 for (to, from) in [(8, 12), (12, 8), (16, 36)] {
                     record[to..to + 4].copy_from_slice(&header[from..from + 4]);
                 }
-                new.push(record);
+                new.push(Cow::Owned(record));
             }
             S_COFFGROUP => {
                 let (section, _, _, offset, size) = group_of(record)?;
                 if headers.is_some_and(|h| usize::from(section) > h.headers.len() / 40) {
                     continue;
                 }
-                let mut record = record.to_vec();
                 let mut end = offset + size;
                 for &(at_section, at, old, resized) in sizes {
                     if at_section == section && offset <= at && end == at + old {
                         end = at + resized;
                     }
                 }
-                put32(&mut record, 4, end - offset);
-                new.push(record);
+                if end - offset == size && !dense_groups {
+                    new.push(Cow::Borrowed(*record));
+                } else {
+                    let mut record = record.to_vec();
+                    put32(&mut record, 4, end - offset);
+                    new.push(Cow::Owned(record));
+                }
             }
-            _ => new.push(record.to_vec()),
+            _ => new.push(Cow::Borrowed(*record)),
         }
     }
     if let Some(headers) = headers {
-        new.extend(bald_pdb_incremental_edits::sections::added_sections(
-            headers, seen,
-        )?);
+        new.extend(
+            bald_pdb_incremental_edits::sections::added_sections(headers, seen)?
+                .into_iter()
+                .map(Cow::Owned),
+        );
     }
     groups::merge(&mut new, groups)?;
     if new == old {
         return Ok(None);
     }
-    let mut out = stream[..4].to_vec();
+    let capacity =
+        4 + new.iter().map(|record| record.len()).sum::<usize>() + stream.len() - symbols_size;
+    let mut out = Vec::with_capacity(capacity);
+    out.extend_from_slice(&stream[..4]);
     for record in &new {
         out.extend_from_slice(record);
     }
