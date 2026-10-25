@@ -505,11 +505,10 @@ fn write_headers(
 
 /// Incremental stage 2: apply a shape-preserving patch to the existing
 /// output (see bald_input_cache's fingerprint section). For each drifted
-/// section: save the previously APPLIED bytes over every relocation
-/// window, copy the new input bytes into the section's recorded slot, and
-/// restore the windows — with the link-visible state byte-identical, the
-/// window bytes a full relink would produce are exactly the ones already
-/// there. A content-hash build-id is then recomputed over the whole file
+/// section: copy new input bytes between the relocation windows into the
+/// recorded slot, leaving the previously APPLIED window bytes in place. With
+/// link-visible state byte-identical, a full relink produces those same windows.
+/// A content-hash build-id is then recomputed over the whole file
 /// with the descriptor zeroed, replicating the full link's hash-then-write
 /// order. Returns the byte ranges it rewrote.
 pub fn patch_output_mode(
@@ -554,14 +553,20 @@ pub fn patch_output_mode(
                     .context("code transformation was already observed or exceeded the output")?;
             }
             ValidatedPatchOperation::Window(patch) => {
-                let saved: Vec<_> = patch
-                    .windows()
-                    .iter()
-                    .map(|&range| (range, map[range.as_range()].to_vec()))
-                    .collect();
-                map[patch.output().as_range()].copy_from_slice(patch.input());
-                for (range, bytes) in saved {
-                    map[range.as_range()].copy_from_slice(&bytes);
+                // Validated windows are sorted and disjoint. Leaving them
+                // in place also preserves preceding original-byte repairs.
+                let output = patch.output().as_range();
+                let mut at = output.start;
+                for window in patch.windows() {
+                    let end = window.as_range().start;
+                    if at < end {
+                        map[at..end]
+                            .copy_from_slice(&patch.input()[at - output.start..end - output.start]);
+                    }
+                    at = window.end();
+                }
+                if at < output.end {
+                    map[at..output.end].copy_from_slice(&patch.input()[at - output.start..]);
                 }
                 refill(&mut map, patch.output().end(), patch.slot().end());
                 dirty.extend([patch.output().as_range(), patch.slot().as_range()]);
