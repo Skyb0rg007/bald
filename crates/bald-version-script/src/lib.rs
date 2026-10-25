@@ -737,7 +737,7 @@ impl Parser<'_> {
                     self.pos += 1;
                 }
                 Some(Tok::Literal(w)) if self.lld => {
-                    node.name = Some(format!("\"{w}\""));
+                    node.name = Some(bald_version_script_quoted::node_name(w));
                     self.pos += 1;
                 }
                 _ => {}
@@ -776,13 +776,8 @@ impl Parser<'_> {
                     self.semicolon()?;
                 }
                 Some(Tok::Literal(w)) => {
-                    let pattern = if self.lld && !self.dynamic_list {
-                        // Quoting preserves backslash bytes; the shared matcher
-                        // otherwise interprets them as escapes.
-                        Pattern::parse(&w.replace('\\', "\\\\"))
-                    } else {
-                        Pattern::Exact(w.clone())
-                    };
+                    let pattern =
+                        bald_version_script_quoted::pattern(w, self.lld && !self.dynamic_list);
                     Self::push_pattern(&mut node, current_global, false, pattern);
                     self.pos += 1;
                     self.semicolon()?;
@@ -796,7 +791,9 @@ impl Parser<'_> {
         while !self.dynamic_list {
             match self.peek() {
                 Some(Tok::Word(w)) => node.parents.push(w.clone()),
-                Some(Tok::Literal(w)) if self.lld => node.parents.push(format!("\"{w}\"")),
+                Some(Tok::Literal(w)) if self.lld => {
+                    node.parents.push(bald_version_script_quoted::node_name(w))
+                }
                 _ => break,
             }
             self.pos += 1;
