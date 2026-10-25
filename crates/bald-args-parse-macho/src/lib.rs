@@ -244,12 +244,20 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-exported_symbols_list" => {
             let names = read_name_list(state.common, arg, next(arg)?, 9)?;
-            state.macho.exported_symbols = Some(names);
+            state
+                .macho
+                .exported_symbols
+                .get_or_insert_default()
+                .extend(names);
         }
         // The names that must not be external.
         "-unexported_symbols_list" => {
             let names = read_name_list(state.common, arg, next(arg)?, 11)?;
-            state.macho.unexported_symbols = Some(names);
+            state
+                .macho
+                .unexported_symbols
+                .get_or_insert_default()
+                .extend(names);
         }
         // Symbol layout order. Each line names a symbol, optionally prefixed
         // with an architecture and/or the object it came from
