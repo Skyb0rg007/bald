@@ -61,6 +61,17 @@ impl Key {
         self.word(bytes.len() as u64);
         self.0.extend_from_slice(&hash(bytes));
     }
+    /// Encode both fields exactly as two `bytes` calls. Aliased slices share
+    /// their digest, including the length; distinct views keep separate hashes.
+    pub fn byte_pair(&mut self, first: &[u8], second: &[u8]) {
+        let start = self.0.len();
+        self.bytes(first);
+        if std::ptr::eq(first, second) {
+            self.0.extend_from_within(start..);
+        } else {
+            self.bytes(second);
+        }
+    }
     /// Inline a short field when it fits in the digest's space. Long fields
     /// keep the bounded 128-bit encoding; the length distinguishes both forms.
     pub fn compact_bytes(&mut self, bytes: &[u8]) {
