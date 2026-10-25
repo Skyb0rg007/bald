@@ -569,27 +569,40 @@ pub fn parse_unresolved(mode: &str) -> Result<Unresolved> {
     })
 }
 
-pub fn parse_section_start(spec: &str) -> Result<(String, u64)> {
+pub fn parse_section_start(spec: &str, lld: bool) -> Result<(String, u64)> {
     let Some((name, addr)) = spec.split_once('=') else {
         bail!("--section-start expects NAME=ADDRESS, got `{spec}`");
     };
-    Ok((name.to_string(), parse_section_address(addr)?))
+    Ok((name.to_string(), parse_section_address(addr, lld)?))
 }
 
-/// The address of `--section-start`, `-Ttext`/`-Tdata`/`-Tbss` and the
-/// `-T*-segment` options: hexadecimal whether or not it has a 0x prefix, as
-/// GNU ld (and lld and Mold, where they take these) read it.
-pub fn parse_section_address(text: &str) -> Result<u64> {
-    let trimmed = text.trim();
-    let hex = trimmed
+/// Section/segment addresses are hexadecimal; GNU also accepts ASCII leading
+/// space, signed values modulo 2^64 and an uppercase prefix. No trailing padding.
+pub fn parse_section_address(text: &str, lld: bool) -> Result<u64> {
+    let body = if lld {
+        text
+    } else {
+        text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c'])
+    };
+    let (negative, body) = match (lld, body.as_bytes().first()) {
+        (false, Some(b'-')) => (true, &body[1..]),
+        (false, Some(b'+')) => (false, &body[1..]),
+        _ => (false, body),
+    };
+    let hex = body
         .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-        .unwrap_or(trimmed);
-    // `from_str_radix` would also take a sign.
+        .or_else(|| if lld { None } else { body.strip_prefix("0X") })
+        .unwrap_or(body);
     if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("cannot parse address `{text}`");
     }
-    u64::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("cannot parse address `{text}`"))
+    let value = u64::from_str_radix(hex, 16)
+        .map_err(|_| anyhow::anyhow!("cannot parse address `{text}`"))?;
+    Ok(if negative {
+        value.wrapping_neg()
+    } else {
+        value
+    })
 }
 
 pub fn parse_memtag_mode(mode: &str) -> Result<MemtagMode> {
@@ -878,6 +891,12 @@ pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf_formats::RawForm
 
 /// lld's `--image-base` and GNU ld's PE numbers: `0x` hexadecimal, a
 /// leading `0` octal, or decimal (see [`parse_c_u64`]).
+/// ELF image bases require an exact base-zero number; PE callers retain their
+/// existing whitespace policy through `parse_address`.
+pub fn parse_image_address(text: &str) -> Result<u64> {
+    parse_c_u64(text).ok_or_else(|| anyhow::anyhow!("cannot parse address `{text}`"))
+}
+
 pub fn parse_address(text: &str) -> Result<u64> {
     parse_c_u64(text.trim()).ok_or_else(|| anyhow::anyhow!("cannot parse address `{text}`"))
 }

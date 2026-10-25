@@ -13,7 +13,7 @@ use bald_args_state::{
     InputState, OptimizationState, ParseAction, SavedInputState,
 };
 use bald_args_values::{
-    check_emulation, handle_z, parse_address, parse_hash_style, parse_memtag_mode,
+    check_emulation, handle_z, parse_hash_style, parse_image_address, parse_memtag_mode,
     parse_pe_alignment, parse_pe_size_pair, parse_pe_u16, parse_section_address,
     parse_section_start, parse_u64, parse_unresolved, push_defsym,
 };
