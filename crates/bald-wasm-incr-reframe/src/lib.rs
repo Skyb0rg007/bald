@@ -20,6 +20,7 @@ pub struct Section {
     pub code: bool,
 }
 pub struct Layout {
+    /// Disjoint old ranges in source-image order, as emitted by `rebuild`.
     pub sections: Vec<Section>,
     pub bodies: Bodies,
     pub fields: Fields,
@@ -27,10 +28,15 @@ pub struct Layout {
 }
 impl Layout {
     pub fn offset(&self, at: u64) -> Option<u64> {
-        let section = self
-            .sections
-            .iter()
-            .find(|s| s.old_start <= at && at < s.old_end)?;
+        let (first, rest) = self.sections.split_first()?;
+        let section = if at < first.old_end {
+            (first.old_start <= at).then_some(first)?
+        } else if self.sections.len() <= 32 || at < self.sections[15].old_end {
+            // Short layouts and early sections are cheaper to scan directly.
+            rest.iter().find(|s| s.old_start <= at && at < s.old_end)?
+        } else {
+            large_section(rest, at)?
+        };
         if at == section.old_start {
             return Some(section.new_start);
         }
@@ -49,6 +55,13 @@ impl Layout {
         (at - body < old_span).then(|| self.code_base + relative + at - body)
     }
 }
+// Keep binary-search state out of the common short layout's register allocation.
+#[inline(never)]
+fn large_section(sections: &[Section], at: u64) -> Option<&Section> {
+    let index = sections.partition_point(|s| s.old_end <= at);
+    sections.get(index).filter(|s| s.old_start <= at)
+}
+
 struct Input<'a> {
     id: u8,
     label: Option<String>,
