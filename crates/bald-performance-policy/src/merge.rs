@@ -8,11 +8,13 @@ pub struct MergePolicy {
     whole_dedup_min_sections: usize,
     whole_dedup_max_bytes: u64,
     long_compare_min_fragments: usize,
+    compact_radix_min_fragments: usize,
     cardinality_min_fragments: usize,
     discovered_write_min_fragments: usize,
     discovered_write_chunk_fragments: usize,
     second_hash_min_archive_bytes: u64,
     second_hash_min_merge_bytes: u64,
+    sketch_min_archive_bytes: u64,
 }
 
 pub const PRODUCTION: MergePolicy = MergePolicy {
@@ -21,12 +23,14 @@ pub const PRODUCTION: MergePolicy = MergePolicy {
     reserve_outputs_min_names: 256,
     whole_dedup_min_sections: 2_048,
     whole_dedup_max_bytes: 1 << 20,
-    long_compare_min_fragments: 8 << 20,
+    long_compare_min_fragments: 65_536,
+    compact_radix_min_fragments: 8 << 20,
     cardinality_min_fragments: 32 << 20,
     discovered_write_min_fragments: 2_048,
     discovered_write_chunk_fragments: 512,
-    second_hash_min_archive_bytes: 1 << 30,
-    second_hash_min_merge_bytes: 512 << 20,
+    second_hash_min_archive_bytes: 32 << 20,
+    second_hash_min_merge_bytes: 8 << 20,
+    sketch_min_archive_bytes: 1 << 30,
 };
 
 impl MergePolicy {
@@ -38,12 +42,19 @@ impl MergePolicy {
     }
 
     /// Whether merge scans record a second fragment hash, which only the
-    /// giant-link dedup (`long_compare`) uses. Decided before scanning, from
+    /// byte-free dedup (`long_compare`) uses. Decided before scanning, from
     /// the archive bytes an archive-parse pipeline will scan, or else from
     /// the merge input bytes. A wrong guess costs speed, never correctness.
     #[inline]
     pub fn second_hash_for_archives(self, archive_bytes: u64) -> bool {
         archive_bytes >= self.second_hash_min_archive_bytes
+    }
+
+    /// Cardinality estimation pays only for giant tables. Medium debug links
+    /// record second hashes without updating an unused sketch per fragment.
+    #[inline]
+    pub fn sketch_archives(self, archive_bytes: u64) -> bool {
+        archive_bytes >= self.sketch_min_archive_bytes
     }
 
     #[inline]
@@ -74,6 +85,12 @@ impl MergePolicy {
     #[inline]
     pub fn long_compare(self, representative_fragments: usize, unique_heavy: bool) -> bool {
         representative_fragments >= self.long_compare_min_fragments && !unique_heavy
+    }
+
+    /// Compress maps only when their memory traffic outweighs the extra lookup.
+    #[inline]
+    pub fn compact_radix(self, fragments: usize) -> bool {
+        fragments >= self.compact_radix_min_fragments
     }
 
     /// Estimation pays for its extra hash scan only at very large table sizes.
