@@ -37,7 +37,7 @@ fuzz_target!(|data: &[u8]| {
         bald_macho_types::CPU_TYPE_ARM64,
     ] {
         let _ = bald_macho_fat::fat_slice("fuzz", data, cputype);
-        let _ = bald_macho_dylib::parse_dylib_bytes("fuzz.dylib", data, cputype);
+        let _ = bald_macho_dylib::parse_dylib_bytes("fuzz.dylib", data, cputype, None);
     }
 
     if let Ok(text) = std::str::from_utf8(data) {
