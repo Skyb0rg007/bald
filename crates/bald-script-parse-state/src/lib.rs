@@ -523,8 +523,11 @@ impl<'a> Parser<'a> {
 
     /// A quoted string, or a run of bytes `accept` allows.
     fn token(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<String> {
-        self.token_bytes(accept, what)
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        self.token_bytes(accept, what).and_then(|bytes| {
+            std::str::from_utf8(bytes)
+                .map(str::to_owned)
+                .map_err(|_| "non-UTF-8 symbol or string in linker script".into())
+        })
     }
     fn token_bytes(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<&'a [u8]> {
         if self.peek() == Some(b'"') {
@@ -590,8 +593,11 @@ impl<'a> Parser<'a> {
     }
 
     pub fn string(&mut self) -> Result<String> {
-        self.quoted_bytes()
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        self.quoted_bytes().and_then(|bytes| {
+            std::str::from_utf8(bytes)
+                .map(str::to_owned)
+                .map_err(|_| "non-UTF-8 symbol or string in linker script".into())
+        })
     }
     fn quoted_bytes(&mut self) -> Result<&'a [u8]> {
         self.expect("\"")?;

@@ -62,3 +62,19 @@ fn unquoted_high_bytes_follow_the_frontend_token_boundaries() {
         assert_eq!(script.warnings.is_empty(), lld);
     }
 }
+
+#[test]
+fn filename_support_does_not_replace_invalid_symbolic_identities() {
+    for source in [
+        b"ENTRY(\"raw\xff\")".as_slice(),
+        b"VERSION { V { global: \"raw\xff\"; }; }",
+        b"SECTIONS { .text : { ASCIZ \"raw\xff\" } }",
+    ] {
+        assert!(parse_linking_bytes_for(source, None, false, false).is_err());
+    }
+    let source =
+        b"VERSION { /*\xff ignored*/ V { global: plain; local: *; }; } INPUT(\"raw\xff.o\")";
+    let script = parse_linking_bytes_for(source, None, false, false).unwrap();
+    assert_eq!(script.inputs[0].path.as_os_str().as_bytes(), b"raw\xff.o");
+    assert!(script.version[0].contains("plain"));
+}

@@ -233,7 +233,8 @@ impl<'a> TopParser for Parser<'a> {
                 Some(_) => self.pos += 1,
             }
         }
-        Ok(String::from_utf8_lossy(&self.src[start..self.pos - 1]).into_owned())
+        bald_script_text::decode(self.src[start..self.pos - 1].to_vec())
+            .map_err(|_| "non-UTF-8 identity in VERSION block".into())
     }
 
     fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<()> {
