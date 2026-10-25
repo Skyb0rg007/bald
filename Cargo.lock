@@ -9080,6 +9080,7 @@ dependencies = [
 name = "bald-pe-incr-pseudo-state"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-pe-incr-pseudo-scopes",
  "twox-hash",
 ]
