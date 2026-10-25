@@ -58,7 +58,9 @@ pub fn streaming_write_workers(
         file_data_end,
         retained_merge_output_bytes(merge_writes.groups()),
     )
-    .map(|route| route.workers)
+    // Streaming copy is memory-bound; keep its pool within the link's
+    // selected worker budget rather than reintroducing SMT oversubscription.
+    .map(|route| route.workers.min(rayon::current_num_threads()))
 }
 
 /// Inputs for materializing a completed ELF layout.
@@ -923,6 +925,25 @@ mod tests {
     use bald_output_binary::binary_image_span;
     #[cfg(windows)]
     use bald_output_io::open_output;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn streaming_writer_respects_the_selected_pool_budget() {
+        let plan = bald_layout_merge_types::MergeWritePlan::default();
+        for workers in [1, 4, 16] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .unwrap();
+            pool.install(|| {
+                assert_eq!(
+                    super::streaming_write_workers(2 << 30, &plan, true),
+                    Some(workers)
+                );
+                assert_eq!(super::streaming_write_workers(2 << 30, &plan, false), None);
+            });
+        }
+    }
 
     #[test]
     fn binary_image_span_rejects_wrapped_lma() {
