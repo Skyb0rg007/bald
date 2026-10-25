@@ -29,6 +29,15 @@ class CrossoverTests(unittest.TestCase):
         self.assertEqual(results["baseline", "wall_ms"]["verdict"], "slower")
         self.assertEqual(results["candidate", "cpu_ms"]["verdict"], "slower")
 
+    def test_cache_producing_cold_reference_cannot_hide_disabled_cold_loss(self):
+        rows = [dict(case="edit", binary="candidate", pair=pair, mode=mode,
+                     wall_ms=milliseconds, cpu_ms=milliseconds)
+                for pair in range(16)
+                for mode, milliseconds in (("cold", 10), ("cold-cache", 15), ("incremental", 12))]
+        results = {(r["reference"], r["metric"]): r for r in summarize(rows)}
+        self.assertEqual(results["cold", "wall_ms"]["verdict"], "slower")
+        self.assertEqual(results["cold-cache", "wall_ms"]["verdict"], "faster")
+
     def test_exact_parity_is_inconclusive(self):
         rows = [dict(case="null", binary="candidate", pair=pair, mode=mode,
                      wall_ms=1, cpu_ms=1)
