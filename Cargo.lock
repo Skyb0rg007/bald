@@ -12565,13 +12565,16 @@ name = "bald-wasm-partial-patch"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
  "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-compress",
+ "bald-wasm-const-expr",
  "bald-wasm-object",
  "bald-wasm-partial-types",
  "bald-wasm-values",
  "hashbrown 0.15.5",
+ "mold-mimalloc-sys",
 ]
 
 [[package]]
