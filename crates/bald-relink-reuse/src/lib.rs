@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bald_relink_store::{LIMIT, Store};
 type Entries = BTreeMap<[u8; 16], Payload>;
@@ -26,6 +26,29 @@ impl Payload {
 #[inline(always)]
 fn hash(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
+}
+
+/// All derived namespaces share the running binary's identity. Like the main
+/// input cache, fix it for this process; leave failed observations retryable.
+fn engine_identity() -> Option<[u8; 16]> {
+    static ENGINE: OnceLock<[u8; 16]> = OnceLock::new();
+    if let Some(engine) = ENGINE.get() {
+        return Some(*engine);
+    }
+    let executable = std::env::current_exe().ok()?;
+    let metadata = std::fs::metadata(executable).ok()?;
+    let identity = bald_input_name::metadata_identity(&metadata);
+    let mut engine = Key::default();
+    for word in [
+        identity.size,
+        identity.mtime_ns,
+        identity.inode,
+        identity.device,
+        bald_input_name::change_time_ns(&metadata),
+    ] {
+        engine.word(word);
+    }
+    Some(*ENGINE.get_or_init(|| engine.finish()))
 }
 
 #[derive(Default)]
@@ -118,20 +141,7 @@ impl Session {
         let mut path = cache.cache_path()?.as_os_str().to_owned();
         path.push(format!(".{kind}-reuse"));
         let path = PathBuf::from(path);
-        let executable = std::env::current_exe().ok()?;
-        let metadata = std::fs::metadata(executable).ok()?;
-        let identity = bald_input_name::metadata_identity(&metadata);
-        let mut engine = Key::default();
-        for word in [
-            identity.size,
-            identity.mtime_ns,
-            identity.inode,
-            identity.device,
-            bald_input_name::change_time_ns(&metadata),
-        ] {
-            engine.word(word);
-        }
-        let engine = engine.finish();
+        let engine = engine_identity()?;
         let previous = compatible
             .then(|| Store::open(&path, engine))
             .flatten()
