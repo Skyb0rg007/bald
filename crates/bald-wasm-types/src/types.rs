@@ -171,6 +171,12 @@ impl InputTypes {
         let mut bytes = Vec::new();
         uint(&mut bytes, self.groups.len() as u32);
         for group in &self.groups {
+            // Without concrete indices the canonical shape is already the
+            // emitted encoding, independent of the requested namespace base.
+            if !group.relocates {
+                bytes.extend_from_slice(&group.shape);
+                continue;
+            }
             bytes.extend(encode_group(&group.members, &mut |i: u32| {
                 i.checked_add(base)
                     .ok_or_else(|| "type index overflow".into())
