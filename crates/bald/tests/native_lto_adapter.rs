@@ -426,7 +426,11 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
         "int lib(int); __attribute__((export_name(\"run\"))) int run(void){ return lib(40); }\nint main(void){ return run(); }\n",
     )
     .unwrap();
-    let library = std::fs::canonicalize(llvm.root.join("lib/libLTO.so")).unwrap();
+    let library = std::fs::canonicalize(
+        llvm.root
+            .join(format!("lib/libLTO{}", std::env::consts::DLL_SUFFIX)),
+    )
+    .unwrap();
     // bald builds a helper only with that LLVM's development files.
     let buildable = ["bin/llvm-config", "bin/clang++", "include/llvm/LTO/LTO.h"]
         .iter()

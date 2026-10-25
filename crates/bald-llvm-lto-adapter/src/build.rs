@@ -53,24 +53,12 @@ pub(crate) fn helper(
             return Ok(Ok(path.clone()));
         }
     }
-    let Some(prefix) = library.parent().and_then(Path::parent) else {
-        return Ok(Err(format!(
-            "{} has no installation prefix",
-            library.display()
-        )));
-    };
-    let exe = std::env::consts::EXE_SUFFIX;
-    let config = prefix.join("bin").join(format!("llvm-config{exe}"));
-    if !config.is_file() {
-        return Ok(Err(format!(
-            "{} is missing (on Debian and Ubuntu, install llvm-{major}-dev)",
-            config.display()
-        )));
-    }
-    let cxx = match bald_lto_build_lib::sdk::toolchain(&config, release, major) {
-        Ok(cxx) => cxx,
-        Err(why) => return Ok(Err(why)),
-    };
+    let (config, cxx) =
+        match bald_lto_build_lib::sdk::runtime_toolchain(&library, runtime.image(), release, major)
+        {
+            Ok(toolchain) => toolchain,
+            Err(why) => return Ok(Err(why)),
+        };
     let path = match path {
         Ok(path) => path,
         Err(error) => {

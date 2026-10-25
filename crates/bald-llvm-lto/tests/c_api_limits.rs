@@ -114,6 +114,9 @@ fn runtime_symbol_c_api_is_not_a_target_aware_replacement() -> anyhow::Result<()
         .runtime_libcalls(b"wasm32-unknown-emscripten", &[])
         .unwrap();
     assert!(target.iter().any(|name| name == "memcpy"));
+    // The C entry point has no triple argument. Compare its behavior with
+    // this SDK's own unknown-target query rather than naming LLVM releases.
+    let mut unspecified = reader.runtime_libcalls(b"unknown-unknown-unknown", &[])?;
     let _operation = bald_llvm_lto_core::runtime::operation().unwrap();
     let lto = DynamicLibrary::open(&toolchain.library).unwrap();
     let create = symbol!(
@@ -152,21 +155,16 @@ fn runtime_symbol_c_api_is_not_a_target_aware_replacement() -> anyhow::Result<()
     let mut target = target;
     public.sort();
     target.sort();
+    unspecified.sort();
     let version = session.runtime().version();
     eprintln!(
         "{version}: C API {} names, Wasm-specific helper {}",
         public.len(),
         target.len()
     );
-    if version.starts_with("LLVM version 18.") {
-        assert_eq!(public, target);
-    } else if version.starts_with("LLVM version 22.") || version.starts_with("LLVM version 23.") {
-        // LLVM 22 and 23 initialize this C list with an unknown Triple, whose
-        // available-libcall set is empty. Its C++ query accepts the real target.
-        assert!(public.is_empty(), "revisit the target-aware C++ query");
-        assert!(!target.is_empty());
-    } else {
-        panic!("characterize {version} before applying this audit's conclusions");
-    }
+    assert_eq!(
+        public, unspecified,
+        "C API's unspecified-target query changed"
+    );
     Ok(())
 }

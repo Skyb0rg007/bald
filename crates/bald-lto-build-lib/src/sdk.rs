@@ -161,9 +161,46 @@ pub fn toolchain(config: &Path, release: &str, major: u32) -> std::result::Resul
     Ok(cxx)
 }
 
+/// Find an SDK for the selected runtime, including a relocated libLTO wrapper
+/// whose shared LLVM core remains in its SDK. Never select another runtime.
+pub fn runtime_toolchain(
+    library: &Path,
+    image: &Path,
+    release: &str,
+    major: u32,
+) -> std::result::Result<(PathBuf, PathBuf), String> {
+    let mut configs: Vec<_> = [library, image]
+        .into_iter()
+        .filter_map(|path| {
+            Some(
+                path.parent()?
+                    .parent()?
+                    .join("bin")
+                    .join(format!("llvm-config{}", std::env::consts::EXE_SUFFIX)),
+            )
+        })
+        .collect();
+    configs.dedup();
+    let mut reasons = Vec::new();
+    for config in configs {
+        if !config.is_file() {
+            reasons.push(format!("{} is missing", config.display()));
+            continue;
+        }
+        match toolchain(&config, release, major) {
+            Ok(cxx) => return Ok((config, cxx)),
+            Err(why) => reasons.push(why),
+        }
+    }
+    Err(format!(
+        "no development SDK for the selected LLVM {release}: {}; install that runtime's development files (llvm-{major}-dev on Debian/Ubuntu)",
+        reasons.join("; ")
+    ))
+}
+
 #[cfg(all(test, unix))]
 mod toolchain_tests {
-    use super::toolchain;
+    use super::{runtime_toolchain, toolchain};
     use std::os::unix::fs::PermissionsExt;
 
     /// An llvm-config that reports LLVM 23.1.4, with `include` (holding
@@ -214,5 +251,42 @@ mod toolchain_tests {
                 "{failing}: {why}"
             );
         }
+    }
+
+    #[test]
+    fn relocated_wrappers_find_the_loaded_cores_matching_sdk() {
+        let root = tempfile::tempdir().unwrap();
+        let wrapper = root.path().join("wrapper");
+        let core = root.path().join("SDK with spaces");
+        let config = fake(&core, "none");
+        let library = wrapper.join("lib/libLTO.so");
+        let image = core.join("lib/libLLVM.so");
+        for failing in [
+            "missing",
+            "--version",
+            "--includedir",
+            "--shared-mode",
+            "--bindir",
+            "wrong-version",
+        ] {
+            let other = fake(&wrapper, failing);
+            if failing == "missing" {
+                std::fs::remove_file(&other).unwrap();
+            } else if failing == "wrong-version" {
+                let text = std::fs::read_to_string(&other).unwrap();
+                std::fs::write(&other, text.replace("23.1.4", "18.1.8")).unwrap();
+            }
+            assert_eq!(
+                runtime_toolchain(&library, &image, "23.1.4", 23),
+                Ok((config.clone(), core.join("bin/clang++"))),
+                "{failing}"
+            );
+        }
+        std::fs::remove_file(core.join("bin/clang++")).unwrap();
+        let why = runtime_toolchain(&library, &image, "23.1.4", 23).unwrap_err();
+        assert!(
+            why.contains("18.1.8, not 23.1.4") && why.contains("clang++"),
+            "{why}"
+        );
     }
 }
