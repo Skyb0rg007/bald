@@ -41,7 +41,7 @@ pub(crate) fn commit(
     } = plan;
     let dense = cfg!(target_os = "macos")
         && code_limit > 2 << 20
-        && writes.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > code_limit / 2;
+        && writes.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > code_limit / 4;
     let replacement = if dense {
         bald_output_io::fresh_signed_patch(request.output, request.transaction).map(Some)
     } else {
