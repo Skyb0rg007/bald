@@ -194,6 +194,15 @@ fn link_inner<'arg: 'link, 'link>(
             pool::allows_automatic_route(runtime.workers, args.common.threads),
         )
     });
+    if input_estimate.bytes.is_none_or(|bytes| bytes >= 16 << 20) {
+        bald_memory_advice::process_heap::advise();
+    }
+    // Two priced direct files have no unresolved library-search estimates.
+    // Keep the existing policy for larger fan-in and byte-heavy links.
+    if input_estimate.two_direct_files && input_estimate.bytes.is_some_and(|bytes| bytes <= 8 << 20)
+    {
+        bald_memory_advice::process_heap::defer();
+    }
     let automatic_route = if automatic_route_deferred && !input_estimate.small_dynamic_link {
         pool::automatic_route(
             runtime.workers,

@@ -3,6 +3,7 @@
 #[cfg(target_os = "linux")]
 mod available;
 pub mod pages;
+pub mod process_heap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static HEAP: AtomicUsize = AtomicUsize::new(usize::MAX);

@@ -23,6 +23,7 @@ bald-wasm-frontend = { path = "../bald-wasm-frontend" }
 bald-native-dispatch = { path = "../bald-native-dispatch" }
 bald-native-process = { path = "../bald-native-process" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-memory-advice = { path = "../bald-memory-advice" }
 
 [dev-dependencies]
 bald-input-cache-format = { path = "../bald-input-cache-format" }
@@ -465,6 +466,7 @@ name = "macho_import_policy"
 path = "tests/macho/import_policy.rs"
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc.workspace = true
 mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
 
 [build-dependencies]

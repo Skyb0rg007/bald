@@ -164,6 +164,12 @@ fn parse_headers<'link>(
     }
 
     let shnum = view.section_count();
+    if storage.is_one_shot()
+        && (data.len() >= 16 << 20
+            || bald_performance_policy::input::PRODUCTION.dense_sections(shnum))
+    {
+        bald_memory_advice::process_heap::advise();
+    }
     let sections: &'link [Shdr] = aligned_slice::<Shdr>(
         storage,
         data,

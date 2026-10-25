@@ -34,6 +34,12 @@ pub const PRODUCTION: InputPolicy = InputPolicy {
 };
 
 impl InputPolicy {
+    /// Section metadata can be dense even when one object's payload is tiny.
+    #[inline]
+    pub fn dense_sections(self, sections: usize) -> bool {
+        sections >= 8_192
+    }
+
     #[inline]
     pub fn prefetch_ahead(self, object_bytes: u64) -> bool {
         object_bytes >= self.prefetch_ahead_min_object_bytes

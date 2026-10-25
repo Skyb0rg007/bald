@@ -104,6 +104,7 @@ fn run(
             (pair == ["-m", "wasm32"] || pair == ["-m", "wasm64"]) || pair == ["-flavor", "wasm"]
         })
     {
+        bald_memory_advice::process_heap::advise();
         bald_bumpalloc::prefer_huge_pages();
         let wasm = wasm.ok_or_else(|| {
             CliFailure::categorized(

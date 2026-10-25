@@ -89,6 +89,10 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
     allow_parallel: bool,
     joined_thin_names: bool,
 ) -> Result<ExpandedArchive<'link>> {
+    // A library-search input was charged a nominal size during pool selection.
+    if data.len() >= 16 << 20 {
+        bald_memory_advice::process_heap::advise();
+    }
     // Member headers form a chain — each member's size gives the next
     // member's offset — so finding the members is serial. Pass one walks it
     // reading only the size field and records where each member starts; pass

@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-memory-advice = { path = "../bald-memory-advice" }
+bald-performance-policy = { path = "../bald-performance-policy" }
 bald-byte-search = { path = "../bald-byte-search" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-section-class = { path = "../bald-section-class" }

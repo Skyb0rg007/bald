@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-performance-policy = { path = "../bald-performance-policy" }
 bald-execution = { path = "../bald-execution" }
 bald-chroot = { path = "../bald-chroot" }
 bald-ar = { path = "../bald-ar" }

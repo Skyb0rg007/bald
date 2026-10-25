@@ -73,6 +73,8 @@ pub fn parse_for(
     let text = std::str::from_utf8(data).expect("ASCII input is valid UTF-8");
     let script = bald_script::parse_linking_for(text, load, false, lld)
         .map_err(bald_error::Error::into_anyhow)?;
+    // A script can expose large inputs outside the initial file-size estimate.
+    bald_memory_advice::process_heap::advise();
     Ok(Some(script))
 }
 
