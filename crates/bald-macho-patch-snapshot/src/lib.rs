@@ -81,7 +81,8 @@ pub struct AtomRecord {
     pub output: u64,
 }
 
-const MAGIC: &[u8; 8] = b"BMOPATC3";
+// Version 4 invalidates plain atom coordinates after general placement.
+const MAGIC: &[u8; 8] = b"BMOPATC4";
 
 impl Snapshot {
     pub fn encode(&self) -> Vec<u8> {

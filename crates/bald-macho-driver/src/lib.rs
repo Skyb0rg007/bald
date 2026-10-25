@@ -181,7 +181,7 @@ fn link_inner(
         let verdict = match verdict {
             ForeignVerdict::Null(plan)
                 if plan.rename.as_ref().is_some_and(|rename| {
-                    bald_macho_patch::patch::debug_map_names(output, &rename.renamed)
+                    bald_macho_patch_proof::debug_map_names(output, &rename.renamed)
                 }) =>
             {
                 let files = Vec::new();

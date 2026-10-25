@@ -34,9 +34,21 @@ archive supplied each member, without adding snapshot writes to null links.
 
 Without `--incremental`, a relink can still patch edits that keep every
 section's size, symbols and relocations (see `bald-macho-patch`): those
-copy new bytes in place and are byte-identical to a full link. An
-incremental patch is not: new and moved atoms land in reserved space, so
-the image matches a full link in behaviour, not in bytes.
+copy new bytes in place and are byte-identical to a full link.
+
+Large byte-only edits with `--incremental` first try the same read-only proof.
+When names, section shapes, symbols, relocation windows and loading metadata
+remain unchanged, only affected output pages and signature hashes are written.
+The incremental state retains every layout table and receives the new image UUID
+and checksum; output retention follows the patched image. This avoids charging
+a one-byte edit for replacing an entire large object. A failed proof continues
+to the general incremental placer before anything is written.
+
+General placement invalidates the snapshot's plain-byte atom coordinates,
+including coordinates of unchanged dependency objects it may move. Those
+coordinates become available again after a full link. New and moved atoms can
+land in reserved space, so a general incremental patch matches a full link in
+behaviour while its bytes can differ.
 
 When either localized patch declines, [structural replanning](incremental-replans.md)
 checks the current layout and metadata while reusing proven atom relocation

@@ -1,0 +1,19 @@
+[package]
+name = "bald-macho-incr-pull"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+[dependencies]
+bald-input-load = { path = "../bald-input-load" }
+bald-input-archive = { path = "../bald-input-archive" }
+bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
+bald-macho-incr-state = { path = "../bald-macho-incr-state" }
+bald-macho-input = { path = "../bald-macho-input" }
+memmap2.workspace = true
+rustc-hash.workspace = true
+rayon.workspace = true
+[lints]
+workspace = true

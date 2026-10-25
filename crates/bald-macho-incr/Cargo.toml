@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-macho-incr-pull = { path = "../bald-macho-incr-pull" }
+bald-macho-patch = { path = "../bald-macho-patch" }
 bald-output-clone = { path = "../bald-output-clone" }
 bald-macho-incr-objc = { path = "../bald-macho-incr-objc" }
 bald-macho-incr-body = { path = "../bald-macho-incr-body" }

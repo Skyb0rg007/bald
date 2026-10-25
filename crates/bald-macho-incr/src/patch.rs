@@ -85,6 +85,19 @@ pub fn patch(
     if uuid != snapshot.uuid {
         return Err("the patch snapshot describes another image".into());
     }
+    if let Some(result) = bald_macho_patch::incremental::patch(
+        &bald_macho_patch::patch::PatchRequest {
+            context: request.context,
+            cache: request.cache,
+            output: request.output,
+            transaction: request.transaction,
+        },
+        changes,
+        &state,
+    ) {
+        phase("patch-plain");
+        return result.map_err(Into::into);
+    }
     // Use the same candidate spelling and order as the full writer. The command may name `foo` while the selected symbol is `_foo`.
     let entry = request
         .entry
@@ -178,9 +191,10 @@ pub fn patch(
         (request.context, &snapshot, changes, &renamed),
         &|name| roots.requires(name) || entry_target == Some(name) || init_target == Some(name),
     )?;
-    let pulled = crate::pull::dropped_definers(&changed, &parsed, &state, &removed);
+    let pulled = bald_macho_incr_pull::dropped_definers(&changed, &parsed, &state, &removed);
     if !pulled.is_empty() {
-        let loaded = crate::pull::load_objects(request.context, &state, &pulled, &renamed)?;
+        let loaded =
+            bald_macho_incr_pull::load_objects(request.context, &state, &pulled, &renamed)?;
         parsed.extend(parse(&loaded)?);
         changed.extend(loaded);
     }
@@ -287,8 +301,8 @@ pub fn patch(
                     .map(|object| object.index)
                     .chain(removed.iter().copied())
                     .collect();
-                let pull = crate::pull::dependency_closure(&state, pull, &mut present);
-                changed.extend(crate::pull::load_objects(
+                let pull = bald_macho_incr_pull::dependency_closure(&state, pull, &mut present);
+                changed.extend(bald_macho_incr_pull::load_objects(
                     request.context,
                     &state,
                     &pull,
@@ -619,6 +633,13 @@ pub fn patch(
     let new_uuid: [u8; 16] = OutputImage::read_at(file, image.uuid_field as u64, 16)
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or("the new UUID cannot be read")?;
+    // General placement can move even unchanged dependency objects. The old
+    // plain-byte atom coordinates are no longer a proof of this layout.
+    for member in snapshot.files.iter_mut().flat_map(|file| &mut file.members) {
+        if let MemberKind::Linked(object) = &mut member.kind {
+            object.structure = 0;
+        }
+    }
     update_snapshot(&mut snapshot, changes, &archives, &renamed);
     snapshot.uuid = new_uuid;
     // The next state is built after the link: it copies every name.

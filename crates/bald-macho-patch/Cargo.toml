@@ -8,9 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-execution = { path = "../bald-execution" }
-rayon.workspace = true
-memmap2.workspace = true
+bald-macho-patch-proof = { path = "../bald-macho-patch-proof" }
+bald-atomic-write = { path = "../bald-atomic-write" }
 bald-output-clone = { path = "../bald-output-clone" }
 bald-input-name = { path = "../bald-input-name" }
 bald-output-retain = { path = "../bald-output-retain" }
@@ -20,19 +19,13 @@ bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
-bald-macho-input = { path = "../bald-macho-input" }
 bald-output-io = { path = "../bald-output-io" }
-bald-sha256 = { path = "../bald-sha256" }
 rustc-hash.workspace = true
 bald-ar = { path = "../bald-ar" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-input-load = { path = "../bald-input-load" }
 bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-debug = { path = "../bald-macho-debug" }
 bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
-bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 
 [lints]
 workspace = true
