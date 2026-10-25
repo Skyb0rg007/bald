@@ -522,7 +522,8 @@ fn mmap_input_meta_impl<'link>(
     // next invocation will re-check (see cache::try_null_link).
     cache::note_input_with_size(
         context.cache_recorder(),
-        &path.to_string_lossy(),
+        // String-only ledgers cannot prove byte paths; force a fresh link.
+        path.to_str().unwrap_or("\0non-UTF8 input"),
         data,
         source_size,
         time,
