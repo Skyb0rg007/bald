@@ -62,10 +62,15 @@ def main():
     parser.add_argument("--objects", type=int, default=160)
     parser.add_argument("--bytes", type=int, default=4096)
     parser.add_argument("--relocations", type=int, default=0, help="Entry-address relocations per object")
+    parser.add_argument("--settle-ms", type=float, default=0, help="Wait before seeding, outside timing, to exercise settled input identities")
+    parser.add_argument("--cpu", type=int, help="Pin the runner and linkers to one allowed Linux CPU")
+    parser.add_argument("--case", action="append", choices=["null", "body-one", "resize-one", "body-all", "resize-all", "mixed-edit", "timestamp-only"], help="Measure only selected cases; repeat to select more")
     parser.add_argument("--threads", type=int, default=1)
     args = parser.parse_args()
-    if args.relocations < 0 or min(args.rounds, args.objects, args.bytes, args.threads) <= 0:
+    if args.settle_ms < 0 or args.relocations < 0 or min(args.rounds, args.objects, args.bytes, args.threads) <= 0:
         parser.error("rounds, objects, bytes and threads must be positive")
+    if args.cpu is not None:
+        os.sched_setaffinity(0, {args.cpu})
     binary = args.bald.resolve()
     binaries = {"candidate": binary}
     if args.baseline:
@@ -92,6 +97,8 @@ def main():
                 path.unlink()
         for name in inputs:
             shutil.copyfile(work / "base.o", work / name)
+        if args.settle_ms:
+            time.sleep(args.settle_ms / 1000)
         checked(command, work, env)
         for i, name in enumerate(inputs):
             variant = None
@@ -109,7 +116,7 @@ def main():
 
     rng = random.Random(1749)
     rows, probes = [], {}
-    cases = ["null", "body-one", "resize-one", "body-all", "resize-all", "mixed-edit", "timestamp-only"]
+    cases = args.case or ["null", "body-one", "resize-one", "body-all", "resize-all", "mixed-edit", "timestamp-only"]
     for case in cases:
         for label, executable in binaries.items():
             probe_command = [str(executable), *command[1:]]
@@ -141,7 +148,7 @@ def main():
     if any(digest(path) != identities[label]["sha256"] for label, path in binaries.items()):
         raise RuntimeError("A linker binary changed during measurement")
     report = dict(binaries=identities, command=command,
-                  rounds=args.rounds, objects=args.objects, bytes=args.bytes, threads=args.threads, relocations=args.relocations,
+                  rounds=args.rounds, objects=args.objects, bytes=args.bytes, threads=args.threads, relocations=args.relocations, settle_ms=args.settle_ms, affinity=sorted(os.sched_getaffinity(0)),
                   protocol="warm inputs; reused output; no fork; seed outside timing; balanced pairs; median bootstrap; intervals unadjusted across cases",
                   probes=probes, rows=rows, summary=summarize(rows))
     args.json.write_text(json.dumps(report, indent=2) + "\n")
