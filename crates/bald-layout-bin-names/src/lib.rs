@@ -349,8 +349,6 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
 pub struct InitPriority(u32);
 
 impl InitPriority {
-    const DEFAULT: Self = Self(u32::MAX);
-
     #[inline]
     const fn numbered(value: u32) -> Self {
         Self(value)
@@ -360,7 +358,8 @@ impl InitPriority {
 /// The init/fini priority encoded in an input section name: `.init_array.101`
 /// -> 101 (leading zeros are fine). The unsuffixed `.init_array` is default
 /// priority, which runs after everything numbered.
-pub fn init_priority(in_name: &[u8], out_name: &[u8]) -> InitPriority {
+pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority {
+    let default = InitPriority(if lld { 65536 } else { u32::MAX });
     // `.ctors.NNNNN` counts the other way: the number is 65535 minus the priority, because the old list ran backwards. ld's
     // SORT_BY_INIT_PRIORITY knows the same exception.
     if let Some(rest) = in_name
@@ -370,7 +369,7 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8]) -> InitPriority {
         return std::str::from_utf8(rest)
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
-            .map_or(InitPriority::DEFAULT, |n| {
+            .map_or(default, |n| {
                 InitPriority::numbered(65535u32.saturating_sub(n))
             });
     }
@@ -378,9 +377,9 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8]) -> InitPriority {
         std::str::from_utf8(&in_name[out_name.len() + 1..])
             .ok()
             .and_then(|s| s.parse().ok())
-            .map_or(InitPriority::DEFAULT, InitPriority::numbered)
+            .map_or(default, InitPriority::numbered)
     } else {
-        InitPriority::DEFAULT
+        default
     }
 }
 

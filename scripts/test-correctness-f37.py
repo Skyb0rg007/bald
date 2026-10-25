@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from script_support import load_script
+from correctness_pdb_types import global_data_signatures
 
 base = load_script('test-correctness-new-findings.py', 'f37_msf')
 
@@ -106,6 +107,54 @@ def ownership(pdb, image):
 
 
 class Ownership(unittest.TestCase):
+    def test_f37_shared_type_graphs_change_across_serialized_restarts(self):
+        for target in ['x86_64-windows-msvc', 'i686-windows-msvc', 'aarch64-windows-msvc']:
+            with self.subTest(target=target), tempfile.TemporaryDirectory(prefix='bald-f37-types-') as tmp:
+                root = Path(tmp)
+                linker = root / 'lld-link'
+                linker.symlink_to(base.BINARY)
+                routes = []
+                for step, (member, wanted) in enumerate([
+                    ('int member', ('primitive', 0x74)), ('long long member', ('primitive', 0x13)),
+                    ('double member', ('primitive', 0x41)), ('long long member[3]', ('array', 24, ('primitive', 0x13))),
+                    ('int member', ('primitive', 0x74)), ('int member', ('primitive', 0x74))]):
+                    declaration = 'struct Shared { ' + member + '; Shared *next; struct Nested { unsigned pad; } nested; };\n'
+                    objects = []
+                    for name, body in [('edit', 'Shared subject; extern "C" int entry(){return sizeof(Shared)+subject.nested.pad;}'),
+                                       ('other', 'Shared stable; extern "C" int helper(){return sizeof(Shared)+stable.nested.pad;}')]:
+                        source = root / (name + '.cpp')
+                        source.write_text(declaration + body)
+                        obj = source.with_suffix('.obj')
+                        result = subprocess.run(['clang', '--target=' + target, '-g', '-gcodeview', '-O0', '-c', source, '-o', obj],
+                                                capture_output=True, timeout=60)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        objects.append(str(obj))
+                    observed = []
+                    for binary, cache in [(base.LLD, 'off'), (str(linker), str(root / 'cache')), (str(linker), 'off')]:
+                        destination = root / ('warm' if cache != 'off' else 'reference' if binary == base.LLD else 'fresh')
+                        destination.mkdir(exist_ok=True)
+                        image, pdb = destination / 'image.exe', destination / 'image.pdb'
+                        result = subprocess.run([binary, *(['--no-fork', '--stats'] if binary != base.LLD else []), '/incremental',
+                            '/entry:entry', '/nodefaultlib', '/subsystem:console', '/debug:full', '/opt:noref,noicf',
+                            '/pdb:' + str(pdb), '/out:' + str(image), *objects],
+                            env=dict(os.environ, BALD_CACHE=cache), capture_output=True, timeout=60)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        ownership(pdb, image)
+                        graph = global_data_signatures(base.streams(pdb), ['subject', 'stable'])
+                        self.assertEqual(graph['subject'], graph['stable'])
+                        fields = graph['subject'][3]
+                        member_type = next(field[3] for field in fields if field[1] == 'member')
+                        self.assertEqual(member_type, wanted, (target, step, graph))
+                        observed.append(graph)
+                        if cache != 'off':
+                            routes.append(result.stderr.decode())
+                            print(target, step, result.stderr.decode(), flush=True)
+                        decoded = subprocess.run(['llvm-pdbutil', 'dump', '-types', '-ids', pdb], capture_output=True, timeout=30)
+                        self.assertEqual(decoded.returncode, 0, decoded.stderr)
+                    self.assertEqual(observed[0], observed[1], (target, step))
+                    self.assertEqual(observed[1], observed[2], (target, step))
+                self.assertTrue(any('patch-link:' in route for route in routes), routes)
+
     def test_data_tls_static_rename_and_removal_after_retained_links(self):
         for target in ['x86_64-windows-msvc', 'i686-windows-msvc', 'aarch64-windows-msvc']:
             with self.subTest(target=target), tempfile.TemporaryDirectory(prefix='bald-f37-') as tmp:

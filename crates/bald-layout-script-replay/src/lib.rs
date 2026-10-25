@@ -39,6 +39,7 @@ pub fn replay_script_section(
     };
     let mut out = ReplayOut::default();
     let mut rel = 0u64;
+    let mut fill_origin = 0u64;
     let lld = plan.input_policy & 0x80 != 0;
     // LLD applies the last FILL to every hole, including earlier holes.
     let mut fill = lld
@@ -49,14 +50,14 @@ pub fn replay_script_section(
             })
         })
         .flatten();
-    let pad = |from: u64, to: u64, fill: &Option<&Vec<u8>>, out: &mut ReplayOut| {
+    let pad = |from: u64, to: u64, fill: &Option<&Vec<u8>>, origin: u64, out: &mut ReplayOut| {
         if to <= from {
             return;
         }
         if let Some(pattern) = fill {
             let mut pattern = (*pattern).clone();
             if lld && !pattern.is_empty() {
-                let phase = from as usize % pattern.len();
+                let phase = ((from - origin) % pattern.len() as u64) as usize;
                 pattern.rotate_left(phase);
             }
             out.fills.push(ScriptWrite {
@@ -80,6 +81,7 @@ pub fn replay_script_section(
             .any(|item| matches!(*item, ScriptItem::Synthetic { name } if name == own.name))
     {
         rel = own.size;
+        fill_origin = rel;
     }
     for item in &plan.items {
         match *item {
@@ -94,7 +96,7 @@ pub fn replay_script_section(
                 // address its contents' alignment does not divide.
                 let a = plan.subalign.unwrap_or(align).max(1);
                 let start = aligned(rel, a)?;
-                pad(rel, start, &fill, &mut out);
+                pad(rel, start, &fill, fill_origin, &mut out);
                 rel = start;
                 let file = section.file().index();
                 let section_index = section.section().index();
@@ -116,6 +118,7 @@ pub fn replay_script_section(
                     });
                 }
                 rel = add(rel, advance)?;
+                fill_origin = rel;
             }
             // Against the ABSOLUTE address: the script asked for a boundary
             // in the image, not for one relative to wherever the section
@@ -128,12 +131,12 @@ pub fn replay_script_section(
                     return Err(overflow());
                 }
                 let to = target - sec_addr;
-                pad(rel, to, &fill, &mut out);
+                pad(rel, to, &fill, fill_origin, &mut out);
                 rel = to;
             }
             ScriptItem::Advance(n) => {
                 let to = add(rel, n)?;
-                pad(rel, to, &fill, &mut out);
+                pad(rel, to, &fill, fill_origin, &mut out);
                 rel = to;
             }
             ScriptItem::SetDot { id } => {
@@ -148,7 +151,7 @@ pub fn replay_script_section(
                     out.moved_back = Some((id, add(sec_addr, rel)?, target));
                     continue;
                 }
-                pad(rel, to, &fill, &mut out);
+                pad(rel, to, &fill, fill_origin, &mut out);
                 rel = to;
             }
             ScriptItem::Data { id, size } => {
@@ -182,24 +185,27 @@ pub fn replay_script_section(
                 };
                 let start = aligned(rel, align)?;
                 out.synthetic_padding += start - rel;
-                pad(rel, start, &fill, &mut out);
+                pad(rel, start, &fill, fill_origin, &mut out);
                 if let Some(id) = made.id {
                     out.synthetic.push((id, start));
                 }
                 rel = add(start, made.size)?;
+                fill_origin = rel;
             }
             ScriptItem::Merged { block, align, size } => {
                 let a = plan.subalign.unwrap_or(align).max(1);
                 let start = aligned(rel, a)?;
-                pad(rel, start, &fill, &mut out);
+                pad(rel, start, &fill, fill_origin, &mut out);
                 out.merged.push((block, start));
                 rel = add(start, size)?;
+                fill_origin = rel;
             }
             ScriptItem::Commons { align, size } => {
                 let start = aligned(rel, plan.subalign.unwrap_or(align).max(1))?;
-                pad(rel, start, &fill, &mut out);
+                pad(rel, start, &fill, fill_origin, &mut out);
                 out.commons_base = Some(start);
                 rel = add(start, size)?;
+                fill_origin = rel;
             }
         }
     }
@@ -310,5 +316,40 @@ mod tests {
         let output = replay_script_section(&body, u64::MAX - 1, &made, &mut [], None).unwrap();
         assert_eq!(output.size, 1);
         assert_eq!(output.synthetic_padding, 0);
+    }
+
+    #[test]
+    fn lld_fill_phase_restarts_after_input_bytes_but_not_data_commands() {
+        let mut body = plan(vec![
+            ScriptItem::Data {
+                id: DataCommandId::from_u32(0),
+                size: 1,
+            },
+            ScriptItem::Synthetic { name: b".mock" },
+            ScriptItem::Advance(3),
+            ScriptItem::Data {
+                id: DataCommandId::from_u32(1),
+                size: 2,
+            },
+            ScriptItem::Advance(7),
+            ScriptItem::Fill {
+                pattern: vec![0x10, 0x20, 0x30, 0x40],
+            },
+        ]);
+        body.input_policy = 0x80;
+        let made = [LinkerMade {
+            sh_type: 1,
+            name: b".mock",
+            id: Some(body.out_sec),
+            size: 5,
+            align: 1,
+            flags: 0,
+        }];
+        let output = replay_script_section(&body, 0x1000, &made, &mut [], None).unwrap();
+        assert_eq!(output.fills.len(), 2);
+        assert_eq!(output.fills[0].offset, 6);
+        assert_eq!(output.fills[0].pattern, [0x10, 0x20, 0x30, 0x40]);
+        assert_eq!(output.fills[1].offset, 11);
+        assert_eq!(output.fills[1].pattern, [0x20, 0x30, 0x40, 0x10]);
     }
 }

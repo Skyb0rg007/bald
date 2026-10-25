@@ -53,6 +53,20 @@ pub fn validate_options<'a>(
             opts.machine
         )));
     }
+    if opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+        for (name, value) in [
+            ("/STACK reserve", opts.stack_reserve),
+            ("/STACK commit", opts.stack_commit),
+            ("/HEAP reserve", opts.heap_reserve),
+            ("/HEAP commit", opts.heap_commit),
+        ] {
+            if value > u64::from(u32::MAX) {
+                return Err(bald_error::invalid_invocation(format!(
+                    "{name} {value:#x} does not fit a 32-bit image"
+                )));
+            }
+        }
+    }
     for object in objects {
         if object.header.machine != 0 && object.header.machine != opts.machine {
             bail!(

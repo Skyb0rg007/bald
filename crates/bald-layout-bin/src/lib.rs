@@ -129,8 +129,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     ordering::sort_init_priority(
         files,
         // A `-r` merging by name sorts the priorities it merged.
-        relocatable && !core_options.relocatable_merge_sections,
-        scripted,
+        (
+            relocatable && !core_options.relocatable_merge_sections,
+            scripted,
+            opts.lld,
+        ),
         deletions,
         &priority_inputs,
         &mut outsecs,

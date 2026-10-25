@@ -220,6 +220,7 @@ pub fn write(
             "-object_path_lto",
             "-add_ast_path",
             "-Map",
+            "-map",
             "--Map",
             "--dependency-file",
             "--why-extract",
@@ -235,7 +236,7 @@ pub fn write(
         ];
         if KEEPS_ITS_VALUE.contains(arg) {
             skip_value = true;
-            name_only = elf && names_a_report(arg);
+            name_only = names_a_report(arg);
             just_symbols_value = *arg == "-R";
             response.push_str(arg);
             response.push('\n');
@@ -266,13 +267,11 @@ pub fn write(
         }
         let out = if binary_names.contains(arg) {
             (*arg).to_string()
-        } else if elf
-            && let Some((flag, value)) = arg.split_once('=')
+        } else if let Some((flag, value)) = arg.split_once('=')
             && names_a_report(flag)
         {
             format!("{flag}={}", file_name(value))
-        } else if elf
-            && let Some(value) = arg.strip_prefix("-o")
+        } else if let Some(value) = arg.strip_prefix("-o")
             && !value.is_empty()
             && !value.starts_with('-')
         {
@@ -303,7 +302,10 @@ pub fn write(
             format!("-T{replacement}")
         } else if windows && let Some((flag, value)) = arg.split_once(':') {
             // lld-link joins every value with a colon: `/def:x.def`.
-            if flag.eq_ignore_ascii_case("/libpath") || flag.eq_ignore_ascii_case("-libpath") {
+            if names_a_pe_report(flag) {
+                format!("{flag}:{}", file_name(value))
+            } else if flag.eq_ignore_ascii_case("/libpath") || flag.eq_ignore_ascii_case("-libpath")
+            {
                 format!("{flag}:{}", stored_dir(Path::new(value), &base))
             } else if flag.starts_with(['/', '-'])
                 && let Some(replacement) = rewritten.get(value)
@@ -433,7 +435,12 @@ fn names_a_report(flag: &str) -> bool {
         flag,
         "-o" | "--output"
             | "-Map"
+            | "-map"
             | "--Map"
+            | "--dependency-file"
+            | "--time-trace"
+            | "--separate-debug-file"
+            | "-object_path_lto"
             | "--why-extract"
             | "-why-extract"
             | "--print-archive-stats"
@@ -441,9 +448,19 @@ fn names_a_report(flag: &str) -> bool {
     )
 }
 
+fn names_a_pe_report(flag: &str) -> bool {
+    let flag = flag.strip_prefix(['/', '-']).unwrap_or(flag);
+    ["out", "pdb", "implib", "map", "lldmap", "manifestfile"]
+        .iter()
+        .any(|name| flag.eq_ignore_ascii_case(name))
+}
+
 /// `path` without its directories, as LLVM's `path::filename` gives it.
 fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(path)
 }
 
 /// One ustar member. Names too long for the 100-byte field use the ustar

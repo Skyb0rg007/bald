@@ -140,3 +140,57 @@ fn just_symbols_files_named_by_dash_r_point_at_their_copies() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn pe_and_macho_replay_outputs_are_local_to_the_capture() {
+    let dir = std::env::temp_dir().join(format!("bald-repro-reports-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let reports = response_for(
+        &dir,
+        &[],
+        &[
+            "/OUT:/abs/dir/image.exe",
+            "/pDb:/abs/dir/debug.pdb",
+            "/IMPLIB:/abs/dir/audit.lib",
+            "/map:/abs/dir/image.map",
+            "/manifestfile:/abs/dir/audit.manifest",
+        ],
+        false,
+    );
+    assert_eq!(
+        reports,
+        [
+            "/OUT:image.exe",
+            "/pDb:debug.pdb",
+            "/IMPLIB:audit.lib",
+            "/map:image.map",
+            "/manifestfile:audit.manifest"
+        ]
+    );
+    let reports = response_for(
+        &dir,
+        &[],
+        &[
+            "-o",
+            "/abs/dir/image",
+            "-map",
+            "/abs/dir/image.map",
+            "-install_name",
+            "/runtime/identity",
+        ],
+        false,
+    );
+    assert_eq!(
+        reports,
+        [
+            "-o",
+            "image",
+            "-map",
+            "image.map",
+            "-install_name",
+            "/runtime/identity"
+        ]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

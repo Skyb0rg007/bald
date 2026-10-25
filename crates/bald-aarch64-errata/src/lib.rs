@@ -382,7 +382,7 @@ fn is_835769_sequence(memory: u32, multiply: u32) -> bool {
 /// in the code range `start..end` of `bytes`.
 pub fn scan_835769(bytes: &[u8], start: usize, end: usize, mut f: impl FnMut(usize)) {
     let end = end.min(bytes.len());
-    if start + 8 > end {
+    if end.saturating_sub(start) < 8 {
         return;
     }
     // Every code word is a candidate, but only a multiply-accumulate, whose

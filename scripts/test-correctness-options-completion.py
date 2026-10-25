@@ -120,14 +120,17 @@ class Options(Audit):
 
     def test_f55_pe_radix_pair_width_and_response_values(self):
         for target in ['x86_64-windows-msvc', 'i686-windows-msvc', 'aarch64-windows-msvc']:
-            obj = self.obj('entry', '.text\n.globl entry\nentry:ret\n', target)
-            flags = ['/entry:entry', '/subsystem:console', '/nodefaultlib', '/timestamp:0']
+            entry = '_entry' if target.startswith('i686') else 'entry'
+            obj = self.obj('entry', f'.text\n.globl {entry}\n{entry}:ret\n', target)
+            flags = ['/entry:entry', '/subsystem:console', '/nodefaultlib', '/timestamp:0',
+                     *(['/safeseh:no'] if target.startswith('i686') else [])]
             for token, value in [('65536', 65536), ('0200000', 65536), ('0x10000', 65536),
                                   ('0b10000000000000000', 65536), ('0o200000', 65536)]:
                 for option in ['stack', 'heap']:
                     args = [*flags, f'/{option}:{token},0x1000']
                     reference, ref = self.link('lld-link', [obj], args, reference=True, output='reference.exe')
                     result, out = self.link('lld-link', [obj], args, output='numeric.exe')
+                    self.assertEqual(reference.returncode, 0, reference.stderr)
                     self.assertEqual(result.returncode, reference.returncode, (target, args, result.stderr, reference.stderr))
                     if result.returncode == 0:
                         self.assertEqual(pe_values(out), pe_values(ref))
@@ -146,11 +149,18 @@ class Options(Audit):
                     self.assertEqual(result.returncode == 0, reference.returncode == 0,
                                      (target, option, token, result.stderr, reference.stderr))
                     self.assertNotIn(b'panicked', result.stderr)
-            for reserve, commit in [(4096, 8192), (0, 0), (2**32-1, 4096), (2**32, 4096), (2**64-1, 4096)]:
+            for reserve, commit in [(4096, 8192), (0, 0), (2**32-1, 4096), (2**32, 4096), (2**64-1, 4096),
+                                    (65536, 2**32-1), (65536, 2**32)]:
                 for option in ['stack', 'heap']:
                     args = [*flags, f'/{option}:{reserve},{commit}']
                     reference, ref = self.link('lld-link', [obj], args, reference=True, output='reference.exe')
                     result, out = self.link('lld-link', [obj], args, output='numeric.exe')
+                    if target.startswith('i686') and max(reserve, commit) > 2**32-1:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(('/' + option.upper()).encode(), result.stderr)
+                        self.assertNotIn(b'internal-invariant', result.stderr)
+                        self.assertEqual(pe_values(ref)[1][0 if option == 'stack' else 2], reserve & (2**32-1))
+                        continue
                     self.assertEqual(result.returncode == 0, reference.returncode == 0,
                                      (target, args, result.stderr, reference.stderr))
                     if result.returncode == 0:
@@ -195,8 +205,10 @@ class Options(Audit):
 
     def test_f55_pe_base_alignment_and_narrowing_boundaries(self):
         for target in ['x86_64-windows-msvc', 'i686-windows-msvc', 'aarch64-windows-msvc']:
-            obj = self.obj('header', '.text\n.globl entry\nentry:ret\n', target)
-            base = ['/entry:entry', '/subsystem:console', '/nodefaultlib', '/timestamp:0']
+            entry = '_entry' if target.startswith('i686') else 'entry'
+            obj = self.obj('header', f'.text\n.globl {entry}\n{entry}:ret\n', target)
+            base = ['/entry:entry', '/subsystem:console', '/nodefaultlib', '/timestamp:0',
+                    *(['/safeseh:no'] if target.startswith('i686') else [])]
             for option, values in [('base', [65536, 0x7fff0000, 0xffff0000, 2**32, 2**64-65536]),
                                    ('align', [1, 512, 4096, 65536, 0, 3, 2**32]),
                                    ('filealign', [1, 512, 4096, 65536, 0, 3, 65537, 2**32])]:
@@ -212,6 +224,11 @@ class Options(Audit):
                         self.assertNotEqual(result.returncode, 0)
                         if reference.returncode == 0:
                             self.assertEqual(pe_values(ref)[2][0 if option == 'align' else 1], 0)
+                        continue
+                    if target.startswith('i686') and option == 'base' and value > 2**32-1:
+                        self.assertNotEqual(result.returncode, 0)
+                        if reference.returncode == 0:
+                            self.assertEqual(pe_values(ref)[0], value & (2**32-1))
                         continue
                     self.assertEqual(result.returncode == 0, reference.returncode == 0,
                                      (target, option, value, result.stderr, reference.stderr))

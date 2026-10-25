@@ -281,7 +281,7 @@ pub struct ScriptSecPlan {
     /// Bit 4: generated notes or attributes can be present.
     /// Bit 5: the output name selects NOTE without a typed input.
     /// Bit 6: a sorted wildcard contains backend input placeholders.
-    /// Bit 7: LLD fills repeat at section-relative phase.
+    /// Bit 7: LLD fills restart after each real input contribution.
     pub input_policy: u8,
     /// Allocation before an INFO-like type suppresses it; MEMORY still applies.
     pub memory_eligible: bool,

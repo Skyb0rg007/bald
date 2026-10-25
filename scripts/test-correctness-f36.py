@@ -14,6 +14,47 @@ BINARY = Path(sys.argv.pop(1)).resolve()
 
 
 class AttributeHistories(unittest.TestCase):
+    def test_arm_archive_selection_gc_stripping_and_restarted_edits(self):
+        for target, endian, emulation in [('armv7-linux-gnueabi', '<', 'armelf_linux_eabi'),
+                                          ('armebv7-linux-gnueabi', '>', 'armelfb_linux_eabi')]:
+            for thin in [False, True]:
+                for selected_default in [True, False]:
+                    for changed in [1, 0, 1]:
+                        objects = []
+                        for index, tags in enumerate([[], [(25, 1)], [(25, changed)]]):
+                            obj, section = self.attributes(target, b'aeabi', tags, endian, 'input' + str(index))
+                            result = self.run_tool(['llvm-objcopy', '--add-symbol', f'wanted{index}=.text:0,global', obj])
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            objects.append(obj)
+                        archive = self.root / 'attributes.a'
+                        archive.unlink(missing_ok=True)
+                        result = self.run_tool(['llvm-ar', 'rcsT' if thin else 'rcs', archive, *objects])
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        flags = ['-m', emulation, *(['--be8'] if endian == '>' else []), '--gc-sections', '-s', '-u', 'wanted1', '-u', 'wanted2']
+                        if selected_default:
+                            flags += ['-u', 'wanted0']
+                        expected = 0 if selected_default or changed == 0 else 1
+                        reference = self.run_tool([reference_lld('ld.lld'), *flags, archive, '-o', 'reference'])
+                        self.assertEqual(reference.returncode, 0, reference.stderr)
+                        reference_value = self.decoded(self.root / 'reference', section).get(25, 0)
+                        # Pinned LLD drops an explicit zero promise here, but
+                        # an extracted default-only object still lowers it.
+                        self.assertEqual(reference_value, 0 if selected_default else 1)
+                        saved = None
+                        for cache in [str(self.root / 'attribute-cache'), 'off']:
+                            self.env['BALD_CACHE'] = cache
+                            result = self.run_tool([self.linker, '--no-fork', '--threads=1', '--stats',
+                                                    '--incremental', *flags, archive, '-o', 'warm' if cache != 'off' else 'fresh'])
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            output = self.root / ('warm' if cache != 'off' else 'fresh')
+                            self.assertEqual(self.decoded(output, section).get(25, 0), expected)
+                            self.assertEqual(struct.unpack_from(endian + 'I', output.read_bytes(), 36)[0],
+                                             struct.unpack_from(endian + 'I', (self.root / 'reference').read_bytes(), 36)[0])
+                            if saved is None: saved = output.read_bytes()
+                            else: self.assertEqual(output.read_bytes(), saved)
+                            if os.environ.get('BALD_F36_TRACE'): print(result.stderr.decode(), flush=True)
+                    self.env['BALD_CACHE'] = 'off'
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix='bald-f36-')
         self.addCleanup(directory.cleanup)

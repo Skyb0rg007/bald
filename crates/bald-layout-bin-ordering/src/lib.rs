@@ -18,8 +18,7 @@ use bald_resolve_types::{Definition, Resolution};
 
 pub fn sort_init_priority(
     files: &[FileRef],
-    relocatable: bool,
-    scripted: bool,
+    (relocatable, scripted, lld): (bool, bool, bool),
     deletions: &Deletions,
     priority_inputs: &[InputSectionId],
     outsecs: &mut OutSecs,
@@ -73,13 +72,26 @@ pub fn sort_init_priority(
             let obj = &files[section.file().index()];
             let inm = obj.section_name(&obj.sections[section.section().index()]);
             let oname = &outsecs.secs[os.index()].name;
-            per_target[t].push((section, init_priority(inm, oname)));
+            per_target[t].push((section, init_priority(inm, oname, lld)));
         }
         for (t, &output_section) in targets.iter().enumerate() {
             let mut contribs = std::mem::take(&mut per_target[t]);
-            // Stable by construction: ties (same priority) keep command-line /
-            // section order via the (prio, file, shndx) key.
-            contribs.sort_by_key(|&(section, prio)| (prio, section));
+            // LLD keeps input order at equal priorities. GNU's built-in
+            // SORT_BY_INIT_PRIORITY breaks those ties by the original name,
+            // including old .ctors/.dtors folded into modern arrays.
+            if lld {
+                contribs.sort_by_key(|&(section, prio)| (prio, section));
+            } else {
+                let name = |section: InputSectionId| {
+                    let file = files[section.file().index()];
+                    file.section_name(&file.sections[section.section().index()])
+                };
+                contribs.sort_by(|&(a, pa), &(b, pb)| {
+                    pa.cmp(&pb)
+                        .then_with(|| name(a).cmp(name(b)))
+                        .then_with(|| a.cmp(&b))
+                });
+            }
             // No code goes here: nothing takes a slot.
             outsecs.secs[output_section.index()].size = lay_out(
                 files,
