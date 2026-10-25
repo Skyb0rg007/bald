@@ -177,13 +177,28 @@ impl Token<'_> {
 }
 
 // LLVM's DEF lexer treats VT as a separator and FF as identity content.
-fn separator(byte: u8, gnu: bool) -> bool {
+const fn separator(byte: u8, gnu: bool) -> bool {
     if gnu {
         byte.is_ascii_whitespace()
     } else {
         matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0b)
     }
 }
+
+const WORD_END: [[bool; 256]; 2] = {
+    let mut table = [[false; 256]; 2];
+    let mut frontend = 0;
+    while frontend < 2 {
+        let mut byte = 0;
+        while byte < 256 {
+            table[frontend][byte] =
+                separator(byte as u8, frontend == 1) || matches!(byte as u8, b'=' | b',' | b';');
+            byte += 1;
+        }
+        frontend += 1;
+    }
+    table
+};
 
 fn lex_line<'a>(
     source: &str,
@@ -230,10 +245,7 @@ fn lex_line<'a>(
             }
             _ => {
                 let start = at;
-                while at < bytes.len()
-                    && !separator(bytes[at], gnu)
-                    && !matches!(bytes[at], b'=' | b',' | b';')
-                {
+                while at < bytes.len() && !WORD_END[usize::from(gnu)][bytes[at] as usize] {
                     at += 1;
                 }
                 tokens.push(Token::Word {
@@ -453,7 +465,7 @@ fn export_spec(
     if public.contains(',') || public.contains('=') {
         bail!("{source}:{line}: export name contains a reserved delimiter");
     }
-    let mut out = public.to_string();
+    let mut out;
     *at += 1;
     if matches!(token(*at), Some(Token::Equal)) {
         *at += 1;
@@ -469,9 +481,13 @@ fn export_spec(
         if target.contains('.') && (target.starts_with('.') || target.ends_with('.')) {
             bail!("{source}:{line}: export forwarder has an empty module or symbol");
         }
+        out = String::with_capacity(public.len() + 1 + target.len());
+        out.push_str(public);
         out.push('=');
         out.push_str(target);
         *at += 1;
+    } else {
+        out = public.to_owned();
     }
     let mut ordinal = None;
     let mut attributes = Vec::new();
