@@ -203,6 +203,9 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let sect = next(arg)?.to_string();
             let v = next(arg)?;
             let n = hex_size(arg, v)?;
+            if n > u64::from(u32::MAX) {
+                bail!("-sectalign {seg},{sect}: alignment {v} exceeds 32 bits");
+            }
             if n == 0 || !n.is_power_of_two() {
                 bail!("-sectalign {seg},{sect}: alignment {v} is not a power of two");
             }
@@ -416,6 +419,11 @@ fn hex_size(option: &str, value: &str) -> Result<u64> {
         .strip_prefix("0x")
         .or_else(|| value.strip_prefix("0X"))
         .unwrap_or(value);
+    // LLD's implemented size options require unsigned hexadecimal digits.
+    // Keep -stack_size's existing grammar: LLD does not implement it.
+    if option != "-stack_size" && digits.starts_with('+') {
+        bail!("{option} {value}: not a hexadecimal size");
+    }
     u64::from_str_radix(digits, 16)
         .map_err(|_| anyhow::anyhow!("{option} {value}: not a hexadecimal size"))
 }
