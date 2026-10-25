@@ -15,6 +15,7 @@ struct Entry {
     external_path: PathBuf,
     directory: bool,
     external_name: bool,
+    empty_child: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -65,9 +66,23 @@ impl Node {
         }
     }
 
+    fn empty_remap(&mut self, path: &Path, index: usize) {
+        let mut node = self;
+        for component in path.components() {
+            node = node.directory(component.as_os_str());
+        }
+        node.children.push(Node {
+            entry: Some(index),
+            ..Self::default()
+        });
+    }
+
     // An earlier file also owns the path when traversal continues below it.
     fn lookup(&self, parts: &[&OsStr], sensitive: bool) -> Option<&Self> {
         for node in &self.children {
+            if node.name.is_empty() && node.entry.is_some() {
+                return Some(node);
+            }
             if if sensitive {
                 node.name == parts[0]
             } else {
@@ -136,6 +151,15 @@ impl Overlay {
         };
         let external_names = boolean(doc, "use-external-names", true)?;
         let overlay_relative = boolean(doc, "overlay-relative", false)?;
+        // LLVM resolves external paths while reading roots. A later setting
+        // cannot change paths that have already been read.
+        let overlay_relative = overlay_relative
+            && doc
+                .as_hash()
+                .unwrap()
+                .keys()
+                .take_while(|key| key.as_str() != Some("roots"))
+                .any(|key| key.as_str() == Some("overlay-relative"));
         let fallthrough = boolean(doc, "fallthrough", true)?;
         ensure!(
             doc["fallthrough"].is_badvalue() || doc["redirecting-with"].is_badvalue(),
@@ -192,7 +216,11 @@ impl Overlay {
                     overlay.tree.insert(&path, None);
                 }
                 if let Some(entry) = overlay.entries.get(index) {
-                    overlay.tree.insert(&entry.virtual_path, Some(index));
+                    if entry.empty_child {
+                        overlay.tree.empty_remap(&entry.virtual_path, index);
+                    } else {
+                        overlay.tree.insert(&entry.virtual_path, Some(index));
+                    }
                 }
             }
         }
@@ -228,8 +256,9 @@ impl Overlay {
         };
         keys(entry, allowed)?;
         let name = string(entry, "name")?;
-        ensure!(!name.is_empty(), "Invalid vfs overlay: empty entry name");
-        let reachable = reachable && (depth == 0 || scalars::contained(Path::new(name)));
+        let reachable = reachable
+            && (depth == 0 || scalars::contained(Path::new(name)))
+            && !(name.is_empty() && (kind == "file" || (depth == 0 && kind == "directory-remap")));
         let virtual_path = absolute(Path::new(name), parent);
         if kind == "directory" {
             if reachable {
@@ -280,6 +309,7 @@ impl Overlay {
                 external_path,
                 directory: kind == "directory-remap",
                 external_name,
+                empty_child: depth > 0 && name.is_empty(),
             });
         }
         Ok(())

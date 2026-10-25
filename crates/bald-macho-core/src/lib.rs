@@ -342,7 +342,7 @@ pub struct MachoOpts<'a> {
     /// `-reexported_symbols_list`: dylib symbols the export trie re-exports.
     pub reexported_symbols: Option<&'a [BytePattern]>,
     /// `-order_file`: symbols in the order their atoms should be laid out.
-    pub order_file: Option<&'a [String]>,
+    pub order_file: Option<&'a [BytePattern]>,
     /// `--icf`: fold identical code atoms. `Safe` folds nothing on Mach-O —
     /// there is no address-significance table to prove it by (see
     /// bald-macho-icf).

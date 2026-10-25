@@ -701,6 +701,13 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
 pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<ModuleDefinition> {
     let text = std::str::from_utf8(data).with_context(|| format!("{source}: not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // LLVM trims file-ending whitespace before lexing. FF remains part of
+    // interior or quoted identifiers, but not an unquoted final token.
+    let text = if gnu {
+        text
+    } else {
+        text.trim_end_matches([' ', '\t', '\r', '\n', '\u{b}', '\u{c}'])
+    };
     if text.as_bytes().contains(&0) {
         bail!("{source}: module-definition file contains a NUL byte");
     }

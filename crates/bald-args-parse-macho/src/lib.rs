@@ -268,7 +268,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // with an architecture and/or the object it came from
         // (`arm64:foo.o:_main`); bald keys on the symbol alone.
         "-order_file" => {
-            let names = read_name_list(state.common, arg, next(arg)?, 13)?;
+            let names = read_symbol_list(state.common, arg, next(arg)?, 13)?;
             state.macho.order_file = Some(names);
         }
         "-no_fixup_chains" => state.macho.fixup_chains = Some(false),
@@ -417,7 +417,12 @@ fn read_name_list(
     common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(text.as_bytes());
     Ok(text
         .lines()
-        .map(|l| l.split('#').next().unwrap_or("").trim_ascii())
+        .map(|l| {
+            l.split('#')
+                .next()
+                .unwrap_or("")
+                .trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c'])
+        })
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect())
@@ -436,11 +441,8 @@ fn read_symbol_list(
     Ok(bytes
         .split(|&b| b == b'\n')
         .filter_map(|line| {
-            let name = line
-                .split(|&b| b == b'#')
-                .next()
-                .unwrap_or_default()
-                .trim_ascii();
+            let name = line.split(|&b| b == b'#').next().unwrap_or_default();
+            let name = bald_symbol_pattern::bytes::trim_list_space(name);
             (!name.is_empty()).then(|| bald_symbol_pattern::bytes::BytePattern::new(name.to_vec()))
         })
         .collect())

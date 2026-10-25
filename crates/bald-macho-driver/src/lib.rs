@@ -600,9 +600,8 @@ fn link_inner(
         )),
         other => other.map(str::to_string),
     };
-    // Opened before linking so that emission can write the segments while
-    // the symbol table is still being built. A failed link rolls the
-    // transaction back, which removes it.
+    // Open before linking so segment emission overlaps symbol-table construction.
+    // Rollback removes the staged image and may restore the previous output.
     #[cfg(unix)]
     let output_file = {
         // Darwin caches signatures by inode; full images need fresh inodes.
@@ -623,12 +622,7 @@ fn link_inner(
         || macho_args.warn_duplicate_libraries
         || macho_args.oso_prefix.is_some()
         || !macho_args.why_live.is_empty();
-    let arch = if target_cputype == bald_macho_types::CPU_TYPE_ARM64 {
-        "arm64"
-    } else {
-        "x86_64"
-    };
-    let order_file = macho_args.order_for_arch(arch);
+    let order_file = bald_macho_driver_ld64::order_file(macho_args, target_cputype);
     let mut options = MachoOpts {
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),
         #[cfg(unix)]

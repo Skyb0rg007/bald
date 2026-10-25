@@ -33,7 +33,7 @@ pub struct MachoArgs {
     pub aliases: Vec<(String, String)>,
     pub segprot: Vec<(String, i32, i32)>,
     pub sectalign: Vec<(String, String, u32)>,
-    pub order_file: Option<Vec<String>>,
+    pub order_file: Option<Vec<BytePattern>>,
     pub unexported_symbols: Option<Vec<BytePattern>>,
     /// `-reexported_symbols_list`: patterns of dylib symbols a dylib
     /// re-exports through its export trie.
@@ -375,7 +375,7 @@ impl MachoArgs {
 /// architecture prefix (`arm64:`) drops the line for any other `-arch`, and
 /// an object prefix (`foo.o:`, `libx.a(foo.o):`) is skipped. Only those
 /// prefixes are, so a colon in a name like `-[Foo setBar:]` stays.
-pub fn order_file_symbol<'a>(line: &'a str, arch: &str) -> Option<&'a str> {
+pub fn order_file_symbol<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
     // The CPU type each architecture name selects.
     fn cpu(name: &str) -> Option<&str> {
         match name {
@@ -385,31 +385,35 @@ pub fn order_file_symbol<'a>(line: &'a str, arch: &str) -> Option<&'a str> {
             _ => None,
         }
     }
-    let mut line = line.trim_ascii();
-    if let Some((prefix, rest)) = line.split_once(':')
+    let mut line = bald_symbol_pattern::bytes::trim_list_space(line);
+    if let Some(at) = line.iter().position(|&byte| byte == b':')
+        && let Ok(prefix) = std::str::from_utf8(&line[..at])
         && cpu(prefix).is_some()
     {
         if cpu(arch).unwrap_or(arch) != prefix {
             return None;
         }
-        line = rest;
+        line = &line[at + 1..];
     }
-    for end in [".o:", ".o):"] {
-        if let Some(at) = line.find(end) {
+    for end in [b".o:".as_slice(), b".o):".as_slice()] {
+        if let Some(at) = line.windows(end.len()).position(|part| part == end) {
             line = &line[at + end.len()..];
             break;
         }
     }
-    let symbol = line.trim_ascii();
+    let symbol = bald_symbol_pattern::bytes::trim_list_space(line);
     (!symbol.is_empty()).then_some(symbol)
 }
 
 impl MachoArgs {
-    pub fn order_for_arch(&self, arch: &str) -> Option<Vec<String>> {
+    pub fn order_for_arch(&self, arch: &str) -> Option<Vec<BytePattern>> {
         self.order_file.as_ref().map(|lines| {
             lines
                 .iter()
-                .filter_map(|line| order_file_symbol(line, arch).map(str::to_string))
+                .filter_map(|line| {
+                    order_file_symbol(line.as_bytes(), arch)
+                        .map(|name| BytePattern::new(name.to_vec()))
+                })
                 .collect()
         })
     }
