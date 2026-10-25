@@ -11655,11 +11655,19 @@ dependencies = [
  "bald-symbol-pattern",
  "bald-version-collating",
  "bald-version-script-lex",
+ "bald-version-script-quoted",
  "rustc-hash",
 ]
 
 [[package]]
 name = "bald-version-script-lex"
+version = "1.0.0"
+dependencies = [
+ "bald-symbol-pattern",
+]
+
+[[package]]
+name = "bald-version-script-quoted"
 version = "1.0.0"
 dependencies = [
  "bald-symbol-pattern",
