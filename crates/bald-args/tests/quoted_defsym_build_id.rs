@@ -18,7 +18,7 @@ fn parse_as<'a>(program: &str, options: &'a [&'a str]) -> anyhow::Result<Args<'a
 #[test]
 fn quoted_assignment_names_keep_identity_in_both_option_forms() {
     for program in ["ld", "ld.lld"] {
-        for name in ["foo", "a=b", "a b", "a;b", "\u{a0}foo\u{a0}", "f\\oo"] {
+        for name in ["", "foo", "a=b", "a b", "a;b", "\u{a0}foo\u{a0}", "f\\oo"] {
             for rhs in ["42", "(40+2)"] {
                 let assignment = format!("\"{name}\"={rhs}");
                 let joined = format!("--defsym={assignment}");
@@ -41,6 +41,15 @@ fn quoted_assignment_names_keep_identity_in_both_option_forms() {
                 args.elf.dynamic.defsym_aliases,
                 [(name.to_string(), "other".to_string())]
             );
+        }
+        for assignment in [
+            "\x0b\"foo\"\x0b=42",
+            "\"foo\" /*hi*/ =42",
+            "/* leading */ \"foo\" /*hi*/ =42",
+        ] {
+            let options = ["--defsym", assignment, "a.o"];
+            let args = parse_as(program, &options).unwrap();
+            assert_eq!(args.elf.dynamic.defsyms, [("foo".to_owned(), 42)]);
         }
         for assignment in ["\"foo=42", "\"foo\"bar=42", "\"foo\" 42"] {
             assert!(parse_as(program, &["--defsym", assignment, "a.o"]).is_err());

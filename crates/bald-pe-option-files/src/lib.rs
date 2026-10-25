@@ -52,11 +52,29 @@ pub fn implib_modules<'a>(
 /// word; blank lines skipped), each once, with lld-link's warning for a
 /// repeated one.
 pub fn section_layout(path: &std::path::Path, warnings: &mut Vec<String>) -> Result<Vec<Vec<u8>>> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("could not open {}", path.display()))?;
+    let text = std::fs::read(path).with_context(|| format!("could not open {}", path.display()))?;
     let mut names: Vec<Vec<u8>> = Vec::new();
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        let name = line.split(' ').next().unwrap_or(line).as_bytes().to_vec();
+    let mut offset = 0;
+    for end in memchr::memchr_iter(b'\n', &text).chain(std::iter::once(text.len())) {
+        let line = &text[offset..end];
+        offset = end + 1;
+        // LLVM trims only its six ASCII whitespace bytes. Unicode whitespace
+        // and invalid UTF-8 remain part of the exact output-section identity.
+        let space = |byte: &u8| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c);
+        let start = line
+            .iter()
+            .position(|byte| !space(byte))
+            .unwrap_or(line.len());
+        let end = line
+            .iter()
+            .rposition(|byte| !space(byte))
+            .map_or(start, |i| i + 1);
+        let line = &line[start..end];
+        if line.is_empty() {
+            continue;
+        }
+        // An internal literal space starts a suffix; an internal tab does not.
+        let name = line[..memchr::memchr(b' ', line).unwrap_or(line.len())].to_vec();
         if names.contains(&name) {
             warnings.push(format!(
                 "duplicate section '{}' in section layout file, ignoring",

@@ -2794,3 +2794,80 @@ fn vfs_overlays_resolve_inputs_and_default_libraries_as_lld_link_does() {
         assert_runs_42(&image);
     }
 }
+
+/// Section layout records use byte identities, including non-UTF-8, while
+/// LLVM's ASCII padding and literal-space suffix rules remain unchanged.
+#[test]
+fn section_layout_byte_identities_match_lld_after_file_edits() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let source = t.path("layout-bytes.s");
+    fs::write(&source, ".section .text,\"xr\"\n.globl entry\nentry: ret\n.section .foo,\"dr\"\n.long 11\n.section .bar,\"dr\"\n.long 22\n").unwrap();
+    let object = t.path("layout-bytes.obj");
+    run(Command::new("clang")
+        .args(["--target=x86_64-pc-windows-msvc", "-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object));
+    let mut cases = Vec::new();
+    for padding in ["\u{a0}", "\u{2003}", "\u{3000}", "\u{85}"] {
+        cases.push(format!("{padding}.bar\n.foo\n").into_bytes());
+        cases.push(format!(".bar{padding}\n.foo\n").into_bytes());
+    }
+    cases.push(b".bar\xff\n.foo\n".to_vec());
+    for padding in [b" ".as_slice(), b"\t", b"\x0b", b"\x0c", b"\r", b""] {
+        cases.push([padding, b".bar", padding, b"\n.foo\n"].concat());
+    }
+    cases.extend([
+        b".bar suffix\n.foo\n".to_vec(),
+        b".bar\tsuffix\n.foo\n".to_vec(),
+        b".bar\n.bar\n.foo\n".to_vec(),
+    ]);
+    let layout_path = t.path("edited.layout");
+    let section_records = |image: &Path| {
+        let bytes = fs::read(image).unwrap();
+        let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
+        let u32_at = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let pe = u32_at(0x3c);
+        let start = pe + 24 + u16_at(pe + 20);
+        (0..u16_at(pe + 6))
+            .map(|index| {
+                let at = start + index * 40;
+                let name = bytes[at..at + 8].to_vec();
+                let size = u32_at(at + 8);
+                let rva = u32_at(at + 12);
+                let raw = u32_at(at + 20);
+                (name, rva, bytes[raw..raw + size].to_vec())
+            })
+            .collect::<Vec<_>>()
+    };
+    // Every link reuses the paths, exercising fresh reads after layout edits.
+    for contents in cases {
+        fs::write(&layout_path, &contents).unwrap();
+        let link = |mut command: Command, filename| {
+            let image = t.path(filename);
+            let output = command
+                .args([
+                    "/entry:entry",
+                    "/subsystem:console",
+                    "/nodefaultlib",
+                    "/opt:noref",
+                ])
+                .arg(&object)
+                .arg(format!("/sectionlayout:{}", layout_path.display()))
+                .arg(format!("/out:{}", image.display()))
+                .output()
+                .unwrap();
+            assert_ok(&output);
+            let warning = stderr(&output).contains("duplicate section '.bar'");
+            (section_records(&image), warning)
+        };
+        assert_eq!(
+            link(bald_as_lld_link(t.dir.path()), "layout-bald.exe"),
+            link(reference_lld(Flavor::LldLink), "layout-lld.exe"),
+            "layout {contents:?}"
+        );
+    }
+}

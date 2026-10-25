@@ -744,22 +744,25 @@ pub enum DefsymRhs {
 
 pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
     let text = s.trim_ascii();
-    let pair = if let Some(quoted) = text.strip_prefix('"') {
-        quoted.split_once('"').and_then(|(name, rest)| {
-            rest.trim_ascii_start()
-                .strip_prefix('=')
-                .map(|val| (name, val))
-        })
-    } else {
-        text.split_once('=')
-            .map(|(name, val)| (name.trim_ascii(), val))
-    };
-    let (name, val) =
-        pair.ok_or_else(|| anyhow::anyhow!("--defsym expects name=value, got `{s}`"))?;
-    let val = val.trim_ascii();
+    if matches!(text.as_bytes().first(), Some(b'"' | b'#' | 0x0b)) || text.starts_with("/*") {
+        let (name, val) = quoted_defsym_name(text, lld)?;
+        let val = val.trim_ascii();
+        if val.is_empty() {
+            bail!("--defsym expects name=value, got `{s}`");
+        }
+        return Ok((name, defsym_rhs(val, lld)));
+    }
+    let (name, val) = text
+        .split_once('=')
+        .ok_or_else(|| anyhow::anyhow!("--defsym expects name=value, got `{s}`"))?;
+    let (name, val) = (name.trim_ascii(), val.trim_ascii());
     if name.is_empty() || val.is_empty() {
         bail!("--defsym expects name=value, got `{s}`");
     }
+    Ok((name.to_owned(), defsym_rhs(val, lld)))
+}
+
+fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
     // Plain integers and bare names, which is what nearly every --defsym
     // is, keep their direct paths; the rest is parsed and evaluated as a
     // script assignment once the command line is read.
@@ -776,7 +779,7 @@ pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
     } else {
         parse_u64(val)
     };
-    let rhs = match number {
+    match number {
         Ok(n) => DefsymRhs::Abs(n),
         // `SIZEOF_HEADERS` is a keyword even standing alone, as in GNU ld.
         Err(_)
@@ -787,8 +790,29 @@ pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
             DefsymRhs::Alias(val.to_string())
         }
         Err(_) => DefsymRhs::Expr(val.to_string()),
+    }
+}
+
+#[cold]
+fn quoted_defsym_name(text: &str, lld: bool) -> Result<(String, &str)> {
+    use bald_script_parse_state::{Parser, State};
+    let mut state = State {
+        lld,
+        ..State::default()
     };
-    Ok((name.to_string(), rhs))
+    let mut parser = Parser {
+        src: text.as_bytes(),
+        pos: 0,
+        st: &mut state,
+        load: None,
+        include_eof: false,
+        output_address: false,
+    };
+    let name = parser
+        .optional_statement_name()?
+        .ok_or_else(|| anyhow::anyhow!("--defsym expects an assignment name"))?;
+    parser.expect("=")?;
+    Ok((name, &text[parser.pos..]))
 }
 
 /// Record one `--defsym` on the state its kind of value belongs to.

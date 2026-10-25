@@ -198,28 +198,36 @@ pub fn call_graph_file(
     optimization: &mut OptimizationState,
 ) -> Result<()> {
     common.aux_files.push(path.into());
-    let text = std::fs::read_to_string(bald_chroot::resolve(
+    let text = std::fs::read(bald_chroot::resolve(
         common.chroot.as_deref(),
         path.as_ref(),
     ))
     .with_context(|| format!("cannot read {path}"))?;
-    common.aux_hash = common.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
-    for (n, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
+    common.aux_hash = common.aux_hash.rotate_left(5) ^ fnv1a(&text);
+    for (n, line) in text.split(|&byte| byte == b'\n').enumerate() {
+        let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
+        let start = line.iter().position(|b| !space(b)).unwrap_or(line.len());
+        let line = &line[start..];
+        let end = line.iter().rposition(|b| !space(b)).map_or(0, |i| i + 1);
+        let line = &line[..end];
+        if line.is_empty() || line.starts_with(b"#") {
             continue;
         }
-        let mut parts = line.split_whitespace();
-        match (parts.next(), parts.next(), parts.next()) {
-            (Some(from), Some(to), Some(count)) => {
-                let weight = count
-                    .parse::<u64>()
-                    .map_err(|e| anyhow::anyhow!("{path}:{}: bad count {count:?}: {e}", n + 1))?;
+        let mut parts = line.split(|&byte| byte == b' ');
+        match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(from), Some(to), Some(count), None) if !from.is_empty() && !to.is_empty() => {
+                let weight = profile_count(count).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "{path}:{}: bad count {:?}",
+                        n + 1,
+                        String::from_utf8_lossy(count)
+                    )
+                })?;
                 optimization
                     .call_graph_order
                     .push(bald_call_graph_types::NamedCallGraphEdge::new(
-                        from.to_string(),
-                        to.to_string(),
+                        from.to_vec(),
+                        to.to_vec(),
                         weight,
                     ));
             }
@@ -227,4 +235,41 @@ pub fn call_graph_file(
         }
     }
     Ok(())
+}
+
+// LLVM StringRef::getAsInteger(0): radix prefixes, unsigned digits and checked overflow.
+fn profile_count(mut bytes: &[u8]) -> Option<u64> {
+    let radix = if let Some(rest) = bytes
+        .strip_prefix(b"0x")
+        .or_else(|| bytes.strip_prefix(b"0X"))
+    {
+        bytes = rest;
+        16
+    } else if let Some(rest) = bytes
+        .strip_prefix(b"0b")
+        .or_else(|| bytes.strip_prefix(b"0B"))
+    {
+        bytes = rest;
+        2
+    } else if let Some(rest) = bytes.strip_prefix(b"0o") {
+        bytes = rest;
+        8
+    } else if bytes.starts_with(b"0") {
+        8
+    } else {
+        10
+    };
+    if bytes.is_empty() {
+        return None;
+    }
+    bytes.iter().try_fold(0u64, |value, &byte| {
+        let digit = match byte {
+            b'0'..=b'9' => u64::from(byte - b'0'),
+            b'a'..=b'f' => u64::from(byte - b'a' + 10),
+            b'A'..=b'F' => u64::from(byte - b'A' + 10),
+            _ => return None,
+        };
+        (digit < radix).then_some(())?;
+        value.checked_mul(radix)?.checked_add(digit)
+    })
 }

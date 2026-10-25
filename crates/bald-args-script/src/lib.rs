@@ -58,33 +58,39 @@ pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
     format!("{{ global: {} local: *; }};", quoted.collect::<String>())
 }
 
+/// Read LLD line-based symbol/section lists, or GNU retain-file tokens.
 pub fn read_symbol_list(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,
     path: &str,
     aux_hash: &mut u64,
+    gnu_tokens: bool,
 ) -> Result<Vec<Vec<u8>>> {
     aux_files.push(path.into());
-    let text = std::fs::read(chroot(root, path))
-        .with_context(|| format!("reading --retain-symbols-file {path}"))?;
+    let text =
+        std::fs::read(chroot(root, path)).with_context(|| format!("reading symbol list {path}"))?;
     // The null-link fast path must relink when the content changes.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&text);
+    let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
+    if gnu_tokens {
+        return Ok(text
+            .split(space)
+            .filter(|name| !name.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect());
+    }
     Ok(text
         .split(|&b| b == b'\n')
-        // A `#` comment is lld's convention for the ordering file, and a
-        // symbol name never starts with one.
-        .filter(|line| !line.trim_ascii_start().starts_with(b"#"))
         .map(|line| {
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
             line.iter()
-                .position(|b| !b.is_ascii_whitespace())
+                .position(|b| !space(b))
                 .map_or(&line[..0], |start| {
-                    let end = line.iter().rposition(|b| !b.is_ascii_whitespace()).unwrap();
+                    let end = line.iter().rposition(|b| !space(b)).unwrap();
                     &line[start..=end]
                 })
-                .to_vec()
         })
-        .filter(|name| !name.is_empty())
+        .filter(|name| !name.is_empty() && !name.starts_with(b"#"))
+        .map(<[u8]>::to_vec)
         .collect())
 }
 
@@ -100,8 +106,10 @@ pub fn read_remap_file(
         .with_context(|| format!("cannot read {path}"))?;
     *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
     for line in text.lines() {
-        let line = line.split('#').next().unwrap_or("").trim();
-        if !line.is_empty() {
+        // LLD trims ASCII separators and recognizes only whole-line comments.
+        // Hashes and Unicode whitespace within a rule are filename bytes.
+        let line = line.trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+        if !line.is_empty() && !line.starts_with('#') {
             rules.push(parse_remap_rule(line)?);
         }
     }
