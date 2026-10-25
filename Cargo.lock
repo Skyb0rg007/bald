@@ -11958,13 +11958,17 @@ dependencies = [
 name = "bald-wasm-gc-graph"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-incremental-graph",
+ "bald-input-cache-state",
+ "bald-input-storage",
  "bald-relink-reuse",
  "bald-wasm-definitions",
  "bald-wasm-gc-reuse",
  "bald-wasm-object",
  "bald-wasm-resolution",
  "bald-wasm-values",
+ "tempfile",
 ]
 
 [[package]]

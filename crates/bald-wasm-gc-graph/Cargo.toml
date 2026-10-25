@@ -16,3 +16,9 @@ bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-values = { path = "../bald-wasm-values" }
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-env = { path = "../bald-env" }
+tempfile.workspace = true
