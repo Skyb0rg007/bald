@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 serde_json = "1"
 bald-parallel-write = { path = "../bald-parallel-write" }
@@ -29,4 +30,8 @@ harness = false
 
 [[bench]]
 name = "retained"
+harness = false
+
+[[bench]]
+name = "folds"
 harness = false

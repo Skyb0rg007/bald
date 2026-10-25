@@ -4,6 +4,15 @@ use bald_relink_reuse::Session;
 use rustc_hash::FxHashMap;
 use std::hash::Hash;
 
+#[inline]
+fn decode(bytes: &[u8]) -> Option<Vec<[usize; 4]>> {
+    if bytes.first() == Some(&b'B') {
+        bald_cache_codec::indices::decode(bytes)
+    } else {
+        serde_json::from_slice(bytes).ok()
+    }
+}
+
 pub fn reuse<I: Copy + Eq + Hash>(
     session: Option<&Session>,
     key: [u8; 16],
@@ -14,7 +23,7 @@ pub fn reuse<I: Copy + Eq + Hash>(
 ) -> FxHashMap<I, I> {
     if let Some(session) = session
         && let Some(bytes) = session.probe_plan("icf", key)
-        && let Ok(rows) = serde_json::from_slice::<Vec<[usize; 4]>>(&bytes)
+        && let Some(rows) = decode(&bytes)
         && rows.iter().all(|&[a, b, c, d]| valid(a, b) && valid(c, d))
     {
         let result = rows
@@ -36,7 +45,15 @@ pub fn reuse<I: Copy + Eq + Hash>(
             })
             .collect();
         rows.sort_unstable();
-        if let Ok(bytes) = serde_json::to_vec(&rows) {
+        // Preserve the tiny JSON representation and avoid a serializer
+        // allocation for an empty map. Larger maps use bounded varints.
+        if rows.is_empty() {
+            session.record(key, b"[]");
+        } else if rows.len() < 4 {
+            if let Ok(bytes) = serde_json::to_vec(&rows) {
+                session.record(key, &bytes);
+            }
+        } else if let Some(bytes) = bald_cache_codec::indices::encode(&rows) {
             session.record(key, &bytes);
         }
     }

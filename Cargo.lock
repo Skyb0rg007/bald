@@ -719,6 +719,7 @@ name = "bald-cache-codec"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "bald-binary-write",
 ]
 
 [[package]]
@@ -2229,6 +2230,7 @@ dependencies = [
 name = "bald-icf-partition"
 version = "1.0.0"
 dependencies = [
+ "bald-cache-codec",
  "bald-env",
  "bald-input-cache-state",
  "bald-input-storage",
