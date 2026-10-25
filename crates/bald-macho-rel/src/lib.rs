@@ -51,8 +51,8 @@ use bald_macho_rel_symbols::{
 /// `-r` then makes static (bar `-keep_private_externs`), as ld64 -r does.
 pub fn hide_unexported(
     objects: &mut [MachoObject],
-    exported: Option<&[String]>,
-    unexported: Option<&[String]>,
+    exported: Option<&[Vec<u8>]>,
+    unexported: Option<&[Vec<u8>]>,
 ) {
     if exported.is_none() && unexported.is_none() {
         return;

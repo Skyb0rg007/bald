@@ -44,8 +44,8 @@ pub struct EmitSymbolOptions<'a> {
     pub discard_locals: bool,
     pub debug_map: bool,
     pub ast_paths: &'a [String],
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub exported: Option<&'a [Vec<u8>]>,
+    pub unexported: Option<&'a [Vec<u8>]>,
     pub aliases: &'a [(String, String)],
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,

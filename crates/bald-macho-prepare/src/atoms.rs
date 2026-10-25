@@ -23,8 +23,8 @@ pub struct AtomOptions<'a> {
     pub why_live: &'a [String],
     /// `-u`: names dead stripping keeps.
     pub undefined: &'a [String],
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub exported: Option<&'a [Vec<u8>]>,
+    pub unexported: Option<&'a [Vec<u8>]>,
     /// `-order_file` given: symbols are placed one by one.
     pub ordered: bool,
     /// `--incremental`: every symbol gets its own atom, and so its own

@@ -161,7 +161,11 @@ impl StarGlob {
 /// Match one pattern string without building a [`Pattern`]: a name with no
 /// metacharacter compares directly, anything else runs the glob matcher.
 pub fn matches_glob(pattern: &str, name: &[u8]) -> bool {
-    let pattern = pattern.as_bytes();
+    matches_glob_bytes(pattern.as_bytes(), name)
+}
+
+/// Match a raw byte pattern without requiring UTF-8.
+pub fn matches_glob_bytes(pattern: &[u8], name: &[u8]) -> bool {
     if pattern
         .iter()
         .any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\'))

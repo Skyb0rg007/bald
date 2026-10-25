@@ -74,7 +74,7 @@ pub fn link<'link>(
             let name = std::str::from_utf8(object.sym_name(symbol))
                 .context("non-UTF-8 indirect alias name is unsupported")?;
             if symbol.is_private_ext() {
-                hidden_aliases.push(name.to_owned());
+                hidden_aliases.push(name.as_bytes().to_vec());
             }
             aliases.push((target.to_owned(), name.to_owned()));
         }

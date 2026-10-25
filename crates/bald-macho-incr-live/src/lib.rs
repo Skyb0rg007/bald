@@ -13,6 +13,9 @@ use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+/// Export and hide policy used when rebuilding patch liveness.
+pub type Visibility<'a> = (Option<&'a [Vec<u8>]>, Option<&'a [Vec<u8>]>);
+
 /// Each atom's defined symbols, by index, in symbol-table order.
 pub fn atom_symbols(object: &MachoObject) -> Vec<Vec<usize>> {
     let mut by_atom = vec![Vec::new(); object.sections.len()];
@@ -86,7 +89,7 @@ pub fn live_atoms(
     old: &[usize],
     dead_strip: bool,
     keep_all_globals: bool,
-    (exported, unexported): (Option<&[String]>, Option<&[String]>),
+    (exported, unexported): Visibility<'_>,
     weak: &FxHashSet<NameId>,
 ) -> Vec<Vec<bool>> {
     if !dead_strip {

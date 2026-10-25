@@ -32,11 +32,11 @@ pub struct MachoArgs {
     pub aliases: Vec<(String, String)>,
     pub segprot: Vec<(String, i32, i32)>,
     pub sectalign: Vec<(String, String, u32)>,
-    pub order_file: Option<Vec<String>>,
-    pub unexported_symbols: Option<Vec<String>>,
+    pub order_file: Option<Vec<Vec<u8>>>,
+    pub unexported_symbols: Option<Vec<Vec<u8>>>,
     /// `-reexported_symbols_list`: patterns of dylib symbols a dylib
     /// re-exports through its export trie.
-    pub reexported_symbols: Option<Vec<String>>,
+    pub reexported_symbols: Option<Vec<Vec<u8>>>,
     pub headerpad: Option<u64>,
     pub headerpad_max: bool,
     /// SDK root used to re-root ld64 search paths.
@@ -56,7 +56,7 @@ pub struct MachoArgs {
     /// `-deduplicate` / `-no_deduplicate`, when given.
     pub deduplicate: Option<bool>,
     pub ignore_optimization_hints: bool,
-    pub exported_symbols: Option<Vec<String>>,
+    pub exported_symbols: Option<Vec<Vec<u8>>>,
     /// `-why_load`: report the symbol that selected each archive member.
     pub why_load: bool,
     /// `-demangle`: render C++ symbol names readably in diagnostics.
@@ -135,7 +135,7 @@ pub struct MachoArgs {
     pub sub_reexports: Vec<(String, bool)>,
     /// `-non_global_symbols_no_strip_list` (true: keep only these locals) or
     /// `-non_global_symbols_strip_list` (false: drop these).
-    pub local_symbols: Option<(bool, Vec<String>)>,
+    pub local_symbols: Option<(bool, Vec<Vec<u8>>)>,
     /// `-ignore_auto_link`: no library an object's LC_LINKER_OPTION names.
     pub ignore_auto_link: bool,
     /// `--ignore-auto-link-option`: libraries and frameworks not auto-linked.
@@ -350,6 +350,17 @@ pub enum Commons {
 }
 
 impl MachoArgs {
+    /// Resolve architecture qualifiers after input target inference.
+    pub fn selected_order(&self, arm64: bool) -> Option<Vec<Vec<u8>>> {
+        let arch = if arm64 { "arm64" } else { "x86_64" };
+        self.order_file.as_ref().map(|lines| {
+            lines
+                .iter()
+                .filter_map(|line| order_file_symbol(line, arch).map(<[u8]>::to_vec))
+                .collect()
+        })
+    }
+
     /// Borrow the snapshot in the common case, copying only to append empty sections.
     pub fn created_sections(&self) -> std::borrow::Cow<'_, [(String, String, Vec<u8>)]> {
         if self.empty_sections.is_empty() {
@@ -374,27 +385,26 @@ impl MachoArgs {
 /// architecture prefix (`arm64:`) drops the line for any other `-arch`, and
 /// an object prefix (`foo.o:`, `libx.a(foo.o):`) is skipped. Only those
 /// prefixes are, so a colon in a name like `-[Foo setBar:]` stays.
-pub fn order_file_symbol<'a>(line: &'a str, arch: &str) -> Option<&'a str> {
-    // The CPU type each architecture name selects.
-    fn cpu(name: &str) -> Option<&str> {
+pub fn order_file_symbol<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
+    fn cpu(name: &[u8]) -> Option<&[u8]> {
         match name {
-            "arm64" | "arm64e" => Some("arm64"),
-            "x86_64" | "x86_64h" => Some("x86_64"),
-            "ppc" | "ppc64" | "i386" | "armv7" => Some(name),
+            b"arm64" | b"arm64e" => Some(b"arm64"),
+            b"x86_64" | b"x86_64h" => Some(b"x86_64"),
+            b"ppc" | b"ppc64" | b"i386" | b"armv7" => Some(name),
             _ => None,
         }
     }
     let mut line = line.trim_ascii();
-    if let Some((prefix, rest)) = line.split_once(':')
-        && let Some(prefix) = cpu(prefix)
+    if let Some(at) = line.iter().position(|&byte| byte == b':')
+        && let Some(prefix) = cpu(&line[..at])
     {
-        if cpu(arch).unwrap_or(arch) != prefix {
+        if cpu(arch.as_bytes()).unwrap_or(arch.as_bytes()) != prefix {
             return None;
         }
-        line = rest;
+        line = &line[at + 1..];
     }
-    for end in [".o:", ".o):"] {
-        if let Some(at) = line.find(end) {
+    for end in [b".o:".as_slice(), b".o):"] {
+        if let Some(at) = line.windows(end.len()).position(|part| part == end) {
             line = &line[at + end.len()..];
             break;
         }

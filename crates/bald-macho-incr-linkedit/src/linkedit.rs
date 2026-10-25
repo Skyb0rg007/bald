@@ -31,8 +31,8 @@ pub struct SymbolOptions<'a> {
     pub header_symbol: &'static [u8],
     pub discard_locals: bool,
     pub debug_map: bool,
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub exported: Option<&'a [Vec<u8>]>,
+    pub unexported: Option<&'a [Vec<u8>]>,
     /// `-alias` pairs, (real name, alias).
     pub aliases: &'a [(String, String)],
 }

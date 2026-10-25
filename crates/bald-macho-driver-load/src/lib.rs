@@ -88,8 +88,8 @@ pub fn load<'link>(
             .exported_symbols
             .iter()
             .flatten()
-            .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
-            .map(|name| name.as_bytes()),
+            .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
+            .map(|name| name.as_slice()),
     );
     run_lto(input_context, &mut state, &request, &roots, phase)?;
     // LTO selection takes members out; its links are left unshadowed.

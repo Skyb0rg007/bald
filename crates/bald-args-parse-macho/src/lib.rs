@@ -203,7 +203,9 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // The same pairs from a file, one `<symbol> <alias>` per line.
         "-alias_list" => {
             for line in read_name_list(state.common, arg, next(arg)?, 15)? {
-                let mut fields = line.split_whitespace();
+                let line = std::str::from_utf8(&line)
+                    .context("non-UTF-8 alias-list names are unsupported")?;
+                let mut fields = line.split_ascii_whitespace();
                 let (Some(real), Some(alias), None) = (fields.next(), fields.next(), fields.next())
                 else {
                     bail!("-alias_list: expected `<symbol> <alias>`, got `{line}`");
@@ -271,12 +273,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-ignore_optimization_hints" => state.macho.ignore_optimization_hints = true,
         "-rpath" | "--rpath" => state.common.rpath.push(next(arg)?.to_string()),
         // One name at a time, the same lists as the `_list` files.
-        "-exported_symbol" => {
-            (state.macho.exported_symbols.get_or_insert_default()).push(next(arg)?.to_string())
-        }
-        "-unexported_symbol" => {
-            (state.macho.unexported_symbols.get_or_insert_default()).push(next(arg)?.to_string())
-        }
+        "-exported_symbol" => (state.macho.exported_symbols.get_or_insert_default())
+            .push(next(arg)?.as_bytes().to_vec()),
+        "-unexported_symbol" => (state.macho.unexported_symbols.get_or_insert_default())
+            .push(next(arg)?.as_bytes().to_vec()),
         // The pre-LC_BUILD_VERSION spellings of the deployment target,
         // which clang's Darwin driver passes when it does not know the
         // linker takes -platform_version, as on non-Apple hosts. With no
@@ -405,15 +405,19 @@ fn read_name_list(
     option: &str,
     path: &str,
     rotate: u32,
-) -> Result<Vec<String>> {
+) -> Result<Vec<Vec<u8>>> {
     common.aux_files.push(path.into());
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("cannot read {option} {path}"))?;
-    common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(text.as_bytes());
+    let text = std::fs::read(path).with_context(|| format!("cannot read {option} {path}"))?;
+    common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(&text);
     Ok(text
-        .lines()
-        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .split(|&b| b == b'\n')
+        .map(|l| {
+            l.split(|&b| b == b'#')
+                .next()
+                .unwrap_or_default()
+                .trim_ascii()
+        })
         .filter(|l| !l.is_empty())
-        .map(str::to_string)
+        .map(<[u8]>::to_vec)
         .collect())
 }

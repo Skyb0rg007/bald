@@ -53,28 +53,34 @@ pub(crate) fn plan<'a>(
                 .get(&canonical(id))
                 .is_some_and(|ordinal| ordinal.raw() > 0)
     };
-    let plain = |patterns: Option<&'a [String]>| {
+    let plain = |patterns: Option<&'a [Vec<u8>]>| {
         (patterns.into_iter().flatten())
-            .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
+            .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
     };
     for name in plain(reexported) {
-        match names.find(name.as_bytes()) {
+        match names.find(name.as_slice()) {
             Some(id) if from_dylib(&id) => {}
             Some(id) if globals.contains_key(&id) => {
                 let from = match globals[&id] {
                     Def::Section { obj, .. } => objects[obj.index()].name.as_str(),
                     _ => "the linker",
                 };
-                bail!("requested re-export symbol {name} is not from a dylib, but from {from}");
+                bail!(
+                    "requested re-export symbol {} is not from a dylib, but from {from}",
+                    String::from_utf8_lossy(name)
+                );
             }
-            _ => bail!("undefined symbol {name}, referenced from -reexported_symbols_list"),
+            _ => bail!(
+                "undefined symbol {}, referenced from -reexported_symbols_list",
+                String::from_utf8_lossy(name)
+            ),
         }
     }
-    let listed = (opts.undefined.iter())
-        .chain(plain(opts.exported_symbols))
-        .chain(plain(reexported));
+    let listed = (opts.undefined.iter().map(String::as_bytes))
+        .chain(plain(opts.exported_symbols).map(Vec::as_slice))
+        .chain(plain(reexported).map(Vec::as_slice));
     for name in listed {
-        if let Some(id) = names.find(name.as_bytes()).filter(from_dylib) {
+        if let Some(id) = names.find(name).filter(from_dylib) {
             imports.insert(canonical(&id));
         }
     }
@@ -88,7 +94,7 @@ pub(crate) fn plan<'a>(
         .into_iter()
         .chain(opts.exported_symbols)
         .flatten()
-        .any(|name| name.bytes().any(|byte| b"*?[".contains(&byte)))
+        .any(|name| name.iter().any(|byte| b"*?[".contains(byte)))
     {
         for id in import_ordinal.keys().filter(|id| from_dylib(id)) {
             let name = &names[*id];

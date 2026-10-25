@@ -19,8 +19,8 @@ pub struct Request<'a> {
     pub trie: &'a [u8],
     pub mini: &'a Mini,
     pub state: &'a StateView<'a>,
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub exported: Option<&'a [Vec<u8>]>,
+    pub unexported: Option<&'a [Vec<u8>]>,
     /// `-alias` pairs, (real name, alias).
     pub aliases: &'a [(String, String)],
     pub base: u64,

@@ -266,22 +266,10 @@ fn link_inner(
                 let entries = entry
                     .map(|entry| bald_macho_core::entry_candidates(entry, static_executable))
                     .unwrap_or_default();
-                let required: Vec<&str> = entries
-                    .iter()
-                    .map(String::as_str)
-                    .chain(init)
-                    .chain(undefined.iter().map(String::as_str))
-                    .chain(
-                        macho_args
-                            .exported_symbols
-                            .iter()
-                            .flatten()
-                            .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
-                            .map(String::as_str),
-                    )
-                    .chain(macho_args.aliases.iter().map(|(real, _)| real.as_str()))
-                    .collect();
+                let (required, raw_roots) =
+                    bald_macho_driver_ld64::patch_roots(&entries, init, undefined, macho_args);
                 let patched = if incremental
+                    && !raw_roots
                     && map_file.is_none()
                     && macho_args.commons == bald_args_macho::Commons::IgnoreDylibs
                 {
@@ -509,18 +497,29 @@ fn link_inner(
         min_os: macho_args.platform_version.1,
         export_patterns: &(macho_args.exported_symbols.iter().flatten())
             .chain(macho_args.reexported_symbols.iter().flatten())
-            .filter(|name| name.bytes().any(|byte| b"*?[".contains(&byte)))
+            .filter(|name| name.iter().any(|byte| b"*?[".contains(byte)))
             .cloned()
             .collect::<Vec<_>>(),
         syslibroot: &macho_args.syslibroot,
         executable: (!shared && !macho_args.bundle).then_some(output),
         implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
         // Names the command line needs from a dylib if no object does.
-        roots: &(undefined.iter())
-            .chain(macho_args.exported_symbols.iter().flatten())
-            .chain(macho_args.reexported_symbols.iter().flatten())
-            .chain(macho_args.aliases.iter().map(|(real, _)| real))
-            .map(String::as_bytes)
+        roots: &(undefined.iter().map(String::as_bytes))
+            .chain(
+                macho_args
+                    .exported_symbols
+                    .iter()
+                    .flatten()
+                    .map(Vec::as_slice),
+            )
+            .chain(
+                macho_args
+                    .reexported_symbols
+                    .iter()
+                    .flatten()
+                    .map(Vec::as_slice),
+            )
+            .chain(macho_args.aliases.iter().map(|(real, _)| real.as_bytes()))
             .chain(bald_macho_driver_ld64::common_roots(
                 macho_args.commons,
                 &objects,
@@ -629,18 +628,7 @@ fn link_inner(
         || macho_args.warn_duplicate_libraries
         || macho_args.oso_prefix.is_some()
         || !macho_args.why_live.is_empty();
-    // Select after input inference and all -arch overrides have settled.
-    let order_file = macho_args.order_file.as_ref().map(|lines| {
-        let arch = if target_cputype == bald_macho_types::CPU_TYPE_ARM64 {
-            "arm64"
-        } else {
-            "x86_64"
-        };
-        lines
-            .iter()
-            .filter_map(|line| bald_args_macho::order_file_symbol(line, arch).map(str::to_string))
-            .collect::<Vec<_>>()
-    });
+    let order_file = macho_args.selected_order(target_cputype == bald_macho_types::CPU_TYPE_ARM64);
     let mut options = MachoOpts {
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),
         #[cfg(unix)]

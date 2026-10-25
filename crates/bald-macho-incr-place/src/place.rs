@@ -121,7 +121,7 @@ pub fn prepare(
     removed: &[usize],
     linker_held: &(dyn Fn(&str) -> bool + Sync),
     required: &(dyn Fn(&str) -> bool + Sync),
-    visibility: (Option<&[String]>, Option<&[String]>),
+    visibility: bald_macho_incr_live::Visibility<'_>,
 ) -> Result<Mini, Refusal> {
     let mut objects = parsed;
     if objects

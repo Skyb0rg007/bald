@@ -20,8 +20,8 @@ pub struct ExportInputs<'a, 'image> {
     pub common_symbols: &'a [CommonSymbol],
     pub names: &'a NameTable<'a>,
     pub aliases: &'a [(String, String)],
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub exported: Option<&'a [Vec<u8>]>,
+    pub unexported: Option<&'a [Vec<u8>]>,
     /// Names linked dylibs export as weak definitions.
     pub dylib_weak_exports: &'a FxHashSet<&'a [u8]>,
     pub mode: OutputMode,
@@ -242,8 +242,8 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
 
 fn filter_exports(
     exports: &mut Vec<Export<'_>>,
-    exported: Option<&[String]>,
-    unexported: Option<&[String]>,
+    exported: Option<&[Vec<u8>]>,
+    unexported: Option<&[Vec<u8>]>,
 ) {
     if let Some(patterns) = exported {
         exports.retain(|export| matches_symbol_pattern(export.name, patterns));
@@ -260,8 +260,8 @@ pub struct WeakDefinitionInputs<'a> {
     pub object_names: &'a ObjectNames,
     pub names: &'a NameTable<'a>,
     pub aliases: &'a [(String, String)],
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub exported: Option<&'a [Vec<u8>]>,
+    pub unexported: Option<&'a [Vec<u8>]>,
     /// Names linked dylibs export as weak definitions.
     pub dylib_weak_exports: &'a FxHashSet<&'a [u8]>,
     pub mode: OutputMode,

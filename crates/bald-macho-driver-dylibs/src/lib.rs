@@ -25,7 +25,7 @@ pub struct DylibRequest<'a, 'link> {
     pub platform: u32,
     /// The minimum OS version, packed: what `$ld$` directives match.
     pub min_os: u32,
-    pub export_patterns: &'a [String],
+    pub export_patterns: &'a [Vec<u8>],
     pub syslibroot: &'a Option<PathBuf>,
     /// The output, when it is an executable: what `@executable_path` in a
     /// re-exported library's install name names.
@@ -451,7 +451,7 @@ fn keep_imported_exports(
     is_stub: &[bool],
     (objects, roots): (&[MachoObject], &[&[u8]]),
     subtract_definitions: bool,
-    patterns: &[String],
+    patterns: &[Vec<u8>],
 ) {
     const IMPORTED: u8 = 1;
     const DEFINED: u8 = 2;

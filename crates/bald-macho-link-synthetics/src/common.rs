@@ -39,16 +39,16 @@ impl Symbol {
 pub struct Visibility<'a> {
     pub local: bool,
     pub discard_locals: bool,
-    pub local_symbols: Option<(bool, &'a [String])>,
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub local_symbols: Option<(bool, &'a [Vec<u8>])>,
+    pub exported: Option<&'a [Vec<u8>]>,
+    pub unexported: Option<&'a [Vec<u8>]>,
 }
 
 #[inline]
 pub fn is_exported(
     name: &[u8],
-    exported: Option<&[String]>,
-    unexported: Option<&[String]>,
+    exported: Option<&[Vec<u8>]>,
+    unexported: Option<&[Vec<u8>]>,
 ) -> bool {
     unexported.is_none_or(|patterns| !matches_symbol_pattern(name, patterns))
         && exported.is_none_or(|patterns| matches_symbol_pattern(name, patterns))
