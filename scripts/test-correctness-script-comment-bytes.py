@@ -27,14 +27,17 @@ class Comments(Audit):
                         source.write_bytes(contents)
                     version.write_bytes(padding + b'\nV { global: _start; local: *; };\n')
                     dynamic.write_bytes(padding + b'\n{ _start; };\n')
-                    flags = ['-T', source, '--version-script', version, '--dynamic-list', dynamic]
+                    flags = ['--section-start=.text=0x400000', '-T', source, '--version-script', version, '--dynamic-list', dynamic]
                     reference, ref = self.link(flavor, [], flags, output='reference', reference=True)
                     self.assertEqual(reference.returncode, 0, reference.stderr)
                     image, _ = self.compare(flavor, [], flags)
                     self.assertEqual(self.tool([image]).returncode, 11)
+                    self.assertEqual(self.tool([ref]).returncode, 11)
                     left, right = Elf(image), Elf(ref)
-                    self.assertEqual(left.section_bytes(left.sections['.text']),
-                                     right.section_bytes(right.sections['.text']))
+                    left_code = left.bytes_at(left.symbols()['_start'][0], 12)
+                    right_code = right.bytes_at(right.symbols()['_start'][0], 12)
+                    self.assertEqual(left_code, bytes.fromhex('bf0b000000b83c0000000f05'))
+                    self.assertEqual(left_code, right_code)
 
 
 if __name__ == '__main__':
