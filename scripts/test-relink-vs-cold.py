@@ -3,11 +3,27 @@
 from pathlib import Path
 import runpy
 import unittest
+import random
+from collections import Counter
 
-summarize = runpy.run_path(str(Path(__file__).with_name("bench-relink-vs-cold.py")))["summarize"]
+module = runpy.run_path(str(Path(__file__).with_name("bench-relink-vs-cold.py")))
+
+summarize = module["summarize"]
+round_orders = module["round_orders"]
 
 
 class CrossoverTests(unittest.TestCase):
+    def test_complete_blocks_balance_positions_and_predecessors(self):
+        for count in [2, 3, 4, 6]:
+            rounds = count if count % 2 == 0 else count * 2
+            orders = round_orders(list(range(count)), rounds, random.Random(1749))
+            expected = rounds // count
+            positions = Counter((i, role) for order in orders for i, role in enumerate(order))
+            self.assertEqual(set(positions.values()), {expected})
+            predecessors = Counter((a, b) for order in orders for a, b in zip(order, order[1:]))
+            self.assertEqual(len(predecessors), count * (count - 1))
+            self.assertEqual(set(predecessors.values()), {expected})
+
     def test_existing_slow_path_cannot_hide_behind_baseline_parity(self):
         rows = [dict(case="edit", binary=binary, pair=pair, mode=mode,
                      wall_ms=milliseconds, cpu_ms=milliseconds)
