@@ -52,7 +52,7 @@ pub fn parse<'a>(
         skip_gnu_invalid(&mut parser, diagnostics);
     }
     let op = if !lld {
-        ["<<", ">>", "+", "-", "*", "&", "|", "^"]
+        ["<<", ">>", "+", "-", "*", "/", "&", "|", "^"]
             .into_iter()
             .find(|op| parser.eat(&format!("{op}=")))
     } else {

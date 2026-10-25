@@ -62,7 +62,7 @@ fn assignment_names_obey_script_token_boundaries() {
         for text in ["foo bar=42", "foo;bar=42", "foo\tbar=42"] {
             assert!(parse_one(program, text).is_err(), "{program}: {text}");
         }
-        for op in ["+", "-", "*", "&", "|", "<<", ">>", "^"] {
+        for op in ["+", "-", "*", " /", "&", "|", "<<", ">>", "^"] {
             let text = format!("foo{op}=3");
             assert_eq!(
                 parse_one(program, &text).is_ok(),

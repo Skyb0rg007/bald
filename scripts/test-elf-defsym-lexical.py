@@ -67,7 +67,7 @@ def main():
                     assert run([candidate, '--incremental', *opts, objects['foo'], '-o', w / 'warm-failure']).returncode != 0
                     assert (w / 'warm-failure').read_bytes() == previous
                     cases.append((program, joined, text, 'rejected'))
-            for op, expected in [('+', 13), ('-', 7), ('*', 30), ('&', 2), ('|', 11), ('<<', 80), ('>>', 1), ('^', 9)]:
+            for op, expected in [('+', 13), ('-', 7), ('*', 30), (' /', 3), ('&', 2), ('|', 11), ('<<', 80), ('>>', 1), ('^', 9)]:
                 for joined in [False, True]:
                     opts = ['--defsym=foo=10', '--defsym=foo' + op + '=3'] if joined else ['--defsym', 'foo=10', '--defsym', 'foo' + op + '=3']
                     for tool in [reference, candidate]:
