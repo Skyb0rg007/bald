@@ -574,7 +574,8 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     // when the scan would require hashing every fragment again here.
     #[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
     let long_compare = long_compare && hashed2 && SHARDS == LARGE_MERGE_SHARDS;
-    let compact_merge_radix = long_compare;
+    let compact_merge_radix = long_compare
+        && bald_performance_policy::merge::PRODUCTION.compact_radix(representative_frags);
     let estimate_tables = long_compare
         && bald_performance_policy::merge::PRODUCTION.estimate_cardinality(representative_frags);
     let initial_table_capacity: Vec<usize> = representative_frags_by_name

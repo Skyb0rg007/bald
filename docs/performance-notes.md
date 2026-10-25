@@ -486,3 +486,15 @@ latency on custom sections with one worker and fresh ext4 output; the adjusted
 upper change bound is −2.59%. Ordinary-object and A/A controls pass the 1%
 budget. Four-worker campaigns remain unqualified because their A/A parity
 checks fail. See [evidence and limits](../scripts/results/packed-name-cache-2026-10-25/README.md).
+
+## Whole links: medium debug-string merge strategy (2026-10-25)
+
+Medium merge populations now use the existing 128-bit hash deduplication path
+without also taking on giant-link cardinality sketches and compressed lookup
+maps. Thirty-two fixed independent-copy blocks on Ryzen 9 7950X3D confirm
+1.56% lower Rust-debug whole-link latency at four workers with fresh ext4
+output; the adjusted change interval is −2.46% to −0.86%. LLVM without GC and
+both A/A equivalence controls pass the 1% budget. All 14 development scorecard
+outputs remain correct and byte-identical. Rival screens favor Bald on the
+affected case, but no new canonical aggregate score is claimed. See
+[raw records, bounds and reproduction](../scripts/results/medium-merge-2026-10-25/README.md).
