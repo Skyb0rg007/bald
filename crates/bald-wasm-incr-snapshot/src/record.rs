@@ -252,7 +252,8 @@ pub fn record(
         })
         .collect();
     let mut by_name: HashMap<String, Placed> = (placed.into_iter())
-        .map(|placed| (placed.name.clone(), placed))
+        // The layout consumes the record but never reads its name again.
+        .map(|mut placed| (std::mem::take(&mut placed.name), placed))
         .collect();
     // Archive members' hashes are most of the work: one pass over their
     // bytes, spread over threads when there are many.
