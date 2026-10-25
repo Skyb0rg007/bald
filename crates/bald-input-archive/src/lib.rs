@@ -168,6 +168,11 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
         };
     }
 
+    let archive_path = thin.then(|| context.remap_path(Path::new(archive_name)));
+    let archive_parent = archive_path
+        .as_deref()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new("."));
     let one = |&(pos, size): &(usize, usize)| -> Result<Member<'link>> {
         let hdr = &data[pos..pos + 60];
         let body_start = pos
@@ -199,11 +204,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             // relative to the archive's directory. mmap_input_meta so the
             // member lands in the null-link ledger — thin members are real
             // files that can change independently of the archive's header.
-            let archive_path = context.remap_path(Path::new(archive_name));
-            let member_path = archive_path
-                .parent()
-                .unwrap_or_else(|| Path::new("."))
-                .join(&*name);
+            let member_path = archive_parent.join(&*name);
             let data = match nested_origin(&hdr[..16]) {
                 Some(origin) => nested_member(context, &member_path, origin, archive_name)?,
                 None => {
