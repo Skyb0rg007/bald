@@ -50,7 +50,11 @@ fn section_addresses_follow_the_selected_frontend_on_every_route() {
             }
         }
     }
-    assert!(accepted("ld", &["-Ttext="]));
+    for flag in ["-Ttext", "-Tdata", "-Tbss"] {
+        assert!(accepted("ld", &[&format!("{flag}=")]));
+        assert!(accepted("ld", &[flag, ""]));
+        assert!(!accepted("ld.lld", &[flag, ""]));
+    }
     for program in ["ld", "ld.lld"] {
         assert!(!accepted(program, &["--section-start=.text="]));
     }
