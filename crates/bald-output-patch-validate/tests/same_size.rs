@@ -44,7 +44,7 @@ fn plan(section: PatchSec) -> PatchPlan {
             branches_changed: false,
             symbol_sizes_changed: false,
             path: "input.o".into(),
-            data: vec![0x5a; 8],
+            data: vec![0x5a; 8].into(),
             input_size: 8,
             secs: vec![section],
             drifted: Vec::new(),
@@ -101,7 +101,7 @@ fn unplaced_sections_do_not_validate_unused_sizes_or_source_offsets() {
 #[test]
 fn gaps_validate_only_the_source_spans_they_copy() {
     let mut window = plan(section(mode(true, 0), Some(0)));
-    window.files[0].data.truncate(4);
+    window.files[0].data = window.files[0].data[..4].to_vec().into();
     assert_eq!(
         validate_patch_plan(&[0; 8], &window)
             .err()

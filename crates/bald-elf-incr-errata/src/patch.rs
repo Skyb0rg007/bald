@@ -152,7 +152,7 @@ pub fn prepare(
                     file.data.get(..usize::try_from(file.input_size).ok()?)?,
                 )?
             } else {
-                [("", file.data.as_slice())].into_iter().collect()
+                [("", &file.data[..])].into_iter().collect()
             };
             let mut mappings = std::collections::BTreeMap::new();
             for patch in &file.secs {

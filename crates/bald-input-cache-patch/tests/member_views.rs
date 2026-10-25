@@ -50,7 +50,7 @@ fn archive_selectors_use_each_members_own_path_names_flags_and_ids() {
             symbol_sizes_changed: false,
             path: "lib.a".into(),
             input_size: data.len() as u64,
-            data,
+            data: data.into(),
             secs: Vec::new(),
             drifted: Vec::new(),
             symsize_commits: Vec::new(),

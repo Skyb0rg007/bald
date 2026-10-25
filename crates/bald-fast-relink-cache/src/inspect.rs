@@ -3,7 +3,7 @@ use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_io::read_stable_patch_candidate;
-use bald_input_cache_patch::PatchFile;
+use bald_input_cache_patch::{InputBytes, PatchFile};
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, probe_hash};
 use bald_input_name::{MetadataIdentity, NoteTime};
 use bald_performance_policy::fast_relink::{InspectionRoute, PRODUCTION as FAST_RELINK_POLICY};
@@ -25,32 +25,6 @@ pub(crate) struct Reads {
     pub requires_patch_entry: bool,
     /// The most changed files the proof takes.
     pub max_files: usize,
-}
-
-/// A changed input's bytes: read into memory, or mapped.
-pub enum InputBytes {
-    Read(Vec<u8>),
-    Mapped(memmap2::Mmap),
-}
-
-impl std::ops::Deref for InputBytes {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        match self {
-            Self::Read(bytes) => bytes,
-            Self::Mapped(map) => map,
-        }
-    }
-}
-
-impl InputBytes {
-    /// The bytes for the rest of the process.
-    pub fn leak(self) -> &'static [u8] {
-        match self {
-            Self::Read(bytes) => bytes.leak(),
-            Self::Mapped(map) => Box::leak(Box::new(map)),
-        }
-    }
 }
 
 enum Inspected<P> {
@@ -91,8 +65,13 @@ fn read_candidate(
                 bald_input_cache_io::stat_path(std::path::Path::new(check.disk_path.as_ref()))?.1
             }
         };
-        let (data, time) = read_stable_patch_candidate(&check.disk_path, observed, reads.limit)?;
-        (InputBytes::Read(data), Some(time))
+        if observed.size > 4 << 20 {
+            map_candidate(&check.disk_path, Some(observed), reads.limit)?
+        } else {
+            let (data, time) =
+                read_stable_patch_candidate(&check.disk_path, observed, reads.limit)?;
+            (InputBytes::Read(data), Some(time))
+        }
     };
     // Equal thin-archive bytes in another directory can name different
     // member files. The old manifest only proves the old member paths.
@@ -380,10 +359,7 @@ pub(crate) fn build_patch_file(
             chash_field_off: candidate.chash_field_off,
             path_field_off: candidate.path_field_off,
         },
-        match data {
-            InputBytes::Read(bytes) => bytes,
-            InputBytes::Mapped(map) => map.to_vec(),
-        },
+        data,
         new_content_hash,
         verified_time,
     )
@@ -391,7 +367,7 @@ pub(crate) fn build_patch_file(
 
 #[cfg(test)]
 mod tests {
-    use super::{FileCheck, Reads, read_candidate};
+    use super::{FileCheck, InputBytes, Reads, read_candidate};
     use bald_input_name::note_time;
 
     /// Record each read's own timestamps, which may differ from a later commit.
@@ -402,10 +378,6 @@ mod tests {
             std::process::id(),
             std::thread::current().id()
         ));
-        std::fs::write(&path, b"AAAA").unwrap();
-        // Past the racy window, whose reads record no stamp.
-        std::thread::sleep(std::time::Duration::from_millis(60));
-        let read_time = note_time(&std::fs::metadata(&path).unwrap());
         let name = path.to_str().unwrap();
         let check = FileCheck {
             cache_path: name,
@@ -421,20 +393,40 @@ mod tests {
             chash_field_off: 0,
             path_field_off: 0,
         };
+        for size in [4, (4 << 20) + 1] {
+            let bytes = vec![b'A'; size];
+            std::fs::write(&path, &bytes).unwrap();
+            // Past the racy window, whose reads record no stamp.
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let read_time = note_time(&std::fs::metadata(&path).unwrap());
+            for map in [false, true] {
+                let reads = Reads {
+                    limit: 8 << 20,
+                    map,
+                    requires_patch_entry: false,
+                    max_files: 1,
+                };
+                let (data, time) = read_candidate(&check, None, reads).unwrap();
+                assert_eq!(&*data, &bytes, "map={map}, size={size}");
+                assert_eq!(time, Some(read_time), "map={map}, size={size}");
+                assert_eq!(matches!(data, InputBytes::Mapped(_)), map || size > 4 << 20);
+                assert!(read_candidate(&check, None, Reads { limit: 3, ..reads }).is_none());
+            }
+        }
+        let before = bald_input_cache_io::stat_id(&std::fs::metadata(&path).unwrap());
+        let read_time = note_time(&std::fs::metadata(&path).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::fs::write(&path, b"BBBBB").unwrap();
+        assert_ne!(note_time(&std::fs::metadata(&path).unwrap()), read_time);
         for map in [false, true] {
             let reads = Reads {
-                limit: 1 << 20,
+                limit: 8 << 20,
                 map,
                 requires_patch_entry: false,
                 max_files: 1,
             };
-            let (data, time) = read_candidate(&check, None, reads).unwrap();
-            assert_eq!(&*data, b"AAAA", "map={map}");
-            assert_eq!(time, Some(read_time), "map={map}");
+            assert!(read_candidate(&check, Some(before), reads).is_none());
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        std::fs::write(&path, b"BBBBB").unwrap();
-        assert_ne!(note_time(&std::fs::metadata(&path).unwrap()), read_time);
         let candidate = super::Candidate {
             check: &check,
             kind: super::CandidateKind::SizeChanged,
