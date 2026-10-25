@@ -2320,10 +2320,15 @@ version = "1.0.0"
 name = "bald-incremental-graph"
 version = "1.0.0"
 dependencies = [
+ "bald-cache-codec",
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
  "bald-relink-reuse",
  "rustc-hash",
  "serde",
  "serde_json",
+ "tempfile",
  "twox-hash",
 ]
 

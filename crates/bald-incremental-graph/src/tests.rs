@@ -68,7 +68,9 @@ fn repeated_graph_and_root_edits_match_a_fresh_walk() {
             }
         }
         assert_eq!(next.iter().map(|n| n.live).collect::<Vec<_>>(), expected);
-        previous = next;
+        // Exercise repeated additions, deletions and cycles through the
+        // persistent representation, not only the in-memory update path.
+        previous = super::codec::decode(&super::codec::encode(&next).unwrap()).unwrap();
     }
 }
 #[test]
@@ -274,4 +276,56 @@ fn batched_identities_match_scalar_encoding_and_keep_section_offsets() {
             .flat_map(|(name, count)| (0..count).map(move |i| identity(name, i)))
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn binary_snapshot_reuses_nodes_after_reopening_and_rejects_bad_payloads() {
+    use bald_input_cache_state::{CacheHandles, open_for_output};
+    use bald_input_storage::LinkStorage;
+    use bald_relink_reuse::{Key, Session};
+    let directory = tempfile::tempdir().unwrap();
+    let storage = LinkStorage::new();
+    let cache = open_for_output(
+        &storage,
+        &bald_env::CacheMode::Path(directory.path().join("cache")),
+        &directory.path().join("output"),
+        1,
+        1,
+        1,
+        true,
+    )
+    .unwrap();
+    let read = CacheHandles::new(Some(&cache)).recorder().read();
+    let ids: Vec<_> = (0..5).map(|i| identity(b"saved-graph", i)).collect();
+    let mut edges = [vec![1], vec![2], vec![1], vec![4], vec![]];
+    let roots = [true, false, false, true, false];
+    let open = || Session::open_proven(read, "graph-test").unwrap();
+    let session = open();
+    let cold = super::solve(Some(&session), "test", &ids, &edges, &roots);
+    assert_eq!(cold.reused, 0);
+    session.save_current();
+    drop(session);
+    let session = open();
+    assert!(session.warm);
+    let warm = super::solve(Some(&session), "test", &ids, &edges, &roots);
+    assert_eq!(warm.reused, ids.len());
+    assert_eq!(warm.live, cold.live);
+    edges[0].clear();
+    let changed = super::solve(Some(&session), "test", &ids, &edges, &roots);
+    assert_eq!(changed.live, [true, false, false, true, true]);
+    assert_eq!(changed.reused, 2);
+    // Session entries are first-wins. Open a fresh recording generation before
+    // injecting an invalid snapshot for the existing key.
+    drop(session);
+    let session = open();
+    let mut key = Key::default();
+    key.bytes(b"incremental-graph-v2");
+    key.bytes(b"test");
+    session.record(key.finish(), b"truncated or unknown snapshot");
+    session.save_current();
+    drop(session);
+    let session = open();
+    let bad = super::solve(Some(&session), "test", &ids, &edges, &roots);
+    assert_eq!(bad.reused, 0);
+    assert_eq!(bad.live, changed.live);
 }
