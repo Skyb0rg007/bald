@@ -87,6 +87,12 @@ fn compress_frame(shard: &[u8]) -> Vec<u8> {
 /// Raw deflate of one shard: a sync flush leaves it byte-aligned with no
 /// final block, so the next shard's blocks may follow it directly.
 fn raw_deflate(shard: &[u8], level: u8, finish: bool) -> Vec<u8> {
+    if shard.is_empty() && finish && level != 0 {
+        // Final fixed-Huffman block containing only end-of-block (256),
+        // padded to the next byte. Match miniz without initializing its
+        // dictionary/Huffman state for an empty stream.
+        return vec![3, 0];
+    }
     let mut out = Vec::with_capacity(shard.len() / 2 + 64);
     raw_deflate_into(shard, level, finish, &mut out);
     out

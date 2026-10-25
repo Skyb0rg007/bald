@@ -428,3 +428,16 @@ capacity queries across seven cases (about 1.5 microseconds to 0.41 microseconds
 for typical sketches). No allocation or table is added. Differential tests
 against the previous formula and dependent merge-sketch tests pass. See
 [measurements and reproduction](perf/2026-10-25/cardinality/README.md).
+
+## Component audit: empty zlib streams (2026-10-25)
+
+`bald-debug-compress` now emits miniz's exact `[3, 0]` final empty DEFLATE block
+without constructing its dictionary and Huffman state. Level-zero stored
+blocks retain their distinct encoding. All 256 compression levels match the
+reference, with bounded retained capacity. Empty level-six stream time falls
+from about 13 microseconds to 30 nanoseconds; whole-process diagnostic peak
+heap falls 91% and instructions fall 98% for a 100-call benchmark. Nonempty
+compression has no algorithm change. The ordinary component matrix exposed
+code-layout-sensitive shifts in unchanged controls; fixed-alignment diagnostic
+builds isolate that effect. Full results and caveats are in
+[the report](perf/2026-10-25/zlib-empty/README.md).
