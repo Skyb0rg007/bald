@@ -1,4 +1,3 @@
-use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind, NamedFilePosition};
 use bald_args_defsym_order::append_assignments;
@@ -6,6 +5,7 @@ use bald_args_values::{fnv1a, parse_remap_bytes};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
+use std::path::{Path, PathBuf};
 
 /// Resolve absolute files under `--chroot`, retaining logical names for records.
 fn chroot<'p, P: AsRef<Path> + ?Sized>(
