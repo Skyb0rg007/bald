@@ -5064,6 +5064,7 @@ dependencies = [
  "bald-macho-linkedit",
  "bald-macho-load-types",
  "bald-macho-patch",
+ "bald-macho-patch-proof",
  "bald-macho-rel",
  "bald-macho-types",
  "bald-output-io",
@@ -5510,10 +5511,12 @@ dependencies = [
  "bald-macho-incr-next",
  "bald-macho-incr-objc",
  "bald-macho-incr-place",
+ "bald-macho-incr-pull",
  "bald-macho-incr-slots",
  "bald-macho-incr-state",
  "bald-macho-incr-tables",
  "bald-macho-input",
+ "bald-macho-patch",
  "bald-macho-patch-snapshot",
  "bald-macho-types",
  "bald-output-clone",
@@ -5724,6 +5727,20 @@ dependencies = [
  "bald-rayon",
  "bald-relink-reason",
  "bald-symbol-pattern",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-pull"
+version = "1.0.0"
+dependencies = [
+ "bald-input-archive",
+ "bald-input-load",
+ "bald-macho-incr-changed",
+ "bald-macho-incr-state",
+ "bald-macho-input",
+ "bald-rayon",
+ "memmap2",
  "rustc-hash",
 ]
 
@@ -6066,25 +6083,42 @@ name = "bald-macho-patch"
 version = "1.0.0"
 dependencies = [
  "bald-ar",
- "bald-execution",
+ "bald-atomic-write",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
  "bald-input-archive",
  "bald-input-cache-io",
  "bald-input-cache-state",
- "bald-input-fingerprint",
  "bald-input-load",
  "bald-input-name",
- "bald-macho-debug",
- "bald-macho-finish-emit",
  "bald-macho-incr-place",
  "bald-macho-incr-state",
- "bald-macho-input",
+ "bald-macho-patch-proof",
  "bald-macho-patch-snapshot",
  "bald-macho-types",
  "bald-output-clone",
  "bald-output-io",
  "bald-output-retain",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-patch-proof"
+version = "1.0.0"
+dependencies = [
+ "bald-ar",
+ "bald-execution",
+ "bald-fast-relink-plan",
+ "bald-input-archive",
+ "bald-input-cache-io",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-input-name",
+ "bald-macho-debug",
+ "bald-macho-finish-emit",
+ "bald-macho-input",
+ "bald-macho-patch-snapshot",
+ "bald-macho-types",
  "bald-rayon",
  "bald-rustc-unit-name",
  "bald-sha256",

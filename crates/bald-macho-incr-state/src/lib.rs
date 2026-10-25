@@ -404,6 +404,7 @@ pub struct StateView<'a> {
     pub object_bytes: u64,
     pub has_weak_import_refs: bool,
     pub has_weak_dylib_exports: bool,
+    bytes: &'a [u8],
     tables: [(&'a [u8], usize); TABLES],
     names: &'a str,
 }
@@ -466,6 +467,7 @@ impl<'a> StateView<'a> {
         let len = usize::try_from(u64_at(bytes, 56 + TABLES * 16)).ok()?;
         let names = std::str::from_utf8(bytes.get(at..at.checked_add(len)?)?).ok()?;
         let view = (at + len == bytes.len()).then_some(Self {
+            bytes,
             uuid,
             strings_used: u64_at(bytes, 24),
             object_bytes: u64_at(bytes, 32),
@@ -475,6 +477,16 @@ impl<'a> StateView<'a> {
             names,
         })?;
         view.valid().then_some(view)
+    }
+
+    /// Preserve every layout table after a proven byte-only edit, replacing
+    /// the image UUID and sealing the result with a fresh checksum.
+    pub fn encode_with_uuid(&self, uuid: [u8; 16]) -> Vec<u8> {
+        let mut bytes = self.bytes.to_vec();
+        bytes[8..24].copy_from_slice(&uuid);
+        let checksum = twox_hash::XxHash3_128::oneshot(&bytes);
+        bytes.extend_from_slice(&checksum.to_le_bytes());
+        bytes
     }
 
     /// Every object's runs lie within their tables, and every index and
@@ -805,6 +817,3 @@ pub fn key(name: &[u8]) -> u64 {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
 }
-
-#[cfg(test)]
-mod tests;

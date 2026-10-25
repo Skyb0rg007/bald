@@ -1,4 +1,7 @@
-use super::*;
+use bald_macho_incr_slots_state::{local_slots, objc_slots, selector_refs};
+use bald_macho_incr_state::{
+    AtomState, GlobalState, ImportState, IncrState, ObjectState, SectionState, StateView, key,
+};
 
 #[test]
 fn states_round_trip_and_reject_truncation() {
@@ -80,6 +83,15 @@ fn states_round_trip_and_reject_truncation() {
     old_version[end..].copy_from_slice(&checksum.to_le_bytes());
     assert!(StateView::parse(&old_version).is_none());
     let view = StateView::parse(&bytes).unwrap();
+    let refreshed = view.encode_with_uuid([9; 16]);
+    let next = StateView::parse(&refreshed).unwrap();
+    assert_eq!(next.uuid, [9; 16]);
+    assert_eq!(&refreshed[..8], &bytes[..8]);
+    assert_eq!(
+        &refreshed[24..refreshed.len() - 16],
+        &bytes[24..bytes.len() - 16]
+    );
+    assert_eq!(next.encode_with_uuid(view.uuid), bytes);
     assert!(view.has_weak_dylib_exports);
     assert_eq!(view.object_commons(0), 0x123456789abcdef0);
     assert_eq!(view.optional_dylibs().collect::<Vec<_>>(), [1, 3]);

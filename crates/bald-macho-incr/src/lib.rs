@@ -3,6 +3,5 @@
 
 mod coalescing;
 pub mod patch;
-pub mod pull;
 
 mod roots;
