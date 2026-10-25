@@ -89,12 +89,14 @@ def main():
         return ['--sysroot='+str(root), '--no-allow-shlib-undefined',
                 '--dynamic-linker=/lib64/ld-linux-x86-64.so.2']
 
-    def link(binary, root, out, warm=False, locale='C.UTF-8', inputs=None):
+    def link(binary, root, out, warm=False, locale='C.UTF-8', inputs=None, incremental=False):
         command = [binary]
         if binary != 'ld':
             command += ['--no-fork', '--threads=1']
+        if warm or incremental:
+            command += ['--incremental']
         if warm:
-            command += ['--incremental', '--stats']
+            command += ['--stats']
         return run([*command, *flags(root), '-o', out, *(inputs or [entry, work/'libuser.so'])],
                    {'BALD_CACHE': str(root.parent/'cache') if warm else 'off', 'LC_ALL': locale})
 
@@ -196,7 +198,7 @@ def main():
         fresh = root.parent/'fresh'
         old = out.read_bytes() if out.exists() else None
         warm = link(candidate, root, out, warm=True)
-        cold = link(candidate, root, fresh)
+        cold = link(candidate, root, fresh, incremental=True)
         assert (warm.returncode == 0) == good == (cold.returncode == 0), records[-2:]
         if good:
             assert out.read_bytes() == fresh.read_bytes()
@@ -256,7 +258,8 @@ def main():
                     out = work/'performance-out'
                     run([args.valgrind, '--tool=callgrind', '--quiet', '--callgrind-out-file='+str(count),
                          binary, '--no-fork', '--threads=1', *extra, '-o', out, *inputs], check=True)
-                    row['output_hashes'][arm] = hashlib.sha256(out.read_bytes()).hexdigest()
+                    digest = hashlib.sha256(out.read_bytes()).hexdigest()
+                    assert row['output_hashes'].setdefault(arm, digest) == digest
                     if execution_path:
                         execute(out, execution_path)
                     else:
@@ -268,6 +271,8 @@ def main():
             performance['cases'].append(row)
             print(label, row['candidate_over_baseline'], flush=True)
     report = {'cases': outcomes, 'commands': records, 'performance': performance,
+              'gnu_version': run(['ld', '--version'], check=True).stdout.decode(),
+              'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'candidate_sha256': hashlib.sha256(candidate.read_bytes()).hexdigest() if candidate else None}
     (work/'evidence.json').write_text(json.dumps(report, indent=2)+'\n')
     print(f'{len(outcomes)} complete reference cases pass' + ('; retained edits pass' if candidate else '; reference-only'), flush=True)
