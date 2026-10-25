@@ -68,6 +68,13 @@ fn selected_metadata(
     retained_dsos: &[DsoId],
     lld: bool,
 ) -> EffectiveDynamic {
+    // COMMON displacement already chose an eligible provider; keep it if retained.
+    if !lld
+        && let Definition::Dynamic { source, .. } = global.def
+        && source.dso().is_some_and(|id| retained_dsos.contains(&id))
+    {
+        return original_metadata(global);
+    }
     let definition = retained_dsos.iter().find_map(|&index| {
         dsos[index.index()]
             .defs
@@ -81,8 +88,6 @@ fn selected_metadata(
             size: symbol.size,
         };
     }
-    // GNU uses a kept library's reference type; the caller reconstructs
-    // LLD's input-order declaration type when no retained provider wins.
     let sym_type = (retained_dsos.iter())
         .filter(|_| !lld)
         .find_map(|&index| {

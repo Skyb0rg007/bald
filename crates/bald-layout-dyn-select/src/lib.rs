@@ -73,12 +73,9 @@ impl RefFlags {
     }
 }
 
-/// How each imported global is referenced. Ordinary links import a few
-/// thousand globals; a large shared library (TensorFlow: 380k of 711k
-/// references) gets a table indexed by global, filled in parallel.
+/// Sparse or per-global reference flags.
 pub enum ImportFlags {
     Sparse(FxHashMap<GlobalId, RefFlags>),
-    /// Every global's flags; a global no reference names has none set.
     Dense(Vec<RefFlags>),
 }
 

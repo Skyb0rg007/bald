@@ -14,8 +14,6 @@ use std::collections::BinaryHeap;
 #[derive(Default)]
 struct Demand {
     regular: bool,
-    // A naked strong UND retains a provider but, unlike a
-    // relocation-backed import, GNU permits it to remain unresolved.
     regular_diagnostic: bool,
     dso: bool,
     // A tentative COMMON definition prefers a later real DSO definition,
@@ -279,8 +277,7 @@ fn mark_referenced_dso_definitions(
     after_reference: &[(GlobalId, FileId)],
     relevant: &mut FxHashSet<GlobalId>,
 ) {
-    // Resolution found a DSO-resolved global in that DSO's definitions, so
-    // only references that resolved elsewhere need the probes below.
+    // Probe references that resolution bound outside this DSO.
     let mut unproven = Vec::new();
     for &(global_index, file) in after_reference {
         match resolution.globals[global_index.index()].def {
@@ -408,9 +405,6 @@ fn walk_occurrences<'link>(
                 apply_definitions_before(position, dsos, resolution, state, schedule);
             }
             let already_available = state.available_dsos.contains(&identities[index]);
-            // Whether any unresolved name is defined here: probe from the smaller
-            // side. TensorFlow walks 1,166 DSOs with 10k unresolved names, most
-            // DSOs defining far fewer. Only a displacing definition answers a COMMON.
             let answers = |d: &Demand, symbol| {
                 d.regular || d.dso && !already_available || d.common && dso.displaces_common(symbol)
             };
@@ -431,8 +425,6 @@ fn walk_occurrences<'link>(
                 }
                 return state.used_dsos.len();
             }
-            // LLD deduplicates at the first occurrence, even if a later
-            // --no-as-needed occurrence is what makes the identity needed.
             let retained = if lld {
                 identities[index].index()
             } else {
@@ -485,7 +477,12 @@ fn apply_regular_event<'link>(
         }
         RegularEvent::CommonDefinition(name) => {
             state.available_regular_defs.insert(name);
-            let already_direct = defined_by(dsos, &state.used_dsos, name);
+            let already_direct = state.used_dsos.iter().any(|id| {
+                let dso = &dsos[id.index()];
+                dso.defs
+                    .get(name)
+                    .is_some_and(|symbol| dso.displaces_common(symbol))
+            });
             let demand = state.unresolved.entry(name).or_default();
             demand.regular = false;
             demand.regular_diagnostic = false;
@@ -548,11 +545,12 @@ fn retain_direct_dso(
         index,
         &mut state.available_dsos,
     ));
-    // Indirect availability excludes that particular DSO from direct demand;
-    // another later DSO defining the same name can still be retained.
-    state
-        .unresolved
-        .retain(|name, _| !dsos[index].defs.contains_key(*name));
+    state.unresolved.retain(|name, demand| {
+        dsos[index]
+            .defs
+            .get(*name)
+            .is_none_or(|symbol| demand.common && !dsos[index].displaces_common(symbol))
+    });
 }
 fn record_strong_references<'link>(
     (dso_index, dso_position): (usize, InputBoundary),
@@ -676,14 +674,15 @@ fn check_unresolved(
         .unresolved
         .iter()
         .filter_map(|(name, demand)| {
-            // DSO-only imports are audited after dependency traversal, where
-            // unavailable transitive providers can be distinguished from errors.
             ((demand.regular && demand.regular_diagnostic && report_regular)
                 || (demand.regular
                     && !demand.regular_diagnostic
                     && bound_indirectly(name)
                     && report_dso)
-                || (demand.common && bound_indirectly(name) && report_dso))
+                || (demand.common
+                    && bound_indirectly(name)
+                    && !defined_by(dsos, &state.used_dsos, name)
+                    && report_dso))
                 .then_some(*name)
         })
         .collect();
