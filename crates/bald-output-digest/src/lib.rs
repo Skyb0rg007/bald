@@ -144,6 +144,15 @@ pub unsafe fn digest_chunk_aes(ci: usize, chunk: &[u8]) -> DigestPartial {
 
 pub fn digest_chunk_partial(ci: usize, chunk: &[u8]) -> DigestPartial {
     #[cfg(target_arch = "x86_64")]
+    // Short buffers do not amortize the wider loop's feature checks and setup.
+    if chunk.len() >= 1024
+        && bald_x86_features::has_avx2()
+        && std::arch::is_x86_feature_detected!("vaes")
+    {
+        // SAFETY: runtime detection proves VAES and OS-enabled YMM state.
+        return unsafe { digest_x86::digest_chunk_vaes(ci, chunk) };
+    }
+    #[cfg(target_arch = "x86_64")]
     if bald_x86_features::has_aes() {
         // SAFETY: guarded by the runtime AES-NI test.
         return unsafe { digest_chunk_aes(ci, chunk) };
@@ -155,6 +164,9 @@ pub fn digest_chunk_partial(ci: usize, chunk: &[u8]) -> DigestPartial {
     }
     digest_chunk_scalar(ci, chunk)
 }
+
+#[cfg(target_arch = "x86_64")]
+mod digest_x86;
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod digest_arm;
