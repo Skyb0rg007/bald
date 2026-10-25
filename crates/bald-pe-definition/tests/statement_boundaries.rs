@@ -65,3 +65,21 @@ fn multiline_export_errors_keep_the_token_line() {
     let error = parse_module_definition("lines.def", b"EXPORTS\nfoo\nNONAME\n", false).unwrap_err();
     assert!(error.to_string().contains("lines.def:3:"), "{error}");
 }
+
+#[test]
+fn quoted_exports_span_lines_without_losing_bytes() {
+    for name in ["foo\nbar", "foo\r\nbar", "foo\rbar", "foo bar"] {
+        let text = format!("EXPORTS \"{name}\"=impl STACKSIZE 8192");
+        let d = parse_module_definition("multi.def", text.as_bytes(), false).unwrap();
+        assert_eq!(d.exports, [format!("{name}=impl")]);
+        assert_eq!(d.stack, Some((8192, None)));
+    }
+}
+
+#[test]
+fn diagnostics_after_multiline_quotes_keep_physical_locations() {
+    let error = parse_module_definition("multi.def", b"EXPORTS\n\"a\nb\"=foo\nNONAME\n", false)
+        .unwrap_err();
+    assert!(error.to_string().contains("multi.def:4:"), "{error}");
+    assert!(parse_module_definition("gnu.def", b"EXPORTS\n\"a\nb\"=foo", true).is_err());
+}
