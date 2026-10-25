@@ -24,16 +24,25 @@ impl<'a> Cursor<'a> {
         if width == 0 {
             return Ok(0);
         }
-        // At most nine bytes contribute; even an unaligned 64-bit field
-        // starts its last contributing byte below bit 64.
+        // Load a bounded little-endian word when available. An unaligned
+        // 64-bit field may need a ninth byte; short tails use byte assembly.
         let first = self.bit / 8;
         let offset = self.bit % 8;
-        let mut value = u64::from(self.bytes[first] >> offset);
-        let mut shift = 8 - offset;
-        for &byte in &self.bytes[first + 1..end.div_ceil(8)] {
-            value |= u64::from(byte) << shift;
-            shift += 8;
-        }
+        let mut value = if let Some(word) = self.bytes.get(first..first + 8) {
+            let mut value = u64::from_le_bytes(word.try_into().unwrap()) >> offset;
+            if width + offset > 64 {
+                value |= u64::from(self.bytes[first + 8]) << (64 - offset);
+            }
+            value
+        } else {
+            let mut value = u64::from(self.bytes[first] >> offset);
+            let mut shift = 8 - offset;
+            for &byte in &self.bytes[first + 1..end.div_ceil(8)] {
+                value |= u64::from(byte) << shift;
+                shift += 8;
+            }
+            value
+        };
         self.bit = end;
         if width < 64 {
             value &= (1u64 << width) - 1;
