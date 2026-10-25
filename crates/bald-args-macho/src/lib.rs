@@ -387,7 +387,7 @@ pub fn order_file_symbol<'a>(line: &'a str, arch: &str) -> Option<&'a str> {
     }
     let mut line = line.trim_ascii();
     if let Some((prefix, rest)) = line.split_once(':')
-        && let Some(prefix) = cpu(prefix)
+        && cpu(prefix).is_some()
     {
         if cpu(arch).unwrap_or(arch) != prefix {
             return None;
