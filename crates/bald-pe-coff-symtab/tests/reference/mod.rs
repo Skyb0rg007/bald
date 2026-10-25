@@ -226,12 +226,12 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
         place(name.to_vec(), definition.rva, Some(definition.out), 0);
     }
     for (name, &rva) in inputs.import_thunks {
-        if !listed.contains(name.as_bytes()) && !inputs.definitions.contains_key(name.as_bytes()) {
-            place(name.as_bytes().to_vec(), rva, None, FUNCTION);
+        if !listed.contains(name.as_slice()) && !inputs.definitions.contains_key(name.as_slice()) {
+            place(name.as_slice().to_vec(), rva, None, FUNCTION);
         }
     }
     for (name, &rva) in inputs.import_slots {
-        let slot = [b"__imp_".as_slice(), name.as_bytes()].concat();
+        let slot = [b"__imp_".as_slice(), name.as_slice()].concat();
         if !listed.contains(slot.as_slice()) && !inputs.definitions.contains_key(&slot) {
             place(slot, rva, None, 0);
         }

@@ -83,7 +83,7 @@ pub struct CoffGroup {
 /// An import thunk's `S_THUNK32`, in its DLL's `Import:` module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportThunk {
-    pub name: String,
+    pub name: Vec<u8>,
     pub section: u16,
     pub offset: u32,
     pub size: u16,

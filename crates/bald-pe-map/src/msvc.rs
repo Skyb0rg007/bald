@@ -16,6 +16,7 @@ use bald_coff_types::{
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_write_plan::{NO_RVA, PeOptions};
 use bald_pe_write_prepare::Prepared;
+use bstr::{BString, ByteSlice};
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -151,12 +152,15 @@ pub fn write(
     let mut ordered: Vec<&ShortImport> = imports.iter().collect();
     ordered.sort_by_key(|import| import.member);
     for import in ordered {
-        for name in [format!("__imp_{}", import.name), import.name.clone()] {
+        for name in [
+            BString::from([b"__imp_".as_slice(), import.name.as_slice()].concat()),
+            import.name.clone(),
+        ] {
             let Some((rva, out)) = import_address(prepared, import_addresses, name.as_bytes())
             else {
                 continue;
             };
-            let name: Cow<'_, [u8]> = name.into_bytes().into();
+            let name: Cow<'_, [u8]> = Vec::<u8>::from(name).into();
             if !seen.insert(name.clone()) {
                 continue;
             }
@@ -175,7 +179,8 @@ pub fn write(
     statics.sort_by_key(|entry| entry.va);
 
     let mut text = String::new();
-    let app = stem(file_name(&opts.dll_name));
+    let display_name = opts.dll_name.to_string();
+    let app = stem(file_name(&display_name));
     let _ = write!(text, " {app}\n\n Timestamp is {:08x} (", opts.timestamp);
     if opts.repro {
         text.push_str("Repro mode");
@@ -214,11 +219,11 @@ pub fn write(
             // lld-link's ExtName: the name the export was given, decorated
             // as a C name on x86, when it is not the symbol's.
             let external = if i386
-                && !bald_pe_write_types::lld_decorated(export.name.as_bytes(), opts.stdcall.mingw)
+                && !bald_pe_write_types::lld_decorated(export.name.as_slice(), opts.stdcall.mingw)
             {
                 format!("_{}", export.name)
             } else {
-                export.name.clone()
+                export.name.to_string()
             };
             if external != export.target {
                 let _ = writeln!(text, "               exported name: {external}");
@@ -305,9 +310,8 @@ fn import_address(
     import_addresses: &ImportAddresses,
     name: &[u8],
 ) -> Option<(u64, usize)> {
-    let name = std::str::from_utf8(name).ok()?;
     let &rva = name
-        .strip_prefix("__imp_")
+        .strip_prefix(b"__imp_")
         .and_then(|key| import_addresses.slots.get(key))
         .or_else(|| import_addresses.thunks.get(name))?;
     let out = prepared.order.iter().find(|out| {

@@ -39,7 +39,7 @@ fn main() {
     let fingerprint = output
         .exports
         .iter()
-        .flat_map(|s| s.bytes().chain([0]))
+        .flat_map(|s| s.name.iter().chain(s.target.iter()).copied().chain([0]))
         .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for _ in 0..iterations {

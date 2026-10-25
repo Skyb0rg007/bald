@@ -1,3 +1,4 @@
+mod common;
 use bald_pe_definition::parse_module_definition;
 
 #[test]
@@ -8,8 +9,11 @@ fn statements_and_operands_can_share_or_cross_lines() {
         "LIBRARY\nfoo\nEXPORTS\nfoo",
     ] {
         let d = parse_module_definition("statements.def", text.as_bytes(), false).unwrap();
-        assert_eq!(d.name.as_deref(), Some("foo"));
-        assert_eq!(d.exports, ["foo"]);
+        assert_eq!(
+            d.name.as_ref().map(|s| s.to_string()).as_deref(),
+            Some("foo")
+        );
+        assert_eq!(common::specs(&d.exports), ["foo"]);
     }
     for text in [
         "EXPORTS foo\nSTACKSIZE 8192\n",
@@ -18,7 +22,7 @@ fn statements_and_operands_can_share_or_cross_lines() {
     ] {
         let d = parse_module_definition("statements.def", text.as_bytes(), false).unwrap();
         assert_eq!(d.stack, Some((8192, None)));
-        assert_eq!(d.exports, ["foo"]);
+        assert_eq!(common::specs(&d.exports), ["foo"]);
     }
     let d = parse_module_definition(
         "statements.def",
@@ -27,19 +31,19 @@ fn statements_and_operands_can_share_or_cross_lines() {
     )
     .unwrap();
     assert_eq!(d.image_version, Some((1, 2)));
-    assert_eq!(d.exports, ["foo"]);
+    assert_eq!(common::specs(&d.exports), ["foo"]);
 }
 
 #[test]
 fn attributes_quotes_comments_and_section_lines_keep_their_roles() {
     let d = parse_module_definition("statements.def", b"EXPORTS foo\nDATA\nSTACKSIZE ; comment\n8192,\n4096 HEAPSIZE 16384,8192 VERSION\n1.2\nSECTIONS\n.one READ WRITE\n.two READ\n", false).unwrap();
-    assert_eq!(d.exports, ["foo,DATA"]);
+    assert_eq!(common::specs(&d.exports), ["foo,DATA"]);
     assert_eq!(d.stack, Some((8192, Some(4096))));
     assert_eq!(d.heap, Some((16384, Some(8192))));
     assert_eq!(d.directives, ["/section:.one,RW", "/section:.two,R"]);
     let d =
         parse_module_definition("quoted.def", b"EXPORTS \"STACKSIZE\" \"VERSION\"", false).unwrap();
-    assert_eq!(d.exports, ["STACKSIZE", "VERSION"]);
+    assert_eq!(common::specs(&d.exports), ["STACKSIZE", "VERSION"]);
 }
 
 #[test]
@@ -71,7 +75,7 @@ fn quoted_exports_span_lines_without_losing_bytes() {
     for name in ["foo\nbar", "foo\r\nbar", "foo\rbar", "foo bar"] {
         let text = format!("EXPORTS \"{name}\"=impl STACKSIZE 8192");
         let d = parse_module_definition("multi.def", text.as_bytes(), false).unwrap();
-        assert_eq!(d.exports, [format!("{name}=impl")]);
+        assert_eq!(common::specs(&d.exports), [format!("{name}=impl")]);
         assert_eq!(d.stack, Some((8192, None)));
     }
 }

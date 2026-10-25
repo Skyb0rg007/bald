@@ -31,8 +31,8 @@ fn local_imports<'a>(
     imports: &[ShortImport],
 ) -> Vec<&'a [u8]> {
     let slots = import_addresses(prepared).slots;
-    let imported: FxHashSet<&[u8]> = (imports.iter().map(|import| import.name.as_bytes()))
-        .chain(slots.keys().map(String::as_bytes))
+    let imported: FxHashSet<&[u8]> = (imports.iter().map(|import| import.name.as_slice()))
+        .chain(slots.keys().map(|s| s.as_slice()))
         .collect();
     let undefined = (objects.iter()).flat_map(|object| {
         (object.symbols.iter())
@@ -70,7 +70,7 @@ fn local_imports<'a>(
         .chain(
             (prepared.export_requests.iter())
                 .filter(|request| !request.forwarder)
-                .map(|request| request.target.as_bytes()),
+                .map(|request| request.target.as_slice()),
         )
         .collect();
     for (oi, object) in objects.iter().enumerate() {

@@ -8,16 +8,16 @@ fn borrowed_groups_preserve_normal_mixed_and_delayed_plans_and_bytes() {
             let needed: Vec<_> = (0..count)
                 .map(|i| Needed {
                     dll: match shape {
-                        0 => "library.dll".to_owned(),
-                        1 => format!("library_{}.dll", i % 8),
-                        2 => format!("library_{i}.dll"),
-                        _ => ["A.dll", "a.dll", "Ä.dll"][i % 3].to_owned(),
+                        0 => "library.dll".to_owned().into(),
+                        1 => format!("library_{}.dll", i % 8).into(),
+                        2 => format!("library_{i}.dll").into(),
+                        _ => ["A.dll", "a.dll", "Ä.dll"][i % 3].to_owned().into(),
                     },
-                    symbol: format!("symbol_{}", if shape == 3 { i % 17 } else { i }),
+                    symbol: format!("symbol_{}", if shape == 3 { i % 17 } else { i }).into(),
                     name: if i % 5 == 0 {
-                        String::new()
+                        String::new().into()
                     } else {
-                        format!("export_{i}_{}", "Name".repeat(i % 19))
+                        format!("export_{i}_{}", "Name".repeat(i % 19)).into()
                     },
                     hint: i as u16,
                     by_ordinal: i % 5 == 0,
@@ -26,9 +26,9 @@ fn borrowed_groups_preserve_normal_mixed_and_delayed_plans_and_bytes() {
             let old: Vec<_> = needed
                 .iter()
                 .map(|n| reference::Needed {
-                    dll: n.dll.clone(),
-                    symbol: n.symbol.clone(),
-                    name: n.name.clone(),
+                    dll: n.dll.to_string(),
+                    symbol: n.symbol.to_string(),
+                    name: n.name.to_string(),
                     hint: n.hint,
                     by_ordinal: n.by_ordinal,
                 })
@@ -54,7 +54,14 @@ fn borrowed_groups_preserve_normal_mixed_and_delayed_plans_and_bytes() {
                             q.size, q.dir_off, q.dir_size, q.iat_off, q.iat_size, q.entry
                         )
                     );
-                    assert_eq!(p.slot_off, q.slot_off);
+                    assert_eq!(
+                        p.slot_off,
+                        q.slot_off
+                            .clone()
+                            .into_iter()
+                            .map(|(k, v)| (k.into(), v))
+                            .collect()
+                    );
                     assert_eq!(
                         write(&p, 0x1000).unwrap(),
                         reference::write(&q, 0x1000).unwrap()
@@ -72,8 +79,22 @@ fn borrowed_groups_preserve_normal_mixed_and_delayed_plans_and_bytes() {
                     (p.size, p.writable_size, p.text_size, p.directory_size),
                     (q.size, q.writable_size, q.text_size, q.directory_size)
                 );
-                assert_eq!(p.slots, q.slots);
-                assert_eq!(p.load_thunks, q.load_thunks);
+                assert_eq!(
+                    p.slots,
+                    q.slots
+                        .clone()
+                        .into_iter()
+                        .map(|(k, v)| (k.into(), v))
+                        .collect()
+                );
+                assert_eq!(
+                    p.load_thunks,
+                    q.load_thunks
+                        .clone()
+                        .into_iter()
+                        .map(|(k, v)| (k.into(), v))
+                        .collect()
+                );
                 assert_eq!(p.dlls.len(), q.dlls.len());
                 assert_eq!(p.code_symbols(), q.code_symbols());
                 assert_eq!(p.unwind_size(), q.unwind_size());

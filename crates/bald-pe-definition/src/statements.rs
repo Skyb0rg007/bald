@@ -1,10 +1,11 @@
 //! Logical DEF statements retain token locations across physical lines.
 use crate::{STATEMENTS, Token, is_keyword, lex_line};
 use anyhow::Result;
+use bstr::ByteSlice;
 
 type Located<'a> = (usize, Token<'a>);
 
-pub(super) fn read<'a>(source: &str, text: &'a str, gnu: bool) -> Result<Vec<Vec<Located<'a>>>> {
+pub(super) fn read<'a>(source: &str, text: &'a [u8], gnu: bool) -> Result<Vec<Vec<Located<'a>>>> {
     let mut statements = Vec::new();
     let mut current = Vec::new();
     let (mut exports, mut sections) = (false, false);
@@ -12,8 +13,10 @@ pub(super) fn read<'a>(source: &str, text: &'a str, gnu: bool) -> Result<Vec<Vec
     let mut line_number = 1;
     while !remaining.is_empty() {
         let (input, physical_size) = if gnu {
-            let end = remaining.find('\n').map_or(remaining.len(), |n| n + 1);
-            (remaining[..end].trim(), end)
+            let end = remaining
+                .find_byte(b'\n')
+                .map_or(remaining.len(), |n| n + 1);
+            (remaining[..end].trim_ascii(), end)
         } else {
             (remaining, 0)
         };

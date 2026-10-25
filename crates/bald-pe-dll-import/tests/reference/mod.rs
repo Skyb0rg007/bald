@@ -186,7 +186,7 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
             .checked_sub(1)
             .is_some_and(|index| function < data_ranges[index].1);
         exports.push(ExportSymbol {
-            name: export.to_owned(),
+            name: export.to_owned().into(),
             symbol: None,
             // The hint, which ld keeps to 16 bits.
             ordinal: i as u16,
@@ -199,10 +199,13 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
             renames: None,
         });
     }
-    let archive = bald_pe_implib::dll_import_library(machine, name, &exports)?;
+    let archive = bald_pe_implib::dll_import_library(machine, name.as_bytes(), &exports)?;
     Ok(Some(DllImports {
         name: name.to_owned(),
         archive,
-        exports: exports.into_iter().map(|export| export.name).collect(),
+        exports: exports
+            .into_iter()
+            .map(|export| export.name.to_string())
+            .collect(),
     }))
 }

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use bstr::BString;
 use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -145,7 +146,7 @@ pub(super) fn plan(
 
 fn reserve_import_thunks(
     sections: &mut SectionPlan<'_>,
-    thunk_symbols: &[String],
+    thunk_symbols: &[BString],
     thunk_size: u64,
 ) -> (u64, Option<OutputSectionId>) {
     let mut text_idx = sections.out_index.get(b".text".as_slice()).copied();

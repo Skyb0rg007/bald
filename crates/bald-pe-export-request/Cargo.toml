@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bstr.workspace = true
 memchr.workspace = true
 anyhow.workspace = true
 bald-args-spelling = { path = "../bald-args-spelling" }

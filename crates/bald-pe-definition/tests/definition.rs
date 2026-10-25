@@ -1,4 +1,5 @@
 //! Module-definition parsing as lld-link 23 and GNU ld read it.
+mod common;
 
 use bald_pe_definition::parse_module_definition;
 
@@ -16,13 +17,16 @@ fn parses_names_exports_aliases_and_attributes() {
         false,
     )
     .unwrap();
-    assert_eq!(parsed.name.as_deref(), Some("api name.dll"));
+    assert_eq!(
+        parsed.name.as_ref().map(|s| s.to_string()).as_deref(),
+        Some("api name.dll")
+    );
     assert_eq!(parsed.image_base, Some(0x1a0000000));
     assert_eq!(parsed.stack, Some((0x300000, Some(0x8000))));
     assert_eq!(parsed.heap, Some((4_194_304, Some(36_864))));
     assert_eq!(parsed.image_version, Some((7, 5)));
     assert_eq!(
-        parsed.exports,
+        common::specs(&parsed.exports),
         [
             "first=internal,@7,NONAME,PRIVATE",
             "forwarded=KERNEL32.GetCurrentProcessId",
@@ -65,11 +69,11 @@ fn accepts_an_export_on_the_exports_line_and_rejects_ignored_state() {
     let parsed =
         parse_module_definition("api.def", "\u{feff}EXPORTS answer @1\n".as_bytes(), false)
             .unwrap();
-    assert_eq!(parsed.exports, ["answer,@1"]);
+    assert_eq!(common::specs(&parsed.exports), ["answer,@1"]);
     // As lld-link reads it, an ordinal may stand apart from its `@`.
     let parsed =
         parse_module_definition("api.def", b"EXPORTS\nanswer @ 2 NONAME\n", false).unwrap();
-    assert_eq!(parsed.exports, ["answer,@2,NONAME"]);
+    assert_eq!(common::specs(&parsed.exports), ["answer,@2,NONAME"]);
     assert_eq!(
         parse_module_definition("api.def", b"STACKSIZE 4096\n", false)
             .unwrap()
@@ -81,7 +85,7 @@ fn accepts_an_export_on_the_exports_line_and_rejects_ignored_state() {
 }
 
 #[test]
-fn rejects_exports_the_shared_export_grammar_would_reject() {
+fn rejects_malformed_export_syntax() {
     for (definition, gnu) in [
         ("EXPORTS\nfoo @0\n", true),
         ("EXPORTS\nfoo @1 @2\n", true),
@@ -94,9 +98,6 @@ fn rejects_exports_the_shared_export_grammar_would_reject() {
         ("EXPORTS\nfoo PRIVATE NONAME\n", false),
         ("EXPORTS\nfoo=.target\n", false),
         ("EXPORTS\nfoo=target.\n", false),
-        ("EXPORTS\n\"foo,bar\"\n", false),
-        ("EXPORTS\n\"foo=bar\"\n", false),
-        ("EXPORTS\nfoo=\"bar,baz\"\n", false),
     ] {
         assert!(
             parse_module_definition("api.def", definition.as_bytes(), gnu).is_err(),
@@ -120,13 +121,13 @@ fn ordinals_read_as_lld_link_reads_them() {
         ("EXPORTS\nf1 @1 @2\n", &["f1,@2"]),
         ("EXPORTS\nf1 @\nf2\nf3\n", &["f1", "f3"]),
         ("EXPORTS\nf1 @70000\n", &["f1", "@70000"]),
-        ("EXPORTS\nf1 PRIVATE DATA @4\n", &["f1,@4,PRIVATE,DATA"]),
+        ("EXPORTS\nf1 PRIVATE DATA @4\n", &["f1,@4,DATA,PRIVATE"]),
         ("EXPORTS\nf1 @3\nNONAME f2\n", &["f1,@3,NONAME", "f2"]),
         ("EXPORTS\n_std@4\n@fst@4\n", &["_std@4", "@fst@4"]),
         ("EXPORTS\nf1 DATA @fst@4 @3\n", &["f1,DATA", "@fst@4,@3"]),
     ] {
         let parsed = parse_module_definition("api.def", definition.as_bytes(), false).unwrap();
-        assert_eq!(parsed.exports, exports, "{definition:?}");
+        assert_eq!(common::specs(&parsed.exports), exports, "{definition:?}");
     }
 }
 
@@ -138,7 +139,7 @@ fn gnu_fastcall_exports_follow_other_exports() {
     for (definition, exports) in [
         ("EXPORTS\nstd@4\n@fst@4\n", &["std@4", "@fst@4"][..]),
         ("EXPORTS\nfoo @f1\n", &["foo", "@f1"]),
-        ("EXPORTS\nf1 @fst@4=@fst@4\n", &["f1", "@fst@4=@fst@4"]),
+        ("EXPORTS\nf1 @fst@4=@fst@4\n", &["f1", "@fst@4"]),
         ("EXPORTS\nf1 @5 @fst@4 @3\n", &["f1,@5", "@fst@4,@3"]),
         ("EXPORTS\nf1 DATA\n@fst@4\n", &["f1,DATA", "@fst@4"]),
         ("EXPORTS\nf1\n@5\n", &["f1,@5"]),
@@ -150,7 +151,7 @@ fn gnu_fastcall_exports_follow_other_exports() {
         ("EXPORTS\nf1 @1a\n", &["f1,@1"]),
     ] {
         let parsed = parse_module_definition("api.def", definition.as_bytes(), true).unwrap();
-        assert_eq!(parsed.exports, exports, "{definition:?}");
+        assert_eq!(common::specs(&parsed.exports), exports, "{definition:?}");
     }
     for definition in [
         "EXPORTS\nf1 @08\n",
@@ -210,10 +211,13 @@ fn numbers_take_their_readers_base_prefixes() {
 #[test]
 fn trailing_comments_are_ignored_after_every_directive() {
     let parsed = parse_module_definition("comments.def", b"LIBRARY api ; module\nVERSION 2.3 ; version\nSTACKSIZE 4096,512 ; stack\nEXPORTS answer @1 ; export\nSECTIONS .data READ WRITE ; section\n", false).unwrap();
-    assert_eq!(parsed.name.as_deref(), Some("api"));
+    assert_eq!(
+        parsed.name.as_ref().map(|s| s.to_string()).as_deref(),
+        Some("api")
+    );
     assert_eq!(parsed.image_version, Some((2, 3)));
     assert_eq!(parsed.stack, Some((4096, Some(512))));
-    assert_eq!(parsed.exports, ["answer,@1"]);
+    assert_eq!(common::specs(&parsed.exports), ["answer,@1"]);
     assert_eq!(parsed.directives, ["/section:.data,RW"]);
 }
 
@@ -225,9 +229,12 @@ fn statement_keywords_are_case_sensitive() {
         false,
     )
     .unwrap();
-    assert_eq!(parsed.name.as_deref(), Some("api"));
     assert_eq!(
-        parsed.exports,
+        parsed.name.as_ref().map(|s| s.to_string()).as_deref(),
+        Some("api")
+    );
+    assert_eq!(
+        common::specs(&parsed.exports),
         ["data", "version", "name", "Code", "library", "exports,@7"]
     );
     assert_eq!(parsed.image_version, None);
@@ -238,7 +245,7 @@ fn statement_keywords_are_case_sensitive() {
 fn comments_can_start_immediately_after_a_token() {
     let parsed =
         parse_module_definition("comments.def", b"EXPORTS\nanswer;comment\n", false).unwrap();
-    assert_eq!(parsed.exports, ["answer"]);
+    assert_eq!(common::specs(&parsed.exports), ["answer"]);
 }
 
 #[test]
@@ -249,8 +256,11 @@ fn semicolons_in_quoted_identifiers_are_preserved() {
         false,
     )
     .unwrap();
-    assert_eq!(parsed.name.as_deref(), Some("api;name"));
-    assert_eq!(parsed.exports, ["answer;name"]);
+    assert_eq!(
+        parsed.name.as_ref().map(|s| s.to_string()).as_deref(),
+        Some("api;name")
+    );
+    assert_eq!(common::specs(&parsed.exports), ["answer;name"]);
 }
 
 /// lld-link 23 reads `== name` anywhere among an export's attributes,
@@ -284,13 +294,12 @@ fn import_names_and_exportas_read_as_lld_link_reads_them() {
         ("EXPORTS\nfoo exportas bar\n", &["foo", "exportas", "bar"]),
     ] {
         let parsed = parse_module_definition("api.def", definition.as_bytes(), false).unwrap();
-        assert_eq!(parsed.exports, exports, "{definition:?}");
+        assert_eq!(common::specs(&parsed.exports), exports, "{definition:?}");
     }
     for definition in [
         "EXPORTS\nfoo EXPORTAS\n",
         "EXPORTS\nEXPORTAS foo\n",
         "EXPORTS\nfoo EXPORTAS y == x\n",
-        "EXPORTS\nfoo == \"a,b\"\n",
     ] {
         assert!(
             parse_module_definition("api.def", definition.as_bytes(), false).is_err(),
@@ -318,7 +327,7 @@ fn gnu_import_names_rename_the_export() {
         ("EXPORTS\nfoo EXPORTAS baz\n", &["foo,EXPORTAS,baz"]),
     ] {
         let parsed = parse_module_definition("api.def", definition.as_bytes(), true).unwrap();
-        assert_eq!(parsed.exports, exports, "{definition:?}");
+        assert_eq!(common::specs(&parsed.exports), exports, "{definition:?}");
     }
     for definition in [
         "EXPORTS\nfoo == bar @3\n",
@@ -344,7 +353,7 @@ fn constant_and_description_read_as_each_reference_reads_them() {
         (
             false,
             "EXPORTS\nfoo @3 CONSTANT DATA\n",
-            &["foo,@3,CONSTANT,DATA"],
+            &["foo,@3,DATA,CONSTANT"],
         ),
         (false, "EXPORTS\nfoo constant\n", &["foo", "constant"]),
         (true, "EXPORTS\nfoo constant\n", &["foo,CONSTANT"]),
@@ -352,7 +361,11 @@ fn constant_and_description_read_as_each_reference_reads_them() {
         (true, "DESCRIPTION word\nEXPORTS foo\n", &["foo"]),
     ] {
         let parsed = parse_module_definition("api.def", text.as_bytes(), gnu).unwrap();
-        assert_eq!(parsed.exports, exports, "{text:?} gnu={gnu}");
+        assert_eq!(
+            common::specs(&parsed.exports),
+            exports,
+            "{text:?} gnu={gnu}"
+        );
     }
     for (gnu, text) in [
         (false, "DESCRIPTION \"a\"\nEXPORTS foo\n"),
@@ -374,11 +387,17 @@ fn gnu_single_quoted_identifiers_preserve_spaces_and_delimiters() {
         true,
     )
     .unwrap();
-    assert_eq!(definition.name.as_deref(), Some("my; lib.dll"));
-    assert_eq!(definition.exports, ["f1", "alias=f2"]);
+    assert_eq!(
+        definition.name.as_ref().map(|s| s.to_string()).as_deref(),
+        Some("my; lib.dll")
+    );
+    assert_eq!(common::specs(&definition.exports), ["f1", "alias=f2"]);
     assert!(parse_module_definition("q.def", b"LIBRARY 'unterminated\n", true).is_err());
     let lld = parse_module_definition("q.def", b"LIBRARY 'foo.dll'\n", false).unwrap();
-    assert_eq!(lld.name.as_deref(), Some("'foo.dll'"));
+    assert_eq!(
+        lld.name.as_ref().map(|s| s.to_string()).as_deref(),
+        Some("'foo.dll'")
+    );
 }
 
 #[test]
@@ -390,7 +409,7 @@ fn gnu_code_and_data_directives_are_validated_without_changing_sections() {
     )
     .unwrap();
     assert!(definition.directives.is_empty());
-    assert_eq!(definition.exports, ["f"]);
+    assert_eq!(common::specs(&definition.exports), ["f"]);
     assert!(parse_module_definition("s.def", b"CODE READ EXECUTE\n", false).is_err());
     assert!(parse_module_definition("s.def", b"DATA READ WRITE\n", false).is_err());
 }
@@ -426,7 +445,11 @@ fn attributes_accept_only_the_exact_case_spellings_of_each_grammar() {
                     } else {
                         vec!["f,@1".to_owned(), word.clone()]
                     };
-                    assert_eq!(parsed.exports, expected, "gnu={gnu}: {text}");
+                    assert_eq!(
+                        common::specs(&parsed.exports),
+                        expected,
+                        "gnu={gnu}: {text}"
+                    );
                 }
             }
         }

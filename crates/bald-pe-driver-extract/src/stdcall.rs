@@ -56,7 +56,7 @@ impl Fixups {
             })
         };
         let mut defined: Vec<&[u8]> = externals(false)
-            .chain(imports.iter().map(|i| i.name.as_bytes()))
+            .chain(imports.iter().map(|i| i.name.as_slice()))
             .collect();
         defined.sort_unstable();
         defined.dedup();

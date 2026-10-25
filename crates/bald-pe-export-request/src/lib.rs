@@ -1,18 +1,19 @@
 //! PE export requests: the `/EXPORT:` grammar the command line, `.drectve`
-//! sections and translated `.def` files share.
+//! sections and structured `.def` requests share.
 
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_pe_write_types::ExportRenames;
+use bstr::{BStr, BString, ByteSlice};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExportRequest {
     /// The export's name: what the DLL export table lists unless
     /// `export_as` renames it, and what import libraries name their
     /// symbols for.
-    pub name: String,
+    pub name: BString,
     /// Local COFF definition, or the `DLL.symbol` destination of a forwarder.
-    pub target: String,
+    pub target: BString,
     /// `name=DLL.symbol` is a PE forwarder rather than a local symbol alias.
     pub forwarder: bool,
     pub ordinal: Option<u16>,
@@ -27,25 +28,33 @@ pub struct ExportRequest {
 }
 
 impl ExportRequest {
-    pub fn export_as(&self) -> Option<&str> {
-        self.renames.as_ref()?.export_as.as_deref()
+    pub fn export_as(&self) -> Option<&BStr> {
+        self.renames
+            .as_ref()?
+            .export_as
+            .as_ref()
+            .map(|s| s.as_bstr())
     }
 
-    pub fn import_name(&self) -> Option<&str> {
-        self.renames.as_ref()?.import_name.as_deref()
+    pub fn import_name(&self) -> Option<&BStr> {
+        self.renames
+            .as_ref()?
+            .import_name
+            .as_ref()
+            .map(|s| s.as_bstr())
     }
 
     /// The name the DLL export table lists.
-    pub fn table_name(&self) -> &str {
-        self.export_as().unwrap_or(&self.name)
+    pub fn table_name(&self) -> &BStr {
+        self.export_as().unwrap_or(self.name.as_bstr())
     }
 }
 
 /// Export request after the ordinal-assignment phase. Downstream PE writers
 /// consume this type, so an export without an ordinal cannot reach them.
 pub struct AssignedExport {
-    pub name: String,
-    pub target: String,
+    pub name: BString,
+    pub target: BString,
     pub forwarder: bool,
     pub ordinal: u16,
     /// Whether the request named `ordinal` rather than being numbered.
@@ -59,10 +68,10 @@ pub struct AssignedExport {
 
 impl AssignedExport {
     /// The name the DLL export table lists.
-    pub fn table_name(&self) -> &str {
+    pub fn table_name(&self) -> &BStr {
         (self.renames.as_ref())
-            .and_then(|renames| renames.export_as.as_deref())
-            .unwrap_or(&self.name)
+            .and_then(|renames| renames.export_as.as_ref().map(|s| s.as_bstr()))
+            .unwrap_or(self.name.as_bstr())
     }
 }
 
@@ -70,8 +79,8 @@ impl AssignedExport {
 /// requests. Options after a comma (`DATA`, `NONAME`, `PRIVATE`, or an
 /// ordinal) do not change which COFF definition supplies an alias's RVA.
 /// `EXPORTAS,name`, as in lld-link 23, takes the rest of the value and so
-/// comes last. `==name` is how a translated `.def` file passes lld-link's
-/// import name.
+/// comes last. `==name` retains the legacy serialized import-name option;
+/// DEF statements construct the same request fields directly.
 pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     // Ordinary names have neither delimiter. Scan them once; for an alias,
     // resume at its target rather than scanning the public name again.
@@ -103,7 +112,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     {
         bail!("{source}: /EXPORT forwarder has an empty module or symbol");
     }
-    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let text = |bytes: &[u8]| BString::from(bytes);
     let mut ordinal = None;
     let mut noname = false;
     let mut data = false;
@@ -156,8 +165,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             )));
         }
     }
-    // Unaliased requests use the same decoded spelling twice. Clone it
-    // after validation/replacement instead of decoding UTF-8 a second time.
+    // Unaliased requests retain the same byte spelling in both fields.
     let name = text(name);
     let target = if aliased { text(target) } else { name.clone() };
     Ok(ExportRequest {
@@ -179,7 +187,10 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     })
 }
 
-pub fn collect_exports(objects: &[CoffObject], explicit: &[String]) -> Result<Vec<ExportRequest>> {
+pub fn collect_exports(
+    objects: &[CoffObject],
+    explicit: &[ExportRequest],
+) -> Result<Vec<ExportRequest>> {
     let mut out = Vec::new();
     for object in objects {
         for value in object.directive_values(b"export") {
@@ -194,9 +205,7 @@ pub fn collect_exports(objects: &[CoffObject], explicit: &[String]) -> Result<Ve
             out.push(request);
         }
     }
-    for value in explicit {
-        out.push(parse_export(value.as_bytes(), "command line")?);
-    }
+    out.extend_from_slice(explicit);
     Ok(out)
 }
 
@@ -211,7 +220,10 @@ mod tests {
         assert_eq!(request.target, "bar");
         assert_eq!(request.ordinal, Some(3));
         assert!(request.data);
-        assert_eq!(request.export_as(), Some("baz@4"));
+        assert_eq!(
+            request.export_as().map(|s| s.as_bytes()),
+            Some(b"baz@4".as_slice())
+        );
         assert_eq!(request.table_name(), "baz@4");
         for invalid in [&b"foo,EXPORTAS"[..], b"foo,EXPORTAS,", b"foo,EXPORTAS,a,b"] {
             let error = parse_export(invalid, "test").err().unwrap();
@@ -238,8 +250,14 @@ mod tests {
     #[test]
     fn import_names_come_from_translated_definitions() {
         let request = parse_export(b"foo,@2,NONAME,==bar,EXPORTAS,baz", "test").unwrap();
-        assert_eq!(request.import_name(), Some("bar"));
-        assert_eq!(request.export_as(), Some("baz"));
+        assert_eq!(
+            request.import_name().map(|s| s.as_bytes()),
+            Some(b"bar".as_slice())
+        );
+        assert_eq!(
+            request.export_as().map(|s| s.as_bytes()),
+            Some(b"baz".as_slice())
+        );
         assert!(request.noname);
         let request = parse_export(b"foo", "test").unwrap();
         assert_eq!(request.table_name(), "foo");

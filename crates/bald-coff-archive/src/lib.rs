@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail};
 use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 use bald_binary_read::FixedRecord;
+use bstr::{BStr, BString, ByteSlice};
 
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
@@ -26,9 +27,9 @@ pub const IMPORT_NAME_EXPORTAS: u16 = 4;
 #[derive(Clone, Debug)]
 pub struct ShortImport {
     pub machine: u16,
-    pub dll: String,
-    pub name: String,
-    pub import_name: String,
+    pub dll: BString,
+    pub name: BString,
+    pub import_name: BString,
     pub import_type: u16,
     pub name_type: u16,
     pub ordinal_or_hint: u16,
@@ -84,7 +85,7 @@ impl<'a> Archive<'a> {
                 }
             })?;
             let name = std::str::from_utf8(header.name_field())
-                .context("archive member name is not ASCII")?
+                .unwrap_or("<non-UTF-8>")
                 .trim_end();
             let size_text = std::str::from_utf8(header.size_field())
                 .context("archive member size is not ASCII")?
@@ -335,9 +336,9 @@ pub fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
     let import = parse_short_import_ref(body)?;
     Ok(ShortImport {
         machine: import.machine,
-        dll: import.dll.to_string(),
-        name: import.name.to_string(),
-        import_name: import.import_name.to_string(),
+        dll: import.dll.to_owned(),
+        name: import.name.to_owned(),
+        import_name: import.import_name.to_owned(),
         import_type: import.import_type,
         name_type: import.name_type,
         ordinal_or_hint: import.ordinal_or_hint,
@@ -348,9 +349,9 @@ pub fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
 
 struct ShortImportRef<'a> {
     machine: u16,
-    dll: &'a str,
-    name: &'a str,
-    import_name: &'a str,
+    dll: &'a BStr,
+    name: &'a BStr,
+    import_name: &'a BStr,
     import_type: u16,
     name_type: u16,
     ordinal_or_hint: u16,
@@ -402,19 +403,30 @@ fn parse_short_import_ref(body: &[u8]) -> Result<ShortImportRef<'_>> {
     if name_bytes.is_empty() || dll_bytes.is_empty() {
         bail!("short import member has an empty symbol or DLL name");
     }
-    let name = std::str::from_utf8(name_bytes).context("short-import symbol name is not UTF-8")?;
-    let dll = std::str::from_utf8(dll_bytes).context("short-import DLL name is not UTF-8")?;
-    let stripped = name.strip_prefix(['?', '@', '_']).unwrap_or(name);
+    let name = name_bytes.as_bstr();
+    let dll = dll_bytes.as_bstr();
+    let stripped = if name
+        .first()
+        .is_some_and(|b| matches!(b, b'?' | b'@' | b'_'))
+    {
+        name[1..].as_bstr()
+    } else {
+        name
+    };
     let import_name = match name_type {
-        IMPORT_NAME_ORDINAL => "",
+        IMPORT_NAME_ORDINAL => b"".as_bstr(),
         IMPORT_NAME_NAME => name,
         IMPORT_NAME_NOPREFIX => stripped,
-        IMPORT_NAME_UNDECORATE => stripped.split('@').next().unwrap_or(""),
+        IMPORT_NAME_UNDECORATE => stripped
+            .split(|&b| b == b'@')
+            .next()
+            .unwrap_or_default()
+            .as_bstr(),
         IMPORT_NAME_EXPORTAS => {
             let export = it
                 .next()
                 .context("short IMPORT_NAME_EXPORTAS member has no export-name string")?;
-            std::str::from_utf8(export).context("short-import export name is not UTF-8")?
+            export.as_bstr()
         }
         _ => unreachable!(),
     };

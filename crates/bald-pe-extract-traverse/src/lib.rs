@@ -8,7 +8,7 @@ use std::sync::Arc;
 use bald_pe_driver_lto::lto;
 use bald_pe_extract_types::{
     ArchiveSymbols, ExportRoots, ExtractionCache, ParsedCoff, PlannedSymbols,
-    cached_archive_symbols, cached_archive_symbols_all, coff_local_export_target,
+    cached_archive_symbols, cached_archive_symbols_all,
 };
 mod command_line;
 mod export_roots;
@@ -52,11 +52,11 @@ pub fn extract<'a>(
     let mut import_ids: Vec<(usize, usize)> = imports
         .iter()
         .map(|import| {
-            let slot = names.intern_owned(format!("__imp_{}", import.name).into_bytes());
+            let slot = names.intern_owned([b"__imp_".as_slice(), import.name.as_slice()].concat());
             let public = if import.import_type == coff_archive::IMPORT_TYPE_DATA {
                 slot
             } else {
-                names.intern(import.name.as_bytes())
+                names.intern(import.name.as_slice())
             };
             (public, slot)
         })
@@ -84,7 +84,8 @@ pub fn extract<'a>(
     let export_roots: Vec<(usize, &[u8])> = exports
         .requests
         .iter()
-        .filter_map(|spec| coff_local_export_target(spec.as_bytes()))
+        .filter(|request| !request.forwarder)
+        .map(|request| request.target.as_slice())
         .map(|name| (names.intern(name), name))
         .collect();
     // `/ALTERNATENAME:from=to` is a weak fallback, not an eager reference to
@@ -272,9 +273,9 @@ pub fn extract<'a>(
                         let mut import = coff_archive::parse_short_import(bytes)?;
                         import.library = paths[loc.0].display().to_string();
                         import.member = (loc.0, loc.1);
-                        let public = names.intern(import.name.as_bytes());
-                        let indirect =
-                            names.intern_owned(format!("__imp_{}", import.name).into_bytes());
+                        let public = names.intern(import.name.as_slice());
+                        let indirect = names
+                            .intern_owned([b"__imp_".as_slice(), import.name.as_slice()].concat());
                         imports.push(import);
                         import_ids.push((public, indirect));
                         return Ok(Arc::new(ArchiveSymbols {

@@ -3,6 +3,7 @@
 use bald_coff::CoffObject;
 use bald_pe_write_plan::Def;
 use bald_pe_write_prepare::Prepared;
+use bstr::BString;
 use rustc_hash::{FxHashMap, FxHashSet};
 pub struct Inputs<'r, 'a> {
     pub options: &'r bald_pe_write_plan::PeOptions,
@@ -16,8 +17,8 @@ pub struct Inputs<'r, 'a> {
     pub definitions: &'r bald_pe_names::names::NameMap<'a, Def>,
     pub absolutes: &'r FxHashMap<&'a [u8], u64>,
     pub local_rvas: &'r [Vec<u64>],
-    pub import_slots: &'r FxHashMap<String, u64>,
-    pub import_thunks: &'r FxHashMap<String, u64>,
+    pub import_slots: &'r FxHashMap<BString, u64>,
+    pub import_thunks: &'r FxHashMap<BString, u64>,
     pub hot: &'r FxHashSet<String>,
     pub archives: &'r [(String, [u8; 16])],
     pub indexes: &'r [bald_pe_write_plan::ArchiveIndex],

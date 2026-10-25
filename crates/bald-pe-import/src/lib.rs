@@ -1,6 +1,7 @@
 //! PE import table synthesis: directory, ILTs, IATs and hint/name records
 //! for referenced imports, rather than merging an import library's `.idata$N`.
 
+use bstr::{BStr, BString, ByteSlice};
 pub mod delay;
 
 use bald_error::{Diagnostic, ErrorKind};
@@ -39,11 +40,11 @@ use rustc_hash::FxHashMap;
 /// One referenced import, grouped under its DLL.
 #[derive(Clone)]
 pub struct Needed {
-    pub dll: String,
+    pub dll: BString,
     /// Public COFF symbol used to resolve relocations and index the IAT slot.
-    pub symbol: String,
+    pub symbol: BString,
     /// Actual DLL export name. Empty when `by_ordinal` is true.
-    pub name: String,
+    pub name: BString,
     pub hint: u16,
     pub by_ordinal: bool,
 }
@@ -58,14 +59,14 @@ pub struct Idata {
     pub iat_off: u64,
     pub iat_size: u64,
     /// Imported symbol name → its IAT slot offset within `.idata`.
-    pub slot_off: FxHashMap<String, u64>,
+    pub slot_off: FxHashMap<BString, u64>,
     /// Bytes per lookup and address entry: 8 in a PE32+ image, 4 in PE32.
     pub entry: u64,
     dlls: Vec<DllPlan>,
 }
 
 struct DllPlan {
-    name: String,
+    name: BString,
     ilt_off: u64,
     iat_off: u64,
     name_rva_off: u64, // offset of the DLL-name string
@@ -73,17 +74,17 @@ struct DllPlan {
 }
 
 struct ImportPlan {
-    name: String,
+    name: BString,
     hint: u16,
     by_ordinal: bool,
     hint_name_off: u64,
 }
 
-fn group(needed: &[Needed]) -> Vec<(&str, Vec<&Needed>)> {
+fn group(needed: &[Needed]) -> Vec<(&BStr, Vec<&Needed>)> {
     // Borrow grouping keys and records; keep deterministic (dll, symbol) order.
-    let mut by_dll: FxHashMap<&str, Vec<&Needed>> = FxHashMap::default();
+    let mut by_dll: FxHashMap<&BStr, Vec<&Needed>> = FxHashMap::default();
     for n in needed {
-        by_dll.entry(n.dll.as_str()).or_default().push(n);
+        by_dll.entry(n.dll.as_bstr()).or_default().push(n);
     }
     let mut groups: Vec<_> = by_dll.into_iter().collect();
     groups.sort_unstable_by(|left, right| left.0.cmp(right.0));
@@ -94,7 +95,7 @@ fn group(needed: &[Needed]) -> Vec<(&str, Vec<&Needed>)> {
 }
 
 fn plan_at(
-    groups: &[(&str, Vec<&Needed>)],
+    groups: &[(&BStr, Vec<&Needed>)],
     dir_off: u64,
     dir_size: u64,
     ilt_off: u64,
@@ -103,7 +104,7 @@ fn plan_at(
 ) -> DiagnosticResult<Idata> {
     let mut ilt_cur = ilt_off;
     let mut iat_cur = iat_off;
-    let mut slot_off: FxHashMap<String, u64> = FxHashMap::default();
+    let mut slot_off: FxHashMap<BString, u64> = FxHashMap::default();
     let mut dlls: Vec<DllPlan> = Vec::new();
     for (dll, imps) in groups {
         let dll_ilt_off = ilt_cur;
@@ -131,7 +132,6 @@ fn plan_at(
         });
     }
     let iat_size = iat_cur - iat_off;
-
     // In a synthesized-only table the IAT follows the ILTs. In a mixed table
     // it is inserted among the traditional contributions while the ILTs and
     // strings are appended at `ilt_off`.
@@ -187,7 +187,6 @@ fn plan_inner(needed: &[Needed], entry: u64) -> DiagnosticResult<Idata> {
             dlls: Vec::new(),
         });
     }
-
     let groups = group(needed);
 
     let dir_size = bytes_for(groups.len(), 1, 20)?;
@@ -435,7 +434,6 @@ fn write_into_inner(idata: &Idata, rva: u64, buf: &mut [u8]) -> DiagnosticResult
             buf.len()
         )));
     }
-
     // Mixed `.idata` may already contain traditional contributions, so compile
     // every fallible offset/RVA first and mutate only after the whole plan is
     // known to fit.
@@ -454,16 +452,16 @@ mod tests {
     fn imports() -> Vec<Needed> {
         vec![
             Needed {
-                dll: "kernel32.dll".to_string(),
-                symbol: "__imp_ExitProcess".to_string(),
-                name: "ExitProcess".to_string(),
+                dll: "kernel32.dll".to_string().into(),
+                symbol: "__imp_ExitProcess".to_string().into(),
+                name: "ExitProcess".to_string().into(),
                 hint: 7,
                 by_ordinal: false,
             },
             Needed {
-                dll: "kernel32.dll".to_string(),
-                symbol: "__imp_ordinal".to_string(),
-                name: String::new(),
+                dll: "kernel32.dll".to_string().into(),
+                symbol: "__imp_ordinal".to_string().into(),
+                name: BString::default(),
                 hint: 42,
                 by_ordinal: true,
             },
@@ -508,9 +506,9 @@ mod tests {
     fn tables_after_an_odd_descriptor_count_are_naturally_aligned() {
         let mut needed = imports();
         needed[1] = Needed {
-            dll: "user32.dll".to_string(),
-            symbol: "__imp_MessageBeep".to_string(),
-            name: "MessageBeep".to_string(),
+            dll: "user32.dll".to_string().into(),
+            symbol: "__imp_MessageBeep".to_string().into(),
+            name: "MessageBeep".to_string().into(),
             hint: 0,
             by_ordinal: false,
         };

@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_pe_write_types::ExportSymbol;
+use bstr::{BStr, BString, ByteSlice};
 
 mod rva;
 
@@ -14,10 +15,10 @@ const IMAGE_FILE_DLL: u16 = 0x2000;
 pub struct DllImports {
     /// The DLL's own name, from its export directory: what the image will
     /// import from, whatever the file is called.
-    pub name: String,
+    pub name: BString,
     pub archive: Vec<u8>,
     /// The names it exports, in name-table order.
-    pub exports: Vec<String>,
+    pub exports: Vec<BString>,
 }
 
 fn u16_at(data: &[u8], at: usize) -> Option<u16> {
@@ -142,7 +143,7 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     // Directory members are RVAs, independently mapped through the image.
     // Its advertised range identifies forwarder strings, not a bound on tables.
     let word = |rva: u32| reader.bytes(rva).and_then(|bytes| u32_at(bytes, 0));
-    let string = |rva: u32| -> Result<&str> {
+    let string = |rva: u32| -> Result<&BStr> {
         let bytes = reader.bytes(rva).context(MALFORMED)?;
         let end = match bytes {
             [0, ..] => Some(0),
@@ -150,8 +151,7 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
             _ => bald_byte_search::find(0, bytes),
         }
         .context(MALFORMED)?;
-        std::str::from_utf8(&bytes[..end])
-            .map_err(|_| bald_error::unsupported("a PE export name is not UTF-8"))
+        Ok(bytes[..end].as_bstr())
     };
     let name = string(u32_at(table, 12).context(MALFORMED)?)
         .context("cannot read the DLL name in its export directory")?;
@@ -220,14 +220,14 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
 pub fn definition_imports(
     machine: u16,
     imports: &[bald_pe_definition::DefImport],
-) -> Result<Vec<(String, Vec<u8>)>> {
-    let mut modules: Vec<(String, Vec<ExportSymbol>)> = Vec::new();
+) -> Result<Vec<(BString, Vec<u8>)>> {
+    let mut modules: Vec<(BString, Vec<ExportSymbol>)> = Vec::new();
     for import in imports {
         let symbol = import.symbol().to_owned();
         let imported = import.its_name.as_deref().or(import.name.as_deref());
-        let renames = (import.ordinal.is_none() && imported != Some(symbol.as_str())).then(|| {
+        let renames = (import.ordinal.is_none() && imported != Some(&*symbol)).then(|| {
             Box::new(bald_pe_write_types::ExportRenames {
-                export_as: imported.map(str::to_owned),
+                export_as: imported.map(|s| BString::from(s.as_slice())),
                 ..Default::default()
             })
         });
@@ -353,7 +353,7 @@ mod tests {
             .filter_map(|(_, member)| match member {
                 bald_coff_archive::Member::Import(body) => {
                     let import = bald_coff_archive::parse_short_import(body).ok()?;
-                    Some((import.name.clone(), import.ordinal_or_hint))
+                    Some((import.name.to_string(), import.ordinal_or_hint))
                 }
                 _ => None,
             })
@@ -376,7 +376,11 @@ mod tests {
             .filter_map(|(_, member)| match member {
                 bald_coff_archive::Member::Import(body) => {
                     let import = bald_coff_archive::parse_short_import(body).unwrap();
-                    Some((import.name, import.import_type, import.ordinal_or_hint))
+                    Some((
+                        import.name.to_string(),
+                        import.import_type,
+                        import.ordinal_or_hint,
+                    ))
                 }
                 _ => None,
             })

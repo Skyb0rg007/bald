@@ -7,7 +7,7 @@ fn check(exports: &[ExportSymbol]) {
     for dll in [None, Some("example.dll"), Some(""), Some("λ space.dll")] {
         for internal in [None, Some(false), Some(true)] {
             assert_eq!(
-                definition_file(dll, exports, internal),
+                definition_file(dll.map(str::as_bytes), exports, internal),
                 reference::definition_file(dll, exports, internal)
             );
         }
@@ -20,12 +20,12 @@ fn check(exports: &[ExportSymbol]) {
 
 fn symbol(i: usize, name: &str) -> ExportSymbol {
     ExportSymbol {
-        name: name.to_owned(),
+        name: name.to_owned().into(),
         symbol: match i % 4 {
             0 => None,
-            1 => Some(name.to_owned()),
-            2 => Some(format!("_{name}")),
-            _ => Some(format!("__internal_{i}@8")),
+            1 => Some(name.to_owned().into()),
+            2 => Some(format!("_{name}").into()),
+            _ => Some(format!("__internal_{i}@8").into()),
         },
         ordinal: i as u16,
         explicit_ordinal: i & 1 != 0,
@@ -35,18 +35,18 @@ fn symbol(i: usize, name: &str) -> ExportSymbol {
         is_constant: i & 16 != 0,
         forwarder: match i % 5 {
             0 => Some("library.target".into()),
-            1 => Some(String::new()),
+            1 => Some(String::new().into()),
             _ => None,
         },
         renames: (i.is_multiple_of(3)).then(|| {
             Box::new(ExportRenames {
                 export_as: Some(if i.is_multiple_of(2) {
-                    String::new()
+                    String::new().into()
                 } else {
-                    format!("visible_{i}")
+                    format!("visible_{i}").into()
                 }),
-                import_name: Some(format!("import_{i}")),
-                mangled_from: Some(format!("original_{i}")),
+                import_name: Some(format!("import_{i}").into()),
+                mangled_from: Some(format!("original_{i}").into()),
                 unprefixed: i.is_multiple_of(2),
             })
         }),
