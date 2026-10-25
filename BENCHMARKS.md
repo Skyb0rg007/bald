@@ -58,6 +58,27 @@ and Mold README suite for milestones. Do not use hundreds of confirmation
 rounds, identical-copy parity studies, or the full regression matrix as the
 routine edit/build/measure loop.
 
+Use the following cost limits when choosing a run:
+
+| Purpose | Workloads | Output/fork modes | Paired rounds | Arms |
+|---|---|---|---:|---|
+| Edit loop | One affected workload and one guard | One relevant combination | 3 | Baseline and candidate |
+| Broader development sweep | All 21 README workloads | One common combination, normally fresh/fork | 3 | Baseline and candidate; optionally one rival instead of baseline |
+| Qualification | Full declared matrix | All required combinations | Measurement contract below | Declared competitors |
+
+Development runs use `bench-article.py`, without A/A campaigns. Aim for a
+few minutes per edit; reduce the selected cases when setup or large links
+make that impractical. Expand modes only when the change affects them. A
+21-workload, one-mode, three-round sweep has one sixteenth of the timed
+rounds per arm of the 84-case, twelve-round matrix; setup still costs time.
+It is a diagnostic, not a qualified suite ranking.
+
+Do not escalate a noisy development result into hundreds of observations
+to obtain a passing confidence bound. Report it as inconclusive and move on
+or investigate the mechanism. Expensive qualification and large A/A studies
+require a separate, explicit request for that level of validation; a request
+to run the README workloads alone does not authorize that escalation.
+
 The article runner uses the canonical suite's captured driver selection
 (`--bald-flavor auto`), and records the selected flavor in each cell.
 For a rival control, set `--control-linker mold` or `--control-linker wild`;
