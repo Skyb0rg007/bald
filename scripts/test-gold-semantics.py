@@ -3,6 +3,7 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -35,7 +36,8 @@ class GateTests(unittest.TestCase):
                 gate({"a": {"status": "PASS"}}, path)
 
 
-@unittest.skipUnless(shutil.which("gcc"), "ELF validation controls require GCC")
+@unittest.skipUnless(sys.platform == 'linux' and shutil.which("gcc"),
+                     "ELF validation controls require a Linux GCC toolchain")
 class ElfTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

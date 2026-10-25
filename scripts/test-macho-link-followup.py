@@ -8,6 +8,8 @@ applicable case, including multiple local unwind personalities with equal names.
 import json
 import os
 from pathlib import Path
+import platform
+import shutil
 import struct
 import subprocess
 import sys
@@ -129,7 +131,14 @@ class Followup(unittest.TestCase):
         path = self.directory / 'carrier'
         path.write_bytes(data)
         path.chmod(0o755)
-        command = ['qemu-aarch64-static'] if arch == 'arm64' else []
+        native = sys.platform == 'linux' and platform.machine() in (
+            ('aarch64', 'arm64') if arch == 'arm64' else ('x86_64', 'AMD64'))
+        qemu = next((found for name in (
+            ('qemu-aarch64-static', 'qemu-aarch64') if arch == 'arm64'
+            else ('qemu-x86_64-static', 'qemu-x86_64')) if (found := shutil.which(name))), None)
+        command = [] if native else [qemu] if qemu else [
+            'uv', 'run', '--managed-python', '--script',
+            str(Path(__file__).with_name('execute-elf-probe.py'))]
         result = self.tool(*command, path)
         self.assertEqual(result.returncode, 42, result.stderr)
 

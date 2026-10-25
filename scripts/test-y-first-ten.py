@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import tempfile
 import unittest
 
 from reference_lld import reference_lld
+from script_support import require_gnu_ld, require_linux_x86_64
 
 
 BINARY = Path(sys.argv.pop(1)).resolve()
@@ -25,6 +27,10 @@ class FirstY(unittest.TestCase):
             (self.root / mode).symlink_to(BINARY)
 
     def run_tool(self, args, success=True):
+        if str(args[0]) == 'ld':
+            require_gnu_ld(self)
+        if args[0] == 'readelf' and not shutil.which('readelf'):
+            args = [shutil.which('greadelf') or 'llvm-readelf', *args[1:]]
         if Path(args[0]).parent == self.root:
             args = [args[0], '--no-fork', '--threads=1', *args[1:]]
         result = subprocess.run(list(map(str, args)), cwd=self.root, env=self.env,
@@ -273,6 +279,7 @@ class FirstY(unittest.TestCase):
             self.assertEqual(contents, expected)
 
     def test_Y12_2_pic_ifunc_addresses_agree_with_exported_aliases(self):
+        require_linux_x86_64(self)
         (self.root / 'library.c').write_text('''
 static int implementation(void) { return 41; }
 static void *pick(void) { return implementation; }

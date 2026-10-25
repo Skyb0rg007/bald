@@ -167,7 +167,11 @@ fn attempt(
         match bald_pe_relink_warnings::refresh_metadata(
             &warned,
             request.options.dependent_load_flags.is_some(),
-            request.options.guard_cf,
+            [
+                request.options.guard_cf,
+                request.options.guard_longjmp,
+                request.options.guard_ehcont,
+            ],
             request.output,
         ) {
             Ok(warnings) => warnings

@@ -22,6 +22,20 @@ fn dependency_paths_roundtrip_through_gnu_make() {
     use bald_output_io::OutputTransaction;
     use std::process::Command;
 
+    let make = std::env::var_os("MAKE").unwrap_or_else(|| {
+        if Command::new("gmake").arg("--version").output().is_ok() {
+            "gmake".into()
+        } else {
+            "make".into()
+        }
+    });
+    let version = Command::new(&make).arg("--version").output().unwrap();
+    if String::from_utf8_lossy(&version.stdout).starts_with("GNU Make 3.") {
+        eprintln!(
+            "skipping: GNU Make 3 does not unquote colons in prerequisites; install GNU Make 4 (gmake)"
+        );
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let names = [
         "a:b.o",
@@ -55,7 +69,7 @@ fn dependency_paths_roundtrip_through_gnu_make() {
                 };
                 write_dependency_file(&depfile, &output, &dependencies, &[], &transaction).unwrap();
                 transaction.commit().unwrap();
-                let result = Command::new("make")
+                let result = Command::new(&make)
                     .args(["-rR", "--no-print-directory", "-f"])
                     .arg(&depfile)
                     .arg("-n")
@@ -88,7 +102,7 @@ fn dependency_paths_roundtrip_through_gnu_make() {
                 text.insert_str(end_of_rule, "\t@true\n");
                 std::fs::write(&depfile, text).unwrap();
                 let query = || {
-                    Command::new("make")
+                    Command::new(&make)
                         .args(["-rR", "-q", "-f"])
                         .arg(&depfile)
                         .arg(&output)

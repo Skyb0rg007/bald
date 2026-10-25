@@ -854,6 +854,28 @@ Measure incremental-disabled (`no-cache`), initial cache-producing
 Existing paths retain their strict performance checks, including the native
 instruction gate. Do not average a warm regression away with other wins.
 
+`scripts/bench-relink-vs-cold.py` additionally compares incremental latency
+against a cache-disabled full link in the **same binary**. Candidate/baseline
+parity alone cannot catch a path that was already slower than a full link.
+For example:
+
+```sh
+python3 scripts/bench-relink-vs-cold.py --bald /path/to/candidate \
+  --baseline /path/to/baseline --work /new/scratch/directory \
+  --json /path/to/report.json --rounds 32 --bytes 65536
+```
+
+This Linux ELF synthetic screen measures null links, timestamp churn, single and
+bulk body edits, resizing, and mixed edits. `--relocations 32` adds relocated
+contributions. Both arms use warm inputs, the same paths and arguments, an
+existing output and no fork; seed links and edits are outside timing. Reports
+retain binary hashes, untimed route probes, paired wall/CPU samples and output
+hashes. Outputs must agree across all arms. Exit 1 flags a candidate
+incremental/cold interval entirely above 1; exit 0 can include inconclusive
+results and is not proof of parity. Intervals are unadjusted across cases. Use
+A/A controls and representative application workloads before making broad
+performance claims; this screen does not cover other formats or cold file pages.
+
 New incremental coverage may require a small, unavoidable cold setup cost to
 record proofs or reusable state. A cold-cache result above the usual 1.5%
 regression threshold calls for feature-specific review when that cost enables

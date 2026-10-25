@@ -232,7 +232,11 @@ pub fn commit(
         let warnings = bald_pe_relink_warnings::refresh_metadata(
             &c.warnings,
             request.options.dependent_load_flags.is_some(),
-            request.options.guard_cf,
+            [
+                request.options.guard_cf,
+                request.options.guard_longjmp,
+                request.options.guard_ehcont,
+            ],
             request.output,
         )?;
         if let Some(cache_path) = c.cache.cache_path() {

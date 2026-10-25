@@ -3,7 +3,7 @@
 import subprocess
 import sys
 import unittest
-from script_support import load_script
+from script_support import load_script, require_linux_x86_64
 
 base = load_script("test-z4-resolution.py", "family_support")
 # The shared fixture module owns reference linker paths.
@@ -21,6 +21,7 @@ class Family(unittest.TestCase):
 
 
     def test_nobits_relro_protection(self):
+        require_linux_x86_64(self)
         probe = ('import ctypes,resource,sys; resource.setrlimit(resource.RLIMIT_CORE,(0,0)); '
                  'lib=ctypes.CDLL(sys.argv[1]); getattr(lib,sys.argv[2])()')
         for align in [8, 4096]:

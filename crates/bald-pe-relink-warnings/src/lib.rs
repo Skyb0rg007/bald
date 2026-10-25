@@ -121,18 +121,42 @@ pub fn replay<'d>(
     Ok(kept)
 }
 
-/// Dependent-load diagnostics follow the committed directory, including null
-/// links after a warning-ledger write failed. Other warnings retain their proof.
+const GUARD_SIZE_WARNINGS: [&str; 3] = [
+    "'_load_config_used' structure too small to include GuardFlags",
+    "'_load_config_used' structure too small to include GuardLongJumpTargetCount",
+    "'_load_config_used' structure too small to include GuardEHContinuationCount",
+];
+
+fn guard_size_warning(size: u32, pe32: bool, guard: [bool; 3]) -> Option<&'static str> {
+    let ends = if pe32 {
+        [0x5c, 0x78, 0xac]
+    } else {
+        [0x94, 0xc0, 0x118]
+    };
+    guard[0]
+        .then(|| {
+            ends.into_iter()
+                .zip(guard)
+                .enumerate()
+                .find(|&(_, (end, enabled))| enabled && size < end)
+                .map(|(i, _)| GUARD_SIZE_WARNINGS[i])
+        })
+        .flatten()
+}
+
+/// Dependent-load and CFG size diagnostics follow the committed directory,
+/// including null links after a warning-ledger write failed. Other warnings
+/// retain their proof.
 pub fn refresh_metadata<'a>(
     recorded: &'a [String],
     configured: bool,
-    guard: bool,
+    guard: [bool; 3],
     output: &Path,
 ) -> std::io::Result<std::borrow::Cow<'a, [String]>> {
     use bald_pe_write_headers::{
         MISSING_GUARD_CONFIG_WARNING, MISSING_LOAD_CONFIG_WARNING, SMALL_LOAD_CONFIG_WARNING,
     };
-    if !configured && !guard {
+    if !configured && !guard[0] {
         return Ok(std::borrow::Cow::Borrowed(recorded));
     }
     let file = std::fs::File::open(output)?;
@@ -165,12 +189,17 @@ pub fn refresh_metadata<'a>(
                     w.as_str(),
                     MISSING_LOAD_CONFIG_WARNING | SMALL_LOAD_CONFIG_WARNING
                 ))
-                && !(guard && w.as_str() == MISSING_GUARD_CONFIG_WARNING)
+                && !(guard[0]
+                    && (w.as_str() == MISSING_GUARD_CONFIG_WARNING
+                        || GUARD_SIZE_WARNINGS.contains(&w.as_str())))
         })
         .cloned()
         .collect();
-    if guard && rva == 0 {
+    if guard[0] && rva == 0 {
         warnings.push(MISSING_GUARD_CONFIG_WARNING.into());
+    }
+    if rva != 0 {
+        warnings.extend(guard_size_warning(size, pe32, guard).map(str::to_owned));
     }
     if configured {
         warnings.extend(bald_pe_write_headers::dependent_load_warning(
@@ -179,4 +208,31 @@ pub fn refresh_metadata<'a>(
         ));
     }
     Ok(std::borrow::Cow::Owned(warnings))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GUARD_SIZE_WARNINGS, guard_size_warning};
+
+    #[test]
+    fn guard_warnings_follow_architecture_size_and_enabled_fields() {
+        for pe32 in [false, true] {
+            let ends = if pe32 {
+                [0x5c, 0x78, 0xac]
+            } else {
+                [0x94, 0xc0, 0x118]
+            };
+            for (i, end) in ends.into_iter().enumerate() {
+                let mut enabled = [true, false, false];
+                enabled[i] = true;
+                assert_eq!(
+                    guard_size_warning(end - 1, pe32, enabled),
+                    Some(GUARD_SIZE_WARNINGS[i])
+                );
+                assert_eq!(guard_size_warning(end, pe32, enabled), None);
+            }
+            assert_eq!(guard_size_warning(0, pe32, [false; 3]), None);
+            assert_eq!(guard_size_warning(u32::MAX, pe32, [true; 3]), None);
+        }
+    }
 }

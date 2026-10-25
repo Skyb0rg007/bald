@@ -60,6 +60,14 @@ impl Reuse {
         let section = job.section.section().index();
         let header = &object.sections[section];
         let placement = layout.placements[file][section];
+        let relas = object.relas_for(section).ok()?;
+        let output_name: &[u8] = &layout.outsecs[placement.out_sec.output_index()].name;
+        // Replaying a plain copy adds hashing, lookup and retained-payload IO
+        // without avoiding any transformation. Keep legacy array conversions,
+        // which can still do work even without relocations.
+        if relas.is_empty() && !matches!(output_name, b".init_array" | b".fini_array") {
+            return None;
+        }
         let mut key = Key::default();
         key.bytes(b"elf-section-transform-v6");
         key.word(layout.arch as u64);
@@ -67,8 +75,7 @@ impl Reuse {
         key.bytes(relaxed);
         key.word(job.output.len() as u64);
         key.bytes(object.section_name(header));
-        key.bytes(&layout.outsecs[placement.out_sec.output_index()].name);
-        let relas = object.relas_for(section).ok()?;
+        key.bytes(output_name);
         match *relas {
             Relocations::Full(rows) => key.bytes(bytemuck::cast_slice(rows)),
             Relocations::Compact(_) => {

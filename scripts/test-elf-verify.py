@@ -89,7 +89,7 @@ def assemble(d, name, text):
     src, obj = os.path.join(d, name + ".s"), os.path.join(d, name + ".o")
     with open(src, "w") as f:
         f.write(text)
-    run(os.environ.get("CC", "cc"), "-c", src, "-o", obj)
+    run(os.environ.get("CLANG", "clang"), "--target=x86_64-linux-gnu", "-c", src, "-o", obj)
     return obj
 
 
