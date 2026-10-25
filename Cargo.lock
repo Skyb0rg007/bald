@@ -11590,6 +11590,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-version-collating"
+version = "1.0.0"
+dependencies = [
+ "bald-version-script-lex",
+]
+
+[[package]]
 name = "bald-version-script"
 version = "1.0.0"
 dependencies = [
@@ -11597,6 +11604,7 @@ dependencies = [
  "bald-error",
  "bald-itanium-demangle",
  "bald-symbol-pattern",
+ "bald-version-collating",
  "bald-version-script-lex",
  "rustc-hash",
 ]
