@@ -1,8 +1,9 @@
 //! Read LLVM temporal traces without decoding unrelated counter profiles.
 mod name_hash;
 mod raw;
+mod text;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use bald_binary_read::{read_u16_le, read_u64_le};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -14,7 +15,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     } else if raw::has_format(bytes) {
         raw::read(bytes)
     } else {
-        text(bytes)
+        text::read(bytes)
     }
 }
 
@@ -139,62 +140,12 @@ fn indexed(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     Ok(traces)
 }
 
-fn trim(bytes: &[u8]) -> &[u8] {
-    let whitespace = |b: &u8| matches!(*b, b' ' | b'\t'..=b'\r');
-    let start = bytes
-        .iter()
-        .position(|b| !whitespace(b))
-        .unwrap_or(bytes.len());
-    let end = bytes[start..]
-        .iter()
-        .rposition(|b| !whitespace(b))
-        .map_or(start, |n| start + n + 1);
-    &bytes[start..end]
-}
-
-fn text_number(line: Option<&[u8]>, missing: &str) -> Result<u64> {
-    Ok(std::str::from_utf8(line.with_context(|| missing.to_owned())?)?.parse()?)
-}
-
-fn text(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
-    let mut lines = bytes
-        .split(|&b| b == b'\n')
-        .map(trim)
-        .filter(|l| !l.is_empty() && !l.starts_with(b"#"));
-    while let Some(line) = lines.next() {
-        if line.eq_ignore_ascii_case(b":temporal_prof_traces") {
-            let count =
-                usize::try_from(text_number(lines.next(), "missing temporal trace count")?)?;
-            text_number(lines.next(), "missing temporal stream size")?;
-            ensure!(count <= bytes.len(), "invalid temporal trace count");
-            let mut result = Vec::new();
-            for _ in 0..count {
-                text_number(lines.next(), "missing temporal sample weight")?;
-                let trace = lines.next().context("missing temporal trace")?;
-                result.push(
-                    trace
-                        .split(|&b| b == b',')
-                        .map(trim)
-                        .filter(|n| !n.is_empty())
-                        .map(<[u8]>::to_vec)
-                        .collect(),
-                );
-            }
-            return Ok(result);
-        }
-        if !line.starts_with(b":") {
-            break;
-        }
-    }
-    bail!("LLVM profile contains no temporal traces")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn text_traces_and_truncation() {
-        let traces = read(b":ir\n:temporal_prof_traces\n1\n1\n1\nfoo, file.cc:bar\n").unwrap();
+        let traces = read(b":ir\n:temporal_prof_traces\n1\n1\n1\nfoo, file.cc:bar\nfoo\n0\n1\n1\nfile.cc:bar\n0\n1\n1\n").unwrap();
         assert_eq!(traces, vec![vec![b"foo".to_vec(), b"file.cc:bar".to_vec()]]);
         for input in [
             b":temporal_prof_traces\n".as_slice(),

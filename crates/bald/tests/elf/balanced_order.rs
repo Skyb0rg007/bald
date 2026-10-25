@@ -261,7 +261,7 @@ sort_a: ret
     let profile = t.path("scripted.profile");
     std::fs::write(
         &profile,
-        ":ir\n:temporal_prof_traces\n1\n1\n1\nb_hot,b_cold,a_hot,a_cold,sort_b,sort_a\n",
+        ":ir\n:temporal_prof_traces\n1\n1\n1\nb_hot,b_cold,a_hot,a_cold,sort_b,sort_a\n\nb_hot\n0\n1\n1\nb_cold\n0\n1\n1\na_hot\n0\n1\n1\na_cold\n0\n1\n1\nsort_b\n0\n1\n1\nsort_a\n0\n1\n1\n",
     )
     .unwrap();
     let body = r"

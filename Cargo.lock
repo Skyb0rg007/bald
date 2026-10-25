@@ -11544,6 +11544,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "memchr",
  "miniz_oxide",
  "rustc-hash",
 ]

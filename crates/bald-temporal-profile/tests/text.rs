@@ -18,7 +18,9 @@ fn text_preserves_byte_names_with_ascii_padding_and_multiple_traces() {
         bytes.extend_from_slice(name);
         bytes.extend_from_slice(b"\x0b\t , bar \r\n1\r\nbar, ");
         bytes.extend_from_slice(name);
-        bytes.extend_from_slice(b" \r\n\nfoo\n0\n1\n1\n");
+        bytes.extend_from_slice(b" \r\n\nbar\n0\n1\n1\n");
+        bytes.extend_from_slice(name);
+        bytes.extend_from_slice(b"\n0\n1\n1\n");
         assert_eq!(
             read(&bytes).unwrap(),
             vec![
