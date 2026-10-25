@@ -12,6 +12,8 @@ pub mod side;
 
 use std::path::{Path, PathBuf};
 
+const HAS_CLONE_BACKEND: bool = cfg!(any(target_vendor = "apple", windows));
+
 /// Where the copy of the output a cache describes is kept.
 pub fn path_beside(cache: &Path) -> PathBuf {
     named_beside(cache, ".output")
@@ -113,6 +115,10 @@ pub fn retain(output: &Path, cache: &Path) {
 /// identity must still be the recorded output's; clonefile copies on Apple
 /// platforms instead have their own sealed stamp.
 pub fn restore(output: &Path, cache: &Path, expected: bald_input_name::MetadataIdentity) -> bool {
+    // Without a clone backend, none of the restoration probes can succeed.
+    if !HAS_CLONE_BACKEND {
+        return false;
+    }
     if std::fs::symlink_metadata(output).is_ok() {
         return false;
     }
@@ -143,6 +149,9 @@ pub fn retain_side(output: &Path, cache: &Path, suffix: &str) {
 /// Put a side output's kept copy back at `output` if it is gone. The caller
 /// proves the result is the side output it recorded before using it.
 pub fn restore_side(output: &Path, cache: &Path, suffix: &str) -> bool {
+    if !HAS_CLONE_BACKEND {
+        return false;
+    }
     let kept = named_beside(cache, suffix);
     std::fs::symlink_metadata(output).is_err() && intact(&kept) && clone(&kept, output)
 }
