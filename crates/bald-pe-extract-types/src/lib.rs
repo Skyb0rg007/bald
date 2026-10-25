@@ -46,6 +46,20 @@ pub fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
     }
 }
 
+/// Explicit DEF requests may frame names separately from option syntax. Keep
+/// archive-root discovery borrowed even for delimiter-bearing identities.
+pub fn explicit_local_export_target(value: &[u8]) -> Option<&[u8]> {
+    if value.first() != Some(&0) {
+        return coff_local_export_target(value);
+    }
+    let mut fields = value[1..].split(|&byte| byte == 0);
+    fields.next()?;
+    let target = fields.next()?;
+    let options = fields.next()?;
+    (!target.is_empty() && !(options.starts_with(b"x=x") && target.contains(&b'.')))
+        .then_some(target)
+}
+
 pub struct CachedArchive<'a> {
     pub members: Vec<(u64, coff_archive::Member<'a>)>,
     /// Stored member names, parallel to `members`.

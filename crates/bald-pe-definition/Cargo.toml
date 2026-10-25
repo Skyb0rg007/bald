@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-args-spelling = { path = "../bald-args-spelling" }
 anyhow.workspace = true
+memchr.workspace = true
 bald-error = { path = "../bald-error" }
 
 [lints]

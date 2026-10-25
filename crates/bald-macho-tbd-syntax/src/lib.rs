@@ -1,17 +1,58 @@
 //! Streaming scalar and target handling for TAPI YAML text stubs.
 
+pub mod properties;
+
+/// A dotted version packed into 16 major, 8 minor and 8 patch bits.
+#[inline]
+pub fn parse_dotted(v: &str) -> Option<u32> {
+    fn component(text: &str) -> Option<u32> {
+        if text.is_empty() {
+            return None;
+        }
+        text.bytes().try_fold(0u32, |value, byte| {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            value.checked_mul(10)?.checked_add(u32::from(byte - b'0'))
+        })
+    }
+    let mut it = v.split('.');
+    let major = component(it.next()?)?;
+    let minor = it.next().map_or(Some(0), component)?;
+    let patch = it.next().map_or(Some(0), component)?;
+    if it.next().is_some() || major > 0xffff || minor > 0xff || patch > 0xff {
+        return None;
+    }
+    Some((major << 16) | (minor << 8) | patch)
+}
+
 #[inline]
 pub fn tbd_unquote(value: &str) -> &str {
+    unquote(tbd_trim(value))
+}
+
+#[inline]
+fn tbd_trim(value: &str) -> &str {
     // SDK symbol lists overwhelmingly have ASCII delimiters. Keep Unicode
     // trimming semantics for non-ASCII edges without decoding every ASCII name.
     let value = value.trim_ascii();
-    let value = if value.as_bytes().first().is_some_and(|b| !b.is_ascii())
+    if value.as_bytes().first().is_some_and(|b| !b.is_ascii())
         || value.as_bytes().last().is_some_and(|b| !b.is_ascii())
     {
         value.trim()
     } else {
         value
-    };
+    }
+}
+
+/// Version syntax permits YAML separation, never Unicode scalar content trimming.
+#[inline]
+pub fn parse_version(value: &str) -> Option<u32> {
+    parse_dotted(unquote(value.trim_matches([' ', '\t'])))
+}
+
+#[inline]
+fn unquote(value: &str) -> &str {
     value
         .strip_prefix('\'')
         .and_then(|rest| rest.strip_suffix('\''))
@@ -27,6 +68,7 @@ pub fn tbd_unquote(value: &str) -> &str {
 // backslash-escaped double quote stay inside their scalar.
 fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_ {
     let bytes = text.as_bytes();
+    let carriage_returns = records && memchr::memchr(b'\r', bytes).is_some();
     let mut offset = 0;
     let mut quote = 0;
     let mut depth = 0usize;
@@ -36,7 +78,7 @@ fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_
         while offset < bytes.len() {
             let tail = &bytes[offset..];
             let next = if comment {
-                memchr::memchr(b'\n', tail)
+                memchr::memchr2(b'\n', b'\r', tail)
             } else if quote == b'"' {
                 memchr::memchr2(b'"', b'\\', tail)
             } else if quote == b'\'' {
@@ -47,8 +89,13 @@ fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_
                 let at = match structure_at {
                     Some(at) if at >= offset => at,
                     _ => {
-                        let at =
-                            offset + memchr::memchr3(b'[', b']', b'\n', tail).unwrap_or(tail.len());
+                        let next = memchr::memchr3(b'[', b']', b'\n', tail).unwrap_or(tail.len());
+                        let next = if carriage_returns {
+                            memchr::memchr(b'\r', &tail[..next]).unwrap_or(next)
+                        } else {
+                            next
+                        };
+                        let at = offset + next;
                         structure_at = Some(at);
                         at
                     }
@@ -67,7 +114,7 @@ fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_
             let at = offset;
             let byte = bytes[offset];
             offset += 1;
-            if comment && byte != b'\n' {
+            if comment && byte != b'\n' && byte != b'\r' {
                 continue;
             }
             if quote != 0 {
@@ -90,8 +137,11 @@ fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_
                 }
                 b'[' if records => depth += 1,
                 b']' if records => depth = depth.saturating_sub(1),
-                b'\n' if records => {
+                b'\n' | b'\r' if records => {
                     comment = false;
+                    if byte == b'\r' && bytes.get(offset) == Some(&b'\n') {
+                        offset += 1;
+                    }
                     if depth == 0 {
                         return Some(at);
                     }
@@ -113,21 +163,26 @@ pub fn tbd_list(value: &str) -> impl Iterator<Item = &str> {
         .unwrap_or(value);
     let mut delimiters = tbd_delimiters(inner, false);
     let unquoted = memchr::memchr2(b'\'', b'"', inner.as_bytes()).is_none();
-    let mut plain = inner.split(',');
     let mut start = 0;
     let mut done = false;
     std::iter::from_fn(move || {
-        if unquoted {
-            return plain.next().map(tbd_unquote);
-        }
         if done {
             return None;
         }
-        let end = delimiters.next().unwrap_or_else(|| {
+        let end = if unquoted {
+            memchr::memchr(b',', &inner.as_bytes()[start..]).map(|at| start + at)
+        } else {
+            delimiters.next()
+        }
+        .unwrap_or_else(|| {
             done = true;
             inner.len()
         });
-        let item = tbd_unquote(&inner[start..end]);
+        let item = if unquoted {
+            tbd_trim(&inner[start..end])
+        } else {
+            tbd_unquote(&inner[start..end])
+        };
         start = end + 1;
         Some(item)
     })
@@ -154,7 +209,8 @@ fn raw_records(text: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
                     .push_str(&text[start..end]);
                 // Keep the newline as whitespace between multiline list items.
                 start = end
-                    + memchr::memchr(b'\n', &text.as_bytes()[end..]).unwrap_or(text.len() - end);
+                    + memchr::memchr2(b'\n', b'\r', &text.as_bytes()[end..])
+                        .unwrap_or(text.len() - end);
                 continue;
             }
             let record = match filtered.take() {
@@ -165,6 +221,11 @@ fn raw_records(text: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
                 None => std::borrow::Cow::Borrowed(&text[start..end]),
             };
             start = end + 1;
+            if text.as_bytes().get(end) == Some(&b'\r')
+                && text.as_bytes().get(start) == Some(&b'\n')
+            {
+                start += 1;
+            }
             return Some(record);
         }
     })
@@ -287,4 +348,15 @@ pub fn matches_platform(requested: &str, candidate: &str) -> bool {
             (requested, candidate),
             ("macos", "macosx" | "zippered") | ("maccatalyst", "iosmac" | "zippered")
         )
+}
+
+/// An Objective-C name from a stub's objc lists, without the underscore tbd
+/// v2 attached (`_NSObject`). Later versions write names bare, so a leading
+/// underscore there is part of the name, as in Swift's `_TtCs12_SwiftObject`.
+pub fn objc_name(name: &str, tbd_version: u32) -> &str {
+    if tbd_version <= 2 {
+        name.strip_prefix('_').unwrap_or(name)
+    } else {
+        name
+    }
 }

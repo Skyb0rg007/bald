@@ -109,7 +109,7 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
     if let Some(value) = strip_prefix_ignore_case(arg, "/export:")
         .or_else(|| strip_prefix_ignore_case(arg, "-export:"))
     {
-        if value.is_empty() {
+        if value.is_empty() || value.starts_with('\0') {
             bail!("/EXPORT: requires an export specification");
         }
         state.pe.exports.push(value.to_string());

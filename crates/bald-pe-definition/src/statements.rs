@@ -11,15 +11,20 @@ pub(super) fn read<'a>(source: &str, text: &'a str, gnu: bool) -> Result<Vec<Vec
     let mut remaining = text;
     let mut line_number = 1;
     while !remaining.is_empty() {
-        let (input, physical_size) = if gnu {
+        let (tokens, consumed, next_line) = if gnu {
+            // Retain GNU's established line-edge normalization. A quoted
+            // identifier spanning lines is uncommon: retry against the full
+            // input only when the single-line lexer needs its closing quote.
             let end = remaining.find('\n').map_or(remaining.len(), |n| n + 1);
-            (remaining[..end].trim(), end)
+            match lex_line(source, line_number, remaining[..end].trim(), true) {
+                Ok((tokens, _, _)) => (tokens, end, line_number + 1),
+                Err(_) => lex_line(source, line_number, remaining, true)?,
+            }
         } else {
-            (remaining, 0)
+            lex_line(source, line_number, remaining, false)?
         };
-        let (tokens, consumed, next_line) = lex_line(source, line_number, input, gnu)?;
-        line_number = if gnu { line_number + 1 } else { next_line };
-        remaining = &remaining[if gnu { physical_size } else { consumed }..];
+        line_number = next_line;
+        remaining = &remaining[consumed..];
         if tokens.is_empty() {
             continue;
         }

@@ -1,7 +1,7 @@
 //! Roots needed by native COFF objects and PE output policy.
 use super::{ParsedCoff, Result};
 use bald_pe_auto_export::filter::AutoExportFilter;
-use bald_pe_export_request::parse_export;
+use bald_pe_export_request::{parse_explicit_export, parse_export};
 use bald_pe_write_types::{StdcallExports, find_mangle, lld_decorated};
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
@@ -77,7 +77,10 @@ impl Roots<'_> {
             }
         };
         for value in self.exports {
-            export(parse_export(value.as_bytes(), "command line")?, false);
+            export(
+                parse_explicit_export(value.as_bytes(), "command line")?,
+                false,
+            );
         }
         for object in objects {
             for value in object.directive_values(b"export") {
