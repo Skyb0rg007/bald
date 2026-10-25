@@ -30,9 +30,7 @@ pub fn scan_for(src: &[u8], lld: bool) -> Result<Option<(u64, usize)>, String> {
             Some(b'M' | b'm') => (&text[..end - 1], 20),
             _ => (text, 0),
         };
-        digits(text, 10)?
-            .checked_mul(1 << shift)
-            .ok_or_else(|| "number does not fit in 64 bits".to_owned())?
+        digits(text, 10)?.wrapping_shl(shift)
     };
     Ok(Some((value, end)))
 }

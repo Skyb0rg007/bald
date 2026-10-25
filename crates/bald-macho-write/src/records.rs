@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 
-use bald_macho_core::Def;
+use bald_macho_core::{Def, is_temporary_name};
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
@@ -10,7 +10,7 @@ use bald_macho_types::{
     REFERENCED_DYNAMICALLY, S_ATTR_PURE_INSTRUCTIONS,
 };
 
-use crate::{SymtabInputs, is_exported, is_temporary_name, output_section_number};
+use crate::{SymtabInputs, is_exported, output_section_number};
 
 pub(crate) enum Name<'data> {
     Bytes(&'data [u8]),
@@ -275,17 +275,20 @@ pub(crate) fn local_symbols<'data>(
     object: &'data MachoObject<'data>,
 ) -> Result<Vec<Event<'data>>> {
     let mut events = Vec::new();
+    let unfiltered = input.exported.is_none() && input.unexported.is_none();
     for (symbol_index, symbol) in object.symbols.iter().enumerate() {
         if symbol.is_stab() || !(symbol.is_defined_sect() || symbol.is_absolute()) {
             continue;
         }
         let name = object.sym_name(symbol);
         let hidden = symbol.is_ext() && is_hidden(input, object_id, symbol_index);
-        if (symbol.is_ext() && !hidden && is_exported(input, name)) || is_temporary_name(name) {
+        if (symbol.is_ext() && !hidden && (unfiltered || is_exported(input, name)))
+            || is_temporary_name(name)
+        {
             continue;
         }
         if let Some((keep, patterns)) = input.local_symbols
-            && bald_macho_core::matches_symbol_pattern(name, patterns) != keep
+            && bald_macho_core::matches_compiled_pattern(name, patterns) != keep
         {
             continue;
         }
@@ -380,6 +383,7 @@ pub(crate) fn defined_symbols<'data>(
     object: &'data MachoObject<'data>,
 ) -> Result<Vec<Event<'data>>> {
     let mut events = Vec::new();
+    let unfiltered = input.exported.is_none() && input.unexported.is_none();
     for (symbol_index, symbol) in object.symbols.iter().enumerate() {
         if symbol.is_stab()
             || !symbol.is_ext()
@@ -423,7 +427,7 @@ pub(crate) fn defined_symbols<'data>(
                 },
             ));
         }
-        if !hidden && is_exported(input, name) {
+        if !hidden && (unfiltered || is_exported(input, name)) {
             let mut event = symbol_named(
                 input,
                 object_id,

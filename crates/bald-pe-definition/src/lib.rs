@@ -353,6 +353,17 @@ fn size_pair(
     Ok((reserve, commit))
 }
 
+fn merge_commit(
+    previous: Option<(u64, Option<u64>)>,
+    mut next: (u64, Option<u64>),
+    gnu: bool,
+) -> (u64, Option<u64>) {
+    if !gnu && next.1.is_none() {
+        next.1 = previous.and_then(|pair| pair.1);
+    }
+    next
+}
+
 fn image_version(source: &str, line: usize, tokens: &[Token], gnu: bool) -> Result<(u16, u16)> {
     let Some((version, _)) = tokens.first().and_then(Token::word) else {
         bail!("{source}:{line}: VERSION number expected");
@@ -822,24 +833,20 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
         }
         if is_keyword(&tokens[0], "STACKSIZE") {
             (in_exports, in_sections) = (false, false);
-            result.stack = Some(size_pair(
-                source,
-                line_number,
-                "STACKSIZE",
-                &tokens[1..],
+            result.stack = Some(merge_commit(
+                result.stack,
+                size_pair(source, line_number, "STACKSIZE", &tokens[1..], gnu)?,
                 gnu,
-            )?);
+            ));
             continue;
         }
         if is_keyword(&tokens[0], "HEAPSIZE") {
             (in_exports, in_sections) = (false, false);
-            result.heap = Some(size_pair(
-                source,
-                line_number,
-                "HEAPSIZE",
-                &tokens[1..],
+            result.heap = Some(merge_commit(
+                result.heap,
+                size_pair(source, line_number, "HEAPSIZE", &tokens[1..], gnu)?,
                 gnu,
-            )?);
+            ));
             continue;
         }
         if is_keyword(&tokens[0], "VERSION") {

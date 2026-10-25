@@ -432,7 +432,14 @@ fn order_file_lays_out_functions_in_the_order_it_names() {
 
     // Three of the four, reversed; _alpha is left out deliberately.
     let ord = t.path("order.txt");
-    std::fs::write(&ord, "# a comment\n_delta\narm64:_gamma_\nfoo.o:_beta\n\n").unwrap();
+    std::fs::write(
+        &ord,
+        format!(
+            "# a comment\n_delta\narm64:_gamma_\n{}:_beta\n\n",
+            o.file_name().unwrap().to_str().unwrap()
+        ),
+    )
+    .unwrap();
     let ord_s = ord.display().to_string();
     let exe = t.link_to_ok(
         "ord.out",

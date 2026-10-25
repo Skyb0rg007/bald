@@ -25,12 +25,31 @@ pub enum Pattern {
 }
 
 impl Pattern {
+    /// LLVM keeps non-glob identities exact and uses its own bracket grammar.
+    pub fn parse_lld(s: &str) -> Result<Pattern, &'static str> {
+        if s.as_bytes().contains(&b'[') || s.ends_with('\\') {
+            let normalized = bald_llvm_glob::normalize(s.as_bytes())?;
+            if let Some(bytes) = normalized {
+                let text =
+                    std::str::from_utf8(&bytes).expect("ASCII glob escaping preserves UTF-8");
+                return Ok(Self::parse_impl::<true>(text));
+            }
+        }
+        Ok(Self::parse_impl::<true>(s))
+    }
+
     pub fn parse(s: &str) -> Pattern {
+        Self::parse_impl::<false>(s)
+    }
+    fn parse_impl<const LLVM: bool>(s: &str) -> Pattern {
         let b = s.as_bytes();
-        if !b.iter().any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\')) {
+        if !b
+            .iter()
+            .any(|c| matches!(c, b'*' | b'?' | b'[') || (!LLVM && *c == b'\\'))
+        {
             return Pattern::Exact(s.to_string());
         }
-        if let Some(name) = escaped_literal(b) {
+        if !LLVM && let Some(name) = escaped_literal(b) {
             return Pattern::Exact(name);
         }
         if b == b"*" {
@@ -177,7 +196,15 @@ pub fn matches_glob_bytes(pattern: &[u8], name: &[u8]) -> bool {
     }
 }
 
+/// Match wildcard syntax whose caller already distinguished exact identities.
+/// This skips a second metacharacter scan in compiled byte-policy consumers.
+#[inline]
+pub fn matches_wildcard_bytes(pattern: &[u8], name: &[u8]) -> bool {
+    glob_match(pattern, name)
+}
+
 /// Shell-style glob match supporting `*`, `?`, and `[...]` classes.
+#[inline(always)]
 fn glob_match(pat: &[u8], s: &[u8]) -> bool {
     // Iterative backtracking matcher (handles `*` without recursion blowups).
     let (mut pi, mut si) = (0usize, 0usize);

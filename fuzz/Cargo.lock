@@ -281,6 +281,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-llvm-lto-types",
  "bald-pe-write-types",
+ "bstr",
 ]
 
 [[package]]
@@ -335,6 +336,7 @@ dependencies = [
  "bald-args-state",
  "bald-call-graph-types",
  "bald-chroot",
+ "bstr",
 ]
 
 [[package]]
@@ -540,6 +542,7 @@ dependencies = [
  "bald-binary-read",
  "bald-error",
  "bald-input-name",
+ "bstr",
  "memchr",
  "rustc-hash",
 ]
@@ -984,6 +987,7 @@ dependencies = [
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-cache-fingerprint",
+ "bald-input-cache-format",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-patch-compare",
@@ -1397,6 +1401,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-llvm-glob"
+version = "1.0.0"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "bald-llvm-irsymtab"
 version = "1.0.0"
 dependencies = [
@@ -1568,15 +1579,26 @@ name = "bald-macho-dylib"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-binary-read",
  "bald-error",
+ "bald-macho-export-trie",
  "bald-macho-fat",
  "bald-macho-read",
+ "bald-macho-tbd-json-schema",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
  "bytemuck",
  "memchr",
  "serde_json",
+]
+
+[[package]]
+name = "bald-macho-export-trie"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-macho-types",
+ "memchr",
 ]
 
 [[package]]
@@ -1631,6 +1653,15 @@ dependencies = [
  "bald-binary-read",
  "bald-macho-types",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-macho-tbd-json-schema"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-macho-tbd-syntax",
+ "serde_json",
 ]
 
 [[package]]
@@ -1904,7 +1935,9 @@ dependencies = [
  "anyhow",
  "bald-args-spelling",
  "bald-error",
- "memchr",
+ "bald-pe-export-request",
+ "bald-pe-write-types",
+ "bstr",
 ]
 
 [[package]]
@@ -1916,6 +1949,7 @@ dependencies = [
  "bald-coff",
  "bald-error",
  "bald-pe-write-types",
+ "bstr",
  "memchr",
 ]
 
@@ -1947,6 +1981,7 @@ version = "1.0.0"
 dependencies = [
  "bald-id",
  "bald-pdb-model",
+ "bstr",
 ]
 
 [[package]]
@@ -2280,6 +2315,7 @@ name = "bald-symbol-pattern"
 version = "1.0.0"
 dependencies = [
  "aho-corasick",
+ "bald-llvm-glob",
  "memchr",
 ]
 
@@ -2379,6 +2415,7 @@ name = "bald-version-collating"
 version = "1.0.0"
 dependencies = [
  "bald-version-script-lex",
+ "memchr",
 ]
 
 [[package]]
@@ -2399,6 +2436,7 @@ dependencies = [
 name = "bald-version-script-lex"
 version = "1.0.0"
 dependencies = [
+ "bald-llvm-glob",
  "bald-symbol-pattern",
 ]
 
@@ -2406,6 +2444,7 @@ dependencies = [
 name = "bald-version-script-quoted"
 version = "1.0.0"
 dependencies = [
+ "bald-itanium-demangle",
  "bald-symbol-pattern",
 ]
 
@@ -3679,6 +3718,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "bstr"
+version = "1.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bb31b46c14244e20ee9984b11bf5c992b91fb6939fea616e3512c8baecdbe5f"
+dependencies = [
+ "memchr",
+ "serde_core",
 ]
 
 [[package]]

@@ -362,6 +362,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-llvm-lto-types",
  "bald-pe-write-types",
+ "bstr",
 ]
 
 [[package]]
@@ -416,6 +417,7 @@ dependencies = [
  "bald-args-state",
  "bald-call-graph-types",
  "bald-chroot",
+ "bstr",
 ]
 
 [[package]]
@@ -4601,6 +4603,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-llvm-glob"
+version = "1.0.0"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "bald-llvm-irsymtab"
 version = "1.0.0"
 dependencies = [
@@ -5200,10 +5209,11 @@ name = "bald-macho-dylib"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-binary-read",
  "bald-error",
+ "bald-macho-export-trie",
  "bald-macho-fat",
  "bald-macho-read",
+ "bald-macho-tbd-json-schema",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
  "bytemuck",
@@ -5244,6 +5254,16 @@ dependencies = [
  "bald-macho-unwind",
  "bald-rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-export-trie"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-macho-types",
+ "memchr",
 ]
 
 [[package]]
@@ -6248,6 +6268,15 @@ dependencies = [
  "bald-rayon",
  "bald-relink-reuse",
  "rustc-hash",
+ "serde_json",
+]
+
+[[package]]
+name = "bald-macho-tbd-json-schema"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-macho-tbd-syntax",
  "serde_json",
 ]
 
@@ -9890,6 +9919,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "bald-rayon",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -9916,6 +9946,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -11418,6 +11449,7 @@ name = "bald-symbol-pattern"
 version = "1.0.0"
 dependencies = [
  "aho-corasick",
+ "bald-llvm-glob",
  "memchr",
 ]
 
@@ -11696,6 +11728,7 @@ name = "bald-version-collating"
 version = "1.0.0"
 dependencies = [
  "bald-version-script-lex",
+ "memchr",
 ]
 
 [[package]]
@@ -11716,6 +11749,7 @@ dependencies = [
 name = "bald-version-script-lex"
 version = "1.0.0"
 dependencies = [
+ "bald-llvm-glob",
  "bald-symbol-pattern",
 ]
 
@@ -11723,6 +11757,7 @@ dependencies = [
 name = "bald-version-script-quoted"
 version = "1.0.0"
 dependencies = [
+ "bald-itanium-demangle",
  "bald-symbol-pattern",
 ]
 

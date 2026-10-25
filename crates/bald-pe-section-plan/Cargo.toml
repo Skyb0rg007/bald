@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bstr.workspace = true
 bald-call-graph-types = { path = "../bald-call-graph-types" }
 bald-pe-comdat = { path = "../bald-pe-comdat" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }

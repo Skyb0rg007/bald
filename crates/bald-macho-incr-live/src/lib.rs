@@ -123,10 +123,16 @@ pub fn live_atoms(
                         )) || (!symbol.is_private_ext()
                             && (keep_all_globals || exported.is_some())
                             && exported.is_none_or(|p| {
-                                bald_macho_core::matches_symbol_pattern(object.sym_name(symbol), p)
+                                bald_macho_core::matches_compiled_pattern(
+                                    object.sym_name(symbol),
+                                    p,
+                                )
                             })
                             && unexported.is_none_or(|p| {
-                                !bald_macho_core::matches_symbol_pattern(object.sym_name(symbol), p)
+                                !bald_macho_core::matches_compiled_pattern(
+                                    object.sym_name(symbol),
+                                    p,
+                                )
                             })))
                 });
                 if (held || old_keys.contains(&keys[oi][ai])) && !dropped.contains(&(oi, ai)) {

@@ -1,5 +1,6 @@
 //! Warm import resolution must use the same providers and probes as a full link.
-use bald_test_support_incremental::{compile_asm, fixture, link};
+use bald_test_support_incremental::{checked, compile_asm, fixture, link};
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_macho::image::{c_str, le32, load_commands};
 use std::path::Path;
 
@@ -112,14 +113,64 @@ fn newly_available_reexport_invalidates_null_link() {
     setup(dir);
     let sdk = dir.join("sdk");
     std::fs::create_dir_all(sdk.join("private")).unwrap();
-    let root = stub(dir.join("root.tbd").to_str().unwrap(), "_anchor")
-        + "reexported-libraries:\n  - targets: [ arm64-macos ]\n    libraries: [ /private/child.dylib ]\n...\n";
-    std::fs::write(dir.join("root.tbd"), root).unwrap();
+    // Missing text-stub dependencies now reject, matching LLVM. Binary dylibs
+    // retain optional discovery, so this fixture keeps its original negative-
+    // probe/null-link invalidation purpose using a binary umbrella instead.
+    compile_asm(
+        dir,
+        "arm64-apple-macos11",
+        "root_definition",
+        ".data\n.globl _anchor\n_anchor:.quad 0\n",
+    );
+    compile_asm(
+        dir,
+        "arm64-apple-macos11",
+        "child_definition",
+        ".data\n.globl _value\n_value:.long 7\n",
+    );
+    let mut child = reference_lld(Flavor::Ld64Lld);
+    checked(child.current_dir(dir).args([
+        "-arch",
+        "arm64",
+        "-dylib",
+        "-platform_version",
+        "macos",
+        "11",
+        "11",
+        "-install_name",
+        "/private/child.dylib",
+        "child_definition.o",
+        "-o",
+        "sdk/private/child.dylib",
+    ]));
+    let mut root = reference_lld(Flavor::Ld64Lld);
+    checked(root.current_dir(dir).args([
+        "-arch",
+        "arm64",
+        "-dylib",
+        "-platform_version",
+        "macos",
+        "11",
+        "11",
+        "-install_name",
+        dir.join("root.dylib").to_str().unwrap(),
+        "root_definition.o",
+        "-reexport_library",
+        "sdk/private/child.dylib",
+        "-o",
+        "root.dylib",
+    ]));
+    std::fs::remove_file(sdk.join("private/child.dylib")).unwrap();
     let other = stub(dir.join("other.tbd").to_str().unwrap(), "_anchor_other")
         + "    weak-symbols: [ _value ]\n...\n";
     std::fs::write(dir.join("other.tbd"), other).unwrap();
     edit(dir, "_value", ",_anchor_other");
     let mut arguments = args();
+    for argument in &mut arguments {
+        if *argument == "root.tbd" {
+            *argument = "root.dylib";
+        }
+    }
     arguments.extend(["-syslibroot", sdk.to_str().unwrap()]);
     link(dir, &arguments, false);
     assert_eq!(ordinal(dir, false), 2);

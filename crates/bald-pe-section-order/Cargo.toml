@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bstr.workspace = true
 bald-call-graph-sort = { path = "../bald-call-graph-sort" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }
 bald-coff = { path = "../bald-coff" }

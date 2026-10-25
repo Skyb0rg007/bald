@@ -21,6 +21,9 @@ const SPECIAL: [bool; 256] = {
     table
 };
 pub fn tokenize(text: &str) -> Result<Vec<Tok>, &'static str> {
+    tokenize_for(text, false)
+}
+pub fn tokenize_for(text: &str, lld: bool) -> Result<Vec<Tok>, &'static str> {
     let b = text.as_bytes();
     let mut toks = Vec::new();
     let mut i = 0;
@@ -80,7 +83,12 @@ pub fn tokenize(text: &str) -> Result<Vec<Tok>, &'static str> {
                         continue;
                     }
                     if b[i] == b'[' && scan_classes {
-                        if let Some(len) = bald_symbol_pattern::character_class_len(&b[i..]) {
+                        let len = if lld {
+                            bald_llvm_glob::class_len(&b[i..]).ok().flatten()
+                        } else {
+                            bald_symbol_pattern::character_class_len(&b[i..])
+                        };
+                        if let Some(len) = len {
                             i += len;
                             continue;
                         }
@@ -93,7 +101,7 @@ pub fn tokenize(text: &str) -> Result<Vec<Tok>, &'static str> {
                     ) {
                         break;
                     }
-                    if b[i..].starts_with(b"/*") {
+                    if !lld && b[i..].starts_with(b"/*") {
                         break;
                     }
                     if b[i] == b':' {

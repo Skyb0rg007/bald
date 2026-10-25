@@ -1970,8 +1970,8 @@ fn objc_image_info_is_merged() {
 }
 
 /// Order-file lines may name an architecture and an object before the
-/// symbol; only those prefixes are skipped, so `-[Foo bar:]`-style names
-/// keep their colons, as ld64.lld reads them.
+/// symbol. Matching prefixes constrain selection, while `-[Foo bar:]`-style
+/// names keep their colons, as ld64.lld reads them.
 #[test]
 fn order_file_prefixes() {
     let Some((t, stub)) = stub_libsystem() else {

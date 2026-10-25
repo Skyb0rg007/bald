@@ -1,6 +1,11 @@
 //! GNU's C-locale single-byte collating/equivalence elements. LLD retains
 //! its independent bracket policy. Normalize once, before building filters.
 use bald_version_script_lex::Tok;
+#[inline]
+pub fn needed(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    memchr::memchr_iter(b'[', bytes).any(|at| matches!(bytes.get(at + 1), Some(b'.' | b'=')))
+}
 pub fn normalize(tokens: &mut [Tok]) {
     for token in tokens {
         let Tok::Word(word) = token else { continue };

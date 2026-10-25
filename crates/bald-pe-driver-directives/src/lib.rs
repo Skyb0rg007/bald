@@ -165,23 +165,53 @@ pub fn excluded_symbols(objects: &[bald_coff::CoffObject<'_>], symbols: &mut Vec
 }
 
 pub fn object(machine: u16, directives: &[String]) -> Result<Vec<u8>> {
+    object_bytes(machine, directives.iter().map(String::as_bytes))
+}
+
+/// Serialize synthetic directive values without decoding symbol identities.
+pub fn object_bytes<'a>(
+    machine: u16,
+    directives: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     for directive in directives {
-        ensure!(
-            !directive.as_bytes().contains(&0) && !directive.contains('"'),
-            "invalid quote or NUL in PE directive"
-        );
-        // COFF directive tokenization retains spaces inside double quotes.
-        // Backslashes before the closing quote would escape it, so a value's
-        // trailing run is doubled, as Windows command-line quoting does.
-        let (key, value) = directive
-            .split_once(':')
+        ensure!(!directive.contains(&0), "invalid NUL in PE directive");
+        let colon = directive
+            .iter()
+            .position(|&byte| byte == b':')
             .context("directive requires a value")?;
-        let trailing = value.len() - value.trim_end_matches('\\').len();
-        data.extend_from_slice(key.as_bytes());
+        let (key, value) = (&directive[..colon], &directive[colon + 1..]);
+        ensure!(!key.contains(&b'"'), "invalid quote in PE directive key");
+        data.extend_from_slice(key);
         data.extend_from_slice(b":\"");
-        data.extend_from_slice(value.as_bytes());
-        data.extend(std::iter::repeat_n(b'\\', trailing));
+        if value.contains(&b'"') {
+            let mut slashes = 0;
+            for &byte in value {
+                if byte == b'\\' {
+                    slashes += 1;
+                    continue;
+                }
+                data.extend(std::iter::repeat_n(
+                    b'\\',
+                    if byte == b'"' {
+                        2 * slashes + 1
+                    } else {
+                        slashes
+                    },
+                ));
+                data.push(byte);
+                slashes = 0;
+            }
+            data.extend(std::iter::repeat_n(b'\\', 2 * slashes));
+        } else {
+            let trailing = value
+                .iter()
+                .rev()
+                .take_while(|&&byte| byte == b'\\')
+                .count();
+            data.extend_from_slice(value);
+            data.extend(std::iter::repeat_n(b'\\', trailing));
+        }
         data.extend_from_slice(b"\" ");
     }
     directive_object(machine, &data)

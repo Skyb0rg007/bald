@@ -21,7 +21,7 @@ pub struct CallGraphOptions<'a> {
     pub named: &'a [NamedCallGraphEdge],
     /// `/ORDER`: COMDAT leaders to lay out first, in order. Replaces the
     /// call-graph sort.
-    pub order: &'a [String],
+    pub order: &'a [bstr::BString],
     /// lld-link's `/PRINT-SYMBOL-ORDER:file`: write the call-graph sort's
     /// symbol order there.
     pub print_symbol_order: Option<&'a std::path::Path>,

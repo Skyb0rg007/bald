@@ -220,10 +220,10 @@ fn inlined_documents_are_recorded() {
 #[test]
 fn json_inlined_libraries_are_recorded() {
     let text = r#"{ "tapi_tbd_version": 5,
-  "main_library": { "install_names": [ { "name": "/root" } ],
+  "main_library": { "target_info": [{"target": "arm64-macos"}], "install_names": [ { "name": "/root" } ],
     "reexported_libraries": [ { "names": [ "/pub" ] } ],
     "exported_symbols": [ { "text": { "global": [ "_root" ] } } ] },
-  "libraries": [ { "install_names": [ { "name": "/pub" } ],
+  "libraries": [ { "target_info": [{"target": "arm64-macos"}], "install_names": [ { "name": "/pub" } ],
     "current_versions": [ { "version": "5" } ],
     "exported_symbols": [ { "text": { "global": [ "_pub" ], "weak": [ "_weak" ] } } ] } ] }"#;
     let library = parse(text).unwrap();
@@ -287,7 +287,7 @@ fn untagged_v1_stubs_are_recognised_and_strip_objc_underscores() {
 fn json_stubs_with_the_version_last_are_recognised() {
     let padding = " ".repeat(300);
     let text = format!(
-        "{{\n  \"main_library\": {{{padding}\n    \"install_names\": [ {{ \"name\": \"/usr/lib/libsorted.dylib\" }} ],\n    \"exported_symbols\": [ {{ \"text\": {{ \"global\": [ \"_f\" ] }} }} ]\n  }},\n  \"tapi_tbd_version\": 5\n}}\n"
+        "{{\n  \"main_library\": {{{padding}\n    \"target_info\": [ {{ \"target\": \"arm64-macos\" }} ],\n    \"install_names\": [ {{ \"name\": \"/usr/lib/libsorted.dylib\" }} ],\n    \"exported_symbols\": [ {{ \"text\": {{ \"global\": [ \"_f\" ] }} }} ]\n  }},\n  \"tapi_tbd_version\": 5\n}}\n"
     );
     assert!(bald_macho_dylib::is_tbd(text.as_bytes()));
     let library = parse(&text).unwrap();

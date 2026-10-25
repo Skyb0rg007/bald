@@ -222,10 +222,10 @@ pub fn prepare_timed<'a>(
         bald_pe_write_exports::collect(objects, source_imports, opts.exports, i386)?;
     // lld-link takes an i386 `/ORDER` file's undecorated names as C names.
     let mingw = opts.exports.stdcall.mingw;
-    let order: Vec<String> = (opts.call_graph.order.iter())
+    let order: Vec<bstr::BString> = (opts.call_graph.order.iter())
         .map(
-            |name| match bald_pe_write_types::lld_decorated(name.as_bytes(), mingw) {
-                false if i386 => format!("_{name}"),
+            |name| match bald_pe_write_types::lld_decorated(name.as_slice(), mingw) {
+                false if i386 => bstr::BString::from([b"_".as_slice(), name.as_slice()].concat()),
                 _ => name.clone(),
             },
         )

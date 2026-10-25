@@ -170,17 +170,17 @@ pub fn handle<'arg>(
             };
             state.common.aux_files.push(path.into());
             let root = state.common.chroot.as_deref();
-            let text = std::fs::read_to_string(bald_chroot::resolve(root, path.as_ref()))
+            let text = std::fs::read(bald_chroot::resolve(root, path.as_ref()))
                 .map_err(|error| anyhow::anyhow!("could not open {path}: {error}"))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(5)
-                ^ text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+                ^ text.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| {
                     (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
                 });
             state.pe.order = text
-                .lines()
-                .map(str::trim)
+                .split(|&byte| byte == b'\n')
+                .map(bald_args_pe_values::trim_order_record)
                 .filter(|line| !line.is_empty())
-                .map(str::to_owned)
+                .map(bstr::BString::from)
                 .collect();
         }
         "noimplib" => {

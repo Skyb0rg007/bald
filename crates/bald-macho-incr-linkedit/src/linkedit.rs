@@ -378,10 +378,10 @@ pub fn rebuild(
         |name| {
             options
                 .exported
-                .is_none_or(|p| bald_macho_core::matches_symbol_pattern(name, p))
+                .is_none_or(|p| bald_macho_core::matches_compiled_pattern(name, p))
                 && !options
                     .unexported
-                    .is_some_and(|p| bald_macho_core::matches_symbol_pattern(name, p))
+                    .is_some_and(|p| bald_macho_core::matches_compiled_pattern(name, p))
         },
         options.discard_locals,
     ) {

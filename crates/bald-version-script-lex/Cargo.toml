@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-llvm-glob = { path = "../bald-llvm-glob" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]

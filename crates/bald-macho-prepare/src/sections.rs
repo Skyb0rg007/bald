@@ -205,18 +205,58 @@ fn visit_order(order_file: Option<&[BytePattern]>, objects: &[MachoObject]) -> V
     };
     let mut rank: FxHashMap<&[u8], usize> =
         FxHashMap::with_capacity_and_hasher(order.len(), Default::default());
-    for (index, name) in order.iter().enumerate() {
-        rank.entry(name.as_bytes()).or_insert(index);
+    let mut qualified: FxHashMap<(&[u8], &[u8]), usize> = FxHashMap::default();
+    for (index, record) in order.iter().enumerate() {
+        let line = record.as_bytes();
+        let qualifier = if line.contains(&b':') {
+            [b".o:".as_slice(), b".o):".as_slice()]
+                .into_iter()
+                .find_map(|end| {
+                    line.windows(end.len())
+                        .position(|part| part == end)
+                        .map(|at| at + end.len() - 1)
+                })
+        } else {
+            None
+        };
+        if let Some(colon) = qualifier {
+            let name = bald_symbol_pattern::bytes::trim_list_space(&line[colon + 1..]);
+            qualified.entry((&line[..colon], name)).or_insert(index);
+        } else {
+            rank.entry(line).or_insert(index);
+        }
     }
     let mut ranked = Vec::new();
     let mut rest = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
+        // LLVM uses an object basename, or archive-basename(member-basename).
+        // Paths written into a qualifier deliberately do not match that key.
+        let object_key = if qualified.is_empty() {
+            std::borrow::Cow::Borrowed("")
+        } else if object.name.ends_with(')')
+            && let Some((archive, member)) = object.name.rsplit_once('(')
+        {
+            std::borrow::Cow::Owned(format!(
+                "{}({}",
+                archive.rsplit('/').next().unwrap_or(archive),
+                member.rsplit('/').next().unwrap_or(member)
+            ))
+        } else {
+            std::borrow::Cow::Borrowed(object.name.rsplit('/').next().unwrap_or(&object.name))
+        };
         let mut best: FxHashMap<InputSectionId, usize> = FxHashMap::default();
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_defined_sect() {
                 continue;
             }
-            if let Some(&symbol_rank) = rank.get(object.sym_name(symbol)) {
+            let name = object.sym_name(symbol);
+            let listed = rank.get(name).copied();
+            let constrained = if qualified.is_empty() {
+                None
+            } else {
+                qualified.get(&(object_key.as_bytes(), name)).copied()
+            };
+            if let Some(symbol_rank) = listed.into_iter().chain(constrained).min() {
                 let section = object.sym_sect[symbol_index];
                 let current = best.entry(section).or_insert(symbol_rank);
                 *current = (*current).min(symbol_rank);

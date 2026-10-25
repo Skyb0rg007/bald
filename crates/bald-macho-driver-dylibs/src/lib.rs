@@ -1,6 +1,6 @@
 //! Mach-O dynamic-library parsing and re-export discovery.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_storage::par_collect_ok;
 use bald_macho_core::Arch;
@@ -214,7 +214,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
     // is the dylib ordinal used by every bind.
     let pending = inputs
         .par_iter()
-        .map(|(path, _, _, data)| -> anyhow::Result<_> {
+        .map(|(path, kind, _, data)| -> anyhow::Result<_> {
             let parse_bytes = |path: &Path, data: &[u8]| {
                 if bald_macho_dylib::is_tbd(data) {
                     if metadata_only {
@@ -272,9 +272,11 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
             let mut queue: Vec<(String, Option<usize>, usize)> = (dylib.reexported.drain(..))
                 .map(|name| (name, None, 0))
                 .collect();
-            let mut froms: Vec<(PathBuf, &[u8])> = Vec::new();
+            // The loader classifies DylibKind from bytes, not file extensions.
+            // Text-stub promises stay required through binary intermediates.
+            let mut froms: Vec<(PathBuf, &[u8], bool)> = Vec::new();
             if !queue.is_empty() {
-                froms.push((path.clone(), data));
+                froms.push((path.clone(), data, matches!(kind, DylibKind::Tbd)));
             }
             let mut seen: FxHashSet<(PathBuf, Option<usize>)> = Default::default();
             while let Some((install_name, owner, from)) = queue.pop() {
@@ -289,7 +291,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                 let Some(stub) = replacement
                     .or_else(|| tbd_for_install_name(syslibroot, &install_name, exists))
                     .or_else(|| {
-                        let (from_path, from_data) = &froms[from];
+                        let (from_path, from_data, _) = &froms[from];
                         let from = (
                             from_path.as_path(),
                             *from_data,
@@ -299,6 +301,12 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                         find_reexport_fallback(syslibroot, &install_name, from, executable, exists)
                     })
                 else {
+                    if froms[from].2 {
+                        bail!(
+                            "{}: unable to locate re-export with install name {install_name}",
+                            froms[from].0.display()
+                        );
+                    }
                     continue;
                 };
                 let identity = std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone());
@@ -323,11 +331,20 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                             format!("-dylib_file {install_name}:{}", stub.display())
                         });
                     }
+                    Err(error) if froms[from].2 => {
+                        return Err(error).with_context(|| {
+                            format!(
+                                "{}: loading re-export {install_name}",
+                                froms[from].0.display()
+                            )
+                        });
+                    }
                     Err(_) => continue,
                 };
                 let reexported = std::mem::take(&mut nested.reexported);
                 if !reexported.is_empty() {
-                    froms.push((stub.clone(), nested_data));
+                    let required = froms[from].2 || is_tbd;
+                    froms.push((stub.clone(), nested_data, required));
                 }
                 let nested_from = froms.len().saturating_sub(1);
                 if record_paths {
@@ -518,7 +535,7 @@ fn keep_imported_exports(
     if !patterns.is_empty() {
         for &(hash, d, e) in &table {
             let name = &dylibs[d].exports[e];
-            if bald_macho_core::matches_symbol_pattern(name, patterns)
+            if bald_macho_core::matches_compiled_pattern(name, patterns)
                 && let Some(id) = find(name, hash)
             {
                 marks[id].fetch_or(IMPORTED, Ordering::Relaxed);

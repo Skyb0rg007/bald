@@ -12,10 +12,9 @@ use bald_macho_tbd_syntax::{matches_platform, matches_target, tbd_list, tbd_reco
 use bald_macho_fat::{fat_slice_for, is_fat};
 use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_string_table};
 use bald_macho_types::{
-    DyldInfoCommand, DylibCommand, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, LC_DYLD_EXPORTS_TRIE,
-    LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, LC_SUB_CLIENT,
-    LC_SYMTAB, LinkeditDataCommand, MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE, MH_MAGIC_64, MachHeader64,
-    Nlist64, SymtabCommand,
+    DyldInfoCommand, DylibCommand, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO, LC_DYLD_INFO_ONLY,
+    LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, LC_SUB_CLIENT, LC_SYMTAB, LinkeditDataCommand,
+    MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE, MH_MAGIC_64, MachHeader64, Nlist64, SymtabCommand,
 };
 
 /// A shared library on the link line: its install name (recorded as an
@@ -65,7 +64,7 @@ pub struct Inlined {
     pub allowable_clients: bool,
 }
 
-use bald_macho_tbd_syntax::{objc_name, parse_dotted};
+use bald_macho_tbd_syntax::objc_name;
 
 pub fn parse_dylib_bytes(
     name: &str,
@@ -203,7 +202,7 @@ fn parse_dylib_bytes_impl(
                 if di.export_size > 0 {
                     let s = di.export_off as usize;
                     let e = array_bounds(data, s, di.export_size as usize, 1, "export trie")?;
-                    let names = decode_export_trie(&data[s..e])
+                    let names = bald_macho_export_trie::decode(&data[s..e])
                         .with_context(|| format!("{name}: malformed export trie"))?;
                     exports.extend(names.all);
                     weak_exports.extend(names.weak);
@@ -216,7 +215,7 @@ fn parse_dylib_bytes_impl(
                 if trie.datasize > 0 {
                     let start = trie.dataoff as usize;
                     let end = array_bounds(data, start, trie.datasize as usize, 1, "export trie")?;
-                    let names = decode_export_trie(&data[start..end])?;
+                    let names = bald_macho_export_trie::decode(&data[start..end])?;
                     exports.extend(names.all);
                     weak_exports.extend(names.weak);
                     thread_local_exports.extend(names.tlv);
@@ -295,114 +294,6 @@ fn parse_dylib_bytes_impl(
     })
 }
 
-/// An export trie's names, and separately those that are weak definitions.
-#[derive(Debug, Default, PartialEq)]
-struct TrieNames {
-    all: Vec<Vec<u8>>,
-    weak: Vec<Vec<u8>>,
-    tlv: Vec<Vec<u8>>,
-}
-
-fn decode_export_trie(blob: &[u8]) -> Result<TrieNames> {
-    #[inline]
-    fn read_uleb(blob: &[u8], pos: &mut usize) -> Result<u64> {
-        if let Some(&byte) = blob.get(*pos)
-            && byte < 0x80
-        {
-            *pos += 1;
-            return Ok(u64::from(byte));
-        }
-        bald_binary_read::leb128::read_uleb128(blob, pos).map_err(|error| match error {
-            bald_binary_read::leb128::Leb128Error::Truncated => anyhow::anyhow!("truncated ULEB"),
-            _ => anyhow::anyhow!("overflowing ULEB"),
-        })
-    }
-
-    let mut out = TrieNames::default();
-    let mut visited = vec![false; blob.len()];
-    struct Frame {
-        cursor: usize,
-        remaining: u8,
-        prefix_len: usize,
-    }
-    let mut pending = Vec::<Frame>::new();
-    let mut prefix = Vec::new();
-    let mut node = 0;
-    loop {
-        if pending.len() > 4096 {
-            bail!("export trie exceeds maximum depth");
-        }
-        let Some(was_visited) = visited.get_mut(node) else {
-            bail!("export-trie child offset {node:#x} is out of range");
-        };
-        if *was_visited {
-            bail!("export trie contains a cycle or shared child at {node:#x}");
-        }
-        *was_visited = true;
-        let mut pos = node;
-        let term_size = usize::try_from(read_uleb(blob, &mut pos)?)
-            .context("export-trie terminal size exceeds memory")?;
-        let after_term = pos
-            .checked_add(term_size)
-            .filter(|&end| end <= blob.len())
-            .context("export-trie terminal extends past end of data")?;
-        if term_size > 0 {
-            let terminal = &blob[pos..after_term];
-            let mut cursor = 0;
-            let flags = read_uleb(terminal, &mut cursor)?;
-            read_uleb(terminal, &mut cursor)?; // address, or re-export ordinal
-            if flags & 0x08 != 0 {
-                let length = memchr::memchr(0, &terminal[cursor..])
-                    .context("unterminated export-trie import name")?;
-                cursor += length + 1;
-            } else if flags & 0x10 != 0 {
-                read_uleb(terminal, &mut cursor)?; // resolver address
-            }
-            if cursor != terminal.len() {
-                bail!("unexpected trailing export-trie terminal data");
-            }
-            if flags & EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION != 0 {
-                out.weak.push(prefix.clone());
-            }
-            if flags & 3 == 1 {
-                out.tlv.push(prefix.clone());
-            }
-            out.all.push(prefix.clone());
-        }
-        let child_count = *blob
-            .get(after_term)
-            .context("export-trie node is missing its child count")?;
-        if child_count != 0 {
-            pending.push(Frame {
-                cursor: after_term + 1,
-                remaining: child_count,
-                prefix_len: prefix.len(),
-            });
-        }
-        // Reuse one name buffer while visiting children in encoded order.
-        // Frames keep siblings' cursors without copying their prefixes.
-        loop {
-            let Some(frame) = pending.last_mut() else {
-                return Ok(out);
-            };
-            prefix.truncate(frame.prefix_len);
-            if frame.remaining == 0 {
-                pending.pop();
-                continue;
-            }
-            frame.remaining -= 1;
-            let start = frame.cursor;
-            let length =
-                memchr::memchr(0, &blob[start..]).context("unterminated export-trie edge")?;
-            frame.cursor += length + 1;
-            node = usize::try_from(read_uleb(blob, &mut frame.cursor)?)
-                .context("export-trie child offset exceeds memory")?;
-            prefix.extend_from_slice(&blob[start..start + length]);
-            break;
-        }
-    }
-}
-
 /// Does this file look like a TAPI text stub (.tbd)?
 pub fn is_tbd(data: &[u8]) -> bool {
     // Bytes, not text: 64 bytes may end inside a UTF-8 sequence. TAPI v1
@@ -459,7 +350,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         return tbd_v5::parse::<EXPORTS>(text, arch, keep);
     }
     if bald_macho_tbd_syntax::properties::has_properties(text) {
-        return tbd_v5::parse_value::<EXPORTS>(
+        return tbd_v5::parse_value::<EXPORTS, false>(
             bald_macho_tbd_syntax::properties::as_json(text, arch)?,
             arch,
             keep,
@@ -498,6 +389,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
     let mut tbd_current: Option<u32> = None;
     // -1 so the first `---` makes it 0: the file opens with one.
     let mut doc_index: i32 = -1;
+    let mut document_ended = false;
     // Which spelling the objc-class lists use: see `objc_name`.
     let mut tbd_version = 4u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
@@ -517,7 +409,12 @@ fn parse_yaml_records<const EXPORTS: bool>(
         if line.is_empty() {
             continue;
         }
-        if line.starts_with("---") {
+        if line == "..." {
+            document_ended = true;
+            continue;
+        }
+        let explicit_start = line.starts_with("---");
+        if explicit_start || document_ended {
             if !document_live {
                 exports.truncate(document.exports.start);
                 weak_exports.truncate(document.weak_exports.start);
@@ -554,7 +451,14 @@ fn parse_yaml_records<const EXPORTS: bool>(
             {
                 tbd_version = n;
             }
-            continue;
+            document_ended = false;
+            if explicit_start {
+                continue;
+            }
+        }
+        if doc_index < 0 {
+            doc_index = 0;
+            tbd_version = 1;
         }
         let trimmed = line.trim_start();
         let top_level = !line.starts_with(' ') && !trimmed.starts_with('-');
@@ -765,36 +669,4 @@ fn end_document(
     document.exports.end = exports.len();
     document.weak_exports.end = weak.len();
     document
-}
-
-#[cfg(test)]
-mod export_trie_tests {
-    use super::decode_export_trie;
-
-    #[test]
-    fn decodes_export_names() {
-        // Root: one `_foo` edge to a terminal leaf at offset 8.
-        let blob = [0, 1, b'_', b'f', b'o', b'o', 0, 8, 2, 0, 1, 0];
-        assert_eq!(decode_export_trie(&blob).unwrap().all, [b"_foo".to_vec()]);
-    }
-
-    #[test]
-    fn rejects_truncated_uleb() {
-        assert!(decode_export_trie(&[0x80]).is_err());
-    }
-
-    #[test]
-    fn rejects_overflowing_uleb() {
-        assert!(decode_export_trie(&[0x81; 11]).is_err());
-    }
-
-    #[test]
-    fn rejects_unterminated_edge() {
-        assert!(decode_export_trie(&[0, 1, b'x']).is_err());
-    }
-
-    #[test]
-    fn rejects_cycles() {
-        assert!(decode_export_trie(&[0, 1, b'x', 0, 0]).is_err());
-    }
 }

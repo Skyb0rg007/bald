@@ -54,7 +54,7 @@ pub struct SymtabInputs<'a> {
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,
     /// `-non_global_symbols_(no_)strip_list`: (keep the matches, patterns).
-    pub local_symbols: Option<(bool, &'a [String])>,
+    pub local_symbols: Option<(bool, &'a [BytePattern])>,
 }
 
 pub struct BuiltSymtab {
@@ -430,10 +430,6 @@ impl<'data> SymtabBuilder<'data> {
 fn output_section_number(input: &SymtabInputs<'_>, output_section: OutputSectionId) -> Result<u8> {
     u8::try_from(out_sec_number(input.sec_order, output_section))
         .context("Mach-O section number exceeds u8")
-}
-
-fn is_temporary_name(name: &[u8]) -> bool {
-    name.is_empty() || name.starts_with(b"L") || name.starts_with(b"l")
 }
 
 fn is_exported(input: &SymtabInputs<'_>, name: &[u8]) -> bool {

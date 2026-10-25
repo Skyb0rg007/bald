@@ -58,6 +58,8 @@ pub struct MachoArgs {
     pub deduplicate: Option<bool>,
     pub ignore_optimization_hints: bool,
     pub exported_symbols: Option<Vec<BytePattern>>,
+    /// Explicit prohibition, distinct from an ordinary empty allow list.
+    pub no_exported_symbols: bool,
     /// `-why_load`: report the symbol that selected each archive member.
     pub why_load: bool,
     /// `-demangle`: render C++ symbol names readably in diagnostics.
@@ -136,7 +138,7 @@ pub struct MachoArgs {
     pub sub_reexports: Vec<(String, bool)>,
     /// `-non_global_symbols_no_strip_list` (true: keep only these locals) or
     /// `-non_global_symbols_strip_list` (false: drop these).
-    pub local_symbols: Option<(bool, Vec<String>)>,
+    pub local_symbols: Option<(bool, Vec<BytePattern>)>,
     /// `-ignore_auto_link`: no library an object's LC_LINKER_OPTION names.
     pub ignore_auto_link: bool,
     /// `--ignore-auto-link-option`: libraries and frameworks not auto-linked.
@@ -224,6 +226,7 @@ impl Default for MachoArgs {
             deduplicate: None,
             ignore_optimization_hints: false,
             exported_symbols: None,
+            no_exported_symbols: false,
             why_load: false,
             demangle: false,
             search_dylibs_first: false,
@@ -371,11 +374,9 @@ impl MachoArgs {
     }
 }
 
-/// The symbol an order-file line names, as ld64.lld reads it: an
-/// architecture prefix (`arm64:`) drops the line for any other `-arch`, and
-/// an object prefix (`foo.o:`, `libx.a(foo.o):`) is skipped. Only those
-/// prefixes are, so a colon in a name like `-[Foo setBar:]` stays.
-pub fn order_file_symbol<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
+/// Select a raw order record for the final target, retaining its object
+/// qualifier for placement. Symbol-name colons remain part of the record.
+fn order_file_record<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
     // The CPU type each architecture name selects.
     fn cpu(name: &str) -> Option<&str> {
         match name {
@@ -395,6 +396,13 @@ pub fn order_file_symbol<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
         }
         line = &line[at + 1..];
     }
+    (!line.is_empty()).then_some(line)
+}
+
+/// Extract only the spelling for API callers; production ranking retains its
+/// object constraint in `order_for_arch`.
+pub fn order_file_symbol<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
+    let mut line = order_file_record(line, arch)?;
     for end in [b".o:".as_slice(), b".o):".as_slice()] {
         if let Some(at) = line.windows(end.len()).position(|part| part == end) {
             line = &line[at + end.len()..];
@@ -411,8 +419,8 @@ impl MachoArgs {
             lines
                 .iter()
                 .filter_map(|line| {
-                    order_file_symbol(line.as_bytes(), arch)
-                        .map(|name| BytePattern::new(name.to_vec()))
+                    order_file_record(line.as_bytes(), arch)
+                        .map(|record| BytePattern::new(record.to_vec()))
                 })
                 .collect()
         })

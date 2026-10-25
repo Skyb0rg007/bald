@@ -387,12 +387,12 @@ fn lto_preserve_set(
             }
             let exported = request.options.exported_symbols.as_ref().map_or(
                 request.shared || request.options.bundle || request.options.export_dynamic,
-                |patterns| bald_macho_core::matches_symbol_pattern(name, patterns),
+                |patterns| bald_macho_core::matches_compiled_pattern(name, patterns),
             ) && !request
                 .options
                 .unexported_symbols
                 .as_ref()
-                .is_some_and(|patterns| bald_macho_core::matches_symbol_pattern(name, patterns));
+                .is_some_and(|patterns| bald_macho_core::matches_compiled_pattern(name, patterns));
             if request.relocatable || (exported && !matches!(flags & 0x3800, 0x800 | 0x1000)) {
                 preserve.push(intern_lto_name(&mut names, name)?);
             }

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-itanium-demangle = { path = "../bald-itanium-demangle" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]

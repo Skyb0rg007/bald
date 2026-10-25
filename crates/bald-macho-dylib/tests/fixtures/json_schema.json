@@ -1,0 +1,3511 @@
+[
+  {
+    "label": "r10-exported_symbols-global-bad-0",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "global": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-global-bad-1",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "global": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-global-bad-2",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "global": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-global-bad-3",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "global": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-global-strings",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "global": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-global-nonarray",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "global": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-weak-bad-0",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "weak": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-weak-bad-1",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "weak": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-weak-bad-2",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "weak": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-weak-bad-3",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "weak": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-weak-strings",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "weak": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-weak-nonarray",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "weak": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-thread_local-bad-0",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "thread_local": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-thread_local-bad-1",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "thread_local": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-thread_local-bad-2",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "thread_local": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-thread_local-bad-3",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "thread_local": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-thread_local-strings",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "thread_local": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-thread_local-nonarray",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "thread_local": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_class-bad-0",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_class": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_class-bad-1",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_class": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_class-bad-2",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_class": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_class-bad-3",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_class": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_class-strings",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "objc_class": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_class-nonarray",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "objc_class": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_eh_type-bad-0",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_eh_type": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_eh_type-bad-1",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_eh_type": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_eh_type-bad-2",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_eh_type": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_eh_type-bad-3",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_eh_type": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_eh_type-strings",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "objc_eh_type": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_eh_type-nonarray",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "objc_eh_type": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_ivar-bad-0",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_ivar": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_ivar-bad-1",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_ivar": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_ivar-bad-2",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_ivar": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_ivar-bad-3",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_ivar": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_ivar-strings",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "objc_ivar": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-objc_ivar-nonarray",
+    "key": "exported_symbols",
+    "value": {
+      "data": {
+        "objc_ivar": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-data-shape-0",
+    "key": "exported_symbols",
+    "value": {
+      "data": null
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-data-shape-1",
+    "key": "exported_symbols",
+    "value": {
+      "data": 17
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-data-shape-2",
+    "key": "exported_symbols",
+    "value": {
+      "data": []
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-data-shape-3",
+    "key": "exported_symbols",
+    "value": {
+      "data": "bad"
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-data-empty-object",
+    "key": "exported_symbols",
+    "value": {
+      "data": {}
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-text-shape-0",
+    "key": "exported_symbols",
+    "value": {
+      "text": null
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-text-shape-1",
+    "key": "exported_symbols",
+    "value": {
+      "text": 17
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-text-shape-2",
+    "key": "exported_symbols",
+    "value": {
+      "text": []
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-text-shape-3",
+    "key": "exported_symbols",
+    "value": {
+      "text": "bad"
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-text-empty-object",
+    "key": "exported_symbols",
+    "value": {
+      "text": {}
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-record-empty",
+    "key": "exported_symbols",
+    "value": {},
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-record-target-only",
+    "key": "exported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ]
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-record-null",
+    "key": "exported_symbols",
+    "value": null,
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-record-integer",
+    "key": "exported_symbols",
+    "value": 17,
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-record-string",
+    "key": "exported_symbols",
+    "value": "ignored",
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-exported_symbols-record-one-valid-section",
+    "key": "exported_symbols",
+    "value": {
+      "data": {},
+      "text": null
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-global-bad-0",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "global": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-global-bad-1",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "global": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-global-bad-2",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "global": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-global-bad-3",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "global": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-global-strings",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "global": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-global-nonarray",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "global": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-weak-bad-0",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "weak": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-weak-bad-1",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "weak": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-weak-bad-2",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "weak": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-weak-bad-3",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "weak": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-weak-strings",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "weak": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-weak-nonarray",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "weak": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-thread_local-bad-0",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "thread_local": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-thread_local-bad-1",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "thread_local": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-thread_local-bad-2",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "thread_local": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-thread_local-bad-3",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "thread_local": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-thread_local-strings",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "thread_local": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-thread_local-nonarray",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "thread_local": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_class-bad-0",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_class": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_class-bad-1",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_class": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_class-bad-2",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_class": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_class-bad-3",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_class": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_class-strings",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "objc_class": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_class-nonarray",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "objc_class": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_eh_type-bad-0",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_eh_type": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_eh_type-bad-1",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_eh_type": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_eh_type-bad-2",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_eh_type": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_eh_type-bad-3",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_eh_type": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_eh_type-strings",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "objc_eh_type": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_eh_type-nonarray",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "objc_eh_type": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_ivar-bad-0",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_ivar": [
+          "_extra",
+          17
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_ivar-bad-1",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_ivar": [
+          "_extra",
+          null
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_ivar-bad-2",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_ivar": [
+          "_extra",
+          true
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_ivar-bad-3",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ],
+      "data": {
+        "objc_ivar": [
+          "_extra",
+          {}
+        ]
+      }
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_ivar-strings",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "objc_ivar": [
+          "_extra"
+        ]
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-objc_ivar-nonarray",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {
+        "objc_ivar": 17
+      }
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-data-shape-0",
+    "key": "reexported_symbols",
+    "value": {
+      "data": null
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-data-shape-1",
+    "key": "reexported_symbols",
+    "value": {
+      "data": 17
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-data-shape-2",
+    "key": "reexported_symbols",
+    "value": {
+      "data": []
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-data-shape-3",
+    "key": "reexported_symbols",
+    "value": {
+      "data": "bad"
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-data-empty-object",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {}
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-text-shape-0",
+    "key": "reexported_symbols",
+    "value": {
+      "text": null
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-text-shape-1",
+    "key": "reexported_symbols",
+    "value": {
+      "text": 17
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-text-shape-2",
+    "key": "reexported_symbols",
+    "value": {
+      "text": []
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-text-shape-3",
+    "key": "reexported_symbols",
+    "value": {
+      "text": "bad"
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-text-empty-object",
+    "key": "reexported_symbols",
+    "value": {
+      "text": {}
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-record-empty",
+    "key": "reexported_symbols",
+    "value": {},
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-record-target-only",
+    "key": "reexported_symbols",
+    "value": {
+      "targets": [
+        "x86_64-macos"
+      ]
+    },
+    "accepted": false,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-record-null",
+    "key": "reexported_symbols",
+    "value": null,
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-record-integer",
+    "key": "reexported_symbols",
+    "value": 17,
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-record-string",
+    "key": "reexported_symbols",
+    "value": "ignored",
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-reexported_symbols-record-one-valid-section",
+    "key": "reexported_symbols",
+    "value": {
+      "data": {},
+      "text": null
+    },
+    "accepted": true,
+    "append": true
+  },
+  {
+    "label": "r10-allowable_clients-element-0",
+    "key": "allowable_clients",
+    "value": [
+      {
+        "clients": [
+          17
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r10-allowable_clients-element-1",
+    "key": "allowable_clients",
+    "value": [
+      {
+        "clients": [
+          null
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r10-allowable_clients-element-2",
+    "key": "allowable_clients",
+    "value": [
+      {
+        "clients": [
+          true
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r10-allowable_clients-element-3",
+    "key": "allowable_clients",
+    "value": [
+      {
+        "clients": [
+          {}
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r10-allowable_clients-empty",
+    "key": "allowable_clients",
+    "value": [
+      {
+        "clients": []
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r10-allowable_clients-nonarray",
+    "key": "allowable_clients",
+    "value": [
+      {
+        "clients": 17
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r10-allowable_clients-nonrecord",
+    "key": "allowable_clients",
+    "value": [
+      17
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r10-reexported_libraries-element-0",
+    "key": "reexported_libraries",
+    "value": [
+      {
+        "names": [
+          17
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r10-reexported_libraries-element-1",
+    "key": "reexported_libraries",
+    "value": [
+      {
+        "names": [
+          null
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r10-reexported_libraries-element-2",
+    "key": "reexported_libraries",
+    "value": [
+      {
+        "names": [
+          true
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r10-reexported_libraries-element-3",
+    "key": "reexported_libraries",
+    "value": [
+      {
+        "names": [
+          {}
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r10-reexported_libraries-empty",
+    "key": "reexported_libraries",
+    "value": [
+      {
+        "names": []
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r10-reexported_libraries-nonarray",
+    "key": "reexported_libraries",
+    "value": [
+      {
+        "names": 17
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r10-reexported_libraries-nonrecord",
+    "key": "reexported_libraries",
+    "value": [
+      17
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r11-first-0",
+    "key": "install_names",
+    "value": [
+      {},
+      {
+        "name": "/usr/lib/libTest.dylib"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r11-later-0",
+    "key": "install_names",
+    "value": [
+      {
+        "name": "/usr/lib/libTest.dylib"
+      },
+      {}
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r11-first-1",
+    "key": "install_names",
+    "value": [
+      {
+        "name": 17
+      },
+      {
+        "name": "/usr/lib/libTest.dylib"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r11-later-1",
+    "key": "install_names",
+    "value": [
+      {
+        "name": "/usr/lib/libTest.dylib"
+      },
+      {
+        "name": 17
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r11-first-2",
+    "key": "install_names",
+    "value": [
+      {
+        "name": null
+      },
+      {
+        "name": "/usr/lib/libTest.dylib"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r11-later-2",
+    "key": "install_names",
+    "value": [
+      {
+        "name": "/usr/lib/libTest.dylib"
+      },
+      {
+        "name": null
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r11-first-3",
+    "key": "install_names",
+    "value": [
+      {
+        "name": false
+      },
+      {
+        "name": "/usr/lib/libTest.dylib"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r11-later-3",
+    "key": "install_names",
+    "value": [
+      {
+        "name": "/usr/lib/libTest.dylib"
+      },
+      {
+        "name": false
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r11-first-4",
+    "key": "install_names",
+    "value": [
+      null,
+      {
+        "name": "/usr/lib/libTest.dylib"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r11-later-4",
+    "key": "install_names",
+    "value": [
+      {
+        "name": "/usr/lib/libTest.dylib"
+      },
+      null
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r11-first-5",
+    "key": "install_names",
+    "value": [
+      17,
+      {
+        "name": "/usr/lib/libTest.dylib"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r11-later-5",
+    "key": "install_names",
+    "value": [
+      {
+        "name": "/usr/lib/libTest.dylib"
+      },
+      17
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r11-first-6",
+    "key": "install_names",
+    "value": [
+      "bad",
+      {
+        "name": "/usr/lib/libTest.dylib"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r11-later-6",
+    "key": "install_names",
+    "value": [
+      {
+        "name": "/usr/lib/libTest.dylib"
+      },
+      "bad"
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r11-first-7",
+    "key": "install_names",
+    "value": [
+      [],
+      {
+        "name": "/usr/lib/libTest.dylib"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r11-later-7",
+    "key": "install_names",
+    "value": [
+      {
+        "name": "/usr/lib/libTest.dylib"
+      },
+      []
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r11-first-of-two",
+    "key": "install_names",
+    "value": [
+      {
+        "name": "/usr/lib/libTest.dylib"
+      },
+      {
+        "name": "/unused"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-target-info-shape-0",
+    "key": "target_info",
+    "value": null,
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-info-shape-1",
+    "key": "target_info",
+    "value": 17,
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-info-shape-2",
+    "key": "target_info",
+    "value": {},
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-info-shape-3",
+    "key": "target_info",
+    "value": false,
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-info-shape-4",
+    "key": "target_info",
+    "value": "bad",
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-after-0",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos"
+      },
+      null
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-before-0",
+    "key": "target_info",
+    "value": [
+      null,
+      {
+        "target": "arm64-macos"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-after-1",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos"
+      },
+      17
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-before-1",
+    "key": "target_info",
+    "value": [
+      17,
+      {
+        "target": "arm64-macos"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-after-2",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos"
+      },
+      {}
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-before-2",
+    "key": "target_info",
+    "value": [
+      {},
+      {
+        "target": "arm64-macos"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-after-3",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos"
+      },
+      {
+        "target": 17
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-before-3",
+    "key": "target_info",
+    "value": [
+      {
+        "target": 17
+      },
+      {
+        "target": "arm64-macos"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-after-4",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos"
+      },
+      {
+        "target": null
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-before-4",
+    "key": "target_info",
+    "value": [
+      {
+        "target": null
+      },
+      {
+        "target": "arm64-macos"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-after-5",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos"
+      },
+      {
+        "target": "arm64-macos",
+        "min_deployment": "abc"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-target-record-before-5",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": "abc"
+      },
+      {
+        "target": "arm64-macos"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-152",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": "11.0"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-153",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": "1.2.3.4"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-154",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": "1.2.3.4.5"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-155",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": "1.2.3.1048576"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-156",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": "1.2.3.4.1024"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-157",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": "4294967296"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-158",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": "1..2"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-159",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": "+1"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-160",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": " 1"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-161",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": "1 "
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-162",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": ""
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-163",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": 42
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-164",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": 2.5
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-165",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": null
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-166",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": true
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-deployment-167",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos",
+        "min_deployment": {}
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-unknown-target-skips-deployment",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos"
+      },
+      {
+        "target": "unknown-unknown",
+        "min_deployment": "abc"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-unknown-future-arch-skips-deployment",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos"
+      },
+      {
+        "target": "arm64e.x1-macos",
+        "min_deployment": "abc"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-signed-numeric-platform-is-unknown",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos"
+      },
+      {
+        "target": "arm64-<+1>",
+        "min_deployment": "abc"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r12-unknown-numeric-platform-skips-deployment",
+    "key": "target_info",
+    "value": [
+      {
+        "target": "arm64-macos"
+      },
+      {
+        "target": "arm64-<4294967296>",
+        "min_deployment": "abc"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-first-0",
+    "key": "current_versions",
+    "value": [
+      17,
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-later-0",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      },
+      17
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-first-1",
+    "key": "current_versions",
+    "value": [
+      null,
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-later-1",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      },
+      null
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-first-2",
+    "key": "current_versions",
+    "value": [
+      "bad",
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-later-2",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      },
+      "bad"
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-first-3",
+    "key": "current_versions",
+    "value": [
+      false,
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-later-3",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      },
+      false
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-first-4",
+    "key": "current_versions",
+    "value": [
+      [],
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-later-4",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      },
+      []
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-value-0",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": 17
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-value-1",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": 2.5
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-value-2",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": null
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-value-3",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": true
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-value-4",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": {}
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-value-5",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": []
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-value-6",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-value-7",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": "+1.2"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-value-8",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": "1. 2"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-value-9",
+    "key": "current_versions",
+    "value": [
+      {
+        "version": "1.256"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-empty-mapping",
+    "key": "current_versions",
+    "value": [
+      {}
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-empty-array",
+    "key": "current_versions",
+    "value": [],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-current_versions-nonarray",
+    "key": "current_versions",
+    "value": {
+      "version": "bad"
+    },
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-first-0",
+    "key": "compatibility_versions",
+    "value": [
+      17,
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-later-0",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      },
+      17
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-first-1",
+    "key": "compatibility_versions",
+    "value": [
+      null,
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-later-1",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      },
+      null
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-first-2",
+    "key": "compatibility_versions",
+    "value": [
+      "bad",
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-later-2",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      },
+      "bad"
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-first-3",
+    "key": "compatibility_versions",
+    "value": [
+      false,
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-later-3",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      },
+      false
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-first-4",
+    "key": "compatibility_versions",
+    "value": [
+      [],
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-later-4",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      },
+      []
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-value-0",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": 17
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-value-1",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": 2.5
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-value-2",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": null
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-value-3",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": true
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-value-4",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": {}
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-value-5",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": []
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-value-6",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": "2.3.4"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-value-7",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": "+1.2"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-value-8",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": "1. 2"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-value-9",
+    "key": "compatibility_versions",
+    "value": [
+      {
+        "version": "1.256"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-empty-mapping",
+    "key": "compatibility_versions",
+    "value": [
+      {}
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-empty-array",
+    "key": "compatibility_versions",
+    "value": [],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r13-compatibility_versions-nonarray",
+    "key": "compatibility_versions",
+    "value": {
+      "version": "bad"
+    },
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-flags-first-0",
+    "key": "flags",
+    "value": [
+      17
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r15-flags-later-0",
+    "key": "flags",
+    "value": [
+      {},
+      17
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-flags-first-1",
+    "key": "flags",
+    "value": [
+      null
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r15-flags-later-1",
+    "key": "flags",
+    "value": [
+      {},
+      null
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-flags-first-2",
+    "key": "flags",
+    "value": [
+      "bad"
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r15-flags-later-2",
+    "key": "flags",
+    "value": [
+      {},
+      "bad"
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-flags-first-3",
+    "key": "flags",
+    "value": [
+      false
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r15-flags-later-3",
+    "key": "flags",
+    "value": [
+      {},
+      false
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-element-0",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": [
+          17
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-element-1",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": [
+          null
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-element-2",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": [
+          true
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-element-3",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": [
+          {}
+        ]
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-control-0",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": []
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-control-1",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": 17
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-control-2",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": null
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-control-3",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": {}
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-control-4",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": "ignored"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-control-5",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": [
+          "unknown_attribute"
+        ]
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r15-attributes-control-6",
+    "key": "flags",
+    "value": [
+      {
+        "attributes": [
+          "not_app_extension_safe"
+        ]
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-record-0",
+    "key": "parent_umbrellas",
+    "value": [
+      17
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-later-0",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": ""
+      },
+      17
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-record-1",
+    "key": "parent_umbrellas",
+    "value": [
+      null
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-later-1",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": ""
+      },
+      null
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-record-2",
+    "key": "parent_umbrellas",
+    "value": [
+      "bad"
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-later-2",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": ""
+      },
+      "bad"
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-record-3",
+    "key": "parent_umbrellas",
+    "value": [
+      false
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-later-3",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": ""
+      },
+      false
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-record-4",
+    "key": "parent_umbrellas",
+    "value": [
+      {}
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-later-4",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": ""
+      },
+      {}
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-record-5",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": 17
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-later-5",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": ""
+      },
+      {
+        "umbrella": 17
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-record-6",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": null
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-later-6",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": ""
+      },
+      {
+        "umbrella": null
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-record-7",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": false
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-later-7",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": ""
+      },
+      {
+        "umbrella": false
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-record-8",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": []
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-later-8",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": ""
+      },
+      {
+        "umbrella": []
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-control-0",
+    "key": "parent_umbrellas",
+    "value": [],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-control-1",
+    "key": "parent_umbrellas",
+    "value": 17,
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-control-2",
+    "key": "parent_umbrellas",
+    "value": null,
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-control-3",
+    "key": "parent_umbrellas",
+    "value": {},
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-control-4",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": ""
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-umbrella-control-5",
+    "key": "parent_umbrellas",
+    "value": [
+      {
+        "umbrella": "System"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-first-0",
+    "key": "swift_abi",
+    "value": [
+      17
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-abi-later-0",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 8
+      },
+      17
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-first-1",
+    "key": "swift_abi",
+    "value": [
+      null
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-abi-later-1",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 8
+      },
+      null
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-first-2",
+    "key": "swift_abi",
+    "value": [
+      "bad"
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-abi-later-2",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 8
+      },
+      "bad"
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-first-3",
+    "key": "swift_abi",
+    "value": [
+      false
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-abi-later-3",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 8
+      },
+      false
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-first-4",
+    "key": "swift_abi",
+    "value": [
+      {}
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-abi-later-4",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 8
+      },
+      {}
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-first-5",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": null
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-abi-later-5",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 8
+      },
+      {
+        "abi": null
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-first-6",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": "8"
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-abi-later-6",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 8
+      },
+      {
+        "abi": "8"
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-first-7",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": true
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-abi-later-7",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 8
+      },
+      {
+        "abi": true
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-first-8",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 1.5
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-abi-later-8",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 8
+      },
+      {
+        "abi": 1.5
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-first-9",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 9223372036854775808
+      }
+    ],
+    "accepted": false,
+    "append": false
+  },
+  {
+    "label": "r17-abi-later-9",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 8
+      },
+      {
+        "abi": 9223372036854775808
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-control-0",
+    "key": "swift_abi",
+    "value": [],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-control-1",
+    "key": "swift_abi",
+    "value": 17,
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-control-2",
+    "key": "swift_abi",
+    "value": null,
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-control-3",
+    "key": "swift_abi",
+    "value": {},
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-control-4",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": -1
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-control-5",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 0
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-control-6",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 256
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-control-7",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 1.0
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-control-8",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 100.0
+      }
+    ],
+    "accepted": true,
+    "append": false
+  },
+  {
+    "label": "r17-abi-control-9",
+    "key": "swift_abi",
+    "value": [
+      {
+        "abi": 9223372036854775807
+      }
+    ],
+    "accepted": true,
+    "append": false
+  }
+]

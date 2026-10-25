@@ -1,6 +1,6 @@
 //! Visibility carried from tentative definitions through common allocation.
 
-use bald_macho_core::matches_symbol_pattern;
+use bald_macho_core::matches_compiled_pattern;
 use bald_macho_names::{NameId, NameTable};
 use bald_macho_types::{N_EXT, N_PEXT, N_SECT, Nlist64};
 use bald_symbol_pattern::bytes::BytePattern;
@@ -40,7 +40,7 @@ impl Symbol {
 pub struct Visibility<'a> {
     pub local: bool,
     pub discard_locals: bool,
-    pub local_symbols: Option<(bool, &'a [String])>,
+    pub local_symbols: Option<(bool, &'a [BytePattern])>,
     pub exported: Option<&'a [BytePattern]>,
     pub unexported: Option<&'a [BytePattern]>,
 }
@@ -51,8 +51,8 @@ pub fn is_exported(
     exported: Option<&[BytePattern]>,
     unexported: Option<&[BytePattern]>,
 ) -> bool {
-    unexported.is_none_or(|patterns| !matches_symbol_pattern(name, patterns))
-        && exported.is_none_or(|patterns| matches_symbol_pattern(name, patterns))
+    unexported.is_none_or(|patterns| !matches_compiled_pattern(name, patterns))
+        && exported.is_none_or(|patterns| matches_compiled_pattern(name, patterns))
 }
 
 /// The chosen phase's definitions, including stripped alias targets. The bool
@@ -70,9 +70,9 @@ pub fn records<'a>(
         }
         let emit = !hidden
             || (!options.discard_locals
-                && options
-                    .local_symbols
-                    .is_none_or(|(keep, patterns)| matches_symbol_pattern(name, patterns) == keep));
+                && options.local_symbols.is_none_or(|(keep, patterns)| {
+                    matches_compiled_pattern(name, patterns) == keep
+                }));
         Some((symbol, emit))
     })
 }

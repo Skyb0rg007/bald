@@ -66,6 +66,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 &s["--dynamic-list=".len()..],
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
+                state.common.lld,
             )?;
             state.elf_dynamic.dynamic_list_symbolic = true;
             state.elf_dynamic.dynamic_list_explicit = true;
@@ -77,6 +78,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 &s["--export-dynamic-symbol-list=".len()..],
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
+                state.common.lld,
             )?;
             state.elf_dynamic.dynamic_list_explicit = true;
         }
@@ -85,7 +87,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .elf_dynamic
                 .dynamic_list
                 .get_or_insert_with(Default::default)
-                .add_str(&s["--export-dynamic-symbol=".len()..]);
+                .add_str_for(&s["--export-dynamic-symbol=".len()..], state.common.lld)?;
             state.elf_dynamic.dynamic_list_explicit = true;
         }
         s if s.starts_with("--wrap=") => state

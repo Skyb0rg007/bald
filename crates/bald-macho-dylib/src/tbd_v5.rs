@@ -2,7 +2,8 @@
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use crate::{Inlined, MachoDylib, parse_dotted};
+use crate::{Inlined, MachoDylib};
+use bald_macho_tbd_json_schema::version;
 
 /// Is this a version 5 (JSON) stub? The version key may come anywhere:
 /// LLVM's writer sorts the keys, which puts it after the whole library.
@@ -12,32 +13,17 @@ pub(crate) fn is_json_tbd(data: &[u8]) -> bool {
 }
 
 /// Entries in a library array.
-fn entries<'a>(library: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+fn entries<'a>(library: &'a Value, key: &str) -> std::slice::Iter<'a, Value> {
     library
         .get(key)
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
 }
 
 /// The strings of `value[key]`; non-strings are skipped.
 fn strings<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a str> {
     entries(value, key).filter_map(Value::as_str)
-}
-
-/// A version entry: `"1.2.3"`, or a bare number some writers emit.
-fn version(library: &Value, key: &str) -> Result<Option<u32>> {
-    let Some(value) = entries(library, key).next().and_then(|e| e.get("version")) else {
-        return Ok(None);
-    };
-    let text = match value {
-        Value::String(text) => text.clone(),
-        Value::Number(number) => number.to_string(),
-        _ => bail!("invalid {key}"),
-    };
-    parse_dotted(&text)
-        .map(Some)
-        .with_context(|| format!("invalid {key} {text:?}"))
 }
 
 /// Whether `targets` (`arm64-macos`, ...) name the link's architecture.
@@ -50,14 +36,11 @@ pub(crate) fn parse<const EXPORTS: bool>(
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> Result<MachoDylib> {
-    parse_value::<EXPORTS>(
-        serde_json::from_str(text).context("invalid JSON")?,
-        arch,
-        keep,
-    )
+    let value = serde_json::from_str(text).context("invalid JSON")?;
+    parse_value::<EXPORTS, true>(value, arch, keep)
 }
 
-pub(crate) fn parse_value<const EXPORTS: bool>(
+pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
     root: Value,
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
@@ -68,16 +51,36 @@ pub(crate) fn parse_value<const EXPORTS: bool>(
     let main = root.get("main_library").context("no main_library")?;
     // An entry without `targets` applies to every target of its library.
     let entry_live = |entry: &Value| {
-        entry.get("targets").is_none() || arch_matches(arch, strings(entry, "targets"))
+        if !JSON {
+            return entry.get("targets").is_none() || arch_matches(arch, strings(entry, "targets"));
+        }
+        let Some(targets) = entry.get("targets").and_then(Value::as_array) else {
+            return true;
+        };
+        if targets.is_empty() {
+            return false;
+        }
+        targets.iter().any(|target| {
+            target.as_str().is_none_or(|target| {
+                arch.is_none_or(|arch| {
+                    target.contains('-') && bald_macho_tbd_syntax::matches_target(arch, target)
+                })
+            })
+        })
     };
-    let install_name = |library: &Value| {
-        entries(library, "install_names")
-            .find_map(|e| e.get("name").and_then(Value::as_str))
-            .map(str::to_string)
+    let client_live = |entry: &Value| {
+        entry
+            .get("targets")
+            .and_then(Value::as_array)
+            .is_none_or(|a| !a.is_empty())
     };
+    let mut child_edges = Vec::<String>::new();
+    let mut child_ranges = Vec::<std::ops::Range<usize>>::new();
     let mut dylib = MachoDylib {
         thread_local_exports: Vec::new(),
-        install_name: install_name(main).context("text stub has no install_names")?,
+        install_name: bald_macho_tbd_json_schema::install_name(main)
+            .context("invalid install_names/name section")?
+            .to_owned(),
         exports: Vec::new(),
         weak_exports: Vec::new(),
         reexported: Vec::new(),
@@ -87,49 +90,74 @@ pub(crate) fn parse_value<const EXPORTS: bool>(
         inlined: Vec::new(),
         allowable_clients: Vec::new(),
     };
+    let mut root_live = true;
     let inlined = entries(&root, "libraries");
     for (index, library) in std::iter::once(main).chain(inlined).enumerate() {
-        let live = library.get("target_info").is_none()
-            || arch_matches(
-                arch,
-                entries(library, "target_info")
-                    .filter_map(|t| t.get("target").and_then(Value::as_str)),
-            );
+        let (compatibility_version, current_version) = if index == 0 {
+            (dylib.compatibility_version, dylib.current_version)
+        } else {
+            (
+                version(library, "compatibility_versions")?.unwrap_or(0x1_0000),
+                version(library, "current_versions")?.unwrap_or(0x1_0000),
+            )
+        };
+        let live = if JSON {
+            bald_macho_tbd_json_schema::validate_library_for_arch(library, arch)?
+        } else {
+            library
+                .get("target_info")
+                .and_then(Value::as_array)
+                .is_none_or(|targets| {
+                    arch_matches(
+                        arch,
+                        targets
+                            .iter()
+                            .filter_map(|t| t.get("target").and_then(Value::as_str)),
+                    )
+                })
+        };
+        if index == 0 {
+            root_live = live;
+        }
         if index > 0 {
             if !live {
                 continue;
             }
             dylib.inlined.push(Inlined {
-                install_name: install_name(library).unwrap_or_default(),
+                install_name: bald_macho_tbd_json_schema::install_name(library)
+                    .unwrap_or_default()
+                    .to_owned(),
                 exports: dylib.exports.len()..0,
                 weak_exports: dylib.weak_exports.len()..0,
-                compatibility_version: version(library, "compatibility_versions")?
-                    .unwrap_or(0x1_0000),
-                current_version: version(library, "current_versions")?.unwrap_or(0x1_0000),
+                compatibility_version,
+                current_version,
                 reexported: false,
-                allowable_clients: entries(library, "allowable_clients").next().is_some(),
+                allowable_clients: entries(library, "allowable_clients").any(client_live),
             });
         }
         if index == 0 && live {
             dylib.allowable_clients.extend(
                 entries(library, "allowable_clients")
+                    .filter(|e| client_live(e))
                     .flat_map(|entry| strings(entry, "clients").map(str::to_owned)),
             );
         }
+        let edge_start = child_edges.len();
         if live {
             for entry in entries(library, "reexported_libraries").filter(|e| entry_live(e)) {
-                dylib
-                    .reexported
-                    .extend(strings(entry, "names").map(str::to_string));
+                let edges = if index == 0 {
+                    &mut dylib.reexported
+                } else {
+                    &mut child_edges
+                };
+                edges.extend(strings(entry, "names").map(str::to_string));
             }
         }
+        if index > 0 && child_edges.len() != edge_start {
+            child_ranges.resize(dylib.inlined.len(), 0..0);
+            *child_ranges.last_mut().unwrap() = edge_start..child_edges.len();
+        }
         if !live {
-            if index == 0 {
-                bail!(
-                    "text stub is incompatible with architecture {}",
-                    arch.unwrap_or_default()
-                );
-            }
             continue;
         }
         let lists =
@@ -155,11 +183,39 @@ pub(crate) fn parse_value<const EXPORTS: bool>(
             library.weak_exports.end = dylib.weak_exports.len();
         }
     }
-    for library in &mut dylib.inlined {
-        library.reexported = dylib.reexported.contains(&library.install_name);
+    // Validate every document before rejecting the root architecture.
+    if !root_live {
+        bail!(
+            "text stub is incompatible with architecture {}",
+            arch.unwrap_or_default()
+        );
     }
-    let inlined = &dylib.inlined;
-    (dylib.reexported).retain(|name| !inlined.iter().any(|library| library.install_name == *name));
+    if !dylib.inlined.is_empty() {
+        let mut pending = std::mem::take(&mut dylib.reexported);
+        let mut cursor = 0;
+        while cursor < pending.len() {
+            let name = &pending[cursor];
+            if *name != dylib.install_name {
+                if let Some(index) = dylib
+                    .inlined
+                    .iter()
+                    .position(|library| library.install_name == *name)
+                {
+                    if !dylib.inlined[index].reexported {
+                        dylib.inlined[index].reexported = true;
+                        if let Some(range) = child_ranges.get(index) {
+                            pending
+                                .extend(child_edges[range.clone()].iter_mut().map(std::mem::take));
+                        }
+                    }
+                } else if !dylib.reexported.contains(name) {
+                    dylib.reexported.push(std::mem::take(&mut pending[cursor]));
+                }
+            }
+            cursor += 1;
+        }
+    }
+    dylib.reexported.retain(|name| *name != dylib.install_name);
     dylib.own_exports = dylib.exports.len();
     Ok(dylib)
 }

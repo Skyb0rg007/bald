@@ -67,8 +67,9 @@ pub fn hide_unexported(
             })
             .filter(|(_, symbol)| {
                 let name = object.sym_name(symbol);
-                !(exported.is_none_or(|p| bald_macho_core::matches_symbol_pattern(name, p))
-                    && unexported.is_none_or(|p| !bald_macho_core::matches_symbol_pattern(name, p)))
+                !(exported.is_none_or(|p| bald_macho_core::matches_compiled_pattern(name, p))
+                    && unexported
+                        .is_none_or(|p| !bald_macho_core::matches_compiled_pattern(name, p)))
             })
             .map(|(index, _)| index)
             .collect();
