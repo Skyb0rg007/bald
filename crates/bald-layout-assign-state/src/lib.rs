@@ -10,7 +10,7 @@ use bald_layout_merge_types::{
     FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
 };
 use bald_layout_placement::{Placement, Segment};
-use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
+use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite, SectionNames};
 use bald_layout_types::{
     DynInfo, IfuncSections, IpltTable, LinkWarning, MetadataLayout, OutputRelocationPlan, TlsInfo,
 };
@@ -90,7 +90,7 @@ pub struct PreparedScript {
 }
 
 pub struct PreparedSymbols {
-    pub by_name: FxHashMap<Vec<u8>, OutputSectionId>,
+    pub by_name: SectionNames,
     pub common_offsets: Vec<(GlobalId, u64)>,
     pub common_sec: Option<OutputSectionId>,
     pub tls_common_sec: Option<OutputSectionId>,

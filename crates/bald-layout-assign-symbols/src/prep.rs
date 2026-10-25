@@ -1,4 +1,4 @@
-use rustc_hash::FxHashMap;
+use bald_layout_script_types::SectionNames;
 
 use bald_elf_abi::Sym;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHN_ABS};
@@ -98,7 +98,7 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub vaddr: u64,
     pub base: u64,
     pub outsecs: &'a [OutputSection],
-    pub by_name: &'a FxHashMap<Vec<u8>, OutputSectionId>,
+    pub by_name: &'a SectionNames,
     pub arch: Arch,
     pub relax_gp: bool,
     pub shared: bool,

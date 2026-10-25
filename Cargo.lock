@@ -3159,6 +3159,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-types",
  "bald-layout-segments",
  "bald-layout-types",
  "bald-parallel-write",
@@ -4298,8 +4299,10 @@ dependencies = [
  "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
+ "bald-layout-section-init",
  "bald-script-expr",
  "bald-script-sections",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 
@@ -4327,6 +4330,13 @@ dependencies = [
  "bald-script-rejected",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-section-init"
+version = "1.0.0"
+dependencies = [
+ "bald-layout-merge-types",
 ]
 
 [[package]]

@@ -534,7 +534,7 @@ pub fn prepare<'link>(
     // it under their own suffix too.
     for &(suffix, section) in &resolution.start_stop_renamed {
         if let Some(&id) = by_name.get(section) {
-            by_name.entry(suffix.to_vec()).or_insert(id);
+            by_name.entry(suffix.into()).or_insert(id);
         }
     }
     let DynShape {
