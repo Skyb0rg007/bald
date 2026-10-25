@@ -484,4 +484,13 @@ mod smt_preparation_tests {
             }
         }
     }
+
+    #[test]
+    fn giant_output_reservation_tracks_total_input_volume() {
+        assert_eq!(PRODUCTION.layout_prepopulate_mib(1 << 30), 448);
+        assert_eq!(PRODUCTION.layout_prepopulate_mib(2300 << 20), 1024);
+        assert_eq!(PRODUCTION.layout_prepopulate_mib(3 << 30), 1024);
+        assert_eq!(PRODUCTION.layout_prepopulate_mib(4600 << 20), 1792);
+        assert_eq!(PRODUCTION.layout_prepopulate_mib(23 << 30), 2048);
+    }
 }

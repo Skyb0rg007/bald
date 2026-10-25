@@ -5,7 +5,7 @@ use bald_args_types::Args;
 use bald_elf_types::Arch as ElfArch;
 use bald_error::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
-use bald_input_format::{Detection, InputFormat, detect_with_elf_arch};
+use bald_input_format::{Detection, InputFormat, detect_with_elf_metadata};
 use bald_native_types::{
     CliFailure, Completion, Invocation, LinkExecution, LinkRequest, LinkRuntime, NativeBackend,
 };
@@ -242,14 +242,14 @@ fn run(
         .defer_pool_before_check(parsed.common.inputs.len());
     // /MACHINE is an explicit PE target whose library inputs may need
     // /LIBPATH lookup before any object is available to inspect.
-    let (detection, elf_arch) = if parsed.pe.machine.is_some()
+    let (detection, elf_arch, elf_dense) = if parsed.pe.machine.is_some()
         || parsed.pe.lto_library.is_some()
         || parsed.pe.lto_cache.is_some()
         || parsed.pe.vfs_overlay.is_some()
     {
-        (Detection::Recognized(InputFormat::Coff), None)
+        (Detection::Recognized(InputFormat::Coff), None, false)
     } else {
-        detect_with_elf_arch(
+        detect_with_elf_metadata(
             parsed.common.chroot.as_deref(),
             &parsed.common.inputs,
             &parsed.pe.definitions,
@@ -258,6 +258,7 @@ fn run(
     // RISC-V relaxation alternates serial planning with short parallel
     // assignment bursts. Skip epoch pinning for empty queues between those bursts.
     let riscv64_input = elf_arch.is_some_and(ElfArch::is_riscv);
+    let bitcode_input = matches!(&detection, Detection::AmbiguousBitcode { .. });
     let input_format = match detection {
         Detection::Recognized(format) => format,
         // Plain text may be a GNU linker script, which the ELF input layer
@@ -324,6 +325,17 @@ fn run(
         ));
     }
     let elf_input = input_format == InputFormat::Elf;
+    // A long input list can hide large objects beyond the sampled size prefix.
+    // Restore the arena before pool startup even when that sample looks small.
+    if one_shot
+        && (!elf_input
+            || elf_dense
+            || bitcode_input
+            || parsed.elf.linking.plugin.is_some()
+            || parsed.common.inputs.len() >= 64)
+    {
+        bald_memory_advice::process_heap::advise();
+    }
     // A GNU-style ELF link that fails with options only ld.lld takes may
     // have been meant for ld.lld: say how to run bald as one.
     let lld_hint = elf_input && !parsed.elf.linking.ld_lld && parsed.elf.linking.lld_options;
@@ -364,6 +376,12 @@ fn run(
         // Large links retain enough metadata to repay huge-page backing; small
         // links stay on ordinary magazines.
         let mut full_input_bytes = None;
+        if one_shot
+            && input_estimate
+                .is_some_and(|estimate| estimate.bytes.is_none_or(|bytes| bytes >= 16 << 20))
+        {
+            bald_memory_advice::process_heap::advise();
+        }
         let mut primed_sizes = None;
         if elf_input
             && parsed.common.inputs.len() >= 64
@@ -391,6 +409,7 @@ fn run(
             }
             if one_shot {
                 bald_memory_advice::configure(input_bytes);
+                bald_memory_advice::process_heap::advise();
                 // On x86-64, small metadata sets waste partially used huge magazines.
                 if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
                     || input_bytes >= 256 << 20

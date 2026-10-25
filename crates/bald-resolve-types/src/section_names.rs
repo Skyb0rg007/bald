@@ -43,12 +43,10 @@ pub fn allocated<'link>(files: &[FileRef<'link>], lengths: u64) -> FxHashSet<&'l
                     continue;
                 }
                 let header = &object.sections[index];
-                let name = object.section_name(header);
-                if name
-                    .first()
-                    .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
-                {
-                    names.push(name);
+                // Reject ineligible prefixes before scanning lazy names to NUL.
+                let first = object.shstrtab.get(header.sh_name as usize);
+                if first.is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_') {
+                    names.push(object.section_name(header));
                 }
             }
             names

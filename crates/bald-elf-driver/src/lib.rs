@@ -194,6 +194,15 @@ fn link_inner<'arg: 'link, 'link>(
             pool::allows_automatic_route(runtime.workers, args.common.threads),
         )
     });
+    if input_estimate.bytes.is_none_or(|bytes| bytes >= 16 << 20) {
+        bald_memory_advice::process_heap::advise();
+    }
+    // Two priced direct files have no unresolved library-search estimates.
+    // Keep the existing policy for larger fan-in and byte-heavy links.
+    if input_estimate.two_direct_files && input_estimate.bytes.is_some_and(|bytes| bytes <= 8 << 20)
+    {
+        bald_memory_advice::process_heap::defer();
+    }
     let automatic_route = if automatic_route_deferred && !input_estimate.small_dynamic_link {
         pool::automatic_route(
             runtime.workers,
@@ -513,8 +522,8 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         plan,
         fast_relink_check,
     } = execution;
-    // Construction and priming happen before expansion, then the post pool is
-    // left idle while the fixed bootstrap pool expands inputs. An automatic
+    // Prime the post pool before expansion. When widths match, this pool
+    // can expand inputs too and remains replaceable by a late route. An automatic
     // repeated-warm link can first use this pool for its stat proof and delay
     // only bootstrap construction until full work is known to be needed.
     let mut precreated_post_pool = if plan.precreate_post {
@@ -546,7 +555,11 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         }
         timer.phase("fast-relink");
     }
-    let bootstrap_pool = build_primed_route_pool(plan.bootstrap_workers, runtime.riscv64)?;
+    let bootstrap_pool =
+        match precreated_post_pool.take_if(|_| plan.bootstrap_workers == plan.post_workers) {
+            Some(pool) => pool,
+            None => build_primed_route_pool(plan.bootstrap_workers, runtime.riscv64)?,
+        };
     // Keep bootstrap construction out of the expansion sample.
     timer.phase("bootstrap-pool");
     if matches!(fast_relink_check, FastRelinkCheck::BootstrapPool) {
@@ -623,10 +636,9 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     // still after bootstrap teardown, while this sample can diagnose whether
     // idle precreated post workers interfere with the actual input work.
     timer.phase("expand-work");
-    let retain_bootstrap = plan.bootstrap_workers == plan.post_workers
-        && precreated_post_pool.is_none()
-        && plan.late_post.is_none();
-    let retained_bootstrap_pool = if retain_bootstrap {
+    let retain_bootstrap =
+        plan.bootstrap_workers == plan.post_workers && precreated_post_pool.is_none();
+    let mut retained_bootstrap_pool = if retain_bootstrap {
         Some(bootstrap_pool)
     } else {
         drop(bootstrap_pool);
@@ -640,7 +652,10 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         .late_post
         .filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
     {
-        let Some(speculative_pool) = precreated_post_pool.take() else {
+        let Some(speculative_pool) = precreated_post_pool
+            .take()
+            .or_else(|| retained_bootstrap_pool.take())
+        else {
             anyhow::bail!("late post routing requires a precreated post pool")
         };
         drop(speculative_pool);

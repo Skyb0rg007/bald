@@ -576,6 +576,7 @@ impl<'link> LtoPlugin<'link> {
                 "GNU LTO plugins require an isolated linker process for embedded linking",
             ));
         }
+        bald_memory_advice::process_heap::advise();
         Self::prepare_runtime()?;
         bald_lto_input_fd::raise_fd_limit(); // Claimed descriptors stay open.
         let session = session.unwrap_or_else(bald_dynamic_library::library::plugin_session);

@@ -7,6 +7,10 @@ use std::collections::HashSet;
 
 /// Buffer speculative LTO observations until the accepted pass is known.
 /// Errors emit their observations on scope exit; retries explicitly discard them.
+#[expect(
+    clippy::box_collection,
+    reason = "keep the disabled trace buffer pointer-sized"
+)]
 #[derive(Default)]
 pub struct Deferred(Option<Box<Vec<String>>>);
 impl Deferred {
