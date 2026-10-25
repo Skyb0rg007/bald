@@ -1,14 +1,15 @@
 //! The tokenizer for GNU ld version scripts and dynamic lists.
+use bstr::BString;
 #[derive(Debug, PartialEq)]
 pub enum Tok {
     LBrace,
     RBrace,
     Semi,
     Colon,
-    Word(String),
+    Word(BString),
     /// A double-quoted symbol expression: GNU treats wildcard bytes inside it
     /// literally rather than passing them to fnmatch.
-    Literal(String),
+    Literal(BString),
 }
 const SPECIAL: [bool; 256] = {
     let mut table = [false; 256];
@@ -18,17 +19,52 @@ const SPECIAL: [bool; 256] = {
         table[bytes[i] as usize] = true;
         i += 1;
     }
+    let mut high = 128;
+    while high < 256 {
+        table[high] = true;
+        high += 1;
+    }
+    table
+};
+const TAG_SPECIAL: [bool; 256] = {
+    let mut table = [true; 256];
+    let mut i = 0;
+    while i < 128 {
+        let byte = i as u8;
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'$') {
+            table[i] = false;
+        }
+        i += 1;
+    }
     table
 };
 pub fn tokenize(text: &str) -> Result<Vec<Tok>, &'static str> {
     tokenize_for(text, false)
 }
 pub fn tokenize_for(text: &str, lld: bool) -> Result<Vec<Tok>, &'static str> {
-    let b = text.as_bytes();
+    tokenize_bytes_for(text.as_bytes(), lld)
+}
+pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str> {
     let mut toks = Vec::new();
     let mut i = 0;
+    let mut depth = 0usize;
+    let tag_byte = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'$');
     while i < b.len() {
         match b[i] {
+            byte if !byte.is_ascii() => {
+                if lld {
+                    toks.push(Tok::Word(vec![byte].into()));
+                }
+                i += 1;
+            }
+            byte if !lld
+                && depth == 0
+                && !tag_byte(byte)
+                && !matches!(byte, b'{' | b'}' | b';' | b'#' | b'/')
+                && !byte.is_ascii_whitespace() =>
+            {
+                i += 1;
+            }
             b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c => i += 1,
             b'#' => {
                 while i < b.len() && b[i] != b'\n' {
@@ -47,10 +83,12 @@ pub fn tokenize_for(text: &str, lld: bool) -> Result<Vec<Tok>, &'static str> {
             }
             b'{' => {
                 toks.push(Tok::LBrace);
+                depth += 1;
                 i += 1;
             }
             b'}' => {
                 toks.push(Tok::RBrace);
+                depth = depth.saturating_sub(1);
                 i += 1;
             }
             b';' => {
@@ -68,7 +106,7 @@ pub fn tokenize_for(text: &str, lld: bool) -> Result<Vec<Tok>, &'static str> {
                 while i < b.len() && b[i] != b'"' {
                     i += 1;
                 }
-                let word = String::from_utf8_lossy(&b[start..i]).into_owned();
+                let word = BString::from(&b[start..i]);
                 if i < b.len() {
                     i += 1;
                 }
@@ -77,10 +115,18 @@ pub fn tokenize_for(text: &str, lld: bool) -> Result<Vec<Tok>, &'static str> {
             _ => {
                 let start = i;
                 let mut scan_classes = true;
+                let special = if !lld && depth == 0 {
+                    &TAG_SPECIAL
+                } else {
+                    &SPECIAL
+                };
                 while i < b.len() {
-                    if !SPECIAL[b[i] as usize] {
+                    if !special[b[i] as usize] {
                         i += 1;
                         continue;
+                    }
+                    if !b[i].is_ascii() || (!lld && depth == 0 && !tag_byte(b[i])) {
+                        break;
                     }
                     if b[i] == b'[' && scan_classes {
                         let len = if lld {
@@ -88,7 +134,7 @@ pub fn tokenize_for(text: &str, lld: bool) -> Result<Vec<Tok>, &'static str> {
                         } else {
                             bald_symbol_pattern::character_class_len(&b[i..])
                         };
-                        if let Some(len) = len {
+                        if let Some(len) = len.filter(|&len| b[i..i + len].is_ascii()) {
                             i += len;
                             continue;
                         }
@@ -115,9 +161,7 @@ pub fn tokenize_for(text: &str, lld: bool) -> Result<Vec<Tok>, &'static str> {
                     }
                     i += 1;
                 }
-                toks.push(Tok::Word(
-                    String::from_utf8_lossy(&b[start..i]).into_owned(),
-                ));
+                toks.push(Tok::Word(BString::from(&b[start..i])));
             }
         }
     }

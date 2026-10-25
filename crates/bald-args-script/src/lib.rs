@@ -141,7 +141,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     /// `--enable-linker-version` came before the script.
     pub linker_version: bool,
     pub inhibit_common: &'a mut bool,
-    pub version_text: &'a mut Vec<String>,
+    pub version_text: &'a mut Vec<Vec<u8>>,
     pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>)>,
     pub inputs: &'a mut Vec<Input<'arg>>,
     /// The link's `--chroot`, under which absolute names are read.
@@ -329,7 +329,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         // Same grammar as --version-script, and it merges with one.
         bald_version_script::VersionScript::check_syntax(&text)
             .with_context(|| format!("{path}: VERSION"))?;
-        state.version_text.push(text);
+        state.version_text.push(text.into_bytes());
     }
     if let Some(file) = script.startup {
         state.startup.get_or_insert(file);
@@ -449,7 +449,7 @@ pub fn load_version_script(
     aux_files: &mut Vec<PathBuf>,
     (root, lib_dirs): (Option<&Path>, &[PathBuf]),
     path: &str,
-    text_out: &mut Vec<String>,
+    text_out: &mut Vec<Vec<u8>>,
     aux_hash: &mut u64,
 ) -> Result<()> {
     let found = find_command_file(root, path, lib_dirs, aux_hash);
@@ -458,13 +458,13 @@ pub fn load_version_script(
     let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read version script {path}"))?;
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
-    let text = bald_script_text::decode(bytes)
-        .with_context(|| format!("cannot decode version script {path}"))?;
+
     // Parsed here only to report a syntax error against the file it came
     // from; the accumulated text is parsed and validated as one script
     // later, so a node may inherit from another file's, as in ld and lld.
-    bald_version_script::VersionScript::check_syntax(&text).with_context(|| path.to_string())?;
-    text_out.push(text);
+    bald_version_script::VersionScript::check_syntax_bytes(&bytes)
+        .with_context(|| path.to_string())?;
+    text_out.push(bytes);
     Ok(())
 }
 
@@ -482,10 +482,9 @@ pub fn load_dynamic_list(
     let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read dynamic list {path}"))?;
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
-    let text = bald_script_text::decode(bytes)
-        .with_context(|| format!("cannot decode dynamic list {path}"))?;
+
     list.get_or_insert_with(Default::default)
-        .add_file_for(&text, lld)
+        .add_bytes_for(&bytes, lld)
         .with_context(|| path.to_string())?;
     Ok(())
 }

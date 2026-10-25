@@ -25,7 +25,7 @@ impl StarSet {
                 && glob.pieces[0].needle().len() >= 3
             {
                 needles.push(glob.pieces[0].needle());
-            } else if !matches!(pattern, Pattern::Exact(_) | Pattern::Any) {
+            } else if pattern.is_wildcard() && !matches!(pattern, Pattern::Any) {
                 fallback.push(pattern.clone());
             }
         }

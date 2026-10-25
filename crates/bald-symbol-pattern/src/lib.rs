@@ -2,11 +2,14 @@
 //! linker scripts spell them: `*`, `?` and `[...]` classes.
 
 pub mod bytes;
+pub mod raw;
 pub mod set;
 
 /// A symbol-name pattern from a `global:`/`local:` list.
 #[derive(Debug, Clone)]
 pub enum Pattern {
+    /// Byte expressions use the existing UTF-8 variants whenever possible.
+    Raw(Box<raw::RawPattern>),
     /// A literal name, matched exactly (the common case).
     Exact(String),
     /// `prefix*`: the shape almost every real pattern has — `.text.*`,
@@ -25,6 +28,45 @@ pub enum Pattern {
 }
 
 impl Pattern {
+    pub fn parse_bytes(bytes: &[u8], lld: bool) -> Result<Self, &'static str> {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return if lld {
+                Self::parse_lld(text)
+            } else {
+                Ok(Self::parse(text))
+            };
+        }
+        Ok(Self::Raw(Box::new(raw::RawPattern::new(
+            bytes.to_vec(),
+            lld,
+            false,
+        )?)))
+    }
+    pub fn exact_bytes(bytes: &[u8]) -> Self {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => Self::Exact(text.to_owned()),
+            Err(_) => Self::Raw(Box::new(
+                raw::RawPattern::new(bytes.to_vec(), false, true).unwrap(),
+            )),
+        }
+    }
+    pub fn exact_name(&self) -> Option<&[u8]> {
+        match self {
+            Self::Exact(text) => Some(text.as_bytes()),
+            Self::Raw(raw) if raw.exact => Some(&raw.bytes),
+            _ => None,
+        }
+    }
+    pub fn expression_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
+        match self {
+            Self::Raw(raw) => raw.bytes.as_slice().into(),
+            _ => match self.expression() {
+                std::borrow::Cow::Borrowed(text) => text.as_bytes().into(),
+                std::borrow::Cow::Owned(text) => text.into_bytes().into(),
+            },
+        }
+    }
+
     /// LLVM keeps non-glob identities exact and uses its own bracket grammar.
     pub fn parse_lld(s: &str) -> Result<Pattern, &'static str> {
         if s.as_bytes().contains(&b'[') || s.ends_with('\\') {
@@ -72,6 +114,7 @@ impl Pattern {
     }
     pub fn matches(&self, name: &[u8]) -> bool {
         match self {
+            Pattern::Raw(raw) => raw.matches(name),
             Pattern::Exact(s) => s.as_bytes() == name,
             Pattern::Prefix(p) => name.starts_with(p.as_bytes()),
             Pattern::Suffix(p) => name.ends_with(p.as_bytes()),
@@ -84,13 +127,14 @@ impl Pattern {
     /// Is this a wildcard rather than a literal name? The exact names are
     /// answered by hash lookup elsewhere; these are the ones scanned.
     pub fn is_wildcard(&self) -> bool {
-        !matches!(self, Pattern::Exact(_))
+        self.exact_name().is_none()
     }
 
     /// The pattern's literal text, for callers indexing on its prefix.
     pub fn text(&self) -> &str {
         match self {
             Pattern::Exact(s) | Pattern::Prefix(s) | Pattern::Suffix(s) | Pattern::Glob(s) => s,
+            Pattern::Raw(raw) => &raw.display,
             Pattern::StarGlob(g) => &g.text,
             Pattern::Any => "*",
         }

@@ -4528,6 +4528,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-symbol-pattern",
  "bald-version-script",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -11824,6 +11825,7 @@ name = "bald-version-collating"
 version = "1.0.0"
 dependencies = [
  "bald-version-script-lex",
+ "bstr",
  "memchr",
 ]
 
@@ -11838,6 +11840,7 @@ dependencies = [
  "bald-version-collating",
  "bald-version-script-lex",
  "bald-version-script-quoted",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -11847,6 +11850,7 @@ version = "1.0.0"
 dependencies = [
  "bald-llvm-glob",
  "bald-symbol-pattern",
+ "bstr",
 ]
 
 [[package]]
@@ -11855,6 +11859,7 @@ version = "1.0.0"
 dependencies = [
  "bald-itanium-demangle",
  "bald-symbol-pattern",
+ "bstr",
 ]
 
 [[package]]
