@@ -9185,6 +9185,7 @@ name = "bald-pe-incr-refs"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "bald-bumpalloc",
  "bald-cache-codec",
  "bald-code-addresses",
  "bald-coff",
@@ -9193,6 +9194,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-relink-reuse",
+ "bald-test-support-pe",
  "tempfile",
  "twox-hash",
 ]
@@ -11410,6 +11412,9 @@ dependencies = [
 name = "bald-test-support-pe"
 version = "1.0.0"
 dependencies = [
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-write-types",
  "bald-test-support-base",
  "bald-test-support-lld",
  "tempfile",
