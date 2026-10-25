@@ -85,8 +85,6 @@ pub fn patch(
     if uuid != snapshot.uuid {
         return Err("the patch snapshot describes another image".into());
     }
-    let prepared = bald_output_io::prepare_signed_patch(request.output, &file, request.transaction)
-        .map_err(|error| format!("the output clone cannot be prepared: {error}"))?;
     // Use the same candidate spelling and order as the full writer. The command may name `foo` while the selected symbol is `_foo`.
     let entry = request
         .entry
@@ -126,6 +124,8 @@ pub fn patch(
             ),
         ));
     }
+    let prepared = bald_output_io::prepare_signed_patch(request.output, &file, request.transaction)
+        .map_err(|error| format!("the output clone cannot be prepared: {error}"))?;
     let mut costed_objects = changed.len();
     // The changed objects' old atoms and the symbol table are read later: have the system fetch them meanwhile.
     let mut ahead: Vec<(u64, u64)> = (changed.iter())

@@ -85,8 +85,6 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
     if image.uuid != snapshot.uuid {
         return Err("the patch snapshot describes another image".into());
     }
-    let prepared = bald_output_io::prepare_signed_patch(request.output, &file, request.transaction)
-        .map_err(|error| format!("the output clone cannot be prepared: {error}"))?;
     let mut pages = Pages::new(&file, &image);
     // Debug-map object names to rewrite: archive members rustc renamed,
     // as `archive(member)` under the archive's old path.
@@ -120,12 +118,14 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
     let (writes, uuid) = pages
         .sign(&image)
         .ok_or_else(|| String::from("the output's signature cannot be updated"))?;
-    let replacement = bald_output_io::stage_prepared_signed_patch(
-        request.output,
-        &file,
-        request.transaction,
-        prepared,
-    )
+    let dense = cfg!(target_os = "macos")
+        && image.code_limit > 2 << 20
+        && writes.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > image.code_limit / 2;
+    let replacement = if dense {
+        bald_output_io::fresh_signed_patch(request.output, request.transaction).map(Some)
+    } else {
+        bald_output_io::stage_signed_patch(request.output, &file, request.transaction)
+    }
     .map_err(|error| format!("the output cannot be staged: {error}"))?;
     let source = &file;
     let file = replacement.as_ref().unwrap_or(source);
@@ -136,8 +136,17 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
             .map(|(at, bytes)| (*at as u64, bytes.as_slice()))
             .collect();
         let len = file.metadata().map_err(|error| error.to_string())?.len();
-        bald_output_clone::write(file, source, &ranges, len)
-            .map_err(|error| format!("cannot write the signed patch: {error}"))?;
+        let written = if dense {
+            bald_output_clone::rewrite(
+                file,
+                source,
+                &ranges,
+                source.metadata().map_err(|e| e.to_string())?.len(),
+            )
+        } else {
+            bald_output_clone::write(file, source, &ranges, len)
+        };
+        written.map_err(|error| format!("cannot write the signed patch: {error}"))?;
     }
     #[cfg(not(target_os = "macos"))]
     for (at, bytes) in &writes {
@@ -174,7 +183,13 @@ fn patch_file(
         let [member] = record.members.as_mut_slice() else {
             return Err("a changed object has no record".into());
         };
-        return patch_member(member, &changed.path, changed.data, pages);
+        return patch_member(
+            member,
+            &changed.path,
+            changed.data,
+            changed.content_hash,
+            pages,
+        );
     }
     if !changed.data.starts_with(bald_ar::ARCHIVE_MAGIC) {
         return Err("a changed archive is no longer an archive".into());
@@ -211,7 +226,13 @@ fn patch_file(
             ));
             recorded.name = now;
         }
-        patch_member(recorded, member.name, member.data, pages)?;
+        patch_member(
+            recorded,
+            member.name,
+            member.data,
+            bald_input_fingerprint::probe_hash(member.data),
+            pages,
+        )?;
     }
     Ok(())
 }
@@ -220,9 +241,10 @@ fn patch_member(
     record: &mut MemberRecord,
     name: &str,
     data: &[u8],
+    content: u64,
     pages: &mut Pages<'_>,
 ) -> Result<(), String> {
-    let content = bald_input_fingerprint::probe_hash(data);
+    // Loose inputs carry the stable-read hash already proved by inspection.
     if content == record.content {
         return Ok(());
     }
@@ -263,8 +285,14 @@ fn patch_object(
         return Err("a changed object's symbols, relocations or section shapes changed".into());
     }
     for (section, recorded) in object.sections.iter().zip(&mut record.sections) {
-        let now = content(object, section);
-        if now == recorded.content {
+        // Placed plain bytes are compared with the validated output pages.
+        // Zero never proves equality: retain hashes for derived/unplaced data.
+        let now = if recorded.patchable && !recorded.atoms.is_empty() {
+            0
+        } else {
+            content(object, section)
+        };
+        if now != 0 && now == recorded.content {
             continue;
         }
         // These inputs feed generated tables even when they have no placed

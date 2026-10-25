@@ -24,8 +24,16 @@ pub fn cached_fast_relink(cache: CacheRead<'_>, inputs: &[Input<'_>]) -> FastVer
 }
 
 /// [`cached_fast_relink`] for a backend that patches its own output.
-pub fn cached_foreign_relink(cache: CacheRead<'_>, inputs: &[Input<'_>]) -> ForeignVerdict {
-    foreign_relink(cache, &|| direct_input_paths(inputs).collect())
+pub fn cached_foreign_relink(
+    cache: CacheRead<'_>,
+    inputs: &[Input<'_>],
+    fixed_macho_objects: bool,
+) -> ForeignVerdict {
+    foreign_relink(
+        cache,
+        &|| direct_input_paths(inputs).collect(),
+        fixed_macho_objects,
+    )
 }
 
 /// Whether an ELF link's output depends on its direct inputs' names through

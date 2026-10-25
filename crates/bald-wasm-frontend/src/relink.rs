@@ -134,7 +134,7 @@ pub fn try_fast(
             .and_then(|()| transaction.commit())
             .is_ok()
     };
-    let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &Vec::new);
+    let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &Vec::new, false);
     if matches!(
         &verdict,
         ForeignVerdict::Full(

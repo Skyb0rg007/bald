@@ -2490,6 +2490,7 @@ dependencies = [
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-cache-fingerprint",
+ "bald-input-cache-io",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-patch-compare",
@@ -6026,6 +6027,7 @@ name = "bald-macho-patch"
 version = "1.0.0"
 dependencies = [
  "bald-ar",
+ "bald-execution",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
  "bald-input-archive",
@@ -6044,8 +6046,10 @@ dependencies = [
  "bald-output-clone",
  "bald-output-io",
  "bald-output-retain",
+ "bald-rayon",
  "bald-rustc-unit-name",
  "bald-sha256",
+ "memmap2",
  "rustc-hash",
 ]
 

@@ -44,6 +44,7 @@ pub fn fast_relink<'arg>(
         limit: FAST_RELINK_POLICY.max_rehash_bytes(),
         map: false,
         requires_patch_entry: true,
+        fixed_macho_objects: false,
         max_files: FAST_RELINK_POLICY.patch_count_limit(),
     };
     let proved = prove(
@@ -94,6 +95,7 @@ pub fn fast_relink<'arg>(
 pub fn foreign_relink<'arg>(
     cache: CacheRead<'_>,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
+    fixed_macho_objects: bool,
 ) -> ForeignVerdict {
     // The patch keeps the changed inputs' bytes for the rest of the
     // process, so they are mapped rather than copied.
@@ -101,6 +103,7 @@ pub fn foreign_relink<'arg>(
         limit: FAST_RELINK_POLICY.max_foreign_rehash_bytes(),
         map: true,
         requires_patch_entry: false,
+        fixed_macho_objects,
         max_files: FAST_RELINK_POLICY.max_foreign_patch_files(),
     };
     let proved = prove(

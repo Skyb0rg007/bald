@@ -552,6 +552,11 @@ pub fn prepare_signed_patch(
     }
 }
 
+/// Stage an empty executable inode for a dense signed patch to populate.
+pub fn fresh_signed_patch(path: &Path, transaction: &OutputTransaction) -> Result<std::fs::File> {
+    open_output_mode(path, transaction, OutputMode::Executable, false).map(|(file, _)| file)
+}
+
 /// Stage a signed patch without overlapping preparation (see prepare_signed_patch).
 pub fn stage_signed_patch(
     path: &Path,

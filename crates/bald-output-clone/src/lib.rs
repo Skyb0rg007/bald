@@ -214,25 +214,49 @@ pub fn write(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) -> i
     pieces.sort_unstable_by_key(|&(base, order, _, _)| (base, order));
     let mut original = Vec::new();
     let mut patched = Vec::new();
-    let mut base = 0;
-    for (next, _, within, bytes) in pieces {
-        if original.is_empty() || next != base {
-            if original != patched {
-                file.write_all_at(&patched, base)?;
+    let mut cursor = 0;
+    while cursor < pieces.len() {
+        // Adjacent dirty pages share one bounded read and write buffer. Keep
+        // the comparison at VM-page granularity so identical APFS blocks
+        // remain shared, including unchanged pages inside a dense patch.
+        let base = pieces[cursor].0;
+        let mut end = (base + page).min(len);
+        let mut stop = cursor + 1;
+        while stop < pieces.len() {
+            let next = pieces[stop].0;
+            let next_end = (next + page).min(len);
+            if next > end || next_end - base > 1 << 20 {
+                break;
             }
-            base = next;
-            original.resize(page.min(len - base) as usize, 0);
-            original.fill(0);
-            let present = (size as u64)
-                .saturating_sub(base)
-                .min(original.len() as u64) as usize;
-            source.read_exact_at(&mut original[..present], base)?;
-            patched.clone_from(&original);
+            end = end.max(next_end);
+            stop += 1;
         }
-        patched[within..within + bytes.len()].copy_from_slice(bytes);
-    }
-    if original != patched {
-        file.write_all_at(&patched, base)?;
+        original.resize((end - base) as usize, 0);
+        original.fill(0);
+        let present = (size as u64).saturating_sub(base).min(end - base) as usize;
+        source.read_exact_at(&mut original[..present], base)?;
+        patched.clone_from(&original);
+        for &(at, _, within, bytes) in &pieces[cursor..stop] {
+            let start = (at - base) as usize + within;
+            patched[start..start + bytes.len()].copy_from_slice(bytes);
+        }
+        let mut run = None;
+        for (index, (before, after)) in original
+            .chunks(page as usize)
+            .zip(patched.chunks(page as usize))
+            .enumerate()
+        {
+            let at = index * page as usize;
+            if before != after {
+                run.get_or_insert(at);
+            } else if let Some(start) = run.take() {
+                file.write_all_at(&patched[start..at], base + start as u64)?;
+            }
+        }
+        if let Some(start) = run {
+            file.write_all_at(&patched[start..], base + start as u64)?;
+        }
+        cursor = stop;
     }
     Ok(())
 }
@@ -337,4 +361,56 @@ pub fn write_pages<'a>(
 ) -> io::Result<Vec<std::ops::Range<usize>>> {
     let _ = source;
     write_pages_portable(file, pages, signed, signature)
+}
+
+/// Populate a fresh, empty inode sequentially when a dense signed patch would
+/// COW most of a clone. Reads are bounded; write order remains last-wins.
+#[cfg(target_os = "macos")]
+pub fn rewrite(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) -> io::Result<()> {
+    use std::os::unix::fs::FileExt as _;
+    const BATCH: u64 = 1 << 20;
+    let mut pieces = Vec::new();
+    for (order, &(mut at, mut bytes)) in writes.iter().enumerate() {
+        if at
+            .checked_add(bytes.len() as u64)
+            .is_none_or(|end| end > len)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "patch exceeds image",
+            ));
+        }
+        while !bytes.is_empty() {
+            let base = at / BATCH * BATCH;
+            let count = bytes.len().min((BATCH - (at - base)) as usize);
+            pieces.push((base, order, (at - base) as usize, &bytes[..count]));
+            at += count as u64;
+            bytes = &bytes[count..];
+        }
+    }
+    pieces.sort_unstable_by_key(|&(base, order, _, _)| (base, order));
+    let source_len = source.metadata()?.len();
+    let mut cursor = 0;
+    let mut bytes = vec![0; BATCH.min(len) as usize];
+    for base in (0..len).step_by(BATCH as usize) {
+        bytes.resize(BATCH.min(len - base) as usize, 0);
+        bytes.fill(0);
+        let present = source_len.saturating_sub(base).min(bytes.len() as u64) as usize;
+        let mut covered = 0;
+        for &(_, _, start, patch) in pieces[cursor..].iter().take_while(|piece| piece.0 == base) {
+            if start <= covered {
+                covered = covered.max(start + patch.len());
+            }
+        }
+        if covered < bytes.len() {
+            source.read_exact_at(&mut bytes[..present], base)?;
+        }
+        while cursor < pieces.len() && pieces[cursor].0 == base {
+            let (_, _, start, patch) = pieces[cursor];
+            bytes[start..start + patch.len()].copy_from_slice(patch);
+            cursor += 1;
+        }
+        file.write_all_at(&bytes, base)?;
+    }
+    file.set_len(len)
 }

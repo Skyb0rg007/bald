@@ -9,6 +9,7 @@ const PAGE: usize = 1 << bald_macho_types::CS_PAGE_SIZE_LOG2;
 
 /// File writes, by offset.
 pub(crate) type Writes = Vec<(usize, Vec<u8>)>;
+type Page = (Option<Vec<u8>>, Vec<u8>);
 
 pub(crate) struct OutputImage {
     /// File offset of the 16 `LC_UUID` bytes.
@@ -101,7 +102,8 @@ impl OutputImage {
 pub(crate) struct Pages<'a> {
     file: &'a File,
     limit: usize,
-    pages: BTreeMap<usize, (Vec<u8>, Vec<u8>)>,
+    mapped: Option<memmap2::Mmap>,
+    pages: BTreeMap<usize, Page>,
 }
 
 impl<'a> Pages<'a> {
@@ -109,6 +111,11 @@ impl<'a> Pages<'a> {
         Self {
             file,
             limit: image.code_limit,
+            // SAFETY: a read-only view of the validated source inode, held
+            // until publication, as for the linker's mapped inputs.
+            mapped: (image.code_limit >= 1 << 20)
+                .then(|| unsafe { memmap2::Mmap::map(file) }.ok())
+                .flatten(),
             pages: BTreeMap::new(),
         }
     }
@@ -118,10 +125,23 @@ impl<'a> Pages<'a> {
             let start = index * PAGE;
             let end = (start + PAGE).min(self.limit);
             let mut bytes = vec![0; end.checked_sub(start).filter(|&len| len > 0)?];
-            self.file.read_exact_at(&mut bytes, start as u64).ok()?;
-            self.pages.insert(index, (bytes.clone(), bytes));
+            if let Some(mapped) = &self.mapped {
+                bytes.copy_from_slice(mapped.get(start..end)?);
+            } else {
+                self.file.read_exact_at(&mut bytes, start as u64).ok()?;
+            }
+            let before = self.mapped.is_none().then(|| bytes.clone());
+            self.pages.insert(index, (before, bytes));
         }
         self.pages.get_mut(&index).map(|(_, current)| current)
+    }
+
+    fn unchanged(&self, index: usize, before: &Option<Vec<u8>>, after: &[u8]) -> bool {
+        before.as_deref().or_else(|| {
+            self.mapped
+                .as_ref()?
+                .get(index * PAGE..index * PAGE + after.len())
+        }) == Some(after)
     }
 
     /// Put `bytes` at file offset `at`, which must lie in the signed prefix.
@@ -133,9 +153,30 @@ impl<'a> Pages<'a> {
         while done < bytes.len() {
             let offset = at + done;
             let within = offset % PAGE;
-            let page = self.page(offset / PAGE)?;
-            let count = (page.len() - within).min(bytes.len() - done);
-            page[within..within + count].copy_from_slice(&bytes[done..done + count]);
+            let count = (PAGE - within)
+                .min(self.limit - offset)
+                .min(bytes.len() - done);
+            // Do not allocate an overlay for unchanged pages of a large
+            // section. Existing overlays still receive writes in order.
+            if !self.pages.contains_key(&(offset / PAGE))
+                && self.mapped.as_ref().is_some_and(|mapped| {
+                    mapped.get(offset..offset + count) == Some(&bytes[done..done + count])
+                })
+            {
+                done += count;
+                continue;
+            }
+            if within == 0
+                && count == PAGE
+                && self.mapped.is_some()
+                && !self.pages.contains_key(&(offset / PAGE))
+            {
+                self.pages
+                    .insert(offset / PAGE, (None, bytes[done..done + count].to_vec()));
+            } else {
+                let page = self.page(offset / PAGE)?;
+                page[within..within + count].copy_from_slice(&bytes[done..done + count]);
+            }
             done += count;
         }
         Some(())
@@ -172,7 +213,7 @@ impl<'a> Pages<'a> {
             return None;
         }
         let zero = [0u8; 16];
-        let set_uuid = |pages: &mut BTreeMap<usize, (Vec<u8>, Vec<u8>)>, uuid: &[u8; 16]| {
+        let set_uuid = |pages: &mut BTreeMap<usize, Page>, uuid: &[u8; 16]| {
             for (offset, &byte) in (image.uuid_field..).zip(uuid) {
                 if let Some((_, page)) = pages.get_mut(&(offset / PAGE)) {
                     page[offset % PAGE] = byte;
@@ -181,20 +222,49 @@ impl<'a> Pages<'a> {
         };
         set_uuid(&mut self.pages, &zero);
         let changed: Vec<usize> = (self.pages.iter())
-            .filter(|(index, (before, after))| before != after || uuid_pages.contains(index))
+            .filter(|(index, (before, after))| {
+                !self.unchanged(**index, before, after) || uuid_pages.contains(index)
+            })
             .map(|(&index, _)| index)
             .collect();
-        for &index in &changed {
-            hashes[index] = bald_sha256::sha256(&self.pages[&index].1);
+        let hash_pages = || {
+            use rayon::prelude::*;
+            changed
+                .par_iter()
+                .map(|&index| bald_sha256::sha256(&self.pages[&index].1))
+                .collect::<Vec<_>>()
+        };
+        let fresh = if changed.len() * PAGE >= 1 << 20 {
+            // Match full-link signing's scoped sidecar: CLI page hashing can
+            // use the global executor; embedded calls stay in their own pool.
+            bald_execution::threads::scope(|scope| {
+                scope
+                    .spawn(hash_pages)
+                    .join()
+                    .expect("page hashing panicked")
+            })
+        } else {
+            changed
+                .iter()
+                .map(|&index| bald_sha256::sha256(&self.pages[&index].1))
+                .collect()
+        };
+        for (&index, hash) in changed.iter().zip(fresh) {
+            hashes[index] = hash;
         }
         let uuid = bald_macho_finish_emit::uuid_from_page_hashes(&hashes);
         set_uuid(&mut self.pages, &uuid);
         let mut writes = Vec::new();
         for index in changed {
-            let (before, after) = &self.pages[&index];
-            let hash = bald_sha256::sha256(after);
-            if before != after {
-                writes.push((index * PAGE, after.clone()));
+            let (before, after) = self.pages.remove(&index)?;
+            // Only the UUID pages changed since the hashes above were taken.
+            let hash = if uuid_pages.contains(&index) {
+                bald_sha256::sha256(&after)
+            } else {
+                hashes[index]
+            };
+            if !self.unchanged(index, &before, &after) {
+                writes.push((index * PAGE, after));
             }
             if hash != original[index] {
                 writes.push((image.slots_at + index * 32, hash.to_vec()));

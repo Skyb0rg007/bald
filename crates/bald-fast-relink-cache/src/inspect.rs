@@ -23,6 +23,7 @@ pub(crate) struct Reads {
     pub limit: u64,
     pub map: bool,
     pub requires_patch_entry: bool,
+    pub fixed_macho_objects: bool,
     /// The most changed files the proof takes.
     pub max_files: usize,
 }
@@ -57,7 +58,7 @@ fn read_candidate(
     reads: Reads,
 ) -> Option<(InputBytes, Option<NoteTime>)> {
     let (data, time) = if reads.map {
-        map_candidate(&check.disk_path, observed, reads.limit)?
+        InputBytes::map(&check.disk_path, observed, reads.limit)?
     } else {
         let observed = match observed {
             Some(observed) => observed,
@@ -66,7 +67,7 @@ fn read_candidate(
             }
         };
         if observed.size > 4 << 20 {
-            map_candidate(&check.disk_path, Some(observed), reads.limit)?
+            InputBytes::map(&check.disk_path, Some(observed), reads.limit)?
         } else {
             let (data, time) =
                 read_stable_patch_candidate(&check.disk_path, observed, reads.limit)?;
@@ -83,29 +84,6 @@ fn read_candidate(
         return None;
     }
     Some((data, time))
-}
-
-/// Map a candidate as a full link maps its inputs. Its identity must be the
-/// same (and the observed one, if any) before and after mapping, which
-/// proves its timestamp as a stable read does: a later rewrite moves it.
-fn map_candidate(
-    path: &str,
-    observed: Option<MetadataIdentity>,
-    limit: u64,
-) -> Option<(InputBytes, Option<NoteTime>)> {
-    let file = std::fs::File::open(path).ok()?;
-    let before = bald_input_cache_io::stat_file(&file)?;
-    if before.size > limit || observed.is_some_and(|observed| observed != before) {
-        return None;
-    }
-    // SAFETY: a read-only view of an input, as every link takes; a later
-    // change to the file is a change to the link's inputs.
-    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
-    let (after, time) = bald_input_cache_io::stat_file_timed(&file)?;
-    if map.len() as u64 != before.size || after != before {
-        return None;
-    }
-    Some((InputBytes::Mapped(map), Some(time)))
 }
 
 fn inspection_bytes(candidates: &[Candidate<'_, '_>]) -> u64 {
@@ -132,6 +110,23 @@ pub(crate) fn inspect<P: Send>(
             bytes,
             limit: limit.limit,
         });
+    }
+    // Ordinary Mach-O snapshots include the complete section geometry: a
+    // resized loose object cannot patch or repair timestamps. Archives may
+    // resize unselected members, so keep their existing inspection path.
+    if limit.fixed_macho_objects
+        && candidates.iter().any(|candidate| {
+            if candidate.kind != CandidateKind::SizeChanged {
+                return false;
+            }
+            let mut magic = [0; 4];
+            std::fs::File::open(candidate.check.disk_path.as_ref())
+                .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut magic))
+                .is_ok()
+                && magic == [0xcf, 0xfa, 0xed, 0xfe]
+        })
+    {
+        return Err(FastRelinkMiss::PatchProofFailed);
     }
     match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len()) {
         InspectionRoute::Serial => inspect_serial(loaded, candidates, limit, build),
@@ -404,6 +399,7 @@ mod tests {
                     limit: 8 << 20,
                     map,
                     requires_patch_entry: false,
+                    fixed_macho_objects: false,
                     max_files: 1,
                 };
                 let (data, time) = read_candidate(&check, None, reads).unwrap();
@@ -423,6 +419,7 @@ mod tests {
                 limit: 8 << 20,
                 map,
                 requires_patch_entry: false,
+                fixed_macho_objects: false,
                 max_files: 1,
             };
             assert!(read_candidate(&check, Some(before), reads).is_none());

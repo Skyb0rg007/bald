@@ -1,0 +1,62 @@
+#![cfg(target_os = "macos")]
+
+use std::io::{Read, Seek, SeekFrom, Write};
+
+#[test]
+fn dense_and_sparse_batches_keep_write_order_and_untouched_pages() {
+    let size = (3 << 20) + 37;
+    let original: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+    let mut source = tempfile::tempfile().unwrap();
+    source.write_all(&original).unwrap();
+    let mut output = tempfile::tempfile().unwrap();
+    output.write_all(&original).unwrap();
+    let dense = vec![7; (2 << 20) + 123];
+    let restore = original[32768..49152].to_vec();
+    let writes = [
+        (17, dense.as_slice()),
+        (32768, restore.as_slice()),
+        (19, &[8; 71][..]),
+        ((size - 19) as u64, &[9; 19][..]),
+    ];
+    let mut expected = original.clone();
+    for &(at, bytes) in &writes {
+        expected[at as usize..at as usize + bytes.len()].copy_from_slice(bytes);
+    }
+    bald_output_clone::write(&output, &source, &writes, size as u64).unwrap();
+    output.rewind().unwrap();
+    let mut actual = Vec::new();
+    output.read_to_end(&mut actual).unwrap();
+    assert_eq!(actual, expected);
+    let mut fresh = tempfile::tempfile().unwrap();
+    bald_output_clone::rewrite(&fresh, &source, &writes, size as u64).unwrap();
+    fresh.rewind().unwrap();
+    actual.clear();
+    fresh.read_to_end(&mut actual).unwrap();
+    assert_eq!(actual, expected);
+    source.rewind().unwrap();
+    actual.clear();
+    source.read_to_end(&mut actual).unwrap();
+    assert_eq!(actual, original);
+}
+
+#[test]
+fn growing_patch_zero_fills_new_gaps_and_rejects_invalid_extents_before_mutation() {
+    let mut source = tempfile::tempfile().unwrap();
+    source.write_all(&[1; 37]).unwrap();
+    let mut output = tempfile::tempfile().unwrap();
+    output.write_all(&[1; 37]).unwrap();
+    let size = (1 << 20) + 7;
+    bald_output_clone::write(&output, &source, &[(size - 3, &[2; 3])], size).unwrap();
+    output.rewind().unwrap();
+    let mut actual = Vec::new();
+    output.read_to_end(&mut actual).unwrap();
+    assert_eq!(&actual[..37], &[1; 37]);
+    assert!(actual[37..size as usize - 3].iter().all(|&b| b == 0));
+    assert_eq!(&actual[size as usize - 3..], &[2; 3]);
+    assert!(bald_output_clone::write(&output, &source, &[(u64::MAX, &[3])], 3).is_err());
+    assert_eq!(output.metadata().unwrap().len(), size);
+    output.seek(SeekFrom::Start(size - 3)).unwrap();
+    let mut tail = [0; 3];
+    output.read_exact(&mut tail).unwrap();
+    assert_eq!(tail, [2; 3]);
+}

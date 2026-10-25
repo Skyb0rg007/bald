@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-execution = { path = "../bald-execution" }
+rayon.workspace = true
+memmap2.workspace = true
 bald-output-clone = { path = "../bald-output-clone" }
 bald-input-name = { path = "../bald-input-name" }
 bald-output-retain = { path = "../bald-output-retain" }
