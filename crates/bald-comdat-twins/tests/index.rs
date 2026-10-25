@@ -25,6 +25,9 @@ fn lazy_queries_match_eager_twins_for_mixed_groups_and_legacy_sections() {
              .section .same,\"G\",@{kind},sig,comdat\n.zero {size}\n\
              .section .debug_aux,\"G\",@progbits,sig,comdat\n.quad 42\n\
              .section .tls,\"awTG\",@progbits,sig,comdat\n.quad 7\n\
+             .section .text.other_sig,\"axG\",@progbits,other_sig,comdat\n\
+             .weak other_sig\nother_sig: ret\n\
+             .section .debug_other,\"G\",@progbits,other_sig,comdat\n.quad 9\n\
              {alias}.weak alias\nalias: ret\n"
         );
         let input = temp.path().join(format!("{index}.s"));
@@ -43,27 +46,44 @@ fn lazy_queries_match_eager_twins_for_mixed_groups_and_legacy_sections() {
         );
         data.push(fs::read(output).unwrap());
     }
-    let storage = LinkStorage::new();
-    let objects: Vec<FileRef<'_>> = data
-        .iter()
-        .map(|bytes| &*parse_object(&storage, "fixture", bytes).unwrap())
-        .collect();
+    for collisions in [false, true] {
+        let storage = LinkStorage::new();
+        let objects: Vec<FileRef<'_>> = data
+            .iter()
+            .map(|bytes| {
+                let object = parse_object(&storage, "fixture", bytes).unwrap();
+                if collisions {
+                    // Force bucket collisions while retaining distinct signature
+                    // lengths. Both groups have wanted, surviving first copies.
+                    let groups = storage.with_arena(|arena| arena.copy_slice(object.comdat_groups));
+                    for group in groups.iter_mut() {
+                        group.confirm = 0;
+                    }
+                    object.comdat_groups = groups;
+                }
+                &*object
+            })
+            .collect();
+        check_index(&objects);
+    }
+}
+
+fn check_index(objects: &[FileRef<'_>]) {
     for lld in [false, true] {
         let wanted = |object: FileRef<'_>, section: usize| {
             let header = &object.sections[section];
             debug_twin_candidate(lld, header.sh_type, header.sh_flags)
         };
         let dropped = |file, _| file != 0;
-        let eager = twins(&objects, wanted, dropped);
+        let eager = twins(objects, wanted, dropped);
         assert!(!eager.is_empty());
-        let lazy = TwinIndex::new(&objects, lld, dropped);
+        let lazy = TwinIndex::new(objects, lld, dropped);
         assert!(
             lazy.is_empty(),
             "construction must not materialize file maps"
         );
         thread::scope(|scope| {
             for lane in 0..4 {
-                let objects = &objects;
                 let eager = &eager;
                 let lazy = &lazy;
                 scope.spawn(move || {

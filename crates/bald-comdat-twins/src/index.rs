@@ -1,5 +1,6 @@
 //! Share group election globally; materialize twins only for queried files.
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
+use hashbrown::HashTable;
 use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
 
@@ -7,9 +8,18 @@ type Map = FxHashMap<InputSectionId, InputSectionId>;
 // The outer index already identifies the source file.
 type FileMap = FxHashMap<SectionId, InputSectionId>;
 
+// The parsed keyed hash supplies the table hash as well as signature identity.
+// Retain the direct member slice so file-map construction needs no extra lookup.
+struct KeptGroup<'link> {
+    confirm: u64,
+    sig_len: u32,
+    file: FileId,
+    members: &'link [SectionId],
+}
+
 pub struct TwinIndex<'link> {
     files: Vec<FileRef<'link>>,
-    kept: FxHashMap<(u64, u32), (usize, &'link [SectionId])>,
+    kept: HashTable<KeptGroup<'link>>,
     dropped: Vec<Box<[bool]>>,
     maps: Vec<OnceLock<FileMap>>,
     legacy: OnceLock<Map>,
@@ -23,7 +33,7 @@ impl<'link> TwinIndex<'link> {
         lld: bool,
         dropped: impl Fn(usize, usize) -> bool,
     ) -> Self {
-        let mut kept = FxHashMap::default();
+        let mut kept: HashTable<KeptGroup<'link>> = HashTable::new();
         let mut discarded = Vec::with_capacity(files.len());
         for (fi, &object) in files.iter().enumerate() {
             let mut flags = if object.comdat_groups.is_empty() && !object.has_linkonce {
@@ -46,8 +56,17 @@ impl<'link> TwinIndex<'link> {
                     }
                 }
                 if eligible {
-                    kept.entry((group.confirm, group.sig_len))
-                        .or_insert((fi, group.members));
+                    kept.entry(
+                        group.confirm,
+                        |known| known.confirm == group.confirm && known.sig_len == group.sig_len,
+                        |known| known.confirm,
+                    )
+                    .or_insert(KeptGroup {
+                        confirm: group.confirm,
+                        sig_len: group.sig_len,
+                        file: FileId::from_usize_unchecked(fi),
+                        members: group.members,
+                    });
                 }
             }
             discarded.push(flags.into_boxed_slice());
@@ -92,13 +111,17 @@ impl<'link> TwinIndex<'link> {
         let object = self.files[fi];
         let mut found = FileMap::default();
         for group in object.comdat_groups {
-            let Some(&(kf, members)) = self.kept.get(&(group.confirm, group.sig_len)) else {
+            let Some(kept) = self.kept.find(group.confirm, |known| {
+                known.confirm == group.confirm && known.sig_len == group.sig_len
+            }) else {
                 continue;
             };
+            let kf = kept.file.index();
             if kf == fi {
                 continue;
             }
             let survivor = self.files[kf];
+            let members = kept.members;
             for &member in group.members {
                 let section = member.index();
                 if !wanted(object, section, self.lld) || !self.is_dropped(fi, section) {
