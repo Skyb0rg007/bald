@@ -596,8 +596,7 @@ pub struct ObjectFile<'link> {
     pub has_ifunc: bool,
     /// Some named symbol is defined in an allocated SHF_MERGE section.
     pub has_merge_symbol: bool,
-    /// Some allocated section may be SHF_LINK_ORDER: exact in a section-GC
-    /// link, which alone asks; `true` otherwise.
+    /// Some section has SHF_LINK_ORDER, including non-allocated metadata.
     pub may_have_link_order: bool,
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the

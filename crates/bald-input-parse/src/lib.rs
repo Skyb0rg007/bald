@@ -802,16 +802,17 @@ fn object_parse_impl<'link>(
     // Section GC needs each allocated section's name; its lengths were just
     // measured, so slicing it here is cheaper than GC's cold reread later.
     let gc_names = storage.gc_names_enabled();
-    // Only GC asks, so only a GC link pays to look; otherwise assume some.
-    let mut may_have_link_order = !gc_names;
+    // COMDAT also drops link-order dependents without GC. Record all section
+    // types here, including non-allocated metadata such as .stack_sizes.
+    let mut may_have_link_order = false;
     for ((class, shdr), length) in sec_class
         .iter_mut()
         .zip(headers.sections)
         .zip(sec_name_lens)
     {
         *class = SectionClass::of(shdr);
+        may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if gc_names && class.alloc() {
-            may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
             let start = shdr.sh_name as usize;
             let name = length
                 .get()
