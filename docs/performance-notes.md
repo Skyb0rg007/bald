@@ -417,3 +417,14 @@ neutral results on larger cases and 15–27% gains on tiny/empty cases; one
 system-allocator fixture regresses about 1%, with neutral bump-allocator time.
 Exact output comparisons pass. Full evidence, caveats and reproduction are in
 [the component report](perf/2026-10-25/debug-names/README.md).
+
+## Component audit: cardinality exponent construction (2026-10-25)
+
+`bald-cardinality` now constructs each of its 512 exact inverse powers of two
+from IEEE-754 exponent bits instead of calling `powi`. The full u8 register
+range stays normal and exactly representable; estimates, summation order and
+rounding are unchanged. Sixteen balanced component rounds show 3.5–4.5x faster
+capacity queries across seven cases (about 1.5 microseconds to 0.41 microseconds
+for typical sketches). No allocation or table is added. Differential tests
+against the previous formula and dependent merge-sketch tests pass. See
+[measurements and reproduction](perf/2026-10-25/cardinality/README.md).
