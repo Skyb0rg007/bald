@@ -606,8 +606,8 @@ fn layout_regions(
             .checked_add(filesize)
             .context("Mach-O data-segment file offset exceeds u64")?;
     }
-    // -segprot overrides the defaults, including __DATA_CONST's.
-    for (name, mx, ip) in opts.segprot {
+    // First -segprot wins, including __DATA_CONST overrides, as in LLD.
+    for (name, mx, ip) in opts.segprot.iter().rev() {
         for sg in data_segs.iter_mut().filter(|s| &s.name == name) {
             sg.maxprot = *mx;
             sg.initprot = *ip;

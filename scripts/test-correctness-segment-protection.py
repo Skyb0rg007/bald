@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """F26-R1: compare complete fresh and retained Mach-O segment protection links."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -56,7 +57,10 @@ def main():
                 cases.append((segment+'_'+repr(value), ['-segprot', segment, value, value]))
         cases += [('subset-valid', ['-segprot', '__DATA', 'rwx', 'r-x']),
                   ('subset-invalid', ['-segprot', '__DATA', 'r', 'rw']),
-                  ('repeated', ['-segprot', '__DATA', 'rw', 'r', '-segprot', '__DATA', 'rwx', 'r-x'])]
+                  ('repeated', ['-segprot', '__DATA', 'rw', 'r', '-segprot', '__DATA', 'rwx', 'r-x']),
+                  ('repeated-text', ['-segprot', '__TEXT', 'r-x', 'r-x', '-segprot', '__TEXT', 'rwx', 'r-x']),
+                  ('repeated-pagezero', ['-segprot', '__PAGEZERO', '-', '-', '-segprot', '__PAGEZERO', 'r', 'r']),
+                  ('repeated-invalid', ['-segprot', '__DATA', 'rw', 'r', '-segprot', '__DATA', 'NONE', 'NONE'])]
         for route in ['direct', 'response']:
             for index, (label, options) in enumerate(cases):
                 record = dict(arch=arch, route=route, label=label, options=options)
@@ -89,7 +93,15 @@ def main():
                     result = run(command)
                     assert result['status'] == 0 and output.read_bytes() == retained, (record, result)
                 evidence.append(record)
-    (root/'evidence.json').write_text(json.dumps(evidence, indent=2)+'\n')
+    summary = dict(
+        revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+        candidate_sha256=hashlib.sha256(candidate.read_bytes()).hexdigest(),
+        reference_version=subprocess.check_output([reference, '--version'], text=True).strip(),
+        source_sha256={name: hashlib.sha256((Path(__file__).resolve().parent.parent/name).read_bytes()).hexdigest()
+                       for name in ['crates/bald-args-values/src/lib.rs',
+                                    'crates/bald-args-parse-macho/src/lib.rs']},
+        cases=evidence)
+    (root/'evidence.json').write_text(json.dumps(summary, indent=2)+'\n')
     print(f'{len(evidence)} full-link pairs passed, with fresh/retained byte comparisons and failure preservation')
 
 
