@@ -554,7 +554,7 @@ pub fn parse_remap_bytes(rule: &[u8]) -> Result<(Vec<u8>, PathBuf)> {
     let mut parts = rule.split(|b| *b == b'=');
     let from = parts.next().unwrap();
     let to = parts.next();
-    let Some(to) = to.filter(|_| !from.is_empty() && parts.next().is_none()) else {
+    let Some(to) = to.filter(|to| !to.is_empty() && parts.next().is_none()) else {
         bail!(
             "--remap-inputs needs <glob>=<file>, not {:?}",
             String::from_utf8_lossy(rule)

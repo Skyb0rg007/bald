@@ -46,7 +46,6 @@ fn file_rules_preserve_the_same_identities_as_direct_rules() {
         "logical.o=chosen.o#",
         "logical.o=chosen #.o",
         "logical#.o=chosen.o",
-        "logical.o=",
     ] {
         assert_eq!(
             File::new(&format!("{rule}\n")).read().0,
@@ -87,7 +86,7 @@ fn edits_to_hash_or_unicode_paths_invalidate_auxiliary_hash() {
 
 #[test]
 fn remap_delimiters_are_validated_for_direct_and_file_rules() {
-    for rule in ["a=b=c", "a==b", "a=b=", "=a=b", "a", "=b"] {
+    for rule in ["a=b=c", "a==b", "a=b=", "=a=b", "a", "a="] {
         assert!(parse_remap_rule(rule).is_err(), "{rule}");
         let file = File::new(rule);
         assert!(
@@ -102,8 +101,8 @@ fn remap_delimiters_are_validated_for_direct_and_file_rules() {
         );
     }
     assert_eq!(
-        parse_remap_rule("a=").unwrap(),
-        (b"a".to_vec(), PathBuf::new())
+        parse_remap_rule("=b").unwrap(),
+        (Vec::new(), PathBuf::from("b"))
     );
 }
 

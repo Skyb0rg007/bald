@@ -65,11 +65,12 @@ def main():
         # Contradictory existing object magic must not dictate the backend.
         original.write_bytes(b'\xcf\xfa\xed\xfe' + bytes(64))
         links(['--remap-inputs=logical.o=11.o', 'logical.o'])
-        for rule in ['a=b=c', 'a==b', 'a=b=', '=a=b', 'a', '=b']:
+        for rule in ['a=b=c', 'a==b', 'a=b=', '=a=b', 'a', 'a=']:
             for file_route in [False, True]:
                 mapping.write_text(rule + '\n')
                 arg = '--remap-inputs-file=' + str(mapping) if file_route else '--remap-inputs=' + rule
                 links([arg, '11.o'], valid=False)
+        links(['--remap-inputs==unused.o', '11.o'])
         # Both normal and thin archive-only detection must inspect the replacement.
         archive_dir = work / 'archives'
         archive_dir.mkdir()
