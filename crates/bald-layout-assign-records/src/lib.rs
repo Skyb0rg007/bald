@@ -27,6 +27,15 @@ fn record_mut<'r>(records: &'r mut GlobalRecords<'_>, index: usize) -> Option<&'
     }
 }
 
+#[inline]
+fn filter_slice<T>(records: &mut [Option<T>], keep: impl Fn(usize, &T) -> bool) {
+    for (index, record) in records.iter_mut().enumerate() {
+        if record.as_ref().is_some_and(|record| !keep(index, record)) {
+            *record = None;
+        }
+    }
+}
+
 pub fn filter_global_records(
     records: &mut GlobalRecords<'_>,
     retain: &FxHashSet<&[u8]>,
@@ -34,30 +43,13 @@ pub fn filter_global_records(
 ) {
     // Undefined ones too: the file lists the imports .symtab keeps, as in
     // lld and Mold.
-    let keep = |index: usize, _: &Sym, name: &[u8]| {
-        retain.contains(name) || needed.get(index).copied().unwrap_or(false)
-    };
     match records {
-        GlobalRecords::General(records) => {
-            for (index, record) in records.iter_mut().enumerate() {
-                if record
-                    .as_ref()
-                    .is_some_and(|record| !keep(index, &record.symbol, record.name))
-                {
-                    *record = None;
-                }
-            }
-        }
-        GlobalRecords::Fast(records) => {
-            for (index, record) in records.iter_mut().enumerate() {
-                if record
-                    .as_ref()
-                    .is_some_and(|record| !keep(index, &record.symbol, record.name))
-                {
-                    *record = None;
-                }
-            }
-        }
+        GlobalRecords::General(records) => filter_slice(records, |index, record| {
+            retain.contains(record.name) || needed.get(index).copied().unwrap_or(false)
+        }),
+        GlobalRecords::Fast(records) => filter_slice(records, |index, record| {
+            retain.contains(record.name) || needed.get(index).copied().unwrap_or(false)
+        }),
     }
 }
 

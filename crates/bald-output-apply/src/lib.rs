@@ -133,6 +133,25 @@ fn apply_section<'link>(
             |sym, addend| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, addend) },
         );
     }
+    // Name the compile-time configuration without changing any specialization.
+    // S390x/m68k keep BE=false here: their appliers handle byte order themselves.
+    macro_rules! apply_arch {
+        ($target:ident) => {
+            apply_arch!($target, false)
+        };
+        ($target:ident, $merge_first:literal) => {
+            apply_relocations_arch::<
+                false,
+                $merge_first,
+                { matches!(Arch::$target, Arch::X86) },
+                { matches!(Arch::$target, Arch::Arm | Arch::ArmBe) },
+                { matches!(Arch::$target, Arch::Sh4 | Arch::Sh4Be) },
+                { matches!(Arch::$target, Arch::S390x) },
+                { matches!(Arch::$target, Arch::M68k) },
+                { matches!(Arch::$target, Arch::ArmBe | Arch::Sh4Be) },
+            >(job, dst, obj, resolution, layout, src, ())
+        };
+    }
     // Select architecture and byte order once per section.
     if layout.arch == Arch::Aarch64 {
         layout.veneer_route.visit(Aarch64Section::<false> {
@@ -155,108 +174,28 @@ fn apply_section<'link>(
     } else if layout.arch == Arch::Sh4 {
         // Never the merge-first loop: its shortcuts are x86-64 type numbers,
         // and R_X86_64_64 is R_SH_DIR32.
-        apply_relocations_arch::<false, false, false, false, true, false, false, false>(
-            job,
-            dst,
-            obj,
-            resolution,
-            layout,
-            src,
-            (),
-        )
+        apply_arch!(Sh4)
     } else if layout.arch == Arch::Sh4Be {
-        apply_relocations_arch::<false, false, false, false, true, false, false, true>(
-            job,
-            dst,
-            obj,
-            resolution,
-            layout,
-            src,
-            (),
-        )
+        apply_arch!(Sh4Be)
     } else if layout.arch == Arch::S390x {
-        apply_relocations_arch::<false, false, false, false, false, true, false, false>(
-            job,
-            dst,
-            obj,
-            resolution,
-            layout,
-            src,
-            (),
-        )
+        apply_arch!(S390x)
     } else if layout.arch == Arch::M68k {
-        apply_relocations_arch::<false, false, false, false, false, false, true, false>(
-            job,
-            dst,
-            obj,
-            resolution,
-            layout,
-            src,
-            (),
-        )
+        apply_arch!(M68k)
     } else if layout.arch == Arch::Arm {
-        apply_relocations_arch::<false, false, false, true, false, false, false, false>(
-            job,
-            dst,
-            obj,
-            resolution,
-            layout,
-            src,
-            (),
-        )
+        apply_arch!(Arm)
     } else if layout.arch == Arch::ArmBe {
-        apply_relocations_arch::<false, false, false, true, false, false, false, true>(
-            job,
-            dst,
-            obj,
-            resolution,
-            layout,
-            src,
-            (),
-        )
+        apply_arch!(ArmBe)
     } else if layout.arch == Arch::X86 {
         // i386 shares the prologue and specializes the final arithmetic.
         if layout.many_merge_frags {
-            apply_relocations_arch::<false, true, true, false, false, false, false, false>(
-                job,
-                dst,
-                obj,
-                resolution,
-                layout,
-                src,
-                (),
-            )
+            apply_arch!(X86, true)
         } else {
-            apply_relocations_arch::<false, false, true, false, false, false, false, false>(
-                job,
-                dst,
-                obj,
-                resolution,
-                layout,
-                src,
-                (),
-            )
+            apply_arch!(X86)
         }
     } else if layout.many_merge_frags {
-        apply_relocations_arch::<false, true, false, false, false, false, false, false>(
-            job,
-            dst,
-            obj,
-            resolution,
-            layout,
-            src,
-            (),
-        )
+        apply_arch!(X86_64, true)
     } else {
-        apply_relocations_arch::<false, false, false, false, false, false, false, false>(
-            job,
-            dst,
-            obj,
-            resolution,
-            layout,
-            src,
-            (),
-        )
+        apply_arch!(X86_64)
     }
 }
 
