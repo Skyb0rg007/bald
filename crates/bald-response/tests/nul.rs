@@ -128,5 +128,58 @@ fn main() {
             check(&args, &expected);
         }
     }
+    for payload in [
+        b"entry\0\xff".as_slice(),
+        b"entry\0 \xff",
+        b"\"entry\0\xff\" extra",
+    ] {
+        std::fs::write(&inner, payload).unwrap();
+        for path in [&inner, &outer] {
+            check(&[&format!("@{}", path.display())], &["entry"]);
+        }
+    }
+    for (payload, flags) in [
+        (b"entry\xff\0".as_slice(), vec![]),
+        (b"/out:bad entry\0\xff".as_slice(), vec![]),
+        (b"entry\0\xff".as_slice(), vec!["-flavor", "gnu"]),
+        (b"entry\0\xff".as_slice(), vec!["/out:bad"]),
+    ] {
+        std::fs::write(&inner, payload).unwrap();
+        let failure = Command::new(std::env::current_exe().unwrap())
+            .args(flags)
+            .arg(format!("@{}", inner.display()))
+            .env("BALD_RESPONSE_NUL_CHILD", "1")
+            .env_remove("LINK")
+            .env_remove("_LINK_")
+            .output()
+            .unwrap();
+        assert!(!failure.status.success(), "{payload:?}");
+    }
+    // Migrated from the private unit helper to the complete process loader.
+    let leaf = dir.join("depth-0.rsp");
+    std::fs::write(
+        &leaf,
+        "-rpath @loader_path/no-such-bald-response-depth-test",
+    )
+    .unwrap();
+    let mut previous = leaf.clone();
+    for depth in 1..64 {
+        let next = dir.join(format!("depth-{depth}.rsp"));
+        std::fs::write(&next, format!("@{}", previous.display())).unwrap();
+        previous = next;
+    }
+    let top = format!("@{}", previous.display());
+    check(
+        &[&top],
+        &["-rpath", "@loader_path/no-such-bald-response-depth-test"],
+    );
+    std::fs::write(&leaf, format!("@{}", inner.display())).unwrap();
+    let failure = Command::new(std::env::current_exe().unwrap())
+        .arg(&top)
+        .env("BALD_RESPONSE_NUL_CHILD", "1")
+        .output()
+        .unwrap();
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("nesting exceeds"));
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -41,10 +41,15 @@ def main():
             for shape, payload in [('joined', a + '\0' + b), ('spaced', a + '\0 ' + b),
                                    ('quoted', '"' + a + '\0suffix" ' + b), ('trailing', a + '\0'),
                                    ('leading', '\0 ' + a), ('empty', '\0'), ('quoted-empty', '"\0" ' + a),
-                                   ('control', a + ' ' + b)]:
+                                   ('control', a + ' ' + b),
+                                   ('invalid-tail', a + '\0\udcff'),
+                                   ('invalid-quoted-tail', '"' + a + '\0\udcff" ' + b),
+                                   ('invalid-tail-option', a + '\0\udcff /out:bad')]:
+                if shape.startswith('invalid-') and dialect != 'gnu':
+                    continue
                 rsp = root / 'inner.rsp'
                 if encoding == 'utf8':
-                    rsp.write_bytes(payload.encode())
+                    rsp.write_bytes(payload.encode(errors='surrogateescape'))
                 else:
                     rsp.write_bytes((b'\xff\xfe' if encoding == 'utf16le' else b'\xfe\xff') + payload.encode('utf-16-le' if encoding == 'utf16le' else 'utf-16-be'))
                 if nested:

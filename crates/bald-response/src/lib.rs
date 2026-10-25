@@ -331,7 +331,7 @@ impl Arguments {
                 self.text(argument)
             );
         }
-        let data = decode_response(bytes)
+        let (data, truncated) = decode_response(bytes, self.gnu_response)
             .with_context(|| format!("cannot decode {}", self.text(argument)))?;
         let buffer = self.buffers.len();
         self.buffers.push(data);
@@ -345,6 +345,7 @@ impl Arguments {
             self.windows_quoting =
                 (spans.iter()).any(|&span| names_lld_link_output(self.text(span).as_bytes()));
             if self.windows_quoting {
+                anyhow::ensure!(!truncated, "non-UTF-8 argument in response file");
                 self.gnu_response = false;
                 return self.expand_all(spans, response_depth + 1);
             }
@@ -551,7 +552,10 @@ pub fn names_lld_link_output(text: &[u8]) -> bool {
         && (text[..5].eq_ignore_ascii_case(b"/out:") || text[..5].eq_ignore_ascii_case(b"-out:"))
 }
 
-fn decode_response(bytes: Vec<u8>) -> Result<String> {
+// The boolean records a GNU-only fallback: bytes after a terminating NUL
+// cannot invalidate its UTF-8 prefix. A later PE inference must reject that
+// fallback instead of silently discarding bytes belonging to a Windows token.
+fn decode_response(bytes: Vec<u8>, gnu: bool) -> Result<(String, bool)> {
     if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
         if !bytes.len().is_multiple_of(2) {
             bail!("truncated UTF-16 response file");
@@ -569,13 +573,21 @@ fn decode_response(bytes: Vec<u8>) -> Result<String> {
                 }
             })
             .collect();
-        Ok(String::from_utf16(&words)?)
+        Ok((String::from_utf16(&words)?, false))
     } else {
-        let mut text = String::from_utf8(bytes)?;
+        let (mut text, truncated) = match String::from_utf8(bytes) {
+            Ok(text) => (text, false),
+            Err(error) if gnu && nul_len(error.as_bytes()) < error.utf8_error().valid_up_to() => {
+                let mut bytes = error.into_bytes();
+                bytes.truncate(nul_len(&bytes));
+                (String::from_utf8(bytes)?, true)
+            }
+            Err(error) => return Err(error.into()),
+        };
         if text.starts_with('\u{feff}') {
             text.drain(..3);
         }
-        Ok(text)
+        Ok((text, truncated))
     }
 }
 
@@ -790,14 +802,16 @@ mod tests {
                     word.to_be_bytes()
                 });
             }
-            assert_eq!(decode_response(bytes).unwrap(), text);
+            assert_eq!(decode_response(bytes, false).unwrap().0, text);
         }
         assert_eq!(
-            decode_response(format!("\u{feff}{text}").into_bytes()).unwrap(),
+            decode_response(format!("\u{feff}{text}").into_bytes(), false)
+                .unwrap()
+                .0,
             text
         );
-        assert!(decode_response(vec![0xff, 0xfe, 0]).is_err());
-        assert!(decode_response(vec![0xff, 0xfe, 0, 0xd8]).is_err());
+        assert!(decode_response(vec![0xff, 0xfe, 0], false).is_err());
+        assert!(decode_response(vec![0xff, 0xfe, 0, 0xd8], false).is_err());
     }
     #[test]
     fn expands_borrowed_and_decoded_tokens() {
@@ -932,32 +946,6 @@ mod tests {
         let error = Arguments::from_strings(&[&response]).err().unwrap();
         assert!(error.to_string().contains("nesting exceeds"));
         std::fs::remove_file(path).unwrap();
-    }
-    #[test]
-    fn missing_literal_at_the_depth_limit_does_not_open_another_response() {
-        let leaf = response_file("-rpath @loader_path/no-such-bald-response-depth-test");
-        let mut files = vec![leaf.clone()];
-        for _ in 1..MAX_RESPONSE_DEPTH {
-            files.push(response_file(&response_reference(files.last().unwrap())));
-        }
-        let top = format!("@{}", files.last().unwrap().display());
-        let args = Arguments::from_strings(&[&top]).unwrap();
-        assert_eq!(
-            args.iter().collect::<Vec<_>>(),
-            ["-rpath", "@loader_path/no-such-bald-response-depth-test"]
-        );
-        let extra = response_file("unreachable.o");
-        std::fs::write(&leaf, response_reference(&extra)).unwrap();
-        assert!(
-            Arguments::from_strings(&[&top])
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("nesting exceeds")
-        );
-        for file in files.into_iter().chain([extra]) {
-            std::fs::remove_file(file).unwrap();
-        }
     }
     #[test]
     #[cfg(target_os = "linux")]
