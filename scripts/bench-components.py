@@ -88,6 +88,26 @@ PDB_HASH_CASES = [
     for shape in ("short", "long", "mixed", "duplicates", "ordered", "reverse", "onebucket")
 ]
 
+PDB_VIRTUAL_CASES = [("virtual_names", case, 200_000) for case in (
+    "empty", "lower", "upper", "normalized", "mixed", "slashes", "unicode", "nul",
+    "1", "8", "15", "16", "17", "63", "64", "65", "255", "256", "257", "4096",
+)]
+
+
+PDB_INFO_CASES = [
+    ("info", f"{count}-{shape}", iterations)
+    for count, iterations in (
+        (0, 50_000), (1, 30_000), (64, 1000), (4096, 100),
+        (16383, 10), (16384, 10), (16385, 10), (32768, 5), (65536, 1),
+    )
+    for shape in ("path", "short", "long", "unicode", "random")
+] + [
+    ("info", f"{count}-{shape}", 1 if count == 65536 else 5)
+    for count in (4096, 16384, 32768, 65536)
+    for shape in ("empty", "shared")
+]
+
+
 PDB_INDEX_CASES = [
     ("type_index", case, iterations)
     for case, iterations in (
@@ -983,7 +1003,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--cpu", type=int)
     parser.add_argument("--argv0", help="Use this identical program-name argument for both arms")
-    parser.add_argument("--suite", choices=("cardinality", "debug-names-system", "android-scan", "c3", "core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "name-intern", "pdb-hash", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr", "sframe", "preview", "debug-compress", "radix", "leb-read", "codeview-replay", "fragment-live", "pdb-names", "pdb-uses", "public-update", "merge-pipeline", "export-read", "global-order", "function-names", "rel-strtab", "name-hash", "chain-build", "debug-split", "segment-order", "ar-names", "reloc-copy", "code-segments", "reloc-borrow", "pe-export-merge", "aliases", "alias-expand", "gc-rank", "c3-density", "snapshot", "flatten", "flatten-par", "coff-directives", "dyn-hash", "pe-coff-symtab", "gnu-table", "gcc-lto-scan", "codeview-crc", "global-set", "pe-image-read", "range-build", "gnu-order", "cache-ranges", "veneer-ranges", "record-hex", "pe-image-digest", "pe-pdb-groups", "pe-pdb-strings", "pe-bindings", "note-order", "code-nops", "spec-candidates", "dyn-partition", "copy-slots", "rel-compress-fields", "ledger-forget", "provider-encode", "provider-encode-system", "loader-queue", "layout-sequence", "layout-sequence-system", "elf-step", "elf-step-system", "state-map", "state-map-system", "macho-layout-sort", "macho-layout-sort-system", "gsi-parse", "resource-emit", "state-pages", "state-pages-system", "macho-state-refs", "macho-state-refs-system", "ordered-blocks", "ordered-blocks-system", "weak-owner", "resource-merge", "macho-copy-runs", "macho-copy-runs-system", "section-segments", "ordered-decode", "ordered-decode-system", "section-plan", "ordered-participants", "guard-owner-record", "tls-adjacent", "pseudo-rebind", "macho-definitions", "global-bounds", "header-indices", "pseudo-scope-record", "gnu-permute"), default="core")
+    parser.add_argument("--suite", choices=("pdb-virtual", "pdb-info", "cardinality", "debug-names-system", "android-scan", "c3", "core", "temporal", "elf", "gdb", "rewrite", "relr", "partition", "android", "pdb-index", "name-intern", "pdb-hash", "base-reloc", "leb", "export-trie", "debug-names", "cu-vector", "windows", "eh-prune", "msf", "unwind-graph", "gnu-cstr", "sframe", "preview", "debug-compress", "radix", "leb-read", "codeview-replay", "fragment-live", "pdb-names", "pdb-uses", "public-update", "merge-pipeline", "export-read", "global-order", "function-names", "rel-strtab", "name-hash", "chain-build", "debug-split", "segment-order", "ar-names", "reloc-copy", "code-segments", "reloc-borrow", "pe-export-merge", "aliases", "alias-expand", "gc-rank", "c3-density", "snapshot", "flatten", "flatten-par", "coff-directives", "dyn-hash", "pe-coff-symtab", "gnu-table", "gcc-lto-scan", "codeview-crc", "global-set", "pe-image-read", "range-build", "gnu-order", "cache-ranges", "veneer-ranges", "record-hex", "pe-image-digest", "pe-pdb-groups", "pe-pdb-strings", "pe-bindings", "note-order", "code-nops", "spec-candidates", "dyn-partition", "copy-slots", "rel-compress-fields", "ledger-forget", "provider-encode", "provider-encode-system", "loader-queue", "layout-sequence", "layout-sequence-system", "elf-step", "elf-step-system", "state-map", "state-map-system", "macho-layout-sort", "macho-layout-sort-system", "gsi-parse", "resource-emit", "state-pages", "state-pages-system", "macho-state-refs", "macho-state-refs-system", "ordered-blocks", "ordered-blocks-system", "weak-owner", "resource-merge", "macho-copy-runs", "macho-copy-runs-system", "section-segments", "ordered-decode", "ordered-decode-system", "section-plan", "ordered-participants", "guard-owner-record", "tls-adjacent", "pseudo-rebind", "macho-definitions", "global-bounds", "header-indices", "pseudo-scope-record", "gnu-permute"), default="core")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("rounds must be even and at least two")
@@ -991,7 +1011,7 @@ def main():
         parser.error("output already exists; use a fresh evidence file")
     if args.cpu is not None:
         os.sched_setaffinity(0, {args.cpu})
-    cases = {"cardinality": [("capacity", case, 10_000) for case in (
+    cases = {"pdb-virtual": PDB_VIRTUAL_CASES, "pdb-info": PDB_INFO_CASES, "cardinality": [("capacity", case, 10_000) for case in (
                  "empty", "single", "small", "medium", "large", "all-bytes", "max")],
              "core": CASES, "temporal": TEMPORAL_CASES, "elf": ELF_CASES,
              "gdb": GDB_CASES, "rewrite": REWRITE_CASES, "relr": RELR_CASES,

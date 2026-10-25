@@ -4,7 +4,9 @@ use anyhow::{Context, Result, ensure};
 use rustc_hash::FxHashSet;
 
 pub fn virtual_name(name: &str) -> String {
-    name.to_ascii_lowercase().replace('/', "\\")
+    let mut name = name.replace('/', "\\");
+    name.make_ascii_lowercase();
+    name
 }
 
 pub fn add(

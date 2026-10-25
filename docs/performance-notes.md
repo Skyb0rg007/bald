@@ -441,3 +441,15 @@ compression has no algorithm change. The ordinary component matrix exposed
 code-layout-sensitive shifts in unchanged controls; fixed-alignment diagnostic
 builds isolate that effect. Full results and caveats are in
 [the report](perf/2026-10-25/zlib-empty/README.md).
+
+## Component audit: one-allocation PDB source-name normalization (2026-10-25)
+
+`bald-pdb-model` replaces separators into the final String, then performs ASCII
+lowercasing in place. The operations commute, preserving bytes and capacity
+while removing one allocation per nonempty name. Sixteen paired component
+rounds show typical-name normalization 1.6–2.7x faster; all 20 measured cases
+improve. Allocation requests and requested bytes halve in the isolated
+normalizer. Complete 64-source descriptor construction makes exactly 64 fewer
+allocations, with identical stream bytes. Unicode/control-byte tests and
+PE-PDB downstream tests pass. Several table-buffer and record-padding
+experiments were rejected. See [evidence and reproduction](perf/2026-10-25/pdb-normalize/README.md).

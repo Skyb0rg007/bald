@@ -1,4 +1,5 @@
 //! Count complete info-stream allocation requests without timing instrumentation.
+mod support;
 use bald_pdb_model::{info_stream, injected::add};
 use rustc_hash::FxHashMap;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -48,6 +49,10 @@ static ALLOCATOR: Counter = Counter;
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
     let (count, shape) = args[1].split_once('-').unwrap();
+    if count == "virtual" {
+        virtual_name(shape);
+        return;
+    }
     if count == "injected" {
         injected(shape.parse().unwrap());
         return;
@@ -111,5 +116,23 @@ fn injected(count: usize) {
         ALLOCATIONS.load(Relaxed),
         REALLOCATIONS.load(Relaxed),
         REQUESTED.load(Relaxed)
+    );
+}
+
+fn virtual_name(case: &str) {
+    let input = support::virtual_input(case);
+    ACTIVE.store(true, Relaxed);
+    let output = bald_pdb_model::injected::virtual_name(&input);
+    ACTIVE.store(false, Relaxed);
+    let fingerprint = output
+        .bytes()
+        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    println!(
+        "{{\"case\":\"virtual-{case}\",\"allocations\":{},\"reallocations\":{},\"requested\":{},\"size\":{},\"capacity\":{},\"fingerprint\":{fingerprint}}}",
+        ALLOCATIONS.load(Relaxed),
+        REALLOCATIONS.load(Relaxed),
+        REQUESTED.load(Relaxed),
+        output.len(),
+        output.capacity()
     );
 }
