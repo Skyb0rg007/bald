@@ -317,11 +317,12 @@ pub fn clear(
     for &(out, off, capacity, code) in &layout.freed {
         let o = &state.outputs[out as usize];
         if o.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && capacity > 0 {
-            image.fill(
-                (o.file_off + off) as usize,
-                capacity as usize,
-                if code { state.trap() } else { 0 },
-            )?;
+            let at = (o.file_off + off) as usize;
+            if code && state.arm64() {
+                image.fill_word(at, capacity as usize, 0xd420_0020u32.to_le_bytes())?;
+            } else {
+                image.fill(at, capacity as usize, if code { state.trap() } else { 0 })?;
+            }
         }
     }
     Ok(())
@@ -356,7 +357,13 @@ pub fn emit(
             o.rva + p.off,
             &mut emitted,
         )?;
-        bytes.resize(p.capacity as usize, if p.code { state.trap() } else { 0 });
+        pad(
+            &mut bytes,
+            p.capacity as usize,
+            p.off,
+            p.code,
+            state.arm64(),
+        );
         image.write((o.file_off + p.off) as usize, &bytes)?;
     }
     for &si in &layout.pdata {
@@ -382,4 +389,37 @@ pub fn jumps(
         image.write(at, &jump(state.arm64(), old, new)?)?;
     }
     Ok(())
+}
+
+/// Keep retained slot tails identical to the full image's instruction fill.
+fn pad(bytes: &mut Vec<u8>, capacity: usize, offset: u64, code: bool, arm64: bool) {
+    if code && arm64 {
+        bytes.truncate(capacity);
+        let trap = 0xd420_0020u32.to_le_bytes();
+        bytes.extend((bytes.len()..capacity).map(|i| trap[((offset as usize) + i) & 3]));
+    } else {
+        bytes.resize(capacity, if code { 0xcc } else { 0 });
+    }
+}
+
+#[cfg(test)]
+mod padding_tests {
+    use super::pad;
+    #[test]
+    fn retained_padding_matches_full_instruction_words() {
+        for offset in 0..4 {
+            let mut bytes = vec![0x42; 5];
+            pad(&mut bytes, 17, offset, true, true);
+            assert_eq!(&bytes[..5], &[0x42; 5]);
+            let trap = 0xd420_0020u32.to_le_bytes();
+            for (i, &byte) in bytes.iter().enumerate().skip(5) {
+                assert_eq!(byte, trap[(offset as usize + i) & 3]);
+            }
+        }
+        for (code, arm64, expected) in [(true, false, 0xcc), (false, true, 0), (false, false, 0)] {
+            let mut bytes = vec![0x42; 5];
+            pad(&mut bytes, 17, 0, code, arm64);
+            assert_eq!(&bytes[5..], &[expected; 12]);
+        }
+    }
 }
