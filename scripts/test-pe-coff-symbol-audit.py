@@ -99,7 +99,10 @@ class CoffSymbols(unittest.TestCase):
     def link(self, inputs, flags=(), reference=False, success=True, cache=False):
         binary = LLD if reference else BINARY
         output = self.directory / ('lld.exe' if reference else 'bald.exe')
-        command = [binary, '/entry:entry', '/subsystem:console', '/nodefaultlib',
+        # These tests inspect cache edits synchronously and then remove their
+        # directory. A detached writer can publish a stamp during cleanup.
+        command = [binary, *([] if reference else ['--no-fork']),
+                   '/entry:entry', '/subsystem:console', '/nodefaultlib',
                    '/safeseh:no', '/opt:noref', '/out:' + str(output), *flags, *map(str, inputs)]
         result = subprocess.run(command, env=dict(self.env, BALD_CACHE=str(output) + '.cache') if cache else self.env,
                                 capture_output=True, text=True, timeout=90)
