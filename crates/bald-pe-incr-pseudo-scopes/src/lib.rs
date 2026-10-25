@@ -182,7 +182,7 @@ pub fn record(count: u32, scopes: BTreeMap<u32, Vec<u128>>) -> Option<Vec<u8>> {
         }
         owners.extend_from_slice(&hash(&names[first..]));
     }
-    let mut directory = Vec::new();
+    let mut directory = Vec::with_capacity(keys.len().checked_mul(NAME)?);
     let mut users = Vec::new();
     for (id, objects) in keys {
         directory.extend_from_slice(&id.to_le_bytes());
