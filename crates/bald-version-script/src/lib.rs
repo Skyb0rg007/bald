@@ -154,9 +154,7 @@ pub enum ExportVersion {
     Base,
     Node(usize),
 }
-/// Each exported global's version-script node, indexed by global. Large
-/// shared links export over a million symbols, which a hash map took
-/// 10 ms to collect on one thread.
+/// Each exported global's version-script node, indexed by global.
 #[derive(Default)]
 pub struct ExportNodes {
     nodes: Vec<u32>,
@@ -268,6 +266,7 @@ impl VersionScript {
             toks: &toks,
             pos: 0,
             dynamic_list,
+            lld,
         };
         let mut nodes = Vec::new();
         while p.peek().is_some() {
@@ -657,6 +656,7 @@ struct Parser<'a> {
     toks: &'a [Tok],
     pos: usize,
     dynamic_list: bool,
+    lld: bool,
 }
 impl Parser<'_> {
     fn peek(&self) -> Option<&Tok> {
@@ -687,7 +687,6 @@ impl Parser<'_> {
         node: &mut VersionNode,
         current_global: bool,
     ) -> Result<(), ParseError> {
-        // `extern` is still at self.pos.
         self.pos += 1;
         let cpp = match self.next() {
             Some(Tok::Literal(language)) if language == "C++" => true,
@@ -731,17 +730,23 @@ impl Parser<'_> {
     }
     fn node(&mut self) -> Result<VersionNode, ParseError> {
         let mut node = VersionNode::default();
-        if !self.dynamic_list
-            && let Some(Tok::Word(w)) = self.peek()
-        {
-            node.name = Some(w.clone());
-            self.pos += 1;
+        if !self.dynamic_list {
+            match self.peek() {
+                Some(Tok::Word(w)) => {
+                    node.name = Some(w.clone());
+                    self.pos += 1;
+                }
+                Some(Tok::Literal(w)) if self.lld => {
+                    node.name = Some(format!("\"{w}\""));
+                    self.pos += 1;
+                }
+                _ => {}
+            }
         }
         match self.next() {
             Some(Tok::LBrace) => {}
             _ => return Err("expected '{' in version script".into()),
         }
-        // Default visibility bucket when no `global:`/`local:` label appears.
         let mut current_global = true;
         loop {
             match self.peek() {
@@ -750,7 +755,6 @@ impl Parser<'_> {
                     break;
                 }
                 Some(Tok::Word(w)) => {
-                    // `global:` / `local:` labels are a Word followed by Colon.
                     if self.toks.get(self.pos + 1) == Some(&Tok::Colon)
                         && (w == "global" || w == "local")
                     {
@@ -772,7 +776,14 @@ impl Parser<'_> {
                     self.semicolon()?;
                 }
                 Some(Tok::Literal(w)) => {
-                    Self::push_pattern(&mut node, current_global, false, Pattern::Exact(w.clone()));
+                    let pattern = if self.lld && !self.dynamic_list {
+                        // Quoting preserves backslash bytes; the shared matcher
+                        // otherwise interprets them as escapes.
+                        Pattern::parse(&w.replace('\\', "\\\\"))
+                    } else {
+                        Pattern::Exact(w.clone())
+                    };
+                    Self::push_pattern(&mut node, current_global, false, pattern);
                     self.pos += 1;
                     self.semicolon()?;
                 }
@@ -782,11 +793,12 @@ impl Parser<'_> {
                 _ => return Err("unexpected token in version node body".into()),
             }
         }
-        // Dependencies precede the terminating semicolon.
-        while !self.dynamic_list
-            && let Some(Tok::Word(w)) = self.peek()
-        {
-            node.parents.push(w.clone());
+        while !self.dynamic_list {
+            match self.peek() {
+                Some(Tok::Word(w)) => node.parents.push(w.clone()),
+                Some(Tok::Literal(w)) if self.lld => node.parents.push(format!("\"{w}\"")),
+                _ => break,
+            }
             self.pos += 1;
         }
         self.semicolon()?;

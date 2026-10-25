@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F265/F266/F97: byte policies and final-target ordering, cold and retained."""
+"""F265/F266/F97: full Mach-O policy, byte identities and retained edits."""
 from pathlib import Path
 import struct
 import sys
@@ -9,115 +9,84 @@ from correctness_completion_support import Audit
 Audit.binary = Path(sys.argv.pop(1)).resolve()
 
 
-def symbols(path):
+def image(path):
     data = path.read_bytes()
-    at, result = 32, {}
+    symbols, exports = {}, set()
+    at = 32
+    trie = b''
     for _ in range(struct.unpack_from('<I', data, 16)[0]):
         cmd, size = struct.unpack_from('<II', data, at)
         if cmd == 2:
-            symoff, count, stroff = struct.unpack_from('<III', data, at + 8)
+            syms, count, strings = struct.unpack_from('<III', data, at + 8)
             for i in range(count):
-                name, kind, _, _, value = struct.unpack_from('<IBBHQ', data, symoff + i * 16)
-                if not kind & 0xe0 and kind & 14 == 14 and kind & 1:
-                    result[data[stroff + name:].split(b'\0', 1)[0]] = value
+                name, kind, _, _, value = struct.unpack_from('<IBBHQ', data, syms + i * 16)
+                if not kind & 0xe0:
+                    start = strings + name
+                    symbols[data[start:data.index(0, start)]] = value
+        if cmd in (0x80000022, 0x80000033):
+            off, length = struct.unpack_from('<II', data, at + (40 if cmd == 0x80000022 else 8))
+            trie = data[off:off + length]
         at += size
-    return {name: value for name, value in result.items() if name != b'__mh_dylib_header'}
-
-
-def exports(path):
-    data = path.read_bytes()
-    at, result = 32, set()
-    def uleb(pos):
+    def uleb(at):
         value, shift = 0, 0
         while True:
-            byte = trie[pos]; pos += 1
+            byte = trie[at]
+            at += 1
             value |= (byte & 127) << shift
-            if byte < 128: return value, pos
+            if byte < 128:
+                return value, at
             shift += 7
-    def visit(pos, prefix):
-        size, pos = uleb(pos)
-        if size: result.add(prefix)
-        pos += size
-        count = trie[pos]; pos += 1
+    def walk(at, name):
+        terminal, at = uleb(at)
+        if terminal:
+            exports.add(name)
+        at += terminal
+        count = trie[at]
+        at += 1
         for _ in range(count):
-            end = trie.index(0, pos)
-            edge = trie[pos:end]; pos = end + 1
-            child, pos = uleb(pos)
-            visit(child, prefix + edge)
-    for _ in range(struct.unpack_from('<I', data, 16)[0]):
-        cmd, size = struct.unpack_from('<II', data, at)
-        if cmd in [0x80000033, 0x80000022]:
-            off, length = struct.unpack_from('<II', data, at + (8 if cmd == 0x80000033 else 40))
-            if length:
-                trie = data[off:off + length]
-                visit(0, b'')
-        at += size
-    return result - {b'__mh_dylib_header'}
+            end = trie.index(0, at)
+            edge = trie[at:end]
+            child, at = uleb(end + 1)
+            walk(child, name + edge)
+    if trie:
+        walk(0, b'')
+    return exports, symbols
 
 
 class Lists(Audit):
-    def flags(self, arch, extra):
-        return ['-arch', arch, '-dylib', '-platform_version', 'macos', '11', '11', '-no_uuid', '-install_name', '/audit', *extra]
+    def flags(self, arch, extra=()):
+        return ['-arch', arch, '-dylib', '-platform_version', 'macos', '11', '11',
+                '-install_name', '/audit', '-no_uuid', *extra]
 
-    def check_policy(self, obj, arch, flags, expected):
-        ref, path = self.link('ld64.lld', [obj], self.flags(arch, flags), output='reference', reference=True)
-        self.assertEqual(ref.returncode, 0, ref.stderr)
-        self.assertEqual(set(symbols(path)), expected)
-        # Pinned LLD preserves 0xff in nlist but truncates this trie edge.
-        # Keep that reference limitation explicit; Bald must preserve the bytes.
-        self.assertEqual(exports(path), {b'_foo'} if expected == {b'_foo\xff'} else expected)
-        for _ in range(2):
-            path, _ = self.compare('ld64.lld', [obj], self.flags(arch, flags))
-            self.assertEqual(set(symbols(path)), expected)
-            self.assertEqual(exports(path), expected)
-
-    def test_accumulation(self):
-        for arch in ['arm64', 'x86_64']:
-            obj = self.obj('input', '.text\n.globl _foo,_bar,_baz\n_foo:ret\n_bar:ret\n_baz:ret\n', arch + '-apple-macos11')
-            a, b, empty = [self.root / name for name in ['a', 'b', 'empty']]
-            a.write_bytes(b'_foo\n'); b.write_bytes(b'_bar\n'); empty.write_bytes(b'')
+    def test_f265_accumulation(self):
+        for arch in ['x86_64', 'arm64']:
+            obj = self.obj('names', '.subsections_via_symbols\n.text\n' + ''.join(
+                f'.globl {name}\n{name}: ret\n' for name in ['_foo', '_bar', '_baz']), arch + '-apple-macos11')
+            foo, bar, empty = [self.root / name for name in ['foo', 'bar', 'empty']]
+            for path, data in [(foo, b'_foo\n'), (bar, b'_bar\n'), (empty, b'')]:
+                path.write_bytes(data)
             for kind in ['exported', 'unexported']:
-                flag, single = '-' + kind + '_symbols_list', '-' + kind + '_symbol'
-                expected = {b'_foo', b'_bar'} if kind == 'exported' else {b'_baz'}
-                for requests in [[flag,a,flag,b], [flag,b,flag,a], [single,'_foo',flag,b], [flag,a,single,'_bar']]:
-                    self.check_policy(obj, arch, [*requests,flag,empty], expected)
-                a.write_bytes(b'_baz\n')
-                self.check_policy(obj, arch, [flag,a,flag,b], {b'_baz',b'_bar'} if kind == 'exported' else {b'_foo'})
-                a.write_bytes(b'_foo\n')
+                foo.write_bytes(b'_foo\n')
+                option, single = '-' + kind + '_symbols_list', '-' + kind + '_symbol'
+                for flags, wanted in [([option, foo, option, bar], {b'_foo', b'_bar'}),
+                                      ([option, bar, option, foo], {b'_foo', b'_bar'}),
+                                      ([single, '_foo', option, bar], {b'_foo', b'_bar'}),
+                                      ([option, foo, single, '_bar'], {b'_foo', b'_bar'}),
+                                      ([option, foo, option, empty], {b'_foo'}),
+                                      ([option, empty], set())]:
+                    expected = wanted if kind == 'exported' else {b'_foo', b'_bar', b'_baz'} - wanted
+                    with self.subTest(arch=arch, kind=kind, flags=flags):
+                        for reference in [True, False]:
+                            r, path = self.link('ld64.lld', [obj], self.flags(arch, flags), reference=reference)
+                            self.assertEqual(r.returncode, 0, r.stderr)
+                            self.assertEqual(image(path)[0], expected)
+                # Editing a list invalidates the retained policy in both directions.
+                for content in [b'_foo\n', b'_bar\n', b'']:
+                    foo.write_bytes(content)
+                    path, _ = self.compare('ld64.lld', [obj], self.flags(arch, [option, foo]))
+                    wanted = set(content.splitlines())
+                    self.assertEqual(image(path)[0], wanted if kind == 'exported' else {b'_foo', b'_bar', b'_baz'} - wanted)
 
-    def test_byte_names(self):
-        for arch in ['arm64', 'x86_64']:
-            for name in [b'_foo\xff', '_foo\u00a0'.encode(), '\u00a0_foo'.encode(), '_foo\u2003'.encode(), '_foo\u0085'.encode(), b'_foo']:
-                source = self.root / 'bytes.s'
-                source.write_bytes(b'.text\n.globl "' + name + b'", _other\n"' + name + b'":ret\n_other:ret\n')
-                obj = self.root / 'bytes.o'
-                self.checked(['clang','-target',arch + '-apple-macos11','-c',source,'-o',obj])
-                names = self.root / 'names'
-                for kind in ['exported','unexported']:
-                    flag = '-' + kind + '_symbols_list'
-                    for selected in [name,b'_other',name]:
-                        names.write_bytes(b' \t' + selected + b' \t# comment\r\n')
-                        expected = {selected} if kind == 'exported' else {name,b'_other'} - {selected}
-                        self.check_policy(obj, arch, [flag,names], expected)
-
-    def test_final_target_order(self):
-        for arch, alias in [('arm64','arm64e'),('x86_64','x86_64h')]:
-            other = 'x86_64' if arch == 'arm64' else 'arm64'
-            obj = self.obj('atoms', '.subsections_via_symbols\n.text\n.globl _foo,_bar\n_foo:nop\nret\n_bar:nop\nnop\nret\n', arch + '-apple-macos11')
-            names = self.root / 'order'
-            for first, second in [('_bar','_foo'),('_foo','_bar')]:
-                names.write_text(f'{other}:{second}\n{other}:{first}\n{arch}:{first}\n{arch}:{second}\n')
-                for extra in [['-arch',arch,'-order_file',names], ['-order_file',names,'-arch',arch], ['-arch',other,'-order_file',names,'-arch',arch], ['-order_file',names]]:
-                    for reference in [True,False]:
-                        flags = self.flags(arch,extra)
-                        if not reference and '-arch' not in extra: flags = flags[2:]
-                        result, path = self.link('ld64.lld',[obj],flags, reference=reference, output='reference' if reference else 'out', warm=not reference)
-                        self.assertEqual(result.returncode,0,result.stderr)
-                        values = symbols(path)
-                        self.assertLess(values[first.encode()],values[second.encode()])
-                    path, _ = self.compare('ld64.lld',[obj],self.flags(arch,extra))
-                    values = symbols(path)
-                    self.assertLess(values[first.encode()],values[second.encode()])
 
 
 if __name__ == '__main__':

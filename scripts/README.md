@@ -4,12 +4,13 @@ Use [uv](https://docs.astral.sh/uv/) for Python tooling:
 `uv run --script scripts/NAME.py`. `uv.toml` and `.python-version` pin the
 tools and managed interpreter; `scripts/setup.sh` provisions them.
 
-On macOS, install the test tools with `brew install llvm node make` and put
+On macOS, install the test tools with `brew install llvm node make binutils` and put
 `~/.cargo/bin` and `$(brew --prefix llvm)/bin` on `PATH`. The Make quoting
 tests prefer Homebrew's `gmake`: Apple's GNU Make 3.81 does not unquote
 colons in prerequisites. ELF tests that execute Linux syscalls require a
 Linux host; portable Mach-O CPU probes use a pinned Unicorn fallback when
 Linux user-mode QEMU is unavailable.
+Append `$(brew --prefix binutils)/bin` to `PATH` for `gobjcopy` and `greadelf`.
 
 The directory is flat: scripts call one another by stable `scripts/<name>`
 paths, and the filename prefixes are the catalog (see [Families](#families)).
