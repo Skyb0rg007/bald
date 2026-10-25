@@ -272,6 +272,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.input.push(kind);
             })
             .map_err(|error| anyhow::anyhow!("-filelist {spec}: {error}"))?;
+            state.macho.filelist_given = true;
         }
         "-force_load" => {
             let kind = InputKind::File(next("-force_load")?.into());

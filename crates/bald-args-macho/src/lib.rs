@@ -7,6 +7,8 @@ pub struct MachoArgs {
     pub framework_dirs: Vec<PathBuf>,
     /// The `-arch` slice requested from universal inputs.
     pub arch: Option<String>,
+    /// An explicit file list is an input even when all its records are ignored.
+    pub filelist_given: bool,
     pub dead_strip: bool,
     pub warn_unused_dylibs: bool,
     pub warn_duplicate_libraries: bool,
@@ -188,6 +190,7 @@ impl Default for MachoArgs {
         Self {
             framework_dirs: Vec::new(),
             arch: None,
+            filelist_given: false,
             dead_strip: false,
             keep_private_externs: false,
             warn_unused_dylibs: false,
