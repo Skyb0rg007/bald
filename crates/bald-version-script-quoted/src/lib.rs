@@ -8,10 +8,16 @@ pub fn node_name(word: &str) -> String {
 
 #[cold]
 pub fn pattern(word: &str, lld: bool) -> Pattern {
-    if lld {
-        // Quoting preserves backslash bytes; the shared matcher interprets
-        // backslashes as escapes, so protect them before compiling a glob.
-        Pattern::parse(&word.replace('\\', "\\\\"))
+    if lld && word.bytes().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
+        // LLVM uses exact identity when there is no wildcard, retaining even
+        // backslashes. With wildcard syntax it instead compiles a glob, whose
+        // escapes can name literal wildcard bytes (for example, `f\*`).
+        match Pattern::parse(word) {
+            // LLVM's syntactic glob retains wildcard precedence even when
+            // every wildcard is escaped into a literal name.
+            Pattern::Exact(_) => Pattern::Glob(word.to_owned()),
+            pattern => pattern,
+        }
     } else {
         Pattern::Exact(word.to_owned())
     }
