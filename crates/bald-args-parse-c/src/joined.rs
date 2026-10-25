@@ -23,7 +23,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         s if s.starts_with("--build-id=") => {
-            state.elf_layout.build_id = parse_build_id(&s["--build-id=".len()..])?
+            state.elf_layout.build_id = parse_build_id(&s["--build-id=".len()..], state.common.lld)?
         }
         s if s.starts_with("-plugin-opt=") => {
             state

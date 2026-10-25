@@ -786,6 +786,10 @@ fn scan_merge_sections_large_pipelined<'link>(
             pipeline.hash2,
         );
     }
+    // Small lazy archives can accompany giant eager merge inputs. Their
+    // early byte estimate must not disable recorded second hashes globally.
+    let hash2 = pipeline.hash2
+        || bald_performance_policy::merge::PRODUCTION.second_hash_for_merge(total_bytes);
     // Most sections arrive scanned from the archive parse; the rest (loose
     // objects on the command line, typically) cluster in one stretch of the
     // input order. Short chunks keep that stretch from landing on one worker:
@@ -794,6 +798,7 @@ fn scan_merge_sections_large_pipelined<'link>(
         |&section| -> Result<LargeScan<'link>> {
             if let Some(&loaded_idx) = loaded_indices.get(section.file().index())
                 && let Some(scan) = pipeline.get(loaded_idx, section.section())
+                && (!hash2 || scan.2)
             {
                 return Ok(scan);
             }
@@ -805,7 +810,7 @@ fn scan_merge_sections_large_pipelined<'link>(
                 obj,
                 section.section(),
                 pipeline.sketch(output_name(name)),
-                pipeline.hash2,
+                hash2,
             )
         },
     ))?;

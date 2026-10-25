@@ -114,6 +114,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.chroot.as_deref(),
                 next(arg)?,
                 &mut state.common.aux_hash,
+                !state.common.lld,
             )?)
         }
         s if s.starts_with("--retain-symbols-file=") => {
@@ -122,6 +123,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.chroot.as_deref(),
                 &s["--retain-symbols-file=".len()..],
                 &mut state.common.aux_hash,
+                !state.common.lld,
             )?)
         }
         s if s.starts_with("--package-metadata=") => {

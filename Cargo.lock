@@ -508,6 +508,7 @@ dependencies = [
  "bald-args-state",
  "bald-elf-types",
  "bald-layout-control",
+ "bald-script-parse-state",
  "getrandom",
 ]
 
@@ -3417,6 +3418,7 @@ dependencies = [
  "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-store",
+ "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-merge-core",
@@ -3428,6 +3430,7 @@ dependencies = [
  "bytemuck",
  "hashbrown 0.15.5",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -9777,6 +9780,7 @@ dependencies = [
  "bald-pe-auto-export",
  "bald-pe-implib",
  "bald-pe-write-plan",
+ "memchr",
 ]
 
 [[package]]

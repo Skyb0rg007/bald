@@ -231,8 +231,8 @@ pub fn collect_call_graph(
     // The text form first, as lld reads it: a build without instrumented
     // objects can write it by hand or generate it from a profile.
     for edge in text_edges {
-        let lookup = |name: &str| -> Option<InputSectionId> {
-            match resolution.lookup(name.as_bytes())?.def {
+        let lookup = |name: &[u8]| -> Option<InputSectionId> {
+            match resolution.lookup(name)?.def {
                 Definition::Section(r) => {
                     let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
                     Some(InputSectionId::new(r.file, shndx))
@@ -240,7 +240,10 @@ pub fn collect_call_graph(
                 _ => None,
             }
         };
-        if let (Some(from), Some(to)) = (lookup(&edge.caller), lookup(&edge.callee)) {
+        if let (Some(from), Some(to)) = (
+            lookup(edge.caller.as_bytes()),
+            lookup(edge.callee.as_bytes()),
+        ) {
             add(from, to, edge.weight);
         }
     }

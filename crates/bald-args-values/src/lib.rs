@@ -82,7 +82,7 @@ pub fn parse_orphan_handling(mode: &str) -> Result<OrphanHandling> {
 }
 
 /// Parse the argument of `--build-id=<style>`.
-pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
+pub fn parse_build_id(style: &str, lld: bool) -> Result<Option<BuildId>> {
     Ok(match style {
         "none" => None,
         "md5" => Some(BuildId::Hash(16)),
@@ -91,14 +91,16 @@ pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
             getrandom::fill(&mut bytes[..]).map_err(|e| anyhow::anyhow!("--build-id=uuid: {e}"))?;
             Some(BuildId::Uuid(bytes))
         }
-        s if s.starts_with("0x") || s.starts_with("0X") => {
+        s if s.starts_with("0x") || (!lld && s.starts_with("0X")) => {
             let hex = &s[2..];
-            if hex.is_empty() || hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if (!lld && (hex.is_empty() || hex.len() % 2 != 0))
+                || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+            {
                 bail!("--build-id={s}: expected an even-length hex string");
             }
             let bytes = (0..hex.len())
                 .step_by(2)
-                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .map(|i| u8::from_str_radix(&hex[i..(i + 2).min(hex.len())], 16).unwrap())
                 .collect();
             Some(BuildId::Hex(bytes))
         }
@@ -741,13 +743,26 @@ pub enum DefsymRhs {
 }
 
 pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
-    let (name, val) = s
+    let text = s.trim_ascii();
+    if matches!(text.as_bytes().first(), Some(b'"' | b'#' | 0x0b)) || text.starts_with("/*") {
+        let (name, val) = quoted_defsym_name(text, lld)?;
+        let val = val.trim_ascii();
+        if val.is_empty() {
+            bail!("--defsym expects name=value, got `{s}`");
+        }
+        return Ok((name, defsym_rhs(val, lld)));
+    }
+    let (name, val) = text
         .split_once('=')
         .ok_or_else(|| anyhow::anyhow!("--defsym expects name=value, got `{s}`"))?;
-    let (name, val) = (name.trim(), val.trim());
+    let (name, val) = (name.trim_ascii(), val.trim_ascii());
     if name.is_empty() || val.is_empty() {
         bail!("--defsym expects name=value, got `{s}`");
     }
+    Ok((name.to_owned(), defsym_rhs(val, lld)))
+}
+
+fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
     // Plain integers and bare names, which is what nearly every --defsym
     // is, keep their direct paths; the rest is parsed and evaluated as a
     // script assignment once the command line is read.
@@ -764,7 +779,7 @@ pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
     } else {
         parse_u64(val)
     };
-    let rhs = match number {
+    match number {
         Ok(n) => DefsymRhs::Abs(n),
         // `SIZEOF_HEADERS` is a keyword even standing alone, as in GNU ld.
         Err(_)
@@ -775,8 +790,29 @@ pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
             DefsymRhs::Alias(val.to_string())
         }
         Err(_) => DefsymRhs::Expr(val.to_string()),
+    }
+}
+
+#[cold]
+fn quoted_defsym_name(text: &str, lld: bool) -> Result<(String, &str)> {
+    use bald_script_parse_state::{Parser, State};
+    let mut state = State {
+        lld,
+        ..State::default()
     };
-    Ok((name.to_string(), rhs))
+    let mut parser = Parser {
+        src: text.as_bytes(),
+        pos: 0,
+        st: &mut state,
+        load: None,
+        include_eof: false,
+        output_address: false,
+    };
+    let name = parser
+        .optional_statement_name()?
+        .ok_or_else(|| anyhow::anyhow!("--defsym expects an assignment name"))?;
+    parser.expect("=")?;
+    Ok((name, &text[parser.pos..]))
 }
 
 /// Record one `--defsym` on the state its kind of value belongs to.
@@ -787,12 +823,13 @@ pub fn push_defsym(
     position: usize,
 ) -> Result<()> {
     use bald_args_state::DefsymKind;
-    if !lld && let Some((name, _)) = text.split_once('=') {
+    let (name, rhs) = parse_defsym(text, lld)?;
+    if !lld {
         state
             .extraction_definitions
-            .push((name.trim().to_string(), position, false));
+            .push((name.clone(), position, false));
     }
-    match parse_defsym(text, lld)? {
+    match (name, rhs) {
         (n, DefsymRhs::Abs(v)) => {
             record_defsym(state, DefsymKind::Absolute, state.defsyms.len());
             state.defsyms.push((n, v));
