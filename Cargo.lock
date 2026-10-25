@@ -8785,6 +8785,7 @@ dependencies = [
  "bald-pe-write-reloc",
  "bald-pe-write-types",
  "bald-rayon",
+ "bstr",
  "rustc-hash",
 ]
 

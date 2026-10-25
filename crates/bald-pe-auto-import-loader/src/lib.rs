@@ -7,12 +7,12 @@ use bald_pe_write_types::OutputSectionId;
 
 #[derive(Default)]
 pub struct Plan<'a> {
-    entries: Vec<(&'a str, OutputSectionId, u64)>,
+    entries: Vec<(&'a [u8], OutputSectionId, u64)>,
     table: Option<(OutputSectionId, u64, u64)>,
 }
 
 impl<'a> Plan<'a> {
-    pub fn push(&mut self, name: &'a str, section: OutputSectionId, offset: u64) {
+    pub fn push(&mut self, name: &'a [u8], section: OutputSectionId, offset: u64) {
         self.entries.push((name, section, offset));
     }
 
@@ -86,12 +86,12 @@ impl<'a> Plan<'a> {
             .to_vec();
         let mut fixes = Vec::with_capacity(self.entries.len());
         for &(name, out, offset) in &self.entries {
-            let indirect = format!("__imp_{name}");
+            let indirect = [b"__imp_".as_slice(), name].concat();
             let slot = symbols
                 .definitions
-                .get(indirect.as_bytes())
+                .get(indirect.as_slice())
                 .map(|d| d.rva)
-                .or_else(|| imports.slots.get(name.as_bytes()).copied())
+                .or_else(|| imports.slots.get(name).copied())
                 .context("auto-import has no IAT slot")?;
             let mut found = None;
             for descriptor in descriptors.as_chunks::<20>().0 {

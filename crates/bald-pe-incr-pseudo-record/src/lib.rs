@@ -45,7 +45,7 @@ pub fn record(
         .auto_import_symbols
         .iter()
         .map(|base| {
-            let name = [b"__imp_".as_slice(), base.as_bytes()].concat();
+            let name = [b"__imp_".as_slice(), base.as_slice()].concat();
             (symbol_key(&name), name)
         })
         .collect();
