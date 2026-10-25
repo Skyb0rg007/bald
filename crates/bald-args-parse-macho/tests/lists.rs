@@ -76,3 +76,47 @@ fn file_lists_accumulate_with_files_and_individual_requests() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn order_qualifiers_survive_late_and_changed_architecture() {
+    let dir = std::env::temp_dir().join(format!("bald-order-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("order");
+    std::fs::write(&file, "arm64:_foo\nx86_64:_bar\narm64:_bar\nx86_64:_foo\n").unwrap();
+    for args in [
+        vec!["-order_file", file.to_str().unwrap(), "-arch", "x86_64"],
+        vec![
+            "-arch",
+            "arm64",
+            "-order_file",
+            file.to_str().unwrap(),
+            "-arch",
+            "x86_64",
+        ],
+        vec!["-order_file", file.to_str().unwrap()],
+    ] {
+        let state = parse(&args);
+        for arch in ["x86_64", "x86_64h", "arm64", "arm64e"] {
+            let selected: Vec<_> = state
+                .order_file
+                .as_ref()
+                .unwrap()
+                .iter()
+                .filter_map(|line| bald_args_macho::order_file_symbol(line, arch))
+                .collect();
+            assert_eq!(
+                selected,
+                if arch.starts_with("arm") {
+                    ["_foo", "_bar"]
+                } else {
+                    ["_bar", "_foo"]
+                }
+            );
+        }
+    }
+    assert_eq!(
+        bald_args_macho::order_file_symbol("x86_64:lib.a(foo.o):-[Foo setBar:]", "x86_64"),
+        Some("-[Foo setBar:]")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

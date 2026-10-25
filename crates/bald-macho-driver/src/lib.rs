@@ -629,6 +629,18 @@ fn link_inner(
         || macho_args.warn_duplicate_libraries
         || macho_args.oso_prefix.is_some()
         || !macho_args.why_live.is_empty();
+    // Select after input inference and all -arch overrides have settled.
+    let order_file = macho_args.order_file.as_ref().map(|lines| {
+        let arch = if target_cputype == bald_macho_types::CPU_TYPE_ARM64 {
+            "arm64"
+        } else {
+            "x86_64"
+        };
+        lines
+            .iter()
+            .filter_map(|line| bald_args_macho::order_file_symbol(line, arch).map(str::to_string))
+            .collect::<Vec<_>>()
+    });
     let mut options = MachoOpts {
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),
         #[cfg(unix)]
@@ -654,7 +666,7 @@ fn link_inner(
         exported_symbols: macho_args.exported_symbols.as_deref(),
         unexported_symbols: macho_args.unexported_symbols.as_deref(),
         reexported_symbols: macho_args.reexported_symbols.as_deref(),
-        order_file: macho_args.order_file.as_deref(),
+        order_file: order_file.as_deref(),
         rpaths,
         ast_paths: &macho_args.ast_paths,
         dead_strip: macho_args.dead_strip,
