@@ -278,7 +278,16 @@ impl Evaluator<'_> {
                 env.region_length(name)
                     .ok_or_else(|| format!("LENGTH({name}): no such memory region"))?,
             ),
-            Expr::SizeOf(name) => self.plain(env.section(name).map_or(0, |(_, size)| size)),
+            Expr::SizeOf(name) => {
+                // LLD measures the current body as it grows, not its final extent.
+                let size = match self.section {
+                    Some(section) if self.lld && *section == env.section_identity(name) => {
+                        env.dot().saturating_sub(self.vma(section))
+                    }
+                    _ => env.section(name).map_or(0, |(_, size)| size),
+                };
+                self.plain(size)
+            }
             Expr::AlignOf(name) => self.plain(env.section_align(name).unwrap_or(0)),
             Expr::SizeOfHeaders => self.plain(env.headers_size()),
             Expr::Defined(name) => self.plain(env.defined(name).into()),

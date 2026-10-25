@@ -1,19 +1,44 @@
 //! Shared call-graph records that do not depend on argument parsing or layout.
 
+/// An exact symbol identity; no Unicode validation, whitespace or glob normalization.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SymbolName(Vec<u8>);
+
+impl SymbolName {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+impl From<Vec<u8>> for SymbolName {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+}
+impl From<String> for SymbolName {
+    fn from(name: String) -> Self {
+        Self(name.into_bytes())
+    }
+}
+impl From<&str> for SymbolName {
+    fn from(name: &str) -> Self {
+        Self(name.as_bytes().to_vec())
+    }
+}
+
 /// One named edge read from `--call-graph-ordering-file`.
 #[repr(C)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NamedCallGraphEdge {
-    pub caller: String,
-    pub callee: String,
+    pub caller: SymbolName,
+    pub callee: SymbolName,
     pub weight: u64,
 }
 
 impl NamedCallGraphEdge {
-    pub fn new(caller: String, callee: String, weight: u64) -> Self {
+    pub fn new(caller: impl Into<SymbolName>, callee: impl Into<SymbolName>, weight: u64) -> Self {
         Self {
-            caller,
-            callee,
+            caller: caller.into(),
+            callee: callee.into(),
             weight,
         }
     }

@@ -508,6 +508,7 @@ dependencies = [
  "bald-args-state",
  "bald-elf-types",
  "bald-layout-control",
+ "bald-script-parse-state",
  "getrandom",
 ]
 
@@ -9779,6 +9780,7 @@ dependencies = [
  "bald-pe-auto-export",
  "bald-pe-implib",
  "bald-pe-write-plan",
+ "memchr",
 ]
 
 [[package]]

@@ -392,6 +392,7 @@ pub fn rewrite(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) ->
     let source_len = source.metadata()?.len();
     let mut cursor = 0;
     let mut bytes = vec![0; BATCH.min(len) as usize];
+    let zero = vec![0; bytes.len()];
     for base in (0..len).step_by(BATCH as usize) {
         bytes.resize(BATCH.min(len - base) as usize, 0);
         bytes.fill(0);
@@ -410,7 +411,12 @@ pub fn rewrite(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) ->
             bytes[start..start + patch.len()].copy_from_slice(patch);
             cursor += 1;
         }
-        file.write_all_at(&bytes, base)?;
+        // A fresh inode already reads as zero in unwritten ranges. Large
+        // incremental reserves can stay sparse instead of allocating and
+        // writing megabytes that contain no live bytes.
+        if bytes.as_slice() != &zero[..bytes.len()] {
+            file.write_all_at(&bytes, base)?;
+        }
     }
     file.set_len(len)
 }

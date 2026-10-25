@@ -51,6 +51,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.chroot.as_deref(),
                 next(arg)?,
                 &mut state.common.aux_hash,
+                false,
             )?
         }
         s if s.starts_with("--section-ordering-file=") => {
@@ -59,6 +60,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.chroot.as_deref(),
                 &s["--section-ordering-file=".len()..],
                 &mut state.common.aux_hash,
+                false,
             )?
         }
         "--symbol-ordering-file" => {
@@ -67,6 +69,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.chroot.as_deref(),
                 next(arg)?,
                 &mut state.common.aux_hash,
+                false,
             )?
         }
         s if s.starts_with("--symbol-ordering-file=") => {
@@ -75,6 +78,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.chroot.as_deref(),
                 &s["--symbol-ordering-file=".len()..],
                 &mut state.common.aux_hash,
+                false,
             )?
         }
         // Deliberately disturb the order of input sections within their

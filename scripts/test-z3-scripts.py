@@ -63,6 +63,89 @@ class Scripts(unittest.TestCase):
                 result[parts[7]] = (int(parts[1], 16), *parts[2:7])
         return result
 
+    def test_lld_sizeof_current_body_tracks_prefix(self):
+        self.obj('payload', '.section .payload,"a"\n.byte 0xaa\n')
+        names = ['before', 'after_input', 'after_align', 'after_long', 'outside', 'previous']
+        for partial in [False, True]:
+            for insert in [False, True]:
+                prefix = '' if insert else '.text 0x400000 : { *(.text) } '
+                address = '' if insert else '0x501003'
+                advance = '. += 3;' if insert else '. = ALIGN(16);'
+                script = ('SECTIONS { ' + prefix + '.probe ' + address + ' : { '
+                          'before = SIZEOF(.probe); *(.payload) '
+                          'after_input = SIZEOF(.probe); ' + advance + ' '
+                          'after_align = SIZEOF(.probe); LONG(SIZEOF(.probe)); '
+                          'after_long = SIZEOF(.probe); previous = SIZEOF(.text); } '
+                          'outside = SIZEOF(.probe); }' + (' INSERT AFTER .text;' if insert else ''))
+                for lld in [False, True]:
+                    with self.subTest(partial=partial, insert=insert, lld=lld):
+                        snapshots = []
+                        for reference in [True, False]:
+                            flags = (['-r'] if partial else []) + (['-Ttext=0x400000'] if insert else [])
+                            self.link(script, *flags, lld=lld,
+                                      reference=reference, objects=('start.o', 'payload.o'))
+                            row = self.section('.probe')
+                            data = (self.root / 'image').read_bytes()[row[4]:row[4] + row[5]]
+                            syms = self.symbols()
+                            # Normalize section-relative GNU values so INSERT's
+                            # ordinary image base does not affect this contract.
+                            values = [syms[n][0] - (row[3] if syms[n][-1] != 'ABS' else 0)
+                                      for n in names]
+                            snapshots.append((values, row[5], data))
+                        self.assertEqual(snapshots[1], snapshots[0])
+                        if lld:
+                            values, size, _ = snapshots[1]
+                            self.assertEqual(values[:2], [0, 1])
+                            self.assertEqual(values[2:5], [size - 4, size, size])
+
+    def test_lld_sizeof_controls_body_growth_and_cached_relinks(self):
+        script = ('SECTIONS { .text 0x400000 : { *(.text) } .probe 0x501003 : { '
+                  'before = SIZEOF(.probe); *(.payload) '
+                  '. += SIZEOF(.probe); doubled = SIZEOF(.probe); '
+                  '. = ALIGN(16); aligned = SIZEOF(.probe); } '
+                  'outside = SIZEOF(.probe); }')
+        names = ['before', 'doubled', 'aligned', 'outside']
+        for padding in [0, 3, 0]:
+            self.obj('payload', f'.section .payload,"a"\n.byte 0xaa\n.space {padding}\n')
+            self.link(script, lld=True, reference=True, objects=('start.o', 'payload.o'))
+            expected = [self.symbols()[n][0] for n in names]
+            self.assertEqual(expected[:2], [0, 2 * (padding + 1)])
+            fresh = None
+            for cache in ['0', str(self.root / 'cache'), str(self.root / 'cache')]:
+                with self.subTest(padding=padding, cache=cache):
+                    self.env['BALD_CACHE'] = cache
+                    self.link(script, '--no-fork', '--incremental', lld=True,
+                              objects=('start.o', 'payload.o'))
+                    self.assertEqual([self.symbols()[n][0] for n in names], expected)
+                    actual = (self.root / 'image').read_bytes()
+                    if fresh is None:
+                        fresh = actual
+                    self.assertEqual(actual, fresh)
+
+    def test_lld_sizeof_respects_description_identity_and_empty_backend_sections(self):
+        cases = [
+            ([False, True], '.probe 0x501003 : { first = SIZEOF(.probe); BYTE(1); } '
+             '.probe : { other = SIZEOF(.probe); BYTE(2); last = SIZEOF(.probe); }',
+             {'first': 0, 'other': 1, 'last': 1}),
+            # LLD leaves forward sizes deferred in -r links; exercise settled
+            # section queries here rather than that separate convergence policy.
+            ([False], '.probe 0x501003 : { first = SIZEOF(.later); BYTE(1); last = SIZEOF(.later); } '
+             '.later : { BYTE(2); BYTE(3); BYTE(4); }', {'first': 3, 'last': 3}),
+            # Empty backend sections can report an aligned VMA beyond dot.
+            ([False, True], '.got 0x501003 : { first = SIZEOF(.got); last = SIZEOF(.got); }',
+             {'first': 0, 'last': 0}),
+        ]
+        for partials, body, expected in cases:
+            script = 'SECTIONS { .text 0x400000 : { *(.text) } ' + body + ' }'
+            for partial in partials:
+                for reference in [True, False]:
+                    with self.subTest(body=body, partial=partial, reference=reference):
+                        self.link(script, *(['-r'] if partial else []),
+                                  lld=True, reference=reference)
+                        syms = self.symbols()
+                        self.assertEqual({n: syms[n][0] for n in expected}, expected)
+                        self.assertTrue(all(syms[n][-1] == 'ABS' for n in expected))
+
     def test_Z3_1_preceding_defsym_keeps_input_pattern_index(self):
         script = 'size = DEFINED(size) ? size : 0x80; SECTIONS { .text 0x400000 : { *(.text) } .payload : { *(.extra) } }'
         self.obj('extra', '.section .extra,"a"\n.byte 0x55\n')

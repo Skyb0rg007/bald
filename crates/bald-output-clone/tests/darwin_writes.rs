@@ -60,3 +60,24 @@ fn growing_patch_zero_fills_new_gaps_and_rejects_invalid_extents_before_mutation
     output.read_exact(&mut tail).unwrap();
     assert_eq!(tail, [2; 3]);
 }
+
+#[test]
+fn fresh_dense_rewrites_preserve_zero_reserves_and_patches_inside_them() {
+    let size = (7 << 20) + 37;
+    let mut original = vec![0; size];
+    original[..100].fill(1);
+    original[size - 100..].fill(2);
+    let mut source = tempfile::tempfile().unwrap();
+    source.write_all(&original).unwrap();
+    let mut fresh = tempfile::tempfile().unwrap();
+    let writes = [((3 << 20) - 7, &[3; 21][..]), (0, &[0; 100][..])];
+    let mut expected = original;
+    for &(at, bytes) in &writes {
+        expected[at as usize..at as usize + bytes.len()].copy_from_slice(bytes);
+    }
+    bald_output_clone::rewrite(&fresh, &source, &writes, size as u64).unwrap();
+    let mut actual = Vec::new();
+    fresh.read_to_end(&mut actual).unwrap();
+    assert!(actual == expected);
+    assert_eq!(fresh.metadata().unwrap().len(), size as u64);
+}
