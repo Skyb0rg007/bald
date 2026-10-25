@@ -316,8 +316,20 @@ fn table(
     if fres_end > r.bytes.len() {
         return Err("FREs past the section".into());
     }
+    let count = r.u32(start + 8)?;
+    let fdes_end = count
+        .checked_mul(FDE)
+        .and_then(|size| fdes_at.checked_add(size))
+        .ok_or("FDE table is too large")?;
+    if fdes_end > fres_at {
+        return Err("FDEs overlap or extend past the frame-row table".into());
+    }
+    let rows = Reader {
+        bytes: &r.bytes[..fres_end],
+        big_endian: r.big_endian,
+    };
     let mut fdes = Vec::new();
-    for i in 0..r.u32(start + 8)? {
+    for i in 0..count {
         let at = fdes_at + i * FDE;
         // The whole entry is copied on output, its padding bytes included.
         r.bytes.get(at..at + FDE).ok_or("truncated table")?;
@@ -333,7 +345,7 @@ fn table(
         // and width the info byte gives.
         let mut end = fres;
         for _ in 0..num_fres {
-            let info = r.u8(end + address_size)?;
+            let info = rows.u8(end + address_size)?;
             let width = match (info >> 5) & 3 {
                 3 => return Err("FRE offset width 3".into()),
                 width => 1 << width,
@@ -630,6 +642,7 @@ mod tests {
         bytes[..2].copy_from_slice(&MAGIC.to_le_bytes());
         bytes[2] = VERSION_2;
         bytes[8] = 1; // one FDE, no FREs, both at the start of the body
+        bytes[24] = FDE as u8; // the empty FRE table follows the descriptor
         let parse = |bytes: &[u8]| {
             let r = Reader {
                 bytes,

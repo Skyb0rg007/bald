@@ -205,7 +205,8 @@ their own sections below.
   matched to GNU ld along the way: `.preinit_array` (DT_PREINIT_ARRAY in
   executables, `__preinit_array_start`/`end`, refused in a DSO); an implicit
   linker script's assignments define symbols; any
-  power-of-two `-z max-page-size`; a command-line shared library's strong
+  positive power-of-two `-z max-page-size` (unsigned C-style literals;
+  GNU ld also accepts zero and a leading `+`, which bald refuses); a command-line shared library's strong
   unversioned undefined references extract archive members; on x86-64 an
   executable's function pointer in writable data to an import stays a
   symbolic dynamic relocation and a call gets a plain PLT entry (canonical PLT entries only

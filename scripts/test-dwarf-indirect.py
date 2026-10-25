@@ -125,6 +125,35 @@ class Indirect(unittest.TestCase):
         if os.environ.get('BALD_F49_TRACE'):
             print('\n'.join(traces))
 
+    def test_f49_neighbor_cu_cannot_complete_a_truncated_indirect_value(self):
+        for form in [0x2c, 0x23]:
+            for compression in [None, 'zlib', 'zlib-gnu']:
+                self.obj(form, 2)
+                sections = fixture(form, 2)
+                # End the first CU at its indexed value. The default bases
+                # are sufficient, so remove the optional trailing base attrs.
+                abbrev = sections['.debug_abbrev'].replace(b'\x73\x17\x74\x17', b'')
+                valid = sections['.debug_info'][:-8]
+                valid = struct.pack('<I', len(valid) - 4) + valid[4:]
+                truncated = valid[:-1]
+                truncated = struct.pack('<I', len(truncated) - 4) + truncated[4:]
+                pubs = (struct.pack('<IHIII', 14, 2, 0, len(truncated), 0) +
+                        struct.pack('<IHIII', 14, 2, len(truncated), len(valid), 0))
+                for name, data in [('info', truncated + valid), ('abbrev', abbrev), ('pubs', pubs)]:
+                    (self.root / (name + '.bin')).write_bytes(data)
+                self.run_tool(['llvm-objcopy', '--update-section', '.debug_info=info.bin',
+                               '--update-section', '.debug_abbrev=abbrev.bin',
+                               '--update-section', '.debug_gnu_pubnames=pubs.bin',
+                               '--update-section', '.debug_gnu_pubtypes=pubs.bin', 'debug.o'])
+                if compression:
+                    self.run_tool(['objcopy' if compression == 'zlib-gnu' else 'llvm-objcopy',
+                                   '--compress-debug-sections=' + compression, 'debug.o'])
+                result = subprocess.run([BINARY, '--no-fork', '--threads=1', '--gdb-index',
+                                         'debug.o', '-o', 'invalid'], cwd=self.root,
+                                        env=self.env, capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0, (form, compression, result.stderr))
+                self.assertNotIn(b'panicked', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

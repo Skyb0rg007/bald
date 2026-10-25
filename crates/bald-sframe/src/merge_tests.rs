@@ -229,3 +229,43 @@ fn single_table_intervals_match_reference_with_headers_gaps_and_interior_offsets
         }
     }
 }
+
+#[test]
+fn fde_padding_cannot_borrow_from_the_following_table() {
+    for be in [false, true] {
+        let mut first = input(1, 0, be); // one FDE, no FREs
+        // The declared end lies inside the FDE's copied padding. The rest of
+        // the section is available, but is not part of this descriptor table.
+        put32(&mut first, 24, 17, be);
+        first[45..48].fill(0);
+        first.extend(input(1, 1, be));
+        let before = first.clone();
+        let mut offsets = [HEADER as u64, (48 + HEADER) as u64];
+        let expected = offsets;
+        assert!(!merge_relocatable(&mut first, be, &mut offsets));
+        assert_eq!(first, before);
+        assert_eq!(offsets, expected);
+    }
+}
+
+#[test]
+fn every_truncated_tail_after_a_valid_table_is_atomic() {
+    for be in [false, true] {
+        let mut prefix = input(3, 29, be);
+        prefix.resize(prefix.len().next_multiple_of(8), 0);
+        let second = input(3, 31, be);
+        for end in 1..second.len() {
+            let mut bytes = prefix.clone();
+            bytes.extend(&second[..end]);
+            let before = bytes.clone();
+            let mut offsets = [HEADER as u64, (prefix.len() + HEADER) as u64];
+            let expected = offsets;
+            assert!(
+                !merge_relocatable(&mut bytes, be, &mut offsets),
+                "tail {end}"
+            );
+            assert_eq!(bytes, before);
+            assert_eq!(offsets, expected);
+        }
+    }
+}

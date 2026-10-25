@@ -30,7 +30,7 @@ pub fn build(
     // inputs or a manifest, merge into one tree as lld's MinGW mode does.
     let merge = resource_objects > 1
         || (resource_objects == 1 && (!files.is_empty() || opts.manifest_embed));
-    if merge && opts.lld_link {
+    if merge && opts.lld_link && !opts.lld_mingw {
         // lld-link outside MinGW mode refuses the merge.
         let mut names = objects
             .iter()
