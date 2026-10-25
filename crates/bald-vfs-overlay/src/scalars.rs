@@ -49,6 +49,25 @@ pub(super) fn version(text: &str) -> bool {
     !digits.is_empty() && digits.bytes().all(|b| b == b'0')
 }
 
+pub(super) fn before_roots(doc: &yaml_rust2::yaml::Yaml, key: &str) -> bool {
+    doc.as_hash()
+        .unwrap()
+        .keys()
+        .take_while(|key| key.as_str() != Some("roots"))
+        .any(|field| field.as_str() == Some(key))
+}
+
+// LLVM recognizes Windows absolute root styles even on Unix hosts. Keeping
+// their spelling separate prevents a cwd-prefixed native lookalike matching.
+pub(super) fn foreign_absolute(path: &std::path::Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    (bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\'))
+        || bytes.starts_with(b"\\\\")
+}
+
 // A normalized lookup cannot escape back into an enclosing directory node.
 pub(super) fn contained(path: &std::path::Path) -> bool {
     use std::path::Component;
