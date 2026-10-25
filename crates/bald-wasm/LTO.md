@@ -17,6 +17,32 @@ linker; atomic publication leaves any existing output intact.
 Native LTO uses the same helper with different fallbacks; see
 [LLVM LTO (Mach-O and PE)](../../docs/compatibility.md#llvm-lto-mach-o-and-pe).
 
+## Build-time and runtime requirements
+
+The SDK used to build Bald and the runtime used for a link are separate
+selections. Building against LLVM A does not restrict LTO to LLVM A.
+
+| Phase | Requirement |
+| --- | --- |
+| Source build with the default LTO feature | A shared LLVM development SDK and compatible C++ compiler build the embedded helper. LLVM itself remains external. |
+| Native-object linking | No LLVM runtime, headers, compiler, or helper cache is needed. |
+| LTO with a matching embedded, installed, or cached helper | A compatible LLVM runtime. Headers and a C++ compiler are not needed for each link. The embedded helper needs usable private storage to be extracted. |
+| LTO with another runtime and no matching helper | A matching shared development SDK and compiler can build and cache a helper once. Discovery checks both the selected libLTO wrapper and the loaded LLVM core library's SDK locations. |
+| Runtime-only PE/Wasm installation without a matching helper | Insufficient for LTO. Supply a matching prebuilt helper or install the matching development SDK. A runtime version number alone does not guarantee helper ABI compatibility. |
+
+Ordinary Mach-O LTO can use libLTO's C API when no helper is available,
+including when the embedded helper cannot be extracted into its cache.
+Controls that require a helper still fail; explicit helper overrides remain
+strict. A prebuilt helper installed beside the runtime or linker can be used
+without a writable extraction/build cache. `--verbose` reports helper failures
+and the Mach-O C API fallback.
+
+Cross-version checks on macOS built Bald against LLVM 18.1.8 and 23.1.0 and
+linked full/ThinLTO inputs with the other runtime in each direction. This is
+coverage of those builds, not a promise that arbitrary vendor builds or future
+C++ SDK APIs are compatible. See the dated
+[audit evidence](../../scripts/results/llvm-user-audit-2026-10-25/report.txt).
+
 ## Backend selection
 
 ### Default discovery
@@ -78,7 +104,8 @@ A selected libLTO may have no matching helper, including one selected with
 libLLVM, as in Debian's `llvm-<major>-dev`) with its `clang++`, bald builds
 the helper from the sources it carries into `$XDG_CACHE_HOME/bald/lto/built`,
 the first time a link needs it (about ten seconds), and later links load
-it. A lock makes concurrent links build it once; it is published by an
+it. Development files are located beside libLTO or beside the actual loaded
+LLVM core image, which also supports relocated libLTO wrappers. A lock makes concurrent links build it once; it is published by an
 atomic rename after it compiles and is checked against the loaded LLVM. The
 entry is keyed by the LLVM runtime, libLTO's path and the helper sources.
 A cached helper is checked and reused before looking for development files;
@@ -207,7 +234,8 @@ CPU/PIC settings and cache controls. Bald's Rust `bald-llvm-lto-capi` crate
 uses that interface for the Mach-O fallback. The remaining distinction is
 whether it can express the same link decisions and controls as the helper.
 
-This audit checked the current helper against LLVM 18.1.3 and 22.1.8:
+The original audit checked LLVM 18.1.3 and 22.1.8. The runtime regressions
+were also exercised with LLVM 18.1.8 and 23.1.0:
 
 | Helper responsibility | Is C++ required for the current behavior? |
 | --- | --- |
@@ -231,11 +259,19 @@ a call to the native winner. These are generated-code checks, not timing
 benchmarks.
 
 [`c_api_limits`](../bald-llvm-lto/tests/c_api_limits.rs) records the summary
-round-trip and runtime-hint comparisons. These SDK-specific characterization
-tests are opt-in, like the existing runtime and metadata tests: set
-`BALD_TEST_LTO_LIBRARY`, `BALD_TEST_LTO_ADAPTER` and `BALD_TEST_CLANG`, then run
-`cargo test --profile ci-test --locked -p bald-llvm-lto --features lto --test c_api_limits --
---ignored --nocapture` with a matching LLVM 18 or 22 installation.
+round-trip and runtime-hint comparisons. These tests run in ordinary Cargo test invocations and discover the SDK and
+matching helper through native-LTO test support. Require the SDK instead of
+allowing a missing-tool skip with:
+
+```sh
+BALD_REQUIRE_NATIVE_LTO=1 cargo test --profile ci-test --locked \
+  -p bald-llvm-lto --test c_api_limits -- --nocapture
+```
+
+`LLVM_CONFIG` selects the development SDK for the test lane. Explicit
+`BALD_TEST_LTO_LIBRARY`, `BALD_TEST_LTO_ADAPTER`, and `BALD_TEST_CLANG` overrides
+remain available. The runtime-symbol check compares the public C API with the
+same runtime's unspecified-target helper query; it has no LLVM-version allowlist.
 
 Moving administrative code to Rust can shrink the helper, but does not
 remove the matching-SDK requirement while the resolution/summary pipeline
