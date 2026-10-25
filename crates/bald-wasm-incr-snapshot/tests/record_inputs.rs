@@ -154,3 +154,19 @@ fn packed_and_empty_archives_keep_content_hash_order() {
     ];
     compare(&files, &["member0", "object.o"]);
 }
+
+#[test]
+fn duplicate_classification_saturates_without_wrapping() {
+    for inputs in [0, 1, 2, 255, 256, 257] {
+        let files: Vec<_> = (0..inputs)
+            .map(|_| InputFile {
+                path: "same".into(),
+                data: OBJECT,
+                kind: InputKind::Object,
+            })
+            .collect();
+        for placements in [0, 1, 2, 255, 256, 257] {
+            compare(&files, &vec!["same"; placements]);
+        }
+    }
+}

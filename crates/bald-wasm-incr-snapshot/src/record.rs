@@ -221,28 +221,30 @@ pub fn record(
     // Placements match inputs by name. An input given twice, or a name two
     // objects share, cannot say which placement is whose: such inputs are
     // left opaque, so a change to one relinks in full.
-    let mut seen = HashMap::new();
+    // Only zero, one and multiple occurrences matter. Keep input and
+    // placement counts together; saturation preserves the >1 test.
+    let mut seen: HashMap<&str, (u8, u8)> = HashMap::new();
     for placed in &placed {
-        *seen.entry(placed.name.as_str()).or_insert(0usize) += 1;
+        let count = seen.entry(placed.name.as_str()).or_default();
+        count.1 = count.1.saturating_add(1);
     }
     for file in files {
         match &file.kind {
             InputKind::Archive(members) => {
                 for &(name, _) in members {
-                    *seen.entry(name).or_insert(0usize) += 1;
+                    let count = seen.entry(name).or_default();
+                    count.0 = count.0.saturating_add(1);
                 }
             }
-            _ => *seen.entry(file.path.as_str()).or_insert(0usize) += 1,
+            _ => {
+                let count = seen.entry(file.path.as_str()).or_default();
+                count.0 = count.0.saturating_add(1);
+            }
         }
     }
-    let placed_names: HashMap<&str, usize> = placed.iter().fold(HashMap::new(), |mut names, p| {
-        *names.entry(p.name.as_str()).or_insert(0) += 1;
-        names
-    });
     let ambiguous = |name: &str| {
-        let given =
-            seen.get(name).copied().unwrap_or(0) - placed_names.get(name).copied().unwrap_or(0);
-        given > 1 || placed_names.get(name).copied().unwrap_or(0) > 1
+        seen.get(name)
+            .is_some_and(|&(inputs, placements)| inputs > 1 || placements > 1)
     };
     let opaque: Vec<bool> = (files.iter())
         .map(|file| match &file.kind {
