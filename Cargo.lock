@@ -6251,7 +6251,10 @@ dependencies = [
 name = "bald-macho-tbd-syntax"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "memchr",
+ "serde_json",
+ "yaml-rust2",
 ]
 
 [[package]]

@@ -31,3 +31,27 @@ fn fast_ascii_scalars_preserve_quoted_and_unicode_edges() {
     assert_eq!(tbd_unquote("  '名字'  "), "名字");
     assert_eq!(tbd_unquote("  '\u{a0}'  "), "\u{a0}");
 }
+
+#[test]
+fn ordinary_comments_and_quoted_marker_names_stay_streaming() {
+    use bald_macho_tbd_syntax::properties::has_properties;
+    for text in [
+        "--- !tapi-tbd\n# &anchor *alias !!str\ninstall-name: /root\n",
+        "--- !tapi-tbd\ninstall-name: '/root &literal *literal !!str'\n",
+        "exports:\n  - symbols: [ '_name &literal', \"_name *literal\" ]\n",
+        "install-name: /O'Reilly &literal\n",
+        "install-name: /root, &literal\n",
+    ] {
+        assert!(!has_properties(text), "{text}");
+    }
+    for text in [
+        "install-name: &anchor /root",
+        "symbols: [ *alias ]",
+        "targets: !!str arm64",
+        "symbols: [ &a _foo ]",
+        "install-name: !tapi-tbd /root",
+        "symbols: [ !tapi-tbd _foo ]",
+    ] {
+        assert!(has_properties(text), "{text}");
+    }
+}

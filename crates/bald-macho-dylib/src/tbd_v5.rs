@@ -50,7 +50,18 @@ pub(crate) fn parse<const EXPORTS: bool>(
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> Result<MachoDylib> {
-    let root: Value = serde_json::from_str(text).context("invalid JSON")?;
+    parse_value::<EXPORTS>(
+        serde_json::from_str(text).context("invalid JSON")?,
+        arch,
+        keep,
+    )
+}
+
+pub(crate) fn parse_value<const EXPORTS: bool>(
+    root: Value,
+    arch: Option<&str>,
+    keep: &dyn Fn(&[u8]) -> bool,
+) -> Result<MachoDylib> {
     if root.get("tapi_tbd_version").and_then(Value::as_u64) != Some(5) {
         bail!("unsupported tapi_tbd_version");
     }
