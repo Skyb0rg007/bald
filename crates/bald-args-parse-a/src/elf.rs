@@ -58,6 +58,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 next(arg)?,
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
+                state.common.lld,
             )?;
             state.elf_dynamic.dynamic_list_symbolic = true;
             state.elf_dynamic.dynamic_list_explicit = true;
@@ -95,7 +96,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .elf_dynamic
                 .dynamic_list
                 .get_or_insert_with(Default::default)
-                .add_str(pattern);
+                .add_str_for(pattern, state.common.lld)?;
             state.elf_dynamic.dynamic_list_explicit = true;
         }
         "--export-dynamic-symbol-list" => {
@@ -105,6 +106,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 next(arg)?,
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
+                state.common.lld,
             )?;
             state.elf_dynamic.dynamic_list_explicit = true;
         }

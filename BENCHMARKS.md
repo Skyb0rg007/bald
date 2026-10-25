@@ -58,6 +58,29 @@ and Mold README suite for milestones. Do not use hundreds of confirmation
 rounds, identical-copy parity studies, or the full regression matrix as the
 routine edit/build/measure loop.
 
+Use the following cost limits when choosing a run:
+
+| Purpose | Workloads | Output/fork modes | Paired rounds | Arms |
+|---|---|---|---:|---|
+| Edit loop | One affected workload and one guard | One relevant combination | 3 | Baseline and candidate |
+| Broader development sweep | All 21 README workloads | One common combination, normally fresh/fork | 3 | Baseline and candidate; optionally one rival instead of baseline |
+| Qualification | Full declared matrix | All required combinations | Measurement contract below | Declared competitors |
+
+Development runs use `bench-article.py`, without A/A campaigns. Aim for a
+few minutes per edit; reduce the selected cases when setup or large links
+make that impractical. Expand modes only when the change affects them. A
+21-workload, one-mode, three-round sweep has one sixteenth of the timed
+rounds per arm of the 84-case, twelve-round matrix; setup still costs time.
+It is a diagnostic, not a qualified suite ranking.
+
+Do not escalate a noisy development result into hundreds of observations
+to obtain a passing confidence bound. Report it as inconclusive and move on
+or investigate the mechanism. Expensive qualification and large A/A studies
+require a separate, explicit request for that level of validation; a request
+to run the README workloads alone does not authorize that escalation.
+Historical reports record their chosen counts as provenance, not as run
+templates. In particular, their 512-pair controls are not a recommended default.
+
 The article runner uses the canonical suite's captured driver selection
 (`--bald-flavor auto`), and records the selected flavor in each cell.
 For a rival control, set `--control-linker mold` or `--control-linker wild`;
@@ -125,12 +148,16 @@ in their runbooks under [scripts/](scripts/README.md).
   error rate. Adjust selected-look p-values for the predeclared stopping
   budgets, and test win/loss directions in one joint family. Report individual
   interval verdicts separately from these stricter suite-wide conclusions.
-- Every large-C++ run includes an A/A control: Bald against a byte-identical
-  copy of itself on three workloads. Its verdicts should all be parity;
-  report them with the run, and treat any other verdict as a flaw in the run.
-  `--aa-rounds` can predeclare a larger fixed control sample than the default
-  eight rounds. Record that count before measurement; never add rounds after
-  a failed control. `all_wins` requires both A/A parity and family-adjusted wins.
+- The qualification runner includes A/A controls: Bald against a byte-identical
+  copy of itself on three workloads, with eight pairs by default. Development
+  diagnostics do not require these controls. Report control estimates and
+  uncertainty. An inconclusive control does not establish equivalence, but it
+  also does not establish bias or make the retained timings invalid. A control
+  reporting a win or loss warrants investigation before a qualified ranking.
+  Keep inconclusive results inconclusive; do not increase the count merely to
+  obtain a passing verdict. A larger predeclared study belongs only to explicitly
+  requested qualification work, not the routine development loop. The formal
+  `all_wins` flag still requires both A/A parity and family-adjusted wins.
 - A fixed-count diagnostic may use `--isolate-rival-failures`. Each rival
   first gets an untimed link/runtime check. A failing rival stays explicitly
   unqualified in every case of that workload while the other arms are timed;

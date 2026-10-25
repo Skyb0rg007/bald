@@ -71,8 +71,7 @@ impl Reuse {
         let mut key = Key::default();
         key.bytes(b"elf-section-transform-v6");
         key.word(layout.arch as u64);
-        key.bytes(source);
-        key.bytes(relaxed);
+        key.byte_pair(source, relaxed);
         key.word(job.output.len() as u64);
         key.bytes(object.section_name(header));
         key.bytes(output_name);

@@ -1,37 +1,38 @@
-use bald_pe_driver_directives as directives;
-use bald_pe_driver_types::LinkRequest;
-use bald_pe_incr_files as relink_files;
-use bald_pe_resources::resources;
-use bstr::BString;
-
 use anyhow::{Context, Result, ensure};
 use bald_coff as coff;
 use bald_input_load::{InputContext, mmap_input};
+use bald_pe_driver_directives as directives;
+use bald_pe_driver_types::LinkRequest;
+use bald_pe_driver_types::{LoadedInputs, subsystem_id};
 use bald_pe_implib::{definition_file, lld_link_definition_file, lld_link_import_library};
+use bald_pe_incr_files as relink_files;
+use bald_pe_resources::resources;
 use bald_pe_write_link::{
     link_with_outputs_timed, link_with_pdb_output_timed, link_with_pdb_timed,
 };
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE};
-
-use bald_pe_driver_types::{LoadedInputs, subsystem_id};
+use bstr::BString;
 mod lld_options;
-
-/// Apply a definition file's nonzero reserve and commit sizes.
-fn override_sizes(sizes: Option<(u64, Option<u64>)>, reserve: &mut u64, commit: &mut u64) {
+/// Apply DEF sizes, preserving GNU explicit zero commits.
+fn override_sizes(
+    sizes: Option<(u64, Option<u64>)>,
+    reserve: &mut u64,
+    commit: &mut u64,
+    zero_commit: bool,
+) {
     let Some((new_reserve, new_commit)) = sizes else {
         return;
     };
     if new_reserve != 0 {
         *reserve = new_reserve;
     }
-    if let Some(new_commit) = new_commit.filter(|&value| value != 0) {
+    if let Some(new_commit) = new_commit.filter(|&value| zero_commit || value != 0) {
         *commit = new_commit;
     }
 }
 
 /// The most loose objects an incremental link records in detail.
 const MAX_DETAILED_LOOSE_OBJECTS: usize = 4096;
-
 pub fn finish<'link>(
     input_context: &InputContext<'link>,
     request: LinkRequest<'_, '_>,
@@ -216,10 +217,10 @@ pub fn finish<'link>(
         let gnu = !pe_args.lld_link && !ld_lld && pe_args.definitions.is_empty();
         let unset = |bit: u8| !gnu || pe_args.gnu_explicit & bit == 0;
         if unset(bald_args_pe::explicit::STACK_RESERVE) {
-            override_sizes(definition.stack, &mut stack_reserve, &mut stack_commit);
+            override_sizes(definition.stack, &mut stack_reserve, &mut stack_commit, gnu);
         }
         if unset(bald_args_pe::explicit::HEAP_RESERVE) {
-            override_sizes(definition.heap, &mut heap_reserve, &mut heap_commit);
+            override_sizes(definition.heap, &mut heap_reserve, &mut heap_commit, gnu);
         }
         if let Some((major, minor)) = definition.image_version.filter(|_| !gnu) {
             if major != 0 {

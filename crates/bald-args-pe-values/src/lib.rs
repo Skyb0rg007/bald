@@ -115,3 +115,20 @@ pub fn debug(pe: &mut PeArgs, values: Option<&str>, mut warn: impl FnMut(&str)) 
     }
     Ok(())
 }
+
+/// Trim LLVM ASCII list whitespace without changing symbol bytes.
+pub fn trim_order_record(mut line: &[u8]) -> &[u8] {
+    while line
+        .first()
+        .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
+    {
+        line = &line[1..];
+    }
+    while line
+        .last()
+        .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
+    {
+        line = &line[..line.len() - 1];
+    }
+    line
+}

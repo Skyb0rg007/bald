@@ -473,13 +473,14 @@ pub fn load<'link>(
         &mut warnings,
     )?;
     let mut command_directives = pe_args.directives.clone();
+    let mut whole_directives = Vec::new();
     if !request.gc_sections {
         // /OPT:NOREF keeps every eagerly loaded import chunk. Under /OPT:REF
         // providers still participate in resolution, but unused imports die.
         for import in &whole_imports {
-            command_directives.push(format!("/include:__imp_{}", import.name));
+            whole_directives.push([b"/include:__imp_".as_slice(), import.name.as_slice()].concat());
             if import.import_type == coff_archive::IMPORT_TYPE_CODE {
-                command_directives.push(format!("/include:{}", import.name));
+                whole_directives.push([b"/include:".as_slice(), import.name.as_slice()].concat());
             }
         }
     }
@@ -514,7 +515,7 @@ pub fn load<'link>(
     for (name, target) in defsym_aliases {
         command_directives.push(format!("/alternatename:{name}={target}"));
     }
-    if !command_directives.is_empty() || !defsyms.is_empty() {
+    if !command_directives.is_empty() || !whole_directives.is_empty() || !defsyms.is_empty() {
         let machine = pe_args.machine.or_else(|| {
             datas
                 .iter()
@@ -536,8 +537,14 @@ pub fn load<'link>(
         } else {
             IMAGE_FILE_MACHINE_AMD64
         };
-        if !command_directives.is_empty() {
-            let data = directives::object(machine, &command_directives)?;
+        if !command_directives.is_empty() || !whole_directives.is_empty() {
+            let data = directives::object_bytes(
+                machine,
+                command_directives
+                    .iter()
+                    .map(String::as_bytes)
+                    .chain(whole_directives.iter().map(Vec::as_slice)),
+            )?;
             paths.insert(0, "<command line>".into());
             datas.insert(0, input_context.storage().retain(data).as_slice());
             lazy.insert(0, false);

@@ -280,3 +280,28 @@ fn finished_keys_reset_contents_and_retain_capacity() {
     }
     assert_eq!(reused.finish_reset(), Key::default().finish());
 }
+
+#[test]
+fn paired_byte_fields_preserve_the_existing_key_encoding_for_every_view() {
+    for len in [0, 1, 15, 16, 17, 4096, 1 << 20] {
+        let bytes = vec![0x5a; len];
+        let equal = bytes.clone();
+        let changed = vec![0xa5; len];
+        for second in [&bytes[..], &equal[..], &changed[..], &bytes[..len / 2]] {
+            let mut previous = Key::default();
+            let mut paired = Key::default();
+            for key in [&mut previous, &mut paired] {
+                key.bytes(b"prefix");
+                key.word(42);
+            }
+            previous.bytes(&bytes);
+            previous.bytes(second);
+            paired.byte_pair(&bytes, second);
+            for key in [&mut previous, &mut paired] {
+                key.bytes(b"suffix");
+            }
+            assert_eq!(paired.0, previous.0);
+            assert_eq!(paired.finish(), previous.finish());
+        }
+    }
+}

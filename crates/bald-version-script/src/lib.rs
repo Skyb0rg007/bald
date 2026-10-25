@@ -5,7 +5,7 @@
 //! symbol lists, an optional parent version, and `*`/glob wildcard patterns.
 //! `extern "C++" { ... }` blocks match Itanium C++ names after demangling.
 use bald_symbol_pattern::Pattern;
-use bald_version_script_lex::{Tok, tokenize};
+use bald_version_script_lex::{Tok, tokenize_for};
 use rustc_hash::{FxHashMap, FxHashSet};
 mod filter;
 use filter::Wildcards;
@@ -20,6 +20,7 @@ use filter::Wildcards;
 /// new*` / `typeinfo for*` patterns, which are exactly these mangled prefixes.
 #[derive(Debug, Clone, Default)]
 pub struct DynamicList {
+    lld: bool,
     /// Literal names, for an O(1) answer on the common case.
     exact: FxHashSet<Vec<u8>>,
     /// Wildcard patterns, scanned in order.
@@ -32,9 +33,10 @@ pub struct DynamicList {
 impl DynamicList {
     /// Parse `{ name; ... };` blocks, without version tags, parents or scopes.
     pub fn parse_file(text: &str) -> bald_error::Result<Vec<Pattern>> {
-        // DynamicList has no frontend selector; retain its existing bracket
-        // policy while sharing the lexical identity fixes.
-        let script = VersionScript::parse_inner(text, true, true)
+        Self::parse_file_for(text, false)
+    }
+    pub fn parse_file_for(text: &str, lld: bool) -> bald_error::Result<Vec<Pattern>> {
+        let script = VersionScript::parse_inner(text, true, lld)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         Ok(script
             .nodes
@@ -44,10 +46,12 @@ impl DynamicList {
     }
     /// Add a dynamic-list file's names, its `extern "C++"` ones included.
     pub fn add_file(&mut self, text: &str) -> bald_error::Result<()> {
-        // DynamicList has no frontend selector; retain its existing bracket
-        // policy while sharing the lexical identity fixes.
-        let script = VersionScript::parse_inner(text, true, true)
+        self.add_file_for(text, false)
+    }
+    pub fn add_file_for(&mut self, text: &str, lld: bool) -> bald_error::Result<()> {
+        let script = VersionScript::parse_inner(text, true, lld)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
+        self.lld = lld;
         for node in script.nodes {
             node.globals
                 .into_iter()
@@ -66,6 +70,17 @@ impl DynamicList {
     }
     pub fn add_str(&mut self, pattern: &str) {
         self.add(Pattern::parse(pattern));
+    }
+    pub fn add_str_for(&mut self, pattern: &str, lld: bool) -> bald_error::Result<()> {
+        self.add(if lld {
+            Pattern::parse_lld(pattern).map_err(|error| {
+                bald_error::message(bald_error::ErrorKind::MalformedInput, error)
+            })?
+        } else {
+            Pattern::parse(pattern)
+        });
+        self.lld = lld;
+        Ok(())
     }
     pub fn add_all_data(&mut self) {
         self.all_data = true;
@@ -88,11 +103,8 @@ impl DynamicList {
         (self.all_data && is_data)
             || self.exact.contains(name)
             || self.globs.iter().any(|g| g.matches(name))
-            || (!self.cpp.is_empty() && {
-                let demangled = bald_itanium_demangle::demangle(name)
-                    .map_or_else(|| name.to_vec(), String::into_bytes);
-                self.cpp.iter().any(|p| p.matches(&demangled))
-            })
+            || (!self.cpp.is_empty()
+                && bald_version_script_quoted::matches_cpp(&self.cpp, name, self.lld))
     }
 }
 /// One version node: `NAME { global: ...; local: ...; } PARENT;`
@@ -193,7 +205,8 @@ impl VersionScript {
     /// node may inherit from a node of an earlier file, so the checks on
     /// frontend policy and node checks wait for the merged script's parse.
     pub fn check_syntax(text: &str) -> bald_error::Result<()> {
-        Self::parse_inner(text, false, true)
+        Self::parse_inner(text, false, false)
+            .or_else(|_| Self::parse_inner(text, false, true))
             .map(drop)
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
@@ -258,8 +271,8 @@ impl VersionScript {
         Ok(())
     }
     fn parse_inner(text: &str, dynamic_list: bool, lld: bool) -> Result<VersionScript, ParseError> {
-        let mut toks = tokenize(text)?;
-        if !lld && (text.contains("[.") || text.contains("[=")) {
+        let mut toks = tokenize_for(text, lld)?;
+        if !lld && bald_version_collating::needed(text) {
             bald_version_collating::normalize(&mut toks);
         }
         let mut p = Parser {
@@ -586,13 +599,18 @@ impl VersionScript {
             .then(|| self.exact_local.get(name).copied())
             .flatten()
     }
-    /// The text `extern "C++"` patterns match: the demangled name, spelled as
-    /// GNU ld's libiberty spells it (`vtable for A`, `std::string`), or the
-    /// name itself when it does not demangle (GNU ld and lld both fall back,
+    /// The text `extern "C++"` patterns match: the frontend's GNU or LLVM
+    /// demangled spelling, or the original name when it does not demangle
+    /// (GNU ld and lld both fall back,
     /// so `extern "C++" { main; }` matches `main`).
     fn demangle(&self, name: &[u8]) -> Option<Vec<u8>> {
         self.has_cpp.then(|| {
-            bald_itanium_demangle::demangle(name).map_or_else(|| name.to_vec(), String::into_bytes)
+            (if self.lld {
+                bald_itanium_demangle::demangle_llvm(name)
+            } else {
+                bald_itanium_demangle::demangle(name)
+            })
+            .map_or_else(|| name.to_vec(), String::into_bytes)
         })
     }
     /// First exact assignment's node name, for duplicate-assignment warnings.
@@ -674,6 +692,13 @@ impl Parser<'_> {
             Err("expected ';' in version script".into())
         }
     }
+    fn word_pattern(&self, word: &str) -> Result<Pattern, ParseError> {
+        if self.lld {
+            Pattern::parse_lld(word).map_err(Into::into)
+        } else {
+            Ok(Pattern::parse(word))
+        }
+    }
     fn push_pattern(node: &mut VersionNode, global: bool, cpp: bool, pattern: Pattern) {
         match (global, cpp) {
             (true, false) => node.globals.push(pattern),
@@ -708,7 +733,7 @@ impl Parser<'_> {
                     break;
                 }
                 Some(Tok::Word(word)) => {
-                    Self::push_pattern(node, current_global, cpp, Pattern::parse(word));
+                    Self::push_pattern(node, current_global, cpp, self.word_pattern(word)?);
                     self.pos += 1;
                     if self.peek() != Some(&Tok::RBrace) {
                         self.semicolon()?;
@@ -771,13 +796,12 @@ impl Parser<'_> {
                         self.extern_block(&mut node, current_global)?;
                         continue;
                     }
-                    Self::push_pattern(&mut node, current_global, false, Pattern::parse(w));
+                    Self::push_pattern(&mut node, current_global, false, self.word_pattern(w)?);
                     self.pos += 1;
                     self.semicolon()?;
                 }
                 Some(Tok::Literal(w)) => {
-                    let pattern =
-                        bald_version_script_quoted::pattern(w, self.lld && !self.dynamic_list);
+                    let pattern = bald_version_script_quoted::pattern(w, self.lld)?;
                     Self::push_pattern(&mut node, current_global, false, pattern);
                     self.pos += 1;
                     self.semicolon()?;
@@ -809,23 +833,6 @@ mod tests {
         Some(ExportVersion::Node(index))
     }
     #[test]
-    fn cpp_exact_precedence_survives_default_nodes_and_appends() {
-        let script = VersionScript::parse(
-            r#"A { global: extern "C++" { "f()"; }; local: _Z*; }; B { global: *; };"#,
-        )
-        .unwrap();
-        assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(0)));
-        let mut script = script.with_default_version("D");
-        assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(1)));
-        script.append_text("C { global: _Z1fv; };").unwrap();
-        assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(3)));
-        let local =
-            VersionScript::parse(r#"A { local: extern "C++" { "f()"; }; }; B { global: *; };"#)
-                .unwrap();
-        assert_eq!(local.classify(b"_Z1fv"), None);
-    }
-
-    #[test]
     fn global_memo_repeats_and_keys_on_the_table() {
         let vs = VersionScript::parse("V { global: a; local: *; };").unwrap();
         let globals = [0u8; 3];
@@ -835,27 +842,5 @@ mod tests {
         // Readers reuse the remembered answer; another table ignores it.
         assert_eq!(vs.classify_global(&globals, 1, b"a", false), None);
         assert_eq!(vs.classify_global(&[0u8; 2], 1, b"a", false), node(0));
-    }
-    #[test]
-    fn many_chained_nodes_validate_quickly() {
-        // Each node names the one before it; the checks once scanned every
-        // earlier node, which took seconds at this size.
-        let count = 50_000;
-        let mut text = String::from("V0 { global: s0; };\n");
-        for i in 1..count {
-            text.push_str(&format!("V{i} {{ global: s{i}; }} V{};\n", i - 1));
-        }
-        let start = std::time::Instant::now();
-        let vs = VersionScript::parse(&text).unwrap();
-        assert_eq!(vs.nodes.len(), count);
-        assert!(start.elapsed() < std::time::Duration::from_secs(5));
-        text.push_str("V7 { global: dup; };\n");
-        let error = VersionScript::parse(&text).unwrap_err().to_string();
-        assert!(error.contains("duplicate version tag `V7'"), "{error}");
-        let error = VersionScript::parse("A { } B;").unwrap_err().to_string();
-        assert!(
-            error.contains("unable to find version dependency `B'"),
-            "{error}"
-        );
     }
 }

@@ -7,18 +7,28 @@ pub fn node_name(word: &str) -> String {
 }
 
 #[cold]
-pub fn pattern(word: &str, lld: bool) -> Pattern {
-    if lld && word.bytes().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
-        // LLVM uses exact identity when there is no wildcard, retaining even
-        // backslashes. With wildcard syntax it instead compiles a glob, whose
-        // escapes can name literal wildcard bytes (for example, `f\*`).
-        match Pattern::parse(word) {
-            // LLVM's syntactic glob retains wildcard precedence even when
-            // every wildcard is escaped into a literal name.
-            Pattern::Exact(_) => Pattern::Glob(word.to_owned()),
-            pattern => pattern,
-        }
+pub fn pattern(word: &str, lld: bool) -> Result<Pattern, &'static str> {
+    if lld {
+        Pattern::parse_lld(word)
     } else {
-        Pattern::Exact(word.to_owned())
+        Ok(Pattern::Exact(word.to_owned()))
     }
+}
+
+#[cold]
+#[inline(never)]
+pub fn demangle(name: &[u8], lld: bool) -> Vec<u8> {
+    (if lld {
+        bald_itanium_demangle::demangle_llvm(name)
+    } else {
+        bald_itanium_demangle::demangle(name)
+    })
+    .map_or_else(|| name.to_vec(), String::into_bytes)
+}
+
+#[cold]
+#[inline(never)]
+pub fn matches_cpp(patterns: &[Pattern], name: &[u8], lld: bool) -> bool {
+    let demangled = demangle(name, lld);
+    patterns.iter().any(|pattern| pattern.matches(&demangled))
 }

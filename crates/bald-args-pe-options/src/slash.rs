@@ -121,6 +121,12 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
         if value.is_empty() {
             bail!("/DEF: requires a module-definition path");
         }
+        // A later /DEF replaces the earlier file rather than merging fields.
+        if !state.pe.definitions.is_empty() {
+            state.input.inputs.retain(|input| !matches!(&input.kind,
+                InputKind::File(path) if !input.direct && state.pe.definitions.iter().any(|old| old == std::path::Path::new(path.as_ref()))));
+            state.pe.definitions.clear();
+        }
         state.pe.definitions.push(PathBuf::from(value));
         state.input.inputs.push(Input {
             kind: InputKind::File(value.into()),

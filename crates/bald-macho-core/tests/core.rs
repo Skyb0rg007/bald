@@ -52,3 +52,35 @@ fn checked_alignment_reports_overflow() {
     let error = checked_align_up(u64::MAX, 0x4000, "test value").unwrap_err();
     assert!(error.to_string().contains("overflows while aligning"));
 }
+
+#[test]
+fn macho_exact_patterns_preserve_backslashes() {
+    use bald_macho_core::matches_symbol_pattern;
+    assert!(matches_symbol_pattern(br"_f\oo", &[r"_f\oo"]));
+    assert!(!matches_symbol_pattern(b"_foo", &[r"_f\oo"]));
+    assert!(matches_symbol_pattern(b"_foo", &[r"_f\oo*"]));
+    assert!(!matches_symbol_pattern(br"_f\oo", &[r"_f\oo*"]));
+}
+
+#[test]
+fn compiled_byte_policies_agree_with_generic_matching() {
+    use bald_macho_core::matches_compiled_pattern;
+    use bald_symbol_pattern::bytes::BytePattern;
+    for raw in [b"".as_slice(), br"_f\oo", br"_f\oo*", b"_f[ab]", b"_f\xff*"] {
+        let patterns = [BytePattern::new(raw.to_vec())];
+        for name in [
+            b"".as_slice(),
+            br"_f\oo",
+            b"_foo",
+            b"_fa",
+            b"_fb",
+            b"_f\xfftail",
+        ] {
+            assert_eq!(
+                matches_compiled_pattern(name, &patterns),
+                matches_symbol_pattern(name, &[raw]),
+                "{raw:?} {name:?}"
+            );
+        }
+    }
+}

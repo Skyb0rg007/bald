@@ -8,8 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-memmap2.workspace = true
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-patch-bytes = { path = "../bald-input-patch-bytes" }
 bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
 bald-elf-incr-route = { path = "../bald-elf-incr-route" }
 bald-input-patch-compare = { path = "../bald-input-patch-compare" }

@@ -6,10 +6,11 @@ mod thin;
 
 use bald_input_cache_check::{blob_check, rewritten_blob_check};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
-use bald_input_cache_patch::{CachedPatch, InputBytes, PatchCandidate, PatchFile, PatchMode};
+use bald_input_cache_patch::{CachedPatch, PatchCandidate, PatchFile, PatchMode};
 use bald_input_cache_state::{Note, Record};
 use bald_input_fingerprint::probe_hash;
 use bald_input_name::NoteTime;
+use bald_input_patch_bytes::InputBytes;
 use rustc_hash::FxHashSet;
 
 struct Member<'a> {

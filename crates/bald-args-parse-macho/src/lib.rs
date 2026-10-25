@@ -180,8 +180,18 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.macho.current_version =
                 Some(parse_dylib_version(next(arg)?).with_context(|| arg.to_owned())?)
         }
-        // Export nothing: the same mechanism as an empty -exported_symbols_list.
-        "-no_exported_symbols" => state.macho.exported_symbols = Some(Vec::new()),
+        "-no_exported_symbols" => {
+            if state
+                .macho
+                .exported_symbols
+                .as_ref()
+                .is_some_and(|names| !names.is_empty())
+            {
+                bail!("cannot use both -exported_symbol* and -no_exported_symbols");
+            }
+            state.macho.no_exported_symbols = true;
+            state.macho.exported_symbols.get_or_insert_default();
+        }
         // Xcode passes -dependency_info on every link and reads the file
         // back to decide what to rebuild. See `write_dependency_info`.
         "-dependency_info" => state.macho.dependency_info = Some(PathBuf::from(next(arg)?)),
@@ -248,7 +258,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.macho.sectcreate.push((seg, sect, bytes));
         }
         "-exported_symbols_list" => {
-            let names = read_symbol_list(state.common, arg, next(arg)?, 9)?;
+            let names = read_pattern_list(state.common, arg, next(arg)?, 9)?;
+            if state.macho.no_exported_symbols && !names.is_empty() {
+                bail!("cannot use both -exported_symbol* and -no_exported_symbols");
+            }
             state
                 .macho
                 .exported_symbols
@@ -257,7 +270,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // The names that must not be external.
         "-unexported_symbols_list" => {
-            let names = read_symbol_list(state.common, arg, next(arg)?, 11)?;
+            let names = read_pattern_list(state.common, arg, next(arg)?, 11)?;
             state
                 .macho
                 .unexported_symbols
@@ -277,11 +290,15 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-rpath" | "--rpath" => state.common.rpath.push(next(arg)?.to_string()),
         // One name at a time, the same lists as the `_list` files.
         "-exported_symbol" => {
-            (state.macho.exported_symbols.get_or_insert_default()).push(next(arg)?.into())
+            let name = next(arg)?;
+            if state.macho.no_exported_symbols {
+                bail!("cannot use both -exported_symbol* and -no_exported_symbols");
+            }
+            (state.macho.exported_symbols.get_or_insert_default())
+                .push(parse_pattern(name.as_bytes().to_vec())?)
         }
-        "-unexported_symbol" => {
-            (state.macho.unexported_symbols.get_or_insert_default()).push(next(arg)?.into())
-        }
+        "-unexported_symbol" => (state.macho.unexported_symbols.get_or_insert_default())
+            .push(parse_pattern(next(arg)?.as_bytes().to_vec())?),
         // The pre-LC_BUILD_VERSION spellings of the deployment target,
         // which clang's Darwin driver passes when it does not know the
         // linker takes -platform_version, as on non-Apple hosts. With no
@@ -446,4 +463,21 @@ fn read_symbol_list(
             (!name.is_empty()).then(|| bald_symbol_pattern::bytes::BytePattern::new(name.to_vec()))
         })
         .collect())
+}
+
+fn parse_pattern(bytes: Vec<u8>) -> Result<bald_symbol_pattern::bytes::BytePattern> {
+    bald_symbol_pattern::bytes::BytePattern::parse(bytes)
+        .map_err(|error| anyhow::anyhow!("invalid symbol-name pattern: {error}"))
+}
+
+fn read_pattern_list(
+    common: &mut CommonState,
+    flag: &str,
+    file: &str,
+    rotate: u32,
+) -> Result<Vec<bald_symbol_pattern::bytes::BytePattern>> {
+    read_symbol_list(common, flag, file, rotate)?
+        .into_iter()
+        .map(|name| parse_pattern(name.into_bytes()))
+        .collect()
 }

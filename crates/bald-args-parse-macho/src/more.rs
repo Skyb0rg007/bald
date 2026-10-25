@@ -252,7 +252,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-dylinker_install_name" => drop(value(name)?),
         "-non_global_symbols_strip_list" | "-non_global_symbols_no_strip_list" => {
             let keep = name == "-non_global_symbols_no_strip_list";
-            let patterns = crate::read_name_list(state.common, name, &value(name)?, 19)?;
+            let patterns = crate::read_pattern_list(state.common, name, &value(name)?, 19)?;
             if macho
                 .local_symbols
                 .as_ref()
@@ -272,7 +272,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-no_implicit_dylibs" => macho.no_implicit_dylibs = true,
         // Dylib symbols to re-export, one name or pattern per line.
         "-reexported_symbols_list" => {
-            let names = crate::read_symbol_list(state.common, name, &value(name)?, 21)?;
+            let names = crate::read_pattern_list(state.common, name, &value(name)?, 21)?;
             (macho.reexported_symbols.get_or_insert_default()).extend(names);
         }
         "-no_weak_imports" => macho.no_weak_imports = true,

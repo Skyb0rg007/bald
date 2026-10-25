@@ -214,7 +214,7 @@ pub struct PeArgs {
     /// `/WHOLEARCHIVE` without a library: every input archive is whole.
     pub whole_archive_all: bool,
     /// `/ORDER:@file`: COMDAT leader names in the order to lay them out.
-    pub order: Vec<String>,
+    pub order: Vec<bstr::BString>,
     /// `/NOIMPLIB`: write no import library.
     pub no_implib: bool,
     /// `/INCLUDEOPTIONAL:sym`: roots that are pulled only from a library.

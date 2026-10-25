@@ -34,10 +34,10 @@ pub fn comdat_leaders<'a>(object: &'a CoffObject<'a>) -> Vec<(usize, &'a [u8])> 
 /// `/ORDER` names that lead no COMDAT section, which lld-link warns about.
 pub fn missing_order_symbols<'a>(
     objects: &[CoffObject<'_>],
-    order: &'a [String],
+    order: &'a [bstr::BString],
     i386: bool,
     mingw: bool,
-) -> Vec<&'a str> {
+) -> Vec<&'a bstr::BString> {
     if order.is_empty() {
         return Vec::new();
     }
@@ -49,13 +49,12 @@ pub fn missing_order_symbols<'a>(
     order
         .iter()
         .filter(|name| {
-            if i386 && !bald_pe_write_types::lld_decorated(name.as_bytes(), mingw) {
-                !leaders.contains(format!("_{name}").as_bytes())
+            if i386 && !bald_pe_write_types::lld_decorated(name.as_slice(), mingw) {
+                !leaders.contains([b"_".as_slice(), name.as_slice()].concat().as_slice())
             } else {
-                !leaders.contains(name.as_bytes())
+                !leaders.contains(name.as_slice())
             }
         })
-        .map(String::as_str)
         .collect()
 }
 
@@ -64,11 +63,11 @@ pub fn missing_order_symbols<'a>(
 pub(super) fn apply(
     objects: &[CoffObject<'_>],
     contributions: &mut [Contribution],
-    order: &[String],
+    order: &[bstr::BString],
 ) {
     let mut priority: FxHashMap<&[u8], usize> = FxHashMap::default();
     for (index, name) in order.iter().enumerate() {
-        priority.entry(name.as_bytes()).or_insert(index);
+        priority.entry(name.as_slice()).or_insert(index);
     }
     let mut ranks: FxHashMap<InputSectionRef, usize> = FxHashMap::default();
     for (oi, object) in objects.iter().enumerate() {

@@ -48,6 +48,8 @@ dependencies = [
  "bald-elf-types",
  "bald-elf64-view",
  "bald-error",
+ "bald-input-cache-format",
+ "bald-input-cache-notes",
  "bald-input-fingerprint",
  "bald-lib",
  "bald-link-api",
@@ -360,6 +362,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-llvm-lto-types",
  "bald-pe-write-types",
+ "bstr",
 ]
 
 [[package]]
@@ -414,6 +417,7 @@ dependencies = [
  "bald-args-state",
  "bald-call-graph-types",
  "bald-chroot",
+ "bstr",
 ]
 
 [[package]]
@@ -851,9 +855,12 @@ name = "bald-comdat-twins"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-placement",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -1019,6 +1026,7 @@ dependencies = [
  "bald-input-elf32",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-patch-bytes",
  "bald-input-storage",
  "bald-input-types",
  "rustc-hash",
@@ -1945,6 +1953,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-patch-bytes",
  "bald-output-retain",
  "bald-performance-policy",
  "bald-rayon",
@@ -2490,14 +2499,14 @@ dependencies = [
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-cache-fingerprint",
- "bald-input-cache-io",
+ "bald-input-cache-format",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-patch-bytes",
  "bald-input-patch-compare",
  "bald-input-patch-relocs",
  "bald-input-patch-spans",
  "bald-input-types",
- "memmap2",
 ]
 
 [[package]]
@@ -2723,6 +2732,15 @@ dependencies = [
  "bald-section-class",
  "bytemuck",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-input-patch-bytes"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "bald-input-name",
+ "memmap2",
 ]
 
 [[package]]
@@ -4405,6 +4423,7 @@ dependencies = [
  "bald-aarch64-errata-types",
  "bald-args-elf",
  "bald-bumpalloc",
+ "bald-comdat-twins",
  "bald-elf-abi",
  "bald-elf-sparc64-plt",
  "bald-elf-types",
@@ -4596,6 +4615,13 @@ version = "1.0.0"
 dependencies = [
  "bald-llvm-irsymtab",
  "bald-test-support-bitcode",
+]
+
+[[package]]
+name = "bald-llvm-glob"
+version = "1.0.0"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -5198,10 +5224,11 @@ name = "bald-macho-dylib"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-binary-read",
  "bald-error",
+ "bald-macho-export-trie",
  "bald-macho-fat",
  "bald-macho-read",
+ "bald-macho-tbd-json-schema",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
  "bytemuck",
@@ -5242,6 +5269,16 @@ dependencies = [
  "bald-macho-unwind",
  "bald-rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-export-trie"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-macho-types",
+ "memchr",
 ]
 
 [[package]]
@@ -6253,6 +6290,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-tbd-json-schema"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-macho-tbd-syntax",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-macho-tbd-syntax"
 version = "1.0.0"
 dependencies = [
@@ -6888,6 +6934,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-comdat-twins",
  "bald-elf-abi",
  "bald-elf-sparc64-plt",
  "bald-elf-types",
@@ -9891,6 +9938,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "bald-rayon",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -9917,6 +9965,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bstr",
  "rustc-hash",
 ]
 
@@ -11419,6 +11468,7 @@ name = "bald-symbol-pattern"
 version = "1.0.0"
 dependencies = [
  "aho-corasick",
+ "bald-llvm-glob",
  "memchr",
 ]
 
@@ -11697,6 +11747,7 @@ name = "bald-version-collating"
 version = "1.0.0"
 dependencies = [
  "bald-version-script-lex",
+ "memchr",
 ]
 
 [[package]]
@@ -11717,6 +11768,7 @@ dependencies = [
 name = "bald-version-script-lex"
 version = "1.0.0"
 dependencies = [
+ "bald-llvm-glob",
  "bald-symbol-pattern",
 ]
 
@@ -11724,6 +11776,7 @@ dependencies = [
 name = "bald-version-script-quoted"
 version = "1.0.0"
 dependencies = [
+ "bald-itanium-demangle",
  "bald-symbol-pattern",
 ]
 

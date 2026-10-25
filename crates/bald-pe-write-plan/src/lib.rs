@@ -261,7 +261,7 @@ pub struct PeOptions {
     /// `/FORCE:MULTIPLE`: duplicate definitions warn; the first wins.
     pub force_multiple: bool,
     /// `/ORDER`: COMDAT leaders laid out first, in this order.
-    pub order: Vec<String>,
+    pub order: Vec<bstr::BString>,
     /// `/NODBGDIRMERGE`: the debug directory in its own `.cvinfo` section.
     pub separate_debug_directory: bool,
     /// `/BUILD-ID`: a CodeView record even without a PDB.

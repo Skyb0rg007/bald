@@ -152,22 +152,11 @@ impl Scope {
         if object.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
         {
             let twins = l.debug_twins.get_or_init(|| {
-                bald_comdat_twins::twins(
-                    l.files,
-                    |o, i| {
-                        let header = &o.sections[i];
-                        bald_comdat_twins::debug_twin_candidate(
-                            l.lld,
-                            header.sh_type,
-                            header.sh_flags,
-                        )
-                    },
-                    |f, s| {
-                        l.placements[f]
-                            .get(s)
-                            .is_none_or(|p| p.out_sec == bald_layout_placement::DROPPED)
-                    },
-                )
+                bald_comdat_twins::index::TwinIndex::new(l.files, l.lld, |f, s| {
+                    l.placements[f]
+                        .get(s)
+                        .is_none_or(|p| p.out_sec == bald_layout_placement::DROPPED)
+                })
             });
             let own: Vec<_> = scope.sections.iter().copied().collect();
             for section in own {

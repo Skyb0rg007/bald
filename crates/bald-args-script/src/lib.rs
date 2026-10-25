@@ -460,6 +460,7 @@ pub fn load_dynamic_list(
     path: &str,
     list: &mut Option<bald_version_script::DynamicList>,
     aux_hash: &mut u64,
+    lld: bool,
 ) -> Result<()> {
     let found = find_command_file(root, path, lib_dirs, aux_hash);
     let path = found.as_str();
@@ -469,7 +470,7 @@ pub fn load_dynamic_list(
     // The null-link fast path must relink when the content changes.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
     list.get_or_insert_with(Default::default)
-        .add_file(&text)
+        .add_file_for(&text, lld)
         .with_context(|| path.to_string())?;
     Ok(())
 }

@@ -233,11 +233,21 @@ fn twin(target: Target) {
             target.word
         ),
     );
+    let c = object(
+        &t,
+        "c.s",
+        target,
+        &format!(
+            "{source}\n.section .debug_refs_c,\"\",@progbits\n{} macro_body+5\n",
+            target.word
+        ),
+    );
     for threads in ["--threads=1", "--threads=4"] {
-        success(link(&t, &[&prefix, &a, &b], &[], threads));
+        success(link(&t, &[&prefix, &a, &b, &c], &[], threads));
         // The kept debug group starts after the 16-byte prefix. This is
         // GNU ld's kept-debug-twin policy, also used by Bald's x86 applier.
         assert_eq!(section_word(&t, ".debug_info", target), 19);
+        assert_eq!(section_word(&t, ".debug_refs_c", target), 21);
     }
 }
 macro_rules! cases {

@@ -271,7 +271,7 @@ pub struct HeaderOptions {
     /// `--deduplicate-strings` / `--no-deduplicate-strings`, when given.
     pub deduplicate_strings: Option<bool>,
     /// `-non_global_symbols_(no_)strip_list`: (keep the matches, patterns).
-    pub local_symbols: Option<(bool, Vec<String>)>,
+    pub local_symbols: Option<(bool, Vec<BytePattern>)>,
 }
 
 impl HeaderOptions {
@@ -341,7 +341,7 @@ pub struct MachoOpts<'a> {
     pub unexported_symbols: Option<&'a [BytePattern]>,
     /// `-reexported_symbols_list`: dylib symbols the export trie re-exports.
     pub reexported_symbols: Option<&'a [BytePattern]>,
-    /// `-order_file`: symbols in the order their atoms should be laid out.
+    /// `-order_file`: target-selected symbols and object constraints for atom order.
     pub order_file: Option<&'a [BytePattern]>,
     /// `--icf`: fold identical code atoms. `Safe` folds nothing on Mach-O —
     /// there is no address-significance table to prove it by (see
@@ -925,9 +925,20 @@ pub fn rpaths_size(paths: &[String]) -> Result<u32> {
 /// Match the ld64 glob patterns (`*`, `?`, `[...]`) accepted by Mach-O
 /// symbol-list options. Symbol names are byte strings, not necessarily UTF-8.
 pub fn matches_symbol_pattern<P: AsRef<[u8]>>(name: &[u8], patterns: &[P]) -> bool {
-    patterns
-        .iter()
-        .any(|pattern| bald_symbol_pattern::matches_glob_bytes(pattern.as_ref(), name))
+    patterns.iter().any(|pattern| {
+        let bytes = pattern.as_ref();
+        if bytes.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
+            bald_symbol_pattern::matches_wildcard_bytes(bytes, name)
+        } else {
+            bytes == name
+        }
+    })
+}
+
+/// Match compiled byte policies, classifying exact/glob syntax only at ingestion.
+#[inline]
+pub fn matches_compiled_pattern(name: &[u8], patterns: &[BytePattern]) -> bool {
+    patterns.iter().any(|pattern| pattern.matches(name))
 }
 
 /// Append `bytes` at `*off` in the output buffer, advancing the cursor.
@@ -967,4 +978,10 @@ pub fn checked_align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
     }
     bald_arithmetic::checked_align_up_pow2(value, alignment)
         .with_context(|| format!("Mach-O {what} overflows while aligning"))
+}
+
+/// Mach-O temporary/local-assembly spellings omitted from the output nlist.
+#[inline]
+pub fn is_temporary_name(name: &[u8]) -> bool {
+    name.is_empty() || name.starts_with(b"L") || name.starts_with(b"l")
 }

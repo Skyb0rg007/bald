@@ -9,6 +9,7 @@
 
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use rustc_hash::FxHashMap;
+pub mod index;
 mod legacy;
 
 /// The members a non-allocated (debug) section's reference to a discarded

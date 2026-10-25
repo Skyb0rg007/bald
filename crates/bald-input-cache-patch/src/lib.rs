@@ -19,6 +19,7 @@ use bald_elf_types::{
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
 use bald_input_fingerprint::relocation_windows;
 use bald_input_fingerprint::{Fingerprint, SectionCheck, aggregate_hash, fingerprint_for_patch};
+use bald_input_patch_bytes::InputBytes;
 use bald_input_patch_compare::matches_output;
 use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies, merged_windows};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
@@ -115,61 +116,6 @@ impl PatchSec {
             winhash_field_off,
             new_winhash,
         }
-    }
-}
-
-/// A changed input's bytes: read into memory, or mapped.
-pub enum InputBytes {
-    Read(Vec<u8>),
-    Mapped(memmap2::Mmap),
-}
-
-impl std::ops::Deref for InputBytes {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        match self {
-            Self::Read(bytes) => bytes,
-            Self::Mapped(map) => map,
-        }
-    }
-}
-
-impl InputBytes {
-    /// Map a candidate as a full link maps its inputs. Its identity must be the
-    /// same (and the observed one, if any) before and after mapping, which
-    /// proves its timestamp as a stable read does: a later rewrite moves it.
-    pub fn map(
-        path: &str,
-        observed: Option<bald_input_name::MetadataIdentity>,
-        limit: u64,
-    ) -> Option<(Self, Option<bald_input_name::NoteTime>)> {
-        let file = std::fs::File::open(path).ok()?;
-        let before = bald_input_cache_io::stat_file(&file)?;
-        if before.size > limit || observed.is_some_and(|observed| observed != before) {
-            return None;
-        }
-        // SAFETY: a read-only view of an input, as every link takes; a later
-        // change to the file is a change to the link's inputs.
-        let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
-        let (after, time) = bald_input_cache_io::stat_file_timed(&file)?;
-        if map.len() as u64 != before.size || after != before {
-            return None;
-        }
-        Some((Self::Mapped(map), Some(time)))
-    }
-
-    /// The bytes for the rest of the process.
-    pub fn leak(self) -> &'static [u8] {
-        match self {
-            Self::Read(bytes) => bytes.leak(),
-            Self::Mapped(map) => Box::leak(Box::new(map)),
-        }
-    }
-}
-
-impl From<Vec<u8>> for InputBytes {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self::Read(bytes)
     }
 }
 
@@ -358,6 +304,49 @@ fn secs_symsize_commits(
             })
         })
         .collect()
+}
+
+/// A bounded rejection hint; accepted proofs keep their original hash order.
+/// Large raw x86-64 inputs with compact fingerprints amortize the extra decode.
+pub fn rejects_ordinary_resize(
+    loaded: &bald_input_cache_format::Loaded<'_>,
+    path: &str,
+    data: &[u8],
+) -> bool {
+    if loaded.incremental || data.len() <= 4 << 20 || data.get(..6) != Some(b"\x7fELF\x02\x01") {
+        return false;
+    }
+    let Ok(view) = bald_elf64_view::Elf64View::parse(data) else {
+        return false;
+    };
+    if view.machine() != bald_elf_types::EM_X86_64 || view.section_count() > 64 {
+        return false;
+    }
+    let Some(entry) = loaded
+        .index
+        .get(path.as_bytes())
+        .filter(|entry| entry.patch.len() <= 1024 && entry.patch_intact())
+    else {
+        return false;
+    };
+    let Some(old) = decode_patch_blob(entry.patch) else {
+        return false;
+    };
+    if old.arch != Arch::X86_64 || old.sechash.len() != view.section_count() {
+        return false;
+    }
+    old.jobs.keys().any(|&section| {
+        matches!(
+            old.check(section),
+            SectionCheck::Hashed | SectionCheck::Output
+        ) && view.section(section.index()).is_some_and(|current| {
+            current.section_type() != bald_elf_types::SHT_NOBITS
+                && old
+                    .sizes
+                    .get(section.index())
+                    .is_some_and(|&size| current.size() != u64::from(size))
+        })
+    })
 }
 
 /// Shape-check one changed object against its cached fingerprint and build

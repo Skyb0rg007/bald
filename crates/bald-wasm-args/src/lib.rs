@@ -3,6 +3,19 @@ use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::build_id;
 use bald_wasm_options::Options;
 use std::path::PathBuf;
+
+fn trim_allowlist(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let padding = |b: &u8| *b == b' ' || b.wrapping_sub(b'\t') <= b'\r' - b'\t';
+    let start = bytes.iter().take_while(|b| padding(b)).count();
+    let end = bytes[start..]
+        .iter()
+        .rposition(|b| !padding(b))
+        .map_or(start, |at| start + at + 1);
+    // Only single-byte ASCII padding is removed, preserving UTF-8 boundaries.
+    &line[start..end]
+}
+
 fn option_key(key: &str) -> &str {
     const GNU: &[&str] = &[
         "--Bsymbolic",
@@ -451,7 +464,7 @@ pub fn parse(
                 });
                 opts.allowed_undefined.extend(
                     text.lines()
-                        .map(str::trim)
+                        .map(trim_allowlist)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned),
                 );

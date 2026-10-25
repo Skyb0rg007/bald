@@ -1,6 +1,6 @@
 //! The symbols a Mach-O image exports through its dyld export trie.
 
-use bald_macho_core::{Def, MachoPlacements, OutSec, OutputMode, matches_symbol_pattern};
+use bald_macho_core::{Def, MachoPlacements, OutSec, OutputMode, matches_compiled_pattern};
 use bald_macho_dyld::Export;
 use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::MachoObject;
@@ -247,10 +247,10 @@ fn filter_exports(
     unexported: Option<&[BytePattern]>,
 ) {
     if let Some(patterns) = exported {
-        exports.retain(|export| matches_symbol_pattern(export.name, patterns));
+        exports.retain(|export| matches_compiled_pattern(export.name, patterns));
     }
     if let Some(patterns) = unexported {
-        exports.retain(|export| !matches_symbol_pattern(export.name, patterns));
+        exports.retain(|export| !matches_compiled_pattern(export.name, patterns));
     }
 }
 
@@ -331,10 +331,10 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
         let bytes = &input.names[*name];
         input
             .exported
-            .is_none_or(|patterns| matches_symbol_pattern(bytes, patterns))
+            .is_none_or(|patterns| matches_compiled_pattern(bytes, patterns))
             && input
                 .unexported
-                .is_none_or(|patterns| !matches_symbol_pattern(bytes, patterns))
+                .is_none_or(|patterns| !matches_compiled_pattern(bytes, patterns))
             && (input.mode.is_dylib_like() || input.dylib_weak_exports.contains(bytes.as_ref()))
     };
     weak.retain(export_kept);
