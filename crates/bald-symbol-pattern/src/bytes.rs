@@ -32,3 +32,15 @@ impl AsRef<[u8]> for BytePattern {
         self.as_bytes()
     }
 }
+
+/// LLVM StringRef list padding: ASCII whitespace, including vertical tab.
+pub fn trim_list_space(mut bytes: &[u8]) -> &[u8] {
+    let space = |byte: &u8| byte.is_ascii_whitespace() || *byte == 0x0b;
+    while bytes.first().is_some_and(space) {
+        bytes = &bytes[1..];
+    }
+    while bytes.last().is_some_and(space) {
+        bytes = &bytes[..bytes.len() - 1];
+    }
+    bytes
+}
