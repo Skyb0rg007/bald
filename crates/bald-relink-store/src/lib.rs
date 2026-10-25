@@ -113,6 +113,20 @@ impl Store {
             })
             .clone()
     }
+    /// Borrow authenticated history for compaction without materializing an
+    /// owned copy. Publications only append to or atomically replace the inode,
+    /// so an authenticated mapped prefix stays immutable while it is written.
+    fn verified_payload<'a>(&'a self, record: &'a Record) -> Option<&'a [u8]> {
+        if let Some(loaded) = record.loaded.get() {
+            return loaded.as_deref();
+        }
+        let loc = record.location;
+        let bytes = self
+            .mapping
+            .as_ref()?
+            .get(loc.offset..loc.offset.checked_add(loc.len)?)?;
+        (hash(bytes) == loc.digest).then_some(bytes)
+    }
     pub fn open(path: &Path, engine: Key) -> Option<Self> {
         let before = identity(path)?;
         let mut file = bald_input_cache_io::open_regular(path, false).ok()?;
@@ -259,21 +273,22 @@ impl Store {
                 {
                     old.location
                 } else {
-                    let loaded;
-                    let bytes = if let Some(bytes) = bytes {
-                        bytes
+                    let (bytes, sealed) = if let Some(bytes) = bytes {
+                        (bytes, None)
                     } else {
-                        loaded = self.load(&key);
-                        let Some(bytes) = loaded.as_ref() else {
+                        let old = old.unwrap();
+                        let Some(bytes) = self.verified_payload(old) else {
                             continue;
                         };
-                        bytes
+                        (bytes, Some(old.location.digest))
                     };
                     out.write_all(bytes)?;
                     let loc = Location {
                         offset,
                         len: bytes.len(),
-                        digest: hash(bytes),
+                        // History was authenticated above (or by its owned
+                        // load). Fresh payloads still need their own seal.
+                        digest: sealed.unwrap_or_else(|| hash(bytes)),
                     };
                     offset += bytes.len();
                     loc
