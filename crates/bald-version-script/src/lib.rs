@@ -191,9 +191,9 @@ impl VersionScript {
     }
     /// Check one file's grammar only: several scripts merge into one, and a
     /// node may inherit from a node of an earlier file, so the checks on
-    /// the nodes as a whole wait for [`Self::parse`] of the merged text.
+    /// frontend policy and node checks wait for the merged script's parse.
     pub fn check_syntax(text: &str) -> bald_error::Result<()> {
-        Self::parse_inner(text, false, false)
+        Self::parse_inner(text, false, true)
             .map(drop)
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
