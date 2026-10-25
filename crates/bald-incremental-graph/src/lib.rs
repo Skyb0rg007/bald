@@ -25,6 +25,24 @@ pub fn identity(origin: &[u8], index: usize) -> Id {
     key[24..].copy_from_slice(&(index as u64).to_le_bytes());
     XxHash3_128::oneshot(&key).to_le_bytes()
 }
+/// Append consecutive node identities, hashing their shared origin once.
+/// Preserve the single-node encoding and avoid batch setup for tiny rows.
+pub fn append_identities(ids: &mut Vec<Id>, origin: &[u8], count: usize) {
+    if count == 0 {
+        return;
+    }
+    if count == 1 {
+        ids.push(identity(origin, 0));
+        return;
+    }
+    let mut key = [0; 32];
+    key[..8].copy_from_slice(&(origin.len() as u64).to_le_bytes());
+    key[8..24].copy_from_slice(&XxHash3_128::oneshot(origin).to_le_bytes());
+    ids.extend((0..count).map(|index| {
+        key[24..].copy_from_slice(&(index as u64).to_le_bytes());
+        XxHash3_128::oneshot(&key).to_le_bytes()
+    }));
+}
 /// Flatten object sections and return each object's starting node offset.
 pub fn section_identities<'a>(
     objects: impl IntoIterator<Item = (&'a [u8], usize)>,
@@ -32,7 +50,7 @@ pub fn section_identities<'a>(
     let mut ids = Vec::new();
     let mut starts = vec![0];
     for (name, sections) in objects {
-        ids.extend((0..sections).map(|section| identity(name, section)));
+        append_identities(&mut ids, name, sections);
         starts.push(ids.len());
     }
     (ids, starts)

@@ -32,7 +32,7 @@ pub fn compute(
         let mut add = |kind: u8, count: usize| {
             let start = ids.len();
             let origin = format!("{}:{kind}", object.name);
-            ids.extend((0..count).map(|i| bald_incremental_graph::identity(origin.as_bytes(), i)));
+            bald_incremental_graph::append_identities(&mut ids, origin.as_bytes(), count);
             start
         };
         positions.push(Positions {

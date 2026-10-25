@@ -249,3 +249,29 @@ fn cold_graphs_walk_disconnected_cycles_and_duplicate_ids() {
     assert_eq!(reused, 0);
     assert!(empty.is_empty());
 }
+
+#[test]
+fn batched_identities_match_scalar_encoding_and_keep_section_offsets() {
+    for length in [0, 1, 15, 16, 17, 31, 32, 64, 256, 4096] {
+        let origin: Vec<_> = (0..length).map(|i| (i * 73 + i / 7) as u8).collect();
+        for count in [0, 1, 2, 63, 64, 65, 4096] {
+            let mut batch = vec![[0xff; 16]];
+            super::append_identities(&mut batch, &origin, count);
+            assert_eq!(batch.len(), count + 1);
+            assert_eq!(batch[0], [0xff; 16]);
+            for index in 0..count {
+                assert_eq!(batch[index + 1], identity(&origin, index));
+            }
+        }
+    }
+    let inputs: [(&[u8], usize); 4] = [(b"a", 0), (b"b", 3), (b"c", 0), (b"b", 2)];
+    let (ids, starts) = super::section_identities(inputs);
+    assert_eq!(starts, [0, 0, 3, 3, 5]);
+    assert_eq!(
+        ids,
+        inputs
+            .into_iter()
+            .flat_map(|(name, count)| (0..count).map(move |i| identity(name, i)))
+            .collect::<Vec<_>>()
+    );
+}
