@@ -6,6 +6,7 @@ use bald_elf_types::{
 };
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_section_init::empty_section;
 use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
 
@@ -301,7 +302,7 @@ pub struct ScriptSecPlan {
 /// has not assigned its provisional size yet. Empty input sections do not count.
 pub fn interpreter_section(
     sections: &[OutputSection],
-    names: &FxHashMap<Vec<u8>, OutputSectionId>,
+    names: &SectionNames,
     plans: &[ScriptSecPlan],
     generated: Option<OutputSectionId>,
 ) -> Option<OutputSectionId> {
@@ -400,11 +401,13 @@ pub struct ReplayOut {
     pub size: u64,
 }
 
-/// Output sections plus the name → index map used to bin into them.
+/// Output-name bindings used by binning and script expressions.
+pub type SectionNames = hashbrown::HashMap<Box<[u8]>, OutputSectionId, rustc_hash::FxBuildHasher>;
+
 #[derive(Clone, Default)]
 pub struct OutSecs {
     pub secs: Vec<OutputSection>,
-    pub by_name: FxHashMap<Vec<u8>, OutputSectionId>,
+    pub by_name: SectionNames,
     pub by_command: FxHashMap<usize, OutputSectionId>,
 }
 
@@ -428,7 +431,7 @@ impl OutSecs {
                 self.secs[index.index()].script_name_primary = earlier;
                 if earlier {
                     self.secs[previous.index()].script_name_primary = false;
-                    self.by_name.insert(name.to_vec(), index);
+                    *self.by_name.get_mut(name).unwrap() = index;
                 }
                 index
             }
@@ -478,16 +481,33 @@ impl OutSecs {
         // leaving the output section that way would misdescribe a table the
         // runtime walks. bfd does the same.
         let sh_type = array_type(name, sh_type);
-        if let Some(&index) = self.by_name.get(name) {
-            if (self.secs[index.index()].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
-                if !lld {
-                    return self.note_class(name, flags, sh_type);
-                }
-                self.secs[index.index()].sh_type = SHT_PROGBITS;
-            }
+        // Ordinary tables favor read-only hits; wide tables amortize entries.
+        if self.by_name.len() < 256
+            && let Some(&index) = self.by_name.get(name)
+            && (self.secs[index.index()].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+        {
             return index;
         }
-        self.insert_sec(name, flags, sh_type)
+        let index = match self.by_name.entry_ref(name) {
+            hashbrown::hash_map::EntryRef::Occupied(entry) => *entry.get(),
+            hashbrown::hash_map::EntryRef::Vacant(entry) => {
+                let index = OutputSectionId::from_usize_unchecked(self.secs.len());
+                self.secs.push(empty_section(
+                    name,
+                    flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),
+                    sh_type,
+                ));
+                entry.insert(index);
+                return index;
+            }
+        };
+        if (self.secs[index.index()].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
+            if !lld {
+                return self.note_class(name, flags, sh_type);
+            }
+            self.secs[index.index()].sh_type = SHT_PROGBITS;
+        }
+        index
     }
 
     /// GNU keeps orphan note payloads apart from ordinary bytes of the same
@@ -522,39 +542,6 @@ impl OutSecs {
             return self.add_unique(name, flags, sh_type);
         }
         self.get_sec(name, flags, sh_type)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn insert_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
-        let index = OutputSectionId::from_usize_unchecked(self.secs.len());
-        self.secs.push(empty_section(
-            name,
-            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),
-            sh_type,
-        ));
-        self.by_name.insert(name.to_vec(), index);
-        index
-    }
-}
-
-fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
-    OutputSection {
-        name: name.into(),
-        flags,
-        sh_type,
-        align: 1,
-        size: 0,
-        entsize: 0,
-        addr: 0,
-        lma: 0,
-        offset: 0,
-        rank: 0,
-        inputs: 0,
-        script_command: None,
-        script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
     }
 }
 

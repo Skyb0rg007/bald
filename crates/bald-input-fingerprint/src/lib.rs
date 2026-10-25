@@ -32,10 +32,9 @@ const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 /// never returns it, so it matches no file.
 pub const UNKNOWN_CONTENT_HASH: u64 = 0;
 
-/// A content hash for proving bytes unchanged: XXH3-128 folded to 64 bits.
-/// A same-size input whose timestamp moved counts as unchanged on this hash
-/// alone, so it must not collide on structured edits; the multiply-xor lanes
-/// it replaced cancelled two flips of one word's top bit.
+/// Unchanged-byte proof: XXH3-128 folded to 64 bits. Timestamp churn relies
+/// on this hash alone; the previous multiply-xor lanes cancelled paired
+/// high-bit edits.
 pub fn probe_hash(bytes: &[u8]) -> u64 {
     let wide = twox_hash::XxHash3_128::oneshot(bytes);
     let folded = (wide as u64) ^ ((wide >> 64) as u64);
@@ -86,11 +85,9 @@ fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
     })
 }
 
-/// Bytes from a riscv64 relocation's offset that linking reads or writes in
-/// an allocated section. Unlike x86-64, nothing reaches outside the
-/// relocated instruction (or, for a call, the `auipc+jalr` pair) — relaxing
-/// decides from relocations and addresses, and rewrites or deletes only
-/// those bytes — so the window is exact. ALIGN is sized by its addend.
+/// Allocated RISC-V windows cover exactly the relocated instruction or
+/// `auipc+jalr` pair. Relaxation rewrites/deletes only those bytes; ALIGN
+/// covers the NOP run sized by its addend.
 fn riscv_alloc_width(rtype: u32) -> Option<usize> {
     Some(match rtype {
         R_RISCV_RELAX => 0,
@@ -122,14 +119,10 @@ fn riscv_alloc_width(rtype: u32) -> Option<usize> {
     })
 }
 
-/// The section bytes a patch restores from the old output rather than copies
-/// from the new input, sorted by start. In allocated sections relaxation may
-/// rewrite bytes around a relocated field, so each relocation gets
-/// `win_range`; a riscv64 `R_RISCV_ALIGN` covers its whole NOP run, which
-/// relaxation may shorten. Every byte riscv64 relaxation deletes or rewrites
-/// therefore lies in a window. Nothing relaxes non-allocated (debug)
-/// sections: there the linker writes only the field, so a source MD5 or line
-/// number next to it can still change without forcing a full link.
+/// Sorted old-output ranges retained instead of new input. Allocated
+/// relocations use `win_range`; RISC-V ALIGN covers its full NOP run,
+/// including deletions. Nonallocated relocations retain only their written
+/// field, so adjacent MD5/line bytes can change without a full link.
 pub fn relocation_windows(
     arch: Arch,
     records: &[u8],
@@ -479,11 +472,10 @@ fn section_name_or_empty<'a>(view: Elf64View<'a>, section: SectionHeader<'a>) ->
     view.section_name(section).unwrap_or(b"")
 }
 
-/// Checked zero-copy section walk (no ObjectFile). Returns `None` on anything
-/// malformed, or on an input the fixed-slot patch model cannot handle. The
-/// cached architecture is compared explicitly before any patch judgment.
+/// Checked zero-copy section walk. Malformed or unpatchable inputs decline;
+/// the cached architecture is compared before any patch judgment.
 pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
-    fingerprint_keeping(data, true, None, &[])
+    fingerprint_keeping(data, true, None, &[], None)
 }
 
 /// A fingerprint for the cache, which needs decoded CREL records only for
@@ -497,7 +489,17 @@ pub fn fingerprint_for_cache(
     placed: &dyn Fn(usize) -> bool,
     opaque: &[SectionId],
 ) -> Option<Fingerprint> {
-    fingerprint_keeping(data, incremental, (!incremental).then_some(placed), opaque)
+    let placed = (!incremental).then_some(placed);
+    fingerprint_keeping(data, incremental, placed, opaque, None)
+}
+
+/// Skip selected body hashes; callers must compare these bytes with a proved
+/// output. Structural and relocation-window proofs remain complete.
+pub fn fingerprint_for_patch(
+    data: &[u8],
+    output_compared: &dyn Fn(usize) -> bool,
+) -> Option<Fingerprint> {
+    fingerprint_keeping(data, true, None, &[], Some(output_compared))
 }
 
 /// Cross-object size dependencies survive even when an object's patch
@@ -536,6 +538,7 @@ fn fingerprint_keeping(
     keep_decoded: bool,
     placed: Option<&dyn Fn(usize) -> bool>,
     opaque: &[SectionId],
+    output_compared: Option<&dyn Fn(usize) -> bool>,
 ) -> Option<Fingerprint> {
     let view = Elf64View::parse(data).ok()?;
     let arch = Arch::from_machine(view.machine())?;
@@ -687,7 +690,7 @@ fn fingerprint_keeping(
                 .is_err()
             && !(arch == Arch::Ppc64 && name == b".opd");
         let debug = name.starts_with(b".debug_") || name.starts_with(b".zdebug_");
-        let check = match placed {
+        let mut check = match placed {
             None => SectionCheck::Hashed,
             Some(placed) if eligible && placed(i) => SectionCheck::Output,
             Some(_) if eligible && comdat[i] && !debug => SectionCheck::Ignored,
@@ -700,6 +703,9 @@ fn fingerprint_keeping(
             }
             Some(_) => SectionCheck::Hashed,
         };
+        if output_compared.is_some_and(|compare| compare(i)) {
+            check = SectionCheck::Output;
+        }
         let compared = matches!(check, SectionCheck::Output | SectionCheck::Ignored);
         let sechash = if section.body.len == 0 || compared {
             0

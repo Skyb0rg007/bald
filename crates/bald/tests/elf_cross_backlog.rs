@@ -85,16 +85,18 @@ fn riscv_attributes_segment_survives_binutils_rewrites() {
         "start.s",
         ".globl _start\n_start: li a0,42; li a7,93; ecall\n",
     );
+    let has_attributes = |headers: &str| {
+        headers.lines().any(|line| {
+            matches!(
+                line.split_whitespace().next(),
+                Some("RISCV_ATTRIBUT" | "RISCV_ATTRIBUTES" | "ATTRIBUTES")
+            )
+        })
+    };
     for flags in [&[][..], &["-pie"][..]] {
         let exe = t.ok("exe", flags, &[&obj]);
         let headers = readelf_stdout(&["-Wl"], &exe);
-        assert!(
-            headers.lines().any(|line| matches!(
-                line.split_whitespace().next(),
-                Some("RISCV_ATTRIBUT" | "RISCV_ATTRIBUTES" | "ATTRIBUTES")
-            )),
-            "{headers}"
-        );
+        assert!(has_attributes(&headers), "{headers}");
         for tool in ["riscv64-linux-gnu-strip", "riscv64-linux-gnu-objcopy"] {
             if available(tool) {
                 let copied = t.path("rewritten");
@@ -111,7 +113,7 @@ fn riscv_attributes_segment_survives_binutils_rewrites() {
         }
     }
     let partial = t.ok("partial.o", &["-r"], &[&obj]);
-    assert!(!readelf_stdout(&["-Wl"], &partial).contains("RISCV_ATTRIBUT"));
+    assert!(!has_attributes(&readelf_stdout(&["-Wl"], &partial)));
 }
 
 #[test]

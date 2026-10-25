@@ -176,32 +176,68 @@ impl Token<'_> {
     }
 }
 
+// LLVM's DEF lexer treats VT as a separator and FF as identity content.
+const fn separator(byte: u8, gnu: bool) -> bool {
+    if gnu {
+        byte.is_ascii_whitespace()
+    } else {
+        matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0b)
+    }
+}
+
+const WORD_END: [[bool; 256]; 2] = {
+    let mut table = [[false; 256]; 2];
+    let mut frontend = 0;
+    while frontend < 2 {
+        let mut byte = 0;
+        while byte < 256 {
+            table[frontend][byte] =
+                separator(byte as u8, frontend == 1) || matches!(byte as u8, b'=' | b',' | b';');
+            byte += 1;
+        }
+        frontend += 1;
+    }
+    table
+};
+type LexedLine<'a> = (Vec<(usize, Token<'a>)>, usize, usize);
+
 fn lex_line<'a>(
     source: &str,
-    line_number: usize,
+    mut line_number: usize,
     line: &'a str,
     gnu: bool,
-) -> Result<Vec<Token<'a>>> {
+) -> Result<LexedLine<'a>> {
     let bytes = line.as_bytes();
     let mut tokens = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
-        if bytes[at].is_ascii_whitespace() {
+        if bytes[at] == b'\n' {
+            line_number += 1;
+            at += 1;
+            break;
+        }
+        if separator(bytes[at], gnu) || bytes[at] == 0x0c {
             at += 1;
             continue;
         }
         match bytes[at] {
-            b';' => break,
+            b';' => {
+                at = line[at..].find('\n').map_or(bytes.len(), |n| {
+                    line_number += 1;
+                    at + n + 1
+                });
+                break;
+            }
             b'=' if bytes.get(at + 1) == Some(&b'=') => {
-                tokens.push(Token::EqualEqual);
+                tokens.push((line_number, Token::EqualEqual));
                 at += 2;
             }
             b'=' => {
-                tokens.push(Token::Equal);
+                tokens.push((line_number, Token::Equal));
                 at += 1;
             }
             b',' => {
-                tokens.push(Token::Comma);
+                tokens.push((line_number, Token::Comma));
                 at += 1;
             }
             quote @ b'"' | quote @ b'\'' if quote == b'"' || gnu => {
@@ -213,28 +249,32 @@ fn lex_line<'a>(
                 if at == bytes.len() {
                     bail!("{source}:{line_number}: unterminated quoted identifier");
                 }
-                tokens.push(Token::Word {
-                    text: &line[start..at],
-                    quoted: true,
-                });
+                tokens.push((
+                    line_number,
+                    Token::Word {
+                        text: &line[start..at],
+                        quoted: true,
+                    },
+                ));
+                line_number += bytes[start..at].iter().filter(|&&b| b == b'\n').count();
                 at += 1;
             }
             _ => {
                 let start = at;
-                while at < bytes.len()
-                    && !bytes[at].is_ascii_whitespace()
-                    && !matches!(bytes[at], b'=' | b',' | b';')
-                {
+                while at < bytes.len() && !WORD_END[usize::from(gnu)][bytes[at] as usize] {
                     at += 1;
                 }
-                tokens.push(Token::Word {
-                    text: &line[start..at],
-                    quoted: false,
-                });
+                tokens.push((
+                    line_number,
+                    Token::Word {
+                        text: &line[start..at],
+                        quoted: false,
+                    },
+                ));
             }
         }
     }
-    Ok(tokens)
+    Ok((tokens, at, line_number))
 }
 
 /// Whether `token` is `keyword`. Statement keywords are case sensitive in
@@ -444,7 +484,7 @@ fn export_spec(
     if public.contains(',') || public.contains('=') {
         bail!("{source}:{line}: export name contains a reserved delimiter");
     }
-    let mut out = public.to_string();
+    let mut out;
     *at += 1;
     if matches!(token(*at), Some(Token::Equal)) {
         *at += 1;
@@ -460,9 +500,13 @@ fn export_spec(
         if target.contains('.') && (target.starts_with('.') || target.ends_with('.')) {
             bail!("{source}:{line}: export forwarder has an empty module or symbol");
         }
+        out = String::with_capacity(public.len() + 1 + target.len());
+        out.push_str(public);
         out.push('=');
         out.push_str(target);
         *at += 1;
+    } else {
+        out = public.to_owned();
     }
     let mut ordinal = None;
     let mut attributes = Vec::new();
@@ -716,10 +760,14 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
                 // name optional.
                 Some(_) if gnu && is_keyword(&tokens[1], "BASE") => None,
                 Some((name, _)) if !name.is_empty() => Some(name.to_string()),
-                Some(_) => bail!("{source}:{line_number}: module name is empty"),
+                Some(_) if gnu => bail!("{source}:{line_number}: module name is empty"),
+                Some(_) => None,
                 None => None,
             };
-            let mut at = usize::from(name.is_some()) + 1;
+            let mut at = usize::from(
+                tokens.get(1).and_then(Token::word).is_some()
+                    && !(gnu && is_keyword(&tokens[1], "BASE")),
+            ) + 1;
             if at < tokens.len() {
                 if !is_keyword(&tokens[at], "BASE") {
                     return Err(bald_error::unsupported(format!(
@@ -741,7 +789,10 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
                     bail!("{source}:{line_number}: unexpected tokens after image base");
                 }
             }
-            if let Some(name) = name {
+            if !gnu {
+                result.name = name;
+                result.library = is_keyword(&tokens[0], "LIBRARY");
+            } else if let Some(name) = name {
                 if let Some(previous) = &result.name
                     && previous != &name
                 {

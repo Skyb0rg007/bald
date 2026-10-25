@@ -7,9 +7,9 @@ use bald_input_name::NameHashContext;
 use bald_input_types::GlobalId;
 use bald_layout_assign_symbols::prep::{GlobalPrep, GlobalPrepRequest, prepare_globals};
 use bald_layout_merge_types::OutputSectionId;
+use bald_layout_script_types::SectionNames;
 use bald_layout_types::{IpltSlotId, TlsInfo};
 use bald_resolve_types::{Definition, Global, TLS_COMMON};
-use rustc_hash::FxHashMap;
 use std::{hint::black_box, time::Instant};
 
 mod fixtures;
@@ -211,10 +211,10 @@ fn main() {
         );
         return;
     }
-    let mut by_name: FxHashMap<_, _> = sections
+    let mut by_name: SectionNames = sections
         .iter()
         .enumerate()
-        .map(|(i, s)| (s.name.to_vec(), OutputSectionId::from_usize_unchecked(i)))
+        .map(|(i, s)| (s.name.clone(), OutputSectionId::from_usize_unchecked(i)))
         .collect();
     let bss = sections
         .iter()
@@ -229,7 +229,7 @@ fn main() {
             sections[id.index()].size = 128;
         }
         if let Some(id) = bss {
-            by_name.insert(b".bss".to_vec(), id);
+            by_name.insert(b".bss".as_slice().into(), id);
         }
     }
     let keys = NameHashContext::default();

@@ -8,6 +8,7 @@ use bald_macho_dyld::Export;
 use bald_macho_exports::ExportInputs;
 use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_state::StateView;
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const KIND_THREAD_LOCAL: u64 = 0x01;
@@ -19,8 +20,8 @@ pub struct Request<'a> {
     pub trie: &'a [u8],
     pub mini: &'a Mini,
     pub state: &'a StateView<'a>,
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub exported: Option<&'a [BytePattern]>,
+    pub unexported: Option<&'a [BytePattern]>,
     /// `-alias` pairs, (real name, alias).
     pub aliases: &'a [(String, String)],
     pub base: u64,

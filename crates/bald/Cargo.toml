@@ -25,6 +25,7 @@ bald-native-process = { path = "../bald-native-process" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 
 [dev-dependencies]
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 serde_json = "1"
 bald-pe-incr-provider-facts = { path = "../bald-pe-incr-provider-facts" }

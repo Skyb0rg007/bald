@@ -37,6 +37,12 @@ fn symbol_patterns_match_raw_names() {
     assert!(matches_symbol_pattern(b"_prefix\xff", &patterns));
     assert!(!matches_symbol_pattern(b"_exact_suffix", &patterns));
     assert!(!matches_symbol_pattern(b"\xff", &[String::new()]));
+    assert!(matches_symbol_pattern(b"_raw\xff", &[b"_raw\xff".to_vec()]));
+    assert!(matches_symbol_pattern(
+        b"_raw\xfftail",
+        &[b"_raw\xff*".to_vec()]
+    ));
+    assert!(!matches_symbol_pattern(b"_raw", &[b"_raw\xff".to_vec()]));
 }
 
 #[test]

@@ -72,11 +72,13 @@ class Search(Audit):
         # Suppressed missing libraries must never be opened.
         self.selected([self.entry, library], ['/defaultlib:nonexistent', '/nodefaultlib:nonexistent'], 51)
 
-    def test_f71_case_sensitive_host_preserves_directive_spelling(self):
+    def test_f71_host_case_folding_controls_directive_spelling(self):
         library = self.library('libs', 51)
+        case_sensitive = not library.with_name('CHOICE.lib').exists()
         for suppression in ['choice', 'CHOICE']:
             directive = self.obj('suppress', f'.section .drectve,"yn"\n.ascii " /nodefaultlib:{suppression} /defaultlib:choice"\n', 'x86_64-windows-msvc')
-            self.selected([self.entry, directive], ['/libpath:'+str(library.parent)], 51, success=suppression == 'CHOICE')
+            self.selected([self.entry, directive], ['/libpath:'+str(library.parent)], 51,
+                          success=case_sensitive and suppression == 'CHOICE')
 
     def test_f71_existing_mixed_case_library_is_resolved_before_folding(self):
         library = self.library('MixedDir', 82, 'Mixed')

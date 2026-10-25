@@ -8,6 +8,7 @@ use bald_macho_core::{Def, MachoOpts, OutputMode, matches_symbol_pattern};
 use bald_macho_ids::DylibOrdinal;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable};
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(crate) struct Request<'a> {
@@ -53,7 +54,7 @@ pub(crate) fn plan<'a>(
                 .get(&canonical(id))
                 .is_some_and(|ordinal| ordinal.raw() > 0)
     };
-    let plain = |patterns: Option<&'a [String]>| {
+    let plain = |patterns: Option<&'a [BytePattern]>| {
         (patterns.into_iter().flatten())
             .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
     };
@@ -70,11 +71,11 @@ pub(crate) fn plan<'a>(
             _ => bail!("undefined symbol {name}, referenced from -reexported_symbols_list"),
         }
     }
-    let listed = (opts.undefined.iter())
-        .chain(plain(opts.exported_symbols))
-        .chain(plain(reexported));
+    let listed = (opts.undefined.iter().map(String::as_bytes))
+        .chain(plain(opts.exported_symbols).map(BytePattern::as_bytes))
+        .chain(plain(reexported).map(BytePattern::as_bytes));
     for name in listed {
-        if let Some(id) = names.find(name.as_bytes()).filter(from_dylib) {
+        if let Some(id) = names.find(name).filter(from_dylib) {
             imports.insert(canonical(&id));
         }
     }

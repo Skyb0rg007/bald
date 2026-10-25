@@ -17,6 +17,7 @@ use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_types::{INDIRECT_SYMBOL_LOCAL, N_EXT, N_WEAK_DEF};
 use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 
@@ -44,8 +45,8 @@ pub struct EmitSymbolOptions<'a> {
     pub discard_locals: bool,
     pub debug_map: bool,
     pub ast_paths: &'a [String],
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub exported: Option<&'a [BytePattern]>,
+    pub unexported: Option<&'a [BytePattern]>,
     pub aliases: &'a [(String, String)],
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,

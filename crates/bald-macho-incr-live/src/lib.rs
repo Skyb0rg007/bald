@@ -1,6 +1,7 @@
 //! Which of a patch's changed objects' atoms are live, as the full link
 //! found them, and the keys that match an atom to its recorded self.
 
+use bald_symbol_pattern::bytes::BytePattern;
 pub mod imports;
 pub mod match_atoms;
 pub mod placement;
@@ -86,7 +87,7 @@ pub fn live_atoms(
     old: &[usize],
     dead_strip: bool,
     keep_all_globals: bool,
-    (exported, unexported): (Option<&[String]>, Option<&[String]>),
+    (exported, unexported): (Option<&[BytePattern]>, Option<&[BytePattern]>),
     weak: &FxHashSet<NameId>,
 ) -> Vec<Vec<bool>> {
     if !dead_strip {

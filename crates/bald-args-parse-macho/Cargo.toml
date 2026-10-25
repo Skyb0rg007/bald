@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-lld-lto-options = { path = "../bald-lld-lto-options" }
 anyhow.workspace = true
 bald-args-macho = { path = "../bald-args-macho" }

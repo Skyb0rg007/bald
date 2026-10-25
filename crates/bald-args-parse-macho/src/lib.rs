@@ -243,25 +243,28 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.macho.sectcreate.push((seg, sect, bytes));
         }
         "-exported_symbols_list" => {
-            let names = read_name_list(state.common, arg, next(arg)?, 9)?;
-            state.macho.exported_symbols = Some(names);
+            let names = read_symbol_list(state.common, arg, next(arg)?, 9)?;
+            state
+                .macho
+                .exported_symbols
+                .get_or_insert_default()
+                .extend(names);
         }
         // The names that must not be external.
         "-unexported_symbols_list" => {
-            let names = read_name_list(state.common, arg, next(arg)?, 11)?;
-            state.macho.unexported_symbols = Some(names);
+            let names = read_symbol_list(state.common, arg, next(arg)?, 11)?;
+            state
+                .macho
+                .unexported_symbols
+                .get_or_insert_default()
+                .extend(names);
         }
         // Symbol layout order. Each line names a symbol, optionally prefixed
         // with an architecture and/or the object it came from
         // (`arm64:foo.o:_main`); bald keys on the symbol alone.
         "-order_file" => {
             let names = read_name_list(state.common, arg, next(arg)?, 13)?;
-            let arch = state.macho.arch.as_deref();
-            state.macho.order_file = Some(
-                (names.iter())
-                    .filter_map(|line| order_file_symbol(line, arch))
-                    .collect(),
-            );
+            state.macho.order_file = Some(names);
         }
         "-no_fixup_chains" => state.macho.fixup_chains = Some(false),
         "-fixup_chains" => state.macho.fixup_chains = Some(true),
@@ -269,10 +272,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-rpath" | "--rpath" => state.common.rpath.push(next(arg)?.to_string()),
         // One name at a time, the same lists as the `_list` files.
         "-exported_symbol" => {
-            (state.macho.exported_symbols.get_or_insert_default()).push(next(arg)?.to_string())
+            (state.macho.exported_symbols.get_or_insert_default()).push(next(arg)?.into())
         }
         "-unexported_symbol" => {
-            (state.macho.unexported_symbols.get_or_insert_default()).push(next(arg)?.to_string())
+            (state.macho.unexported_symbols.get_or_insert_default()).push(next(arg)?.into())
         }
         // The pre-LC_BUILD_VERSION spellings of the deployment target,
         // which clang's Darwin driver passes when it does not know the
@@ -409,41 +412,31 @@ fn read_name_list(
     common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(text.as_bytes());
     Ok(text
         .lines()
-        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .map(|l| l.split('#').next().unwrap_or("").trim_ascii())
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect())
 }
 
-/// The symbol an order-file line names, as ld64.lld reads it: an
-/// architecture prefix (`arm64:`) drops the line for any other `-arch`, and
-/// an object prefix (`foo.o:`, `libx.a(foo.o):`) is skipped. Only those
-/// prefixes are, so a colon in a name like `-[Foo setBar:]` stays.
-fn order_file_symbol(line: &str, arch: Option<&str>) -> Option<String> {
-    // The CPU type each architecture name selects.
-    fn cpu(name: &str) -> Option<&str> {
-        match name {
-            "arm64" | "arm64e" => Some("arm64"),
-            "x86_64" | "x86_64h" => Some("x86_64"),
-            "ppc" | "ppc64" | "i386" | "armv7" => Some(name),
-            _ => None,
-        }
-    }
-    let mut line = line.trim();
-    if let Some((prefix, rest)) = line.split_once(':')
-        && let Some(prefix) = cpu(prefix)
-    {
-        if arch.is_some_and(|arch| cpu(arch).unwrap_or(arch) != prefix) {
-            return None;
-        }
-        line = rest;
-    }
-    for end in [".o:", ".o):"] {
-        if let Some(at) = line.find(end) {
-            line = &line[at + end.len()..];
-            break;
-        }
-    }
-    let symbol = line.trim();
-    (!symbol.is_empty()).then(|| symbol.to_string())
+fn read_symbol_list(
+    common: &mut CommonState,
+    flag: &str,
+    file: &str,
+    rotate: u32,
+) -> Result<Vec<bald_symbol_pattern::bytes::BytePattern>> {
+    let path = PathBuf::from(file);
+    common.aux_files.push(path.clone());
+    let bytes = std::fs::read(&path).with_context(|| format!("cannot read {flag} {file}"))?;
+    common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(&bytes);
+    Ok(bytes
+        .split(|&b| b == b'\n')
+        .filter_map(|line| {
+            let name = line
+                .split(|&b| b == b'#')
+                .next()
+                .unwrap_or_default()
+                .trim_ascii();
+            (!name.is_empty()).then(|| bald_symbol_pattern::bytes::BytePattern::new(name.to_vec()))
+        })
+        .collect())
 }

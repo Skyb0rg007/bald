@@ -53,6 +53,24 @@ def summarize(rows):
     return result
 
 
+def round_orders(roles, rounds, rng):
+    """Williams blocks balance positions and within-round predecessor pairs."""
+    count = len(roles)
+    base = [0]
+    for step in range(1, count):
+        base.append((step + 1) // 2 if step % 2 else count - step // 2)
+    orders = []
+    while len(orders) < rounds:
+        labels = rng.sample(roles, count)
+        block = [[labels[(value + shift) % count] for value in base]
+                 for shift in range(count)]
+        if count % 2:
+            block += [row[::-1] for row in block]
+        rng.shuffle(block)
+        orders.extend(block)
+    return orders[:rounds]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bald", type=Path, required=True)
@@ -85,7 +103,7 @@ def main():
     cold_env = dict(env, BALD_CACHE="0")
     for name, size, value in [("base", args.bytes, 1), ("body", args.bytes, 2),
                               ("resize", args.bytes + 16, 3)]:
-        (work / f"{name}.s").write_text(f".data\n.local payload\npayload:\n.rept {args.relocations}\n.quad entry\n.endr\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
+        (work / f"{name}.s").write_text(f".data\n.local payload\npayload:\n.rept {args.relocations}\n.quad entry\n.endr\n.fill {32 if args.relocations else 0},1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
         checked([args.clang, "-target", "x86_64-linux-gnu", "-c", f"{name}.s", "-o", f"{name}.o"], work)
     (work / "entry.s").write_text(".text\n.globl entry\nentry: ret\n.section .note.GNU-stack,\"\",@progbits\n")
     checked([args.clang, "-target", "x86_64-linux-gnu", "-c", "entry.s", "-o", "entry.o"], work)
@@ -130,16 +148,14 @@ def main():
             probes[f"{label}/{case}"] = checked([*probe_command, "--stats"], work, env)
         modes = ["incremental", "cold"] + (["cold-cache"] if args.cold_cache else [])
         schedule = [(label, mode) for label in binaries for mode in modes]
-        rng.shuffle(schedule)
-        for pair in range(args.rounds):
-            offset = pair % len(schedule)
-            order = schedule[offset:] + schedule[:offset]
+        for pair, order in enumerate(round_orders(schedule, args.rounds, rng)):
             outputs, hashes = [], []
-            for label, mode in order:
+            for position, (label, mode) in enumerate(order):
                 run_command = [str(binaries[label]), *command[1:]]
                 input_hash = stage(case, run_command)
                 if mode == "cold-cache":
                     clear_cache()
+                age_ms = (time.time_ns() - max((work / p).stat().st_ctime_ns for p in inputs)) / 1e6
                 before = resource.getrusage(resource.RUSAGE_CHILDREN)
                 start = time.perf_counter_ns()
                 checked(run_command, work, cold_env if mode == "cold" else env)
@@ -149,7 +165,9 @@ def main():
                 output_hash = digest(work / "out")
                 outputs.append(output_hash)
                 hashes.append(input_hash)
-                rows.append(dict(case=case, binary=label, pair=pair, mode=mode, wall_ms=wall, cpu_ms=cpu,
+                rows.append(dict(case=case, binary=label, pair=pair, position=position, input_age_ms=age_ms, mode=mode, wall_ms=wall, cpu_ms=cpu,
+                                 minor_faults=after.ru_minflt - before.ru_minflt,
+                                 major_faults=after.ru_majflt - before.ru_majflt,
                                  input_sha256=input_hash, output_sha256=output_hash))
             if len(set(outputs)) != 1 or len(set(hashes)) != 1:
                 raise RuntimeError(f"{case}: incremental and cold inputs/outputs differ")
@@ -158,7 +176,7 @@ def main():
         raise RuntimeError("A linker binary changed during measurement")
     report = dict(binaries=identities, command=command,
                   rounds=args.rounds, objects=args.objects, bytes=args.bytes, threads=args.threads, relocations=args.relocations, cold_cache=args.cold_cache, settle_ms=args.settle_ms, affinity=sorted(os.sched_getaffinity(0)),
-                  protocol="warm inputs; reused output; no fork; seed outside timing; balanced pairs; median bootstrap; intervals unadjusted across cases",
+                  protocol="warm inputs; reused output; no fork; seed outside timing; Williams order blocks; median bootstrap; intervals unadjusted across cases",
                   probes=probes, rows=rows, summary=summarize(rows))
     args.json.write_text(json.dumps(report, indent=2) + "\n")
     for row in report["summary"]:

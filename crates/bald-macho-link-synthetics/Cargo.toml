@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-macho-types = { path = "../bald-macho-types" }
