@@ -160,6 +160,12 @@ fn accumulation_matches_original_for_varied_tables_and_relocation_orders() {
             let len = bytes.len().saturating_sub(next(4));
             bytes.truncate(len);
         }
+        if case % 13 == 0 {
+            relocations.push(u64::MAX); // fail after every valid descriptor
+        }
+        if case % 3 != 0 {
+            relocations.sort_unstable();
+        }
         let mut expected_bytes = bytes.clone();
         let mut expected_relocs = relocations.clone();
         let expected = original(&mut expected_bytes, be, &mut expected_relocs);
