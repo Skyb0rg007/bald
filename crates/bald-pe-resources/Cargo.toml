@@ -30,3 +30,7 @@ harness = false
 [[bench]]
 name = "merge"
 harness = false
+
+[[bench]]
+name = "manifest"
+harness = false

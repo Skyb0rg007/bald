@@ -94,6 +94,7 @@ fn geometry_fixed(
         return false;
     };
     let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
+    let mut previous = usize::MAX;
     object
         .symbols
         .iter()
@@ -110,6 +111,11 @@ fn geometry_fixed(
                 return true;
             }
             let si = s.section_number as usize - 1;
+            // A successful section proof also covers its following symbols.
+            if previous == si {
+                return true;
+            }
+            previous = si;
             let Some(key) = keys.get(si) else {
                 return false;
             };
@@ -865,3 +871,6 @@ fn rewrite(
     image.write(headers.optional - 8, &count.to_le_bytes())?;
     Ok(())
 }
+
+#[cfg(test)]
+mod geometry_tests;

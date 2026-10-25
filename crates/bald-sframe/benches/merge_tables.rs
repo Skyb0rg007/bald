@@ -56,22 +56,34 @@ fn main() {
     let counts = match case {
         "single" => vec![1],
         "small" => vec![16],
-        "many" => vec![256; 256],
+        "many" | "many-reversed" | "many-shuffled" | "many-late" | "many-sparse"
+        | "many-repeat" | "many-big-endian" | "many-no-relocs" => vec![256; 256],
         "uneven" => vec![1, 32_768, 16, 32_751],
         _ => vec![65_536],
     };
-    let be = case == "big-endian";
+    let be = case.ends_with("big-endian");
     let (input, mut offsets) = fixture(&counts, be);
     match case {
-        "reversed" => offsets.reverse(),
-        "shuffled" => {
+        "reversed" | "many-reversed" => offsets.reverse(),
+        "shuffled" | "many-shuffled" => {
             let mut seed = 0x12345678u64;
             for i in (1..offsets.len()).rev() {
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
                 offsets.swap(i, seed as usize % (i + 1));
             }
         }
-        "no-relocs" => offsets.clear(),
+        "no-relocs" | "many-no-relocs" => offsets.clear(),
+        "many-late" => {
+            let len = offsets.len();
+            offsets.swap(len - 2, len - 1);
+        }
+        "many-sparse" => offsets = offsets.into_iter().step_by(4096).collect(),
+        "many-repeat" => {
+            offsets = offsets
+                .into_iter()
+                .flat_map(|r| [r, r + 1, r + 19])
+                .collect()
+        }
         _ => {}
     }
     let mut elapsed = Duration::ZERO;

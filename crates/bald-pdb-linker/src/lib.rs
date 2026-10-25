@@ -264,13 +264,21 @@ pub fn command_line<S: AsRef<str>>(args: &[S]) -> String {
         if !out.is_empty() {
             out.push(' ');
         }
-        let quoted = arg.contains([' ', '"']);
-        if quoted {
+        if memchr::memchr2(b' ', b'"', arg.as_bytes()).is_some() {
             out.push('"');
-        }
-        out.push_str(&arg.replace('"', "\"\""));
-        if quoted {
+            // Reserve the original bytes before doubling quotes directly into
+            // the result, so quote-dense arguments need only bounded growth.
+            out.reserve(arg.len());
+            let mut rest = arg;
+            while let Some((before, after)) = rest.split_once('"') {
+                out.push_str(before);
+                out.push_str("\"\"");
+                rest = after;
+            }
+            out.push_str(rest);
             out.push('"');
+        } else {
+            out.push_str(arg);
         }
     }
     out

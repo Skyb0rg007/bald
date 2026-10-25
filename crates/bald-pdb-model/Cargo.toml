@@ -24,3 +24,15 @@ harness = false
 [[bench]]
 name = "info"
 harness = false
+
+[[bench]]
+name = "heap_info"
+harness = false
+
+[[bench]]
+name = "virtual_name"
+harness = false
+
+[[bench]]
+name = "virtual_names"
+harness = false

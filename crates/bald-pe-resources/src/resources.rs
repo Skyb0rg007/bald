@@ -213,14 +213,25 @@ fn merge_manifests(
 /// The manifest the linker generates: UAC settings, then each
 /// `/MANIFESTDEPENDENCY` from the command line and the objects' directives.
 pub fn default_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<String> {
-    let mut xml = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">",
-    );
+    let header = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">";
+    let trust = [
+        "<trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=",
+        &opts.manifest_level,
+        " uiAccess=",
+        &opts.manifest_ui_access,
+        "/></requestedPrivileges></security></trustInfo>",
+    ];
+    let trust_len = if opts.manifest_uac {
+        trust.iter().map(|part| part.len()).sum()
+    } else {
+        0
+    };
+    let mut xml = String::with_capacity(header.len() + trust_len + "</assembly>".len());
+    xml.push_str(header);
     if opts.manifest_uac {
-        xml.push_str(&format!(
-            "<trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level={} uiAccess={}/></requestedPrivileges></security></trustInfo>",
-            opts.manifest_level, opts.manifest_ui_access
-        ));
+        for part in trust {
+            xml.push_str(part);
+        }
     }
     let directives = objects
         .iter()

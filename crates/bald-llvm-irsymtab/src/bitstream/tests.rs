@@ -152,3 +152,46 @@ fn byte_reads_match_bit_recurrence_and_error_positions() {
     );
     assert_eq!(cursor.bit, usize::MAX);
 }
+
+#[test]
+fn identification_preserves_low_bytes_of_wide_operands() {
+    let values = [0, 255, 256, 511, u64::MAX];
+    for abbreviated in [false, true] {
+        let mut records = Writer::default();
+        // Ignore a non-string record before the producer string.
+        records.bits(3, 3);
+        records.vbr(2, 6);
+        records.vbr(1, 6);
+        records.vbr(u64::MAX, 6);
+        if abbreviated {
+            records.bits(2, 3); // [literal 1, array, fixed 64].
+            records.vbr(3, 5);
+            records.bits(1, 1);
+            records.vbr(1, 8);
+            records.bits(0, 1);
+            records.bits(3, 3);
+            records.bits(0, 1);
+            records.bits(1, 3);
+            records.vbr(64, 5);
+            records.bits(4, 3);
+        } else {
+            records.bits(3, 3);
+            records.vbr(1, 6);
+        }
+        records.vbr(values.len() as u64, 6);
+        for value in values {
+            if abbreviated {
+                records.bits(value, 64);
+            } else {
+                records.vbr(value, 6);
+            }
+        }
+        records.end();
+        let mut file = Writer::bitcode();
+        file.block(13, &records.bytes);
+        assert_eq!(
+            identification(&file.bytes).unwrap(),
+            Some(vec![0, 255, 0, 255, 255])
+        );
+    }
+}

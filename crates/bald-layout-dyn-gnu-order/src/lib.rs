@@ -138,15 +138,16 @@ pub fn order(tables: DynsymTables<'_>, gnu_hash_emitted: bool, sysv_hash_emitted
 fn permute<T: Copy + Send + Sync>(table: &mut Vec<T>, start: usize, entries: &[u32]) {
     let old = &*table;
     let mut new = Vec::new();
-    (0..old.len())
-        .into_par_iter()
-        .with_min_len(4096)
-        .map(
-            |i| match i.checked_sub(start).and_then(|k| entries.get(k)) {
-                Some(&position) => old[start + position as usize],
-                None => old[i],
-            },
+    old[..start]
+        .par_iter()
+        .copied()
+        .chain(
+            entries
+                .par_iter()
+                .map(|&position| old[start + position as usize]),
         )
+        .chain(old[start + entries.len()..].par_iter().copied())
+        .with_min_len(4096)
         .collect_into_vec(&mut new);
     *table = new;
 }
@@ -239,6 +240,23 @@ fn bucket_order(buckets: &[u32], nbucket: u32) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn permutation_preserves_prefixes_suffixes_and_chunk_boundaries() {
+        for length in [0usize, 1, 7, 4095, 4096, 4097, 16385] {
+            for prefix in [0, length / 2, length] {
+                for suffix in [0, (length - prefix) / 2, length - prefix] {
+                    let old: Vec<_> = (0..length).map(|i| (i as u64, !(i as u64))).collect();
+                    let tail = length - prefix - suffix;
+                    let entries: Vec<_> = (0..tail as u32).rev().collect();
+                    let mut expected = old.clone();
+                    expected[prefix..prefix + tail].reverse();
+                    let mut actual = old;
+                    super::permute(&mut actual, prefix, &entries);
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
+    }
     #[test]
     fn bucket_order_is_a_stable_sort_by_bucket() {
         let mut state = 0x9e37_79b9_7f4a_7c15u64;

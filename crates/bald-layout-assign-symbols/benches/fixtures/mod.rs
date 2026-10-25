@@ -1,0 +1,56 @@
+use bald_input_name::NameHashKeys;
+use bald_layout_merge_types::OutputSection;
+use bald_resolve_types::{Global, RejectedSymbols, Resolution};
+use rustc_hash::FxHashMap;
+
+pub fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resolution<'a> {
+    Resolution {
+        name_hash_keys: keys,
+        globals,
+        file_globals: Vec::new(),
+        shards: Vec::new(),
+        start_stop_defined: Vec::new(),
+        start_stop_renamed: Vec::new(),
+        linker_aliases: Vec::new(),
+        defsym_aliases: Vec::new(),
+        has_common: false,
+        undefined: Vec::new(),
+        undefined_tail: 0,
+        positional_history: Vec::new(),
+        strong_dynamic_references: Vec::new(),
+        absolute_assigned: Vec::new(),
+        script_symbols: Vec::new(),
+        dso_name_globals: Vec::new(),
+        rejected_symbols: RejectedSymbols::default(),
+        original_script_defs: FxHashMap::default(),
+        undefined_assigned: Vec::new(),
+        script_sections: None,
+    }
+}
+
+pub fn section(
+    name: &[u8],
+    flags: u64,
+    sh_type: u32,
+    size: u64,
+    align: u64,
+    addr: u64,
+) -> OutputSection {
+    OutputSection {
+        name: name.into(),
+        flags,
+        sh_type,
+        size,
+        align,
+        addr,
+        lma: addr,
+        offset: 0,
+        inputs: 1,
+        script_command: None,
+        entsize: 0,
+        rank: 0,
+        script_name_primary: true,
+        backend_metadata: 0,
+        script_input_policy: 0,
+    }
+}

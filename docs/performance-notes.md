@@ -428,3 +428,28 @@ capacity queries across seven cases (about 1.5 microseconds to 0.41 microseconds
 for typical sketches). No allocation or table is added. Differential tests
 against the previous formula and dependent merge-sketch tests pass. See
 [measurements and reproduction](perf/2026-10-25/cardinality/README.md).
+
+## Component audit: empty zlib streams (2026-10-25)
+
+`bald-debug-compress` now emits miniz's exact `[3, 0]` final empty DEFLATE block
+without constructing its dictionary and Huffman state. Level-zero stored
+blocks retain their distinct encoding. All 256 compression levels match the
+reference, with bounded retained capacity. Empty level-six stream time falls
+from about 13 microseconds to 30 nanoseconds; whole-process diagnostic peak
+heap falls 91% and instructions fall 98% for a 100-call benchmark. Nonempty
+compression has no algorithm change. The ordinary component matrix exposed
+code-layout-sensitive shifts in unchanged controls; fixed-alignment diagnostic
+builds isolate that effect. Full results and caveats are in
+[the report](perf/2026-10-25/zlib-empty/README.md).
+
+## Component audit: one-allocation PDB source-name normalization (2026-10-25)
+
+`bald-pdb-model` replaces separators into the final String, then performs ASCII
+lowercasing in place. The operations commute, preserving bytes and capacity
+while removing one allocation per nonempty name. Sixteen paired component
+rounds show typical-name normalization 1.6–2.7x faster; all 20 measured cases
+improve. Allocation requests and requested bytes halve in the isolated
+normalizer. Complete 64-source descriptor construction makes exactly 64 fewer
+allocations, with identical stream bytes. Unicode/control-byte tests and
+PE-PDB downstream tests pass. Several table-buffer and record-padding
+experiments were rejected. See [evidence and reproduction](perf/2026-10-25/pdb-normalize/README.md).

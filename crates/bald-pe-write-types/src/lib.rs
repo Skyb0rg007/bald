@@ -148,26 +148,40 @@ where
     I::IntoIter: Clone,
 {
     let defined = defined.into_iter();
-    let find = |prefix: String| {
-        defined
-            .clone()
-            .find(|symbol| symbol.starts_with(prefix.as_bytes()))
+    if !i386 && gnu {
+        return None;
+    }
+    let c_name = if i386 { name.strip_prefix('_')? } else { name };
+    let mut short = [0u8; 64];
+    let mut long = Vec::new();
+    let mut find = |head: &[u8], body: &str, tail: &[u8]| {
+        let size = head.len() + body.len() + tail.len();
+        let prefix = if size <= short.len() {
+            &mut short[..size]
+        } else {
+            if long.capacity() == 0 {
+                // Every spelling fits this upper bound; later probes reuse it.
+                long.reserve_exact(name.len() + 4);
+            }
+            long.resize(size, 0);
+            long.as_mut_slice()
+        };
+        let middle = head.len() + body.len();
+        prefix[..head.len()].copy_from_slice(head);
+        prefix[head.len()..middle].copy_from_slice(body.as_bytes());
+        prefix[middle..].copy_from_slice(tail);
+        defined.clone().find(|symbol| symbol.starts_with(prefix))
     };
     if !i386 {
-        return if gnu {
-            None
-        } else {
-            find(format!("?{name}@@Y"))
-        };
+        return find(b"?", name, b"@@Y");
     }
-    let c_name = name.strip_prefix('_')?;
-    find(format!("{name}@"))
-        .or_else(|| find(format!("@{c_name}@")))
+    find(b"", name, b"@")
+        .or_else(|| find(b"@", c_name, b"@"))
         .or_else(|| {
             if gnu {
                 return None;
             }
-            find(format!("{c_name}@@")).or_else(|| find(format!("?{c_name}@@Y")))
+            find(b"", c_name, b"@@").or_else(|| find(b"?", c_name, b"@@Y"))
         })
 }
 

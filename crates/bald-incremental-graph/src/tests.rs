@@ -1,3 +1,4 @@
+mod reference;
 use super::{identity, update};
 
 #[test]
@@ -59,7 +60,12 @@ fn repeated_graph_and_root_edits_match_a_fresh_walk() {
         let edges: Vec<Vec<usize>> = (0..n)
             .map(|_| (0..random() % 4).map(|_| random() % n).collect())
             .collect();
-        let (next, _) = update(&previous, &ids, &edges, &roots);
+        let (next, reused) = update(&previous, &ids, &edges, &roots);
+        let indices = ids.iter().copied().collect();
+        let (old, old_reused) =
+            reference::update_indexed(&previous, &ids, &edges, &roots, &indices);
+        assert_eq!(reused, old_reused);
+        assert_eq!(super::codec::encode(&next), super::codec::encode(&old));
         let mut expected = vec![false; n];
         let mut queue: Vec<_> = (0..n).filter(|&i| roots[i]).collect();
         while let Some(i) = queue.pop() {
@@ -101,7 +107,7 @@ fn node_reordering_and_removed_bridges_preserve_identity() {
 #[ignore]
 fn graph_update_scaling() {
     use std::{hint::black_box, time::Instant};
-    for count in [1024, 16_384, 65_536] {
+    for count in [32, 1024, 16_384, 65_536] {
         let ids: Vec<_> = (0..count)
             .map(|i| identity(b"graph-benchmark", i))
             .collect();
@@ -120,19 +126,36 @@ fn graph_update_scaling() {
             .collect();
         let roots: Vec<_> = (0..count).map(|i| i % 32 == 0).collect();
         let (previous, _) = update(&[], &ids, &edges, &roots);
-        for case in ["cold", "unchanged", "edit", "middle", "late", "reordered"] {
+        for case in [
+            "cold",
+            "unchanged",
+            "edit",
+            "middle",
+            "late",
+            "all",
+            "roots",
+            "reordered",
+        ] {
             let mut changed = edges.clone();
             let edited = matches!(case, "edit" | "middle" | "late");
             if edited {
                 let root = match case {
-                    "middle" => count / 2,
+                    "middle" => count / 64 * 32,
                     "late" => count - 32,
                     _ => 0,
                 };
                 changed[root].clear();
             }
+            if case == "all" {
+                for root in (0..count).step_by(32) {
+                    changed[root].clear();
+                }
+            }
             let mut current_ids = ids.clone();
             let mut current_roots = roots.clone();
+            if case == "roots" {
+                current_roots[0] = false;
+            }
             if case == "reordered" {
                 current_ids.reverse();
                 current_roots.reverse();
@@ -145,12 +168,23 @@ fn graph_update_scaling() {
             let old = if case == "cold" { &[][..] } else { &previous };
             let (nodes, reused) = update(old, &current_ids, &changed, &current_roots);
             let live = nodes.iter().filter(|n| n.live).count();
-            assert_eq!(live, if edited { count - 31 } else { count });
+            assert_eq!(
+                live,
+                if case == "all" {
+                    count / 32
+                } else if case == "roots" {
+                    count - 32
+                } else if edited {
+                    count - 31
+                } else {
+                    count
+                }
+            );
             assert_eq!(
                 reused,
                 match case {
-                    "cold" => 0,
-                    "edit" | "middle" | "late" => count - 32,
+                    "cold" | "all" => 0,
+                    "edit" | "middle" | "late" | "roots" => count - 32,
                     _ => count,
                 }
             );
@@ -164,9 +198,13 @@ fn graph_update_scaling() {
                     black_box(&current_roots),
                 ));
             }
+            let elapsed = start.elapsed().as_nanos();
+            let fingerprint = super::codec::encode(&nodes)
+                .unwrap()
+                .iter()
+                .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
             println!(
-                "nodes={count} case={case} iterations={iterations} live={live} reused={reused} ns={}",
-                start.elapsed().as_nanos()
+                "BENCH {{\"case\":\"{count}-{case}\",\"iterations\":{iterations},\"ns\":{elapsed},\"live\":{live},\"reused\":{reused},\"fingerprint\":{fingerprint}}}"
             );
         }
     }

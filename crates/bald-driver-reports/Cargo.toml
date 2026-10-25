@@ -23,3 +23,7 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "dependency"
+harness = false

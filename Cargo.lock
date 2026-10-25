@@ -719,6 +719,7 @@ name = "bald-cache-codec"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "bald-binary-write",
 ]
 
 [[package]]
@@ -2229,6 +2230,7 @@ dependencies = [
 name = "bald-icf-partition"
 version = "1.0.0"
 dependencies = [
+ "bald-cache-codec",
  "bald-env",
  "bald-input-cache-state",
  "bald-input-storage",
@@ -3145,11 +3147,13 @@ name = "bald-layout-assign-symbols"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
  "bald-elf-abi",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
  "bald-elf-types",
  "bald-error",
+ "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -3676,6 +3680,7 @@ dependencies = [
 name = "bald-layout-dyn-gnu-order"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-elf-hash",
  "bald-input-types",
  "bald-layout-types",
@@ -5517,9 +5522,11 @@ dependencies = [
 name = "bald-macho-incr-imports"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-input-cache-notes",
  "bald-input-load",
  "bald-input-probe",
+ "bald-input-storage",
  "bald-macho-core",
  "bald-macho-driver-dylibs",
  "bald-macho-dylib",
@@ -5532,6 +5539,7 @@ dependencies = [
  "bald-macho-incr-tables",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
+ "mold-mimalloc-sys",
  "rustc-hash",
 ]
 
@@ -7662,6 +7670,7 @@ dependencies = [
  "bald-arm-a8",
  "bald-arm-errata",
  "bald-binary-write",
+ "bald-bumpalloc",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-arm",
@@ -7844,6 +7853,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-pdb-model",
+ "memchr",
 ]
 
 [[package]]
@@ -8894,6 +8904,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-incr-refs",
  "bald-pe-write-types",
+ "itoa",
  "rustc-hash",
  "twox-hash",
 ]
@@ -9092,6 +9103,7 @@ dependencies = [
 name = "bald-pe-incr-pseudo-scopes"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "twox-hash",
 ]
 
@@ -9173,6 +9185,7 @@ name = "bald-pe-incr-refs"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "bald-bumpalloc",
  "bald-cache-codec",
  "bald-code-addresses",
  "bald-coff",
@@ -9181,6 +9194,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-relink-reuse",
+ "bald-test-support-pe",
  "tempfile",
  "twox-hash",
 ]
@@ -10083,8 +10097,10 @@ dependencies = [
 name = "bald-pe-write-types"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-id",
  "bald-pdb-model",
+ "mold-mimalloc-sys",
 ]
 
 [[package]]
@@ -11396,6 +11412,9 @@ dependencies = [
 name = "bald-test-support-pe"
 version = "1.0.0"
 dependencies = [
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-write-types",
  "bald-test-support-base",
  "bald-test-support-lld",
  "tempfile",

@@ -701,8 +701,17 @@ pub fn write_auxiliary(
         // Stored in target order: data values turned for a big-endian
         // target, fill patterns most significant byte first everywhere.
         let pattern = &write.pattern;
-        for (i, byte) in out[start..end].iter_mut().enumerate() {
-            *byte = pattern[i % pattern.len()];
+        let table = &mut out[start..end];
+        if pattern.len() == 1 {
+            table.fill(pattern[0]);
+            continue;
+        }
+        let mut filled = pattern.len().min(table.len());
+        table[..filled].copy_from_slice(&pattern[..filled]);
+        while filled < table.len() {
+            let count = filled.min(table.len() - filled);
+            table.copy_within(..count, filled);
+            filled += count;
         }
     }
     Ok(())

@@ -60,3 +60,24 @@ fn stored_streams_preserve_bytes_and_bound_capacity_at_block_and_shard_edges() {
         }
     }
 }
+
+#[test]
+fn empty_zlib_streams_match_reference_at_every_level() {
+    for workers in [1, 4] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .unwrap();
+        for level in 0..=255 {
+            let actual = pool.install(|| zlib(&[], level));
+            let expected = pool.install(|| reference::zlib(&[], level));
+            assert_eq!(actual, expected, "workers={workers}, level={level}");
+            assert!(actual.capacity() <= expected.capacity());
+            assert!(
+                miniz_oxide::inflate::decompress_to_vec_zlib(&actual)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+}

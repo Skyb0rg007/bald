@@ -37,3 +37,7 @@ harness = false
 [[bench]]
 name = "referrers"
 harness = false
+
+[[bench]]
+name = "garbage_collection"
+harness = false

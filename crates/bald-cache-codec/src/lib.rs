@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+pub mod indices;
 use alloc::string::String;
 use alloc::vec::Vec;
 

@@ -1,6 +1,6 @@
 //! Exact owner/name edges for generated imports, including references with no sites.
 #![forbid(unsafe_code)]
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 const OWNER: usize = 28;
 const NAME: usize = 40;
 fn hash(bytes: &[u8]) -> [u8; 16] {
@@ -154,7 +154,7 @@ impl<'a> View<'a> {
 }
 pub fn record(count: u32, scopes: BTreeMap<u32, Vec<u128>>) -> Option<Vec<u8>> {
     let mut owners = Vec::new();
-    let mut keys = BTreeMap::<u128, BTreeSet<u32>>::new();
+    let mut keys = BTreeMap::<u128, Vec<u32>>::new();
     let mut names = Vec::new();
     for (owner, mut scope) in scopes {
         if owner >= count {
@@ -173,13 +173,16 @@ pub fn record(count: u32, scopes: BTreeMap<u32, Vec<u128>>) -> Option<Vec<u8>> {
             owners.extend_from_slice(&value.to_le_bytes());
         }
         let first = names.len();
+        // Owners arrive in map order; scope deduplication makes each user unique.
         for id in scope {
             names.extend_from_slice(&id.to_le_bytes());
-            keys.entry(id).or_default().insert(owner);
+            keys.entry(id)
+                .and_modify(|users| users.push(owner))
+                .or_insert_with(|| vec![owner]);
         }
         owners.extend_from_slice(&hash(&names[first..]));
     }
-    let mut directory = Vec::new();
+    let mut directory = Vec::with_capacity(keys.len().checked_mul(NAME)?);
     let mut users = Vec::new();
     for (id, objects) in keys {
         directory.extend_from_slice(&id.to_le_bytes());
@@ -191,7 +194,13 @@ pub fn record(count: u32, scopes: BTreeMap<u32, Vec<u128>>) -> Option<Vec<u8>> {
         }
         directory.extend_from_slice(&hash(&users[first..]));
     }
-    let mut out = Vec::new();
+    let size = owners
+        .len()
+        .checked_add(directory.len())?
+        .checked_add(names.len())?
+        .checked_add(users.len())?
+        .checked_add(16)?;
+    let mut out = Vec::with_capacity(size);
     for n in [
         count,
         u32::try_from(owners.len() / OWNER).ok()?,

@@ -157,27 +157,42 @@ pub fn write_dependency_file(
     aux_files: &[std::path::PathBuf],
     output_transaction: &bald_output_io::OutputTransaction,
 ) -> AnyResult<()> {
-    use std::fmt::Write as _;
-    let escape = |p: &std::path::Path, place| make_escape_for(&p.to_string_lossy(), place);
+    let escape = |text: &mut String, p: &std::path::Path, place| {
+        let path = p.to_string_lossy();
+        let target = matches!(place, MakeToken::Target);
+        let escaped = (!matches!(place, MakeToken::FinalPrerequisite) && path.ends_with('\\'))
+            || path.bytes().any(|byte| {
+                matches!(byte, b'$' | b' ' | b'\t' | b'#' | b':') || (target && byte == b'%')
+            });
+        if escaped {
+            text.push_str(&make_escape_for(&path, place));
+        } else {
+            text.push_str(&path);
+        }
+    };
     let mut seen = rustc_hash::FxHashSet::default();
     let all: Vec<&std::path::PathBuf> = (dependencies.iter().chain(aux_files))
         .filter(|dep| seen.insert(*dep))
         .collect();
     let mut text = String::with_capacity(64 * (all.len() + 1));
-    let _ = write!(text, "{}:", escape(output, MakeToken::Target));
+    escape(&mut text, output, MakeToken::Target);
+    text.push(':');
     for (index, dep) in all.iter().enumerate() {
         let place = if index + 1 == all.len() {
             MakeToken::FinalPrerequisite
         } else {
             MakeToken::Prerequisite
         };
-        let _ = write!(text, " \\\n  {}", escape(dep, place));
+        text.push_str(" \\\n  ");
+        escape(&mut text, dep, place);
     }
     // Use the same whitespace delimiter after the last prerequisite as
     // between prerequisites, including names ending in backslashes.
     text.push_str(" \n");
     for dep in &all {
-        let _ = write!(text, "\n{}:\n", escape(dep, MakeToken::Target));
+        text.push('\n');
+        escape(&mut text, dep, MakeToken::Target);
+        text.push_str(":\n");
     }
     bald_output_io::write_artifact(path, text.as_bytes(), output_transaction)
         .with_context(|| format!("writing --dependency-file {}", path.display()))

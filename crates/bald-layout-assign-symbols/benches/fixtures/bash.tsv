@@ -1,0 +1,29 @@
+# /usr/bin/bash sha256=bc5945feb8bd26203ebfafea5ce1878bb2e32cb8fb50ab7ae395cfb1e1aaaef1
+# name flags type size align addr; allocated output sections in ELF section-table order
+.interp 2 1 28 1 792
+.note.gnu.property 2 7 48 8 824
+.note.gnu.build-id 2 7 36 4 872
+.note.ABI-tag 2 7 32 4 908
+.gnu.hash 2 1879048182 19644 8 944
+.dynsym 2 11 61896 8 20592
+.dynstr 2 3 41424 1 82488
+.gnu.version 2 1879048191 5158 2 123912
+.gnu.version_r 2 1879048190 256 8 129072
+.rela.dyn 2 4 58056 8 129328
+.rela.plt 66 4 5376 8 187384
+.init 6 1 27 4 196608
+.plt 6 1 3600 16 196640
+.plt.got 6 1 48 16 200240
+.plt.sec 6 1 3584 16 200288
+.text 6 1 968381 16 203872
+.fini 6 1 13 4 1172256
+.rodata 2 1 106240 32 1175552
+.eh_frame_hdr 2 1 18772 4 1281792
+.eh_frame 2 1 91168 8 1300568
+.init_array 3 14 8 8 1395120
+.fini_array 3 15 8 8 1395128
+.data.rel.ro 3 1 11008 32 1395136
+.dynamic 3 6 512 8 1406144
+.got 3 1 2360 8 1406656
+.data 3 1 34736 32 1409024
+.bss 3 8 44944 32 1443776

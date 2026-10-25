@@ -115,20 +115,19 @@ impl SectionProof<'_, '_> {
             if !code && self.targets.data[self.oi].load(std::sync::atomic::Ordering::Relaxed) {
                 return;
             }
-            if !shareable(self.roles, self.si) {
-                return;
-            }
             let shared = self.shared.get_or_insert_with(|| {
+                // Both eligibility and classification are immutable for this section.
                 // Leader classification already proves an external definition;
                 // only associative sections need a symbol-table search.
-                matches!(
-                    self.roles[self.si],
-                    Some(bald_pe_comdat::Comdat::Leader { .. })
-                ) || self.symbols.iter().any(|symbol| {
-                    symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                        && symbol.section_number > 0
-                        && symbol.section_number as usize - 1 == self.si
-                })
+                shareable(self.roles, self.si)
+                    && (matches!(
+                        self.roles[self.si],
+                        Some(bald_pe_comdat::Comdat::Leader { .. })
+                    ) || self.symbols.iter().any(|symbol| {
+                        symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                            && symbol.section_number > 0
+                            && symbol.section_number as usize - 1 == self.si
+                    }))
             });
             if *shared {
                 // Independent objects must not serialize on the entry proof.

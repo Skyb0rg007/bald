@@ -5,18 +5,34 @@ use bald_macho_incr_state::{
 };
 use std::{hint::black_box, time::Instant};
 fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
-    let pool = count.min(256);
+    let definition_mode = mode.ends_with("defs");
+    let pool = if definition_mode {
+        count * width
+    } else {
+        count.min(256)
+    };
     let copy_mode = mode.ends_with("copies");
     let globals = (0..pool)
         .rev()
         .map(|i| GlobalState {
             name: format!("_global_{i:06}"),
             addr: 0x1000 + i as u64 * 16,
-            definer: (i % count) as u32,
-            flags: (i % 4) as u8,
+            definer: if definition_mode {
+                match mode {
+                    "linkerdefs" => u32::MAX,
+                    "mixeddefs" if i % 3 == 0 => u32::MAX,
+                    "mixeddefs" if i % 3 == 1 => count as u32 + 7,
+                    "sparsedefs" => (i % count.min(8)) as u32,
+                    "skewdefs" if i % 4 != 0 => 0,
+                    _ => ((i * 7) % count) as u32,
+                }
+            } else {
+                (i % count) as u32
+            },
+            flags: if definition_mode { 0 } else { (i % 4) as u8 },
         })
         .collect();
-    let imports = (0..pool)
+    let imports = (0..if definition_mode { 0 } else { pool })
         .rev()
         .map(|i| {
             let selector = mode == "selector" && i % 3 == 0;
@@ -41,7 +57,11 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
         .collect();
     let objects = (0..count)
         .map(|i| {
-            let refs: Vec<_> = (0..if copy_mode { 0 } else { width })
+            let refs: Vec<_> = (0..if copy_mode || definition_mode {
+                0
+            } else {
+                width
+            })
                 .map(|j| {
                     let n = (i * 7 + j * 17) % pool;
                     let kind = match mode {
@@ -76,7 +96,9 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
                 }],
                 refs,
                 weak_refs,
-                weak_copies: if copy_mode {
+                weak_copies: if definition_mode {
+                    Vec::new()
+                } else if copy_mode {
                     (0..width)
                         .map(|j| {
                             let known = mode == "copies" || mode == "mixedcopies" && j % 2 == 0;
@@ -131,6 +153,20 @@ pub fn run() {
     let expected = state.encode();
     let view = StateView::parse(&expected).unwrap();
     assert_eq!(view.object_count(), count);
+    {
+        let mut globals: Vec<_> = state.globals.iter().collect();
+        globals.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        let mut defines = vec![Vec::new(); count];
+        for (index, global) in globals.iter().enumerate() {
+            assert_eq!(view.global_at(index).definer, global.definer);
+            if let Some(row) = defines.get_mut(global.definer as usize) {
+                row.push(index);
+            }
+        }
+        for (i, expected) in defines.iter().enumerate() {
+            assert_eq!(view.defines(i).collect::<Vec<_>>(), *expected);
+        }
+    }
     let mut copy_counts = vec![(0u32, 0u32); view.global_count()];
     for (i, object) in state.objects.iter().enumerate() {
         assert_eq!(view.object_name(i), object.name);

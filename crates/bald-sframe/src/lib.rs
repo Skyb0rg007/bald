@@ -489,9 +489,24 @@ fn header(table: &mut [u8], be: bool, abi: [u8; 3], frame_pointer: bool, counts:
 /// FDE. `false`, with nothing changed, when the section is not tables
 /// (a script put something else in it) or a relocation is elsewhere.
 pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [u64]) -> bool {
+    if relocations.len() > 16 && relocations.is_sorted() {
+        merge_impl::<true>(bytes, big_endian, relocations)
+    } else {
+        merge_impl::<false>(bytes, big_endian, relocations)
+    }
+}
+
+// Keep cursor setup out of the small/unordered implementation's generated code.
+#[inline(never)]
+fn merge_impl<const ORDERED: bool>(
+    bytes: &mut [u8],
+    big_endian: bool,
+    relocations: &mut [u64],
+) -> bool {
     let r = Reader { bytes, big_endian };
     let mut merged: Option<Table> = None;
     let mut single_table = true;
+    let mut ordered_fdes = true;
     let mut start = 0;
     while start < bytes.len() {
         let Ok((table, end)) = table(&r, start, |_, fde| Ok(Some(fde))) else {
@@ -504,6 +519,11 @@ pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [
                 return false;
             }
             merged.frame_pointer &= table.frame_pointer;
+            ordered_fdes &= merged
+                .fdes
+                .last()
+                .zip(table.fdes.first())
+                .is_none_or(|(previous, next)| previous.at + FDE <= next.at);
             merged.fdes.extend(table.fdes);
         } else {
             // Retain the first table's allocation. Later descriptor buffers
@@ -545,11 +565,15 @@ pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [
         let within = offset - fdes[k].at as u64;
         (within < FDE as u64).then_some((HEADER + k * FDE) as u64 + within)
     };
-    let Some(new_offsets) = relocations
-        .iter()
-        .map(|&r| moved(r))
-        .collect::<Option<Vec<_>>>()
-    else {
+    let new_offsets = if ORDERED && !single_table && ordered_fdes {
+        ordered_offsets(&fdes, relocations)
+    } else {
+        relocations
+            .iter()
+            .map(|&r| moved(r))
+            .collect::<Option<Vec<_>>>()
+    };
+    let Some(new_offsets) = new_offsets else {
         return false;
     };
     let fre_bytes: usize = fdes.iter().map(|fde| fde.fre_len).sum();
@@ -579,6 +603,31 @@ pub fn merge_relocatable(bytes: &mut [u8], big_endian: bool, relocations: &mut [
     bytes.copy_from_slice(&merged);
     relocations.copy_from_slice(&new_offsets);
     true
+}
+
+// Sequential descriptors (including repeated interior fields) need no bisection.
+// Sparse jumps retain the predecessor lookup instead of walking skipped FDEs.
+#[inline(never)]
+fn ordered_offsets(fdes: &[Fde], relocations: &[u64]) -> Option<Vec<u64>> {
+    let mut next = 0;
+    let contains =
+        |fde: &Fde, offset: u64| offset >= fde.at as u64 && offset - (fde.at as u64) < FDE as u64;
+    relocations
+        .iter()
+        .map(|&offset| {
+            let k = if fdes.get(next).is_some_and(|fde| contains(fde, offset)) {
+                next
+            } else if next != 0 && contains(&fdes[next - 1], offset) {
+                next - 1
+            } else {
+                fdes.partition_point(|fde| fde.at as u64 <= offset)
+                    .checked_sub(1)?
+            };
+            next = k + 1;
+            let within = offset - fdes[k].at as u64;
+            (within < FDE as u64).then_some((HEADER + k * FDE) as u64 + within)
+        })
+        .collect()
 }
 
 #[cfg(test)]

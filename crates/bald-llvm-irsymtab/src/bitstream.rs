@@ -24,16 +24,25 @@ impl<'a> Cursor<'a> {
         if width == 0 {
             return Ok(0);
         }
-        // At most nine bytes contribute; even an unaligned 64-bit field
-        // starts its last contributing byte below bit 64.
+        // Load a bounded little-endian word when available. An unaligned
+        // 64-bit field may need a ninth byte; short tails use byte assembly.
         let first = self.bit / 8;
         let offset = self.bit % 8;
-        let mut value = u64::from(self.bytes[first] >> offset);
-        let mut shift = 8 - offset;
-        for &byte in &self.bytes[first + 1..end.div_ceil(8)] {
-            value |= u64::from(byte) << shift;
-            shift += 8;
-        }
+        let mut value = if let Some(word) = self.bytes.get(first..first + 8) {
+            let mut value = u64::from_le_bytes(word.try_into().unwrap()) >> offset;
+            if width + offset > 64 {
+                value |= u64::from(self.bytes[first + 8]) << (64 - offset);
+            }
+            value
+        } else {
+            let mut value = u64::from(self.bytes[first] >> offset);
+            let mut shift = 8 - offset;
+            for &byte in &self.bytes[first + 1..end.div_ceil(8)] {
+                value |= u64::from(byte) << shift;
+                shift += 8;
+            }
+            value
+        };
         self.bit = end;
         if width < 64 {
             value &= (1u64 << width) - 1;
@@ -151,19 +160,19 @@ fn abbreviation(cursor: &mut Cursor<'_>) -> Result<Vec<Op>> {
     Ok(ops)
 }
 /// Reads one abbreviated record: its code, blob and first operand, and with
-/// `all`, every scalar operand.
+/// `text`, the low byte of every scalar operand for an identification string.
 fn record<'a>(
     cursor: &mut Cursor<'a>,
     ops: &[Op],
-    mut all: Option<&mut Vec<u64>>,
+    mut text: Option<&mut Vec<u8>>,
 ) -> Result<(u64, &'a [u8], Option<u64>)> {
     let code = scalar(cursor, *ops.first().context("empty abbreviation")?)?;
     let mut blob = &[][..];
     let mut first = None;
     let mut keep = |value: u64, first: &mut Option<u64>| {
         first.get_or_insert(value);
-        if let Some(all) = all.as_deref_mut() {
-            all.push(value);
+        if let Some(text) = text.as_deref_mut() {
+            text.push(value as u8);
         }
     };
     let mut i = 1;
@@ -203,7 +212,7 @@ fn record<'a>(
 }
 fn unabridged(
     cursor: &mut Cursor<'_>,
-    mut all: Option<&mut Vec<u64>>,
+    mut text: Option<&mut Vec<u8>>,
 ) -> Result<(u64, Option<u64>)> {
     let code = cursor.vbr(6)?;
     let count = cursor.vbr(6)?;
@@ -215,8 +224,8 @@ fn unabridged(
     for _ in 0..count {
         let value = cursor.vbr(6)?;
         first.get_or_insert(value);
-        if let Some(all) = all.as_deref_mut() {
-            all.push(value);
+        if let Some(text) = text.as_deref_mut() {
+            text.push(value as u8);
         }
     }
     Ok((code, first))
@@ -361,7 +370,7 @@ pub fn identification(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
         };
         // IDENTIFICATION_CODE_STRING.
         if code == 1 {
-            return Ok(Some(values.into_iter().map(|c| c as u8).collect()));
+            return Ok(Some(values));
         }
     }
 }

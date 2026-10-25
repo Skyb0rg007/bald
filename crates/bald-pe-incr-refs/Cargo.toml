@@ -24,3 +24,10 @@ workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-test-support-pe = { path = "../bald-test-support-pe" }
+
+[[bench]]
+name = "section_proof"
+harness = false
