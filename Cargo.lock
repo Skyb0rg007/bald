@@ -8440,6 +8440,7 @@ name = "bald-pe-guard-proof"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "bald-bumpalloc",
  "bald-cache-codec",
  "twox-hash",
 ]
