@@ -756,47 +756,54 @@ pub enum DefsymRhs {
 }
 
 pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
-    let text = s.trim_ascii();
-    if matches!(text.as_bytes().first(), Some(b'"' | b'#' | 0x0b)) || text.starts_with("/*") {
-        let (name, val) = quoted_defsym_name(text, lld)?;
-        let val = val.trim_ascii();
-        if val.is_empty() {
-            bail!("--defsym expects name=value, got `{s}`");
+    let text = s;
+    if let Some((name, val)) = text.split_once('=') {
+        let (name, val) = (name.trim_ascii(), val.trim_ascii());
+        // Keep ordinary options allocation-equivalent to the direct path.
+        if !name.is_empty()
+            && !val.is_empty()
+            && name.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'_' | b'.' | b'$' | b'-')
+                    || (!lld && (b >= 128 || matches!(b, b'/' | b'@' | b'~' | b'\\')))
+            })
+            && !name.starts_with('-')
+            && (lld || !name.as_bytes()[0].is_ascii_digit())
+            && !name.ends_with('-')
+        {
+            return Ok((name.to_owned(), defsym_rhs(val, lld)));
         }
-        return Ok((name, defsym_rhs(val, lld)));
     }
-    let (name, val) = text
-        .split_once('=')
-        .ok_or_else(|| anyhow::anyhow!("--defsym expects name=value, got `{s}`"))?;
-    let (name, val) = (name.trim_ascii(), val.trim_ascii());
-    if name.is_empty() || val.is_empty() {
+    let (name, val, op) = lex_defsym_name(text, lld)?;
+    let val = val.trim_ascii();
+    if val.is_empty() {
         bail!("--defsym expects name=value, got `{s}`");
     }
-    Ok((name.to_owned(), defsym_rhs(val, lld)))
+    let rhs = match op {
+        Some(op) => DefsymRhs::Expr(format!("\"{name}\" {op} ({val})")),
+        None => defsym_rhs(val, lld),
+    };
+    Ok((name, rhs))
 }
 
 fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
-    // Plain integers and bare names, which is what nearly every --defsym
-    // is, keep their direct paths; the rest is parsed and evaluated as a
-    // script assignment once the command line is read.
-    let ident = val
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'));
-    let digits = val.strip_prefix('+').unwrap_or(val);
-    let number = if !lld
-        && digits.len() > 1
-        && digits.starts_with('0')
-        && !digits[1..].starts_with(['x', 'X'])
-    {
-        u64::from_str_radix(&digits[1..], 8)
-    } else {
+    let number = if lld {
         parse_u64(val)
+    } else {
+        let digits = val.strip_prefix('+').unwrap_or(val);
+        if digits.len() > 1 && digits.starts_with('0') && !digits[1..].starts_with(['x', 'X']) {
+            u64::from_str_radix(&digits[1..], 8)
+        } else {
+            parse_u64(val)
+        }
     };
     match number {
         Ok(n) => DefsymRhs::Abs(n),
         // `SIZEOF_HEADERS` is a keyword even standing alone, as in GNU ld.
         Err(_)
-            if ident
+            if val
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'))
                 && !val.starts_with(|c: char| c.is_ascii_digit())
                 && !matches!(val, "." | "SIZEOF_HEADERS") =>
         {
@@ -807,7 +814,7 @@ fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
 }
 
 #[cold]
-fn quoted_defsym_name(text: &str, lld: bool) -> Result<(String, &str)> {
+fn lex_defsym_name(text: &str, lld: bool) -> Result<(String, &str, Option<&'static str>)> {
     use bald_script_parse_state::{Parser, State};
     let mut state = State {
         lld,
@@ -821,11 +828,42 @@ fn quoted_defsym_name(text: &str, lld: bool) -> Result<(String, &str)> {
         include_eof: false,
         output_address: false,
     };
-    let name = parser
-        .optional_statement_name()?
-        .ok_or_else(|| anyhow::anyhow!("--defsym expects an assignment name"))?;
-    parser.expect("=")?;
-    Ok((name, &text[parser.pos..]))
+    parser.skip_ws();
+    let name = if !lld && parser.src.get(parser.pos) != Some(&b'"') {
+        let start = parser.pos;
+        while parser.src.get(parser.pos).is_some_and(|&b| {
+            b.is_ascii_alphanumeric()
+                || b >= 128
+                || matches!(b, b'_' | b'.' | b'$' | b'-' | b'/' | b'@' | b'~' | b'\\')
+        }) {
+            parser.pos += 1;
+        }
+        if parser.pos > start
+            && parser.src[parser.pos - 1] == b'-'
+            && parser.src.get(parser.pos) == Some(&b'=')
+        {
+            parser.pos -= 1;
+        }
+        if parser.pos == start || parser.src[start].is_ascii_digit() || parser.src[start] == b'-' {
+            bail!("--defsym expects an assignment name");
+        }
+        text[start..parser.pos].to_owned()
+    } else {
+        parser
+            .optional_statement_name()?
+            .ok_or_else(|| anyhow::anyhow!("--defsym expects an assignment name"))?
+    };
+    let op = if !lld {
+        ["<<", ">>", "+", "-", "*", "&", "|", "^"]
+            .into_iter()
+            .find(|op| parser.eat(&format!("{op}=")))
+    } else {
+        None
+    };
+    if op.is_none() {
+        parser.expect("=")?;
+    }
+    Ok((name, &text[parser.pos..], op))
 }
 
 /// Record one `--defsym` on the state its kind of value belongs to.
@@ -913,56 +951,7 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
 /// Ends, like GNU ld's, lld's and mold's, with a `<name>: supported targets:`
 /// line: libtool.m4 builds shared libraries only when `$LD --help` matches
 /// `: supported targets:.* elf`.
-pub const HELP: &str = "bald — a fast ELF linker
-
-USAGE: bald [OPTIONS] <objects/archives>...
-
-OPTIONS:
-    -o <file>       Output path (default: a.out)
-    -e <symbol>     Entry point symbol (default: _start)
-    -L <dir>        Add a library search directory
-    -l <name>       Link lib<name>.so, else lib<name>.a, from the search path
-                    (only .a under -Bstatic; -l:file for exact)
-    -s              Omit the symbol table and debug info
-    -S              Omit debug info, keep the symbol table
-    -E, --export-dynamic  Export defined globals from the executable's dynsym
-    -rpath <dir>    Add a DT_RUNPATH loader search path (repeatable)
-    -u <symbol>     Enter an undefined reference (forces archive extraction)
-    -Bsymbolic[-functions]  Bind a shared library's own references directly
-    -init/-fini <sym>  Symbol for DT_INIT/DT_FINI (default: section address)
-    -Map <file>, -M Write/print a link map
-    --whole-archive Force-include every member of following archives
-    -Bstatic/-Bdynamic  Search following -l for .a-only / .so (positional)
-    --exclude-libs <libs|ALL>  Do not export symbols from these archives
-    --version-script <file>  Filter/version exported symbols (global/local)
-    -T, --script <file>  Linker script: SECTIONS lays the image out
-    --section-start=<name>=<addr>, -Ttext/-Tdata/-Tbss=<addr>  Place one section
-    --wrap <sym>    Redirect refs: sym→__wrap_sym, __real_sym→sym
-    --defsym <s=e>  Define symbol s as the script expression e (s = e;)
-    --allow-multiple-definition  Keep the first of duplicated symbols
-    --no-undefined, -z defs  Error on undefined symbols in -shared links
-    -z max-page-size=<n>  Loadable-segment alignment
-    -Ttext-segment=<addr>  Load address of the first segment (non-PIE)
-    --stack/--heap reserve[,commit]  Set PE memory reservations
-    --file-alignment/--section-alignment <n>  Set PE layout alignment
-    --pdb <file>    Write a PE CodeView record and matching source-level PDB
-    --out-implib <file>  Write a PE import library for DLL exports
-    --output-def <file>  Write a module-definition file for DLL exports
-    --export <spec>      Export a PE symbol (also accepts /EXPORT:<spec>)
-    /DEF:<file>          Read exports from a PE module-definition file
-    /OPT:REF|NOREF       Enable/disable PE COMDAT garbage collection (--gc-sections)
-    --no-fork       Do not fork (fork hides teardown latency from the caller)
-    --stats, --perf Print per-phase timing to stderr
-    --chroot <dir>  Look up absolute paths under <dir>
-    --repro         Write a reproducer tar to <output>.repro.tar
-    -run <cmd> ...  Run a build with bald standing in for ld (first argument only)
-    --version       Print version and exit
-    -v, -V          Print version, then link any inputs
-
-bald: supported targets: elf64-x86-64 elf32-i386 elf64-littleaarch64 elf64-bigaarch64 \
-elf32-littlearm elf32-bigarm elf64-littleriscv elf64-bigriscv elf32-littleriscv elf32-bigriscv \
-elf64-loongarch elf32-loongarch elf64-powerpcle elf64-powerpc elf32-powerpc elf64-s390 \
-elf64-sparc elf32-m68k elf32-sh-linux elf32-shbig-linux";
+pub const HELP: &str = include_str!("help.txt");
 
 /// The version line. Like mold's and lld's, it says "compatible with GNU
 /// linkers": meson's linker detection and libtool's `$LD -v | grep GNU`
