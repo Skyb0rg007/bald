@@ -27,7 +27,12 @@ fn main() {
             auth: None,
         })
         .collect();
-    if case == "shuffled" {
+    if case == "reversed" {
+        input.reverse();
+    } else if case == "almost" {
+        let len = input.len();
+        input.swap(len - 2, len - 1);
+    } else if case == "shuffled" {
         let mut seed = 0x12345678u64;
         for i in (1..input.len()).rev() {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
