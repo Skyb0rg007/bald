@@ -1649,12 +1649,18 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf-types",
+ "bald-env",
  "bald-input-cache-state",
  "bald-input-elf32",
  "bald-input-load",
  "bald-input-name",
+ "bald-input-storage",
  "bald-layout-dyn-common",
+ "bald-script-text",
+ "bald-symbol-pattern",
+ "libc",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
