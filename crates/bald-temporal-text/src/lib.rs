@@ -78,6 +78,22 @@ impl<'a> Lines<'a> {
     }
 }
 
+// A bounded endpoint probe uses the same membership proof as the full scan.
+// Inspect complete name bytes, but check boundaries against the original data.
+fn endpoint_name(bytes: &[u8], name: &[u8], mut at: usize, limit: usize) -> bool {
+    while let Some(found) = memchr::memmem::find(&bytes[at..limit], name) {
+        let start = at + found;
+        let end = start + name.len();
+        if (start == 0 || bytes[start - 1] == b'\n')
+            && (end == bytes.len() || bytes[end] == b'\n' || bytes[end..].starts_with(b"\r\n"))
+        {
+            return true;
+        }
+        at = end;
+    }
+    false
+}
+
 pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     let mut lines = Lines {
         bytes,
@@ -138,6 +154,21 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
                 continue;
             }
             if lines.peeked == Some(name) {
+                *seen = true;
+                remaining -= 1;
+                continue;
+            }
+            // Prove a nearby final record without scanning a large counter
+            // region. A miss retains the ordinary full search below.
+            let edge = 256;
+            if lines.bytes.len() > edge
+                && endpoint_name(
+                    lines.bytes,
+                    name,
+                    lines.bytes.len() - edge,
+                    lines.bytes.len(),
+                )
+            {
                 *seen = true;
                 remaining -= 1;
                 continue;

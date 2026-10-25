@@ -116,3 +116,39 @@ fn short_trace_search_does_not_confuse_records_or_substrings_with_names() {
         vec![Vec::<Vec<u8>>::new()]
     );
 }
+
+#[test]
+fn bounded_tail_probe_preserves_record_boundaries_and_missing_names() {
+    let mut bytes = profile([b"1"; 3], b"early,late,missing", &[b"early"]);
+    for i in 0..200 {
+        bytes.extend_from_slice(format!("unrelated_{i}\n0\n1\n1\n").as_bytes());
+    }
+    bytes.extend_from_slice(b"late\n0\n1\n1\n");
+    assert_eq!(
+        read(&bytes).unwrap(),
+        vec![vec![b"early".to_vec(), b"late".to_vec()]]
+    );
+    // The endpoint must not turn a substring or a value-site name into the
+    // exact function-name record being requested.
+    let mut bytes = profile([b"1"; 3], b"early,late:7,late", &[b"early"]);
+    for i in 0..200 {
+        bytes.extend_from_slice(format!("unrelated_{i}\n0\n1\n1\n").as_bytes());
+    }
+    bytes.extend_from_slice(b"later\n0\n1\n1\n1\n0\n1\n1\nlate:7\n");
+    assert_eq!(
+        read(&bytes).unwrap(),
+        vec![vec![b"early".to_vec(), b"late".to_vec()]]
+    );
+}
+
+#[test]
+fn tail_window_start_inside_a_name_is_not_a_record_boundary() {
+    let mut bytes = profile([b"1"; 3], b"late", &[b"first"]);
+    bytes.extend_from_slice(b"prefixlate\n0\n1\n1\n");
+    bytes.extend(std::iter::repeat_n(b'x', 238));
+    bytes.extend_from_slice(b"\n0\n1\n1\n");
+    let start = bytes.len() - 256;
+    assert_eq!(&bytes[start..start + 4], b"late");
+    assert_eq!(bytes[start - 1], b'x');
+    assert_eq!(read(&bytes).unwrap(), vec![Vec::<Vec<u8>>::new()]);
+}
