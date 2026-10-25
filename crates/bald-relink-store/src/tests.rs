@@ -188,3 +188,90 @@ fn sealed_but_invalid_lengths_offsets_and_budgets_are_rejected_without_panics() 
         assert!(Store::open(&path, [7; 16]).is_none());
     }
 }
+
+#[test]
+fn compaction_borrows_authenticated_history_and_omits_corrupt_records() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("store");
+    let first = initial(
+        &path,
+        &[
+            ([1; 16], b"mapped"),
+            ([2; 16], b"loaded"),
+            ([3; 16], b"unread corruption"),
+            ([4; 16], b"read corruption"),
+        ],
+    );
+    let loaded = first.load(&[2; 16]).unwrap();
+    let mut file = OpenOptions::new().write(true).open(&path).unwrap();
+    for key in [[2; 16], [3; 16], [4; 16]] {
+        file.seek(SeekFrom::Start(
+            first.record(&key).unwrap().location.offset as u64,
+        ))
+        .unwrap();
+        file.write_all(b"!").unwrap();
+    }
+    assert!(first.load(&[4; 16]).is_none());
+    // Force replacement, including when the history still fits the budget.
+    file.seek(SeekFrom::End(0)).unwrap();
+    file.write_all(&[0; 4096]).unwrap();
+    first
+        .publish(
+            &path,
+            [7; 16],
+            BTreeMap::from([([5; 16], b"fresh".as_slice())]),
+            true,
+        )
+        .unwrap();
+    // Compaction must not allocate an owned copy of previously unread history.
+    assert!(first.record(&[1; 16]).unwrap().loaded.get().is_none());
+    assert!(first.record(&[3; 16]).unwrap().loaded.get().is_none());
+    let next = Store::open(&path, [7; 16]).unwrap();
+    for (key, value) in [
+        ([1; 16], b"mapped".as_slice()),
+        ([2; 16], &loaded),
+        ([5; 16], b"fresh"),
+    ] {
+        assert_eq!(&*next.load(&key).unwrap(), value);
+    }
+    assert!(!next.contains_key(&[3; 16]));
+    assert!(!next.contains_key(&[4; 16]));
+    let expected = tmp.path().join("expected");
+    initial(
+        &expected,
+        &[
+            ([1; 16], b"mapped"),
+            ([2; 16], b"loaded"),
+            ([5; 16], b"fresh"),
+        ],
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        std::fs::read(expected).unwrap()
+    );
+    assert_eq!(&*first.load(&[1; 16]).unwrap(), b"mapped");
+}
+
+#[test]
+fn compaction_seals_new_values_even_when_an_old_key_and_length_match() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("store");
+    let first = initial(&path, &[([1; 16], b"old")]);
+    OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(&[0; 4096])
+        .unwrap();
+    first
+        .publish(
+            &path,
+            [7; 16],
+            BTreeMap::from([([1; 16], b"new".as_slice())]),
+            true,
+        )
+        .unwrap();
+    let next = Store::open(&path, [7; 16]).unwrap();
+    assert_eq!(&*next.load(&[1; 16]).unwrap(), b"new");
+    assert_eq!(&*first.load(&[1; 16]).unwrap(), b"old");
+}
