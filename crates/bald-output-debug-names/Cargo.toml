@@ -24,3 +24,7 @@ harness = false
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "merge_system"
+harness = false

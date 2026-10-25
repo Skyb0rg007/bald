@@ -404,3 +404,16 @@ Both affected crates pass release-semantics tests and all-target clippy;
 formatting and the crate-size, wildcard-import and path-attribute guards pass.
 Earlier bulk scans were rejected or revised after showing regressions for
 64-bit relocations or extreme-width values. No end-to-end claim is made.
+
+## Component audit: direct DWARF name-index emission (2026-10-25)
+
+`bald-output-debug-names` now uses its entry-size preflight to reserve one
+complete output buffer and writes entries there directly. This removes the
+entry-pool allocation/copy and output growth copies. Name-list offsets reserve
+their known length, and the total name-order key permits an in-place sort.
+On a 16,384-name rich index, measured peak heap falls 10.8% and whole-process
+instructions fall 2.2%. Twelve balanced timing rounds show modest gains or
+neutral results on larger cases and 15–27% gains on tiny/empty cases; one
+system-allocator fixture regresses about 1%, with neutral bump-allocator time.
+Exact output comparisons pass. Full evidence, caveats and reproduction are in
+[the component report](perf/2026-10-25/debug-names/README.md).

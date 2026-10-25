@@ -113,14 +113,15 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     // Bucket count is a nonzero power of two; mask rather than divide in the sort.
     let bucket_mask = buckets - 1;
     let mut order: Vec<usize> = (0..index.names.len()).collect();
-    order.sort_by(|&a, &b| {
+    // Names have been coalesced by byte spelling, so this key is total.
+    order.sort_unstable_by(|&a, &b| {
         let a = &index.names[a];
         let b = &index.names[b];
         (a.hash & bucket_mask, a.hash, a.bytes).cmp(&(b.hash & bucket_mask, b.hash, b.bytes))
     });
     let mut size = 0usize;
     let mut offsets = vec![None; index.entries.len()];
-    let mut lists = Vec::new();
+    let mut lists = Vec::with_capacity(index.names.len());
     for &name in &order {
         lists.push(u32::try_from(size).context(".debug_names entry pool exceeds DWARF32")?);
         for &id in &index.names[name].entries {
@@ -141,24 +142,21 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
             .context(".debug_names entry pool overflows")?;
     }
     u32::try_from(size).context(".debug_names entry pool exceeds DWARF32")?;
-    let mut pool = Vec::with_capacity(size);
-    for &name in &order {
-        for &id in &index.names[name].entries {
-            let entry = &index.entries[id];
-            leb(&mut pool, codes[id]);
-            for attr in &entry.attrs {
-                let value = if attr.index == 4 && attr.form == 0x13 {
-                    let parent = entry.parent.context("missing .debug_names parent")?;
-                    u64::from(offsets[parent].context("unwritten .debug_names parent")?)
-                } else {
-                    attr.value
-                };
-                field(&mut pool, attr, value, endian)?;
-            }
-        }
-        pool.push(0);
-    }
-    let mut out = vec![0; 4];
+    // The entry preflight gives the final pool size. Allocate the complete
+    // contribution once and emit entries there, avoiding a separate pool
+    // allocation, its copy, and growth copies of the header/table buffer.
+    let capacity = 36usize
+        .checked_add(index.augmentation.len())
+        .and_then(|n| n.checked_add(index.units.len().checked_mul(4)?))
+        .and_then(|n| n.checked_add((buckets as usize).checked_mul(4)?))
+        .and_then(|n| n.checked_add(index.names.len().checked_mul(12)?))
+        .and_then(|n| n.checked_add(abbreviations.len()))
+        .and_then(|n| n.checked_add(size))
+        .and_then(|n| n.checked_add(3))
+        .context("merged .debug_names exceeds DWARF32")?
+        & !3;
+    let mut out = Vec::with_capacity(capacity);
+    out.resize(4, 0);
     out.extend_from_slice(&endian.bytes16(5));
     out.extend_from_slice(&[0, 0]);
     for word in [
@@ -197,8 +195,24 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
         out.extend_from_slice(&endian.bytes32(offset));
     }
     out.extend_from_slice(&abbreviations);
-    out.extend_from_slice(&pool);
+    for &name in &order {
+        for &id in &index.names[name].entries {
+            let entry = &index.entries[id];
+            leb(&mut out, codes[id]);
+            for attr in &entry.attrs {
+                let value = if attr.index == 4 && attr.form == 0x13 {
+                    let parent = entry.parent.context("missing .debug_names parent")?;
+                    u64::from(offsets[parent].context("unwritten .debug_names parent")?)
+                } else {
+                    attr.value
+                };
+                field(&mut out, attr, value, endian)?;
+            }
+        }
+        out.push(0);
+    }
     out.resize(out.len().next_multiple_of(4), 0);
+    debug_assert_eq!(out.len(), capacity);
     let length = u32::try_from(out.len() - 4).context("merged .debug_names exceeds DWARF32")?;
     out[..4].copy_from_slice(&endian.bytes32(length));
     Ok(out)
