@@ -313,6 +313,12 @@ impl Session {
         }
         self.record(key, &bytes);
     }
+    #[inline]
+    fn next_retained(&self, len: usize) -> Option<usize> {
+        let size = len.saturating_add(48);
+        let total = self.retained.load(Ordering::Relaxed);
+        (size <= LIMIT.saturating_sub(total).saturating_sub(56)).then(|| total + size)
+    }
     fn keep(&self, key: [u8; 16], payload: Payload) {
         if payload.bytes().is_empty() {
             return;
@@ -321,16 +327,16 @@ impl Session {
         if next.contains_key(&key) {
             return;
         }
-        let size = payload.bytes().len().saturating_add(48);
-        let total = self.retained.load(Ordering::Relaxed);
-        if size > LIMIT.saturating_sub(total).saturating_sub(56) {
+        let Some(total) = self.next_retained(payload.bytes().len()) else {
             return;
-        }
-        self.retained.store(total + size, Ordering::Relaxed);
+        };
+        self.retained.store(total, Ordering::Relaxed);
         next.insert(key, payload);
     }
     pub fn record(&self, key: [u8; 16], bytes: &[u8]) {
-        if bytes.len() > LIMIT - 104 {
+        // Avoid a large allocation/copy that the current budget would reject.
+        // `keep` still checks under the lock after concurrent recordings.
+        if bytes.len() > 4 << 20 && self.next_retained(bytes.len()).is_none() {
             return;
         }
         self.keep(key, Payload::Shared(Arc::from(bytes)));

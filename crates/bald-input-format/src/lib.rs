@@ -92,6 +92,27 @@ fn elf_header_arch(data: &[u8]) -> Option<ElfArch> {
     ElfArch::from_machine_class(machine, data[4] == bald_elf_types::ELFCLASS32)
 }
 
+fn elf_header_dense(data: &[u8]) -> bool {
+    if !data.starts_with(&bald_elf_types::ELF_MAGIC) {
+        return false;
+    }
+    let (at, offset) = match data.get(4) {
+        Some(1) => (48, 32..36),
+        Some(2) => (60, 40..48),
+        _ => return false,
+    };
+    let Some(pair) = data.get(at..at + 2).and_then(|v| v.try_into().ok()) else {
+        return false;
+    };
+    let sections = match data.get(5) {
+        Some(1) => u16::from_le_bytes(pair),
+        Some(2) => u16::from_be_bytes(pair),
+        _ => return false,
+    };
+    bald_performance_policy::input::PRODUCTION.dense_sections(sections as usize)
+        || (sections == 0 && data.get(offset).is_some_and(|v| v.iter().any(|&b| b != 0)))
+}
+
 /// An ar envelope is format-neutral. Inspect members only when every concrete
 /// command-line input was an archive, so ordinary links pay only one tiny
 /// header read. Local storage keeps the archive bytes alive while the parser's
@@ -100,6 +121,7 @@ fn archive_input_format<'input>(
     root: Option<&Path>,
     path: &'input Path,
     elf_arch: &mut Option<ElfArch>,
+    elf_dense: &mut bool,
 ) -> Detection<'input> {
     let data = match std::fs::read(bald_chroot::resolve(root, path)) {
         Ok(data) => data,
@@ -120,6 +142,7 @@ fn archive_input_format<'input>(
             match header_evidence(member.data) {
                 HeaderEvidence::Recognized(format) => {
                     *elf_arch = elf_header_arch(member.data);
+                    *elf_dense = elf_header_dense(member.data);
                     return Detection::Recognized(format);
                 }
                 HeaderEvidence::Bitcode => saw_bitcode = true,
@@ -172,9 +195,20 @@ pub fn detect_with_elf_arch<'input>(
     inputs: &'input [Input<'_>],
     pe_definitions: &[PathBuf],
 ) -> (Detection<'input>, Option<ElfArch>) {
+    let (detection, arch, _) = detect_with_elf_metadata(root, inputs, pe_definitions);
+    (detection, arch)
+}
+
+/// Reuse the dispatch header to identify dense metadata before workers start.
+pub fn detect_with_elf_metadata<'input>(
+    root: Option<&Path>,
+    inputs: &'input [Input<'_>],
+    pe_definitions: &[PathBuf],
+) -> (Detection<'input>, Option<ElfArch>, bool) {
     let mut elf_arch = None;
-    let detection = detect_inner(root, inputs, pe_definitions, &mut elf_arch);
-    (detection, elf_arch)
+    let mut elf_dense = false;
+    let detection = detect_inner(root, inputs, pe_definitions, &mut elf_arch, &mut elf_dense);
+    (detection, elf_arch, elf_dense)
 }
 
 fn detect_inner<'input>(
@@ -182,6 +216,7 @@ fn detect_inner<'input>(
     inputs: &'input [Input<'_>],
     pe_definitions: &[PathBuf],
     elf_arch: &mut Option<ElfArch>,
+    elf_dense: &mut bool,
 ) -> Detection<'input> {
     let mut first_archive: Option<&Path> = None;
     let mut first_unknown: Option<&Path> = None;
@@ -232,6 +267,7 @@ fn detect_inner<'input>(
         match header_evidence(header) {
             HeaderEvidence::Recognized(format) => {
                 *elf_arch = elf_header_arch(header);
+                *elf_dense = elf_header_dense(header);
                 return Detection::Recognized(format);
             }
             HeaderEvidence::Bitcode => {
@@ -243,7 +279,7 @@ fn detect_inner<'input>(
         }
     }
     if let Some(path) = first_archive {
-        match archive_input_format(root, path, elf_arch) {
+        match archive_input_format(root, path, elf_arch, elf_dense) {
             Detection::Unknown { .. } => {
                 first_unknown.get_or_insert(path);
             }
@@ -267,12 +303,12 @@ fn detect_inner<'input>(
 /// An input's first bytes and how many were read. Mach-O, fat, ELF,
 /// bitcode and ar need at most eight bytes and COFF 20, but bigobj's
 /// distinguishing class ID extends beyond that: read the largest supported
-/// header.
-type Header = ([u8; 56], usize);
+/// header. ELF64 needs 64 bytes to retain its section-count hint too.
+type Header = ([u8; 64], usize);
 
 fn read_header(root: Option<&Path>, path: &Path) -> std::io::Result<Header> {
     let mut file = std::fs::File::open(bald_chroot::resolve(root, path))?;
-    let mut header = [0u8; 56];
+    let mut header = [0u8; 64];
     let n = file.read(&mut header)?;
     Ok((header, n))
 }
@@ -313,6 +349,41 @@ fn read_headers(
 #[cfg(test)]
 mod input_format_tests {
     use super::*;
+
+    #[test]
+    fn dense_metadata_hint_handles_both_widths_and_byte_orders() {
+        for class in [1, 2] {
+            for order in [1, 2] {
+                let mut header = [0u8; 64];
+                header[..4].copy_from_slice(&bald_elf_types::ELF_MAGIC);
+                header[4] = class;
+                header[5] = order;
+                let at = if class == 1 { 48 } else { 60 };
+                for (count, dense) in [(0u16, false), (8_191, false), (8_192, true), (65_535, true)]
+                {
+                    let pair = if order == 1 {
+                        count.to_le_bytes()
+                    } else {
+                        count.to_be_bytes()
+                    };
+                    header[at..at + 2].copy_from_slice(&pair);
+                    assert_eq!(elf_header_dense(&header), dense);
+                }
+                if class == 2 {
+                    assert!(!elf_header_dense(&header[..56]));
+                }
+                header[at..at + 2].fill(0);
+                header[if class == 1 { 32 } else { 40 }] = 1;
+                assert!(
+                    elf_header_dense(&header),
+                    "extended count is conservatively dense"
+                );
+                header[0] = 0;
+                assert!(!elf_header_dense(&header));
+            }
+        }
+    }
+
     use bald_macho_types as macho;
 
     #[test]
@@ -421,7 +492,7 @@ mod input_format_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("only.a");
         std::fs::write(&path, ar_with_member(body)).unwrap();
-        match archive_input_format(None, &path, &mut None) {
+        match archive_input_format(None, &path, &mut None, &mut false) {
             Detection::Recognized(format) => format,
             other => panic!("expected recognized archive, got {other:?}"),
         }

@@ -59,6 +59,7 @@ dependencies = [
  "bald-lto-build-lib",
  "bald-macho-incr-state",
  "bald-macho-lib",
+ "bald-memory-advice",
  "bald-native-dispatch",
  "bald-native-process",
  "bald-output-digest",
@@ -1195,6 +1196,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-options",
+ "bald-memory-advice",
  "bald-native-types",
  "bald-output-io",
  "bald-output-policy",
@@ -2390,6 +2392,7 @@ dependencies = [
  "bald-ar",
  "bald-input-load",
  "bald-input-storage",
+ "bald-memory-advice",
  "bald-performance-policy",
  "bald-rayon",
 ]
@@ -2637,6 +2640,7 @@ dependencies = [
  "bald-macho-fat",
  "bald-macho-read",
  "bald-macho-types",
+ "bald-performance-policy",
  "tempfile",
 ]
 
@@ -2729,7 +2733,9 @@ dependencies = [
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
+ "bald-memory-advice",
  "bald-parallel-write",
+ "bald-performance-policy",
  "bald-section-class",
  "bytemuck",
  "rustc-hash",
@@ -2849,6 +2855,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-memory-advice",
  "bald-script",
  "bald-script-expr",
  "bald-script-sections",
@@ -4782,6 +4789,7 @@ dependencies = [
  "bald-execution",
  "bald-lto-abi",
  "bald-lto-input-fd",
+ "bald-memory-advice",
  "libc",
  "tempfile",
 ]

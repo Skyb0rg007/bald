@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-memory-advice = { path = "../bald-memory-advice" }
 bald-ar = { path = "../bald-ar" }
 anyhow.workspace = true
 rayon.workspace = true
