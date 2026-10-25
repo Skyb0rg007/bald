@@ -3678,6 +3678,7 @@ dependencies = [
 name = "bald-layout-dyn-gnu-order"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-elf-hash",
  "bald-input-types",
  "bald-layout-types",

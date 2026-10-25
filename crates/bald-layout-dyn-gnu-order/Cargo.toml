@@ -14,6 +14,9 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
 [lints]
 workspace = true
 
