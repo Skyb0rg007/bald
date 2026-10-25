@@ -126,6 +126,7 @@ fn archive_input_format<'input>(
     elf_arch: &mut Option<ElfArch>,
     elf_dense: &mut bool,
     remap: Option<InputRemap<'_>>,
+    lld: bool,
 ) -> Detection<'input> {
     let mapped = remap.and_then(|remap| remap(path));
     let archive_name = mapped.as_deref().unwrap_or(path);
@@ -137,7 +138,7 @@ fn archive_input_format<'input>(
     };
     let thin = data.starts_with(bald_ar::THIN_MAGIC);
     let storage = bald_input_storage::LinkStorage::new();
-    let archive_path = storage.retain(archive_name.display().to_string());
+    let archive_path = storage.retain(path.display().to_string());
     let data = storage.retain(data);
     let input_context = bald_input_load::InputContext::new(
         &storage,
@@ -146,7 +147,8 @@ fn archive_input_format<'input>(
         false,
         remap.map(|f| Box::new(f) as bald_input_load::Remap<'_>),
     )
-    .with_chroot(root);
+    .with_chroot(root)
+    .with_lld(lld);
     let mut saw_bitcode = false;
     if let Ok(members) = archive::parse_archive(&input_context, archive_path, data, thin) {
         for member in members {
@@ -216,7 +218,7 @@ pub fn detect_with_elf_metadata<'input>(
     inputs: &'input [Input<'_>],
     pe_definitions: &[PathBuf],
 ) -> (Detection<'input>, Option<ElfArch>, bool) {
-    detect_with_remap(root, inputs, pe_definitions, None)
+    detect_with_remap(root, inputs, pe_definitions, None, false)
 }
 
 /// Inspect the same remapped logical path that the ELF loader will open.
@@ -225,6 +227,7 @@ pub fn detect_with_remap<'input>(
     inputs: &'input [Input<'_>],
     pe_definitions: &[PathBuf],
     remap: Option<InputRemap<'_>>,
+    lld: bool,
 ) -> (Detection<'input>, Option<ElfArch>, bool) {
     let mut elf_arch = None;
     let mut elf_dense = false;
@@ -235,6 +238,7 @@ pub fn detect_with_remap<'input>(
         &mut elf_arch,
         &mut elf_dense,
         remap,
+        lld,
     );
     (detection, elf_arch, elf_dense)
 }
@@ -246,6 +250,7 @@ fn detect_inner<'input>(
     elf_arch: &mut Option<ElfArch>,
     elf_dense: &mut bool,
     remap: Option<InputRemap<'_>>,
+    lld: bool,
 ) -> Detection<'input> {
     let mut first_archive: Option<&Path> = None;
     let mut first_unknown: Option<&Path> = None;
@@ -309,7 +314,7 @@ fn detect_inner<'input>(
         }
     }
     if let Some(path) = first_archive {
-        match archive_input_format(root, path, elf_arch, elf_dense, remap) {
+        match archive_input_format(root, path, elf_arch, elf_dense, remap, lld) {
             Detection::Unknown { .. } => {
                 first_unknown.get_or_insert(path);
             }
@@ -540,7 +545,7 @@ mod input_format_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("only.a");
         std::fs::write(&path, ar_with_member(body)).unwrap();
-        match archive_input_format(None, &path, &mut None, &mut false, None) {
+        match archive_input_format(None, &path, &mut None, &mut false, None, false) {
             Detection::Recognized(format) => format,
             other => panic!("expected recognized archive, got {other:?}"),
         }

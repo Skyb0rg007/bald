@@ -78,15 +78,22 @@ def main():
                 arg = '--remap-inputs-file=' + str(mapping) if file_route else '--remap-inputs=' + rule
                 links([arg, '11.o'], valid=False)
         links(['--remap-inputs==unused.o', '11.o'])
-        # Both normal and thin archive-only detection must inspect the replacement.
-        archive_dir = work / 'archives'
-        archive_dir.mkdir()
-        (archive_dir / 'member.o').write_bytes((work / '11.o').read_bytes())
-        for thin in [False, True]:
-            archive = archive_dir / ('thin.a' if thin else 'normal.a')
-            assert run(['ar', 'crsT' if thin else 'crs', archive.name, 'member.o'], archive_dir).returncode == 0
-            (work / 'old.a').write_bytes(b'wrong original format')
-            links(['--remap-inputs=old.a=' + str(archive), 'old.a', '-e', '_start'])
+        # Native remapped archive parents, including raw bytes, own thin members.
+        for directory in [b'archives', b'archives\xff', b'archives\xc3']:
+            archive_dir = work / os.fsdecode(directory)
+            archive_dir.mkdir()
+            (archive_dir / 'member.o').write_bytes((work / '11.o').read_bytes())
+            for thin in [False, True]:
+                archive = archive_dir / ('thin.a' if thin else 'normal.a')
+                assert run(['ar', 'crsT' if thin else 'crs', archive.name, 'member.o'], archive_dir).returncode == 0
+                (work / 'old.a').write_bytes(b'wrong original format')
+                mapping.write_bytes(b'old.a=' + os.fsencode(archive) + b'\n')
+                for _ in range(2):
+                    links(['--remap-inputs-file=' + str(mapping), 'old.a', '-e', '_start'])
+                # LLVM does not independently remap external thin members.
+                if thin:
+                    mapping.write_bytes(b'old.a=' + os.fsencode(archive) + b'\n*member.o=22.o\n')
+                    links(['--remap-inputs-file=' + str(mapping), 'old.a', '-e', '_start'], 11)
         # Escaped literal and wildcard rules retain the existing matcher grammar.
         (work / 'literal*.o').write_bytes((work / '7.o').read_bytes())
         links([r'--remap-inputs=literal\*.o=11.o', 'literal*.o'])

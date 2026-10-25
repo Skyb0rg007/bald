@@ -254,6 +254,7 @@ fn run(
             &parsed.common.inputs,
             &parsed.pe.definitions,
             input_remap.as_deref(),
+            parsed.elf.linking.ld_lld,
         )
     };
     // RISC-V relaxation alternates serial planning with short parallel
