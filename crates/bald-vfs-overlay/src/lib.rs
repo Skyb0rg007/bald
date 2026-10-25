@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, bail, ensure};
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use yaml_rust2::yaml::{Yaml, YamlLoader};
 
@@ -24,13 +25,13 @@ enum Redirect {
 // Directories merge at parse time; remaps and files retain encounter order.
 #[derive(Default)]
 struct Node {
-    name: String,
+    name: OsString,
     children: Vec<Node>,
     entry: Option<usize>,
 }
 
 impl Node {
-    fn directory(&mut self, name: &str) -> &mut Self {
+    fn directory(&mut self, name: &OsStr) -> &mut Self {
         let index = self
             .children
             .iter()
@@ -45,13 +46,32 @@ impl Node {
         &mut self.children[index]
     }
 
+    fn insert(&mut self, path: &Path, entry: Option<usize>) {
+        let mut components = path.components().peekable();
+        let mut node = self;
+        while let Some(component) = components.next() {
+            let name = component.as_os_str();
+            if components.peek().is_some() || entry.is_none() {
+                node = node.directory(name);
+            } else {
+                node.children.push(Node {
+                    name: name.to_owned(),
+                    entry,
+                    children: Vec::new(),
+                });
+            }
+        }
+    }
+
     // An earlier file also owns the path when traversal continues below it.
-    fn lookup(&self, parts: &[String], sensitive: bool) -> Option<&Self> {
+    fn lookup(&self, parts: &[&OsStr], sensitive: bool) -> Option<&Self> {
         for node in &self.children {
             if if sensitive {
                 node.name == parts[0]
             } else {
-                node.name.eq_ignore_ascii_case(&parts[0])
+                node.name
+                    .as_encoded_bytes()
+                    .eq_ignore_ascii_case(parts[0].as_encoded_bytes())
             } {
                 if node.entry.is_some() {
                     return Some(node);
@@ -72,6 +92,7 @@ impl Node {
 pub struct Overlay {
     entries: Vec<Entry>,
     tree: Node,
+    flat_files: bool,
     case_sensitive: bool,
     redirect: Redirect,
     cwd: PathBuf,
@@ -120,17 +141,19 @@ impl Overlay {
             None if boolean(doc, "fallthrough", true)? => Redirect::Fallthrough,
             None => Redirect::Only,
         };
+        let roots = doc["roots"]
+            .as_vec()
+            .context("Invalid vfs overlay: roots must be a sequence")?;
         let mut overlay = Self {
             entries: Vec::new(),
             tree: Node::default(),
+            flat_files: false,
             case_sensitive: boolean(doc, "case-sensitive", !cfg!(windows))?,
             redirect,
             cwd: cwd.clone(),
         };
-        for root in doc["roots"]
-            .as_vec()
-            .context("Invalid vfs overlay: roots must be a sequence")?
-        {
+        let mut directories = Vec::new();
+        for root in roots {
             overlay.entry(
                 root,
                 root_base,
@@ -138,11 +161,39 @@ impl Overlay {
                 overlay_relative,
                 external_names,
                 0,
+                &mut directories,
             )?;
+        }
+        // Sibling files have no ancestor/descendant ambiguity. Keep their
+        // parse/lookup cost flat; directory events require the ordered tree.
+        let parent = overlay
+            .entries
+            .first()
+            .and_then(|e| e.virtual_path.parent());
+        overlay.flat_files = directories.is_empty()
+            && overlay
+                .entries
+                .iter()
+                .all(|e| !e.directory && e.virtual_path.parent() == parent);
+        if !overlay.flat_files {
+            let mut directories = directories.into_iter().peekable();
+            for index in 0..=overlay.entries.len() {
+                while directories.peek().is_some_and(|(at, _)| *at == index) {
+                    let (_, path) = directories.next().unwrap();
+                    overlay.tree.insert(&path, None);
+                }
+                if let Some(entry) = overlay.entries.get(index) {
+                    overlay.tree.insert(&entry.virtual_path, Some(index));
+                }
+            }
         }
         Ok(overlay)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "bounded YAML recursion carries parse-only directory encounter events"
+    )]
     fn entry(
         &mut self,
         entry: &Yaml,
@@ -151,6 +202,7 @@ impl Overlay {
         relative: bool,
         external_names: bool,
         depth: usize,
+        directories: &mut Vec<(usize, PathBuf)>,
     ) -> Result<()> {
         ensure!(
             depth < 128,
@@ -168,22 +220,8 @@ impl Overlay {
         let name = string(entry, "name")?;
         ensure!(!name.is_empty(), "Invalid vfs overlay: empty entry name");
         let virtual_path = absolute(Path::new(name), parent);
-        let parts: Vec<_> = virtual_path
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        let mut node = &mut self.tree;
-        for part in &parts[..parts.len() - usize::from(kind != "directory")] {
-            node = node.directory(part);
-        }
-        if kind != "directory" {
-            node.children.push(Node {
-                name: parts.last().unwrap().clone(),
-                entry: Some(self.entries.len()),
-                children: Vec::new(),
-            });
-        }
         if kind == "directory" {
+            directories.push((self.entries.len(), virtual_path.clone()));
             for child in entry["contents"]
                 .as_vec()
                 .context("Invalid vfs overlay: directory needs contents")?
@@ -195,6 +233,7 @@ impl Overlay {
                     relative,
                     external_names,
                     depth + 1,
+                    directories,
                 )?;
             }
         } else {
@@ -227,10 +266,27 @@ impl Overlay {
             return path.to_path_buf();
         }
         let absolute = absolute(path, &self.cwd);
-        let parts: Vec<_> = absolute
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect();
+        if self.flat_files {
+            let matched = self.entries.iter().find(|entry| {
+                if self.case_sensitive {
+                    absolute == entry.virtual_path
+                } else {
+                    absolute
+                        .as_os_str()
+                        .as_encoded_bytes()
+                        .eq_ignore_ascii_case(entry.virtual_path.as_os_str().as_encoded_bytes())
+                }
+            });
+            return if let Some(entry) = matched
+                && entry.external_name
+                && exists(&entry.external_path)
+            {
+                entry.external_path.clone()
+            } else {
+                path.to_path_buf()
+            };
+        }
+        let parts: Vec<_> = absolute.components().map(|c| c.as_os_str()).collect();
         if let Some(node) = self.tree.lookup(&parts, self.case_sensitive) {
             let Some(index) = node.entry else {
                 return path.to_path_buf();
