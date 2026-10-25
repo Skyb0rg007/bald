@@ -6,6 +6,8 @@
 
 use anyhow::{Context, Result, bail, ensure};
 
+mod statements;
+
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct ModuleDefinition {
     /// `LIBRARY` or `NAME` argument, used as the export-directory/import name.
@@ -143,7 +145,7 @@ impl ModuleDefinition {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 enum Token<'a> {
     Word {
         text: &'a str,
@@ -299,7 +301,7 @@ fn size_pair(
     Ok((reserve, commit))
 }
 
-fn image_version(source: &str, line: usize, tokens: &[Token]) -> Result<(u16, u16)> {
+fn image_version(source: &str, line: usize, tokens: &[Token], gnu: bool) -> Result<(u16, u16)> {
     let Some((version, _)) = tokens.first().and_then(Token::word) else {
         bail!("{source}:{line}: VERSION number expected");
     };
@@ -308,8 +310,16 @@ fn image_version(source: &str, line: usize, tokens: &[Token]) -> Result<(u16, u1
     }
     let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
     let parse = |part: &str| {
-        part.parse::<u16>()
-            .with_context(|| format!("{source}:{line}: invalid VERSION `{version}`"))
+        let value = if gnu {
+            // Preserve the existing GNU policy independently of LLVM's reader.
+            part.parse::<u16>().ok()
+        } else {
+            // LLVM reads unsigned decimal u32, then narrows the PE fields.
+            (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| part.parse::<u32>().ok().map(|n| n as u16))
+                .flatten()
+        };
+        value.with_context(|| format!("{source}:{line}: invalid VERSION `{version}`"))
     };
     Ok((parse(major)?, parse(minor)?))
 }
@@ -656,22 +666,24 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
     let mut in_imports = false;
     // The current EXPORTS block's tokens, each with its line.
     let mut exports: Vec<(usize, Token)> = Vec::new();
-    for (index, raw_line) in text.lines().enumerate() {
-        let line_number = index + 1;
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with(';') {
+    for block in statements::read(source, text, gnu)? {
+        let line_number = block[0].0;
+        if is_keyword(&block[0].1, "EXPORTS") {
+            // The logical block is already complete: consume its located
+            // tokens directly instead of copying every export token twice.
+            result
+                .exports
+                .extend(export_specs(source, &block[1..], gnu)?);
+            (in_exports, in_sections, in_imports) = (true, false, false);
             continue;
         }
-        let tokens = lex_line(source, line_number, line, gnu)?;
-        if tokens.is_empty() {
-            continue;
-        }
+        let tokens: Vec<Token> = block.iter().map(|&(_, token)| token).collect();
         // Lines that start no statement continue an EXPORTS block, where
         // DATA is an attribute.
         let statement = STATEMENTS.iter().any(|&k| is_keyword(&tokens[0], k))
             && !(in_exports && is_keyword(&tokens[0], "DATA"));
         if in_exports && !statement {
-            exports.extend(tokens.into_iter().map(|token| (line_number, token)));
+            exports.extend(block);
             continue;
         }
         if in_imports && !statement {
@@ -681,8 +693,8 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             continue;
         }
         in_imports = false;
-        let block = std::mem::take(&mut exports);
-        result.exports.extend(export_specs(source, &block, gnu)?);
+        let previous = std::mem::take(&mut exports);
+        result.exports.extend(export_specs(source, &previous, gnu)?);
         if is_keyword(&tokens[0], "SECTIONS") || is_keyword(&tokens[0], "SEGMENTS") {
             (in_exports, in_sections) = (false, true);
             if tokens.len() > 1 {
@@ -694,7 +706,7 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
         }
         if is_keyword(&tokens[0], "EXPORTS") {
             (in_exports, in_sections) = (true, false);
-            exports.extend(tokens.into_iter().skip(1).map(|token| (line_number, token)));
+            exports.extend(block.into_iter().skip(1));
             continue;
         }
         if is_keyword(&tokens[0], "LIBRARY") || is_keyword(&tokens[0], "NAME") {
@@ -766,7 +778,7 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
         }
         if is_keyword(&tokens[0], "VERSION") {
             (in_exports, in_sections) = (false, false);
-            result.image_version = Some(image_version(source, line_number, &tokens[1..])?);
+            result.image_version = Some(image_version(source, line_number, &tokens[1..], gnu)?);
             continue;
         }
         if gnu && is_keyword(&tokens[0], "DESCRIPTION") {

@@ -32,7 +32,9 @@ pub struct DynamicList {
 impl DynamicList {
     /// Parse `{ name; ... };` blocks, without version tags, parents or scopes.
     pub fn parse_file(text: &str) -> bald_error::Result<Vec<Pattern>> {
-        let script = VersionScript::parse_inner(text, true, false)
+        // DynamicList has no frontend selector; retain its existing bracket
+        // policy while sharing the lexical identity fixes.
+        let script = VersionScript::parse_inner(text, true, true)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         Ok(script
             .nodes
@@ -42,7 +44,9 @@ impl DynamicList {
     }
     /// Add a dynamic-list file's names, its `extern "C++"` ones included.
     pub fn add_file(&mut self, text: &str) -> bald_error::Result<()> {
-        let script = VersionScript::parse_inner(text, true, false)
+        // DynamicList has no frontend selector; retain its existing bracket
+        // policy while sharing the lexical identity fixes.
+        let script = VersionScript::parse_inner(text, true, true)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         for node in script.nodes {
             node.globals

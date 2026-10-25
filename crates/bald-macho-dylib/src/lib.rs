@@ -494,6 +494,8 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     let mut document = Inlined::default();
     let mut document_install_name: Option<String> = None;
     let mut document_live = true;
+    let mut document_tls_start = 0;
+    let mut document_reexport_start = 0;
     // None until the first document states one; a stub that says nothing
     // means 1.0.0, which is what ld64 records.
     let mut tbd_compat: Option<u32> = None;
@@ -520,6 +522,14 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             continue;
         }
         if line.starts_with("---") {
+            if !document_live {
+                exports.truncate(document.exports.start);
+                weak_exports.truncate(document.weak_exports.start);
+                thread_local_exports.truncate(document_tls_start);
+                reexported.truncate(document_reexport_start);
+            }
+            document_tls_start = thread_local_exports.len();
+            document_reexport_start = reexported.len();
             if let Some(name) = document_install_name.take() {
                 if doc_index == 0 {
                     install_name = Some(name);
@@ -721,6 +731,12 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         }
     }
 
+    if !document_live {
+        exports.truncate(document.exports.start);
+        weak_exports.truncate(document.weak_exports.start);
+        thread_local_exports.truncate(document_tls_start);
+        reexported.truncate(document_reexport_start);
+    }
     if let Some(name) = document_install_name {
         if doc_index <= 0 {
             install_name = Some(name);
