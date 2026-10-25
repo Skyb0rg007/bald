@@ -7847,6 +7847,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-pdb-model",
+ "memchr",
 ]
 
 [[package]]

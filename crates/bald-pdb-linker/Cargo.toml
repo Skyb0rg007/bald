@@ -9,7 +9,16 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+memchr.workspace = true
 bald-pdb-model = { path = "../bald-pdb-model" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "command_line"
+harness = false
+
+[[test]]
+name = "command_allocations"
+harness = false
