@@ -10,6 +10,16 @@ pub(super) fn append<'link>(
     origins: &mut Vec<CachedSymbolOrigin>,
     record_origins: bool,
 ) -> Result<()> {
+    // Generic undefined-symbol emission has no register-number value.
+    if record_origins {
+        let mut index = 0;
+        origins.retain(|_| {
+            let keep = records[index].0.sym_type() != 13;
+            index += 1;
+            keep
+        });
+    }
+    records.retain(|(symbol, _)| symbol.sym_type() != 13);
     let mut registers: [Option<&[u8]>; 8] = [None; 8];
     for (file, object) in files.iter().enumerate() {
         for (index, symbol) in object.symbols.iter().enumerate() {
