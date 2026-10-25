@@ -115,6 +115,9 @@ pub fn run_lto<'link>(
                     && !settings.need_helper()
                     && NativeLink::no_matching_adapter(&error) =>
             {
+                if input_context.verbose() {
+                    eprintln!("bald: using libLTO C API without a helper: {error:#}");
+                }
                 None
             }
             Err(error) => return Err(error),

@@ -71,7 +71,14 @@ pub(crate) fn helper(
         Ok(cxx) => cxx,
         Err(why) => return Ok(Err(why)),
     };
-    let path = path?;
+    let path = match path {
+        Ok(path) => path,
+        Err(error) => {
+            return Ok(Err(format!(
+                "cannot prepare the LTO helper cache: {error:#}"
+            )))
+        }
+    };
     let directory = path.parent().unwrap();
     let lock = std::fs::File::create(directory.join("lock"))?;
     lock.lock()

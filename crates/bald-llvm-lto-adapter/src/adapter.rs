@@ -231,12 +231,16 @@ impl Options {
             Ok(None) => {}
             Err(error) => skip(&manifest, error),
         }
-        if let Some(path) = bald_lto_built::builtin::helper(version)? {
-            probe(&path)?;
-            match Compiler::open(&path, runtime) {
-                Ok(_) => return Ok(path),
-                Err(error) => skip(&path, error),
+        match bald_lto_built::builtin::helper(version) {
+            Ok(Some(path)) => {
+                probe(&path)?;
+                match Compiler::open(&path, runtime) {
+                    Ok(_) => return Ok(path),
+                    Err(error) => skip(&path, error),
+                }
             }
+            Ok(None) => {}
+            Err(error) => skip(Path::new("<embedded LTO helper>"), error),
         }
         let mut message = helper_message(version, library, &skipped);
         if self.build_missing {
