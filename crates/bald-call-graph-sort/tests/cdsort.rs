@@ -87,3 +87,24 @@ fn self_only_profiles_preserve_first_encounter_order_and_ignore_zero_edges() {
         [7, 2, 5]
     );
 }
+
+#[test]
+fn high_degree_reverse_and_duplicate_calls_keep_reference_edge_order() {
+    for n in [15, 16, 17, 128, 257] {
+        let sizes: Vec<_> = (0..n).map(|i| 1 + (i * 37 % 512) as u64).collect();
+        let mut edges = Vec::new();
+        for to in 1..n {
+            for (from, to) in [(0, to), (to, 0), (to - 1, to), (0, to)] {
+                edges.push(Edge {
+                    from: NodeId::from_usize_unchecked(from),
+                    to: NodeId::from_usize_unchecked(to),
+                    weight: (from + to) as u64 + 1,
+                });
+            }
+        }
+        assert_eq!(
+            cdsort::sort(&sizes, &edges),
+            cdsort_reference::sort(&sizes, &edges)
+        );
+    }
+}
