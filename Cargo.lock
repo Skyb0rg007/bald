@@ -5520,9 +5520,11 @@ dependencies = [
 name = "bald-macho-incr-imports"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-input-cache-notes",
  "bald-input-load",
  "bald-input-probe",
+ "bald-input-storage",
  "bald-macho-core",
  "bald-macho-driver-dylibs",
  "bald-macho-dylib",
@@ -5535,6 +5537,7 @@ dependencies = [
  "bald-macho-incr-tables",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
+ "mold-mimalloc-sys",
  "rustc-hash",
 ]
 

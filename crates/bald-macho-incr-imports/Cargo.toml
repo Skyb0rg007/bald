@@ -27,3 +27,18 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-input-storage = { path = "../bald-input-storage" }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
+
+[[bench]]
+name = "types"
+harness = false
+
+[[bench]]
+name = "types_system"
+harness = false
