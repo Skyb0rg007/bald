@@ -132,6 +132,7 @@ pub fn link(
             &transaction,
             None,
             false,
+            false,
             &[],
             |path, error| {
                 diagnostics.warn(format_args!("cannot reproduce {}: {error}", path.display()))

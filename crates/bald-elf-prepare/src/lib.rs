@@ -2,6 +2,7 @@
 //! extraction.
 
 mod positions;
+mod registers;
 
 use anyhow::{Result, bail};
 use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind};
@@ -344,6 +345,14 @@ pub fn prepare_link_expanded<'link>(
 // Input mappings and archive parsing are complete; deferred output faults
 // can now overlap resolution and layout without delaying those input writes.
 fn resume_output_preparation(prepared: PreparedLink<'_>) -> Result<PreparedLink<'_>> {
+    if prepared
+        .files
+        .iter()
+        .find(|file| file.e_machine != 0)
+        .is_some_and(|file| file.e_machine == bald_elf_types::EM_SPARCV9)
+    {
+        registers::validate(&prepared.files)?;
+    }
     // Split-stack callers of ordinary functions need prologue/call rewriting.
     // Accepting their marker without implementing that can link successfully
     // and then overrun a small stack segment. Check selected archive members

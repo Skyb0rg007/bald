@@ -103,6 +103,7 @@ pub fn write(
     output_transaction: &bald_output_io::OutputTransaction,
     chroot: Option<&Path>,
     elf: bool,
+    pe: bool,
     binary_inputs: &[(&str, PathBuf)],
     mut warn_unreadable: impl FnMut(&Path, &std::io::Error),
 ) -> Result<()> {
@@ -138,9 +139,9 @@ pub fn write(
     // The command line, with every path that names one of those files
     // pointed at the copy in the tar. A `-L` directory is rewritten the same
     // way, so a `-l` still finds what the link found.
-    let mut response = String::new();
+    let mut response = Vec::<String>::new();
     if elf {
-        response.push_str("--chroot\n.\n");
+        response.extend(["--chroot".to_owned(), ".".to_owned()]);
     }
     // Binary-input symbol names depend on the original spelling, not on the
     // relocated lookup path. Exact escaped remaps preserve that spelling even
@@ -162,7 +163,7 @@ pub fn write(
             }
             pattern.push(c);
         }
-        response.push_str(&format!("--remap-inputs={pattern}={copy}\n"));
+        response.push(format!("--remap-inputs={pattern}={copy}"));
         binary_copies
             .entry(source.as_path())
             .or_default()
@@ -172,13 +173,15 @@ pub fn write(
     // GNU `-R FILE`, unlike `-R DIR`, is --just-symbols: a file the link
     // read, which the replay must find at its copy.
     let mut just_symbols_value = false;
-    // The replay, `bald @response.txt`, reads the file with Windows quoting on
-    // Windows or when it names an lld-link output, whatever --rsp-quoting the
-    // original link chose.
-    let windows = cfg!(windows)
-        || argv
+    // Use the selected frontend even when PE's output name was defaulted.
+    let windows = cfg!(windows) || pe;
+    if pe
+        && !argv
             .iter()
-            .any(|arg| bald_response::names_lld_link_output(arg.as_bytes()));
+            .any(|arg| bald_response::names_lld_link_output(arg.as_bytes()))
+    {
+        response.push(format!("/out:{}", file_name(&output.to_string_lossy())));
+    }
     let mut skip_value = false;
     let mut skip_reproduce_value = false;
     for arg in argv {
@@ -193,8 +196,7 @@ pub fn write(
                 _ if name_only => file_name(arg),
                 _ => arg,
             };
-            response.push_str(value);
-            response.push('\n');
+            response.push(value.to_string());
             continue;
         }
         // Options whose value is a name in the output, a directory to
@@ -238,8 +240,15 @@ pub fn write(
             skip_value = true;
             name_only = names_a_report(arg);
             just_symbols_value = *arg == "-R";
-            response.push_str(arg);
-            response.push('\n');
+            response.push((*arg).to_string());
+            continue;
+        }
+        // Replay quoting is chosen here, independently of the original file.
+        if matches!(*arg, "--rsp-quoting" | "-rsp-quoting") {
+            skip_reproduce_value = true;
+            continue;
+        }
+        if arg.starts_with("--rsp-quoting=") || arg.starts_with("-rsp-quoting=") {
             continue;
         }
         if arg.starts_with("--reproduce") {
@@ -317,45 +326,38 @@ pub fn write(
         } else {
             (*arg).to_string()
         };
-        response.push_str(&out);
-        response.push('\n');
+        response.push(out);
     }
     // A bare `-L dir` (value in the next argument) has to follow the same
     // rewrite; walk once more with that one-argument lookahead.
-    let mut fixed = String::new();
-    let mut lines = response.lines();
-    while let Some(line) = lines.next() {
-        fixed.push_str(line);
-        fixed.push('\n');
-        if matches!(line, "-rpath-link" | "--rpath-link") {
-            if let Some(value) = lines.next() {
-                let paths = stored_search_path(value, &base);
-                fixed.push_str(&paths);
-                fixed.push('\n');
-            }
-        } else if line == "-dylib_file" {
-            if let Some(value) = lines.next() {
-                if let Some((install, path)) = value.split_once(':') {
-                    fixed.push_str(install);
-                    fixed.push(':');
-                    fixed.push_str(rewritten.get(path).map_or(path, String::as_str));
+    let mut fixed = Vec::with_capacity(response.len());
+    let mut tokens = response.into_iter();
+    while let Some(token) = tokens.next() {
+        let value = match token.as_str() {
+            "-rpath-link" | "--rpath-link" => tokens.next().map(|v| stored_search_path(&v, &base)),
+            "-dylib_file" => tokens.next().map(|v| {
+                if let Some((install, path)) = v.split_once(':') {
+                    format!(
+                        "{install}:{}",
+                        rewritten.get(path).map_or(path, String::as_str)
+                    )
                 } else {
-                    fixed.push_str(value);
+                    v
                 }
-                fixed.push('\n');
-            }
-        } else if (line == "-L" || line == "--library-path")
-            && let Some(dir) = lines.next()
-        {
-            fixed.push_str(&stored_dir(Path::new(dir), &base));
-            fixed.push('\n');
+            }),
+            "-L" | "--library-path" => tokens.next().map(|v| stored_dir(Path::new(&v), &base)),
+            _ => None,
+        };
+        fixed.push(token);
+        if let Some(value) = value {
+            fixed.push(value);
         }
     }
 
     // Response tokens are separate lines, but whitespace within a path is not
     // a token separator. Quote for the replay's tokenizer (see `windows`).
     let fixed = fixed
-        .lines()
+        .iter()
         .map(|line| {
             if windows {
                 let mut result = String::from("\"");

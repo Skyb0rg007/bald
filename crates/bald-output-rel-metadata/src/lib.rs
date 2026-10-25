@@ -1,4 +1,7 @@
 //! Notes and attributes in partial links, including script-selected payloads.
+pub mod registers;
+pub mod symbol_bounds;
+
 /// How a relocatable link writes symbols, as GNU ld's `-z` options ask.
 #[derive(Clone, Copy, Default)]
 pub struct SymbolOptions {

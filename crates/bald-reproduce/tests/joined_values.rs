@@ -7,6 +7,17 @@ fn response(dir: &Path, read: &[&str], argv: &[&str]) -> Vec<String> {
 }
 
 fn response_for(dir: &Path, read: &[&str], argv: &[&str], elf: bool) -> Vec<String> {
+    response_mode(
+        dir,
+        read,
+        argv,
+        elf,
+        argv.iter()
+            .any(|a| bald_response::names_lld_link_output(a.as_bytes())),
+    )
+}
+
+fn response_mode(dir: &Path, read: &[&str], argv: &[&str], elf: bool, pe: bool) -> Vec<String> {
     // The working directory is the process's: one test at a time.
     static CWD: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _cwd = CWD
@@ -27,6 +38,7 @@ fn response_for(dir: &Path, read: &[&str], argv: &[&str], elf: bool) -> Vec<Stri
         &transaction,
         None,
         elf,
+        pe,
         &[],
         |file, error| panic!("{}: {error}", file.display()),
     );
@@ -190,6 +202,35 @@ fn pe_and_macho_replay_outputs_are_local_to_the_capture() {
             "image.map",
             "-install_name",
             "/runtime/identity"
+        ]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn selected_pe_frontend_relocates_reports_with_default_output() {
+    let dir = std::env::temp_dir().join(format!("bald-repro-default-pe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let actual = response_mode(
+        &dir,
+        &[],
+        &[
+            "/pdb:/old/debug.pdb",
+            "/map:/old/report.map",
+            "/implib:/old/import.lib",
+            "/manifestfile:/old/app.manifest",
+        ],
+        false,
+        true,
+    );
+    assert_eq!(
+        actual,
+        [
+            "/out:out",
+            "/pdb:debug.pdb",
+            "/map:report.map",
+            "/implib:import.lib",
+            "/manifestfile:app.manifest"
         ]
     );
     std::fs::remove_dir_all(dir).unwrap();

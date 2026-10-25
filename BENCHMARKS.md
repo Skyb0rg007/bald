@@ -867,10 +867,16 @@ python3 scripts/bench-relink-vs-cold.py --bald /path/to/candidate \
 
 This Linux ELF synthetic screen measures null links, timestamp churn, single and
 bulk body edits, resizing, and mixed edits. `--relocations 32` adds relocated
-contributions. Both arms use warm inputs, the same paths and arguments, an
+contributions. `--settle-ms 50` waits outside timing before each seed link to
+exercise settled input identities; the default also covers freshly written
+inputs. `--cpu` pins measurement to an allowed Linux CPU, and repeatable
+`--case` selects focused cases. Both arms use warm inputs, the same paths and arguments, an
 existing output and no fork; seed links and edits are outside timing. Reports
 retain binary hashes, untimed route probes, paired wall/CPU samples and output
-hashes. Outputs must agree across all arms. Exit 1 flags a candidate
+hashes. `--cold-cache` adds a cache-producing full-link reference by removing
+cache files outside timing; it retains the cache-disabled reference and gate.
+All reference arms use the same existing output. Outputs must agree across all
+arms. Exit 1 flags a candidate
 incremental/cold interval entirely above 1; exit 0 can include inconclusive
 results and is not proof of parity. Intervals are unadjusted across cases. Use
 A/A controls and representative application workloads before making broad

@@ -32,7 +32,9 @@ pub struct DynamicList {
 impl DynamicList {
     /// Parse `{ name; ... };` blocks, without version tags, parents or scopes.
     pub fn parse_file(text: &str) -> bald_error::Result<Vec<Pattern>> {
-        let script = VersionScript::parse_inner(text, true)
+        // DynamicList has no frontend selector; retain its existing bracket
+        // policy while sharing the lexical identity fixes.
+        let script = VersionScript::parse_inner(text, true, true)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         Ok(script
             .nodes
@@ -42,7 +44,9 @@ impl DynamicList {
     }
     /// Add a dynamic-list file's names, its `extern "C++"` ones included.
     pub fn add_file(&mut self, text: &str) -> bald_error::Result<()> {
-        let script = VersionScript::parse_inner(text, true)
+        // DynamicList has no frontend selector; retain its existing bracket
+        // policy while sharing the lexical identity fixes.
+        let script = VersionScript::parse_inner(text, true, true)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         for node in script.nodes {
             node.globals
@@ -182,7 +186,7 @@ impl VersionScript {
     /// [`Self::parse`] for GNU ld or, with `lld`, ld.lld, which warns about a
     /// name both global and local where GNU ld refuses the script.
     pub fn parse_with(text: &str, lld: bool) -> bald_error::Result<VersionScript> {
-        Self::parse_inner(text, false)
+        Self::parse_inner(text, false, lld)
             .map(|script| VersionScript { lld, ..script })
             .and_then(|script| script.validate().map(|()| script))
             .map_err(|error| bald_error::message(error.kind(), error.message()))
@@ -191,7 +195,7 @@ impl VersionScript {
     /// node may inherit from a node of an earlier file, so the checks on
     /// the nodes as a whole wait for [`Self::parse`] of the merged text.
     pub fn check_syntax(text: &str) -> bald_error::Result<()> {
-        Self::parse_inner(text, false)
+        Self::parse_inner(text, false, false)
             .map(drop)
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
@@ -255,8 +259,11 @@ impl VersionScript {
         }
         Ok(())
     }
-    fn parse_inner(text: &str, dynamic_list: bool) -> Result<VersionScript, ParseError> {
-        let toks = tokenize(text)?;
+    fn parse_inner(text: &str, dynamic_list: bool, lld: bool) -> Result<VersionScript, ParseError> {
+        let mut toks = tokenize(text)?;
+        if !lld && (text.contains("[.") || text.contains("[=")) {
+            bald_version_collating::normalize(&mut toks);
+        }
         let mut p = Parser {
             toks: &toks,
             pos: 0,
@@ -326,7 +333,7 @@ impl VersionScript {
     }
     /// Append an input script's VERSION nodes, including dependencies on earlier nodes.
     pub fn append_text(&mut self, text: &str) -> bald_error::Result<()> {
-        let extra = Self::parse_inner(text, false)
+        let extra = Self::parse_inner(text, false, self.lld)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         let default_node = self.default_node;
         let lld = self.lld;

@@ -12,6 +12,7 @@ use bald_input_types::{FileRef, GlobalId, SectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
 use bald_layout_script_state::ScriptSymbols;
+use bald_output_rel_metadata::symbol_bounds::{add_u64, push_name, symbol_index};
 use bald_output_rel_metadata::{SymbolOptions, SymbolSection as SecIdx};
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
@@ -42,20 +43,6 @@ impl RelPlan {
 }
 #[cfg(target_pointer_width = "64")]
 const _: [(); 192] = [(); std::mem::size_of::<RelPlan>()];
-fn add_u64(left: u64, right: u64, what: &str) -> Result<u64> {
-    left.checked_add(right)
-        .with_context(|| format!("{what} overflows u64"))
-}
-fn push_name(strtab: &mut Vec<u8>, name: &[u8]) -> Result<u32> {
-    let offset =
-        u32::try_from(strtab.len()).context("relocatable string-table offset exceeds u32")?;
-    strtab.extend_from_slice(name);
-    strtab.push(0);
-    Ok(offset)
-}
-fn symbol_index(len: usize) -> Result<u32> {
-    u32::try_from(len).context("relocatable symbol-table index exceeds u32")
-}
 pub fn plan<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -613,6 +600,15 @@ pub fn plan<'link>(
             first_global = symbol_index(start + locals.len())?;
         }
     }
+
+    bald_output_rel_metadata::registers::preserve(
+        files,
+        resolution,
+        &mut syms,
+        &mut sym_sec,
+        &mut strtab,
+        &mut global_map,
+    )?;
 
     // --- Group records: signature symbol + member header indices. The
     // members' relocation sections join their group (a later link that

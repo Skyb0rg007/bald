@@ -10,13 +10,23 @@ pub enum Tok {
     /// literally rather than passing them to fnmatch.
     Literal(String),
 }
+const SPECIAL: [bool; 256] = {
+    let mut table = [false; 256];
+    let bytes = b" \t\r\n\x0b\x0c{};#:/[";
+    let mut i = 0;
+    while i < bytes.len() {
+        table[bytes[i] as usize] = true;
+        i += 1;
+    }
+    table
+};
 pub fn tokenize(text: &str) -> Result<Vec<Tok>, &'static str> {
     let b = text.as_bytes();
     let mut toks = Vec::new();
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b' ' | b'\t' | b'\r' | b'\n' => i += 1,
+            b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c => i += 1,
             b'#' => {
                 while i < b.len() && b[i] != b'\n' {
                     i += 1;
@@ -51,23 +61,24 @@ pub fn tokenize(text: &str) -> Result<Vec<Tok>, &'static str> {
             b'"' => {
                 i += 1;
                 // Bytes, not chars: a UTF-8 name must keep its encoding.
-                let mut word = Vec::new();
+                let start = i;
                 while i < b.len() && b[i] != b'"' {
-                    if b[i] == b'\\' && i + 1 < b.len() {
-                        i += 1;
-                    }
-                    word.push(b[i]);
                     i += 1;
                 }
+                let word = String::from_utf8_lossy(&b[start..i]).into_owned();
                 if i < b.len() {
                     i += 1;
                 }
-                toks.push(Tok::Literal(String::from_utf8_lossy(&word).into_owned()));
+                toks.push(Tok::Literal(word));
             }
             _ => {
                 let start = i;
                 let mut scan_classes = true;
                 while i < b.len() {
+                    if !SPECIAL[b[i] as usize] {
+                        i += 1;
+                        continue;
+                    }
                     if b[i] == b'[' && scan_classes {
                         if let Some(len) = bald_symbol_pattern::character_class_len(&b[i..]) {
                             i += len;
@@ -76,7 +87,10 @@ pub fn tokenize(text: &str) -> Result<Vec<Tok>, &'static str> {
                         // No repeated scans of an unmatched bracket's suffix.
                         scan_classes = false;
                     }
-                    if matches!(b[i], b' ' | b'\t' | b'\r' | b'\n' | b'{' | b'}' | b';') {
+                    if matches!(
+                        b[i],
+                        b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c | b'{' | b'}' | b';' | b'#'
+                    ) {
                         break;
                     }
                     if b[i..].starts_with(b"/*") {
