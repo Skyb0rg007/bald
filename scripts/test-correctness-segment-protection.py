@@ -99,7 +99,9 @@ def main():
         reference_version=subprocess.check_output([reference, '--version'], text=True).strip(),
         source_sha256={name: hashlib.sha256((Path(__file__).resolve().parent.parent/name).read_bytes()).hexdigest()
                        for name in ['crates/bald-args-values/src/lib.rs',
-                                    'crates/bald-args-parse-macho/src/lib.rs']},
+                                    'crates/bald-args-parse-macho/src/lib.rs',
+                                    'crates/bald-macho-layout/src/lib.rs',
+                                    'crates/bald-macho-commands/src/lib.rs']},
         cases=evidence)
     (root/'evidence.json').write_text(json.dumps(summary, indent=2)+'\n')
     print(f'{len(evidence)} full-link pairs passed, with fresh/retained byte comparisons and failure preservation')
