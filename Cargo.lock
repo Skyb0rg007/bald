@@ -4809,6 +4809,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-elf-types",
  "bald-input-types",
  "bald-lto-abi",
  "bald-resolve-types",
@@ -10928,11 +10929,13 @@ dependencies = [
 name = "bald-resolve-shard-state"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
  "bald-resolve-defsym",
  "bald-resolve-types",
  "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]

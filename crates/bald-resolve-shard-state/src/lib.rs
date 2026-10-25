@@ -1,7 +1,10 @@
 //! Typed state at the ELF resolution and shard boundaries.
 use bald_input_name::NameHashKeys;
-use bald_input_types::{FileId, GlobalId};
-use bald_resolve_types::{Global, NSHARDS, PositionalHistory, Shard};
+use bald_input_types::{FileId, FileRef, GlobalId};
+use bald_resolve_types::{
+    FileOccurrences, Global, NSHARDS, OccName, PositionalHistory, Shard, WrappedOccurrence,
+};
+use rustc_hash::FxHashMap;
 /// Per-shard phase-2 output, held between `resolve_mid` and
 /// `resolve_finish` so gc can peek at section definitions mid-resolution.
 pub struct ShardOut<'link> {
@@ -154,3 +157,40 @@ pub struct UndefinedClassification<'link> {
 /// `--just-symbols` names, values and whether each is absolute, and
 /// whether they collide with the link's definitions (GNU ld).
 pub type JustSymbols<'a> = (&'a [bald_resolve_defsym::JustSymbol], bool);
+
+/// Recover per-shard provenance once, only when a diagnostic needs it.
+#[cold]
+#[inline(never)]
+pub fn unique_sources<'a>(
+    files: &[FileRef<'a>],
+    discarded: &[Option<Vec<bool>>],
+    per_file: &[FileOccurrences<'_>],
+    wrapped: &[Vec<WrappedOccurrence<'a>>],
+    shard: usize,
+) -> FxHashMap<&'a [u8], &'a str> {
+    let mut sources = FxHashMap::default();
+    for (file, (obj, (occs, offsets))) in files.iter().zip(per_file).enumerate() {
+        for occ in &occs[offsets[shard] as usize..offsets[shard + 1] as usize] {
+            let sym = &obj.symbols[occ.sym as usize];
+            if sym.binding() != bald_elf_types::STB_GNU_UNIQUE
+                || sym.is_undef()
+                || sym.is_common()
+                || obj
+                    .sym_real_section(occ.sym as usize)
+                    .is_some_and(|section| {
+                        discarded[file]
+                            .as_ref()
+                            .is_some_and(|mask| mask[section.index()])
+                    })
+            {
+                continue;
+            }
+            let candidate = match occ.name() {
+                OccName::Wrapped { index } => wrapped[file][index].name,
+                OccName::Original { .. } => obj.sym_name(sym),
+            };
+            sources.entry(candidate).or_insert(obj.name);
+        }
+    }
+    sources
+}

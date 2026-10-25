@@ -296,6 +296,7 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut kept = Vec::with_capacity(raw_count - lto_count);
     let mut kept_positions = Vec::with_capacity(raw_count - lto_count);
     let mut native = NativeSymbols::default();
+    native.lld = symbol_options.extraction.ld_lld;
     native.references.insert(symbol_options.entry.as_bytes());
     for name in symbol_options.init_fini.into_iter().flatten() {
         native.references.insert(name.as_bytes());
@@ -303,8 +304,6 @@ fn claim_inputs<'link: 'names, 'names>(
     for undefined in symbol_options.undefined {
         native.references.insert(undefined.as_bytes());
     }
-    // These names are rewritten or consumed after plugin resolution; keep
-    // their IR definitions externally visible even without an ordinary ref.
     for wrapped in symbol_options.wrap {
         native.references.insert(wrapped.as_bytes());
         for name in [format!("__wrap_{wrapped}"), format!("__real_{wrapped}")] {
@@ -341,10 +340,6 @@ fn claim_inputs<'link: 'names, 'names>(
         native.dynamic.extend(dso.defs.keys().copied());
         native.references.extend(dso_references(dso));
     }
-    // LLVM names a module by the name it was claimed under, and ThinLTO
-    // needs those names unique: two archive members can share one. GNU ld
-    // passes the member's archive offset for the plugin to append; these
-    // inputs are staged on their own, so a repeated name gets an ordinal.
     let mut claim_names: FxHashMap<&str, usize> = FxHashMap::default();
     for (index, unit) in raw.into_iter().enumerate() {
         let live = selection.map(|selection| selection.live[index]);
@@ -423,16 +418,20 @@ fn claim_inputs<'link: 'names, 'names>(
                 // Without a selection, a member's references still count;
                 // its definitions only once it is known to load.
                 if live != Some(false) {
-                    for &symbol in unit.syms {
-                        native.record(symbol, unit.name, place, live == Some(true));
+                    if live == Some(true) {
+                        native
+                            .record_object(parse_object(storage, unit.name, unit.data)?, place)?;
+                    } else {
+                        for &symbol in unit.syms {
+                            native.record(symbol, unit.name, place, live == Some(true));
+                        }
                     }
                 }
                 kept_positions.push(index);
                 kept.push(RawInput::Member(unit));
             }
             RawInput::Object(object) => {
-                object
-                    .for_each_lazy_symbol(|symbol| native.record(symbol, object.name, place, true));
+                native.record_object(object, place)?;
                 kept_positions.push(index);
                 kept.push(RawInput::Object(object));
             }
@@ -695,6 +694,7 @@ pub fn run<'link: 'options, 'options>(
             exports_all: options.symbols.exports_all,
             preserve_all: options.plugin.kind.is_relocatable(),
             allow_multiple_definitions: options.symbols.allow_multiple_definitions,
+            lld: options.symbols.extraction.ld_lld,
             demangle: options.symbols.demangle,
             version_script: options.symbols.version_script,
             dynamic_list: options.symbols.dynamic_list,

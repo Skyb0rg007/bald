@@ -21,7 +21,7 @@ pub fn key(
     options: [bool; 3],
 ) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"elf-resolution-shard-v5");
+    key.bytes(b"elf-resolution-shard-v7");
     key.word(shard as u64);
     for option in options {
         key.word(option as u64);
@@ -129,15 +129,16 @@ pub fn record(
         if g.value.get() != Some(0) {
             return;
         }
-        for value in [
-            g.rank,
-            g.undef_type,
-            g.visibility,
-            g.tls,
-            g.lost_weak_copy as u8 | (u8::from(g.variant_cc) << 1) | (u8::from(g.lost_copy) << 2),
-        ] {
+        for value in [g.rank, g.undef_type, g.visibility, g.tls] {
             word(&mut bytes, value as u64);
         }
+        word(
+            &mut bytes,
+            u64::from(g.lost_copy == bald_resolve_types::LostCopy::Weak)
+                | (u64::from(g.variant_cc) << 1)
+                | (u64::from(g.lost_copy != bald_resolve_types::LostCopy::None) << 2)
+                | (u64::from(g.unique.encode()) << 3),
+        );
         match g.strong_ref {
             None => word(&mut bytes, 0),
             Some(StrongReference::File(f)) => {
@@ -223,8 +224,26 @@ pub fn load<'link>(
         let undef_type = byte()?;
         let visibility = byte()?;
         let tls = byte()?;
-        let attributes = byte()?;
-        let lost_weak_copy = attributes & 1 != 0;
+        let attributes = u16::try_from(r.word()?).ok()?;
+        let lost_copy = if attributes & 1 != 0 {
+            bald_resolve_types::LostCopy::Weak
+        } else if attributes & 4 != 0 {
+            bald_resolve_types::LostCopy::Strong
+        } else {
+            bald_resolve_types::LostCopy::None
+        };
+        let unique = bald_resolve_types::UniqueState::decode(u8::try_from(attributes >> 3).ok()?);
+        if (unique == bald_resolve_types::UniqueState::SELECTED
+            && (rank != bald_resolve_types::RANK_WEAK || !matches!(def, Definition::Section(_))))
+            || unique.lost_file().is_some_and(|file| file >= files.len())
+            || (unique.is_lost()
+                && !matches!(
+                    rank,
+                    bald_resolve_types::RANK_WEAK | bald_resolve_types::RANK_COMMON
+                ))
+        {
+            return None;
+        }
         let strong_ref = match r.word()? {
             0 => None,
             1 => Some(StrongReference::File(FileId::from_usize_unchecked(
@@ -248,9 +267,9 @@ pub fn load<'link>(
             undef_type,
             visibility,
             tls,
-            lost_weak_copy,
-            lost_copy: attributes & 4 != 0,
+            lost_copy,
             variant_cc: attributes & 2 != 0,
+            unique,
             // Shards are retained before version folding.
             version_alias: false,
         });

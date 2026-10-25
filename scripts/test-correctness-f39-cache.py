@@ -8,6 +8,7 @@ import tempfile
 
 candidate = Path(sys.argv[1]).resolve()
 baseline = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
+baseline_expected = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 with tempfile.TemporaryDirectory(prefix='bald-f39-cache-') as directory:
     root = Path(directory)
     environment = dict(os.environ, BALD_CACHE=str(root / 'cache'), BALD_RELINK_CACHE='off')
@@ -32,10 +33,10 @@ with tempfile.TemporaryDirectory(prefix='bald-f39-cache-') as directory:
             (root / label / 'ld.lld').symlink_to(binary)
     versions = [('candidate', 32)] * 2
     if baseline:
-        versions = [('baseline', 0)] + versions + [('baseline', 0), ('candidate', 32)]
+        versions = [('baseline', baseline_expected)] + versions + [('baseline', baseline_expected), ('candidate', 32)]
     for label, expected in versions:
         for workers in [1, 4]:
-            result = run([root / label / 'ld.lld', '--no-fork', f'--threads={workers}',
+            result = run([root / label / 'ld.lld', '--no-fork', '--stats', f'--threads={workers}',
                           'entry.o', 'weak.o', 'common.o', 'unique.o', '-o', 'image'])
             assert result.returncode == 0, result.stderr
             assert run([root / 'image']).returncode == expected, (label, workers)

@@ -1,17 +1,5 @@
-//! Global symbol resolution.
-//!
-//! Builds a global symbol table with ELF precedence rules: strong definitions
-//! beat common symbols, which beat weak definitions. While resolving we also
-//! build, for each file, a dense map from its global symbol indices to
-//! global-table indices, so the hot relocation path never hashes a symbol
-//! name — it's a single array index.
-//!
-//! Resolution runs in parallel, sharded by a deterministic name route. Every
-//! occurrence of a name lands in the same shard, and each shard walks them in
-//! (file, symbol) command-line order, so the precedence outcome — including
-//! "first-of-equal-rank wins" and duplicate-strong diagnostics — is identical
-//! to a single serial pass, just split across cores. The interning table stays
-//! sharded in the result so `lookup` never rebuilds a monolithic map.
+//! Sharded global symbol resolution in deterministic input order.
+//! Per-file dense maps let relocations reference globals without hashing names.
 
 pub mod section_names;
 
@@ -21,19 +9,10 @@ use bald_elf_types::{STB_GLOBAL, STB_WEAK, STT_NOTYPE};
 use bald_input_name::NameHashKeys;
 use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId, SymbolValue};
 
-/// Number of interning shards. Global symbol resolution partitions names into
-/// this many independent shards by deterministic name route, so shards
-/// resolve in parallel with no cross-talk (every occurrence of a name lands
-/// in the same shard). A power of two so the shard index is a mask, not a
-/// modulo. Kept modest so each shard's map stays small (cache-resident) and
-/// the S passes the workers make over the occurrence lists stay cheap.
+/// Power-of-two shards route every occurrence of a name to the same worker.
 pub const NSHARDS: usize = bald_input_types::NAME_SHARDS;
 
-/// One compact interning-table entry. The deterministic route has already
-/// selected this shard, so retaining all 64 route bits per entry would be
-/// redundant. No name pointer rides along: nothing ever reads bytes out of
-/// the table (`Global` carries the name), and 16-byte entries keep fresh arena
-/// pages and probe cache lines down.
+/// A compact confirmation/length/index entry; `Global` owns the name slice.
 #[repr(C)]
 pub struct ShardEntry {
     confirm: u64,
@@ -193,27 +172,57 @@ pub struct Global<'link> {
     /// declaration at the strongest binding seen; a first strong declaration
     /// therefore replaces metadata accumulated from weak declarations.
     pub undef_type: u8,
-    /// Effective ELF visibility after merging every occurrence independently
-    /// of binding strength. Non-default undefined symbols cannot bind through
-    /// the dynamic symbol scope.
+    /// Merged ELF visibility; non-default undefined symbols cannot bind dynamically.
     pub visibility: u8,
-    /// `TLS_*` bits: which kinds of regular-object reference or competing
-    /// definition were seen, so
-    /// a TLS reference to a non-TLS definition, or the reverse, can be
-    /// refused after resolution without revisiting any symbol table.
+    /// `TLS_*` reference/definition bits used to refuse mismatched addressing models.
     pub tls: u8,
-    /// A weak definition of this name was lost with a discarded COMDAT
-    /// copy and no strong reference was seen. Only the losing file's own
-    /// live references are then refused (see `diagnose_live_undefined`);
-    /// other weak references bind to zero as in GNU ld and lld.
-    pub lost_weak_copy: bool,
-    /// A definition of either binding was discarded with its COMDAT group.
-    pub lost_copy: bool,
+    /// Definition discarded with COMDAT; weak losses affect only their own references.
+    pub lost_copy: LostCopy,
     /// Redundant spelling folded into a version's canonical definition.
     /// Kept distinct from redirects that preserve a losing version's body.
     pub version_alias: bool,
     /// AArch64 variant PCS / RISC-V variant calling convention.
     pub variant_cc: bool,
+    /// LLD UNIQUE winner or losing-definition history.
+    pub unique: UniqueState,
+}
+
+/// One-byte UNIQUE history: selected, absent, or the first losing file.
+/// Large file ordinals use the diagnostic-only provenance map.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct UniqueState(u8);
+impl UniqueState {
+    pub const NONE: Self = Self(0);
+    pub const SELECTED: Self = Self(1);
+    pub fn lost(file: usize) -> Self {
+        Self(file.saturating_add(2).min(u8::MAX as usize) as u8)
+    }
+    pub const fn is_lost(self) -> bool {
+        self.0 >= 2
+    }
+    pub const fn lost_file(self) -> Option<usize> {
+        if self.0 >= 2 && self.0 != u8::MAX {
+            Some(self.0 as usize - 2)
+        } else {
+            None
+        }
+    }
+    pub const fn encode(self) -> u8 {
+        self.0
+    }
+    /// Every byte represents absent, selected, an inline ordinal, or overflow.
+    pub const fn decode(value: u8) -> Self {
+        Self(value)
+    }
+}
+
+/// Whether COMDAT discarded any definition, including a weak one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LostCopy {
+    None,
+    Strong,
+    Weak,
 }
 
 /// An STT_TLS reference or definition was seen.
@@ -234,7 +243,7 @@ pub const fn tls_mismatch(tls: u8, definition_is_tls: bool) -> bool {
     }
 }
 
-// The TLS bits live in padding: the hot table must stay one cache line.
+// Definition-history and TLS state must not enlarge this hot table.
 const _: [(); 64] = [(); std::mem::size_of::<Global<'static>>()];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,7 +271,6 @@ pub enum PositionalHistory {
 }
 
 impl<'link> Global<'link> {
-    /// Initial state before any declaration or definition has been merged.
     #[inline]
     pub fn undefined(name: &'link [u8]) -> Self {
         Self {
@@ -274,14 +282,13 @@ impl<'link> Global<'link> {
             undef_type: STT_NOTYPE,
             visibility: 0,
             tls: 0,
-            lost_weak_copy: false,
-            lost_copy: false,
+            lost_copy: LostCopy::None,
             version_alias: false,
             variant_cc: false,
+            unique: UniqueState::NONE,
         }
     }
 
-    /// A weak binding with no link-time address; a loader may still supply it.
     #[inline]
     pub fn is_undefined_weak(&self) -> bool {
         match self.def {

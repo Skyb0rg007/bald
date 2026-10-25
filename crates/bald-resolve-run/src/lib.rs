@@ -564,11 +564,12 @@ fn diagnose_undefined<'link>(
     let mut candidate = vec![0u8; globals.len()];
     for &(index, reference, _) in &candidates {
         let global = &globals[index.index()];
-        candidate[index.index()] = if reference.is_none() && global.lost_weak_copy {
-            2
-        } else {
-            1
-        };
+        candidate[index.index()] =
+            if reference.is_none() && global.lost_copy == bald_resolve_types::LostCopy::Weak {
+                2
+            } else {
+                1
+            };
     }
     let (referenced, discarded_references) =
         bald_undefined_references::collect(bald_undefined_references::Inputs {
@@ -941,7 +942,7 @@ pub fn diagnose_live_undefined<'link>(
                 None if bald_byte_search::find(b'@', global.name).is_some() => None,
                 // Only the lost copy's own references: the relocation scan
                 // counts just those made through a defined symbol.
-                None if global.lost_weak_copy => None,
+                None if global.lost_copy == bald_resolve_types::LostCopy::Weak => None,
                 None => return None,
             };
             Some((

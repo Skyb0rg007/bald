@@ -182,11 +182,9 @@ pub fn assign_addresses<'link>(
     }
     let relocation_needed = if (options.emit_relocs
         && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
-        || resolution
-            .undefined
-            .iter()
-            .any(|id| resolution.globals[id.index()].lost_copy)
-    {
+        || resolution.undefined.iter().any(|id| {
+            resolution.globals[id.index()].lost_copy != bald_resolve_types::LostCopy::None
+        }) {
         relocation_globals(files, &layout.sections.placements, resolution)?
     } else {
         Vec::new()

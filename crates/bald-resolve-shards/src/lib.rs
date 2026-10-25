@@ -18,7 +18,8 @@ use bald_parallel_write::{SharedMut, assume_init_prefix, prefetch_ahead, prefetc
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, RANK_COMMON, RANK_STRONG,
     RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, TLS_PLAIN_REFERENCE, TLS_REFERENCE,
-    WrappedOccurrence, build_wrap_rename, merge_visibility, name_confirm, name_hash, shard_of_hash,
+    UniqueState, WrappedOccurrence, build_wrap_rename, merge_visibility, name_confirm, name_hash,
+    shard_of_hash,
 };
 
 /// Phase 1 of resolution, split out so the caller can run it CONCURRENTLY
@@ -566,21 +567,12 @@ pub fn resolve_mid<'link>(
                 cap <= LOCAL_MASK as usize + 1,
                 "too many global symbols in one resolution shard"
             );
-            // Distinct names run well under the occurrence count (a name
-            // repeats across the objects that reference it — ~50% distinct
-            // on mold-scale C++, 22-38% on big debug links), and hashbrown
-            // rounds buckets up to a power of two, so full-cap sizing built
-            // tables ~2x larger than needed — real pages, real faults. Large
-            // links size from phase 1's distinct-name estimate; the rest
-            // reserve 9/16 of the occurrences, and the rare denser shard
-            // just grows once.
+            // Size from distinct names or 9/16 occurrences to avoid power-of-two overreservation.
             let reserve = distinct.map_or(cap * 9 / 16, |distinct| distinct[s].min(cap));
             let mut map: Shard = Shard::with_capacity_in(reserve, ArenaAlloc::new(storage));
             let mut globals: Vec<Global<'link>> = Vec::with_capacity(cap);
             let mut errors: Vec<String> = Vec::new();
-            // Losing UNIQUE declarations still affect later duplicate checks.
-            // Ordinary links allocate no history table.
-            let mut unique_history: Vec<u32> = Vec::new();
+            let mut unique_sources = None;
             let mut saw_common = false;
             let mut positional_history = Vec::new();
             let mut tls_touched = Vec::new();
@@ -628,13 +620,7 @@ pub fn resolve_mid<'link>(
                         }
                     };
 
-                    // Probe with the phase-1 keyed identity: no name is ever
-                    // hashed here, and metadata equality screens probes
-                    // without reading a byte of the name.
-                    // (`find` + `insert_unique` rather than the `entry` API:
-                    // the Entry machinery measured ~5 instructions more per
-                    // occurrence, and the double lookup below only happens on
-                    // the first occurrence of each name.)
+                    // Reuse the parse-time keyed identity; only a new name needs a second probe.
                     let gidx = match map.find(confirm, |entry| entry.matches(confirm, name.len())) {
                         Some(entry) => ShardGlobalId::from_u32(entry.global_index()),
                         None => {
@@ -670,13 +656,19 @@ pub fn resolve_mid<'link>(
                     // Visibility is independent of binding strength. Even a
                     // weak declaration can constrain a strong definition,
                     // regardless of which one appears first.
+                    let discarded_copy = comdat_mask.is_some_and(|mask| {
+                        obj.sym_real_section(sym_idx)
+                            .is_some_and(|x| mask[x.index()])
+                    });
                     let visibility = sym.st_other & 0x3;
                     // Incoming DEFAULT cannot relax an existing constraint,
                     // and is by far the common case. Keep both the Global
                     // load and the merge work off that hot path.
                     if visibility != 0
                         && !(!lld_duplicates
-                            && allow_multiple_def
+                            && !discarded_copy
+                            && (allow_multiple_def
+                                || same_absolute(files, g.def, obj, sym_idx, false))
                             && g.rank == RANK_STRONG
                             && !sym.is_undef()
                             && !sym.is_common()
@@ -712,9 +704,7 @@ pub fn resolve_mid<'link>(
                     // A definition inside a discarded COMDAT group section does
                     // not exist for resolution purposes; the winning group's
                     // copy (identical by the ODR) defines the symbol instead.
-                    if let Some(x) = obj.sym_real_section(sym_idx)
-                        && comdat_mask.is_some_and(|m| m[x.index()])
-                    {
+                    if discarded_copy {
                         // If the winning group does not define it too (an ODR
                         // violation), this file's own references are left
                         // pointing at nothing: count the lost definition as a
@@ -725,9 +715,11 @@ pub fn resolve_mid<'link>(
                         // references are still refused, as GNU ld refuses
                         // them when the group lost to an LTO object that
                         // internalized the name.
-                        g.lost_copy = true;
+                        if g.lost_copy == bald_resolve_types::LostCopy::None {
+                            g.lost_copy = bald_resolve_types::LostCopy::Strong;
+                        }
                         if sym.binding() == STB_WEAK {
-                            g.lost_weak_copy = true;
+                            g.lost_copy = bald_resolve_types::LostCopy::Weak;
                         } else if g.strong_ref.is_none() {
                             g.strong_ref = Some(StrongReference::File(
                                 FileId::from_usize_unchecked(file_idx),
@@ -757,8 +749,7 @@ pub fn resolve_mid<'link>(
                         saw_common = true;
                         match g.rank {
                             RANK_STRONG => {} // real definition wins
-                            RANK_WEAK
-                                if lld_duplicates && unique_definition(files, g.def).is_some() => {}
+                            RANK_WEAK if g.unique == UniqueState::SELECTED => {}
                             RANK_COMMON => {
                                 // Merge tentative definitions: largest size, strictest alignment.
                                 if let Definition::Common { size, align } = &mut g.def {
@@ -778,45 +769,46 @@ pub fn resolve_mid<'link>(
                         continue;
                     }
 
+                    let unique = lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE;
                     if g.rank == RANK_UNDEF {
                         record_displaced(&mut positional_history, g, gidx);
                         g.def = Definition::Section(InputSymbolId::from_usize_unchecked(
                             file_idx, sym_idx,
                         ));
-                        g.rank = if sym.binding() == STB_WEAK
-                            || (lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE)
-                        {
+                        g.unique = if unique {
+                            UniqueState::SELECTED
+                        } else {
+                            UniqueState::NONE
+                        };
+                        g.rank = if sym.binding() == STB_WEAK || unique {
                             RANK_WEAK
                         } else {
                             RANK_STRONG
                         };
                         continue;
                     }
-                    let unique = lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE;
+                    // An ordinary UNIQUE loses to the selected WEAK in arrival order.
+                    // Only extracted archive members can reverse that weak ordering.
+                    if unique
+                        && g.rank == RANK_WEAK
+                        && g.unique != UniqueState::SELECTED
+                        && obj.origin.extraction_order() == 0
+                    {
+                        if g.unique == UniqueState::NONE {
+                            g.unique = UniqueState::lost(file_idx);
+                        }
+                        continue;
+                    }
                     let rank = if sym.binding() == STB_WEAK || unique {
                         RANK_WEAK
                     } else {
                         RANK_STRONG
                     };
-                    let previous_unique = if (unique || (lld_duplicates && rank == RANK_STRONG))
+                    let previous_unique = (unique || (lld_duplicates && rank == RANK_STRONG))
                         && matches!(g.rank, RANK_WEAK | RANK_COMMON)
-                    {
-                        unique_definition(files, g.def).or_else(|| {
-                            if unique && g.rank == RANK_WEAK {
-                                None // another UNIQUE also loses to the selected WEAK
-                            } else {
-                                unique_history
-                                    .get(gidx.get() as usize)
-                                    .copied()
-                                    .filter(|&file| file != 0)
-                                    .map(|file| file as usize - 1)
-                            }
-                        })
-                    } else {
-                        None
-                    };
-                    let unique_collision =
-                        (unique && g.rank == RANK_STRONG) || previous_unique.is_some();
+                        && (g.unique == UniqueState::SELECTED
+                            || (g.unique.is_lost() && !(unique && g.rank == RANK_WEAK)));
+                    let unique_collision = (unique && g.rank == RANK_STRONG) || previous_unique;
                     if (rank == RANK_STRONG && g.rank == RANK_STRONG || unique_collision)
                         && !(allow_multiple_def
                             && unique_collision
@@ -827,13 +819,23 @@ pub fn resolve_mid<'link>(
                         {
                             continue; // keep the first definition, ignore the rest
                         }
-                        let prev = previous_unique.map_or_else(
-                            || match g.def {
+                        let prev = if previous_unique && g.unique.is_lost() {
+                            g.unique.lost_file().map_or_else(
+                                || {
+                                    unique_sources.get_or_insert_with(|| {
+                                        bald_resolve_shard_state::unique_sources(
+                                            files, discarded, &per_file, &wrapped, s,
+                                        )
+                                    })[name]
+                                },
+                                |file| files[file].name,
+                            )
+                        } else {
+                            match g.def {
                                 Definition::Section(r) => files[r.file.index()].name,
                                 _ => "<internal>",
-                            },
-                            |file| files[file].name,
-                        );
+                            }
+                        };
                         errors.push(format!(
                             "duplicate symbol: {}\n>>> defined in {}\n>>> defined in {}",
                             bald_args_diagnostics::symbol_name(name, demangle),
@@ -851,23 +853,36 @@ pub fn resolve_mid<'link>(
                             current_order != 0 && previous_order != 0
                                 && current_order < previous_order
                         });
-                    if unique && g.rank == RANK_WEAK && !earlier_weak {
-                        let index = gidx.get() as usize;
-                        if index >= unique_history.len() {
-                            unique_history.resize(index + 1, 0);
-                        }
-                        if unique_history[index] == 0 {
-                            unique_history[index] = (file_idx + 1) as u32;
-                        }
+                    if unique
+                        && g.rank == RANK_WEAK
+                        && !earlier_weak
+                        && g.unique == UniqueState::NONE
+                    {
+                        g.unique = UniqueState::lost(file_idx);
                     }
                     // UNIQUE ties WEAK in arrival order but outranks COMMON.
                     // A scalar rank cannot express both relations.
                     if rank > g.rank || earlier_weak || (unique && g.rank == RANK_COMMON) {
+                        let lost_unique = if g.unique == UniqueState::SELECTED {
+                            match g.def {
+                                Definition::Section(r) => UniqueState::lost(r.file.index()),
+                                _ => unreachable!(),
+                            }
+                        } else {
+                            g.unique
+                        };
                         record_displaced(&mut positional_history, g, gidx);
                         g.def = Definition::Section(InputSymbolId::from_usize_unchecked(
                             file_idx, sym_idx,
                         ));
                         g.rank = rank;
+                        g.unique = if unique {
+                            UniqueState::SELECTED
+                        } else if rank == RANK_WEAK {
+                            lost_unique
+                        } else {
+                            UniqueState::NONE
+                        };
                     }
                 }
             }
@@ -982,14 +997,4 @@ fn record_tls_definition(
     } else {
         global.tls |= TLS_PLAIN_REFERENCE;
     }
-}
-
-#[inline]
-fn unique_definition(files: &[FileRef<'_>], definition: Definition) -> Option<usize> {
-    let Definition::Section(reference) = definition else {
-        return None;
-    };
-    let file = reference.file.index();
-    (files[file].symbols[reference.sym.index()].binding() == bald_elf_types::STB_GNU_UNIQUE)
-        .then_some(file)
 }

@@ -188,10 +188,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 undef_type: global.undef_type,
                 visibility: global.visibility,
                 tls: global.tls,
-                lost_weak_copy: global.lost_weak_copy,
                 lost_copy: global.lost_copy,
                 version_alias: global.version_alias,
                 variant_cc: global.variant_cc,
+                unique: global.unique,
             };
             self.resolve_general(index.index(), &mut copy)?;
             // A detached COPY table is not in the layout yet: value the
@@ -356,7 +356,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
 
     fn unused_discarded_copy(&self, index: usize, global: &Global<'_>) -> bool {
-        global.lost_copy
+        global.lost_copy != bald_resolve_types::LostCopy::None
             && global.strong_ref != Some(StrongReference::Forced)
             && self.relocation_needed.get(index).copied() != Some(true)
     }

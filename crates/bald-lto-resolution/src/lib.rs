@@ -10,9 +10,11 @@
 
 use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::hash_map::Entry;
 use std::ffi::c_int;
 
-use bald_input_types::LazySym;
+use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK};
+use bald_input_types::{LazySym, ObjectFile};
 use bald_lto_abi::{
     LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPR_PREEMPTED_IR,
     LDPR_PREEMPTED_REG, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_RESOLVED_DYN,
@@ -67,6 +69,7 @@ struct NativeDefinition<'a> {
     rank: u8,
     file: &'a str,
     position: Place,
+    unique: bool,
 }
 
 /// What the link's native inputs say about each name.
@@ -74,6 +77,10 @@ struct NativeDefinition<'a> {
 pub struct NativeSymbols<'a> {
     /// The strongest definition per name; the first one among equals.
     definitions: FxHashMap<&'a [u8], NativeDefinition<'a>>,
+    // Only UNIQUE names require an ordered native history around IR inputs.
+    unique_history: FxHashMap<&'a [u8], Vec<NativeDefinition<'a>>>,
+    pub lld: bool,
+    comdats: FxHashSet<(u64, u32)>,
     pub dynamic: FxHashSet<&'a [u8]>,
     pub references: FxHashSet<&'a [u8]>,
     /// Names the linker defines over any input's definition (GNU ld and ld.lld's
@@ -87,6 +94,64 @@ impl<'a> NativeSymbols<'a> {
     /// semantics never pull a member to override a definition, so its copy
     /// can neither preempt IR nor duplicate it.
     pub fn record(&mut self, symbol: LazySym<'a>, file: &'a str, position: Place, loaded: bool) {
+        self.record_binding(symbol, file, position, loaded, false);
+    }
+
+    pub fn record_object(&mut self, object: &'a ObjectFile<'a>, position: Place) -> Result<()> {
+        let mut discarded: Option<Vec<bool>> = None;
+        for group in object.comdat_groups.iter().filter(|group| group.comdat) {
+            if self.comdats.insert((group.confirm, group.sig_len)) {
+                continue;
+            }
+            let mask = discarded.get_or_insert_with(|| vec![false; object.sections.len()]);
+            for section in group.members {
+                let Some(lost) = mask.get_mut(section.index()) else {
+                    bail!("{}: group member section index out of range", object.name);
+                };
+                *lost = true;
+            }
+        }
+        for (index, symbol) in object.symbols.iter().enumerate().skip(object.first_global) {
+            if discarded.as_ref().is_some_and(|mask| {
+                object
+                    .sym_real_section(index)
+                    .is_some_and(|section| mask[section.index()])
+            }) {
+                continue;
+            }
+            let name = object.sym_name(symbol);
+            let summary = if symbol.is_undef() {
+                if symbol.binding() == STB_WEAK {
+                    LazySym::WeakUndef(name)
+                } else {
+                    LazySym::StrongUndef(name)
+                }
+            } else if symbol.is_common() {
+                LazySym::Common(name)
+            } else if symbol.binding() == STB_WEAK {
+                LazySym::Def(name)
+            } else {
+                LazySym::StrongDef(name)
+            };
+            self.record_binding(
+                summary,
+                object.name,
+                position,
+                true,
+                self.lld && symbol.binding() == STB_GNU_UNIQUE,
+            );
+        }
+        Ok(())
+    }
+
+    fn record_binding(
+        &mut self,
+        symbol: LazySym<'a>,
+        file: &'a str,
+        position: Place,
+        loaded: bool,
+        unique: bool,
+    ) {
         let (name, rank) = match symbol {
             LazySym::StrongDef(name) => (name, RANK_STRONG),
             LazySym::Common(name) => (name, RANK_COMMON),
@@ -101,24 +166,33 @@ impl<'a> NativeSymbols<'a> {
         if !loaded {
             return;
         }
-        self.definitions
-            .entry(name)
-            .and_modify(|current| {
+        let rank = if unique { RANK_WEAK } else { rank };
+        let incoming = NativeDefinition {
+            rank,
+            file,
+            position,
+            unique,
+        };
+        match self.definitions.entry(name) {
+            Entry::Vacant(slot) => {
+                slot.insert(incoming);
+            }
+            Entry::Occupied(mut slot) => {
+                let current = slot.get_mut();
+                if unique || current.unique || !self.unique_history.is_empty() {
+                    if let Some(history) = self.unique_history.get_mut(name) {
+                        history.push(incoming);
+                    } else if unique || current.unique {
+                        self.unique_history.insert(name, vec![*current, incoming]);
+                    }
+                }
                 if rank > current.rank
                     || (rank == current.rank && position.before(current.position))
                 {
-                    *current = NativeDefinition {
-                        rank,
-                        file,
-                        position,
-                    };
+                    *current = incoming;
                 }
-            })
-            .or_insert(NativeDefinition {
-                rank,
-                file,
-                position,
-            });
+            }
+        }
     }
 }
 
@@ -141,6 +215,7 @@ pub struct ResolutionOptions<'a> {
     /// A relocatable link keeps every prevailing IR definition visible.
     pub preserve_all: bool,
     pub allow_multiple_definitions: bool,
+    pub lld: bool,
     pub demangle: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
@@ -169,6 +244,7 @@ fn settle(
     let first =
         |claim: usize, other: usize| claimed[claim].position.before(claimed[other].position);
     let mut best: FxHashMap<&[u8], (usize, usize)> = Default::default();
+    let mut unique_ir: FxHashMap<&[u8], Vec<(usize, usize)>> = Default::default();
     for (claim, file) in claimed.iter().enumerate() {
         for (index, symbol) in file.symbols.iter().enumerate() {
             let Some(rank) = ir_rank(symbol) else {
@@ -178,6 +254,19 @@ fn settle(
                 best.insert(&symbol.name, (claim, index));
                 continue;
             };
+            if let Some(history) = unique_ir.get_mut(symbol.name.as_slice()) {
+                history.push((claim, index));
+            } else if native.unique_history.contains_key(symbol.name.as_slice())
+                || native
+                    .definitions
+                    .get(symbol.name.as_slice())
+                    .is_some_and(|d| d.unique)
+            {
+                unique_ir.insert(
+                    &symbol.name,
+                    vec![(current_claim, current_index), (claim, index)],
+                );
+            }
             let current = &claimed[current_claim].symbols[current_index];
             let current_rank = ir_rank(current).unwrap_or(0);
             if rank > current_rank {
@@ -201,31 +290,61 @@ fn settle(
     }
     let mut winners = FxHashMap::default();
     for (name, (claim, index)) in best {
+        if native.redefined.contains(name) {
+            winners.insert(name.to_vec(), Winner::Native);
+            continue;
+        }
+        let definition = native.definitions.get(name);
+        let history = native
+            .unique_history
+            .get(name)
+            .map(Vec::as_slice)
+            .or_else(|| {
+                definition
+                    .filter(|d| d.unique && unique_ir.contains_key(name))
+                    .map(std::slice::from_ref)
+            });
+        if let Some(history) = history {
+            winners.insert(
+                name.to_vec(),
+                settle_unique(
+                    name,
+                    history,
+                    unique_ir
+                        .get(name)
+                        .map_or(std::slice::from_ref(&(claim, index)), Vec::as_slice),
+                    claimed,
+                    options,
+                )?,
+            );
+            continue;
+        }
         let symbol = &claimed[claim].symbols[index];
         let rank = ir_rank(symbol).unwrap_or(0);
-        let redefined = native.redefined.contains(name);
-        let native_wins = redefined
-            || native.definitions.get(name).is_some_and(|definition| {
-                if definition.rank == RANK_STRONG
-                    && rank == RANK_STRONG
-                    && !symbol.has_comdat
-                    && !options.allow_multiple_definitions
-                {
-                    errors.push(format!(
-                        "duplicate symbol: {} defined in both {} and {}",
-                        symbol_name(name),
-                        claimed[claim].name,
-                        definition.file
-                    ));
-                }
-                // Equal ranks go to the earlier input, as in GNU ld and lld;
-                // equal commons go to the IR so that its size takes part in the
-                // merge.
-                if definition.rank != rank || rank == RANK_COMMON {
-                    return definition.rank > rank;
-                }
-                definition.position.before(claimed[claim].position)
-            });
+        let native_wins = definition.is_some_and(|definition| {
+            if (definition.rank == RANK_STRONG || definition.unique)
+                && rank == RANK_STRONG
+                && (definition.unique || !symbol.has_comdat)
+                && !options.allow_multiple_definitions
+            {
+                errors.push(format!(
+                    "duplicate symbol: {} defined in both {} and {}",
+                    symbol_name(name),
+                    claimed[claim].name,
+                    definition.file
+                ));
+            }
+            // Equal ranks go to the earlier input, as in GNU ld and lld;
+            // equal commons go to the IR so that its size takes part in the
+            // merge.
+            if definition.unique && rank == RANK_COMMON {
+                return true;
+            }
+            if definition.rank != rank || rank == RANK_COMMON {
+                return definition.rank > rank;
+            }
+            definition.position.before(claimed[claim].position)
+        });
         let winner = if native_wins {
             Winner::Native
         } else {
@@ -237,6 +356,84 @@ fn settle(
         bail!("{}", errors.join("\n"));
     }
     Ok(winners)
+}
+
+fn settle_unique(
+    name: &[u8],
+    native: &[NativeDefinition<'_>],
+    ir: &[(usize, usize)],
+    claimed: &[ClaimedFile<'_>],
+    options: ResolutionOptions<'_>,
+) -> Result<Winner> {
+    let event = |(claim, index): (usize, usize)| {
+        let file = &claimed[claim];
+        let symbol = &file.symbols[index];
+        (
+            NativeDefinition {
+                rank: ir_rank(symbol).expect("IR definition"),
+                file: file.name,
+                position: file.position,
+                unique: false,
+            },
+            Winner::Ir(claim, index),
+        )
+    };
+    let mut history = Vec::with_capacity(native.len() + ir.len());
+    history.extend(
+        native
+            .iter()
+            .map(|&definition| (definition, Winner::Native)),
+    );
+    history.extend(ir.iter().copied().map(event));
+    history.sort_by_key(|(definition, _)| definition.position.index);
+    settle_unique_history(name, history.into_iter(), options)
+}
+fn settle_unique_history<'a>(
+    name: &[u8],
+    mut history: impl Iterator<Item = (NativeDefinition<'a>, Winner)>,
+    options: ResolutionOptions<'_>,
+) -> Result<Winner> {
+    let mut selected = history.next().expect("UNIQUE history");
+    let mut losing_unique = None;
+    for incoming in history {
+        let (previous, _) = selected;
+        let (current, _) = incoming;
+        if current.rank == RANK_COMMON && previous.unique {
+            continue;
+        }
+        let collision = (current.rank == RANK_STRONG
+            && (previous.rank == RANK_STRONG || previous.unique || losing_unique.is_some()))
+            || (current.unique
+                && (previous.rank == RANK_STRONG
+                    || previous.unique
+                    || (previous.rank == RANK_COMMON && losing_unique.is_some())));
+        if collision && !options.allow_multiple_definitions {
+            bail!(
+                "duplicate symbol: {} defined in both {} and {}",
+                bald_args_diagnostics::symbol_name(name, options.demangle),
+                losing_unique.unwrap_or(previous.file),
+                current.file
+            );
+        }
+        if collision
+            && options.allow_multiple_definitions
+            && current.rank <= previous.rank
+            && !(current.unique && previous.rank == RANK_COMMON)
+        {
+            continue;
+        }
+        if current.rank > previous.rank
+            || (current.unique && previous.rank == RANK_COMMON)
+            || (current.rank == RANK_WEAK
+                && previous.rank == RANK_WEAK
+                && current.position.before(previous.position))
+        {
+            selected = incoming;
+        } else if current.unique && previous.rank == RANK_WEAK && losing_unique.is_none() {
+            losing_unique = Some(current.file);
+        }
+    }
+    Ok(selected.1)
 }
 
 /// The plugin's answers.
@@ -255,10 +452,19 @@ pub fn build_resolutions(
 ) -> Result<Resolutions> {
     let winners = settle(claimed, native, options)?;
     let mut visibility = FxHashMap::default();
-    for symbol in claimed.iter().flat_map(|file| &file.symbols) {
-        if symbol.visibility != 0 {
-            let current = visibility.entry(symbol.name.clone()).or_insert(0);
-            *current = merge_visibility(*current, symbol.visibility);
+    for (claim, file) in claimed.iter().enumerate() {
+        for (index, symbol) in file.symbols.iter().enumerate() {
+            if !options.lld
+                && options.allow_multiple_definitions
+                && symbol.kind == LDPK_DEF
+                && winners.get(symbol.name.as_slice()) != Some(&Winner::Ir(claim, index))
+            {
+                continue;
+            }
+            if symbol.visibility != 0 {
+                let current = visibility.entry(symbol.name.clone()).or_insert(0);
+                *current = merge_visibility(*current, symbol.visibility);
+            }
         }
     }
     let values = claimed
@@ -370,6 +576,7 @@ mod tests {
             exports_all: false,
             preserve_all: false,
             allow_multiple_definitions: false,
+            lld: false,
             demangle: false,
             version_script: None,
             dynamic_list: None,
@@ -390,6 +597,113 @@ mod tests {
             symbols.record(native, "native.o", Place::at(0), true);
         }
         Ok(build_resolutions(&claimed, &symbols, options())?.values[0].1[0])
+    }
+
+    #[test]
+    fn unique_history_preserves_ir_order_common_and_linker_overrides() {
+        let mut claimed = [ClaimedFile {
+            handle: 0,
+            plugin: 0,
+            name: "ir.o",
+            position: Place::at(1),
+            symbols: vec![symbol("x", LDPK_DEF)],
+            excluded: false,
+        }];
+        let mut native = NativeSymbols {
+            lld: true,
+            ..NativeSymbols::default()
+        };
+        native.record_binding(
+            LazySym::StrongDef(b"x"),
+            "unique.o",
+            Place::at(0),
+            true,
+            true,
+        );
+        native.record(LazySym::StrongDef(b"x"), "tail.o", Place::at(2), true);
+        let opts = ResolutionOptions {
+            lld: true,
+            allow_multiple_definitions: true,
+            ..options()
+        };
+        assert_eq!(
+            build_resolutions(&claimed, &native, opts).unwrap().values[0].1,
+            [LDPR_PREVAILING_DEF]
+        );
+        assert!(
+            build_resolutions(
+                &claimed,
+                &native,
+                ResolutionOptions {
+                    allow_multiple_definitions: false,
+                    ..opts
+                }
+            )
+            .is_err()
+        );
+        native.redefined.insert(b"x");
+        assert_eq!(
+            build_resolutions(&claimed, &native, opts).unwrap().values[0].1,
+            [LDPR_PREEMPTED_REG]
+        );
+        native.redefined.clear();
+        claimed[0].symbols[0].kind = LDPK_COMMON;
+        // The native tail is strong; remove it to isolate UNIQUE/IR-COMMON.
+        let mut native = NativeSymbols {
+            lld: true,
+            ..NativeSymbols::default()
+        };
+        native.record_binding(
+            LazySym::StrongDef(b"x"),
+            "unique.o",
+            Place::at(0),
+            true,
+            true,
+        );
+        assert_eq!(
+            build_resolutions(&claimed, &native, opts).unwrap().values[0].1,
+            [LDPR_PREEMPTED_REG]
+        );
+    }
+
+    #[test]
+    fn one_native_unique_still_observes_two_ir_arrivals() {
+        let claimed = [
+            ClaimedFile {
+                handle: 0,
+                plugin: 0,
+                name: "weak-ir.o",
+                position: Place::at(0),
+                symbols: vec![symbol("x", LDPK_WEAKDEF)],
+                excluded: false,
+            },
+            ClaimedFile {
+                handle: 1,
+                plugin: 0,
+                name: "common-ir.o",
+                position: Place::at(2),
+                symbols: vec![symbol("x", LDPK_COMMON)],
+                excluded: false,
+            },
+        ];
+        let mut native = NativeSymbols {
+            lld: true,
+            ..NativeSymbols::default()
+        };
+        native.record_binding(
+            LazySym::StrongDef(b"x"),
+            "unique.o",
+            Place::at(1),
+            true,
+            true,
+        );
+        let opts = ResolutionOptions {
+            lld: true,
+            ..options()
+        };
+        let result = build_resolutions(&claimed, &native, opts).unwrap();
+        assert_eq!(result.values[0].1, [LDPR_PREEMPTED_IR]);
+        assert_eq!(result.values[1].1, [LDPR_PREVAILING_DEF]);
     }
 
     #[test]
