@@ -229,3 +229,46 @@ fn common_indirect_providers_follow_dso_unresolved_symbol_policy() {
         ],
     );
 }
+
+#[test]
+fn large_loader_closure_keeps_naked_imports_from_transitive_providers() {
+    let Some(fixture) = AsNeeded::new() else {
+        return;
+    };
+    let mut libraries = Vec::new();
+    for index in (0..64).rev() {
+        let source = if index == 63 {
+            "int leaf = 7; int step_63(void){ return 0; }".to_owned()
+        } else {
+            format!(
+                "extern int step_{}(void); int step_{index}(void){{ return step_{}(); }}",
+                index + 1,
+                index + 1
+            )
+        };
+        let dependencies: Vec<&std::path::Path> =
+            libraries.last().map(PathBuf::as_path).into_iter().collect();
+        libraries.push(fixture.build_dso(&format!("indexed-{index}"), &source, &dependencies));
+    }
+    libraries.reverse();
+    let naked = fixture.naked_reference();
+    let inputs: Vec<_> = std::iter::once(("--no-as-needed", libraries[0].as_path()))
+        .chain(std::iter::once(("--as-needed", naked.as_path())))
+        .chain(
+            libraries[1..]
+                .iter()
+                .map(|path| ("--as-needed", path.as_path())),
+        )
+        .collect();
+    let output = fixture.link(
+        "indexed-loader",
+        "extern int step_0(void); int main(void){ return step_0(); }",
+        &inputs,
+    );
+    let dynamic = fixture.dynamic(&output);
+    assert!(dynamic.contains("libindexed-0.so"));
+    let leaf = dynamic_row(&dynamic, "leaf").expect("loaded provider's naked import missing");
+    assert!(leaf.contains(" UND "));
+    assert!(leaf.contains(" OBJECT "));
+    fixture.assert_runs(&output);
+}

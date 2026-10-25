@@ -81,7 +81,7 @@ fn randomized_closures_match_independent_queue_with_cycles_and_duplicate_identit
         random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
         random as usize
     };
-    for count in 0..=9 {
+    for count in (0..=9).chain([17, 32, 64, 129]) {
         for _ in 0..64 {
             let names: Vec<_> = (0..count)
                 .map(|i| format!("lib{i}.so").into_bytes())
@@ -130,4 +130,42 @@ fn randomized_closures_match_independent_queue_with_cycles_and_duplicate_identit
             assert_eq!(actual.capacity(), expected.capacity());
         }
     }
+}
+
+#[test]
+fn indexed_lookup_preserves_first_binary_soname_and_identity_order() {
+    let storage = LinkStorage::new();
+    let header = header();
+    let mut names: Vec<_> = (0..64).map(|i| format!("name{i}").into_bytes()).collect();
+    names[4] = vec![0xff, b'x'];
+    names[31] = names[4].clone();
+    let mut dsos: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let mut dso = dso(&storage, &header, &format!("input{i}"));
+            dso.soname.clone_from(name);
+            dso
+        })
+        .collect();
+    // Repeated misses force indexing before the duplicate/binary key is read.
+    dsos[0].refs = vec![
+        needed(b"absent"),
+        needed(b"absent"),
+        needed(b"absent"),
+        needed(&names[4]),
+        needed(&names[7]),
+    ];
+    dsos[4].refs = vec![needed(&names[20])];
+    dsos[7].refs = vec![needed(&names[0])];
+    let mut identities: Vec<_> = (0..64).map(id).collect();
+    identities[20] = identities[4];
+    for roots in [vec![id(0)], vec![id(31), id(0), id(31)]] {
+        let expected = queue_reference(&dsos, &roots, &identities);
+        assert_eq!(loaded_closure(&dsos, &roots, &identities), expected);
+    }
+    assert_eq!(
+        loaded_closure(&dsos, &[id(0)], &identities),
+        [id(0), id(4), id(7)]
+    );
 }

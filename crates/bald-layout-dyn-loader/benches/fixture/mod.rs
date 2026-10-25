@@ -12,14 +12,19 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn synthetic(count: usize, shape: &str) -> Self {
-        let names: Vec<_> = (0..count)
+        let mut names: Vec<_> = (0..count)
             .map(|i| format!("lib_{i:04x}.so").into_bytes())
             .collect();
+        if shape == "dups" {
+            for i in count / 2..count {
+                names[i] = names[i - count / 2].clone();
+            }
+        }
         let mut references = vec![Vec::new(); count];
         for (i, rows) in references.iter_mut().enumerate() {
             let mut needed = |target: usize| rows.push((DsoRefKind::Needed, names[target].clone()));
             match shape {
-                "chain" | "aliases" | "missing" => {
+                "chain" | "aliases" | "missing" | "dups" => {
                     if i + 1 < count {
                         needed(i + 1);
                     }
@@ -30,6 +35,12 @@ impl Fixture {
                         needed(target);
                     }
                 }
+                "early" if i == 0 => {
+                    for _ in 0..count {
+                        needed(0);
+                    }
+                }
+                "late" if i == 0 => needed(count - 1),
                 "diamonds" => {
                     for target in i + 1..(i + 3).min(count) {
                         needed(target);
