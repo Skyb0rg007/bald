@@ -176,6 +176,15 @@ impl Token<'_> {
     }
 }
 
+// LLVM's DEF lexer treats VT as a separator and FF as identity content.
+fn separator(byte: u8, gnu: bool) -> bool {
+    if gnu {
+        byte.is_ascii_whitespace()
+    } else {
+        matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0b)
+    }
+}
+
 fn lex_line<'a>(
     source: &str,
     line_number: usize,
@@ -186,7 +195,7 @@ fn lex_line<'a>(
     let mut tokens = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
-        if bytes[at].is_ascii_whitespace() {
+        if separator(bytes[at], gnu) || bytes[at] == 0x0c {
             at += 1;
             continue;
         }
@@ -222,7 +231,7 @@ fn lex_line<'a>(
             _ => {
                 let start = at;
                 while at < bytes.len()
-                    && !bytes[at].is_ascii_whitespace()
+                    && !separator(bytes[at], gnu)
                     && !matches!(bytes[at], b'=' | b',' | b';')
                 {
                     at += 1;
@@ -716,10 +725,14 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
                 // name optional.
                 Some(_) if gnu && is_keyword(&tokens[1], "BASE") => None,
                 Some((name, _)) if !name.is_empty() => Some(name.to_string()),
-                Some(_) => bail!("{source}:{line_number}: module name is empty"),
+                Some(_) if gnu => bail!("{source}:{line_number}: module name is empty"),
+                Some(_) => None,
                 None => None,
             };
-            let mut at = usize::from(name.is_some()) + 1;
+            let mut at = usize::from(
+                tokens.get(1).and_then(Token::word).is_some()
+                    && !(gnu && is_keyword(&tokens[1], "BASE")),
+            ) + 1;
             if at < tokens.len() {
                 if !is_keyword(&tokens[at], "BASE") {
                     return Err(bald_error::unsupported(format!(
@@ -741,7 +754,10 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
                     bail!("{source}:{line_number}: unexpected tokens after image base");
                 }
             }
-            if let Some(name) = name {
+            if !gnu {
+                result.name = name;
+                result.library = is_keyword(&tokens[0], "LIBRARY");
+            } else if let Some(name) = name {
                 if let Some(previous) = &result.name
                     && previous != &name
                 {
