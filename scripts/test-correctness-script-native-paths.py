@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """F289: native INPUT/GROUP/INCLUDE/SEARCH_DIR paths and retained-link proofs."""
 import os
+import struct
 from pathlib import Path
 import sys
 import unittest
@@ -83,6 +84,31 @@ class NativeScripts(Audit):
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn(b'panicked', result.stderr)
             self.assertEqual(failed.read_bytes(), before)
+
+    def test_native_shared_object_needed_name_and_runtime(self):
+        wrapper = self.obj('wrapper', '.text\n.globl exported\nexported: jmp value@PLT\n')
+        library = self.root / os.fsdecode(b'library\xff.so')
+        for value in [11, 22]:
+            self.checked(['ld.lld', '-shared', self.objects[value], '-o', library])
+            self.source.write_bytes(b'INPUT(wrapper.o "' + os.fsencode(library) + b'")\n')
+            for flavor in ['bald', 'ld.lld']:
+                flags = ['--shared', '-T', self.source]
+                result, reference = self.link(flavor, [], flags, output='reference', reference=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                image, _ = self.compare(flavor, [], flags)
+                for path in [image, reference]:
+                    elf = Elf(path)
+                    strings = elf.section_bytes(elf.sections['.dynstr'])
+                    dynamic = elf.section_bytes(elf.sections['.dynamic'])
+                    needed = []
+                    for offset in range(0, len(dynamic), 16):
+                        tag, index = struct.unpack_from('<QQ', dynamic, offset)
+                        if tag == 1:
+                            needed.append(strings[index:strings.index(0, index)])
+                    self.assertEqual(needed, [os.fsencode(library)])
+                    answer = self.checked([sys.executable, '-c',
+                        'import ctypes,sys; print(ctypes.CDLL(sys.argv[1]).exported())', path])
+                    self.assertEqual(answer.strip(), str(value).encode())
 
     def test_unchanged_utf8_scripts_keep_null_link_proofs(self):
         for flavor in ['bald', 'ld.lld']:
