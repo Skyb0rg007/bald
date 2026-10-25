@@ -186,7 +186,11 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
         }
         // A decimal record after counters introduces optional value profiling;
         // otherwise it is the next function name, as in LLVM's reader.
-        if let Some(kinds) = lines.peek().and_then(|line| number(line, 10).ok()) {
+        if let Some(kinds) = lines
+            .peek()
+            .filter(|line| line.first().is_some_and(u8::is_ascii_digit))
+            .and_then(|line| number(line, 10).ok())
+        {
             lines.next()?;
             ensure!((1..=3).contains(&kinds), "invalid LLVM value kind count");
             for _ in 0..kinds {
