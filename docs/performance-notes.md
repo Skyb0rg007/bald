@@ -453,3 +453,14 @@ normalizer. Complete 64-source descriptor construction makes exactly 64 fewer
 allocations, with identical stream bytes. Unicode/control-byte tests and
 PE-PDB downstream tests pass. Several table-buffer and record-padding
 experiments were rejected. See [evidence and reproduction](perf/2026-10-25/pdb-normalize/README.md).
+
+## Component audit: coalesced fragment-liveness masks (2026-10-25)
+
+`bald-merge-fragment-live` combines initialization masks for ordered live ranges
+that share an atomic word, then stores that word once. For 4096 alternating
+one-bit inputs this replaces 2048 partial-word updates with 64 stores while
+retaining zeroed allocation and the get/mark paths. Sixteen paired component
+rounds show about 15% faster construction on that case and 3% on short-fragment
+inputs; most controls are neutral. Peak diagnostic heap stays identical and
+whole-process guest instructions fall about 0.93%. Exact-bit, padding and
+concurrent-mark tests pass. See [the evidence and caveats](perf/2026-10-25/fragment-live/README.md).

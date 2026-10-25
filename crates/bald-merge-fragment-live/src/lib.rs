@@ -35,6 +35,9 @@ impl FragLive {
 
     #[inline(never)]
     fn initialize_whole(&mut self, whole: &[(usize, usize)]) {
+        // Ranges arrive in input order. Combine partial-word updates in a
+        // register so many short sections sharing a word need one store.
+        let (mut at, mut pending) = (0usize, 0u64);
         for &(start, count) in whole {
             if count == 0 {
                 continue;
@@ -44,15 +47,24 @@ impl FragLive {
             let last = end / 64;
             let low = u64::MAX << (start % 64);
             let high = u64::MAX >> (63 - end % 64);
-            // Construction has exclusive access; only later marking needs
-            // atomic operations. Preserve neighbors in partial edge words.
-            if first == last {
-                *self.words[first].get_mut() |= low & high;
-            } else {
-                *self.words[first].get_mut() |= low;
-                self.words[first + 1..last].fill_with(|| AtomicU64::new(u64::MAX));
-                *self.words[last].get_mut() |= high;
+            if first != at {
+                if pending != 0 {
+                    *self.words[at].get_mut() = pending;
+                }
+                at = first;
+                pending = 0;
             }
+            if first == last {
+                pending |= low & high;
+            } else {
+                *self.words[first].get_mut() = pending | low;
+                self.words[first + 1..last].fill_with(|| AtomicU64::new(u64::MAX));
+                at = last;
+                pending = high;
+            }
+        }
+        if pending != 0 {
+            *self.words[at].get_mut() = pending;
         }
     }
 
