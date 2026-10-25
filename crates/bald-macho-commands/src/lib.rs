@@ -361,7 +361,6 @@ fn write_segment_commands(
             .options
             .segment_protections
             .iter()
-            .rev()
             .find(|(segment, _, _)| segment == name)
             .map_or(default, |(_, max, init)| (*max, *init))
     };

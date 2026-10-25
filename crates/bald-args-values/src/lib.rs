@@ -417,19 +417,23 @@ fn feature_report(option: &str, value: &str) -> Result<bald_args_elf::CetReport>
     })
 }
 
-/// Parse a segment protection: some of `r`, `w`, `x`, or `-`/`none`.
+/// Parse LLD segment protections: lowercase `r`, `w`, `x` and optional dashes.
 pub fn parse_prot(v: &str) -> Result<i32> {
-    if v == "-" || v.eq_ignore_ascii_case("none") {
-        return Ok(0);
-    }
+    const MASKS: [u8; 256] = {
+        let mut masks = [u8::MAX; 256];
+        masks[b'r' as usize] = 1; // VM_PROT_READ
+        masks[b'w' as usize] = 2; // VM_PROT_WRITE
+        masks[b'x' as usize] = 4; // VM_PROT_EXECUTE
+        masks[b'-' as usize] = 0;
+        masks
+    };
     let mut p = 0;
-    for c in v.chars() {
-        p |= match c {
-            'r' | 'R' => 1, // VM_PROT_READ
-            'w' | 'W' => 2, // VM_PROT_WRITE
-            'x' | 'X' => 4, // VM_PROT_EXECUTE
-            other => bail!("-segprot: {other:?} is not one of r, w, x"),
-        };
+    for c in v.bytes() {
+        let mask = MASKS[usize::from(c)];
+        if mask == u8::MAX {
+            bail!("-segprot: invalid protection {v:?}: expected r, w, x, or -");
+        }
+        p |= i32::from(mask);
     }
     Ok(p)
 }

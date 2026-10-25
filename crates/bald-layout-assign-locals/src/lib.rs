@@ -337,6 +337,69 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
     // Arena-backed: these tables live for the rest of the link, so a
     // malloc/free pair per file is pure overhead.
     let local_capacity = object.first_global.min(object.symbols.len());
+    // Tiny objects often have only the undefined null local. Its zero value
+    // and flags never produce a local output record.
+    let no_locals = local_capacity == 1 && object.symbols[0].is_undef();
+    // Common compiler objects add only an absolute FILE local. Use its
+    // existing visitor so retain/discard modes and origin indices stay exact.
+    let file_local = local_capacity == 2
+        && object.symbols[0].is_undef()
+        && object.symbols[1].sym_type() == STT_FILE
+        && object.symbols[1].is_abs();
+    if (no_locals || file_local)
+        && object.symbols.len() - local_capacity == 1
+        && !matches!(
+            object.symbols[local_capacity].sym_type(),
+            STT_TLS | STT_SECTION
+        )
+    {
+        let global = context.resolution.file_globals[file_index][0];
+        let value = context.resolution.globals[global.index()].value;
+        // Nonzero ordinary globals take none of the merge/TLS/discard flags.
+        if value.get().is_some_and(|value| value != 0) {
+            let mut file_value = SymbolValue::ZERO;
+            let mut flag = MaybeUninit::uninit();
+            let record = file_local
+                .then(|| {
+                    visit_local::<CURSOR>(
+                        context,
+                        file_index,
+                        object,
+                        1,
+                        &mut file_value,
+                        &mut flag,
+                        &mut None,
+                    )
+                })
+                .flatten();
+            let (values, records) = context.storage.with_arena(|arena| match record {
+                Some(record) => {
+                    // This is the NULL + FILE + global shape. Pack the value
+                    // table and its FILE record into one retained allocation.
+                    let packed = arena.slice(1, ([SymbolValue::ZERO, file_value, value], record));
+                    (&packed[0].0[..], std::slice::from_ref(&packed[0].1))
+                }
+                None => {
+                    let values = arena.slice(object.symbols.len(), SymbolValue::ZERO);
+                    if file_local {
+                        values[1] = file_value;
+                    }
+                    values[local_capacity] = value;
+                    (&*values, &[] as &[(Sym, &'link [u8])])
+                }
+            });
+            return FileSymbols {
+                values,
+                symbol_flags: if file_local { &[0, 0, 0] } else { &[0, 0] },
+                local_symbols: records,
+                local_indices: if context.prep.record_origins && record.is_some() {
+                    &[1]
+                } else {
+                    &[]
+                },
+            };
+        }
+    }
     // RISC-V and LoongArch assemblers retain many temporary labels (`.L`,
     // `L0^A`) for paired relocations. They need values but never output
     // symbol records. Start their output records small; price the remaining
