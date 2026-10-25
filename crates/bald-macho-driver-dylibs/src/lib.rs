@@ -275,11 +275,8 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
             if !queue.is_empty() {
                 froms.push((path.clone(), data));
             }
-            let mut seen: FxHashSet<String> = Default::default();
+            let mut seen: FxHashSet<(PathBuf, Option<usize>)> = Default::default();
             while let Some((install_name, owner, from)) = queue.pop() {
-                if !seen.insert(install_name.clone()) {
-                    continue;
-                }
                 let replacement = overrides
                     .iter()
                     .rev()
@@ -303,6 +300,10 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                 else {
                     continue;
                 };
+                let identity = std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone());
+                if !seen.insert((identity, owner)) {
+                    continue;
+                }
                 let nested = mmap_input(input_context, &stub).and_then(|data| {
                     Ok((
                         parse_bytes(&stub, data)?,
@@ -331,10 +332,18 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                 if record_paths {
                     dependency_paths.push(stub);
                 }
-                let owner = if public(&install_name) && nested.install_name == install_name {
+                let owner = if public(&nested.install_name) && nested.allowable_clients.is_empty() {
                     nested.own_exports = nested.exports.len();
-                    implicit.push((nested, is_tbd));
-                    Some(implicit.len() - 1)
+                    if let Some(index) = implicit
+                        .iter()
+                        .position(|(lib, _)| lib.install_name == nested.install_name)
+                    {
+                        bald_macho_dylib_merge::merge(&mut implicit[index].0, nested);
+                        Some(index)
+                    } else {
+                        implicit.push((nested, is_tbd));
+                        Some(implicit.len() - 1)
+                    }
                 } else {
                     let into = match owner {
                         Some(index) => &mut implicit[index].0,
@@ -385,7 +394,13 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         .map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd))
         .collect();
     for ((library, tbd), parent) in implicit {
-        if !(result.dylibs.iter()).any(|dylib| dylib.install_name == library.install_name) {
+        if let Some(existing) = result
+            .dylibs
+            .iter_mut()
+            .find(|dylib| dylib.install_name == library.install_name)
+        {
+            bald_macho_dylib_merge::merge(existing, library);
+        } else {
             result.dylibs.push(library);
             result.implicit_parents.push(parent);
             is_stub.push(tbd);

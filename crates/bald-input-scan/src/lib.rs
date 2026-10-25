@@ -373,8 +373,16 @@ fn scan_member_impl<'link>(
         }
         if symtab_section.is_none() && sh.section_type() == SHT_SYMTAB {
             symtab_section = Some((i, sh));
+            extended_indices = extended_indices
+                .filter(|table: &bald_elf64_view::SectionHeader<'_>| table.link() as usize == i);
         }
-        if extended_indices.is_none() && sh.section_type() == SHT_SYMTAB_SHNDX {
+        if sh.section_type() == SHT_SYMTAB_SHNDX
+            && bald_elf64_view::select_symtab_companion(
+                symtab_section.map(|(i, _)| i),
+                extended_indices.map(|table| table.link() as usize),
+                sh.link() as usize,
+            )
+        {
             extended_indices = Some(sh);
         }
     }

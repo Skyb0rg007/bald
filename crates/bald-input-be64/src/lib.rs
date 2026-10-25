@@ -428,7 +428,7 @@ pub fn keeps(sections: &[Section], shstrndx: usize, partial: Partial) -> Vec<boo
                     | SHT_HASH
                     | SHT_GNU_HASH
             ),
-            Partial::Summary => s.sh_type == SHT_SYMTAB || s.lto,
+            Partial::Summary => matches!(s.sh_type, SHT_SYMTAB | SHT_SYMTAB_SHNDX) || s.lto,
         })
         .collect();
     for (i, s) in sections.iter().enumerate() {

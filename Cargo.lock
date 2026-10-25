@@ -2838,6 +2838,7 @@ name = "bald-input-types"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
@@ -5031,6 +5032,7 @@ dependencies = [
  "bald-input-storage",
  "bald-macho-core",
  "bald-macho-dylib",
+ "bald-macho-dylib-merge",
  "bald-macho-input",
  "bald-macho-load-types",
  "bald-macho-tbd-syntax",
@@ -5151,11 +5153,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-dylib-merge"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-dylib",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-dylib-plan"
 version = "1.0.0"
 dependencies = [
  "bald-macho-core",
  "bald-macho-dylib",
+ "bald-macho-dylib-merge",
  "bald-macho-ids",
  "bald-macho-names",
  "bald-macho-types",

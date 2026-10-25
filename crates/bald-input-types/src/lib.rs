@@ -610,27 +610,26 @@ fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
 }
 
-fn aligned_slice<'link, T: bytemuck::Pod>(
+pub fn aligned_slice<'link, T: bytemuck::Pod>(
     storage: &'link LinkStorage,
     data: &'link [u8],
     offset: u64,
     count: usize,
     what: &str,
 ) -> Result<&'link [T]> {
-    let offset = offset as usize;
-    let len = count
-        .checked_mul(std::mem::size_of::<T>())
-        .context("size overflow")?;
-    let end = offset.checked_add(len).context("offset overflow")?;
-    if end > data.len() {
+    let offset = usize::try_from(offset).context("file offset is too large")?;
+    let Some(end) = bald_binary_read::array_end(data, offset, count, std::mem::size_of::<T>())
+    else {
         bail!(
-            "{what} out of bounds (offset {offset}, len {len}, file size {})",
+            "{what} out of bounds (offset {offset}, count {count}, entry size {}, file size {})",
+            std::mem::size_of::<T>(),
             data.len()
         );
-    }
+    };
     let bytes = &data[offset..end];
     match bytemuck::try_cast_slice(bytes) {
-        Ok(slice) => Ok(slice),
+        Ok(s) => Ok(s),
+        // Misaligned: copy this range into an aligned buffer and cast that.
         Err(_) => Ok(bytemuck::cast_slice(
             storage.with_arena(|arena| arena.aligned_copy(bytes)),
         )),

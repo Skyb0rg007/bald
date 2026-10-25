@@ -24,35 +24,10 @@ use bald_input_scan::is_bitcode;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
     COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
-    SectionNameLength,
+    SectionNameLength, aligned_slice,
 };
 use bald_section_class::SectionClass;
 use rustc_hash::FxHashMap;
-
-fn aligned_slice<'link, T: bytemuck::Pod>(
-    storage: &'link LinkStorage,
-    data: &'link [u8],
-    offset: u64,
-    count: usize,
-    what: &str,
-) -> Result<&'link [T]> {
-    let offset = usize::try_from(offset).context("file offset is too large")?;
-    let Some(end) = bald_binary_read::array_end(data, offset, count, size_of::<T>()) else {
-        bail!(
-            "{what} out of bounds (offset {offset}, count {count}, entry size {}, file size {})",
-            size_of::<T>(),
-            data.len()
-        );
-    };
-    let bytes = &data[offset..end];
-    match bytemuck::try_cast_slice(bytes) {
-        Ok(s) => Ok(s),
-        // Misaligned: copy this range into an aligned buffer and cast that.
-        Err(_) => Ok(bytemuck::cast_slice(
-            storage.with_arena(|arena| arena.aligned_copy(bytes)),
-        )),
-    }
-}
 
 /// The string-table bytes from `offset` onward, *not* NUL-terminated. For
 /// prefix tests (`.starts_with`) that only inspect the first few bytes, this
@@ -99,7 +74,7 @@ struct Headers<'link> {
 }
 
 struct SectionScan<'link> {
-    symtab: Option<&'link Shdr>,
+    symtab: Option<(usize, &'link Shdr)>,
     shndx_ext: Option<&'link Shdr>,
     groups: Vec<SectionId>,
     has_relocations: bool,
@@ -271,8 +246,19 @@ fn scan_sections<'link>(
         }
         match shdr.sh_type {
             SHT_NULL | SHT_NOBITS => continue,
-            SHT_SYMTAB => scan.symtab = scan.symtab.or(Some(shdr)),
-            SHT_SYMTAB_SHNDX => scan.shndx_ext = scan.shndx_ext.or(Some(shdr)),
+            SHT_SYMTAB if scan.symtab.is_none() => {
+                scan.symtab = Some((i, shdr));
+                scan.shndx_ext = scan.shndx_ext.filter(|table| table.sh_link as usize == i);
+            }
+            SHT_SYMTAB_SHNDX => {
+                if bald_elf64_view::select_symtab_companion(
+                    scan.symtab.map(|(i, _)| i),
+                    scan.shndx_ext.map(|table| table.sh_link as usize),
+                    shdr.sh_link as usize,
+                ) {
+                    scan.shndx_ext = Some(shdr);
+                }
+            }
             SHT_REL | SHT_RELA | SHT_CREL => scan.has_relocations = true,
             SHT_LLVM_CALL_GRAPH_PROFILE => scan.has_cg_profile = true,
             SHT_LLVM_DEPENDENT_LIBRARIES => scan.has_deplibs = true,
@@ -327,7 +313,7 @@ fn parse_symbol_tables<'link>(
     let mut first_global = 0usize;
     let mut has_ifunc = false;
     let mut has_merge_symbol = false;
-    if let Some(shdr) = scan.symtab {
+    if let Some((_, shdr)) = scan.symtab {
         if shdr.sh_entsize != size_of::<Sym>() as u64 {
             let size = shdr.sh_entsize;
             bail!(
@@ -354,6 +340,9 @@ fn parse_symbol_tables<'link>(
         // index from it. Loaded before validation so XINDEX entries can
         // be bounds-checked here, making sym_shndx() infallible.
         if let Some(xh) = scan.shndx_ext {
+            if xh.sh_entsize != 4 || xh.sh_size % 4 != 0 {
+                bail!("{name}: invalid SHT_SYMTAB_SHNDX entry size or length");
+            }
             let count = (xh.sh_size / 4) as usize;
             let tab = aligned_slice::<u32>(
                 storage,
@@ -781,7 +770,7 @@ fn object_parse_impl<'link>(
         name,
         headers.data,
         headers.sections,
-        (symbols.symbols.len(), scan.symtab),
+        (symbols.symbols.len(), scan.symtab.map(|(_, table)| table)),
         scan.has_relocations,
     )?;
     let decompressed = parse_compressed_sections(storage, name, headers, scan.has_compressed)?;

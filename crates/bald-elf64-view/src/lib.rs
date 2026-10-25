@@ -467,3 +467,17 @@ mod tests {
         );
     }
 }
+
+/// Choose the companion linked to the first symbol table, even if companions
+/// precede their tables. Once the primary table is known, other owners lose.
+#[inline]
+pub fn select_symtab_companion(
+    primary: Option<usize>,
+    current: Option<usize>,
+    candidate: usize,
+) -> bool {
+    match primary {
+        Some(index) => candidate == index && current != Some(index),
+        None => current.is_none_or(|index| candidate < index),
+    }
+}

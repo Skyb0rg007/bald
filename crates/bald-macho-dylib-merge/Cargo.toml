@@ -1,0 +1,15 @@
+[package]
+name = "bald-macho-dylib-merge"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-macho-dylib = { path = "../bald-macho-dylib" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

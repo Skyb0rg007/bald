@@ -23,15 +23,17 @@ pub fn plan(
 ) -> Plan {
     let mut uses = Vec::with_capacity(dylibs.len());
     let mut seen = FxHashMap::default();
-    let mut input_index = 0;
-    dylibs.retain(|dylib| {
-        let input_use = input_uses.get(input_index).copied().unwrap_or_default();
-        input_index += 1;
-        match seen.entry(dylib.install_name.clone()) {
+    let mut kept_count = 0;
+    for index in 0..dylibs.len() {
+        let input_use = input_uses.get(index).copied().unwrap_or_default();
+        match seen.entry(dylibs[index].install_name.clone()) {
             std::collections::hash_map::Entry::Vacant(slot) => {
                 slot.insert(uses.len());
                 uses.push(input_use);
-                true
+                if index != kept_count {
+                    dylibs.swap(index, kept_count);
+                }
+                kept_count += 1;
             }
             std::collections::hash_map::Entry::Occupied(slot) => {
                 // Distinct paths, or one path given twice, can name the same
@@ -45,10 +47,13 @@ pub fn plan(
                 kept.reexport |= input_use.reexport;
                 kept.upward |= input_use.upward;
                 kept.autolinked &= input_use.autolinked;
-                false
+                let into = *slot.get();
+                let duplicate = std::mem::take(&mut dylibs[index]);
+                bald_macho_dylib_merge::merge(&mut dylibs[into], duplicate);
             }
         }
-    });
+    }
+    dylibs.truncate(kept_count);
 
     // Every dylib's own exports first, then what each re-exports: a
     // library loaded directly binds its own symbols.
@@ -297,7 +302,7 @@ mod tests {
                     &mut names,
                 );
                 assert_eq!(result.dylibs.len(), 2);
-                assert!(names.find(b"_other").is_none());
+                assert!(names.find(b"_other").is_some());
                 let kept = result.uses[0];
                 assert_eq!(
                     (

@@ -579,7 +579,7 @@ fn fingerprint_keeping(
     let mut branch_target = false;
     for i in 0..shnum {
         let sh = view.section(i)?;
-        if sh.section_type() == SHT_SYMTAB {
+        if sh.section_type() == SHT_SYMTAB && symtab_idx.is_none() {
             symtab_idx = Some(SectionId::from_usize_unchecked(i));
             let link = sh.link() as usize;
             if link < shnum {
