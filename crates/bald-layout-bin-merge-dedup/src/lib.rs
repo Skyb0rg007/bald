@@ -582,6 +582,13 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         .map(|&n| {
             if unique_heavy {
                 n.saturating_mul(3) / (4 * SHARDS)
+            } else if !long_compare
+                && many_merge_frags
+                && representative_bytes >= representative_frags as u64 * 80
+            {
+                // Medium-length debug strings can exceed the 30% estimate;
+                // reserve half to avoid re-reading their bytes on growth.
+                n / (2 * SHARDS)
             } else {
                 n.saturating_mul(3) / (10 * SHARDS)
             }
