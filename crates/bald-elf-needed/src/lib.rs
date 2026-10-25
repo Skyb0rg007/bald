@@ -183,8 +183,11 @@ fn search<'link>(
             By::Line(index) => dsos[index],
             By::Loaded(index) => &out.libraries[index],
         };
+        let native_parent = input_context
+            .native_sources()
+            .get(parent.source_identity(), &parent.name);
         let parent_path = match by {
-            By::Line(_) => Path::new(&parent.name),
+            By::Line(_) => native_parent.as_deref().unwrap_or(Path::new(&parent.name)),
             By::Loaded(index) => &loaded_paths[index],
         };
         let runpath: Vec<String> = (parent.runpath.iter())
@@ -385,6 +388,11 @@ impl<'link> Search<'_, 'link> {
         };
         if (library.e_machine, library.elf32, library.big_endian) != self.target {
             return Ok(self.unusable(file));
+        }
+        if file.to_str().is_none() {
+            context
+                .native_sources()
+                .note(library.source_identity(), &library.name, file);
         }
         let compatible = self.compatible(&library);
         if !force && !compatible {

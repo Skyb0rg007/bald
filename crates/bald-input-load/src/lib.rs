@@ -43,6 +43,7 @@ pub struct InputContext<'a> {
     /// The `SEARCH_DIR`s of the scripts read as inputs, by the script's
     /// rank: GNU ld adds them to its path, for DT_NEEDED entries too.
     search_dirs: Mutex<Vec<(u32, PathBuf)>>,
+    native_sources: bald_input_cache_notes::native_paths::Registry,
     verbose: bool,
     remap: Option<Remap<'a>>,
     sysroot: Option<PathBuf>,
@@ -80,6 +81,7 @@ impl<'a> InputContext<'a> {
             dependencies: bald_input_cache_notes::dependencies::Ledger::new(record_dependencies),
             record_dependencies,
             search_dirs: Mutex::new(Vec::new()),
+            native_sources: bald_input_cache_notes::native_paths::Registry::default(),
             verbose,
             remap,
             sysroot: None,
@@ -97,6 +99,9 @@ impl<'a> InputContext<'a> {
         }
     }
 
+    pub fn native_sources(&self) -> &bald_input_cache_notes::native_paths::Registry {
+        &self.native_sources
+    }
     /// Note the `SEARCH_DIR`s of a script read as an input at `rank`.
     pub fn note_search_dirs(&self, rank: u32, dirs: &[PathBuf]) {
         let mut noted = self.search_dirs.lock_ignoring_poison();

@@ -166,6 +166,11 @@ pub fn export_candidate_names<'link>(
 }
 
 impl<'link> SharedObject<'link> {
+    /// Source provenance survives moves and clones without growing this hot struct.
+    pub fn source_identity(&self) -> usize {
+        self.sections.as_ptr() as usize
+    }
+
     /// lld's `getAlignment`: the alignment an executable's copy of `symbol`
     /// keeps, the trailing zeros of its address capped by its section's
     /// `sh_addralign`; beyond 2^31 (a zero address in no section) nothing

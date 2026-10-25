@@ -475,7 +475,17 @@ fn lazy_object<'link>(
     ))
 }
 
-/// One `-b binary` input: the file's bytes, wrapped in an object.
+/// The object `-b binary` makes of a data file.
+///
+/// A build that wants a blob in its image — a firmware payload, a font, a
+/// canned page of HTML — hands the file to the linker and reads it through
+/// `_binary_<name>_start`. What ld does is wrap it in a relocatable object,
+/// so that is what this does too, and everything downstream (resolution,
+/// placement, the symbol table) sees an ordinary input.
+///
+/// `e_machine` is left at zero: the bytes have no architecture, and saying
+/// so keeps the file usable in a cross link, where claiming the host's
+/// would be a mismatch.
 fn binary_input<'link>(
     input_context: &InputContext<'link>,
     path: FilePath<'link>,
@@ -489,18 +499,6 @@ fn binary_input<'link>(
     object.origin = object.origin.with_rank(rank);
     Ok(RawGroup::One(RawInput::Object(object), obj.len() as u64))
 }
-
-/// The object `-b binary` makes of a data file.
-///
-/// A build that wants a blob in its image — a firmware payload, a font, a
-/// canned page of HTML — hands the file to the linker and reads it through
-/// `_binary_<name>_start`. What ld does is wrap it in a relocatable object,
-/// so that is what this does too, and everything downstream (resolution,
-/// placement, the symbol table) sees an ordinary input.
-///
-/// `e_machine` is left at zero: the bytes have no architecture, and saying
-/// so keeps the file usable in a cross link, where claiming the host's
-/// would be a mismatch.
 
 fn expand_object<'link>(
     input_context: &InputContext<'link>,
@@ -588,14 +586,16 @@ fn expand_archive<'link>(
         .map(|units| RawGroup::Many(units, member_bytes))
 }
 fn expand_shared_object<'link>(
-    storage: &'link LinkStorage,
-    path: &'link str,
+    context: &InputContext<'link>,
+    path: (&'link str, Option<&'link Path>),
     dso_name: Option<&'link [u8]>,
     (as_needed, copy_needed): (bool, bool),
     data: &'link [u8],
     static_mode: bool,
     (rank, grouped): (u32, bool),
 ) -> Result<RawGroup<'link>> {
+    let (path, native) = path;
+    let storage = context.storage();
     if static_mode {
         bail!("attempted static link of dynamic object `{path}`");
     }
@@ -613,6 +613,11 @@ fn expand_shared_object<'link>(
     )?;
     dso.copy_needed = copy_needed;
     (dso.rank, dso.grouped) = (rank, grouped);
+    if let Some(native) = native {
+        context
+            .native_sources()
+            .note(dso.source_identity(), &dso.name, native);
+    }
     Ok(RawGroup::One(RawInput::Dso(Box::new(dso)), 0))
 }
 
@@ -818,8 +823,8 @@ fn expand_path<'link>(
             file_path.as_path(),
         ),
         Kind::SharedObject => expand_shared_object(
-            context.input.storage(),
-            path,
+            context.input,
+            (path, file_path.native().then_some(file_path.as_path())),
             Some(
                 dso_name
                     .map(str::as_bytes)
