@@ -359,7 +359,10 @@ pub fn for_filelist(spec: &str, mut push: impl FnMut(FilelistPath)) -> std::io::
             let path = std::path::Path::new(std::ffi::OsStr::from_bytes(line));
             push(FilelistPath::Native(match directory {
                 Some(directory) if !path.is_absolute() => {
-                    std::path::Path::new(directory).join(path)
+                    let mut prefixed = std::ffi::OsString::from(directory);
+                    prefixed.push("/");
+                    prefixed.push(path);
+                    prefixed.into()
                 }
                 _ => path.to_owned(),
             }));
@@ -411,6 +414,12 @@ mod tests {
                     .as_os_str()
                     .as_encoded_bytes(),
                 &[0xff]
+            );
+            assert_eq!(
+                read_filelist(&format!("{},/", comma.display())).unwrap()[0]
+                    .as_os_str()
+                    .as_encoded_bytes(),
+                &[b'/', 0xff]
             );
         }
         std::fs::write(
