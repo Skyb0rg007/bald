@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 
 use bald_elf_types::Arch as ElfArch;
 
+/// Borrow the loader's ordered path rewrite rules during dispatch.
+pub type InputRemap<'a> = &'a (dyn Fn(&Path) -> Option<PathBuf> + Send + Sync);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputFormat {
     Elf,
@@ -122,7 +125,7 @@ fn archive_input_format<'input>(
     path: &'input Path,
     elf_arch: &mut Option<ElfArch>,
     elf_dense: &mut bool,
-    remap: Option<&(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync)>,
+    remap: Option<InputRemap<'_>>,
 ) -> Detection<'input> {
     let mapped = remap.and_then(|remap| remap(path));
     let archive_name = mapped.as_deref().unwrap_or(path);
@@ -221,7 +224,7 @@ pub fn detect_with_remap<'input>(
     root: Option<&Path>,
     inputs: &'input [Input<'_>],
     pe_definitions: &[PathBuf],
-    remap: Option<&(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync)>,
+    remap: Option<InputRemap<'_>>,
 ) -> (Detection<'input>, Option<ElfArch>, bool) {
     let mut elf_arch = None;
     let mut elf_dense = false;
@@ -242,7 +245,7 @@ fn detect_inner<'input>(
     pe_definitions: &[PathBuf],
     elf_arch: &mut Option<ElfArch>,
     elf_dense: &mut bool,
-    remap: Option<&(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync)>,
+    remap: Option<InputRemap<'_>>,
 ) -> Detection<'input> {
     let mut first_archive: Option<&Path> = None;
     let mut first_unknown: Option<&Path> = None;
@@ -336,7 +339,7 @@ type Header = ([u8; 64], usize);
 fn read_remapped_header(
     root: Option<&Path>,
     path: &Path,
-    remap: Option<&(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync)>,
+    remap: Option<InputRemap<'_>>,
 ) -> std::io::Result<Header> {
     let mapped = remap.and_then(|remap| remap(path));
     read_header(root, mapped.as_deref().unwrap_or(path))
@@ -355,7 +358,7 @@ fn read_headers(
     root: Option<&Path>,
     inputs: &[Input<'_>],
     pe_definitions: &[PathBuf],
-    remap: Option<&(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync)>,
+    remap: Option<InputRemap<'_>>,
 ) -> Vec<Option<std::io::Result<Header>>> {
     let read = |input: &Input<'_>| match &input.kind {
         InputKind::NativeFile(path) if !input.binary => {

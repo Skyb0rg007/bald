@@ -52,16 +52,23 @@ def main():
                     original.write_bytes((work / '7.o').read_bytes())
                 for absolute in [False, True]:
                     name = str(original) if absolute else 'logical.o'
+                    replacement = os.fsencode(work / target) if absolute else raw
                     for wildcard in [False, True]:
                         pattern = os.fsencode(name) if not wildcard else b'*logical.o'
-                        mapping.write_bytes(b' # ignored \xff\nunused\xff=unused.o\n' + pattern + b'=' + raw + b'\n')
+                        mapping.write_bytes(b' # ignored \xff\nunused\xff=unused.o\n' + pattern + b'=' + replacement + b'\n')
                         for emulation in [[], ['-m', 'elf_x86_64']]:
                             args = ['--remap-inputs-file=' + str(mapping), *emulation, name]
                             links(args)
                             # Reuse output/cache after a remap-file edit selects new bytes.
                             mapping.write_bytes(pattern + b'=22.o\n')
                             links(args, 22)
-                            mapping.write_bytes(pattern + b'=' + raw + b'\n')
+                            mapping.write_bytes(pattern + b'=' + replacement + b'\n')
+        for exists in [False, True]:
+            original.unlink(missing_ok=True)
+            if exists:
+                original.write_bytes((work / '7.o').read_bytes())
+            for emulation in [[], ['-m', 'elf_x86_64']]:
+                links(['--remap-inputs=logical.o=11.o', *emulation, 'logical.o'])
         # Contradictory existing object magic must not dictate the backend.
         original.write_bytes(b'\xcf\xfa\xed\xfe' + bytes(64))
         links(['--remap-inputs=logical.o=11.o', 'logical.o'])
