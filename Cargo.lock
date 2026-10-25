@@ -855,9 +855,12 @@ name = "bald-comdat-twins"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-placement",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -4409,6 +4412,7 @@ dependencies = [
  "bald-aarch64-errata-types",
  "bald-args-elf",
  "bald-bumpalloc",
+ "bald-comdat-twins",
  "bald-elf-abi",
  "bald-elf-sparc64-plt",
  "bald-elf-types",
@@ -6916,6 +6920,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-comdat-twins",
  "bald-elf-abi",
  "bald-elf-sparc64-plt",
  "bald-elf-types",

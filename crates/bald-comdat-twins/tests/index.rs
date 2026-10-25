@@ -1,0 +1,82 @@
+use bald_comdat_twins::{debug_twin_candidate, index::TwinIndex, twins};
+use bald_input_parse::parse_object;
+use bald_input_storage::LinkStorage;
+use bald_input_types::{FileRef, InputSectionId};
+use std::{fs, process::Command, thread};
+
+#[test]
+fn lazy_queries_match_eager_twins_for_mixed_groups_and_legacy_sections() {
+    if Command::new("clang").arg("--version").output().is_err() {
+        eprintln!("skipping: clang required for COMDAT fixtures");
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let mut data = Vec::new();
+    for index in 0..3 {
+        let kind = if index == 0 { "note" } else { "progbits" };
+        let size = if index == 1 { 16 } else { 8 };
+        let alias = if index == 0 {
+            ".section .gnu.linkonce.t.alias,\"ax\",@progbits\n"
+        } else {
+            ".section .text.alias,\"axG\",@progbits,alias,comdat\n"
+        };
+        let source = format!(
+            ".section .text.sig,\"axG\",@progbits,sig,comdat\n.globl sig\nsig: ret\n\
+             .section .same,\"G\",@{kind},sig,comdat\n.zero {size}\n\
+             .section .debug_aux,\"G\",@progbits,sig,comdat\n.quad 42\n\
+             .section .tls,\"awTG\",@progbits,sig,comdat\n.quad 7\n\
+             {alias}.weak alias\nalias: ret\n"
+        );
+        let input = temp.path().join(format!("{index}.s"));
+        let output = temp.path().join(format!("{index}.o"));
+        fs::write(&input, source).unwrap();
+        let run = Command::new("clang")
+            .args(["--target=x86_64-linux-gnu", "-x", "assembler", "-c", "-o"])
+            .arg(&output)
+            .arg(&input)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        data.push(fs::read(output).unwrap());
+    }
+    let storage = LinkStorage::new();
+    let objects: Vec<FileRef<'_>> = data
+        .iter()
+        .map(|bytes| &*parse_object(&storage, "fixture", bytes).unwrap())
+        .collect();
+    for lld in [false, true] {
+        let wanted = |object: FileRef<'_>, section: usize| {
+            let header = &object.sections[section];
+            debug_twin_candidate(lld, header.sh_type, header.sh_flags)
+        };
+        let dropped = |file, _| file != 0;
+        let eager = twins(&objects, wanted, dropped);
+        assert!(!eager.is_empty());
+        let lazy = TwinIndex::new(&objects, lld, dropped);
+        assert!(
+            lazy.is_empty(),
+            "construction must not materialize file maps"
+        );
+        thread::scope(|scope| {
+            for lane in 0..4 {
+                let objects = &objects;
+                let eager = &eager;
+                let lazy = &lazy;
+                scope.spawn(move || {
+                    for offset in 0..objects.len() {
+                        let file = (lane + offset) % objects.len();
+                        for section in 0..objects[file].sections.len() {
+                            let key = InputSectionId::from_usize_unchecked(file, section);
+                            assert_eq!(lazy.get(&key), eager.get(&key), "{key:?}, lld={lld}");
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(lazy.len(), eager.len());
+    }
+}
