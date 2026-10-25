@@ -10,12 +10,10 @@ use bald_elf_types::{
 use bald_input_types::symbol_flags::{DISCARDED, TLS};
 use bald_output_apply_types::RelocationLayout;
 
-/// The width of a DTP-relative field, a TLS variable's offset in its
-/// module's block as debug info's `DW_OP_GNU_push_tls_address` takes it, or
-/// `None` for any other relocation type.
+/// Word/dword DTP-relative relocation types for a module's TLS offsets.
 #[inline]
-fn dtp_relative_width(arch: Arch, rtype: u32) -> Option<usize> {
-    let (word, dword) = match arch {
+fn dtp_types(arch: Arch) -> Option<(u32, u32)> {
+    Some(match arch {
         Arch::X86_64 => (R_X86_64_DTPOFF32, R_X86_64_DTPOFF64),
         Arch::X86 => (R_386_TLS_LDO_32, u32::MAX),
         Arch::Arm | Arch::ArmBe => (bald_elf_arm::R_ARM_TLS_LDO32, u32::MAX),
@@ -39,13 +37,37 @@ fn dtp_relative_width(arch: Arch, rtype: u32) -> Option<usize> {
         Arch::Sh4 | Arch::Sh4Be => (bald_elf_sh4::R_SH_TLS_DTPOFF32, u32::MAX),
         Arch::M68k => (bald_elf_m68k::R_68K_TLS_LDO32, u32::MAX),
         Arch::Aarch64 | Arch::Aarch64Be => return None,
-    };
-    if rtype == word {
-        Some(4)
-    } else if rtype == dword {
-        Some(8)
-    } else {
-        None
+    })
+}
+
+/// Architecture-dependent DTP relocation facts, prepared once per section.
+pub struct DtpRelocations {
+    types: Option<(u32, u32)>,
+    big_endian: bool,
+}
+
+impl DtpRelocations {
+    #[inline]
+    pub fn new(arch: Arch) -> Self {
+        Self {
+            types: dtp_types(arch),
+            big_endian: arch.big_endian(),
+        }
+    }
+
+    #[inline(always)]
+    pub fn write_tombstone(&self, rtype: u32, dst: &mut [u8], offset: usize, value: i64) -> bool {
+        let Some((word, dword)) = self.types else {
+            return false;
+        };
+        let width = if rtype == word {
+            4
+        } else if rtype == dword {
+            8
+        } else {
+            return false;
+        };
+        write_dtp_tombstone(self.big_endian, dst, offset, width, value)
     }
 }
 
@@ -57,16 +79,13 @@ fn dtp_relative_width(arch: Arch, rtype: u32) -> Option<usize> {
 #[inline(always)]
 pub fn dtp_tombstone(arch: Arch, rtype: u32, dst: &mut [u8], offset: usize, value: i64) -> bool {
     // Ordinary discarded relocations leave here, outside the cold writer.
-    match dtp_relative_width(arch, rtype) {
-        Some(width) => write_dtp_tombstone(arch, dst, offset, width, value),
-        None => false,
-    }
+    DtpRelocations::new(arch).write_tombstone(rtype, dst, offset, value)
 }
 
 #[cold]
 #[inline(never)]
 fn write_dtp_tombstone(
-    arch: Arch,
+    big_endian: bool,
     dst: &mut [u8],
     offset: usize,
     width: usize,
@@ -75,7 +94,7 @@ fn write_dtp_tombstone(
     let Some(field) = dst.get_mut(offset..offset.saturating_add(width)) else {
         return false;
     };
-    if arch.big_endian() {
+    if big_endian {
         field.copy_from_slice(&(value as u64).to_be_bytes()[8 - width..]);
     } else {
         field.copy_from_slice(&(value as u64).to_le_bytes()[..width]);
