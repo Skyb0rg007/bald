@@ -1,5 +1,7 @@
 //! Preserve symbol constraints from IR after the plugin replaces its inputs.
 
+pub mod groups;
+
 use anyhow::Result;
 use bald_input_parse::parse_object;
 use bald_input_scan::scan_member_retained;

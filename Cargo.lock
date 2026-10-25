@@ -4532,6 +4532,7 @@ dependencies = [
  "bald-llvm-irsymtab",
  "bald-lto",
  "bald-lto-abi",
+ "bald-lto-comdat",
  "bald-lto-resolution",
  "bald-lto-symbols",
  "bald-lto-wrap",
@@ -4779,6 +4780,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-lto-comdat"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-input-name",
+ "bald-input-parse",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-lto-abi",
+ "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-lto-index"
 version = "1.0.0"
 dependencies = [
@@ -4812,6 +4829,7 @@ dependencies = [
  "bald-elf-types",
  "bald-input-types",
  "bald-lto-abi",
+ "bald-lto-comdat",
  "bald-resolve-types",
  "bald-version-script",
  "rustc-hash",
@@ -4826,6 +4844,9 @@ dependencies = [
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
+ "bald-lto-abi",
+ "bald-lto-comdat",
+ "bald-lto-resolution",
  "bald-lto-wrap",
  "bald-resolve-types",
  "rustc-hash",

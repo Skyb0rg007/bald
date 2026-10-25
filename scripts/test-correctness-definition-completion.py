@@ -9,11 +9,15 @@ import unittest
 from correctness_completion_support import Audit
 from correctness_elf_support import Elf
 from reference_lld import reference_lld
+from script_support import require_gnu_ld, require_linux_x86_64
 
 
 class Definitions(Audit):
     def setUp(self):
+        require_linux_x86_64(self)
+        require_gnu_ld(self)
         super().setUp()
+        self.plugin = Path(self.checked([os.environ.get('LLVM_CONFIG', 'llvm-config'), '--libdir']).decode().strip()) / 'LLVMgold.so'
         self.entry = self.obj('entry', '.text\n.globl _start\n_start:\n'
                               'lea foo(%rip),%rdi; cmp $4096,%rdi; jb 1f\n'
                               'mov (%rdi),%edi\n1: mov $60,%eax; syscall\n')
@@ -60,7 +64,7 @@ class Definitions(Audit):
             # LLD explicitly refuses mixed-binding COMDAT groups. Bald supports
             # this GNU extension; check its selected payload against GNU as well.
             self.assertTrue(results[1][0])
-            fallback = plugins or ['-plugin', Path(os.environ['LLVM_CONFIG']).parent.parent / 'lib' / 'LLVMgold.so']
+            fallback = plugins or ['-plugin', self.plugin]
             result, image = self.link('bald', objects, [*flags, *fallback], reference=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             expected = self.observe(image)
@@ -180,7 +184,7 @@ class Definitions(Audit):
     def test_f39_discarded_native_comdat_cannot_preempt_ir(self):
         winner = self.obj('winning', '.section .text.winning,"axG",@progbits,sig,comdat\n'
                           '.globl winning\nwinning: ret\n')
-        plugin = Path(os.environ['LLVM_CONFIG']).parent.parent / 'lib' / 'LLVMgold.so'
+        plugin = self.plugin
         (self.root / 'ir.c').write_text('int foo=31;')
         self.checked(['clang', '-flto', '-O0', '-c', self.root / 'ir.c', '-o', self.root / 'ir.o'])
         for kind, archives, reverse, flavor, muldefs in itertools.product('uwg', [False, True],
@@ -212,7 +216,7 @@ class Definitions(Audit):
                     self.assertEqual(outcome[1][-1], 31)
 
     def test_f39_ir_native_visibility_and_archive_collisions(self):
-        plugin = Path(os.environ['LLVM_CONFIG']).parent.parent / 'lib' / 'LLVMgold.so'
+        plugin = self.plugin
         self.assertTrue(plugin.exists())
         for thin, irweak, hidden in itertools.product([False, True], repeat=3):
             (self.root / 'ir.c').write_text(('__attribute__((weak)) ' if irweak else '')

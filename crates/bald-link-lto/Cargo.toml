@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-comdat = { path = "../bald-lto-comdat" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }

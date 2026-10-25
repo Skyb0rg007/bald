@@ -1,12 +1,5 @@
-//! Host side of the GNU linker-plugin API (ld-plugin.h): dlopen the
-//! compiler's LTO plugin, offer it the transfer vector, feed it the IR
-//! objects to claim, answer its symbol-resolution queries, and collect the
-//! machine-code objects it produces.
-//!
-//! The ABI is the stable C interface both GCC's liblto_plugin and LLVM's
-//! LLVMgold implement. It provides no user-data pointer for callbacks, so a
-//! scoped thread-local pointer bridges each synchronous plugin call back to
-//! the state owned by its `LtoPlugin`.
+//! GNU linker-plugin host: claims IR, resolves symbols, collects native objects.
+//! Synchronous callbacks use scoped thread-local state because the ABI has no user data.
 
 #![cfg_attr(windows, allow(dead_code))]
 
@@ -23,9 +16,7 @@ use bald_lto_abi::format_message;
 use bald_lto_abi::{LDPL_ERROR, LDPL_FATAL, LDPL_WARNING, PluginSym};
 use std::{cell::Cell, ptr};
 
-// The GNU plugin ABI is a Unix file-descriptor interface. Windows PE links
-// never enter it; retaining an uninhabited private placeholder keeps the
-// public LtoPlugin type available without pulling Unix APIs into the build.
+// The Unix plugin ABI keeps an uninhabited descriptor placeholder on Windows.
 #[cfg(windows)]
 struct OwnedFd;
 
@@ -95,6 +86,7 @@ struct LdPluginTv {
 struct Claims {
     /// Per claimed handle: the symbols the plugin reported.
     syms: Vec<Vec<PluginSym>>,
+    comdat_keys: Vec<Vec<(usize, Vec<u8>)>>,
     /// Per claimed handle: file contents for get_view.
     views: Vec<*const u8>,
     /// Per claimed handle: name / backing fd / size, for get_input_file.
@@ -267,6 +259,7 @@ unsafe extern "C" fn cb_add_symbols(
             return LDPS_ERR;
         }
         let mut out = Vec::with_capacity(nsyms as usize);
+        let mut keys = Vec::new();
         for i in 0..nsyms as usize {
             // SAFETY: the plugin promises an nsyms-element symbol array.
             let symbol = unsafe { &*syms.add(i) };
@@ -276,6 +269,13 @@ unsafe extern "C" fn cb_add_symbols(
                 // SAFETY: plugin symbol names are NUL-terminated C strings.
                 unsafe { CStr::from_ptr(symbol.name) }.to_bytes().to_vec()
             };
+            if !symbol.comdat_key.is_null() {
+                // SAFETY: plugin COMDAT keys are NUL-terminated C strings.
+                let key = unsafe { CStr::from_ptr(symbol.comdat_key) }.to_bytes();
+                if key != name {
+                    keys.push((i, key.to_vec()));
+                }
+            }
             out.push(PluginSym {
                 name,
                 kind: symbol.def,
@@ -285,6 +285,7 @@ unsafe extern "C" fn cb_add_symbols(
             });
         }
         claims.syms[idx] = out;
+        claims.comdat_keys[idx] = keys;
         LDPS_OK
     })
     .unwrap_or(LDPS_ERR)
@@ -732,10 +733,10 @@ impl<'link> LtoPlugin<'link> {
         let cfile_name = CString::new(name)?;
         let idx = self.claims.syms.len();
         self.claims.syms.push(Vec::new());
+        self.claims.comdat_keys.push(Vec::new());
         self.claims.views.push(data.as_ptr());
         self.claims.claiming = Some(idx);
-        // Record the name/fd/size for get_input_file, which the plugin may
-        // call from inside claim_file — so publish it before invoking the hook.
+        // Publish backing metadata before a nested get_input_file callback.
         self.claims.input_names.push(cfile_name);
         self.claims.input_fds.push(fd.as_raw_fd());
         self.claims.input_sizes.push(file_size);
@@ -789,6 +790,11 @@ impl<'link> LtoPlugin<'link> {
     /// `get_symbols` needs only the resolution vector, so no copy is kept.
     pub fn take_symbols(&mut self, handle: usize) -> Vec<PluginSym> {
         std::mem::take(&mut self.claims.syms[handle])
+    }
+
+    /// Sparse keys differing from their symbol name; other COMDATs use the name.
+    pub fn comdat_keys(&self, handle: usize) -> &[(usize, Vec<u8>)] {
+        &self.claims.comdat_keys[handle]
     }
 
     /// Provide per-symbol resolutions and run the compilation. Returns the

@@ -1,8 +1,4 @@
-//! LTO orchestration: if any input is IR and a linker plugin is available,
-//! run the ld-plugin.h handshake (claim IR files, answer symbol
-//! resolutions, collect the plugin's compiled objects) and splice the
-//! generated machine-code objects back into the raw input list. Non-IR
-//! inputs pass through untouched.
+//! Claim IR, settle plugin symbols and integrate generated native objects.
 #![cfg_attr(windows, allow(dead_code))]
 pub mod fat;
 mod summaries;
@@ -13,16 +9,16 @@ use bald_input::expand_inputs;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
-use bald_input_scan::scan_lazy_symbols;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
 use bald_link_lto_plugin::{
     BackendShape, OutputKind, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins,
 };
 use bald_lto::GeneratedInputs;
-use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF};
+use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
+use bald_lto_comdat::{Place, Selection};
 use bald_lto_resolution::{
-    ClaimedFile, NativeSymbols, Place, ResolutionOptions, build_resolutions,
+    ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references,
 };
 use bald_lto_wrap::{redirect_wrapped_references, strengthen_references};
 use rayon::prelude::*;
@@ -45,9 +41,7 @@ pub struct SymbolOptions<'a> {
     pub entry: &'a str,
     /// `-init` and `-fini`: DT_INIT and DT_FINI read them after codegen.
     pub init_fini: [Option<&'a str>; 2],
-    /// Every name that extracts archive members before an input refers to
-    /// it: `-u`, expanded `--undefined-glob`, the entry, and what
-    /// `--defsym` and script expressions read.
+    /// Extraction roots: -u, expanded globs, entry and linker-expression reads.
     pub undefined: &'a [String],
     pub undefined_globs: &'a [String],
     pub wrap: &'a [String],
@@ -61,8 +55,7 @@ pub struct SymbolOptions<'a> {
     pub demangle: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
-    /// The libraries GNU ld loads for the DT_NEEDED of those on the line:
-    /// what they reference must stay exported too.
+    /// Indirectly needed DSOs: their references also require IR exports.
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
     /// How archive members are chosen, as for the final extraction.
     pub extraction: bald_resolve_extract::Roots<'a>,
@@ -76,8 +69,7 @@ pub struct LibraryOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct RunOptions<'a> {
-    /// Refuses IR the plugin must not compile, given the inputs and which
-    /// lazy ones are extracted (`None`: none was selected).
+    /// Reject IR ineligible for compilation after lazy-input selection.
     pub check_targets: fn(&[RawInput<'_>], Option<&[bool]>) -> Result<()>,
     pub plugin: PluginOptions<'a>,
     pub symbols: SymbolOptions<'a>,
@@ -206,8 +198,7 @@ fn integrate_generated<'link>(
         };
     kept.splice(generated_at..generated_at, generated);
     input_context.forget_dependencies(&objects);
-    // A relocatable link produces an object, not a program; plugin
-    // pass-through libraries have nothing valid to contribute under -r.
+    // Plugin pass-through libraries cannot contribute to relocatable output.
     if !libraries.is_empty() && !output_kind.is_relocatable() {
         let mut library_dirs = library_options.directories.to_vec();
         library_dirs.extend(extra_paths);
@@ -251,6 +242,7 @@ struct ClaimedInputs<'link, 'names> {
     excluded_symbols: ExcludedLtoSymbols,
     claimed_bytes: usize,
     native: NativeSymbols<'names>,
+    comdats: Option<Selection>,
     temporary_directory: Option<tempfile::TempDir>,
 }
 
@@ -342,7 +334,6 @@ fn claim_inputs<'link: 'names, 'names>(
     }
     let mut claim_names: FxHashMap<&str, usize> = FxHashMap::default();
     for (index, unit) in raw.into_iter().enumerate() {
-        let live = selection.map(|selection| selection.live[index]);
         let place = Place {
             index,
             extracted: selection.map_or(0, |selection| selection.extracted[index]),
@@ -404,36 +395,13 @@ fn claim_inputs<'link: 'names, 'names>(
                         excluded,
                     });
                 } else {
-                    if let Ok(symbols) = scan_lazy_symbols(storage, unit.name, unit.data) {
-                        let loaded = !unit.lazy || live == Some(true);
-                        for symbol in symbols {
-                            native.record(symbol, unit.name, place, loaded);
-                        }
-                    }
                     kept_positions.push(index);
                     kept.push(RawInput::Lto(unit));
                 }
             }
-            RawInput::Member(unit) => {
-                // Without a selection, a member's references still count;
-                // its definitions only once it is known to load.
-                if live != Some(false) {
-                    if live == Some(true) {
-                        native
-                            .record_object(parse_object(storage, unit.name, unit.data)?, place)?;
-                    } else {
-                        for &symbol in unit.syms {
-                            native.record(symbol, unit.name, place, live == Some(true));
-                        }
-                    }
-                }
+            unit @ (RawInput::Member(_) | RawInput::Object(_)) => {
                 kept_positions.push(index);
-                kept.push(RawInput::Member(unit));
-            }
-            RawInput::Object(object) => {
-                native.record_object(object, place)?;
-                kept_positions.push(index);
-                kept.push(RawInput::Object(object));
+                kept.push(unit);
             }
             RawInput::Dso(dso) => {
                 native.dynamic.extend(dso.defs.keys().copied());
@@ -443,6 +411,23 @@ fn claim_inputs<'link: 'names, 'names>(
             }
         }
     }
+    let plugin_count = plugins.len();
+    let comdats = bald_lto_symbols::groups::select(
+        storage,
+        &kept,
+        (
+            &kept_positions,
+            selection.map(|s| s.live.as_slice()),
+            selection.map(|s| s.extracted.as_slice()),
+        ),
+        &claimed,
+        |file| {
+            plugins[file.plugin]
+                .plugin
+                .comdat_keys(file.handle / plugin_count)
+        },
+        &mut native,
+    )?;
     Ok(ClaimedInputs {
         kept,
         kept_positions,
@@ -451,6 +436,7 @@ fn claim_inputs<'link: 'names, 'names>(
         excluded_symbols,
         claimed_bytes,
         native,
+        comdats,
         temporary_directory,
     })
 }
@@ -497,26 +483,6 @@ pub struct GeneratedObjects {
     pub references: Vec<String>,
     /// Those of them no claimed IR defines.
     pub undefined: Vec<String>,
-}
-
-/// The names claimed IR references strongly, once each, and those of them
-/// no claimed file defines. References codegen adds later, such as library
-/// calls, are not among them.
-fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>]) -> (Vec<&'a [u8]>, Vec<&'a [u8]>) {
-    let symbols = || claimed.iter().flat_map(|file| &file.symbols);
-    let defined: FxHashSet<&[u8]> = (symbols())
-        .filter(|symbol| [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON].contains(&symbol.kind))
-        .map(|symbol| symbol.name.as_slice())
-        .collect();
-    let mut seen = FxHashSet::default();
-    let references: Vec<&[u8]> = (symbols())
-        .filter(|symbol| symbol.kind == LDPK_UNDEF && seen.insert(symbol.name.as_slice()))
-        .map(|symbol| symbol.name.as_slice())
-        .collect();
-    let undefined = (references.iter().copied())
-        .filter(|name| !defined.contains(name))
-        .collect();
-    (references, undefined)
 }
 
 fn text(name: &[u8]) -> String {
@@ -591,8 +557,7 @@ pub fn run<'link: 'options, 'options>(
         .as_ref()
         .map(|selection| selection.live.as_slice());
     (options.check_targets)(&raw, archive_live)?;
-    // Expansion already classified LTO candidates (bitcode / .gnu.lto_*
-    // objects), so detecting IR is a variant check, not a byte scan.
+    // Expansion already classified IR; inspect variants without rescanning bytes.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();
     if lto_count == 0 {
         for setup in &mut plugins {
@@ -641,6 +606,7 @@ pub fn run<'link: 'options, 'options>(
         excluded_symbols,
         claimed_bytes,
         mut native,
+        comdats,
         temporary_directory,
     } = claim_inputs(
         storage,
@@ -695,13 +661,13 @@ pub fn run<'link: 'options, 'options>(
             preserve_all: options.plugin.kind.is_relocatable(),
             allow_multiple_definitions: options.symbols.allow_multiple_definitions,
             lld: options.symbols.extraction.ld_lld,
+            comdats: comdats.as_ref(),
             demangle: options.symbols.demangle,
             version_script: options.symbols.version_script,
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
-    // GNU inserts generated objects at the first claimed file's position;
-    // that preserves constructor order and IR/native definition precedence.
+    // GNU inserts at the first IR position, preserving constructor/definition order.
     let generated_at =
         kept_positions.partition_point(|&position| position < claimed[0].position.index);
     let mut generated = GeneratedInputs {
@@ -770,10 +736,21 @@ pub fn run<'link: 'options, 'options>(
             &gcc_objects,
         ),
     )?;
+    let plugin_count = plugins.len();
+    let held = bald_lto_symbols::groups::preserve(
+        storage,
+        &mut out,
+        generated_at..generated_at + generated_count,
+        comdats.as_ref(),
+        &claimed,
+        |file| {
+            plugins[file.plugin]
+                .plugin
+                .comdat_keys(file.handle / plugin_count)
+        },
+    )?;
     bald_lto_symbols::apply_visibility(storage, &mut out, &resolutions.visibility)?;
-    // Only now that every generated object is mapped: under -save-temps GCC
-    // can place a generated `.debug.temp.o` beside an extracted archive
-    // member.
+    // Map all generated objects before removing extracted GCC archive members.
     drop(temporary_directory);
     Ok(RunOutput {
         trace,
@@ -784,7 +761,7 @@ pub fn run<'link: 'options, 'options>(
         excluded_symbols,
         lto_objects: GeneratedObjects {
             start: generated_at,
-            count: generated_count,
+            count: generated_count + held,
             references: lto_references.into_iter().map(text).collect(),
             undefined: lto_undefined.into_iter().map(text).collect(),
         },

@@ -20,6 +20,7 @@ use bald_lto_abi::{
     LDPR_PREEMPTED_REG, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_RESOLVED_DYN,
     LDPR_RESOLVED_EXEC, LDPR_RESOLVED_IR, LDPR_UNDEF, PluginSym,
 };
+use bald_lto_comdat::{Place, Selection};
 use bald_resolve_types::merge_visibility;
 
 const RANK_WEAK: u8 = 1;
@@ -32,35 +33,6 @@ fn ir_rank(symbol: &PluginSym) -> Option<u8> {
         LDPK_COMMON => Some(RANK_COMMON),
         LDPK_WEAKDEF => Some(RANK_WEAK),
         _ => None,
-    }
-}
-
-/// An input's place in link order.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Place {
-    /// Its index among the inputs.
-    pub index: usize,
-    /// For an archive member that is extracted, when (from 1); else 0.
-    pub extracted: u32,
-}
-
-impl Place {
-    pub fn at(index: usize) -> Self {
-        Self {
-            index,
-            extracted: 0,
-        }
-    }
-
-    /// Whether this input's definition beats an equal one of `other`'s: two
-    /// extracted archive members go in extraction order, as GNU ld and lld
-    /// load them, and anything else in link order.
-    fn before(self, other: Self) -> bool {
-        if self.extracted != 0 && other.extracted != 0 {
-            self.extracted < other.extracted
-        } else {
-            self.index < other.index
-        }
     }
 }
 
@@ -97,7 +69,12 @@ impl<'a> NativeSymbols<'a> {
         self.record_binding(symbol, file, position, loaded, false);
     }
 
-    pub fn record_object(&mut self, object: &'a ObjectFile<'a>, position: Place) -> Result<()> {
+    pub fn record_object(
+        &mut self,
+        object: &'a ObjectFile<'a>,
+        position: Place,
+        preserve: &mut impl FnMut(&[u8]) -> bool,
+    ) -> Result<()> {
         let mut discarded: Option<Vec<bool>> = None;
         for group in object.comdat_groups.iter().filter(|group| group.comdat) {
             if self.comdats.insert((group.confirm, group.sig_len)) {
@@ -111,15 +88,44 @@ impl<'a> NativeSymbols<'a> {
                 *lost = true;
             }
         }
+        self.record_symbols(object, position, discarded.as_deref(), preserve);
+        Ok(())
+    }
+    pub fn record_object_selected(
+        &mut self,
+        object: &'a ObjectFile<'a>,
+        position: Place,
+        discarded: Option<&[bool]>,
+        preserve: &mut impl FnMut(&[u8]) -> bool,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            discarded.is_none_or(|mask| mask.len() == object.sections.len()),
+            "LTO COMDAT mask has the wrong extent"
+        );
+        self.record_symbols(object, position, discarded, preserve);
+        Ok(())
+    }
+    fn record_symbols(
+        &mut self,
+        object: &'a ObjectFile<'a>,
+        position: Place,
+        discarded: Option<&[bool]>,
+        preserve: &mut impl FnMut(&[u8]) -> bool,
+    ) {
         for (index, symbol) in object.symbols.iter().enumerate().skip(object.first_global) {
-            if discarded.as_ref().is_some_and(|mask| {
+            let name = object.sym_name(symbol);
+            if discarded.is_some_and(|mask| {
                 object
                     .sym_real_section(index)
                     .is_some_and(|section| mask[section.index()])
             }) {
+                // A discarded native copy cannot preempt IR, but its presence
+                // still requires a prevailing IR definition to stay external.
+                if preserve(name) {
+                    self.references.insert(name);
+                }
                 continue;
             }
-            let name = object.sym_name(symbol);
             let summary = if symbol.is_undef() {
                 if symbol.binding() == STB_WEAK {
                     LazySym::WeakUndef(name)
@@ -141,7 +147,6 @@ impl<'a> NativeSymbols<'a> {
                 self.lld && symbol.binding() == STB_GNU_UNIQUE,
             );
         }
-        Ok(())
     }
 
     fn record_binding(
@@ -216,6 +221,7 @@ pub struct ResolutionOptions<'a> {
     pub preserve_all: bool,
     pub allow_multiple_definitions: bool,
     pub lld: bool,
+    pub comdats: Option<&'a Selection>,
     pub demangle: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
@@ -247,6 +253,12 @@ fn settle(
     let mut unique_ir: FxHashMap<&[u8], Vec<(usize, usize)>> = Default::default();
     for (claim, file) in claimed.iter().enumerate() {
         for (index, symbol) in file.symbols.iter().enumerate() {
+            if options
+                .comdats
+                .is_some_and(|groups| groups.ir_lost(claim, index))
+            {
+                continue;
+            }
             let Some(rank) = ir_rank(symbol) else {
                 continue;
             };
@@ -273,8 +285,6 @@ fn settle(
                 best.insert(&symbol.name, (claim, index));
             } else if rank == RANK_STRONG
                 && current_rank == RANK_STRONG
-                && !symbol.has_comdat
-                && !current.has_comdat
                 && !options.allow_multiple_definitions
             {
                 errors.push(format!(
@@ -324,7 +334,6 @@ fn settle(
         let native_wins = definition.is_some_and(|definition| {
             if (definition.rank == RANK_STRONG || definition.unique)
                 && rank == RANK_STRONG
-                && (definition.unique || !symbol.has_comdat)
                 && !options.allow_multiple_definitions
             {
                 errors.push(format!(
@@ -458,6 +467,9 @@ pub fn build_resolutions(
                 && options.allow_multiple_definitions
                 && symbol.kind == LDPK_DEF
                 && winners.get(symbol.name.as_slice()) != Some(&Winner::Ir(claim, index))
+                && !options
+                    .comdats
+                    .is_some_and(|groups| groups.ir_lost(claim, index))
             {
                 continue;
             }
@@ -496,6 +508,13 @@ fn resolve_one(
     options: ResolutionOptions<'_>,
     visibility: &FxHashMap<Vec<u8>, u8>,
 ) -> c_int {
+    if matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON)
+        && options
+            .comdats
+            .is_some_and(|groups| groups.ir_lost(claim, index))
+    {
+        return LDPR_PREEMPTED_REG;
+    }
     let name = symbol.name.as_slice();
     let winner = winners.get(name).copied();
     match symbol.kind {
@@ -557,6 +576,26 @@ fn resolve_one(
     }
 }
 
+/// The names claimed IR references strongly, once each, and those of them
+/// no claimed file defines. References codegen adds later, such as library
+/// calls, are not among them.
+pub fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>]) -> (Vec<&'a [u8]>, Vec<&'a [u8]>) {
+    let symbols = || claimed.iter().flat_map(|file| &file.symbols);
+    let defined: FxHashSet<&[u8]> = (symbols())
+        .filter(|symbol| [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON].contains(&symbol.kind))
+        .map(|symbol| symbol.name.as_slice())
+        .collect();
+    let mut seen = FxHashSet::default();
+    let references: Vec<&[u8]> = (symbols())
+        .filter(|symbol| symbol.kind == LDPK_UNDEF && seen.insert(symbol.name.as_slice()))
+        .map(|symbol| symbol.name.as_slice())
+        .collect();
+    let undefined = (references.iter().copied())
+        .filter(|name| !defined.contains(name))
+        .collect();
+    (references, undefined)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,6 +616,7 @@ mod tests {
             preserve_all: false,
             allow_multiple_definitions: false,
             lld: false,
+            comdats: None,
             demangle: false,
             version_script: None,
             dynamic_list: None,
