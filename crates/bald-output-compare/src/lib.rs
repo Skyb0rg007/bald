@@ -21,7 +21,7 @@ impl Context<'_, '_> {
         let object = self.files[job.section.file().index()];
         let index = job.section.section().index();
         let large = destination.len() > limit;
-        if large && (self.reuse.is_some() || object.relocation_count(index) != 0) {
+        if large && object.relocation_count(index) != 0 {
             // Leave lazy CREL decoding to the canonical scratch reader. Do not
             // retain a large debug relocation table to decide it is nonempty.
             return Ok(false);
@@ -33,9 +33,8 @@ impl Context<'_, '_> {
         }
         // Relocation-free contributions need no scratch rendering. Validate
         // even a zero-count lazy table, then compare exact relaxed bytes.
-        // Cache sessions still execute their normal replay/recording path.
-        if self.reuse.is_none()
-            && object.relocation_count(index) == 0
+        // Plain copies need no retained transformation, even with a session.
+        if object.relocation_count(index) == 0
             && object.relas_scratch(index)?.is_empty()
             && bald_layout_placement::legacy::Array::for_section(
                 object,
