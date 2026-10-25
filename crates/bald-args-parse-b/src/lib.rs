@@ -5,7 +5,7 @@ mod pe;
 use anyhow::{Result, bail};
 use bald_args_elf::Magic;
 use bald_args_macho::MachoArgs;
-use bald_args_package_metadata::check_package_metadata;
+use bald_args_package_metadata::parse_package_metadata;
 use bald_args_pe::PeArgs;
 use bald_args_script::{read_remap_file, read_symbol_list};
 use bald_args_state::{

@@ -88,6 +88,18 @@ fn rejects_incomplete_values_and_excessive_nesting() {
     ] {
         assert!(check_package_metadata(text).is_err(), "accepted {text:?}");
     }
-    let text = format!("{}0{}", "[".repeat(65), "]".repeat(65));
+    let text = format!("{}0{}", "[".repeat(257), "]".repeat(257));
     assert!(check_package_metadata(&text).is_err());
+}
+
+#[test]
+fn accepts_bounded_reference_nesting() {
+    for depth in [64, 65, 100, 256] {
+        let array = format!("{}0{}", "[".repeat(depth), "]".repeat(depth));
+        let object = format!("{}0{}", "{\"x\":".repeat(depth), "}".repeat(depth));
+        assert!(check_package_metadata(&array).is_ok());
+        assert!(check_package_metadata(&object).is_ok());
+    }
+    // Many more open containers fail at the bound, without overflowing the stack.
+    assert!(check_package_metadata(&"[".repeat(100_000)).is_err());
 }

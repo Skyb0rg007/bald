@@ -1,7 +1,7 @@
 use super::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputScope,
-    MachoArgs, OptimizationState, PathBuf, PeArgs, Result, bail, check_emulation,
-    check_package_metadata, handle_z, push_defsym, read_symbol_list,
+    MachoArgs, OptimizationState, PathBuf, PeArgs, Result, bail, check_emulation, handle_z,
+    parse_package_metadata, push_defsym, read_symbol_list,
 };
 use bald_args_state::{ParseAction, PrintRequest};
 pub(super) struct State<'state, 'arg> {
@@ -128,15 +128,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("--package-metadata=") => {
             let json = &s["--package-metadata=".len()..];
-            check_package_metadata(json)?;
-            state.elf_layout.package_metadata = Some(json.to_string());
+            state.elf_layout.package_metadata =
+                parse_package_metadata(json, state.common.lld, diagnostics)?;
         }
         // GNU's optional JSON argument requires `=`.
         "--package-metadata" if !state.common.lld => state.elf_layout.package_metadata = None,
         "--package-metadata" => {
             let json = next("--package-metadata")?;
-            check_package_metadata(json)?;
-            state.elf_layout.package_metadata = Some(json.to_string());
+            state.elf_layout.package_metadata = parse_package_metadata(json, true, diagnostics)?;
         }
         "--eh-frame-hdr" | "--no-eh-frame-hdr" => {
             state.elf_layout.eh_frame_hdr = arg == "--eh-frame-hdr";

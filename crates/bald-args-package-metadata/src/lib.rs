@@ -3,7 +3,7 @@
 
 use anyhow::{Result, bail};
 
-/// Fail unless `text` is one JSON value.
+/// Fail unless `text` is one JSON value with at most 256 recursive descents.
 pub fn check_package_metadata(text: &str) -> Result<()> {
     let bytes = text.as_bytes();
     let mut at = 0usize;
@@ -14,6 +14,23 @@ pub fn check_package_metadata(text: &str) -> Result<()> {
         bail!("--package-metadata is not valid JSON: {text}");
     }
     Ok(())
+}
+
+/// Validate one option value and apply the selected frontend's scalar policy.
+pub fn parse_package_metadata(
+    text: &str,
+    lld: bool,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> Result<Option<String>> {
+    check_package_metadata(text)?;
+    if !lld && !text.trim_ascii_start().starts_with(['{', '[']) {
+        diagnostics.warn(format_args!(
+            "--package-metadata needs an object/array; ignoring"
+        ));
+        Ok(None)
+    } else {
+        Ok(Some(text.to_string()))
+    }
 }
 
 fn json_whitespace(b: &[u8], at: &mut usize) {
@@ -27,9 +44,10 @@ fn json_whitespace(b: &[u8], at: &mut usize) {
 
 /// One JSON value at `at`, advancing past it. `None` on anything malformed.
 fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
-    // A deeply nested payload is a mistake either way, and the recursion is
-    // the parser's own stack.
-    if depth > 64 {
+    // Keep recursion explicitly bounded while accepting ordinary nested package
+    // documents, including the reference-accepted 65/100-level fixtures. No
+    // container allocation is needed, and shallower inputs take the same path.
+    if depth > 256 {
         return None;
     }
     json_whitespace(b, at);
