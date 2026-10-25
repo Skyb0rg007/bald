@@ -229,6 +229,7 @@ impl<'a> Archive<'a> {
 }
 
 /// Borrow native member paths without an allocation or Unicode normalization.
+#[inline]
 pub fn thin_path(bytes: &[u8]) -> Result<&std::path::Path> {
     #[cfg(unix)]
     {
@@ -246,16 +247,22 @@ pub fn thin_path(bytes: &[u8]) -> Result<&std::path::Path> {
 /// String-only retained object labels must never alias lossy Unicode paths.
 /// The NUL tag cannot occur in a filesystem path and forces unsupported
 /// native manifest reopening to fall back rather than open a different file.
+#[inline]
 pub fn path_identity(path: &std::path::Path) -> std::borrow::Cow<'_, str> {
     if let Some(path) = path.to_str() {
         return path.into();
     }
+    raw_path_identity(path).into()
+}
+
+#[cold]
+fn raw_path_identity(path: &std::path::Path) -> String {
     use std::fmt::Write;
     let mut label = String::from("\0raw-path:");
     for byte in path.as_os_str().as_encoded_bytes() {
         write!(label, "{byte:02x}").unwrap();
     }
-    label.into()
+    label
 }
 
 /// A member header's name: inline (`name/` in GNU archives) or, as `/N`, the
