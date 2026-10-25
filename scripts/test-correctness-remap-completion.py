@@ -90,6 +90,11 @@ def main():
                 mapping.write_bytes(b'old.a=' + os.fsencode(archive) + b'\n')
                 for _ in range(2):
                     links(['--remap-inputs-file=' + str(mapping), 'old.a', '-e', '_start'])
+                for value in [22, 11]:
+                    (archive_dir / 'member.o').write_bytes((work / f'{value}.o').read_bytes())
+                    if not thin:
+                        assert run(['ar', 'crs', archive.name, 'member.o'], archive_dir).returncode == 0
+                    links(['--remap-inputs-file=' + str(mapping), 'old.a', '-e', '_start'], value)
                 # LLVM does not independently remap external thin members.
                 if thin:
                     mapping.write_bytes(b'old.a=' + os.fsencode(archive) + b'\n*member.o=22.o\n')
