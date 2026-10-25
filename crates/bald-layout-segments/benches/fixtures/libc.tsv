@@ -1,0 +1,34 @@
+# /usr/lib/x86_64-linux-gnu/libc.so.6 sha256=3a15d66867d83762c7f2f1e37359cb8f6c5743edb369c65285cb0b1c4f7498bf
+# name flags type size align addr; allocated output sections in ELF section-table order
+.note.gnu.property 2 7 48 8 848
+.note.gnu.build-id 2 7 36 4 896
+.note.ABI-tag 2 7 32 4 932
+.hash 2 5 16700 8 968
+.gnu.hash 2 1879048182 20692 8 17672
+.dynsym 2 11 75744 8 38368
+.dynstr 2 3 34928 1 114112
+.gnu.version 2 1879048191 6312 2 149040
+.gnu.version_d 2 1879048189 1452 8 155352
+.gnu.version_r 2 1879048190 64 8 156808
+.rela.dyn 2 4 2064 8 156872
+.rela.plt 66 4 1464 8 158936
+.relr.dyn 2 19 256 8 160400
+.plt 6 1 992 16 163840
+.plt.got 6 1 32 16 164832
+.plt.sec 6 1 976 16 164864
+.text 6 1 1603641 64 165888
+.rodata 2 1 157536 32 1773568
+.stapsdt.base 2 1 1 1 1931104
+rodata.cst32 18 1 96 32 1931136
+.interp 2 1 28 16 1931232
+.eh_frame_hdr 2 1 30316 4 1931260
+.eh_frame 2 1 130124 8 1961576
+.gcc_except_table 2 1 1582 1 2091700
+.tdata 1027 1 16 8 2100320
+.tbss 1027 8 120 8 2100336
+.init_array 3 14 16 8 2100336
+.data.rel.ro 3 1 11456 32 2100352
+.dynamic 3 6 576 8 2111808
+.got 3 1 1128 8 2112384
+.data 3 1 5832 32 2113536
+.bss 3 8 54960 32 2119392

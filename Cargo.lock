@@ -4323,6 +4323,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arithmetic",
+ "bald-bumpalloc",
  "bald-elf-m68k",
  "bald-elf-ppc64",
  "bald-elf-types",
