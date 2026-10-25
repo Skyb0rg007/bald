@@ -23,6 +23,49 @@ fn ordinary_quoted_patterns_follow_the_frontend() {
         }
     }
 }
+
+#[test]
+fn quoted_wildcard_escapes_follow_lld_glob_compilation() {
+    for (pattern, selected, rejected) in [
+        (r"f\*", "f*", r"f\*"),
+        (r"f\?o", "f?o", r"f\?o"),
+        (r"f\[o]o", "f[o]o", "foo"),
+        (r"f\oo*", "foo", r"f\oo"),
+        (r"f\\oo*", r"f\oo", "foo"),
+    ] {
+        for local in [false, true] {
+            let body = if local {
+                format!("local: \"{pattern}\";")
+            } else {
+                format!("global: \"{pattern}\"; local: *;")
+            };
+            let script = VersionScript::parse_with(&format!("V {{ {body} }};"), true).unwrap();
+            assert_eq!(script.classify(selected.as_bytes()).is_some(), !local);
+            assert_eq!(script.classify(rejected.as_bytes()).is_some(), local);
+            let gnu = VersionScript::parse_with(
+                &format!("V {{ global: \"{pattern}\"; local: *; }};"),
+                false,
+            )
+            .unwrap();
+            assert!(gnu.classify(pattern.as_bytes()).is_some());
+            assert_eq!(
+                gnu.classify(selected.as_bytes()).is_some(),
+                pattern == selected
+            );
+        }
+    }
+}
+
+#[test]
+fn escaped_quoted_wildcards_keep_glob_precedence() {
+    for text in [
+        r#"V1 { global: "f\*"; }; V2 { global: f*; };"#,
+        r#"V1 { global: f*; }; V2 { global: "f\*"; };"#,
+    ] {
+        let script = VersionScript::parse_with(text, true).unwrap();
+        assert_eq!(script.classify(b"f*"), Some(ExportVersion::Node(1)));
+    }
+}
 #[test]
 fn lld_node_and_dependency_quotes_are_identity_bytes() {
     for name in ["V1", "V one"] {

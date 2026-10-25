@@ -25,7 +25,7 @@ fn hashed_chunks_preserve_name_equality_and_note_payload_class() {
                 size: 0,
                 align: 1,
             });
-            lookup.inserted(&chunks, inserted);
+            lookup.inserted(&chunks, inserted, (index + 1) * 2, 4096);
             assert_eq!(
                 lookup.find(&chunks, name, ContribRank::ORPHAN, sh_type),
                 Some(inserted)
@@ -60,7 +60,7 @@ fn hashed_chunks_keep_script_ranks_distinct_from_note_classes() {
                 size: 0,
                 align: 1,
             });
-            lookup.inserted(&chunks, index);
+            lookup.inserted(&chunks, index, (spec as usize + 1) * 2, 4096);
             assert_eq!(lookup.find(&chunks, b"same", rank, sh_type), Some(index));
         }
     }
@@ -71,4 +71,44 @@ fn hashed_chunks_keep_script_ranks_distinct_from_note_classes() {
         lookup.find(&chunks, b"same", ContribRank::ORPHAN, SHT_NOTE),
         None
     );
+}
+
+#[test]
+fn capacity_hints_preserve_chunks_after_growth_and_sparse_observations() {
+    let names: Vec<Vec<u8>> = (0..160)
+        .map(|i| format!(".wide.{i}").into_bytes())
+        .collect();
+    for (stride, hint) in [(1, 8), (1, 64), (4, 64)] {
+        let mut chunks = Chunks::new();
+        let mut lookup = ChunkLookup::default();
+        for (index, name) in names.iter().enumerate() {
+            let kind = if index % 2 == 0 {
+                SHT_NOTE
+            } else {
+                SHT_PROGBITS
+            };
+            let id = chunks.push(Chunk {
+                name,
+                rank: ContribRank::ORPHAN,
+                first_flags: 0,
+                wx: 0,
+                sh_type: kind,
+                size: 0,
+                align: 1,
+            });
+            lookup.inserted(&chunks, id, (index + 1) * stride, hint);
+        }
+        assert_eq!(chunks.as_slice().len(), names.len());
+        for (index, name) in names.iter().enumerate() {
+            let kind = if index % 2 == 0 {
+                SHT_NOTE
+            } else {
+                SHT_PROGBITS
+            };
+            assert_eq!(
+                lookup.find(&chunks, name, ContribRank::ORPHAN, kind),
+                Some(index)
+            );
+        }
+    }
 }

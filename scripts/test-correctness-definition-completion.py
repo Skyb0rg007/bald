@@ -215,6 +215,46 @@ class Definitions(Audit):
                     self.assertTrue(outcome[0])
                     self.assertEqual(outcome[1][-1], 31)
 
+    def test_f39_all_equal_offset_unique_weak_ir_permutations_before_strong(self):
+        # Equal input offsets must never substitute for provider identity. Each
+        # prefix order is followed by the same strong definition, whose hidden
+        # metadata and payload are distinct from all provisional providers.
+        plugin = self.plugin
+        for thin, hidden in itertools.product([False, True], repeat=2):
+            (self.root / 'permutation-ir.c').write_text(
+                '__attribute__((weak)) '
+                + ('__attribute__((visibility("hidden"))) ' if hidden else '')
+                + 'int foo=42;')
+            ir = self.root / 'permutation-ir.o'
+            self.checked(['clang', '-flto=thin' if thin else '-flto=full', '-O0',
+                          '-c', self.root / 'permutation-ir.c', '-o', ir])
+            weak = self.provider('w', 0, hidden=not hidden)
+            unique = self.provider('u', 1, hidden=hidden)
+            strong = self.provider('g', 3, hidden=not hidden)
+            for obj in [weak, unique, strong]:
+                self.assertEqual(Elf(obj).symbols()['foo'][0], 0)
+            for prefix, flavor, muldefs in itertools.product(
+                    itertools.permutations([weak, unique, ir]),
+                    ['bald', 'ld.lld'], [False, True]):
+                with self.subTest(thin=thin, hidden=hidden, prefix=prefix,
+                                  flavor=flavor, muldefs=muldefs):
+                    flags = ['--allow-multiple-definition'] if muldefs else []
+                    objects = [self.entry, *prefix, strong]
+                    result = self.differential(flavor, objects, flags,
+                        ['-plugin', plugin] if flavor == 'bald' else [])
+                    if result[0]:
+                        # Muldefs and personality select independently; compare
+                        # both metadata and payload through the reference above.
+                        self.assertIn(result[1][-1], [30, 31, 33, 42])
+                    elif not muldefs:
+                        for reference in [True, False]:
+                            process, _ = self.link(flavor, objects,
+                                ['-plugin', plugin] if reference and flavor == 'bald' else [],
+                                reference=reference)
+                            self.assertNotEqual(process.returncode, 0)
+                            self.assertIn(b'foo', process.stderr)
+                            self.assertIn(b'p3.o', process.stderr)
+
     def test_f39_ir_native_visibility_and_archive_collisions(self):
         plugin = self.plugin
         self.assertTrue(plugin.exists())

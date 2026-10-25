@@ -231,6 +231,81 @@ fn serialized_effect_transactions_restore_every_rejected_prefix() {
         apply(effect, &unsupported);
     }
     assert_eq!(*unsupported.events.borrow(), [(11, 12, 0), (13, 14, 15)]);
+    // Derive a record from the real evaluator, then compare successful reuse
+    // and every rejected-prefix fallback with independent uncached evaluation.
+    // Reading state between the effect kinds makes wrong order observable;
+    // the last DATA effect must still commit although no read follows it.
+    let expression = Expr::Chain(
+        Box::new(Expr::Sym("state".into())),
+        vec![
+            (
+                bald_script_operators::BinOp::Add,
+                Expr::DataSegmentAlign(Box::new(Expr::Num(4096)), Box::new(Expr::Num(4096))),
+            ),
+            (bald_script_operators::BinOp::Add, Expr::Sym("state".into())),
+            (
+                bald_script_operators::BinOp::Add,
+                Expr::DataSegmentRelroEnd(
+                    Box::new(Expr::Num(0)),
+                    Box::new(Expr::Sym("state".into())),
+                ),
+            ),
+            (bald_script_operators::BinOp::Add, Expr::Sym("state".into())),
+            (
+                bald_script_operators::BinOp::Add,
+                Expr::DataSegmentAlign(Box::new(Expr::Num(8192)), Box::new(Expr::Num(4096))),
+            ),
+        ],
+    );
+    let initial = vec![(91, 92, 93)];
+    let fresh = Oracle {
+        events: RefCell::new(initial.clone()),
+        checkpoint: true,
+    };
+    let expected = bald_script_expr::eval::eval_in_section(&expression, &fresh, None).unwrap();
+    let traced = Oracle {
+        events: RefCell::new(initial.clone()),
+        checkpoint: true,
+    };
+    let trace = Trace {
+        env: &traced,
+        reads: RefCell::default(),
+        effects: RefCell::default(),
+        reusable: Cell::new(true),
+    };
+    let recorded_result =
+        bald_script_expr::eval::eval_in_section(&expression, &trace, None).unwrap();
+    assert_eq!(recorded_result, expected);
+    let actual = Record {
+        reads: trace.reads.into_inner(),
+        effects: trace.effects.into_inner(),
+        result: recorded_result,
+    };
+    let encoded = serde_json::to_vec(&actual).unwrap();
+    for rejected in 0..=actual.reads.len() {
+        let replay = Oracle {
+            events: RefCell::new(initial.clone()),
+            checkpoint: true,
+        };
+        let mut candidate: Record = serde_json::from_slice(&encoded).unwrap();
+        if rejected < candidate.reads.len() {
+            candidate.reads[rejected].value = serde_json::json!({"invalid": true});
+        }
+        let accepted = validate(&candidate, &replay);
+        assert_eq!(*replay.events.borrow(), initial);
+        let result = if accepted {
+            assert_eq!(rejected, actual.reads.len());
+            for effect in &candidate.effects {
+                apply(effect, &replay);
+            }
+            candidate.result
+        } else {
+            assert!(rejected < actual.reads.len());
+            bald_script_expr::eval::eval_in_section(&expression, &replay, None).unwrap()
+        };
+        assert_eq!(result, expected, "read prefix {rejected}");
+        assert_eq!(*replay.events.borrow(), *fresh.events.borrow());
+    }
     for obsolete in [
         b"{}".as_slice(),
         b"{\"effects\":[{\"Relro\":[1,2]}]}".as_slice(),
