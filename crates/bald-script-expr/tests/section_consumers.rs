@@ -20,7 +20,7 @@ impl Env for Context {
         self.lld
     }
     fn dot(&self) -> u64 {
-        self.vma + self.offset
+        self.vma.wrapping_add(self.offset)
     }
     fn symbol(&self, _: &str) -> Option<u64> {
         None
@@ -36,10 +36,14 @@ impl Env for Context {
 #[test]
 fn section_truth_uses_addresses_only_in_lld_and_keeps_branch_provenance() {
     for lld in [false, true] {
-        for vma in [0, 0x400000] {
-            for offset in [0, 7] {
+        for vma in [0, 0x400000, u64::MAX] {
+            for offset in [0, 1, 7] {
                 let env = Context { lld, vma, offset };
-                let truth = if lld { vma + offset != 0 } else { offset != 0 };
+                let truth = if lld {
+                    vma.wrapping_add(offset) != 0
+                } else {
+                    offset != 0
+                };
                 let condition = Expr::Cond(
                     Box::new(Expr::Dot),
                     Box::new(Expr::Dot),
@@ -50,12 +54,12 @@ fn section_truth_uses_addresses_only_in_lld_and_keeps_branch_provenance() {
                     assert_eq!(
                         selected,
                         (
-                            vma + offset,
+                            vma.wrapping_add(offset),
                             SymbolSection::Section(env.section_identity(".text"))
                         )
                     );
                 } else {
-                    assert_eq!(selected.0, if lld { 22 } else { vma + 22 });
+                    assert_eq!(selected.0, if lld { 22 } else { vma.wrapping_add(22) });
                 }
                 let assertion = Expr::Assert(Box::new(Expr::Dot), "truth".into());
                 assert_eq!(eval_in(&assertion, &env, Some(".text")).is_ok(), truth);

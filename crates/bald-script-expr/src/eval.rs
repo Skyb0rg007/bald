@@ -28,7 +28,6 @@ pub enum SymbolSection {
     Section(SectionRef),
 }
 type Error = bald_error::Diagnostic;
-
 struct Evaluator<'a> {
     env: &'a dyn Env,
     /// The output section whose body the expression stands in; None for
@@ -40,7 +39,6 @@ struct Evaluator<'a> {
     /// The value came from `.`-like operands (ld's `rel_from_abs`).
     from_dot: bool,
 }
-
 /// GNU ld's rounding, which takes any alignment, not only powers of two,
 /// in its wrapping arithmetic.
 pub fn align_n(value: u64, align: u64) -> u64 {
@@ -49,7 +47,6 @@ pub fn align_n(value: u64, align: u64) -> u64 {
     }
     (value.wrapping_add(align - 1) / align).wrapping_mul(align)
 }
-
 impl Evaluator<'_> {
     fn vma(&self, section: &SectionRef) -> u64 {
         self.env.section_ref(section).map_or(0, |(addr, _)| addr)
@@ -124,7 +121,6 @@ impl Evaluator<'_> {
             },
         }
     }
-
     /// Bring two operands to one section the way ld's `fold_binary` does:
     /// from different sections, both become absolute; beside a plain
     /// number, the other operand's section becomes the result's, and the
@@ -140,7 +136,6 @@ impl Evaluator<'_> {
         }
         (l, r)
     }
-
     fn binary_right(&mut self, op: BinOp, l: Val, rhs: &Expr) -> Result<Val, Error> {
         let skip = self.lld
             && match op {
@@ -155,7 +150,6 @@ impl Evaluator<'_> {
         };
         self.binary(op, l, r)
     }
-
     /// One binary operator, applied the way ld's `fold_binary` does.
     fn binary(&mut self, op: BinOp, l: Val, r: Val) -> Result<Val, Error> {
         if !self.lld {
@@ -221,7 +215,6 @@ impl Evaluator<'_> {
         };
         Ok(Val { value, base })
     }
-
     /// Leaf operands, separated to keep temporaries out of recursive eval frames.
     #[inline(never)]
     fn leaf(&mut self, e: &Expr) -> Result<Val, Error> {
@@ -345,8 +338,15 @@ impl Evaluator<'_> {
                 l
             }
             Expr::Cond(c, a, b) => {
-                let condition = self.eval(c)?;
-                self.eval(if self.scalar(&condition) != 0 { a } else { b })?
+                let condition = if self.lld && matches!(c.as_ref(), Expr::Dot) {
+                    // Dot is already absolute; retain its evaluator state without rebasing.
+                    self.from_dot = true;
+                    env.dot() != 0
+                } else {
+                    let condition = self.eval(c)?;
+                    self.scalar(&condition) != 0
+                };
+                self.eval(if condition { a } else { b })?
             }
             Expr::Align(None, a) => {
                 let a = self.eval(a)?;
