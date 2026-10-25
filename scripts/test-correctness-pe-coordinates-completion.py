@@ -40,8 +40,8 @@ class Coordinates(Audit):
                 cv.append(bytes(pe.memory[rva:rva+length]))
         self.assertEqual(len(cv), 1)
         tls, length = pe.directory(9)
-        self.assertEqual(length, 40)
-        start, end, index, callbacks = struct.unpack_from('<4Q', pe.memory, tls)
+        self.assertEqual(length, 40 if pe.bits == 64 else 24)
+        start, end, index, callbacks = struct.unpack_from('<4Q' if pe.bits == 64 else '<4I', pe.memory, tls)
         template = bytes(pe.memory[start-pe.base:end-pe.base])
         self.assertEqual(template, bytes([expected])*len(template))
         if callback:
@@ -53,27 +53,36 @@ class Coordinates(Audit):
         return template
 
     def test_f69_tls_callback_backing_and_debug_pointers_across_alignment_domains(self):
-        fixed = self.obj('fixed', '.text\n.globl entry\nentry:mov $42,%eax\nret\ncallback:ret\n.data\nindex:.long 0\n.quad entry\n'
+        for arch in ['x86_64', 'i686', 'aarch64']:
+            with self.subTest(arch=arch):
+                self.exercise(arch)
+
+    def exercise(self, arch):
+        prefix = '_' if arch == 'i686' else ''
+        word = '.long' if arch == 'i686' else '.quad'
+        code = 'mov w0,#42' if arch == 'aarch64' else 'mov $42,%eax'
+        callback_return = 'retl $12' if arch == 'i686' else 'ret'
+        fixed = self.obj('fixed', f'.text\n.globl {prefix}entry\n{prefix}entry:{code}\nret\n.data\nindex:.long 0\n{word} {prefix}entry\n'
             '.section .tls$AAA,"dw"\nstart:\n.section .tls$ZZZ,"dw"\nend:\n'
-            '.section .CRT$XLA,"bw"\ncallbacks:.zero 8\n.section .CRT$XLZ,"bw"\n.zero 8\n'
-            '.section .rdata$tls,"dr"\n.p2align 3\n.globl _tls_used\n_tls_used:.quad start,end,index,callbacks+8\n.long 0,0\n', 'x86_64-windows-msvc')
+            f'.section .CRT$XLA,"bw"\ncallbacks:.zero {4 if prefix else 8}\n.section .CRT$XLZ,"bw"\n.zero {4 if prefix else 8}\n'
+            f'.section .rdata$tls,"dr"\n.p2align 3\n.globl {prefix}_tls_used\n{prefix}_tls_used:{word} start,end,index,callbacks+{4 if prefix else 8}\n.long 0,0\n', arch+'-windows-msvc')
         # CRT backing begins as NOBITS, then acquires relocatable callback pointers.
         # Merging into rdata exercises moving storage that contains debug metadata.
         for align in [16, 512, 4096, 8192]:
             for merge in [False, True]:
                 with self.subTest(align=align, merge=merge):
-                    flags = ['/entry:entry','/subsystem:console','/nodefaultlib','/opt:noref,noicf','/timestamp:0',
+                    flags = ['/entry:entry','/subsystem:console','/safeseh:no','/nodefaultlib','/opt:noref,noicf','/timestamp:0',
                              '/debug:full','/pdb:'+str(self.root/'image.pdb'),'/pdbaltpath:image.pdb',
                              f'/align:{align}',f'/filealign:{min(512,align)}',
                              *(['/merge:.CRT=.rdata'] if merge else [])]
                     for step, count in enumerate([0, 8, 80, 600, 0]):
                         source = f'.section .tls$M,"dw"\n.fill {max(1,count)},1,{step+1}\n'
                         if count:
-                            source += f'.text\ncb:ret\n.section .CRT$XLC,"dr"\n.rept {count}\n.quad cb\n.endr\n'
-                            source += '.data\n' + '.quad cb\n'*count
+                            source += f'.text\ncb:{callback_return}\n.section .CRT$XLC,"dr"\n.rept {count}\n{word} cb\n.endr\n'
+                            source += '.data\n' + f'{word} cb\n'*count
                         else:
-                            source += '.section .CRT$XLC,"bw"\n.zero 8\n'
-                        edit = self.obj('edit', source, 'x86_64-windows-msvc')
+                            source += f'.section .CRT$XLC,"bw"\n.zero {4 if prefix else 8}\n'
+                        edit = self.obj('edit', source, arch+'-windows-msvc')
                         result, warm = self.link('lld-link', [fixed,edit], flags, warm=True)
                         self.assertEqual(result.returncode, 0, result.stderr)
                         fresh_flags = [f if not f.startswith('/pdb:') else '/pdb:'+str(self.root/'fresh'/'image.pdb') for f in flags]
