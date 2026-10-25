@@ -50,3 +50,20 @@ fn decode_comments(mut bytes: Vec<u8>) -> Result<String, FromUtf8Error> {
     }
     String::from_utf8(bytes)
 }
+
+/// A script/config filename retains POSIX bytes. Hosts without byte paths
+/// reject unrepresentable names instead of selecting a replacement-character
+/// filename.
+pub fn native_path(bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(bytes)
+            .map(std::path::PathBuf::from)
+            .map_err(|error| format!("filename is not representable on this host: {error}"))
+    }
+}
