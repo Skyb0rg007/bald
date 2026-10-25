@@ -102,6 +102,9 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.set_lld(lld, argv.lld_library_dirs());
 
     while let Some(arg) = argv.next() {
+        if lld && arg.is_empty() {
+            continue;
+        }
         // Relative files and nested absolute paths cannot be options. Avoid
         // PE option dispatch and lowercasing for ordinary absolute inputs.
         if !arg.starts_with(['-', '/']) || slash::is_nested_absolute_path(arg) {
