@@ -16,7 +16,7 @@ from bench_env import controlled_environment
 from bench_exec import run
 from bench_stats import balanced_pair_orders, paired_ratio
 from elf_exports import dynamic_exports
-from large_cpp_validate import runtime_environment, smoke
+from large_cpp_validate import elf_identity, optional_reference_exports, runtime_environment, smoke
 from large_cpp_corpus import captured_flavor
 from script_support import sha256_file as digest
 
@@ -55,6 +55,8 @@ def main():
                    help="additional library directory for runtime validation (repeatable)")
     p.add_argument("--allow-layout-change", action="store_true",
                    help="require runtime/export parity and per-arm determinism instead of cross-arm byte identity")
+    p.add_argument("--reference", type=Path,
+                   help="use the canonical reference's required exports and ELF identity; requires --allow-layout-change")
     p.add_argument(
         "--input-root",
         type=Path,
@@ -63,6 +65,8 @@ def main():
     )
     p.add_argument("--output-dir", type=Path, required=True)
     a = p.parse_args()
+    if a.reference and not a.allow_layout_change:
+        p.error("--reference requires --allow-layout-change")
     a.output_dir.mkdir(parents=True, exist_ok=True)
     if any(v not in ("fresh", "reuse") for v in a.modes.split(",")):
         p.error("modes must be fresh or reuse")
@@ -94,6 +98,8 @@ def main():
         "cells": [],
         "complete": False,
     }
+    if a.reference:
+        report["reference"] = {"path": str(a.reference.absolute()), "sha256": digest(a.reference)}
     (a.output_dir / (a.name + ".json")).write_text(json.dumps(report, indent=2) + "\n")
     for workload in a.workloads.split(","):
         cwd = a.input_root.resolve() / workload
@@ -121,6 +127,22 @@ def main():
                     identities = {}
                     validation = {}
                     runtime_env = runtime_environment(workload, cwd, root, a.runtime_library_dir) if a.allow_layout_change else None
+                    required_exports = None
+                    reference_identity = None
+                    reference_validation = None
+                    if a.reference:
+                        reference_output = root / "reference.out"
+                        assert_no_compilers()
+                        subprocess.run([str(a.reference.absolute()), "@rsp", "-o", str(reference_output)],
+                                       cwd=cwd, env=env, check=True, capture_output=True, timeout=300)
+                        assert_no_compilers()
+                        exceptions = optional_reference_exports(workload)
+                        required_exports = dynamic_exports(reference_output) - exceptions
+                        reference_identity = elf_identity(reference_output)
+                        reference_validation = {"identity": reference_identity,
+                                                "required_exports": export_receipt(sorted(required_exports)),
+                                                "optional_exports": sorted(exceptions)}
+                        reference_output.unlink()
                     widths = {
                         "base": a.threads,
                         "candidate": a.threads
@@ -167,6 +189,12 @@ def main():
                                         "exports": sorted(dynamic_exports(out)),
                                         "runtime": smoke(workload, out, runtime_env, root, a.arm64_runtime),
                                     }
+                                    if required_exports is not None:
+                                        missing = required_exports - set(validation[arm]["exports"])
+                                        validation[arm]["identity"] = elf_identity(out)
+                                        validation[arm]["missing_required_exports"] = sorted(missing)
+                                        assert not missing, (key, arm, "required reference exports missing", sorted(missing)[:20])
+                                        assert validation[arm]["identity"] == reference_identity, (key, arm, "ELF identity mismatch")
                             elif mode == "reuse":
                                 assert identities[arm] == (
                                     out.stat().st_dev,
@@ -177,8 +205,11 @@ def main():
                                 assert digest(out) == hashes[arm], (key, arm, "nondeterministic output")
                             if mode == "fresh":
                                 out.unlink()
+                        if idx == 0 and a.allow_layout_change and required_exports is None:
+                            assert validation["base"]["exports"] == validation["candidate"]["exports"], (key, "export mismatch")
                     if a.allow_layout_change:
-                        assert validation["base"]["exports"] == validation["candidate"]["exports"], (key, "export mismatch")
+                        if required_exports is None:
+                            assert validation["base"]["exports"] == validation["candidate"]["exports"], (key, "export mismatch")
                         # Compare the complete lists first. Only their retained
                         # representation changes; this runs outside timing.
                         for arm in bins:
@@ -206,6 +237,7 @@ def main():
                         "orders": orders,
                         "hashes": hashes,
                         "validation": validation,
+                        "reference_validation": reference_validation,
                         "reuse_inode_check": mode == "reuse",
                         "medians_ms": {
                             k: statistics.median(v) for k, v in values.items()
