@@ -190,6 +190,9 @@ dependencies = [
 [[package]]
 name = "bald-args-macho"
 version = "1.0.0"
+dependencies = [
+ "bald-symbol-pattern",
+]
 
 [[package]]
 name = "bald-args-package-metadata"
@@ -262,6 +265,7 @@ dependencies = [
  "bald-args-state",
  "bald-args-values",
  "bald-lld-lto-options",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -2376,11 +2380,19 @@ dependencies = [
  "bald-symbol-pattern",
  "bald-version-collating",
  "bald-version-script-lex",
+ "bald-version-script-quoted",
  "rustc-hash",
 ]
 
 [[package]]
 name = "bald-version-script-lex"
+version = "1.0.0"
+dependencies = [
+ "bald-symbol-pattern",
+]
+
+[[package]]
+name = "bald-version-script-quoted"
 version = "1.0.0"
 dependencies = [
  "bald-symbol-pattern",
