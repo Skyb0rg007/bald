@@ -19,6 +19,8 @@ def main():
         root = Path(temporary)
         for arm in ("base", "candidate", "reference"):
             (root / arm).write_bytes(arm.encode())
+        reference_driver = root / "ld.lld"
+        reference_driver.symlink_to(root / "reference")
         names = ["alpha\nline", "nonascii_\u2603", "byte_\udcff"]
         names += ["export_" + str(i) + "x" * 1024 for i in range(1000)]
         reference = json.dumps(names, ensure_ascii=True, separators=(",", ":")).encode("ascii")
@@ -40,7 +42,7 @@ def main():
                     "--output-dir", str(destination)]
             export_sets = [set(names if base_names is None else base_names), set(candidate_names)]
             if reference_names is not None:
-                argv += ["--reference", str(root / "reference")]
+                argv += ["--reference", str(reference_driver)]
                 export_sets.insert(0, set(reference_names))
             with (
                 mock.patch.object(sys, "argv", argv),
@@ -83,6 +85,7 @@ def main():
                  base_names=names + ["extra_version_node"])
         report = json.loads((root / "reference-extra/test.json").read_text())
         cell = report["cells"][0]
+        assert calls[-9][0] == str(reference_driver)  # Preserve argv[0] driver dispatch.
         assert len(cell["samples"]) == 8
         assert cell["reference_validation"]["required_exports"]["count"] == len(required)
         assert all(not value["missing_required_exports"] for value in cell["validation"].values())

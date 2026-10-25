@@ -99,7 +99,7 @@ def main():
         "complete": False,
     }
     if a.reference:
-        report["reference"] = {"path": str(a.reference.resolve()), "sha256": digest(a.reference)}
+        report["reference"] = {"path": str(a.reference.absolute()), "sha256": digest(a.reference)}
     (a.output_dir / (a.name + ".json")).write_text(json.dumps(report, indent=2) + "\n")
     for workload in a.workloads.split(","):
         cwd = a.input_root.resolve() / workload
@@ -133,7 +133,7 @@ def main():
                     if a.reference:
                         reference_output = root / "reference.out"
                         assert_no_compilers()
-                        subprocess.run([str(a.reference.resolve()), "@rsp", "-o", str(reference_output)],
+                        subprocess.run([str(a.reference.absolute()), "@rsp", "-o", str(reference_output)],
                                        cwd=cwd, env=env, check=True, capture_output=True, timeout=300)
                         assert_no_compilers()
                         exceptions = optional_reference_exports(workload)
