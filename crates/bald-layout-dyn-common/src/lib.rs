@@ -35,7 +35,13 @@ pub fn quick_tag(name: &[u8]) -> u64 {
 /// .dynsym / .gnu.hash and what a version-script pattern matches; the version
 /// drives the .gnu.version (versym) index.
 pub fn split_symver(name: &[u8]) -> (&[u8], Option<(&[u8], bool)>) {
-    match name.iter().position(|&b| b == b'@') {
+    // Tiny names and an immediate marker are cheaper than a dispatched search.
+    let marker = if name.len() <= 4 || name.first() == Some(&b'@') {
+        name.iter().position(|&b| b == b'@')
+    } else {
+        bald_byte_search::find(b'@', name)
+    };
+    match marker {
         Some(at) => {
             let base = &name[..at];
             let rest = &name[at + 1..];

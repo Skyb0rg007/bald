@@ -3634,6 +3634,7 @@ name = "bald-layout-dyn-common"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-byte-search",
  "bald-dynamic",
  "bald-elf-hash",
  "bald-elf-types",

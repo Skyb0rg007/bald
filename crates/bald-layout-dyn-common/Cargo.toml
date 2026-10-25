@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-byte-search = { path = "../bald-byte-search" }
 bald-version-script = { path = "../bald-version-script" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-input-origin = { path = "../bald-input-origin" }
@@ -23,4 +24,8 @@ workspace = true
 
 [[bench]]
 name = "hashes"
+harness = false
+
+[[bench]]
+name = "symver"
 harness = false
