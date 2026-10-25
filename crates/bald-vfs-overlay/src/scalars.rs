@@ -8,10 +8,12 @@ use yaml_rust2::yaml::YamlLoader;
 struct Scalars {
     loader: YamlLoader,
     documents: usize,
+    aliases: bool,
 }
 
 impl MarkedEventReceiver for Scalars {
     fn on_event(&mut self, event: Event, mark: Marker) {
+        self.aliases |= matches!(event, Event::Alias(_));
         let event = match event {
             Event::Scalar(text, _, anchor, _) => {
                 Event::Scalar(text, TScalarStyle::DoubleQuoted, anchor, None)
@@ -31,6 +33,10 @@ pub(super) fn load(text: &str) -> Result<YamlLoader> {
     Parser::new(text.chars())
         .load(&mut receiver, false)
         .context("Invalid vfs overlay YAML")?;
+    ensure!(
+        !receiver.aliases,
+        "Invalid vfs overlay: aliases are unsupported"
+    );
     // YamlLoader stops publishing documents after a tree-construction error
     // (duplicate keys, invalid aliases). Never accept its partial output.
     ensure!(

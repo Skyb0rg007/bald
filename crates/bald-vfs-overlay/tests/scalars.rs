@@ -176,3 +176,34 @@ fn boolean_fields_select_actual_policies() {
         }
     }
 }
+
+#[test]
+fn empty_wrappers_and_remaps_preserve_lookup_order() {
+    let cwd = std::env::current_dir().unwrap();
+    for inner in [
+        "{type: directory, name: '', contents: [{type: file, name: x.obj, external-contents: real/x.obj}]}",
+        "{type: directory-remap, name: '', external-contents: real}, {type: file, name: x.obj, external-contents: wrong.obj}",
+    ] {
+        let text =
+            format!("version: 0\nroots: [{{type: directory, name: virt, contents: [{inner}]}}]");
+        let o = Overlay::parse(&text, Path::new("map.yaml")).unwrap();
+        assert_eq!(
+            o.resolve(Path::new("virt/x.obj"), |_| true),
+            cwd.join("real/x.obj")
+        );
+    }
+    assert!(
+        Overlay::parse(
+            "version: 0\ncase-sensitive: &flag true\nuse-external-names: *flag\nroots: []",
+            Path::new("map.yaml")
+        )
+        .is_err()
+    );
+    assert!(
+        Overlay::parse(
+            "version: 0\ncase-sensitive: &flag true\nuse-external-names: true\nroots: []",
+            Path::new("map.yaml")
+        )
+        .is_ok()
+    );
+}
