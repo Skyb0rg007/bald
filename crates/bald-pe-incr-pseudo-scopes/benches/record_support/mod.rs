@@ -51,6 +51,13 @@ pub fn run() {
     drop(users);
     let fingerprint = twox_hash::XxHash3_128::oneshot(&expected);
     let length = expected.len();
+    if args.get(3).is_some_and(|arg| arg == "capacity") {
+        println!(
+            "{{\"length\":{length},\"capacity\":{}}}",
+            expected.capacity()
+        );
+        return;
+    }
     let begin = Instant::now();
     for _ in 0..n {
         let input = black_box(&scopes).clone();
