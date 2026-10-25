@@ -3,6 +3,10 @@
 // is needed for a DEFLATE stored block.
 const BLOCK: usize = 31 * 1024 + 1;
 
+pub(super) fn finished_size(len: usize) -> usize {
+    len + (len / BLOCK + 1) * 5
+}
+
 pub(super) fn encode_into(data: &[u8], finish: bool, out: &mut Vec<u8>) {
     let (blocks, tail) = data.as_chunks::<BLOCK>();
     let headers = blocks.len() + usize::from(finish || !tail.is_empty()) + usize::from(!finish);

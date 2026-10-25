@@ -27,6 +27,14 @@ const SHARD: usize = 1 << 20;
 
 /// A zlib stream (RFC 1950) of `data` at deflate `level`.
 pub fn zlib(data: &[u8], level: u8) -> Vec<u8> {
+    if level == 0 && data.len() <= SHARD {
+        // One final stored shard needs neither worker dispatch nor a second buffer.
+        let mut out = Vec::with_capacity(stored::finished_size(data.len()) + 6);
+        out.extend_from_slice(&zlib_header(level));
+        raw_deflate_into(data, level, true, &mut out);
+        out.extend_from_slice(&adler2::adler32_slice(data).to_be_bytes());
+        return out;
+    }
     let shards: Vec<&[u8]> = data.chunks(SHARD).collect();
     let last = shards.len().saturating_sub(1);
     let pieces: Vec<(Vec<u8>, u32)> = shards
