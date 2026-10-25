@@ -56,6 +56,7 @@ name = "bald-ar"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "memchr",
 ]
 
 [[package]]
@@ -154,6 +155,7 @@ dependencies = [
  "bald-args-elf-formats",
  "bald-balanced-order-types",
  "bald-call-graph-types",
+ "bald-elf-types",
  "bald-layout-control",
  "bald-script-sections",
  "bald-symbol-pattern",
@@ -353,6 +355,7 @@ dependencies = [
  "bald-script",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-fold",
  "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-types",
@@ -385,6 +388,7 @@ dependencies = [
  "bald-args-pe",
  "bald-balanced-order-types",
  "bald-call-graph-types",
+ "bald-elf-types",
  "bald-layout-control",
  "bald-script-sections",
  "bald-version-script",
@@ -453,6 +457,7 @@ name = "bald-cache-codec"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "bald-binary-write",
 ]
 
 [[package]]
@@ -532,6 +537,9 @@ dependencies = [
 [[package]]
 name = "bald-coff-directives"
 version = "1.0.0"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "bald-coff-types"
@@ -867,10 +875,10 @@ version = "1.0.0"
 name = "bald-incremental-graph"
 version = "1.0.0"
 dependencies = [
+ "bald-cache-codec",
  "bald-relink-reuse",
  "rustc-hash",
- "serde",
- "serde_json",
+ "twox-hash",
 ]
 
 [[package]]
@@ -1240,6 +1248,7 @@ name = "bald-input-types"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
@@ -1764,6 +1773,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-pdb-model",
+ "memchr",
 ]
 
 [[package]]
@@ -1882,6 +1892,7 @@ dependencies = [
  "bald-coff",
  "bald-error",
  "bald-pe-write-types",
+ "memchr",
 ]
 
 [[package]]
@@ -2084,6 +2095,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-error",
  "bald-id",
+ "bald-script-operators",
  "serde",
 ]
 
@@ -2096,8 +2108,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-fold"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-script-expr",
+ "bald-script-operators",
+]
+
+[[package]]
 name = "bald-script-number"
 version = "1.0.0"
+
+[[package]]
+name = "bald-script-operators"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+]
 
 [[package]]
 name = "bald-script-parse"
@@ -2117,7 +2145,9 @@ version = "1.0.0"
 dependencies = [
  "bald-script-expr",
  "bald-script-file-match",
+ "bald-script-fold",
  "bald-script-number",
+ "bald-script-operators",
  "bald-script-parse-state",
  "bald-script-sections",
 ]
@@ -2131,6 +2161,8 @@ dependencies = [
  "bald-script-sections",
  "bald-script-types",
  "bald-symbol-pattern",
+ "memchr",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -2140,6 +2172,7 @@ dependencies = [
  "bald-error",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-operators",
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-sections",

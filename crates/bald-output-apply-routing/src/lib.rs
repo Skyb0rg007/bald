@@ -246,6 +246,41 @@ pub fn kept_twin(
     Some(output.addr + placement.offset + obj.symbols[sym_idx].st_value)
 }
 
+/// A section writer's last discarded-symbol lookup, including a missing twin.
+/// Borrow the context so cached values cannot be reused with another layout.
+pub struct KeptTwinCache<'a, 'data, 'link> {
+    obj: &'a ObjectFile<'link>,
+    layout: &'a RelocationLayout<'data, 'link>,
+    job: &'a Job,
+    symbol: usize,
+    value: Option<u64>,
+}
+
+impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
+    pub fn new(
+        obj: &'a ObjectFile<'link>,
+        layout: &'a RelocationLayout<'data, 'link>,
+        job: &'a Job,
+    ) -> Self {
+        Self {
+            obj,
+            layout,
+            job,
+            symbol: usize::MAX,
+            value: None,
+        }
+    }
+
+    #[inline]
+    pub fn find(&mut self, symbol: usize) -> Option<u64> {
+        if self.symbol != symbol {
+            self.value = kept_twin(self.obj, self.layout, self.job, symbol);
+            self.symbol = symbol;
+        }
+        self.value
+    }
+}
+
 /// The loader-filled address slot of a locally bound IFUNC in a PIC x86
 /// image. Callers try the ordinary GOT-offset cache before this rare path.
 #[cold]

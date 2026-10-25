@@ -69,8 +69,7 @@ fn apply_section<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
-    // RISC-V processes a section as a unit (its PC-relative low parts must
-    // look up the paired high part), so it takes an entirely separate path.
+    // RISC-V pairs PC-relative relocations across the whole section.
     if layout.arch.is_riscv() {
         let merge_layout = merge_layout(layout);
         let state = std::cell::OnceCell::new();
@@ -88,14 +87,11 @@ fn apply_section<'link>(
         }
         return riscv64::apply_section::<false>(job, dst, obj, resolution, layout, src, merged);
     }
-    // ppc64 applies a section as a unit too: a relaxed TLS call carries a
-    // marker and a call relocation of which only the marker may act.
+    // PPC64 processes TLS markers and calls together.
     if layout.arch.is_ppc64() {
         return bald_output_apply_ppc64::apply_section(job, dst, obj, resolution, layout, src);
     }
-    // LoongArch relaxation rewrites instruction pairs, so it too walks a
-    // section's relocations as one stream; ppc32's big-endian fields and
-    // r30-relative forms keep out of the shared loop the same way.
+    // PPC32 and LoongArch have separate relocation streams.
     if layout.arch == Arch::Ppc32 {
         let merge_layout = merge_layout(layout);
         let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
@@ -123,8 +119,7 @@ fn apply_section<'link>(
             |sym, addend| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, addend) },
         );
     }
-    // SPARC applies a section backwards, as a unit: a relaxed TLS call takes
-    // the instruction in its delay slot, which must be final by then.
+    // SPARC walks backwards so a relaxed TLS call sees its final delay slot.
     if layout.arch == Arch::Sparc64 {
         let merge_layout = merge_layout(layout);
         let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
@@ -138,11 +133,7 @@ fn apply_section<'link>(
             |sym, addend| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, addend) },
         );
     }
-    // Monomorphize the per-relocation loop on the architecture, so the arch
-    // test runs once per section rather than per relocation and each
-    // instantiation's hot loop carries only its own architecture's code.
-    // The big-endian forms of aarch64, ARM and SH-4 get their own
-    // instantiations (`BE`), so their byte order costs the others nothing.
+    // Select architecture and byte order once per section.
     if layout.arch == Arch::Aarch64 {
         layout.veneer_route.visit(Aarch64Section::<false> {
             job,
@@ -194,7 +185,6 @@ fn apply_section<'link>(
             (),
         )
     } else if layout.arch == Arch::M68k {
-        // Not the merge-first loop either: R_X86_64_32 is R_68K_GOT32O.
         apply_relocations_arch::<false, false, false, false, false, false, true, false>(
             job,
             dst,
@@ -225,9 +215,7 @@ fn apply_section<'link>(
             (),
         )
     } else if layout.arch == Arch::X86 {
-        // i386 shares this loop's prologue — symbol values, merge fragments,
-        // deferred-value checks are all class-independent — and differs only
-        // in the arithmetic at the end.
+        // i386 shares the prologue and specializes the final arithmetic.
         if layout.many_merge_frags {
             apply_relocations_arch::<false, true, true, false, false, false, false, false>(
                 job,
@@ -328,26 +316,54 @@ fn apply_relocations_arch<
     src: &'link [u8],
     backend: impl Backend,
 ) -> Result<()> {
+    // Keep LLD-only checks out of GNU x86-64's hot loop.
+    if !A64 && !X86 && !ARM && !SH4 && !S390 && !M68K && !layout.lld {
+        apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, false>(
+            job, dst, obj, resolution, layout, src, backend,
+        )
+    } else {
+        apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, true>(
+            job, dst, obj, resolution, layout, src, backend,
+        )
+    }
+}
+
+fn apply_relocations_loop<
+    'link,
+    const A64: bool,
+    const MERGE_FIRST: bool,
+    const X86: bool,
+    const ARM: bool,
+    const SH4: bool,
+    const S390: bool,
+    const M68K: bool,
+    const BE: bool,
+    const LLD_DEBUG: bool,
+>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &RelocationLayout<'_, 'link>,
+    src: &'link [u8],
+    backend: impl Backend,
+) -> Result<()> {
     let routes = backend.prepare(layout.veneer_route).ok_or_else(|| {
         anyhow::anyhow!("internal error: call-route backend changed during writing")
     })?;
     let shndx = job.section.section().index();
-    // Debug sections' CREL tables decode into a reused buffer here.
     let relas = obj.relas_scratch(shndx)?;
     let relas = &relas.view();
+    if relas.is_empty() {
+        return Ok(());
+    }
     let values = &layout.values[job.section.file().index()];
-    // Resliced to `values.len()` (equal by construction) so the shared
-    // `sym_idx < values.len()` guard also elides this table's bounds check.
+    // Equal table lengths let one symbol-index check bound both loads.
     let symbol_flags = &layout.symbol_flags[job.section.file().index()][..values.len()];
     let tp = layout.tp_addr as i64;
-    // PLT routing applies only when emitting a shared library; hoist the
-    // Option + flag probe out of the per-relocation PC32/PLT32 arm.
     let shared_dyn = layout.dynamic.as_ref().filter(|dynamic| dynamic.shared);
-    // Calls to undefined weak functions route through a PLT entry only in a
-    // dynamic executable. ARM unwind data can name a personality routine's
-    // PLT too. Decide once per job so
-    // the value-0 relocations every debug section is full of never pay the
-    // out-of-line routing probe.
+    // Dynamic executables route undefined weak calls through the PLT.
+    // ARM unwind data can also name a personality routine's PLT.
     let weak_calls = layout
         .dynamic
         .as_ref()
@@ -364,8 +380,6 @@ fn apply_relocations_arch<
         .branch_routes
         .filter(|_| obj.sections[shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0)
         .and_then(|routes| routes.lookup());
-    // DTP (what __tls_get_addr would return for offset 0) is the start of
-    // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls_vaddr as i64;
     let merge_layout = merge_layout(layout);
 
@@ -379,20 +393,20 @@ fn apply_relocations_arch<
     } else {
         0
     };
-    let tls_offsets = unallocated && layout.lld;
-    let folded_debug = unallocated
+    let tls_offsets = LLD_DEBUG && unallocated && layout.lld;
+    let folded_debug = LLD_DEBUG
+        && unallocated
         && layout.lld
         && !layout.icf_folded.is_empty()
         && !matches!(
             obj.section_name(&obj.sections[shndx]),
             b".debug_line" | b".zdebug_line"
         );
+    let dtp_relocs = tls::DtpRelocations::new(layout.arch);
+    let mut twins = bald_output_apply_routing::KeptTwinCache::new(obj, layout, job);
     let mut i = 0;
     let mut aarch64_plt = (usize::MAX, None);
-    // Keep the symbol bounds check: parsing does not validate indices for
-    // non-allocated relocation targets such as DWARF. Skip NONE relocations
-    // before symbol checks, since their symbol fields need not resolve.
-    // Rejected performance experiments are recorded in docs/performance-notes.md.
+    // Debug indices need validation; NONE relocations need not name symbols.
     let mut decoded = std::mem::MaybeUninit::uninit();
     while i < relas.len() {
         let mut rela = relas.at_with_scratch(i, &mut decoded);
@@ -416,8 +430,7 @@ fn apply_relocations_arch<
         }
         let off = rela.r_offset as usize;
         let rtype = rela.rtype();
-        // Parsing bounds allocated targets' offsets; this bounds the rest, so
-        // the width checks below (`off + 8 > len`) cannot wrap.
+        // Bound debug offsets too, preventing overflow in later width checks.
         if off > dst.len() {
             anyhow::bail!(
                 "{}: relocation offset {:#x} is outside its {}-byte section",
@@ -442,9 +455,7 @@ fn apply_relocations_arch<
                 obj.name
             );
         }
-        // Choose the load order per job. Debug-heavy merge references use a
-        // fragment lookup instead of an ordinary value and deferred-value check;
-        // other links keep the value-first loop.
+        // Merge-heavy jobs use the fragment lookup before ordinary values.
         let (mut value, is_merge) =
             // SAFETY: the shared symbol-index guard above bounds all three tables.
             unsafe { merge::symbol_value::<MERGE_FIRST>(obj, values, symbol_flags, sym_idx)? };
@@ -489,9 +500,9 @@ fn apply_relocations_arch<
             && symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0
         {
             if unallocated {
-                match bald_output_apply_routing::kept_twin(obj, layout, job, sym_idx) {
+                match twins.find(sym_idx) {
                     Some(twin) => value = twin,
-                    None if tls::dtp_tombstone(layout.arch, rtype, dst, off, tombstone) => continue,
+                    None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => continue,
                     None => a = narrow_tombstone(layout.arch, rtype, tombstone),
                 }
             } else {
@@ -513,21 +524,12 @@ fn apply_relocations_arch<
         {
             s = address;
         }
-        // Section-symbol references into SHF_MERGE sections: the addend
-        // selects a fragment whose output position is independent of its
-        // neighbors, so S+A must be mapped as a unit. (Named symbols in
-        // merge sections identify their fragment via st_value and are
-        // already mapped in the precomputed value table; gas preserves them
-        // for exactly this reason.) The predicate is precomputed per symbol
-        // (`symbol_flags`) so this common-case test is a single indexed load.
+        // A section symbol's merge fragment depends on S+A, not S alone.
+        // Named merge symbols already have their fragment's value.
         if is_merge {
             // SAFETY: this context is fixed; sym_idx is bounded and is_merge proves its placement.
             let merged = unsafe { merge_state.resolve(job, obj, &merge_layout, sym_idx, a)? };
-            // Debug-heavy merge jobs are almost entirely absolute 32-bit
-            // references (W10: 98.8%). Finish that dominant arm here instead
-            // of re-entering the generic PC calculation and relocation match.
-            // These shortcuts are x86-64 type numbers: on i386, 1 and 10
-            // are R_386_32 and R_386_GOTPC, which take the generic path.
+            // Finish common debug words here. i386 uses different type numbers.
             if MERGE_FIRST && !X86 && rtype == R_X86_64_32 {
                 if off + 4 > dst.len() {
                     return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
@@ -549,9 +551,7 @@ fn apply_relocations_arch<
             s = merged as i64;
             a = 0;
         }
-        // The other common absolute debug relocation is 64-bit. It has no
-        // range check, so the merge-heavy loop can finish it before computing
-        // an unused place address and entering the generic relocation match.
+        // Finish absolute debug words before computing an unused place address.
         if MERGE_FIRST && !X86 && rtype == R_X86_64_64 {
             if off + 8 > dst.len() {
                 return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));

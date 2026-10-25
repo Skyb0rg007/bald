@@ -483,7 +483,7 @@ where
 }
 
 /// A single process-lifetime worker runs on the caller without a handoff.
-/// Known-small pools of up to eight workers also recruit the caller.
+/// Pools priced at most one MiB with up to eight workers recruit the caller.
 /// Embedded links need a removable registry; wider pools retain their workers.
 /// A caller already in Rayon must not replace its existing thread-local state.
 /// Larger, wider or unpriced links retain dedicated workers and their local heaps.
@@ -494,7 +494,7 @@ pub fn build_for_link(
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let workers = builder.get_num_threads();
     let use_caller = one_shot
-        && (workers == 1 || (workers <= 8 && input_bytes.is_some_and(|bytes| bytes <= 256 << 10)));
+        && (workers == 1 || (workers <= 8 && input_bytes.is_some_and(|bytes| bytes <= 1 << 20)));
     build_seeded(builder, None, use_caller, StartupWait::Backoff)
 }
 
@@ -679,7 +679,7 @@ mod tests {
                             worker_starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         }),
                     true,
-                    Some(1024),
+                    Some(1 << 20),
                 )
                 .unwrap();
                 assert_eq!(pool.current_num_threads(), workers);
@@ -740,7 +740,7 @@ mod tests {
     #[test]
     fn larger_or_unpriced_parallel_links_keep_dedicated_workers() {
         let caller = std::thread::current().id();
-        for bytes in [Some((256 << 10) + 1), Some(2 << 30), None] {
+        for bytes in [Some((1 << 20) + 1), Some(2 << 30), None] {
             let pool = build_for_link(rayon::ThreadPoolBuilder::new().num_threads(2), true, bytes)
                 .unwrap();
             assert_ne!(pool.install(|| std::thread::current().id()), caller);

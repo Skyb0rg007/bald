@@ -464,3 +464,14 @@ rounds show about 15% faster construction on that case and 3% on short-fragment
 inputs; most controls are neutral. Peak diagnostic heap stays identical and
 whole-process guest instructions fall about 0.93%. Exact-bit, padding and
 concurrent-mark tests pass. See [the evidence and caveats](perf/2026-10-25/fragment-live/README.md).
+
+## Component audit: vector AES output digests (2026-10-25)
+
+Runtime-gated 256-bit VAES hashes pairs of the existing build-ID digest lanes,
+preserving their exact bytes and AES-NI/scalar fallbacks. On Ryzen 9 7950X3D,
+eight paired component rounds measure 1 MiB chunks at 0.767 times old runtime
+dispatch (95% interval 0.738–0.798), and 4 KiB at 0.689 (0.679–0.699).
+Buffers below 1 KiB retain AES-NI. Full-link screens remain inconclusive,
+including several slower point estimates; no whole-link gain is claimed.
+A repeated-discarded-symbol COMDAT cache was rejected. See
+[measurements and reproduction](../scripts/results/vector-aes-2026-10-25/README.md).

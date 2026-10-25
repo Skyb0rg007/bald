@@ -255,7 +255,20 @@ pub fn next_pe_default_library(
                 if name.is_empty() {
                     continue;
                 }
-                suppressed.insert(cache.resolve(name, dirs, recorder)?.spelling.clone());
+                let library = cache.resolve(name, dirs, recorder)?;
+                let spelling = if deferred
+                    && !library.found
+                    && library.path.as_os_str().as_encoded_bytes() != library.spelling.as_bytes()
+                {
+                    // LLD retries unresolved command-line suppressions after
+                    // machine discovery, using the already folded spelling.
+                    // Embedded directives have no second resolution pass.
+                    let folded = name.to_ascii_lowercase();
+                    cache.resolve(&folded, dirs, recorder)?.spelling.clone()
+                } else {
+                    library.spelling.clone()
+                };
+                suppressed.insert(spelling);
                 continue;
             }
             if !option.eq_ignore_ascii_case(b"defaultlib") {

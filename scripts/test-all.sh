@@ -190,6 +190,9 @@ uv run --managed-python --script scripts/test-pe-coff-symbol-audit.py target/rel
 uv run --managed-python --script scripts/test-correctness-pe-families.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-last-ten-pe.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-new-findings.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-correctness-pe-auto-import-completion.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-correctness-pe-coordinates-completion.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-correctness-pe-search-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-pe.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-expanded-pe.py target/release/bald || exit 1
 echo
