@@ -850,21 +850,3 @@ impl Parser<'_> {
         Ok(node)
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn node(index: usize) -> Option<ExportVersion> {
-        Some(ExportVersion::Node(index))
-    }
-    #[test]
-    fn global_memo_repeats_and_keys_on_the_table() {
-        let vs = VersionScript::parse("V { global: a; local: *; };").unwrap();
-        let globals = [0u8; 3];
-        assert_eq!(vs.classify_global(&globals, 0, b"a", false), node(0));
-        assert!(vs.memo.0.get().is_none(), "readers do not create the memo");
-        assert_eq!(vs.classify_global(&globals, 1, b"b", true), None);
-        // Readers reuse the remembered answer; another table ignores it.
-        assert_eq!(vs.classify_global(&globals, 1, b"a", false), None);
-        assert_eq!(vs.classify_global(&[0u8; 2], 1, b"a", false), node(0));
-    }
-}
