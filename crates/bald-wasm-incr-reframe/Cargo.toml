@@ -19,3 +19,7 @@ bald-wasm-emit = { path = "../bald-wasm-emit" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "offset"
+harness = false

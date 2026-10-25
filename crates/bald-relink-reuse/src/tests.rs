@@ -262,3 +262,21 @@ fn cached_words_rebuild_invalid_widths_and_preserve_full_values() {
         );
     }
 }
+
+#[test]
+fn finished_keys_reset_contents_and_retain_capacity() {
+    let mut reused = Key::default();
+    for bytes in [b"".as_slice(), b"a\0b", &[b'x'; 4096], b"short"] {
+        let mut expected = Key::default();
+        for key in [&mut reused, &mut expected] {
+            key.compact_bytes(bytes);
+            key.word(17);
+            key.bytes(b"nested");
+        }
+        let capacity = reused.0.capacity();
+        assert_eq!(reused.finish_reset(), expected.finish());
+        assert!(reused.0.is_empty());
+        assert_eq!(reused.0.capacity(), capacity);
+    }
+    assert_eq!(reused.finish_reset(), Key::default().finish());
+}

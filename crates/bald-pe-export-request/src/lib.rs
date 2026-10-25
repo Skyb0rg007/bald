@@ -73,12 +73,19 @@ impl AssignedExport {
 /// comes last. `==name` is how a translated `.def` file passes lld-link's
 /// import name.
 pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
-    let spec_end = value
-        .iter()
-        .position(|&byte| byte == b',')
-        .unwrap_or(value.len());
+    // Ordinary names have neither delimiter. Scan them once; for an alias,
+    // resume at its target rather than scanning the public name again.
+    let (spec_end, equal) = match memchr::memchr2(b',', b'=', value) {
+        Some(at) if value[at] == b'=' => {
+            let end =
+                memchr::memchr(b',', &value[at + 1..]).map_or(value.len(), |end| at + 1 + end);
+            (end, Some(at))
+        }
+        Some(at) => (at, None),
+        None => (value.len(), None),
+    };
     let spec = &value[..spec_end];
-    let (name, target, aliased) = match spec.iter().position(|&byte| byte == b'=') {
+    let (name, target, aliased) = match equal {
         Some(equal) => (&spec[..equal], &spec[equal + 1..], true),
         None => (spec, spec, false),
     };
@@ -89,12 +96,12 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     // forwarder even if a COFF definition happens to have that spelling. The
     // final component is a symbol or `#ordinal`; the preceding portion names
     // the destination module.
-    let forwarder = aliased && target.contains(&b'.');
-    if forwarder {
-        let dot = target.iter().rposition(|&byte| byte == b'.').unwrap();
-        if dot == 0 || dot + 1 == target.len() {
-            bail!("{source}: /EXPORT forwarder has an empty module or symbol");
-        }
+    let dot = aliased.then(|| memchr::memrchr(b'.', target)).flatten();
+    let forwarder = dot.is_some();
+    if let Some(dot) = dot
+        && (dot == 0 || dot + 1 == target.len())
+    {
+        bail!("{source}: /EXPORT forwarder has an empty module or symbol");
     }
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let mut ordinal = None;
@@ -105,7 +112,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     let (mut export_as, mut import_name) = (None, None);
     let mut rest = value.get(spec_end + 1..);
     while let Some(remaining) = rest {
-        let (option, after) = match remaining.iter().position(|&byte| byte == b',') {
+        let (option, after) = match memchr::memchr(b',', remaining) {
             Some(comma) => (&remaining[..comma], Some(&remaining[comma + 1..])),
             None => (remaining, None),
         };
@@ -149,9 +156,13 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             )));
         }
     }
+    // Unaliased requests use the same decoded spelling twice. Clone it
+    // after validation/replacement instead of decoding UTF-8 a second time.
+    let name = text(name);
+    let target = if aliased { text(target) } else { name.clone() };
     Ok(ExportRequest {
-        name: text(name),
-        target: text(target),
+        name,
+        target,
         forwarder,
         ordinal,
         noname,

@@ -218,12 +218,35 @@ impl CdSort {
             })
             .collect();
         let mut edges: Vec<ChainEdge> = Vec::with_capacity(jumps.len());
+        // Reuse a dense lookup for each predecessor. Scanning its growing
+        // adjacency list per call makes fan-out and duplicate-heavy profiles
+        // quadratic. Seed incoming edges to keep reverse calls on the same
+        // edge, and clear only touched slots before the next predecessor.
+        let mut edge_for = Vec::new();
         for (pred, out) in out_jumps.iter().enumerate() {
+            if out.is_empty() {
+                continue;
+            }
+            let indexed = out.len() + chains[pred].edges.len() >= 16;
+            if indexed {
+                edge_for.resize(nodes.len(), usize::MAX);
+                for &(succ, edge) in &chains[pred].edges {
+                    edge_for[succ] = edge;
+                }
+            }
             for &jump in out {
                 let succ = jumps[jump].target;
-                if let Some(edge) = chains[pred].edge(succ) {
+                let existing = if indexed {
+                    (edge_for[succ] != usize::MAX).then_some(edge_for[succ])
+                } else {
+                    chains[pred].edge(succ)
+                };
+                if let Some(edge) = existing {
                     edges[edge].jumps.push(jump);
                     continue;
+                }
+                if indexed {
+                    edge_for[succ] = edges.len();
                 }
                 chains[pred].edges.push((succ, edges.len()));
                 chains[succ].edges.push((pred, edges.len()));
@@ -234,6 +257,11 @@ impl CdSort {
                     gain: NO_GAIN,
                     queued: None,
                 });
+            }
+            if indexed {
+                for &(succ, _) in &chains[pred].edges {
+                    edge_for[succ] = usize::MAX;
+                }
             }
         }
         CdSort {
@@ -501,5 +529,44 @@ mod tests {
     #[test]
     fn zero_weight_calls_are_left_out() {
         assert!(sort(&[1, 1], &graph(&[(0, 1, 0)])).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod construction_bench {
+    use super::CdSort;
+    use std::{hint::black_box, time::Instant};
+
+    #[test]
+    #[ignore = "component performance diagnostic"]
+    fn measure() {
+        for (case, n, repeats, iterations) in [
+            ("fan", 4096, 1, 20),
+            ("duplicates", 512, 32, 20),
+            ("chain", 4096, 1, 50),
+            ("tiny", 16, 1, 2000),
+        ] {
+            let sizes = vec![64; n];
+            let counts = vec![100; n];
+            let calls: Vec<_> = (1..n)
+                .flat_map(|to| {
+                    (0..repeats)
+                        .map(move |_| (if case == "chain" { to - 1 } else { 0 }, to, 100, 32))
+                })
+                .collect();
+            let start = Instant::now();
+            for _ in 0..iterations {
+                black_box(CdSort::new(
+                    black_box(&sizes),
+                    black_box(&counts),
+                    black_box(&calls),
+                ));
+            }
+            println!(
+                "BENCH {{\"case\":\"{case}\",\"iterations\":{iterations},\"nodes\":{n},\"calls\":{},\"ns\":{}}}",
+                calls.len(),
+                start.elapsed().as_nanos()
+            );
+        }
     }
 }

@@ -1,0 +1,66 @@
+use bald_elf_types::VERSYM_HIDDEN;
+use bald_input_types::GlobalId;
+use bald_layout_dyn_strings::versions::build_definitions;
+use bald_version_script::VersionScript;
+use rustc_hash::FxHashMap;
+
+#[test]
+fn repeated_undeclared_names_keep_first_global_order_and_script_indices() {
+    for count in [0, 1, 8, 257, 1024] {
+        let script = VersionScript::parse_with("KNOWN {};", false).unwrap();
+        let mut explicit = FxHashMap::default();
+        let mut expected = vec![b"KNOWN".to_vec()];
+        for i in 0..count {
+            let name = if i % 7 == 0 {
+                b"KNOWN".to_vec()
+            } else {
+                format!("COMMON_PREFIX_{:03}", (i * 73) % 257).into_bytes()
+            };
+            if !expected.contains(&name) {
+                expected.push(name.clone());
+            }
+            explicit.insert(GlobalId::from_usize_unchecked(i), (name, i % 2 == 0));
+        }
+        let mut dynstr = vec![0];
+        let defs = build_definitions(
+            &mut dynstr,
+            Some(&script),
+            "test.so",
+            Vec::new(),
+            &explicit,
+            true,
+        )
+        .unwrap();
+        assert_eq!(defs.records.len(), expected.len() + 1);
+        for (record, name) in defs.records[1..].iter().zip(&expected) {
+            let at = record.name_off.index();
+            assert_eq!(&dynstr[at..at + name.len()], name);
+            assert_eq!(dynstr[at + name.len()], 0);
+        }
+        for (global, (name, default)) in &explicit {
+            let index = expected.iter().position(|n| n == name).unwrap() as u16 + 2;
+            assert_eq!(
+                defs.explicit_versions[global],
+                index | if *default { 0 } else { VERSYM_HIDDEN }
+            );
+        }
+    }
+}
+
+#[test]
+fn undeclared_versions_still_reject_exhausting_the_index_namespace() {
+    let explicit = (0..32767)
+        .map(|i| {
+            (
+                GlobalId::from_usize_unchecked(i),
+                (format!("V{i}").into_bytes(), true),
+            )
+        })
+        .collect();
+    let mut dynstr = vec![0];
+    let error = build_definitions(&mut dynstr, None, "test.so", Vec::new(), &explicit, true)
+        .err()
+        .expect("the base and versions exceed the 15-bit namespace");
+    assert!(error.to_string().contains("15-bit namespace"));
+    assert_eq!(dynstr, [0]);
+}

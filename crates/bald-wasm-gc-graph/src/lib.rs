@@ -32,7 +32,7 @@ pub fn compute(
         let mut add = |kind: u8, count: usize| {
             let start = ids.len();
             let origin = format!("{}:{kind}", object.name);
-            ids.extend((0..count).map(|i| bald_incremental_graph::identity(origin.as_bytes(), i)));
+            bald_incremental_graph::append_identities(&mut ids, origin.as_bytes(), count);
             start
         };
         positions.push(Positions {
@@ -43,6 +43,13 @@ pub fn compute(
             tag: add(4, object.tags.len()),
             file: add(5, 1),
         });
+    }
+    // Reuse the eventual promotion flags as a dense pending-object index.
+    // Testing a pending list for every symbol otherwise multiplies symbol
+    // traversal by the number of pending archive members.
+    let mut promoted = vec![false; objects.len()];
+    for &object in pending {
+        promoted[object] = true;
     }
     let mut edges = vec![Vec::new(); ids.len()];
     let mut invalid = vec![false; ids.len()];
@@ -89,7 +96,7 @@ pub fn compute(
                 invalid[at] = true;
                 continue;
             }
-            if pending.contains(&o) {
+            if promoted[o] {
                 edges[at].push(p.file);
             }
             if s.common() || s.absolute() {
@@ -175,11 +182,11 @@ pub fn compute(
         symbols: Reachable::new(objects.iter().map(|o| o.symbols.len()), dense),
         globals: BTreeSet::new(),
         tags: BTreeSet::new(),
-        promoted: vec![false; objects.len()],
+        promoted,
     };
     for (o, object) in objects.iter().enumerate() {
         let p = &positions[o];
-        state.promoted[o] = result.live[p.file] && pending.contains(&o);
+        state.promoted[o] &= result.live[p.file];
         if dense {
             for i in 0..object.symbols.len() {
                 if result.live[p.symbol + i] {
@@ -299,3 +306,6 @@ pub fn compute(
     }
     Some(state)
 }
+
+#[cfg(test)]
+mod tests;

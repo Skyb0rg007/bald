@@ -363,8 +363,11 @@ fn define_undeclared_versions(
         .collect();
     undeclared.sort_unstable();
     let mut names: Vec<&[u8]> = Vec::new();
+    let mut seen = FxHashSet::default();
     for (_, version) in undeclared {
-        if !names.contains(&version) {
+        // Keep first-global order without searching all earlier version names.
+        // Adjacent repetitions (including the one-version case) need no hash.
+        if names.last() != Some(&version) && seen.insert(version) {
             names.push(version);
         }
     }

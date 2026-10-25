@@ -47,11 +47,7 @@ impl Rows<'static> {
         // A contiguous run uses one byte per delta; its first RVA can
         // require four additional bytes. Avoid growing at the final row.
         let mut bytes = Vec::with_capacity(values.len() + 4);
-        let mut last = 0;
-        for &value in values {
-            put(&mut bytes, value - last);
-            last = value;
-        }
+        append_values(&mut bytes, values);
         Self {
             count: u32::try_from(values.len()).expect("PE table fits u32"),
             hash: hash(&bytes),
@@ -87,6 +83,13 @@ impl Rows<'_> {
 }
 fn hash(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
+}
+fn append_values(out: &mut Vec<u8>, values: &[u32]) {
+    let mut last = 0;
+    for &value in values {
+        put(out, value - last);
+        last = value;
+    }
 }
 fn put(out: &mut Vec<u8>, mut value: u32) {
     while value >= 128 {
@@ -156,33 +159,39 @@ impl Proof<'static> {
             while at < owners[kind].len() {
                 let owner = owners[kind][at].0;
                 let end = at + owners[kind][at..].partition_point(|row| row.0 == owner);
-                let rows = if at == 0 && end == owners[kind].len() {
-                    Rows::sorted(&without_roots(counts[kind], &[], end))
+                let values = if at == 0 && end == owners[kind].len() {
+                    without_roots(counts[kind], &[], end)
                 } else if at == 0 && owners[kind][end].0 == u32::MAX {
                     let mut named: Vec<u32> = owners[kind][end..].iter().map(|row| row.1).collect();
                     named.sort_unstable();
                     let values = without_roots(counts[kind], &named, end);
                     roots = Some(named);
-                    Rows::sorted(&values)
+                    values
                 } else if let Some(named) = roots.take() {
-                    Rows::sorted(&named)
+                    named
                 } else {
-                    Rows::new(owners[kind][at..end].iter().map(|row| row.1).collect())
+                    let mut values: Vec<u32> =
+                        owners[kind][at..end].iter().map(|row| row.1).collect();
+                    values.sort_unstable();
+                    values
                 };
+                let start = owner_data.len();
+                append_values(&mut owner_data, &values);
+                let count = u32::try_from(values.len()).expect("PE table fits u32");
+                drop(values);
                 owner_dir.extend_from_slice(&owner.to_le_bytes());
-                owner_dir.extend_from_slice(&rows.hash);
-                owner_dir.extend_from_slice(&rows.count.to_le_bytes());
+                owner_dir.extend_from_slice(&hash(&owner_data[start..]));
+                owner_dir.extend_from_slice(&count.to_le_bytes());
                 owner_dir.extend_from_slice(
-                    &u32::try_from(owner_data.len())
+                    &u32::try_from(start)
                         .expect("PE owner proof fits u32")
                         .to_le_bytes(),
                 );
                 owner_dir.extend_from_slice(
-                    &u32::try_from(rows.data.bytes().len())
+                    &u32::try_from(owner_data.len() - start)
                         .expect("PE owner proof fits u32")
                         .to_le_bytes(),
                 );
-                owner_data.extend_from_slice(rows.data.bytes());
                 at = end;
             }
             let blocks = counts[kind].len().div_ceil(BLOCK);

@@ -384,21 +384,22 @@ pub fn validate_section_addresses(
 /// template — with nothing else between them, or ld's "TLS sections are not
 /// adjacent". Only a script can arrange otherwise.
 pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Result<()> {
-    let placed: Vec<&OutputSection> = order
+    let placed = order
         .iter()
         .map(|section| &outsecs[section.index()])
         .filter(|s| {
             s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs != 0)
-        })
-        .collect();
+        });
     let is_tls = |s: &&OutputSection| s.flags & SHF_TLS != 0;
-    let (Some(first), Some(last)) = (
-        placed.iter().position(is_tls),
-        placed.iter().rposition(is_tls),
-    ) else {
+    let mut tail = placed.clone().skip_while(|s| !is_tls(s));
+    let Some(mut previous) = tail.next() else {
         return Ok(());
     };
-    if let Some(intruder) = placed[first..=last].iter().find(|s| !is_tls(s)) {
+    let run = tail.clone().take_while(is_tls);
+    let mut after = tail.skip_while(is_tls);
+    if let Some(intruder) = after.next()
+        && after.any(|s| is_tls(&s))
+    {
         return Err(bald_error::invalid_invocation(format!(
             "TLS sections are not adjacent: non-TLS section {} lies between them",
             String::from_utf8_lossy(&intruder.name)
@@ -406,25 +407,47 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
     }
     // Nor between them in memory: a `--section-start=.tbss=` placed apart
     // would stretch the PT_TLS template over everything in between, which
-    // GNU ld refuses the same way.
-    for pair in placed[first..=last].windows(2) {
-        let (end, next) = (pair[0].addr + pair[0].size, pair[1]);
-        if next.addr <= end.next_multiple_of(next.align.max(1)) {
-            continue;
-        }
-        if let Some(intruder) = (placed.iter())
-            .find(|s| !is_tls(s) && s.size != 0 && (end..=next.addr).contains(&s.addr))
+    // GNU ld refuses the same way. Only these unusual gaps need a list of
+    // non-TLS sections for repeated memory-overlap searches.
+    let mut memory_sections = None;
+    for next in run {
+        let end = previous.addr + previous.size;
+        if next.addr > end.next_multiple_of(next.align.max(1))
+            && let Some(intruder) =
+                tls_gap_intruder(placed.clone(), &mut memory_sections, end..=next.addr)
         {
             return Err(bald_error::invalid_invocation(format!(
                 "TLS sections are not adjacent: non-TLS section {} lies between {} and {} \
-                 in memory",
+                     in memory",
                 String::from_utf8_lossy(&intruder.name),
-                String::from_utf8_lossy(&pair[0].name),
+                String::from_utf8_lossy(&previous.name),
                 String::from_utf8_lossy(&next.name)
             )));
         }
+        previous = next;
     }
     Ok(())
+}
+
+// `placed` already excludes empty non-TLS sections. Fuse the first search
+// with building the list: an early error need not materialize the whole image.
+fn tls_gap_intruder<'a>(
+    placed: impl Iterator<Item = &'a OutputSection>,
+    cached: &mut Option<Vec<&'a OutputSection>>,
+    gap: std::ops::RangeInclusive<u64>,
+) -> Option<&'a OutputSection> {
+    if let Some(sections) = cached {
+        return sections.iter().copied().find(|s| gap.contains(&s.addr));
+    }
+    let mut sections = Vec::new();
+    for section in placed.filter(|s| s.flags & SHF_TLS == 0) {
+        if gap.contains(&section.addr) {
+            return Some(section);
+        }
+        sections.push(section);
+    }
+    *cached = Some(sections);
+    None
 }
 
 pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<TlsInfo>, u64) {

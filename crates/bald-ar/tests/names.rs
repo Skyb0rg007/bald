@@ -72,3 +72,32 @@ fn names_keep_dialect_precedence_and_do_not_cross_a_nul() {
         Some(b"dir/new\nline.o".as_slice())
     );
 }
+
+#[test]
+fn long_prefixes_and_terminators_at_vector_boundaries_match_reference() {
+    for alignment in 0..64 {
+        for end in [
+            0, 1, 7, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256, 1023, 4095,
+        ] {
+            for suffix in [
+                b"/\n".as_slice(),
+                b"\0",
+                b"\n",
+                b"/",
+                b"\0later/\n",
+                b"\nlater/\n",
+            ] {
+                let mut storage = vec![b'x'; alignment + end];
+                storage.extend_from_slice(suffix);
+                let entry = &storage[alignment..];
+                for fallback in [0, b'\n', b'/', b'x', b'\r'] {
+                    assert_eq!(
+                        long_name_end(entry, fallback),
+                        reference::long_name_end(entry, fallback),
+                        "alignment={alignment}, end={end}, suffix={suffix:?}, fallback={fallback}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -345,3 +345,75 @@ flat or higher cycles: that work already overlaps its misses. Per-symbol
 stall samples need `-c 1000003` or more on 16 threads here
 (`perf_event_max_sample_rate` is 5000); smaller periods throttle and track
 wall time instead.
+
+## Component audit: C³ survivor collection (2026-10-25)
+
+Starting at `1b7e1e96b`, C³ now retains surviving leaders in its existing
+participating-node order vector. This removes a second vector allocation and
+replaces a scan over every input node with a scan over graph participants.
+The final density/node-ID comparator still defines the same complete order.
+
+Twelve balanced A/B rounds, Rust 1.99 release profile, five-CPU Linux container:
+sparse graphs took 0.836 times baseline (95% paired interval 0.823–0.849).
+Mixed and chain cases were neutral (0.997 and 0.994); isolated zero-weight
+edges measured 1.026 (0.998–1.056). All fingerprints matched. Full samples and
+binary hashes are in `docs/perf/2026-10-25/c3.json`. These are component timings,
+not end-to-end linker claims. The existing randomized C³ reference tests,
+including saturating weights, rounded density ties and zero-size nodes, passed.
+
+A separate stable-to-unstable sort experiment was rejected: although node IDs
+make stability unnecessary for correctness, mixed graphs regressed about 5%.
+
+## Component audit: APS2 length scanning (2026-10-25)
+
+`bald-android-relocs::encoded_len` only needs integer boundaries, not decoded
+values. It now counts complete SLEB integers in eight-byte words and carries
+unfinished suffixes across word boundaries. Integers wholly within a word
+cannot overflow i64. Cross-word integers retain the ten-byte limit and signed
+tenth-byte check; long integers beginning at a word boundary use a direct
+bounded check. The final partial word resumes the original bounded reader.
+No extra allocation, unsafe code, architecture requirement, or dependency is
+introduced. The header checks and error messages are preserved.
+
+Sixteen balanced A/B rounds on CPU 0, Rust 1.99 release profile, against the
+original scan at `1b7e1e96b`:
+
+| Input | After/before time | 95% paired interval |
+|---|---:|---:|
+| short | 0.134 | 0.132–0.135 |
+| rel32 | 0.199 | 0.196–0.202 |
+| rel64 | 0.302 | 0.298–0.307 |
+| wide | 0.640 | 0.629–0.650 |
+| mixed | 0.503 | 0.493–0.513 |
+| single | 0.863 | 0.853–0.874 |
+| empty | 1.115 | 1.095–1.135 |
+
+The empty-table cost rises about one nanosecond (6 to 7 ns); all nonempty
+fixtures improve. Fixtures are built outside timers, and the driver verifies
+identical output lengths and input fingerprints. Tiny cases run a million
+iterations per sample. Full samples, binary hashes and host information are
+in `docs/perf/2026-10-25/android-scan.json`. Reproduce by freezing the `scan`
+executables from `cargo bench -p bald-android-relocs --bench scan --no-run`,
+then running `scripts/bench-components.py --suite android-scan --before DIR
+--after DIR --rounds 16 --cpu 0 --output FILE`.
+
+Tests compare results and diagnostics against an independent i128 decoder:
+mixed widths, every truncation, reservation padding, all word alignments,
+redundant encodings and all possible terminal bytes in 9–12-byte encodings.
+Both affected crates pass release-semantics tests and all-target clippy;
+formatting and the crate-size, wildcard-import and path-attribute guards pass.
+Earlier bulk scans were rejected or revised after showing regressions for
+64-bit relocations or extreme-width values. No end-to-end claim is made.
+
+## Component audit: direct DWARF name-index emission (2026-10-25)
+
+`bald-output-debug-names` now uses its entry-size preflight to reserve one
+complete output buffer and writes entries there directly. This removes the
+entry-pool allocation/copy and output growth copies. Name-list offsets reserve
+their known length, and the total name-order key permits an in-place sort.
+On a 16,384-name rich index, measured peak heap falls 10.8% and whole-process
+instructions fall 2.2%. Twelve balanced timing rounds show modest gains or
+neutral results on larger cases and 15–27% gains on tiny/empty cases; one
+system-allocator fixture regresses about 1%, with neutral bump-allocator time.
+Exact output comparisons pass. Full evidence, caveats and reproduction are in
+[the component report](perf/2026-10-25/debug-names/README.md).

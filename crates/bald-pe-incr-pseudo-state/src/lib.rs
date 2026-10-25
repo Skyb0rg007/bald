@@ -204,7 +204,9 @@ impl<'a> View<'a> {
         let payload = directory
             .checked_add(encoded.len())?
             .checked_add(providers.len())?;
-        let mut out = self.bytes.get(..directory)?.to_vec();
+        let rows = self.bytes.get(previous..)?;
+        let mut out = Vec::with_capacity(payload.checked_add(rows.len())?);
+        out.extend_from_slice(self.bytes.get(..directory)?);
         out[24..28].copy_from_slice(&u32::from(self.owned).to_le_bytes());
         out[88..96].copy_from_slice(&provider_len.to_le_bytes());
         out[28..32].copy_from_slice(&u32::try_from(aliases.len()).ok()?.to_le_bytes());
@@ -216,7 +218,7 @@ impl<'a> View<'a> {
         }
         out.extend_from_slice(&encoded);
         out.extend_from_slice(providers);
-        out.extend_from_slice(self.bytes.get(previous..)?);
+        out.extend_from_slice(rows);
         let checksum = directory_checksum(
             &out,
             payload - providers.len() + providers::View::parse(providers)?.authenticated_len(),

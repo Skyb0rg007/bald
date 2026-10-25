@@ -138,6 +138,7 @@ name = "bald-ar"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "memchr",
 ]
 
 [[package]]
@@ -3634,6 +3635,7 @@ name = "bald-layout-dyn-common"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-byte-search",
  "bald-dynamic",
  "bald-elf-hash",
  "bald-elf-types",
@@ -4324,6 +4326,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arithmetic",
+ "bald-bumpalloc",
  "bald-elf-m68k",
  "bald-elf-ppc64",
  "bald-elf-types",
@@ -8333,6 +8336,7 @@ dependencies = [
  "bald-coff",
  "bald-error",
  "bald-pe-write-types",
+ "memchr",
 ]
 
 [[package]]
@@ -8382,6 +8386,7 @@ dependencies = [
  "bald-pe-driver-lto",
  "bald-rayon",
  "hashbrown 0.15.5",
+ "memchr",
  "rustc-hash",
 ]
 
@@ -8451,6 +8456,7 @@ name = "bald-pe-guard-proof"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "bald-bumpalloc",
  "bald-cache-codec",
  "twox-hash",
 ]
@@ -9087,6 +9093,7 @@ dependencies = [
 name = "bald-pe-incr-pseudo-state"
 version = "1.0.0"
 dependencies = [
+ "bald-bumpalloc",
  "bald-pe-incr-pseudo-scopes",
  "twox-hash",
 ]
@@ -11964,13 +11971,17 @@ dependencies = [
 name = "bald-wasm-gc-graph"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-incremental-graph",
+ "bald-input-cache-state",
+ "bald-input-storage",
  "bald-relink-reuse",
  "bald-wasm-definitions",
  "bald-wasm-gc-reuse",
  "bald-wasm-object",
  "bald-wasm-resolution",
  "bald-wasm-values",
+ "tempfile",
 ]
 
 [[package]]
@@ -12447,6 +12458,9 @@ dependencies = [
 name = "bald-wasm-metadata"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
  "bald-itanium-demangle",
  "bald-msvc-demangle",
  "bald-rayon",
@@ -12456,6 +12470,7 @@ dependencies = [
  "bald-wasm-options",
  "hashbrown 0.15.5",
  "rustc-demangle",
+ "tempfile",
 ]
 
 [[package]]
@@ -12561,13 +12576,16 @@ name = "bald-wasm-partial-patch"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-bumpalloc",
  "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-compress",
+ "bald-wasm-const-expr",
  "bald-wasm-object",
  "bald-wasm-partial-types",
  "bald-wasm-values",
  "hashbrown 0.15.5",
+ "mold-mimalloc-sys",
 ]
 
 [[package]]

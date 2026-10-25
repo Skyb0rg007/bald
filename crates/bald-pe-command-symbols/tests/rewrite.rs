@@ -275,3 +275,45 @@ fn wrapper_ranks_match_the_frozen_writer_for_many_names_and_aliases() {
         }
     }
 }
+
+#[test]
+fn replacement_record_widths_preserve_inline_names_and_bigobj_padding() {
+    use rustc_hash::FxHashMap;
+    for count in [1, 3, 65] {
+        for width in [0, 1, 7, 8, 9, 255] {
+            for big in [false, true] {
+                for trailing in [false, true] {
+                    let (bytes, names) = ranked_fixture(count, 8, big, trailing, 0);
+                    let wrapped: FxHashMap<Vec<u8>, Vec<u8>> = names[..count]
+                        .iter()
+                        .enumerate()
+                        .map(|(i, name)| {
+                            let mut replacement = vec![b'x'; width];
+                            if let Some(last) = replacement.last_mut() {
+                                *last = 1 + (i % 251) as u8;
+                            }
+                            (name.as_bytes().to_vec(), replacement)
+                        })
+                        .collect();
+                    let actual = redirect::redirect_definitions(&bytes, &wrapped);
+                    assert_eq!(actual, reference::redirect_definitions(&bytes, &wrapped));
+                    // Empty replacement names keep the original emitted bytes;
+                    // the public transformer does not validate their spelling.
+                    if width == 0 {
+                        continue;
+                    }
+                    let object =
+                        CoffObject::parse("record-width.obj", actual.as_deref().unwrap()).unwrap();
+                    for (i, relocation) in object.relocs(0).enumerate() {
+                        let original = names[i * 37 % names.len()].as_bytes();
+                        let expected = wrapped.get(original).map_or(original, Vec::as_slice);
+                        assert_eq!(
+                            object.symbol_name(&object.symbols[relocation.symbol.index()]),
+                            expected
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

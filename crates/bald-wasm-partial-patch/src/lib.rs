@@ -52,28 +52,36 @@ impl Patcher<'_, '_> {
             })
             .collect();
         if let Some(gi) = global {
-            for reference in &objects[oi].global_refs[gi] {
-                if edits.iter().any(|(r, _)| r.offset == reference.start) {
-                    continue;
-                }
-                let index = if reference.kind == 6 {
-                    reference.index as usize
-                } else {
-                    objects[oi].initializer_symbol(reference)?
-                };
-                edits.push((
-                    Reloc {
-                        kind: match reference.kind {
-                            0 => 0,
-                            6 => 6,
-                            _ => 7,
+            let references = &objects[oi].global_refs[gi];
+            if references.len() >= 32
+                && references.is_sorted_by_key(|r| r.start)
+                && edits.is_sorted_by_key(|(r, _)| r.offset)
+            {
+                ordered_global_edits(&objects[oi], gi, &mut edits)?;
+            } else {
+                for reference in references {
+                    if edits.iter().any(|(r, _)| r.offset == reference.start) {
+                        continue;
+                    }
+                    let index = if reference.kind == 6 {
+                        reference.index as usize
+                    } else {
+                        objects[oi].initializer_symbol(reference)?
+                    };
+                    edits.push((
+                        Reloc {
+                            kind: match reference.kind {
+                                0 => 0,
+                                6 => 6,
+                                _ => 7,
+                            },
+                            offset: reference.start,
+                            index: index.try_into()?,
+                            addend: 0,
                         },
-                        offset: reference.start,
-                        index: index.try_into()?,
-                        addend: 0,
-                    },
-                    reference.end - reference.start,
-                ));
+                        reference.end - reference.start,
+                    ));
+                }
             }
         }
         edits.sort_by_key(|(r, _)| r.offset);
@@ -211,3 +219,50 @@ impl Patcher<'_, '_> {
 
 #[cfg(test)]
 mod tests;
+
+// Sorted references can only repeat the previous reference's start. Search the
+// immutable original edit prefix once; appended synthetic edits need no search.
+#[inline(never)]
+fn ordered_global_edits(
+    object: &Object<'_>,
+    global: usize,
+    edits: &mut Vec<(Reloc, usize)>,
+) -> Result<()> {
+    let original = edits.len();
+    let mut cursor = 0;
+    let mut previous = None;
+    for reference in &object.global_refs[global] {
+        if previous == Some(reference.start) {
+            continue;
+        }
+        previous = Some(reference.start);
+        while cursor < original && edits[cursor].0.offset < reference.start {
+            cursor += 1;
+        }
+        if cursor < original && edits[cursor].0.offset == reference.start {
+            continue;
+        }
+        let index = if reference.kind == 6 {
+            reference.index as usize
+        } else {
+            object.initializer_symbol(reference)?
+        };
+        edits.push((
+            Reloc {
+                kind: match reference.kind {
+                    0 => 0,
+                    6 => 6,
+                    _ => 7,
+                },
+                offset: reference.start,
+                index: index.try_into()?,
+                addend: 0,
+            },
+            reference.end - reference.start,
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod global_edits_tests;

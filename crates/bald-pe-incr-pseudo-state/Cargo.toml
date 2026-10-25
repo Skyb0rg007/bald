@@ -11,3 +11,10 @@ twox-hash = { workspace = true, features = ["xxhash3_128", "std"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+
+[[bench]]
+name = "pseudo_rebind"
+harness = false

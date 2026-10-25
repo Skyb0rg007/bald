@@ -111,20 +111,23 @@ pub fn long_name_end(entry: &[u8], fallback: u8) -> Option<usize> {
     if fallback == 0 {
         // Stop at the first GNU terminator or NUL. Looking for NUL first
         // would rescan the remaining GNU name table for every member.
-        return entry.iter().enumerate().find_map(|(at, &byte)| {
-            if byte == 0 {
+        return memchr::memchr2_iter(0, b'\n', entry).find_map(|at| {
+            if entry[at] == 0 {
                 Some(at)
-            } else if byte == b'\n' && at > 0 && entry[at - 1] == b'/' {
+            } else if at > 0 && entry[at - 1] == b'/' {
                 Some(at - 1)
             } else {
                 None
             }
         });
     }
-    entry
-        .windows(2)
-        .position(|word| word == b"/\n")
-        .or_else(|| entry.iter().position(|&byte| byte == fallback))
+    // Search newline candidates directly: constructing a substring finder
+    // costs more than scanning short GNU names. A bare newline retains the
+    // dialect's fallback precedence only after all /newline candidates fail.
+    memchr::memchr_iter(b'\n', entry)
+        .find(|&at| at > 0 && entry[at - 1] == b'/')
+        .map(|at| at - 1)
+        .or_else(|| memchr::memchr(fallback, entry))
 }
 
 /// A GNU member's name: "/<digits>" indexes the long-name table, whose

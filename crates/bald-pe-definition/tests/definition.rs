@@ -394,3 +394,41 @@ fn gnu_code_and_data_directives_are_validated_without_changing_sections() {
     assert!(parse_module_definition("s.def", b"CODE READ EXECUTE\n", false).is_err());
     assert!(parse_module_definition("s.def", b"DATA READ WRITE\n", false).is_err());
 }
+
+#[test]
+fn attributes_accept_only_the_exact_case_spellings_of_each_grammar() {
+    for keyword in ["NONAME", "DATA", "PRIVATE", "CONSTANT"] {
+        for mask in 0..1usize << keyword.len() {
+            let word: String = keyword
+                .bytes()
+                .enumerate()
+                .map(|(i, b)| {
+                    char::from(if mask & (1 << i) == 0 {
+                        b
+                    } else {
+                        b.to_ascii_lowercase()
+                    })
+                })
+                .collect();
+            for gnu in [false, true] {
+                for quoted in [false, true] {
+                    let spelling = if quoted {
+                        format!("\"{word}\"")
+                    } else {
+                        word.clone()
+                    };
+                    let text = format!("EXPORTS f @1 {spelling}\n");
+                    let parsed = parse_module_definition("case.def", text.as_bytes(), gnu).unwrap();
+                    let attribute = !quoted
+                        && (word == keyword || (gnu && word == keyword.to_ascii_lowercase()));
+                    let expected = if attribute {
+                        vec![format!("f,@1,{keyword}")]
+                    } else {
+                        vec!["f,@1".to_owned(), word.clone()]
+                    };
+                    assert_eq!(parsed.exports, expected, "gnu={gnu}: {text}");
+                }
+            }
+        }
+    }
+}

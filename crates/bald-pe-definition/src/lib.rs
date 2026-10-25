@@ -144,9 +144,9 @@ impl ModuleDefinition {
 }
 
 #[derive(Debug)]
-enum Token {
+enum Token<'a> {
     Word {
-        text: String,
+        text: &'a str,
         quoted: bool,
     },
     Equal,
@@ -155,7 +155,7 @@ enum Token {
     Comma,
 }
 
-impl Token {
+impl Token<'_> {
     fn word(&self) -> Option<(&str, bool)> {
         match self {
             Token::Word { text, quoted } => Some((text, *quoted)),
@@ -174,7 +174,12 @@ impl Token {
     }
 }
 
-fn lex_line(source: &str, line_number: usize, line: &str, gnu: bool) -> Result<Vec<Token>> {
+fn lex_line<'a>(
+    source: &str,
+    line_number: usize,
+    line: &'a str,
+    gnu: bool,
+) -> Result<Vec<Token<'a>>> {
     let bytes = line.as_bytes();
     let mut tokens = Vec::new();
     let mut at = 0;
@@ -207,7 +212,7 @@ fn lex_line(source: &str, line_number: usize, line: &str, gnu: bool) -> Result<V
                     bail!("{source}:{line_number}: unterminated quoted identifier");
                 }
                 tokens.push(Token::Word {
-                    text: line[start..at].to_string(),
+                    text: &line[start..at],
                     quoted: true,
                 });
                 at += 1;
@@ -221,7 +226,7 @@ fn lex_line(source: &str, line_number: usize, line: &str, gnu: bool) -> Result<V
                     at += 1;
                 }
                 tokens.push(Token::Word {
-                    text: line[start..at].to_string(),
+                    text: &line[start..at],
                     quoted: false,
                 });
             }
@@ -333,7 +338,13 @@ const STATEMENTS: [&str; 14] = [
 #[inline]
 fn is_attribute(token: &Token, keyword: &str, gnu: bool) -> bool {
     token.word().is_some_and(|(word, quoted)| {
-        !quoted && (word == keyword || (gnu && word == keyword.to_ascii_lowercase()))
+        !quoted
+            && (word == keyword
+                || (gnu
+                    && word.len() == keyword.len()
+                    && word
+                        .bytes()
+                        .eq(keyword.bytes().map(|byte| byte.to_ascii_lowercase()))))
     })
 }
 

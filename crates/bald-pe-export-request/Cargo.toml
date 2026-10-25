@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+memchr.workspace = true
 anyhow.workspace = true
 bald-args-spelling = { path = "../bald-args-spelling" }
 bald-coff = { path = "../bald-coff" }
@@ -16,3 +17,7 @@ bald-pe-write-types = { path = "../bald-pe-write-types" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "parse"
+harness = false

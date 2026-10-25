@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-binary-read = { path = "../bald-binary-read" }
+memchr = { workspace = true, default-features = false }
 
 [lints]
 workspace = true

@@ -14,3 +14,7 @@ bald-error = { path = "../bald-error" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "parse"
+harness = false

@@ -137,3 +137,59 @@ fn malformed_headers_and_payloads_match_wide_decoder() {
         }
     }
 }
+
+#[test]
+fn batched_boundaries_match_decoder_with_partial_words_and_long_integers() {
+    let values = [
+        0,
+        63,
+        -64,
+        64,
+        -65,
+        8192,
+        1 << 28,
+        1 << 49,
+        1 << 56,
+        i64::MIN,
+        i64::MAX,
+    ];
+    for rela in [false, true] {
+        for count in [3, 4, 8, 9, 17, 32] {
+            for rotation in 0..values.len() {
+                let mut frame = b"APS2".to_vec();
+                for n in [count, 0, count, if rela { 8 } else { 0 }] {
+                    write_sleb128(&mut frame, n);
+                }
+                for field in 0..count as usize * if rela { 3 } else { 2 } {
+                    write_sleb128(&mut frame, values[(field + rotation) % values.len()]);
+                }
+                for end in 0..=frame.len() {
+                    compare(&frame[..end], rela);
+                }
+                frame.extend([0; 32]);
+                compare(&frame, rela);
+            }
+        }
+    }
+}
+
+#[test]
+fn batched_overflow_and_sign_checks_match_decoder_at_every_word_alignment() {
+    for rela in [false, true] {
+        for prefix in 0..16 {
+            for width in 9..=12 {
+                for terminal in 0..=255 {
+                    let mut frame = b"APS2".to_vec();
+                    for n in [32, 0, 32, if rela { 8 } else { 0 }] {
+                        write_sleb128(&mut frame, n);
+                    }
+                    frame.extend(std::iter::repeat_n(0, prefix));
+                    frame.extend(std::iter::repeat_n(0x80, width - 1));
+                    frame.push(terminal);
+                    frame.extend([0; 128]);
+                    compare(&frame, rela);
+                }
+            }
+        }
+    }
+}

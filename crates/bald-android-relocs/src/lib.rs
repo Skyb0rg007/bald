@@ -55,23 +55,29 @@ fn skip_sleb(bytes: &[u8], cursor: &mut usize) -> Result<()> {
             *cursor += (ends.trailing_zeros() / 8 + 1) as usize;
             return Ok(());
         }
-        *cursor += 8;
-        let ninth = *bytes
-            .get(*cursor)
-            .context("truncated APS2 relocation table")?;
-        *cursor += 1;
-        if ninth & 0x80 == 0 {
-            return Ok(());
-        }
-        let tenth = *bytes
-            .get(*cursor)
-            .context("truncated APS2 relocation table")?;
-        *cursor += 1;
-        ensure!(tenth == 0 || tenth == 0x7f, "overflowing APS2 integer");
-        return Ok(());
+        return skip_long_sleb(bytes, cursor);
     }
     // Near the slice end, retain the bounded reader's exact diagnostics.
     read_sleb(bytes, cursor).map(|_| ())
+}
+
+// The first eight bytes are known continuation bytes.
+#[inline]
+fn skip_long_sleb(bytes: &[u8], cursor: &mut usize) -> Result<()> {
+    *cursor += 8;
+    let ninth = *bytes
+        .get(*cursor)
+        .context("truncated APS2 relocation table")?;
+    *cursor += 1;
+    if ninth & 0x80 == 0 {
+        return Ok(());
+    }
+    let tenth = *bytes
+        .get(*cursor)
+        .context("truncated APS2 relocation table")?;
+    *cursor += 1;
+    ensure!(tenth == 0 || tenth == 0x7f, "overflowing APS2 integer");
+    Ok(())
 }
 
 fn word(bytes: &[u8], at: usize, width: usize) -> u64 {
@@ -137,12 +143,48 @@ pub fn encoded_len(bytes: &[u8], rela: bool) -> Result<usize> {
         count >= 0 && count as usize <= bytes.len(),
         "invalid APS2 relocation count"
     );
-    for _ in 0..count {
-        skip_sleb(bytes, &mut cursor)?;
-        skip_sleb(bytes, &mut cursor)?;
-        if rela {
-            skip_sleb(bytes, &mut cursor)?;
+    let mut fields = (count as usize)
+        .checked_mul(if rela { 3 } else { 2 })
+        .context("invalid APS2 relocation count")?;
+    let mut pending = 0usize;
+    while fields >= 8 {
+        let Some(word) = bytes[cursor..].first_chunk::<8>() else {
+            break;
+        };
+        let ends = !u64::from_le_bytes(*word) & 0x8080_8080_8080_8080;
+        if ends != 0 {
+            if pending != 0 {
+                let length = pending + (ends.trailing_zeros() / 8 + 1) as usize;
+                ensure!(length <= 10, "overflowing APS2 integer");
+                if length == 10 {
+                    let terminal = word[9 - pending];
+                    ensure!(
+                        terminal == 0 || terminal == 0x7f,
+                        "overflowing APS2 integer"
+                    );
+                }
+            }
+            // Every integer wholly inside this word fits in i64. Count
+            // byte lanes, and carry the unfinished suffix into the next word.
+            fields -= ((ends >> 7).wrapping_mul(0x0101_0101_0101_0101) >> 56) as usize;
+            pending = (ends.leading_zeros() / 8) as usize;
+        } else if pending == 0 {
+            // At a boundary, consume a long integer directly instead of
+            // carrying it through another word. This also checks its sign.
+            skip_long_sleb(bytes, &mut cursor)?;
+            fields -= 1;
+            continue;
+        } else {
+            pending += 8;
+            ensure!(pending < 10, "overflowing APS2 integer");
         }
+        cursor += 8;
+    }
+    // Resume the bounded reader at the unfinished integer's start, including
+    // when a truncated final word stopped the bulk scan.
+    cursor -= pending;
+    for _ in 0..fields {
+        skip_sleb(bytes, &mut cursor)?;
     }
     Ok(cursor)
 }
