@@ -63,11 +63,15 @@ pub fn zlib(data: &[u8], level: u8) -> Vec<u8> {
 
 /// A zstd stream of `data`: one frame per shard, at ruzstd's fastest level.
 pub fn zstd(data: &[u8]) -> Vec<u8> {
-    let frames: Vec<Vec<u8>> = if data.is_empty() {
-        vec![compress_frame(data)]
-    } else {
-        data.par_chunks(SHARD).map(compress_frame).collect()
-    };
+    // A single frame already owns the final stream. Return its allocation
+    // directly instead of scheduling shards and copying it through concat.
+    if data.len() <= SHARD {
+        let mut frame = compress_frame(data);
+        // Match concat's exact retained capacity without a second buffer.
+        frame.shrink_to_fit();
+        return frame;
+    }
+    let frames: Vec<Vec<u8>> = data.par_chunks(SHARD).map(compress_frame).collect();
     frames.concat()
 }
 
@@ -178,9 +182,18 @@ mod tests {
     #[test]
     fn zstd_round_trips_across_frames() {
         use std::io::Read as _;
-        for len in [0, 1, 1000, SHARD, 2 * SHARD + 7] {
+        for len in [0, 1, 1000, SHARD - 1, SHARD, SHARD + 1, 2 * SHARD + 7] {
             let data = sample(len);
             let stream = zstd(&data);
+            let expected = if data.is_empty() {
+                compress_frame(&data)
+            } else {
+                data.chunks(SHARD)
+                    .map(compress_frame)
+                    .collect::<Vec<_>>()
+                    .concat()
+            };
+            assert_eq!(stream, expected, "len {len}");
             let mut source = &stream[..];
             let mut decoded = Vec::new();
             while !source.is_empty() {
