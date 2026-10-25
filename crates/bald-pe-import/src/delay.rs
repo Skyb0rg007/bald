@@ -3,7 +3,6 @@ mod arm64;
 use super::{Needed, group};
 use anyhow::{Context, Result, ensure};
 use rustc_hash::FxHashMap;
-
 pub struct Plan {
     pub arm64: bool,
     /// PE32: four-byte slots, absolute operands, no unwind data.
@@ -27,11 +26,9 @@ pub struct Dll {
     imports: Vec<Import>,
 }
 struct Import {
-    needed: Needed,
-    name_off: u64,
+    entry: super::ImportPlan,
     thunk: u64,
 }
-
 pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
     let word = if i386 { 4 } else { 8 };
     let groups = group(needed);
@@ -78,8 +75,12 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
             load_thunks.insert(needed.symbol.clone(), thunk);
             text_size += 12;
             entries.push(Import {
-                needed: needed.clone(),
-                name_off,
+                entry: super::ImportPlan {
+                    name: needed.name.clone(),
+                    hint: needed.hint,
+                    by_ordinal: needed.by_ordinal,
+                    hint_name_off: name_off,
+                },
                 thunk,
             });
         }
@@ -120,7 +121,6 @@ pub struct CodeChunks {
     pub text: Vec<(u64, u64)>,
     pub pdata: Vec<(u64, u64)>,
 }
-
 impl Plan {
     pub fn code_chunks(&self) -> CodeChunks {
         let resolver = if self.arm64 {
@@ -159,8 +159,8 @@ impl Plan {
                 format!("__tailMerge_{}", dll.name.to_ascii_lowercase()),
                 dll.resolver,
             ));
-            for import in dll.imports.iter().filter(|i| !i.needed.by_ordinal) {
-                out.push((format!("__imp___load_{}", import.needed.name), import.thunk));
+            for import in dll.imports.iter().filter(|i| !i.entry.by_ordinal) {
+                out.push((format!("__imp___load_{}", import.entry.name), import.thunk));
             }
         }
         out
@@ -278,14 +278,14 @@ pub fn write(
                 .copy_from_slice(&ptr.to_le_bytes()[..word]);
             // IMAGE_REL_BASED_HIGHLOW, or DIR64.
             base_relocations.push((writable_rva + slot, if plan.i386 { 3 } else { 10 }));
-            let lookup = if import.needed.by_ordinal {
-                1u64 << (word * 8 - 1) | u64::from(import.needed.hint)
+            let lookup = if import.entry.by_ordinal {
+                1u64 << (word * 8 - 1) | u64::from(import.entry.hint)
             } else {
-                let at = import.name_off as usize;
-                data[at..at + 2].copy_from_slice(&import.needed.hint.to_le_bytes());
-                data[at + 2..at + 2 + import.needed.name.len()]
-                    .copy_from_slice(import.needed.name.as_bytes());
-                data_rva + import.name_off
+                let at = import.entry.hint_name_off as usize;
+                data[at..at + 2].copy_from_slice(&import.entry.hint.to_le_bytes());
+                data[at + 2..at + 2 + import.entry.name.len()]
+                    .copy_from_slice(import.entry.name.as_bytes());
+                data_rva + import.entry.hint_name_off
             };
             let int = dll.int as usize + i * word;
             data[int..int + word].copy_from_slice(&lookup.to_le_bytes()[..word]);
