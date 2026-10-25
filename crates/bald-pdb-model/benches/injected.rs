@@ -1,5 +1,5 @@
 //! Full injected-source construction; fixtures and fingerprints are untimed.
-use bald_pdb_model::injected::add;
+use bald_pdb_model::injected::{add, virtual_name};
 use rustc_hash::FxHashMap;
 use std::{hint::black_box, time::Instant};
 
@@ -10,22 +10,34 @@ fn main() {
     let (count, size) = match case {
         "none" => (0, 0),
         "many" => (64, 4096),
+        _ if case.starts_with("paths-") => (64, 0),
         _ => (1, case.parse::<usize>().unwrap()),
     };
     let sources: Vec<_> = (0..count)
         .map(|i| {
             (
-                format!("view_{i}.natvis"),
+                if let Some(length) = case.strip_prefix("paths-") {
+                    format!(
+                        "{}VIEW_{i}.Natvis",
+                        "Directory/".repeat(length.parse::<usize>().unwrap().div_ceil(10))
+                    )
+                } else {
+                    format!("view_{i}.natvis")
+                },
                 (0..size)
                     .map(|j| ((j * 73 + j / 256 + i * 11) % 256) as u8)
                     .collect(),
             )
         })
         .collect();
-    let names: FxHashMap<_, _> = sources
+    let keys: Vec<_> = sources
+        .iter()
+        .flat_map(|(name, _)| [name.clone(), virtual_name(name)])
+        .collect();
+    let names: FxHashMap<_, _> = keys
         .iter()
         .enumerate()
-        .map(|(i, (name, _))| (name.as_str(), i as u32))
+        .map(|(i, name)| (name.as_str(), i as u32))
         .collect();
     let run = || {
         let mut streams = vec![Vec::new(); 7];
