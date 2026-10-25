@@ -262,17 +262,10 @@ impl MachoObject<'_> {
     /// compatibility is within one OS family, never across Apple OSes.
     pub fn validate_platform(&self, expected: u32) -> Result<()> {
         let found = u32::from(self.platform);
-        let family = |platform| match platform {
-            7 => 2,
-            8 => 3,
-            9 => 4,
-            other => other,
-        };
         if found == 0
             || expected == 0
             || found == expected
-            || (self.cputype == bald_macho_types::CPU_TYPE_X86_64
-                && family(found) == family(expected))
+            || bald_macho_read::supports_platform(self.data, expected)?
         {
             return Ok(());
         }

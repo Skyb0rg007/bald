@@ -4,6 +4,33 @@ use anyhow::{Context, Result, bail};
 
 use bald_macho_types::{LoadCommand, MH_MAGIC_64, MachHeader64};
 
+/// A zippered object can name both macOS and Mac Catalyst. Check every
+/// version command rather than treating the last one as its only platform.
+pub fn supports_platform(data: &[u8], expected: u32) -> Result<bool> {
+    let header: MachHeader64 = read_at(data, 0, "Mach-O header")?;
+    let simulator = header.cputype == bald_macho_types::CPU_TYPE_X86_64;
+    let family = |platform| match platform {
+        7 => 2,
+        8 => 3,
+        9 => 4,
+        other => other,
+    };
+    for (_, command, bytes) in command_iter(data, &header)? {
+        let found = match command.cmd {
+            bald_macho_types::LC_BUILD_VERSION => read_at::<u32>(bytes, 8, "platform")?,
+            0x24 => 1,
+            0x25 => 2,
+            0x2f => 3,
+            0x30 => 4,
+            _ => continue,
+        };
+        if found == expected || (simulator && family(found) == family(expected)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Validate the complete declared command table before reading any command
 /// payload. The returned prefix includes the header and ends at sizeofcmds.
 pub fn load_commands<'a>(data: &'a [u8], header: &MachHeader64) -> Result<&'a [u8]> {

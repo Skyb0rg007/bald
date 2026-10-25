@@ -97,3 +97,23 @@ fn partial_data_in_code_entries_are_rejected() {
     bytes.extend_from_slice(&[0; 7]);
     assert!(parse_bytes("partial-data-in-code".into(), &bytes).is_err());
 }
+
+#[test]
+fn zippered_objects_accept_each_declared_platform_in_either_order() {
+    for platforms in [[1u32, 6], [6, 1], [2, 6]] {
+        let mut bytes = header(2, 48);
+        for platform in platforms {
+            for word in [bald_macho_types::LC_BUILD_VERSION, 24, platform, 0, 0, 0] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+        let object = parse_bytes("zippered.o".into(), &bytes).unwrap();
+        for expected in [1, 2, 3, 6, 7] {
+            assert_eq!(
+                object.validate_platform(expected).is_ok(),
+                platforms.contains(&expected),
+                "{platforms:?} for target {expected}"
+            );
+        }
+    }
+}
