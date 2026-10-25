@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-macho-graph-key = { path = "../bald-macho-graph-key" }
 bald-macho-live-state = { path = "../bald-macho-live-state" }
 bald-macho-symbol-plan = { path = "../bald-macho-symbol-plan" }

@@ -1,6 +1,7 @@
 //! Shell-style symbol-name patterns, as version scripts, dynamic lists and
 //! linker scripts spell them: `*`, `?` and `[...]` classes.
 
+pub mod bytes;
 pub mod set;
 
 /// A symbol-name pattern from a `global:`/`local:` list.
@@ -161,7 +162,11 @@ impl StarGlob {
 /// Match one pattern string without building a [`Pattern`]: a name with no
 /// metacharacter compares directly, anything else runs the glob matcher.
 pub fn matches_glob(pattern: &str, name: &[u8]) -> bool {
-    let pattern = pattern.as_bytes();
+    matches_glob_bytes(pattern.as_bytes(), name)
+}
+
+/// Match a byte-oriented pattern without UTF-8 conversion.
+pub fn matches_glob_bytes(pattern: &[u8], name: &[u8]) -> bool {
     if pattern
         .iter()
         .any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\'))

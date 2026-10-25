@@ -62,7 +62,15 @@ fn file_lists_accumulate_with_files_and_individual_requests() {
             } else {
                 ["_foo", "_bar"]
             };
-            assert_eq!(names, ["_first", middle[0], middle[1], "_last"]);
+            assert_eq!(
+                names.iter().map(|name| name.as_bytes()).collect::<Vec<_>>(),
+                [
+                    b"_first".as_slice(),
+                    middle[0].as_bytes(),
+                    middle[1].as_bytes(),
+                    b"_last"
+                ]
+            );
         }
         let state = parse(&[file, empty.to_str().unwrap()]);
         assert_eq!(

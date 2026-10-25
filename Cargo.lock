@@ -275,6 +275,9 @@ dependencies = [
 [[package]]
 name = "bald-args-macho"
 version = "1.0.0"
+dependencies = [
+ "bald-symbol-pattern",
+]
 
 [[package]]
 name = "bald-args-package-metadata"
@@ -347,6 +350,7 @@ dependencies = [
  "bald-args-state",
  "bald-args-values",
  "bald-lld-lto-options",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -5086,6 +5090,7 @@ dependencies = [
  "bald-name-table",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-symbol-pattern",
  "hashbrown 0.15.5",
  "rustc-hash",
 ]
@@ -5245,6 +5250,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-types",
  "bald-rayon",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -5324,6 +5330,7 @@ dependencies = [
  "bald-macho-write",
  "bald-rayon",
  "bald-sha256",
+ "bald-symbol-pattern",
  "bytemuck",
  "rustc-hash",
 ]
@@ -5536,6 +5543,7 @@ dependencies = [
  "bald-macho-incr-place",
  "bald-macho-incr-refs",
  "bald-macho-incr-state",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -5597,6 +5605,7 @@ dependencies = [
  "bald-macho-write",
  "bald-rayon",
  "bald-sha256",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -5612,6 +5621,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-types",
  "bald-rayon",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -5668,6 +5678,7 @@ dependencies = [
  "bald-macho-types",
  "bald-rayon",
  "bald-relink-reason",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -5832,6 +5843,7 @@ dependencies = [
  "bald-macho-thunks",
  "bald-macho-types",
  "bald-process-lifetime",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -5863,6 +5875,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-types",
  "bald-macho-unwind",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -6076,6 +6089,7 @@ dependencies = [
  "bald-macho-why-live",
  "bald-rayon",
  "bald-relink-reuse",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -6107,6 +6121,7 @@ dependencies = [
  "bald-macho-types",
  "bald-ragged-table",
  "bald-relink-reuse",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -6321,6 +6336,7 @@ dependencies = [
  "bald-macho-types",
  "bald-name-table",
  "bald-rayon",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 

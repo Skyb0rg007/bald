@@ -1,4 +1,5 @@
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
+use bald_symbol_pattern::bytes::BytePattern;
 mod atoms;
 mod sections;
 use bald_macho_symbol_plan as symbols;
@@ -57,8 +58,8 @@ pub struct PrepareOptions<'a> {
     pub header: &'a bald_macho_core::HeaderOptions,
     /// `-u`: names that must be defined, by an object or a dylib.
     pub undefined: &'a [String],
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub exported: Option<&'a [BytePattern]>,
+    pub unexported: Option<&'a [BytePattern]>,
     /// `-static`: an executable may load no dylib.
     pub static_executable: bool,
     pub aliases: &'a [(String, String)],

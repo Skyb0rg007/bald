@@ -3,6 +3,7 @@
 use bald_macho_core::matches_symbol_pattern;
 use bald_macho_names::{NameId, NameTable};
 use bald_macho_types::{N_EXT, N_PEXT, N_SECT, Nlist64};
+use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::FxHashSet;
 
 #[derive(Clone, Copy)]
@@ -40,15 +41,15 @@ pub struct Visibility<'a> {
     pub local: bool,
     pub discard_locals: bool,
     pub local_symbols: Option<(bool, &'a [String])>,
-    pub exported: Option<&'a [String]>,
-    pub unexported: Option<&'a [String]>,
+    pub exported: Option<&'a [BytePattern]>,
+    pub unexported: Option<&'a [BytePattern]>,
 }
 
 #[inline]
 pub fn is_exported(
     name: &[u8],
-    exported: Option<&[String]>,
-    unexported: Option<&[String]>,
+    exported: Option<&[BytePattern]>,
+    unexported: Option<&[BytePattern]>,
 ) -> bool {
     unexported.is_none_or(|patterns| !matches_symbol_pattern(name, patterns))
         && exported.is_none_or(|patterns| matches_symbol_pattern(name, patterns))
