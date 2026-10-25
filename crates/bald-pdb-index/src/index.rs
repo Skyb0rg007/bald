@@ -88,16 +88,72 @@ fn compare_folded(a: &[u8], b: &[u8]) -> Ordering {
         .cmp(b_tail.iter().map(u8::to_ascii_lowercase))
 }
 
+#[inline]
+fn compare_hash_records(
+    (ha, a, aa): &(u32, &Entry<'_>, bool),
+    (hb, b, ba): &(u32, &Entry<'_>, bool),
+) -> Ordering {
+    ha.cmp(hb)
+        .then_with(|| compare(a.name, b.name, *aa && *ba))
+        .then(a.offset.cmp(&b.offset))
+}
+
+fn sort_hash_records(order: &mut [(u32, &Entry<'_>, bool)]) {
+    if order.len() < 16_384 || rayon::current_num_threads() != 1 {
+        order.par_sort_unstable_by(compare_hash_records);
+        return;
+    }
+    // Preserve the comparison sort's linear behavior on monotonic input.
+    if order.is_sorted_by(|a, b| compare_hash_records(a, b).is_le()) {
+        return;
+    }
+    if order.is_sorted_by(|a, b| compare_hash_records(a, b).is_ge()) {
+        order.reverse();
+        return;
+    }
+    // GSI's fixed bucket domain lets us partition in linear time, in place,
+    // before independently sorting names within each bucket.
+    let mut ends = vec![0usize; 4096];
+    for &(bucket, _, _) in order.iter() {
+        ends[bucket as usize] += 1;
+    }
+    let mut next = Vec::with_capacity(4096);
+    let mut total = 0;
+    for end in &mut ends {
+        next.push(total);
+        total += *end;
+        *end = total;
+    }
+    for bucket in 0..4096 {
+        while next[bucket] < ends[bucket] {
+            let at = next[bucket];
+            let actual = order[at].0 as usize;
+            if actual == bucket {
+                next[bucket] += 1;
+            } else {
+                order.swap(at, next[actual]);
+                next[actual] += 1;
+            }
+        }
+    }
+    let large = order.len() / 8;
+    order
+        .par_chunk_by_mut(|a, b| a.0 == b.0)
+        .for_each(|bucket| {
+            if bucket.len() > large {
+                bucket.par_sort_unstable_by(compare_hash_records);
+            } else {
+                bucket.sort_unstable_by(compare_hash_records);
+            }
+        });
+}
+
 pub fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
     let mut order: Vec<_> = entries
         .par_iter()
         .map(|e| (hash_string_v1(e.name) % 4096, e, e.name.is_ascii()))
         .collect();
-    order.par_sort_unstable_by(|(ha, a, aa), (hb, b, ba)| {
-        ha.cmp(hb)
-            .then_with(|| compare(a.name, b.name, *aa && *ba))
-            .then(a.offset.cmp(&b.offset))
-    });
+    sort_hash_records(&mut order);
     let mut bitmap = [0u32; 129]; // 4096 buckets and the reserved free-chain bit
     let mut buckets = Vec::new();
     // The fixed header/bitmap and at most one start per occupied bucket

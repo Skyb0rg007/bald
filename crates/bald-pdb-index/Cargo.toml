@@ -24,3 +24,7 @@ workspace = true
 [[bench]]
 name = "compare"
 harness = false
+
+[[bench]]
+name = "hash_stream"
+harness = false
