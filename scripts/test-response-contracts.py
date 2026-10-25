@@ -43,6 +43,7 @@ def main():
                                    ('quoted', '"' + a + '\0suffix" ' + b), ('trailing', a + '\0'),
                                    ('leading', '\0 ' + a), ('empty', '\0'), ('quoted-empty', '"\0" ' + a),
                                    ('control', a + ' ' + b),
+                                   ('empty-option-value', '--rpath \"\0suffix\" ' + a),
                                    ('invalid-tail', a + '\0\udcff'),
                                    ('invalid-quoted-tail', '"' + a + '\0\udcff" ' + b),
                                    ('invalid-tail-option', a + '\0\udcff /out:bad')]:
