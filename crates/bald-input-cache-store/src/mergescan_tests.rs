@@ -1,18 +1,6 @@
 use super::*;
 
 #[test]
-fn cache_layout_rejects_overflow_and_out_of_plan_writes() {
-    let mut layout = CacheLayout::new(usize::MAX);
-    assert!(layout.take(1).is_err());
-
-    let mut layout = CacheLayout::new(usize::MAX - 3);
-    assert!(layout.align(8).is_err());
-
-    let mut bytes = [0u8; 4];
-    assert!(cache_range_mut(&mut bytes, 3, 2).is_err());
-}
-
-#[test]
 fn failed_cache_replacement_removes_its_temporary() {
     let directory = std::env::temp_dir().join(format!(
         "bald-cache-replace-{}-{:?}",

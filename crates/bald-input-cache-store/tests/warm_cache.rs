@@ -301,3 +301,83 @@ fn racy_mapped_inputs_keep_the_digest_of_the_foreground_read() {
         );
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn immutable_reads_keep_original_hashes_and_mutable_reads_reject_later_generations() {
+    use std::os::unix::fs::FileExt as _;
+    for stable in [false, true] {
+        for racy in [false, true] {
+            let links = Links::new(&format!("owned-note-{stable}-{racy}"));
+            let input = links.0.join("input.o");
+            let original = vec![7; 32];
+            std::fs::write(&input, &original).unwrap();
+            let file = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(&input)
+                .unwrap();
+            let metadata = file.metadata().unwrap();
+            // SAFETY: the file stays open and is never truncated.
+            let mapped = unsafe { memmap2::Mmap::map(&file).unwrap() };
+            {
+                let storage = LinkStorage::new();
+                let mode = CacheMode::Path(links.0.join("cache/out.bald-cache"));
+                let session =
+                    open_for_output(&storage, &mode, &links.0.join("out"), 7, 8, 0, false);
+                let handles = CacheHandles::new(session.as_ref());
+                let private = storage.retain(original.clone());
+                let mapped = storage.retain(mapped);
+                let source = bald_input_note::Bytes::new(
+                    if stable {
+                        private.as_slice()
+                    } else {
+                        mapped.as_ref()
+                    },
+                    stable,
+                );
+                bald_input_cache_state::note_input_with_size(
+                    handles.recorder(),
+                    input.to_str().unwrap(),
+                    source,
+                    32,
+                    bald_input_name::note_time(&metadata),
+                    racy,
+                    None,
+                );
+                let notes = handles.recorder().read().recorded_inputs();
+                assert_eq!(notes[0].content_hash.is_some(), racy && !stable);
+                file.write_all_at(&[9; 32], 0).unwrap();
+                file.set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(1))
+                    .unwrap();
+                let finalized = finish_recording(handles.commit(), Vec::new()).unwrap();
+                persist_best_effort(finalized, true);
+                finalize_output_best_effort(handles.commit());
+            }
+            links.link(|handles| {
+                let loaded = handles.recorder().read().loaded().unwrap();
+                let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
+                    .unwrap()
+                    .cursor;
+                let note = notes.next_note().unwrap();
+                let expected = if stable || racy {
+                    bald_input_fingerprint::probe_hash(&original)
+                } else {
+                    0
+                };
+                assert_eq!(note.content_hash, expected);
+                assert!(
+                    !matches!(
+                        bald_fast_relink_cache::foreign_relink(
+                            handles.recorder().read(),
+                            &Vec::new,
+                            None
+                        ),
+                        bald_fast_relink_plan::ForeignVerdict::Null(_)
+                    ),
+                    "later bytes cannot null-link the old output"
+                );
+            });
+        }
+    }
+}

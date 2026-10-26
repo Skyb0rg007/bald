@@ -717,6 +717,12 @@ fn write_inner(
         shoff + shnum * shdr_size(layout.target.arch)
     };
     let compare_reused = bald_output_compare_policy::enabled(total_size as usize, reused);
+    bald_output_content::prepare_input_hashes(
+        cache,
+        files,
+        &jobs,
+        !compare_reused && !streaming_write,
+    );
     let unwind = bald_output_record_copy::coverage::unwind_plan(layout, compare_reused)?;
     let preserved_unwind = unwind.is_some();
     let upfront = if compare_reused {

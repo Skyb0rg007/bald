@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-refresh = { path = "../bald-input-cache-refresh" }
+bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-execution = { path = "../bald-execution" }
 bald-chroot = { path = "../bald-chroot" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
@@ -24,6 +26,10 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-types = { path = "../bald-input-types" }
 
 [dev-dependencies]
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-note = { path = "../bald-input-note" }
+bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
+
 bald-env = { path = "../bald-env" }
 bald-input-storage = { path = "../bald-input-storage" }
 

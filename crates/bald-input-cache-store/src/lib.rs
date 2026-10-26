@@ -21,45 +21,10 @@ use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_c
 use bald_input_name::NoteTime;
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-struct CacheLayout(usize);
-
-impl CacheLayout {
-    fn new(offset: usize) -> Self {
-        Self(offset)
-    }
-
-    fn position(&self) -> usize {
-        self.0
-    }
-
-    fn take(&mut self, len: usize) -> std::io::Result<usize> {
-        let start = self.0;
-        self.0 = start
-            .checked_add(len)
-            .ok_or_else(|| std::io::Error::other("cache layout size overflow"))?;
-        Ok(start)
-    }
-
-    fn align(&mut self, alignment: usize) -> std::io::Result<()> {
-        debug_assert!(alignment.is_power_of_two());
-        let mask = alignment - 1;
-        self.0 = self
-            .0
-            .checked_add(mask)
-            .ok_or_else(|| std::io::Error::other("cache layout alignment overflow"))?
-            & !mask;
-        Ok(())
-    }
-}
-
-fn cache_range_mut(data: &mut [u8], offset: usize, len: usize) -> std::io::Result<&mut [u8]> {
-    let end = offset
-        .checked_add(len)
-        .ok_or_else(|| std::io::Error::other("cache write range overflow"))?;
-    data.get_mut(offset..end)
-        .ok_or_else(|| std::io::Error::other("cache write range exceeds planned buffer"))
-}
+use std::sync::atomic::{AtomicBool, Ordering};
+mod parallel;
+use bald_input_cache_types::layout::{CacheLayout, cache_range_mut};
+use parallel::parallel_map;
 
 /// Settle a full link's output and note its identity while the build system
 /// still waits on the link. Once released, the build may rewrite the output
@@ -505,6 +470,10 @@ fn try_persist(
     layout.take(paths_len)?;
     layout.align(align_of::<GsymMeta>())?;
     let archives = bald_elf_archive_patch::ArchiveInputs::new(&notes, &records);
+    let memo = bald_input_cache_types::note_hash::HashMemo::new(&notes, FOREGROUND_HASH_LIMIT);
+    let refresh = stored
+        .filter(|_| !incremental && !has_dynsym)
+        .and_then(|l| bald_input_cache_refresh::Refresh::new(l, eff_args, symtab_off));
     let size_relocations = AtomicBool::new(false);
     let threads = std::thread::available_parallelism()
         .map_or(1, usize::from)
@@ -517,60 +486,77 @@ fn try_persist(
             if r.data.starts_with(b"!<arch>\n") || r.data.starts_with(b"!<thin>\n") {
                 return Ok(archives.record_blob(r));
             }
-            let mut placed = Vec::new();
-            for job in r.jobs.iter() {
-                let index = job.section.index();
-                if placed.len() <= index {
-                    placed.resize(index + 1, false);
-                }
-                placed[index] = true;
-            }
-            let placed = |i: usize| placed.get(i) == Some(&true);
-            let Some(fingerprint) =
-                fingerprint_for_cache(archives.stable_data(r), incremental, &placed, &r.opaque)
-            else {
-                if bald_input_fingerprint::size_dependencies(r.data) != Some(false) {
-                    size_relocations.store(true, Ordering::Relaxed);
-                }
-                return Ok(None);
+            let hash = memo.prepare(r.path, r.data, r.size, (r.mtime_ns, r.stamp));
+            let blob = if let Some(blob) = refresh
+                .as_ref()
+                .and_then(|f| f.record(r, hash.map(|h| h.1)))
+            {
+                blob
+            } else {
+                let fresh = || -> std::io::Result<Option<Vec<u8>>> {
+                    let mut placed = Vec::new();
+                    for job in r.jobs.iter() {
+                        let index = job.section.index();
+                        if placed.len() <= index {
+                            placed.resize(index + 1, false);
+                        }
+                        placed[index] = true;
+                    }
+                    let placed = |i: usize| placed.get(i) == Some(&true);
+                    let Some(fingerprint) = fingerprint_for_cache(
+                        archives.stable_data(r),
+                        incremental,
+                        &placed,
+                        &r.opaque,
+                    ) else {
+                        if bald_input_fingerprint::size_dependencies(r.data) != Some(false) {
+                            size_relocations.store(true, Ordering::Relaxed);
+                        }
+                        return Ok(None);
+                    };
+                    if fingerprint.size_relocations {
+                        size_relocations.store(true, Ordering::Relaxed);
+                    }
+                    let Some(plan) = PatchBlobPlan::new(PatchBlobInputs {
+                        fingerprint: &fingerprint,
+                        jobs: &r.jobs,
+                        deletions: &r.deletions,
+                        symtab_slots: &r.sym_slots,
+                        dynsym_slots: &r.dynsym_slots,
+                        fde_slots: &r.fde_slots,
+                        incremental,
+                        data: r.data,
+                        has_dynsym,
+                        symtab_off,
+                        dynsym_off,
+                    }) else {
+                        // Unencodable patch geometry must not disable parse/null reuse.
+                        return Ok(None);
+                    };
+                    let mut blob = vec![0; plan.encoded_len()];
+                    plan.encode_into(&mut blob).ok_or_else(|| {
+                        std::io::Error::other("patch cache write diverged from its plan")
+                    })?;
+                    Ok(Some(blob))
+                };
+                let Some(blob) = fresh()? else {
+                    return Ok(None);
+                };
+                blob
             };
-            if fingerprint.size_relocations {
-                size_relocations.store(true, Ordering::Relaxed);
-            }
-            let Some(plan) = PatchBlobPlan::new(PatchBlobInputs {
-                fingerprint: &fingerprint,
-                jobs: &r.jobs,
-                deletions: &r.deletions,
-                symtab_slots: &r.sym_slots,
-                dynsym_slots: &r.dynsym_slots,
-                fde_slots: &r.fde_slots,
-                incremental,
-                data: r.data,
-                has_dynsym,
-                symtab_off,
-                dynsym_off,
-            }) else {
-                // Unencodable patch geometry must not disable parse/null reuse.
-                return Ok(None);
-            };
-            let mut blob = vec![0; plan.encoded_len()];
-            plan.encode_into(&mut blob)
-                .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
-            // Recheck the live mapping against the link's times. Racy records
-            // carry an inverted stamp; neither stamp permits a later rewrite.
-            let size = notes
-                .binary_search_by_key(&r.path, |n| n.path.as_str())
-                .map_or(r.size, |i| notes[i].size);
-            let unmoved = time_now(source_path(read, r.path), size).is_some_and(|now| {
-                now.mtime_ns == r.mtime_ns && (now.stamp == r.stamp || now.stamp == !r.stamp)
-            }) || bald_input_cache_io::vanished(source_path(read, r.path));
+            let size = memo.source_size(r.path, r.size);
+            let unmoved = memo.validate(
+                hash,
+                (r.mtime_ns, r.stamp),
+                time_now(source_path(read, r.path), size),
+                || bald_input_cache_io::vanished(source_path(read, r.path)),
+            );
             Ok((unmoved && archives.stable_data(r).len() == r.data.len()).then_some(blob))
         },
     )
     .into_iter()
     .collect::<std::io::Result<Vec<_>>>()?;
-    // Recheck identities at publication, including retained digests. Build
-    // their index only for substantial warm recordings to amortize its cost.
+    // Retain digests for substantial recordings; unproven bytes are rechecked.
     let retained = stored.and_then(|l| {
         bald_input_cache_notes::retained::RetainedNotes::for_large_inputs(
             l.notes,
@@ -584,9 +570,15 @@ fn try_persist(
     let note_hashes = parallel_map(
         threads,
         &notes,
-        |note| note.data.len(),
         |note| {
-            note.content_hash.unwrap_or_else(|| {
+            if note.content_hash.is_none() {
+                note.data.len()
+            } else {
+                0
+            }
+        },
+        |note| {
+            memo.get_or_else(note, || {
                 if foreground && !note.racy && note.data.len() > FOREGROUND_HASH_LIMIT {
                     return UNKNOWN_CONTENT_HASH;
                 }
@@ -596,7 +588,8 @@ fn try_persist(
                     .and_then(|r| r.content_hash(&note.path, note.size, note.time))
                     .filter(|&hash| hash != UNKNOWN_CONTENT_HASH)
                     .unwrap_or_else(|| probe_hash(note.data));
-                if time_now(source_path(read, &note.path), note.size) == Some(note.time)
+                if note.stable
+                    || time_now(source_path(read, &note.path), note.size) == Some(note.time)
                     || bald_input_cache_io::vanished(source_path(read, &note.path))
                 {
                     hash
@@ -764,51 +757,6 @@ fn try_persist(
             .ok_or_else(|| std::io::Error::other("cache entry regions out of bounds"))?;
     }
     replace_cache_atomically(path, buf)
-}
-
-/// Map `items` on scoped threads, largest first. The teardown child hashes
-/// every input byte twice; on one thread that took seconds on debug links.
-/// Capped so the child leaves room for a link that starts while it runs.
-fn parallel_map<T: Sync, R: Send>(
-    threads: usize,
-    items: &[T],
-    weight: impl Fn(&T) -> usize,
-    map: impl Fn(&T) -> R + Sync,
-) -> Vec<R> {
-    let threads = threads.min(items.len());
-    if threads <= 1 {
-        return items.iter().map(map).collect();
-    }
-    let mut order: Vec<usize> = (0..items.len()).collect();
-    order.sort_unstable_by_key(|&index| std::cmp::Reverse(weight(&items[index])));
-    let next = AtomicUsize::new(0);
-    let worker = || {
-        let mut done = Vec::new();
-        while let Some(&index) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
-            done.push((index, map(&items[index])));
-        }
-        done
-    };
-    let mut slots: Vec<Option<R>> = std::iter::repeat_with(|| None).take(items.len()).collect();
-    bald_execution::threads::scope(|scope| {
-        let helpers: Vec<_> = (1..threads).map(|_| scope.spawn(worker)).collect();
-        let own = worker();
-        for (index, value) in helpers
-            .into_iter()
-            .flat_map(|helper| {
-                helper
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            })
-            .chain(own)
-        {
-            slots[index] = Some(value);
-        }
-    });
-    slots
-        .into_iter()
-        .map(|slot| slot.expect("every index is claimed once"))
-        .collect()
 }
 
 fn cache_temporary_path(path: &Path) -> PathBuf {

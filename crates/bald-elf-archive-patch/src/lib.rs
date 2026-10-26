@@ -8,9 +8,10 @@ mod thin;
 use bald_input_cache_check::{blob_check, rewritten_blob_check};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_patch::{CachedPatch, PatchCandidate, PatchFile, PatchMode};
-use bald_input_cache_state::{Note, Record};
+use bald_input_cache_state::Record;
 use bald_input_fingerprint::probe_hash;
 use bald_input_name::NoteTime;
+use bald_input_note::Note;
 use bald_input_patch_bytes::InputBytes;
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
@@ -452,6 +453,15 @@ impl<'a> ArchiveInputs<'a> {
             } else {
                 &[]
             };
+        }
+        // Native loose views already receive the store's final identity check.
+        // Keep the extra backing-file proof for archives and conversions.
+        if self.sources.get(record.path).is_some_and(|note| {
+            std::ptr::eq(note.data, record.data)
+                && !note.data.starts_with(bald_ar::THIN_MAGIC)
+                && !note.data.starts_with(bald_ar::ARCHIVE_MAGIC)
+        }) {
+            return record.data;
         }
         let note = self.sources.get(record.path).copied().or_else(|| {
             let mut matches = record.path.match_indices('(').filter_map(|(at, _)| {
