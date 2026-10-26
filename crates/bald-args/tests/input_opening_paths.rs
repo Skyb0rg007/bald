@@ -1,0 +1,71 @@
+#![cfg(unix)]
+use bald_args::parse_with_diagnostics_and_program;
+use bald_args_common::InputKind;
+use bald_args_diagnostics::Diagnostics;
+use std::ffi::OsStr;
+use std::ops::ControlFlow;
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+
+#[test]
+fn explicit_input_uses_dialect_lookup_and_the_resolved_include_source() {
+    let root = std::env::temp_dir().join(format!("bald-input-opening-{}", std::process::id()));
+    let sub = root.join("sub");
+    let lib = root.join("lib");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir_all(&lib).unwrap();
+    for name in [b"unique-f330.o".as_slice(), b"unique-f330-\xff.o"] {
+        let name = OsStr::from_bytes(name);
+        for directory in [&sub, &lib] {
+            std::fs::write(directory.join(name), b"not read during argv parsing").unwrap();
+        }
+        let body = [
+            b"INPUT(\"".as_slice(),
+            name.as_bytes(),
+            b"\") SECTIONS { .text : { *(.text) } }",
+        ]
+        .concat();
+        let top = sub.join("layout.ld");
+        let child = lib.join("child-f330.ld");
+        for included in [false, true] {
+            std::fs::write(
+                &top,
+                if included {
+                    b"INCLUDE child-f330.ld".as_slice()
+                } else {
+                    &body
+                },
+            )
+            .unwrap();
+            std::fs::write(&child, &body).unwrap();
+            for program in ["ld", "ld.lld"] {
+                let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
+                    &Diagnostics::default(),
+                    ["-L", lib.to_str().unwrap(), "-T", top.to_str().unwrap()].into_iter(),
+                    Some(OsStr::new(program)),
+                )
+                .unwrap() else {
+                    panic!("unexpected informational option")
+                };
+                let directory = if program == "ld" || included {
+                    &lib
+                } else {
+                    &sub
+                };
+                let expected = directory.join(name);
+                let found: Vec<PathBuf> = args
+                    .common
+                    .inputs
+                    .iter()
+                    .filter_map(|input| match &input.kind {
+                        InputKind::File(path) => Some(PathBuf::from(path.as_ref())),
+                        InputKind::NativeFile(path) => Some(path.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(found, [expected], "{program}, included={included}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
