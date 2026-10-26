@@ -4499,12 +4499,24 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-output",
+ "bald-layout-script-phdr-members",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-expr",
  "bald-script-parse",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-phdr-members"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -4630,6 +4642,7 @@ dependencies = [
  "bald-layout-script-early",
  "bald-layout-script-order",
  "bald-layout-script-output",
+ "bald-layout-script-phdr",
  "bald-layout-script-regions",
  "bald-layout-script-replay",
  "bald-layout-script-segments",

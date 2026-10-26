@@ -210,3 +210,36 @@ pub fn place_absorbed(
         synthetic.offset = file + offset;
     }
 }
+
+/// Advance ordinary/OVERLAY location counters after placing one section.
+#[inline]
+pub fn advance_dot(
+    overlay: &mut bald_layout_script_state::Overlay,
+    dot: &mut u64,
+    overlay_group: Option<u32>,
+    address: u64,
+    lma: u64,
+    size: u64,
+    advances: bool,
+) {
+    match overlay_group {
+        Some(group) => {
+            if overlay.group != Some(group) {
+                overlay.group = Some(group);
+                overlay.vma = address;
+                overlay.end = address;
+            }
+            overlay.lma = lma + size;
+            overlay.end = overlay.end.max(address + size);
+            if advances {
+                *dot = overlay.end;
+            }
+        }
+        None => {
+            overlay.group = None;
+            if advances {
+                *dot = address + size;
+            }
+        }
+    }
+}

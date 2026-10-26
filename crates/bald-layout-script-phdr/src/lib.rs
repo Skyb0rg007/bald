@@ -4,14 +4,15 @@ mod phdr_expr;
 
 use anyhow::{Context, Result};
 use bald_elf_abi::Phdr;
-use bald_elf_types::{PF_R, PT_INTERP, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS};
+use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, ehdr_size};
 use bald_layout_script_output::congruent;
+use bald_layout_script_phdr_members::phdr_members;
 use bald_layout_script_state::{
     EmptySections, LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions,
 };
-use bald_script_sections::{Command, Sections};
+use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 use std::cell::Cell;
 
@@ -30,135 +31,69 @@ pub struct DeclaredPhdrInputs<'a> {
     pub relro: Option<(u64, u64)>,
 }
 
-/// The output sections each `PHDRS` declaration holds, by index, in
-/// section order: those assigned to it (`:name`, or the previous section's
-/// assignment), less the empty ones, which ld strips.
-pub fn phdr_members(
-    sc: &Sections,
-    outsecs: &[OutputSection],
-    order: &[OutputSectionId],
-) -> Result<Vec<Vec<usize>>> {
-    let decls = sc.phdrs();
-    let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
-    let assigned = |os: &bald_script_sections::OutputSection| -> Result<Option<Vec<usize>>> {
-        if os.phdrs.is_empty() {
+/// Cold per-pass LLD LOAD/AT>region bindings. Ordinary/GNU/partial walks allocate nothing.
+pub struct LldLoadLmas {
+    groups: Vec<Option<usize>>,
+    anchors: Vec<Option<(u64, u64)>>,
+    previous_region: Option<(usize, u64, u64)>,
+}
+impl LldLoadLmas {
+    pub fn new(
+        sc: &Sections,
+        outputs: &[OutputSection],
+        order: &[OutputSectionId],
+        partial: bool,
+    ) -> Result<Option<Box<Self>>> {
+        if !sc.lld || partial {
             return Ok(None);
         }
-        let mut assigned = Vec::new();
-        for name in &os.phdrs {
-            let mut found = false;
-            for (index, declaration) in decls.iter().enumerate() {
-                if declaration.name == *name {
-                    found = true;
-                    if !assigned.contains(&index) {
-                        assigned.push(index);
-                    }
-                    if sc.lld {
-                        break;
-                    }
-                }
-            }
-            if !found && name != "NONE" {
-                anyhow::bail!("linker script: no PHDRS segment `{name}`");
-            }
+        let has_load = sc.phdrs().iter().any(|decl| decl.p_type == PT_LOAD);
+        let has_region = !sc.regions().is_empty();
+        if !has_load && !has_region {
+            return Ok(None);
         }
-        // LLD puts each section in its last selected LOAD; non-LOAD
-        // memberships still describe that section too.
-        if sc.lld
-            && let Some(&load) = assigned.iter().rfind(|&&i| decls[i].p_type == PT_LOAD)
-        {
-            assigned.retain(|&i| i == load || decls[i].p_type != PT_LOAD);
-        }
-        Ok(Some(assigned))
-    };
-    let mut current = sc
-        .commands
-        .iter()
-        .enumerate()
-        .find_map(|(index, command)| match command {
-            Command::Output(os) if !sc.dropped(index) && !os.phdrs.is_empty() => Some(assigned(os)),
-            _ => None,
-        })
-        .transpose()?
-        .flatten()
-        .unwrap_or_default();
-    // A positional script's default-owned prefix is also mapped by later
-    // LOAD tags. Explicit script-owned sections then resume ordinary inheritance.
-    if sc.default_precedes {
-        for (index, command) in sc.commands.iter().enumerate() {
-            if let Command::Output(output) = command
-                && !sc.dropped(index)
-                && let Some(assigned) = assigned(output)?
-            {
-                for index in assigned {
-                    if decls[index].p_type == PT_LOAD && !current.contains(&index) {
-                        current.push(index);
-                    }
-                }
-            }
-        }
-    }
-    // The script commands read so far: a description that came out empty
-    // has no output section, but its `:phdr` still carries over to the
-    // sections after it, as in ld.
-    let mut read = 0;
-    for &i in order {
-        let si = i.index();
-        let output = &outsecs[si];
-        if output.flags & SHF_ALLOC == 0 {
-            continue;
-        }
-        // A NOLOAD section with no `:phdr` of its own joins no segment, as
-        // in ld (`lang_record_phdrs`): a loader zeroing p_memsz would
-        // clear what NOLOAD keeps (`.noinit`).
-        let own = match output.script_index() {
-            Some(command) => match sc.commands.get(command) {
-                Some(Command::Output(os)) => Some(&**os),
-                _ => None,
-            },
-            None => bald_layout_script_types::output_description(sc, output),
+        let members = if has_load {
+            phdr_members(sc, outputs, order)?
+        } else {
+            Vec::new()
         };
-        let unassigned_noload = own.is_some_and(|os| os.noload && os.phdrs.is_empty());
-        match output.script_index() {
-            Some(command) => {
-                for c in read.min(command)..=command {
-                    if let Some(Command::Output(os)) = sc.commands.get(c)
-                        && !sc.dropped(c)
-                        && let Some(segments) = assigned(os)?
-                    {
-                        current = segments;
-                    }
-                }
-                read = read.max(command + 1);
-            }
-            None => {
-                if let Some(os) = bald_layout_script_types::output_description(sc, output) {
-                    current = assigned(os)?.unwrap_or(current);
+        let mut groups = if has_load {
+            vec![None; outputs.len()]
+        } else {
+            Vec::new()
+        };
+        for (index, sections) in members.into_iter().enumerate() {
+            if sc.phdrs()[index].p_type == PT_LOAD {
+                for section in sections {
+                    groups[section] = Some(index);
                 }
             }
         }
-        // A section with nothing in it is no section to ld (it strips the
-        // empty orphans `as` leaves, and the linker's own unused tables)
-        // and widens no segment.
-        if output.size == 0 || unassigned_noload {
-            continue;
-        }
-        for &d in &current {
-            // Orphan loader tables between .interp and the next explicit
-            // section must not enlarge the interpreter pathname. With enough
-            // exports this exceeds the kernel's pathname limit and an otherwise
-            // runnable image fails execve. Explicit :interp assignments remain
-            // the script's responsibility.
-            if sc.phdrs()[d].p_type == PT_INTERP
-                && own.is_none()
-                && output.name.as_ref() != b".interp"
-            {
-                continue;
-            }
-            members[d].push(si);
-        }
+        Ok(Some(Box::new(Self {
+            groups,
+            anchors: vec![None; sc.phdrs().len()],
+            previous_region: None,
+        })))
     }
-    Ok(members)
+    /// Consecutive AT>region sections retain their VMA/LMA offset in LLD.
+    /// Switching regions or using AT(expr) starts a new offset.
+    pub fn region(&mut self, region: Option<usize>, address: u64, proposed: u64) -> u64 {
+        let lma = match (region, self.previous_region) {
+            (Some(index), Some((previous, vma, lma))) if index == previous => {
+                lma.wrapping_add(address.wrapping_sub(vma))
+            }
+            _ => proposed,
+        };
+        self.previous_region = region.map(|index| (index, address, lma));
+        lma
+    }
+    pub fn place(&mut self, section: usize, address: u64, proposed: u64) -> u64 {
+        let Some(group) = self.groups.get(section).copied().flatten() else {
+            return proposed;
+        };
+        let (vma, lma) = *self.anchors[group].get_or_insert((address, proposed));
+        lma.wrapping_add(address.wrapping_sub(vma))
+    }
 }
 
 /// A LOAD declaration and its (file-order position, section index) members.

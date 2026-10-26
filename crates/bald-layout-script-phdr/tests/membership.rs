@@ -1,6 +1,7 @@
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
-use bald_layout_script_phdr::{DeclaredPhdrInputs, declared_phdrs, phdr_count, phdr_members};
+use bald_layout_script_phdr::{DeclaredPhdrInputs, declared_phdrs, phdr_count};
+use bald_layout_script_phdr_members::phdr_members;
 use bald_layout_script_state::ScriptSymbols;
 use bald_script_sections::Sections;
 

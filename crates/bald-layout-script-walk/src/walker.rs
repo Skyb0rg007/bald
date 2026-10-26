@@ -46,6 +46,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     current_region: Option<usize>,
     overlay: Overlay,
     empty: EmptySections,
+    load_lmas: Option<Box<bald_layout_script_phdr::LldLoadLmas>>,
 }
 impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     pub fn new(
@@ -60,6 +61,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;
         let regions = layout_regions(&inputs.layout)?;
         Ok(Self {
+            load_lmas: bald_layout_script_phdr::LldLoadLmas::new(
+                sections,
+                outsecs,
+                inputs.layout.order,
+                inputs.relocatable,
+            )?,
             loads: LoadTracking::new(regions.len()),
             regions,
             region_checks: RegionChecks::default(),
@@ -724,7 +731,17 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else {
             address
         };
-        self.outsecs[section].lma = lma;
+        let lma = self.load_lmas.as_mut().map_or(lma, |policy| {
+            if allocated {
+                policy.region(lma_region, address, lma)
+            } else {
+                lma
+            }
+        });
+        self.outsecs[section].lma = self
+            .load_lmas
+            .as_mut()
+            .map_or(lma, |groups| groups.place(section, address, lma));
         if self
             .inputs
             .restore_empty_cursor(section, &self.outsecs[section], |id| {
@@ -770,38 +787,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 (!is_tbss(&self.outsecs[section]), overlay_group.is_some()),
             )?;
         }
-        self.advance_dot(overlay_group, address, lma, size, section);
+        bald_layout_script_output::advance_dot(
+            &mut self.overlay,
+            &mut self.dot,
+            overlay_group,
+            address,
+            lma,
+            size,
+            !is_tbss(&self.outsecs[section]),
+        );
         Ok(())
-    }
-    fn advance_dot(
-        &mut self,
-        overlay_group: Option<u32>,
-        address: u64,
-        lma: u64,
-        size: u64,
-        section: usize,
-    ) {
-        let advances = !is_tbss(&self.outsecs[section]);
-        match overlay_group {
-            Some(group) => {
-                if self.overlay.group != Some(group) {
-                    self.overlay.group = Some(group);
-                    self.overlay.vma = address;
-                    self.overlay.end = address;
-                }
-                self.overlay.lma = lma + size;
-                self.overlay.end = self.overlay.end.max(address + size);
-                if advances {
-                    self.dot = self.overlay.end;
-                }
-            }
-            None => {
-                self.overlay.group = None;
-                if advances {
-                    self.dot = address + size;
-                }
-            }
-        }
     }
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
         self.eval_in((expression, None), dot, None)
