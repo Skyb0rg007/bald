@@ -490,8 +490,12 @@ name = "bald-args-script-files"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-args-values",
  "bald-chroot",
+ "bald-script-sections",
+ "bald-script-text",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use bald_args_values::{fnv1a, parse_remap_bytes};
 use std::path::{Path, PathBuf};
+pub mod named;
 
 /// ld.lld's reading of `--retain-symbols-file`: a version script exporting
 /// the listed names and localizing every other symbol.
