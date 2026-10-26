@@ -145,7 +145,7 @@ enum ScriptInputs {
     None,
     WholeScript,
     /// Files from a script whose non-input directives were already applied.
-    Entries(Vec<bald_script_types::ScriptInput>),
+    Entries(Vec<bald_script_types::ScriptInput>, String),
 }
 /// Read `-T`, applying its layout, entry and search-path directives.
 fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Result<ScriptInputs> {
@@ -300,15 +300,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         (false, false) => ScriptInputs::WholeScript,
         (true, false) => {
             for input in &mut script.inputs {
-                input.include = Some(
-                    input
-                        .include
-                        .as_ref()
-                        .and_then(|name| included_files.borrow().get(name).cloned())
-                        .unwrap_or_else(|| PathBuf::from(path)),
-                );
+                if let Some(name) = &input.include {
+                    input.include = included_files.borrow().get(name).cloned();
+                }
             }
-            ScriptInputs::Entries(script.inputs)
+            ScriptInputs::Entries(script.inputs, path.to_owned())
         }
     })
 }
