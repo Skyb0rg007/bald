@@ -33,7 +33,7 @@ const TAG_SPECIAL: [bool; 256] = {
     let mut i = 0;
     while i < 128 {
         let byte = i as u8;
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'$') {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.') {
             table[i] = false;
         }
         i += 1;
@@ -117,18 +117,20 @@ pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str>
             }
             _ => {
                 let start = i;
+                let tag = !lld && depth == 0;
+                // V_TAG admits '$' only as its first character. Patterns
+                // inside a node continue through the ordinary fast path.
+                if tag {
+                    i += 1;
+                }
                 let mut scan_classes = true;
-                let special = if !lld && depth == 0 {
-                    &TAG_SPECIAL
-                } else {
-                    &SPECIAL
-                };
+                let special = if tag { &TAG_SPECIAL } else { &SPECIAL };
                 while i < b.len() {
                     if !special[b[i] as usize] {
                         i += 1;
                         continue;
                     }
-                    if !b[i].is_ascii() || (!lld && depth == 0 && !tag_byte(b[i])) {
+                    if !b[i].is_ascii() || (tag && (b[i] == b'$' || !tag_byte(b[i]))) {
                         break;
                     }
                     if b[i] == b'[' && scan_classes {
