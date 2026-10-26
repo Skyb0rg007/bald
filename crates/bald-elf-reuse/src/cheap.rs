@@ -23,6 +23,10 @@ pub(super) fn absolute_data(job: &Job, layout: RelocationLayout<'_, '_>) -> bool
         return false;
     }
     object.relas_for(section).is_ok_and(|relas| {
-        !relas.is_empty() && relas.len() <= 512 && relas.iter().all(|r| r.rtype() == R_X86_64_64)
+        // Keep the original small-table check. A mixed dense suffix can
+        // decline without walking the table; density never vetoes pure words.
+        !relas.is_empty()
+            && (relas.len() <= 512 || relas.last().is_some_and(|r| r.rtype() == R_X86_64_64))
+            && relas.iter().all(|r| r.rtype() == R_X86_64_64)
     })
 }

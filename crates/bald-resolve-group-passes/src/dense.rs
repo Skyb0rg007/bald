@@ -1,11 +1,13 @@
 //! Immutable name lookup plus mutable, dense group-rescan state.
 use bald_input_name::{NameHashKeys, name_confirm};
 use bald_input_types::{GsymMeta, LazySym};
+use bald_resolve_group_growing::EagerName;
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
 use hashbrown::HashTable;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
+#[cfg(test)]
 use std::borrow::Cow;
 
 pub(super) const SEEN: u8 = 1;
@@ -28,7 +30,7 @@ impl<'link> DensePasses<'link> {
     pub(super) fn new(
         keys: &'link NameHashKeys,
         names: bald_resolve_group_queries::QueryNames<'link>,
-        eager: Vec<(Visit, Cow<'link, [u8]>, u8)>,
+        eager: Vec<(Visit, EagerName<'link>, u8)>,
         roots: &[bald_script_name::Name],
     ) -> Self {
         let mut lookup = HashTable::with_capacity(names.len());
@@ -58,9 +60,9 @@ impl<'link> DensePasses<'link> {
         }
         // The caller has already sorted the complete original event stream.
         // Removing irrelevant events here preserves every equal-visit tie.
-        let resolve = |(visit, name, kind): (Visit, Cow<'link, [u8]>, u8)| {
+        let resolve = |(visit, name, kind): (Visit, EagerName<'link>, u8)| {
             result
-                .find(name_confirm(keys, &name), &name)
+                .find(name.confirm, name.bytes)
                 .map(|id| (visit, id, kind))
         };
         // This lookup only reads the completed name table. Rayon preserves

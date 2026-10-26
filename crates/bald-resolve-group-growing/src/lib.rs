@@ -15,13 +15,44 @@ struct State<'link> {
     confirm: u64,
     flags: u8,
 }
-type EagerEvent<'link> = (Visit, Cow<'link, [u8]>, u8);
-type PreparedEvent<'link> = (Visit, Cow<'link, [u8]>, u8, u64);
+/// A mapped spelling and its identity in the parser's name-hash context.
+#[derive(Clone, Copy, Default)]
+pub struct EagerName<'link> {
+    pub bytes: &'link [u8],
+    pub confirm: u64,
+}
+impl<'link> EagerName<'link> {
+    /// A rename invalidates the cached identity. Without keys the identity is
+    /// unused by the original small-table tracker.
+    #[inline]
+    pub fn new(
+        keys: Option<&NameHashKeys>,
+        original: &'link [u8],
+        cached: Option<u64>,
+        renamed: Option<&'link [u8]>,
+    ) -> Self {
+        let bytes = renamed.unwrap_or(original);
+        let confirm = keys.map_or(0, |keys| {
+            cached
+                .filter(|_| renamed.is_none())
+                .unwrap_or_else(|| name_confirm(keys, bytes))
+        });
+        Self { bytes, confirm }
+    }
+
+    pub fn hashed(keys: &NameHashKeys, bytes: &'link [u8]) -> Self {
+        Self {
+            bytes,
+            confirm: name_confirm(keys, bytes),
+        }
+    }
+}
+type EagerEvent<'link> = (Visit, EagerName<'link>, u8);
 
 pub struct GrowingPasses<'link> {
     keys: &'link NameHashKeys,
     names: HashTable<State<'link>>,
-    eager: Vec<PreparedEvent<'link>>,
+    eager: Vec<EagerEvent<'link>>,
     read: usize,
     changed: FxHashSet<(u32, u32)>,
 }
@@ -36,8 +67,7 @@ impl<'link> GrowingPasses<'link> {
         // The caller already sorted the original events. Indexed collection
         // preserves the order of every retained equal-visit event.
         let prepare = |(visit, name, kind): EagerEvent<'link>| {
-            let hash = name_confirm(keys, &name);
-            lazy.may_query(hash).then_some((visit, name, kind, hash))
+            lazy.may_query(name.confirm).then_some((visit, name, kind))
         };
         let eager = if eager.len() >= 16_384 && rayon::current_num_threads() > 1 {
             eager.into_par_iter().filter_map(prepare).collect()
@@ -80,12 +110,12 @@ impl<'link> GrowingPasses<'link> {
     }
 
     pub fn allows(&mut self, visit: Visit) -> bool {
-        while let Some((at, name, kind, hash)) = self.eager.get_mut(self.read) {
+        while let Some((at, name, kind)) = self.eager.get_mut(self.read) {
             if *at > visit {
                 break;
             }
-            let (at, name, kind, hash) = (*at, std::mem::take(name), *kind, *hash);
-            let flags = self.state(hash, name);
+            let (at, name, kind) = (*at, std::mem::take(name), *kind);
+            let flags = self.state(name.confirm, Cow::Borrowed(name.bytes));
             if kind == 2 {
                 *flags |= DEFINED;
             } else if *flags & (SEEN | DEFINED) == 0 {

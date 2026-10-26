@@ -35,7 +35,7 @@ impl<'link> GroupTracking<'link> {
         }
         let mut base = GroupPasses::default();
         self.0 = if lazy.is_partitioned() {
-            base.seed(files, lazy.order(), &[], rename);
+            base.seed(files, lazy.order(), &[], Some(keys), rename);
             if lazy.filters_definitions() && lazy.name_key_bound() >= 1 << 17 {
                 Mode::Growing(Box::new(GrowingPasses::new(keys, base.eager, roots, lazy)))
             } else {
@@ -45,7 +45,7 @@ impl<'link> GroupTracking<'link> {
                 Mode::Dense(Box::new(dense))
             }
         } else {
-            base.seed(files, lazy.order(), roots, rename);
+            base.seed(files, lazy.order(), roots, None, rename);
             Mode::All(base)
         };
     }
