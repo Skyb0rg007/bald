@@ -33,6 +33,35 @@ pub fn retain_file_path(storage: &LinkStorage, path: PathBuf) -> FilePath<'_> {
     }
 }
 
+/// A final ordinary object guarantees that deferred roots move past its rank.
+/// Probe only on the cold, history-free script path; unknown files fall back.
+pub fn trailing_object_floor(
+    context: &InputContext<'_>,
+    trailing: Option<(&Input<'_>, u32)>,
+) -> Option<u32> {
+    let (input, rank) = trailing?;
+    let path = match &input.kind {
+        InputKind::File(path) => Path::new(&**path),
+        InputKind::NativeFile(path) => path,
+        InputKind::ScriptFile(file) if !file.producer => &file.path,
+        _ => return None,
+    };
+    let mapped = context.remap_path(path);
+    let mut file = std::fs::File::open(context.resolve(&mapped)).ok()?;
+    let mut header = [0; 20];
+    std::io::Read::read_exact(&mut file, &mut header).ok()?;
+    let kind = match header[5] {
+        1 => u16::from_le_bytes([header[16], header[17]]),
+        2 => u16::from_be_bytes([header[16], header[17]]),
+        _ => return None,
+    };
+    if header[..4] == *b"\x7fELF" && kind == 1 {
+        rank.checked_add(2)
+    } else {
+        None
+    }
+}
+
 /// The target `-l` libraries must suit: the first directly named ELF
 /// file's. Searches without one take whatever they find.
 pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Option<Target> {

@@ -1,8 +1,6 @@
 //! Input file loading and zero-copy object file parsing.
 //!
-//! Files are mmapped and retained by one link's [`LinkStorage`]. The CLI keeps
-//! that storage until process exit, preserving the one-shot linker's cheap
-//! teardown, while library callers can drop it after all derived views die.
+//! Mappings live in [`LinkStorage`]: until CLI exit, or until library views die.
 
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
@@ -95,15 +93,14 @@ struct ExpansionPath<'link> {
     rank: u32,
     /// Read in a group: a script's entries share `rank`.
     grouped: bool,
-    /// A `-T` script's (not a command-line token's): GNU ld knows its
-    /// INPUT and GROUP entries when it opens the output, and refuses one
-    /// that is the output. It reads an input that is a script only later,
-    /// so that script's entries are not checked.
+    /// GNU checks explicit script entries against the output before loading.
     checks_entries: bool,
     script_applied: bool,
 }
 
 struct ExpansionContext<'work, 'link> {
+    trailing: Option<(&'work Input<'link>, u32)>,
+    deferred_floor: &'work std::sync::OnceLock<Option<u32>>,
     input: &'work InputContext<'link>,
     libraries: &'work LibrarySearch<'work>,
     static_mode: bool,
@@ -125,7 +122,13 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     // Resolve and expand in parallel; report errors in command-line order.
 
     let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
+    let deferred_floor = std::sync::OnceLock::new();
     let context = ExpansionContext {
+        trailing: inputs
+            .last()
+            .zip(ranks.last())
+            .map(|(input, &rank)| (input, rank)),
+        deferred_floor: &deferred_floor,
         input: input_context,
         libraries: &libraries,
         static_mode,
@@ -333,11 +336,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         scripts,
     })
 }
-/// A library `-l<name>` found at `resolved`, and the name it goes by:
-/// -lfoo and -l:filename name a searched library rather than directly
-/// naming the path found below a -L entry. If it is a DSO without
-/// DT_SONAME, GNU records libfoo.so / filename in DT_NEEDED, not that
-/// resolved path. Static archives never consume this identity.
+/// Searched DSOs without DT_SONAME retain the library basename in DT_NEEDED.
 fn searched_library<'link>(
     storage: &'link LinkStorage,
     name: &str,
@@ -437,15 +436,7 @@ fn eager_unit<'link>(
     )
 }
 
-/// One object between `--start-lib` and `--end-lib`: an archive member in
-/// everything but where it lives.
-///
-/// The object joins the link only if it defines something the link still
-/// needs, which is what an archive member does — and is why rustc's lld
-/// invocations bracket rlib objects this way instead of building archives.
-/// Nothing downstream has to know: the extraction fixpoint already speaks in
-/// members. An archive or shared library there is linked as it would be
-/// anywhere else, as lld does.
+/// A --start-lib object stays lazy; archives and DSOs retain their usual mode.
 fn lazy_object<'link>(
     storage: &'link LinkStorage,
     path: &'link str,
@@ -458,17 +449,7 @@ fn lazy_object<'link>(
     ))
 }
 
-/// The object `-b binary` makes of a data file.
-///
-/// A build that wants a blob in its image — a firmware payload, a font, a
-/// canned page of HTML — hands the file to the linker and reads it through
-/// `_binary_<name>_start`. What ld does is wrap it in a relocatable object,
-/// so that is what this does too, and everything downstream (resolution,
-/// placement, the symbol table) sees an ordinary input.
-///
-/// `e_machine` is left at zero: the bytes have no architecture, and saying
-/// so keeps the file usable in a cross link, where claiming the host's
-/// would be a mismatch.
+/// Wrap binary data as a machine-neutral object with _binary_<name> symbols.
 fn binary_input<'link>(
     input_context: &InputContext<'link>,
     path: FilePath<'link>,
@@ -618,7 +599,7 @@ fn expand_input_script<'link>(
         as_needed,
         whole_archive,
         link_static,
-        rank,
+        mut rank,
         grouped,
         lazy,
         checks_entries,
@@ -691,6 +672,24 @@ fn expand_input_script<'link>(
         after_default,
         ..*context
     };
+    let mut rank_bias = 0;
+    if depth == 0
+        && !input.script_applied
+        && !context.input.lld()
+        && command_order.is_none()
+        && literals.is_empty()
+        && !script.inputs.is_empty()
+        && scripts.iter().any(|script| script.sections.is_some())
+    {
+        if let Some(floor) = *context.deferred_floor.get_or_init(|| {
+            bald_input_expansion_group::path::trailing_object_floor(context.input, context.trailing)
+        }) && rank.checked_add(2).is_some_and(|rank| rank < floor)
+        {
+            rank_bias = floor - rank;
+            rank = floor;
+            *cursor = floor;
+        }
+    }
     let mut groups = bald_input_script::opening::Groups::default();
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
@@ -715,6 +714,7 @@ fn expand_input_script<'link>(
         }
     };
     let mut registrations = (!context.input.lld()).then(|| bald_input_script::registration::Plan {
+        rank_bias,
         explicit: input.script_applied,
         inputs: Vec::with_capacity(script.inputs.len()),
         literals,
@@ -839,13 +839,15 @@ fn expand_input_script<'link>(
         }
         object_bytes = object_bytes.saturating_add(group.object_bytes());
         group.push_into(&mut units, &mut scripts);
-        bald_input_script::CommandOrder::push_after(&command_order, index, &mut scripts);
-        bald_input_script::CommandOrder::load_after(
-            &command_order,
-            index,
-            units.len(),
-            &mut scripts,
-        );
+        if command_order.is_some() {
+            bald_input_script::CommandOrder::push_after(&command_order, index, &mut scripts);
+            bald_input_script::CommandOrder::load_after(
+                &command_order,
+                index,
+                units.len(),
+                &mut scripts,
+            );
+        }
     }
     if let Some(mut plan) = registrations {
         plan.at = units.len();

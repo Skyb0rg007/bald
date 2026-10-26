@@ -24,6 +24,7 @@ pub struct Entry {
     pub units: Range<usize>,
 }
 pub struct Plan {
+    pub rank_bias: u32,
     pub explicit: bool,
     pub inputs: Vec<Entry>,
     pub literals: Vec<PathBuf>,

@@ -55,7 +55,19 @@ impl<'link> RawGroup<'link> {
     ) -> Result<()> {
         let rank = *slot;
         *slot = u32::try_from(out.len()).context("too many expanded inputs")?;
-        let group = match renumber.place(rank, self.last_rank()) {
+        let bias = match &self {
+            Self::Script(_, _, scripts, _) => scripts
+                .first()
+                .and_then(|script| script.registration.as_ref())
+                .map_or(0, |plan| plan.rank_bias),
+            _ => 0,
+        };
+        let shift = if bias == 0 {
+            renumber.place(rank, self.last_rank())
+        } else {
+            renumber.place_prepared(rank, self.last_rank(), bias)
+        };
+        let group = match shift {
             Some(0) => Some(self),
             Some(shift) => self.shifted(storage, shift),
             None => None,
@@ -114,6 +126,7 @@ impl<'link> RawGroup<'link> {
         rank: u32,
     ) -> Self {
         let plan = bald_input_script::registration::Plan {
+            rank_bias: 0,
             explicit: true,
             inputs: Vec::new(),
             literals: vec![file.registration.clone()],
