@@ -634,6 +634,7 @@ pub fn apply_implicit_scripts(
     elf: &mut bald_args_elf::ElfArgs,
     scripts: Vec<bald_input_script::ImplicitScript>,
 ) -> Result<()> {
+    let ordered = bald_args_defsym_order::implicit::prepare(elf, &scripts)?;
     let mut assigns = Vec::new();
     let wrap = elf.dynamic.wrap.clone();
     for mut script in scripts {
@@ -703,6 +704,7 @@ pub fn apply_implicit_scripts(
         layout.default_precedes |= elf.script.defsyms_only && !layout.lld;
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
+    bald_args_defsym_order::implicit::finish(elf, ordered);
     Ok(())
 }
 

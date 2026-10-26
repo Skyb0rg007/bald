@@ -608,6 +608,7 @@ pub struct DiagnosticsArgs {
 pub struct ScriptArgs {
     /// Whether an explicit or positional script already declared STARTUP.
     pub startup_declared: bool,
+    pub cli_script_order: Option<Box<bald_input_script::CliScriptOrder>>,
     /// `-T`/`--script`: the SECTIONS command of a linker script — which
     /// output section each input section joins, in what order, at what
     /// address (see `bald_script`), or, with INSERT, a block added to the

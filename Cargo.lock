@@ -186,6 +186,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-errata-types",
  "bald-args-common",
+ "bald-args-defsym-order",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-lto",
@@ -204,8 +205,11 @@ dependencies = [
  "bald-chroot",
  "bald-elf-types",
  "bald-error",
+ "bald-input-script",
  "bald-layout-control",
  "bald-native-argv",
+ "bald-script-expr",
+ "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-wrap",
  "bald-version-script",
@@ -229,11 +233,16 @@ name = "bald-args-defsym-order"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-elf",
  "bald-args-state",
+ "bald-args-values",
+ "bald-input-script",
  "bald-script",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-sections",
+ "bald-script-sort-section",
+ "bald-script-wrap",
  "rustc-hash",
 ]
 
@@ -255,6 +264,7 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf-types",
+ "bald-input-script",
  "bald-layout-control",
  "bald-script-name",
  "bald-script-sections",
@@ -344,6 +354,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-defsym-order",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-macho",
@@ -527,6 +538,7 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf-types",
+ "bald-input-script",
  "bald-layout-control",
  "bald-native-argv",
  "bald-script-name",
@@ -555,6 +567,7 @@ dependencies = [
  "bald-args-elf-formats",
  "bald-args-state",
  "bald-elf-types",
+ "bald-input-script",
  "bald-layout-control",
  "getrandom",
 ]

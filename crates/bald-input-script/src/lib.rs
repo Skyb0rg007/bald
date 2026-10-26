@@ -16,6 +16,8 @@ pub mod registration;
 /// What an implicit script asks of the link besides its files.
 #[derive(Default)]
 pub struct ImplicitScript {
+    /// Original top-level input index, shared by scripts nested through INPUT.
+    pub position: usize,
     pub output: Option<std::path::PathBuf>,
     pub target_constraints: Vec<String>,
     pub startup: Option<std::path::PathBuf>,
@@ -114,6 +116,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
         Some(None) => (Vec::new(), script.sections.take()),
     };
     Ok(ImplicitScript {
+        position: 0,
         output: script.output.take(),
         target_constraints: std::mem::take(&mut script.target_constraints),
         startup: script.startup.take(),
@@ -208,5 +211,26 @@ mod tests {
         for data in garbage {
             assert!(parse(data, None).unwrap().is_none());
         }
+    }
+}
+
+/// Cold command-line history retained until positional scripts have been read.
+#[derive(Clone, Default)]
+pub struct CliScriptOrder {
+    pub events: Vec<(usize, CliScriptEvent)>,
+    pub original_sections: Option<Sections>,
+}
+
+#[derive(Clone)]
+pub enum CliScriptEvent {
+    Defsym(String),
+    /// End of the commands accumulated by an explicit script.
+    Script(usize),
+}
+
+impl CliScriptOrder {
+    pub fn defsym(&mut self, position: usize, text: &str) {
+        self.events
+            .push((position, CliScriptEvent::Defsym(text.to_owned())));
     }
 }

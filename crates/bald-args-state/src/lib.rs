@@ -554,6 +554,7 @@ pub struct ElfDynamicState {
     /// Argument order across the three storage paths. Empty for the ordinary
     /// all-numeric case, whose injection loop already applies last-wins order.
     pub defsym_order: Vec<(DefsymKind, usize)>,
+    pub cli_script_order: Option<Box<bald_input_script::CliScriptOrder>>,
     /// How many `defsyms`, `defsym_aliases` and `defsym_exprs` came before
     /// the last `-T` script: a script assignment beats those and loses to
     /// the rest, as GNU ld and lld assign them in command-line order.
@@ -866,6 +867,7 @@ impl Default for ElfDynamicState {
             extraction_definitions: Vec::new(),
             defsym_exprs: Vec::new(),
             defsym_order: Vec::new(),
+            cli_script_order: None,
             defsyms_before_script: None,
             bsymbolic: Bsymbolic::Off,
             undefined: Vec::new(),

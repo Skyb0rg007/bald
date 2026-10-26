@@ -286,6 +286,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.common.output_explicit = true;
     }
     let dynamic = &mut state.elf_dynamic;
+    bald_args_defsym_order::implicit::snapshot(&state.script.script_sections, dynamic);
     let ordered_defsyms_only = bald_args_script::ordered_defsym_assignments(
         &mut state.script.script_sections,
         dynamic,
@@ -628,6 +629,7 @@ fn build_elf_args(
         extraction_definitions,
         defsym_exprs: _,
         defsym_order: _,
+        cli_script_order,
         defsyms_before_script: _,
         bsymbolic,
         undefined,
@@ -845,6 +847,7 @@ fn build_elf_args(
         },
         script: ScriptArgs {
             startup_declared: startup_file.is_some(),
+            cli_script_order,
             script_sections: script_sections.map(std::sync::Arc::new),
             script_targets,
             script_output_arch,

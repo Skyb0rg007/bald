@@ -729,6 +729,9 @@ fn expand_input_script<'link>(
             &mut script,
         )?]
     };
+    for script in &mut scripts {
+        script.position = context.dependency_group.1;
+    }
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
     // SEARCH_DIR adds to the end of the path, for this script's libraries
