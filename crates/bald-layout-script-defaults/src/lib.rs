@@ -35,6 +35,7 @@ impl DefaultCursor {
     fn prepare(&mut self, script: &Sections) {
         use bald_script_sections::{Command, SecCommand};
         let mut leading = false;
+        self.entry.has_output = false;
         self.entry.commands = script
             .commands
             .iter()

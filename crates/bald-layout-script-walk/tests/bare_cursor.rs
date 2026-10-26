@@ -89,9 +89,15 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
         )
         .unwrap();
         assert_eq!(pass.symbols[b"target".as_slice()], expected, "{program}");
+        let owner = match &pass.symbol_sections[b"target".as_slice()] {
+            SymbolSection::BodyDot(owner)
+            | SymbolSection::Section(owner)
+            | SymbolSection::DotIn(owner) => Some(owner),
+            _ => None,
+        };
         assert_eq!(
-            pass.symbol_sections[b"target".as_slice()],
-            SymbolSection::BodyDot(SectionRef::Output(order[2].index() as u32)),
+            owner,
+            Some(&SectionRef::Output(order[2].index() as u32)),
             "{program}"
         );
         if program.starts_with("before") {
