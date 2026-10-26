@@ -296,7 +296,13 @@ pub fn assign(
                 linker_made: &linker_made,
             },
         )?;
-        default_assignments(sc, outsecs, order, arch, &mut pass);
+        bald_layout_script_defaults::apply(
+            sc,
+            outsecs,
+            order,
+            (arch, page, separate_code),
+            &mut pass,
+        );
         if sc.default_precedes && relro_phdr && pass.relro.is_none() {
             pass.relro = default_relro.map(|(start, end)| RelroBounds {
                 start,
@@ -547,7 +553,13 @@ pub fn symbols(
                 linker_made: &[],
             },
         )?;
-        default_assignments(inputs.sections, outsecs, inputs.order, arch, &mut pass);
+        bald_layout_script_defaults::apply(
+            inputs.sections,
+            outsecs,
+            inputs.order,
+            (arch, inputs.page, inputs.separate_code),
+            &mut pass,
+        );
         let next = replay_nonallocated.then(|| snapshots(outsecs));
         let repeated = previous.as_ref().is_some_and(|last| {
             last.symbols == pass.symbols
@@ -787,72 +799,3 @@ pub fn initialize_attribute_hosts(
     }
     Ok(())
 }
-
-/// GNU's default script evaluates these assignments after the input script's
-/// assignments. Preserve earlier values seen by aliases and diagnostics, then
-/// replace only the final value and provenance with the built-in definition.
-fn default_assignments(
-    script: &Sections,
-    outputs: &[OutputSection],
-    order: &[OutputSectionId],
-    arch: bald_elf_types::Arch,
-    pass: &mut PassResult,
-) {
-    if !script.default_overrides(b"_end")
-        || ![b"_end".as_slice(), b"_edata", b"__bss_start"]
-            .iter()
-            .any(|name| pass.symbols.contains_key(*name))
-    {
-        return;
-    }
-    let builtins: Vec<_> = order
-        .iter()
-        .copied()
-        .filter(|id| {
-            let output = &outputs[id.index()];
-            output.flags & bald_elf_types::SHF_ALLOC != 0
-                && output.script_index().is_none()
-                && !(output.flags & bald_elf_types::SHF_TLS != 0 && output.is_nobits())
-        })
-        .collect();
-    let end = |id: OutputSectionId| outputs[id.index()].addr + outputs[id.index()].size;
-    let mut file = builtins
-        .iter()
-        .copied()
-        .filter(|id| !outputs[id.index()].is_nobits());
-    let file_value = file.clone().map(end).max().unwrap_or(0);
-    let file_owner = file.rfind(|id| outputs[id.index()].size != 0);
-    let bss = builtins
-        .iter()
-        .copied()
-        .find(|id| outputs[id.index()].name.as_ref() == b".bss");
-    let image_value = bald_arithmetic::align_up_pow2(
-        builtins.iter().copied().map(end).max().unwrap_or(0),
-        arch.word_size(),
-    );
-    let image_owner = builtins
-        .iter()
-        .copied()
-        .rfind(|id| outputs[id.index()].size != 0);
-    for (name, value, owner) in [
-        (b"_end".as_slice(), image_value, image_owner),
-        (b"_edata".as_slice(), file_value, file_owner),
-        (
-            b"__bss_start".as_slice(),
-            bss.map_or(file_value, |id| outputs[id.index()].addr),
-            bss.filter(|id| outputs[id.index()].size != 0)
-                .or(file_owner),
-        ),
-    ] {
-        if let Some(slot) = pass.symbols.get_mut(name) {
-            *slot = value;
-            let section = owner.map_or(SymbolSection::Absolute, |id| {
-                SymbolSection::Section(bald_script_expr::SectionRef::Output(id.index() as u32))
-            });
-            pass.symbol_sections.insert(name.to_vec(), section);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests;

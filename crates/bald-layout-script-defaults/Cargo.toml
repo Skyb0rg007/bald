@@ -1,0 +1,22 @@
+[package]
+name = "bald-layout-script-defaults"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-sections = { path = "../bald-script-sections" }
+
+[dev-dependencies]
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+
+[lints]
+workspace = true

@@ -269,7 +269,8 @@ fn assign_addresses(
                         provided_symbols: &provided_syms(sc, resolution),
                         base,
                         page,
-                        separate_code: false,
+                        separate_code: control
+                            .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
                         headerless,
                         load_headers: false,
                         always_made: &[],

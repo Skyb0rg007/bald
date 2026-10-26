@@ -1,4 +1,4 @@
-use super::default_assignments;
+use super::apply;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_script_state::{PassResult, Replayed};
 use bald_layout_script_types::OutSecs;
@@ -50,7 +50,13 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
         regions: Vec::new(),
         assertion_failures: Vec::new(),
     };
-    default_assignments(&script, &outputs.secs, &order, Arch::X86_64, &mut pass);
+    apply(
+        &script,
+        &outputs.secs,
+        &order,
+        (Arch::X86_64, 0x1000, true),
+        &mut pass,
+    );
     assert_eq!(pass.symbols[b"_end".as_slice()], 0x402010);
     assert_eq!(pass.symbols[b"_edata".as_slice()], 0x402004);
     assert_eq!(pass.symbols[b"__bss_start".as_slice()], 0x402004);
@@ -60,11 +66,36 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
         pass.symbol_sections[b"_end".as_slice()],
         SymbolSection::Section(SectionRef::Output(order[2].index() as u32))
     );
+    let mut code = outputs.secs[..1].to_vec();
+    code[0].flags = SHF_ALLOC;
+    for (page, separate, expected) in [
+        (0x1000, true, 0x402000),
+        (0x2000, true, 0x402000),
+        (0x1000, false, 0x402020),
+    ] {
+        apply(
+            &script,
+            &code,
+            &order[..1],
+            (Arch::X86_64, page, separate),
+            &mut pass,
+        );
+        assert_eq!(pass.symbols[b"_edata".as_slice()], expected);
+        assert_eq!(pass.symbols[b"__bss_start".as_slice()], expected);
+        assert_eq!(pass.symbols[b"_end".as_slice()], expected);
+        assert_eq!(pass.symbols[b"alias".as_slice()], 0x1234);
+    }
     for lld in [false, true] {
         script.default_precedes = lld;
         script.lld = lld;
         pass.symbols.insert(b"_end".to_vec(), 0x1234);
-        default_assignments(&script, &outputs.secs, &order, Arch::X86_64, &mut pass);
+        apply(
+            &script,
+            &outputs.secs,
+            &order,
+            (Arch::X86_64, 0x1000, true),
+            &mut pass,
+        );
         assert_eq!(pass.symbols[b"_end".as_slice()], 0x1234);
     }
 }
