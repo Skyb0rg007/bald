@@ -393,11 +393,11 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         };
         let load_base = paddr;
         if let Some(e) = &d.at {
-            paddr = phdr_expr::evaluate(e, &env, false, ehdr_size(arch))
+            paddr = phdr_expr::evaluate(e, &env, false, ehdr_size(arch), Some(sc))
                 .map_err(|m| anyhow::anyhow!("PHDRS AT: {m}"))?;
         }
         if let Some(e) = &d.flags {
-            flags = phdr_expr::evaluate(e, &env, true, ehdr_size(arch))
+            flags = phdr_expr::evaluate(e, &env, true, ehdr_size(arch), Some(sc))
                 .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))? as u32;
         } else if (secs.is_empty() && d.p_type == PT_PHDR) || d.filehdr || d.phdrs {
             // ld's default for the segment that describes the table, and

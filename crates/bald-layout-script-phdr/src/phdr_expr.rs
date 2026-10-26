@@ -1,12 +1,14 @@
 //! PHDR options are evaluated in frontend-specific phases, not at segment VMA.
 use bald_script_expr::{Env, Expr, SectionRef};
-use std::cell::Cell;
+use bald_script_sections::Sections;
+use std::cell::{Cell, RefCell};
 
 pub(super) fn evaluate(
     expression: &Expr,
     layout: &dyn Env,
     flags: bool,
     elf_header_size: u64,
+    source: Option<&Sections>,
 ) -> bald_error::Result<u64> {
     let phase = Phase {
         layout,
@@ -14,8 +16,14 @@ pub(super) fn evaluate(
         elf_header_size,
         unresolved: Cell::new(false),
         dot_used: Cell::new(false),
+        source,
+        region_depth: Cell::new(0),
+        region_error: RefCell::new(None),
     };
     let result = bald_script_expr::eval(expression, &phase);
+    if let Some(error) = phase.region_error.borrow_mut().take() {
+        return Err(error);
+    }
     if layout.lld() && phase.dot_used.get() {
         return Err(bald_error::message(
             bald_error::ErrorKind::MalformedInput,
@@ -36,6 +44,48 @@ struct Phase<'a> {
     elf_header_size: u64,
     unresolved: Cell<bool>,
     dot_used: Cell<bool>,
+    source: Option<&'a Sections>,
+    region_depth: Cell<usize>,
+    region_error: RefCell<Option<bald_error::Error>>,
+}
+impl Phase<'_> {
+    fn early_region(&self, name: &[u8], length: bool) -> Option<u64> {
+        let source = self.source?;
+        let canonical = source
+            .aliases()
+            .iter()
+            .find(|(alias, _)| alias == name)
+            .map_or(name, |(_, target)| target.as_bytes());
+        let region = source
+            .regions()
+            .iter()
+            .find(|region| region.name == canonical)?;
+        let depth = self.region_depth.get();
+        if depth >= 256 {
+            *self.region_error.borrow_mut() = Some(bald_error::message(
+                bald_error::ErrorKind::MalformedInput,
+                "PHDRS region dependency exceeds 256 levels",
+            ));
+            return None;
+        }
+        self.region_depth.set(depth + 1);
+        let result = bald_script_expr::eval(
+            if length {
+                &region.length
+            } else {
+                &region.origin
+            },
+            self,
+        );
+        self.region_depth.set(depth);
+        match result {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.region_error.borrow_mut().get_or_insert(error);
+                None
+            }
+        }
+    }
 }
 impl Env for Phase<'_> {
     fn lld(&self) -> bool {
@@ -85,6 +135,20 @@ impl Env for Phase<'_> {
         self.layout
             .section_align(name)
             .map(|align| if self.lld() && self.flags { 1 } else { align })
+    }
+    fn region_origin(&self, name: &[u8]) -> Option<u64> {
+        if self.lld() && self.flags && self.source.is_some() {
+            self.early_region(name, false)
+        } else {
+            self.region(name).map(|(origin, _)| origin)
+        }
+    }
+    fn region_length(&self, name: &[u8]) -> Option<u64> {
+        if self.lld() && self.flags && self.source.is_some() {
+            self.early_region(name, true)
+        } else {
+            self.region(name).map(|(_, length)| length)
+        }
     }
     fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.layout.region(name).or_else(|| {
@@ -157,6 +221,7 @@ mod tests {
             &Inputs(lld),
             flags,
             64,
+            None,
         )
     }
     #[test]
@@ -204,5 +269,34 @@ mod tests {
         assert_eq!(value("ORIGIN(missing)", false, true).unwrap(), 0);
         assert_eq!(value("LENGTH(missing)", false, false).unwrap(), u64::MAX);
         assert!(value("ORIGIN(missing)", true, true).is_err());
+    }
+    #[test]
+    fn lld_flags_region_fields_use_early_values_independently() {
+        let source = bald_script_parse::parse_linking_for(
+            "chosen = 5; MEMORY { FLASH : ORIGIN = chosen * 0x200000, LENGTH = 65536 } SECTIONS { .text : { BYTE(1) } }",
+            None, false, true,
+        ).unwrap().sections.unwrap();
+        let expression = |text| bald_script_parse::parse_expression_for(text, true).unwrap();
+        let evaluate_flags =
+            |text| evaluate(&expression(text), &Inputs(true), true, 64, Some(&source));
+        assert!(
+            evaluate_flags("ORIGIN(FLASH)")
+                .unwrap_err()
+                .to_string()
+                .contains("chosen")
+        );
+        assert_eq!(evaluate_flags("LENGTH(FLASH)").unwrap(), 65536);
+        assert_eq!(evaluate_flags("0 ? ORIGIN(FLASH) : 5").unwrap(), 5);
+        assert_eq!(
+            evaluate(
+                &expression("ORIGIN(FLASH)"),
+                &Inputs(true),
+                false,
+                64,
+                Some(&source)
+            )
+            .unwrap(),
+            0x800000
+        );
     }
 }
