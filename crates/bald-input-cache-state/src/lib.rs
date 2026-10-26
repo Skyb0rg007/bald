@@ -104,6 +104,16 @@ impl<'link> CacheRead<'link> {
 }
 
 impl<'link> CacheRecorder<'link> {
+    pub fn enable_copy_hash(self) {
+        if let Some(s) = self.0 {
+            s.status.copy_hash_enabled.store(true, Ordering::Relaxed);
+        }
+    }
+    pub fn copy_hashes(
+        self,
+    ) -> Option<&'link std::sync::OnceLock<bald_input_copy_hash::Plans<'link>>> {
+        self.0.map(|s| &s.recording.copy_hashes)
+    }
     /// Identity for this full recording, shared with its format-specific proofs.
     pub fn next_generation(self) -> [u8; 16] {
         self.0.map_or([0; 16], |s| {
@@ -243,6 +253,7 @@ struct CacheRecording<'link> {
     code_root: std::sync::OnceLock<[u8; 16]>,
     pending_records: Mutex<PendingRecords<'link>>,
     notes: Mutex<Vec<Note<'link>>>,
+    copy_hashes: std::sync::OnceLock<bald_input_copy_hash::Plans<'link>>,
     /// Library-search probes that found nothing. A file appearing at one of
     /// these paths re-routes `-l` resolution, so null relinks recheck them.
     misses: Mutex<Vec<String>>,
@@ -282,6 +293,7 @@ pub fn recorded_build_id(cache: CacheRead<'_>) -> Option<BuildIdRecord> {
 
 /// Flags that really can change from multiple link workers.
 struct CacheStatus {
+    copy_hash_enabled: AtomicBool,
     replan_allowed: AtomicBool,
     null_allowed: AtomicBool,
     /// Cleared when the output depends on direct inputs' names in a way the
@@ -351,12 +363,14 @@ impl<'link> CacheSession<'link> {
                 code_root: std::sync::OnceLock::new(),
                 pending_records: Mutex::new(PendingRecords::default()),
                 notes: Mutex::new(Vec::new()),
+                copy_hashes: std::sync::OnceLock::new(),
                 misses: Mutex::new(Vec::new()),
                 output: OutputMetadata::default(),
                 invariant_error: Mutex::new(None),
                 finished: AtomicBool::new(false),
             },
             status: CacheStatus {
+                copy_hash_enabled: AtomicBool::new(false),
                 replan_allowed: AtomicBool::new(true),
                 null_allowed: AtomicBool::new(true),
                 rename_allowed: AtomicBool::new(true),
@@ -428,17 +442,10 @@ pub fn note_input<'link>(
     data: &'link [u8],
     time: bald_input_name::NoteTime,
     racy: bool,
-    content_hash: Option<u64>,
+    hash: Option<u64>,
 ) {
-    note_input_with_size(
-        cache,
-        path,
-        Bytes::Unproven(data),
-        data.len() as u64,
-        time,
-        racy,
-        content_hash,
-    );
+    let source = Bytes::Unproven(data);
+    note_input_with_size(cache, path, source, data.len() as u64, time, racy, hash);
 }
 
 /// The ledger describes the source file even when its normalized image grows.
@@ -453,8 +460,6 @@ pub fn note_input_with_size<'link>(
 ) {
     if let Some(session) = cache.0 {
         let (data, stable) = source.parts();
-        let content_hash = content_hash
-            .or_else(|| (racy && !stable).then(|| bald_input_fingerprint::probe_hash(data)));
         session.recording.notes.lock_ignoring_poison().push(Note {
             path: path.to_owned(),
             size,
@@ -462,7 +467,13 @@ pub fn note_input_with_size<'link>(
             racy,
             data,
             stable,
-            content_hash,
+            content_hash: bald_input_copy_hash::Digest::new(
+                data,
+                size,
+                racy && !stable,
+                content_hash,
+                session.status.copy_hash_enabled.load(Ordering::Relaxed),
+            ),
         });
     }
 }

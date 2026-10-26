@@ -33,6 +33,41 @@ def checked(command, directory, env=None):
     return log
 
 
+def host_resources(directory, cpus, *, proc_stat=Path("/proc/stat"),
+                   cgroup_cpu=Path("/sys/fs/cgroup/cpu.stat")):
+    """Raw context around launcher setup, execution and descendant draining.
+
+    Counters can include other work on this host/cgroup. Never use them to
+    rescale timings or silently remove a sample. Unsupported sources stay null.
+    """
+    result = dict(monotonic_ns=time.monotonic_ns(), disk=None,
+                  cpu_ticks=None, cgroup_cpu_stat=None)
+    try:
+        usage = shutil.disk_usage(directory)
+        result["disk"] = dict(total_bytes=usage.total, free_bytes=usage.free)
+    except OSError:
+        pass
+    try:
+        wanted = {f"cpu{cpu}" for cpu in cpus}
+        fields = ("user", "nice", "system", "idle", "iowait", "irq",
+                  "softirq", "steal", "guest", "guest_nice")
+        result["cpu_ticks"] = {
+            row[0]: dict(zip(fields, map(int, row[1:])))
+            for line in proc_stat.read_text().splitlines()
+            if (row := line.split()) and row[0] in wanted
+        }
+    except (OSError, ValueError):
+        pass
+    try:
+        result["cgroup_cpu_stat"] = {
+            key: int(value) for key, value in
+            (line.split() for line in cgroup_cpu.read_text().splitlines())
+        }
+    except (OSError, ValueError):
+        pass
+    return result
+
+
 def summarize(rows):
     result = []
     for case, binary in sorted({(row["case"], row["binary"]) for row in rows}):
@@ -162,6 +197,7 @@ def main():
                 if mode == "cold-cache":
                     clear_cache()
                 age_ms = (time.time_ns() - max((work / p).stat().st_ctime_ns for p in inputs)) / 1e6
+                resources_before = host_resources(work, os.sched_getaffinity(0))
                 before = resource.getrusage(resource.RUSAGE_CHILDREN)
                 wall, code, drained, route_log = run_link(
                     run_command, cwd=work, environment=cold_env if mode == "cold" else env)
@@ -170,11 +206,17 @@ def main():
                 route = ("patch" if "patch-link" in route_log else
                          "null" if "null-link" in route_log else "full")
                 after = resource.getrusage(resource.RUSAGE_CHILDREN)
+                resources_after = host_resources(work, os.sched_getaffinity(0))
                 cpu = (after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime) * 1000
                 output_hash = digest(work / "out")
                 outputs.append(output_hash)
                 hashes.append(input_hash)
                 rows.append(dict(case=case, binary=label, pair=pair, position=position, input_age_ms=age_ms, mode=mode, wall_ms=wall, cpu_ms=cpu, route=route, route_log=route_log,
+                                 user_ms=(after.ru_utime - before.ru_utime) * 1000,
+                                 system_ms=(after.ru_stime - before.ru_stime) * 1000,
+                                 voluntary_switches=after.ru_nvcsw - before.ru_nvcsw,
+                                 involuntary_switches=after.ru_nivcsw - before.ru_nivcsw,
+                                 resources_before=resources_before, resources_after=resources_after,
                                  minor_faults=after.ru_minflt - before.ru_minflt,
                                  major_faults=after.ru_majflt - before.ru_majflt,
                                  input_sha256=input_hash, output_sha256=output_hash))
@@ -185,6 +227,7 @@ def main():
         raise RuntimeError("A linker binary changed during measurement")
     report = dict(binaries=identities, command=command,
                   rounds=args.rounds, objects=args.objects, bytes=args.bytes, threads=args.threads, relocations=args.relocations, cold_cache=args.cold_cache, settle_ms=args.settle_ms, affinity=sorted(os.sched_getaffinity(0)),
+                  resource_protocol="raw disk headroom, selected-CPU /proc/stat ticks and root /sys/fs/cgroup/cpu.stat bracket launcher setup and draining; may include other work; no timing normalization or sample exclusion",
                   protocol="ready/go direct exec wall; CPU includes launcher setup; stats on every timed link; warm inputs; reused output; no fork; seed outside timing; Williams order blocks; median bootstrap; intervals unadjusted across cases",
                   probes=probes, rows=rows, summary=summarize(rows))
     args.json.write_text(json.dumps(report, indent=2) + "\n")

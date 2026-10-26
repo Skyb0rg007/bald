@@ -506,16 +506,15 @@ pub fn resolve_mid<'link>(
     let shard_out: Vec<ShardOut<'link>> = (0..NSHARDS)
         .into_par_iter()
         .map(|s| {
-            let key = reuse.as_ref().map(|_| {
-                bald_resolve_shard_cache::key(
-                    files,
-                    &per_file,
-                    &wrapped,
-                    discarded,
-                    s,
-                    [allow_multiple_def, lld_duplicates, demangle],
-                )
-            });
+            let key = bald_resolve_shard_cache::reuse_key(
+                reuse.as_deref(),
+                files,
+                &per_file,
+                &wrapped,
+                discarded,
+                s,
+                [allow_multiple_def, lld_duplicates, demangle],
+            );
             if let Some((session, key)) = reuse.as_deref().zip(key)
                 && let Some(state) = bald_resolve_shard_cache::load(
                     session, key, s, storage, files, &per_file, fg_out,

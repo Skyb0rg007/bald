@@ -63,6 +63,9 @@ pub fn link<'arg: 'link, 'link>(
 ) -> bald_error::Result<()> {
     input_context
         .set_racy_hash_limit(bald_performance_policy::fast_relink::PRODUCTION.max_rehash_bytes());
+    if !args.elf.output_kind.is_relocatable() && args.common.icf == bald_args_common::IcfArg::None {
+        input_context.cache_recorder().enable_copy_hash();
+    }
     // A loaded shared library must not change under its process.
     if args.elf.output_kind.is_shared() {
         output_transaction.reuse_in_place_only_when_unused();

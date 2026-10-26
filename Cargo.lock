@@ -2604,6 +2604,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-cache-refresh"
+version = "1.0.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-elf-types",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-format",
+ "bald-input-cache-notes",
+ "bald-input-cache-state",
+ "bald-input-cache-types",
+ "bald-input-name",
+ "bald-input-types",
+]
+
+[[package]]
 name = "bald-input-cache-state"
 version = "1.0.0"
 dependencies = [
@@ -2616,6 +2631,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-cache-notes",
  "bald-input-cache-types",
+ "bald-input-copy-hash",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-note",
@@ -2638,7 +2654,9 @@ dependencies = [
  "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-cache-notes",
+ "bald-input-cache-refresh",
  "bald-input-cache-state",
+ "bald-input-cache-types",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-note",
@@ -2652,7 +2670,22 @@ dependencies = [
 name = "bald-input-cache-types"
 version = "1.0.0"
 dependencies = [
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-input-note",
  "bald-input-types",
+]
+
+[[package]]
+name = "bald-input-copy-hash"
+version = "1.0.0"
+dependencies = [
+ "bald-ar",
+ "bald-elf-types",
+ "bald-elf64-view",
+ "bald-input-fingerprint",
+ "libc",
+ "twox-hash",
 ]
 
 [[package]]
@@ -2806,6 +2839,7 @@ dependencies = [
 name = "bald-input-note"
 version = "1.0.0"
 dependencies = [
+ "bald-input-copy-hash",
  "bald-input-name",
 ]
 
@@ -7442,6 +7476,8 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-got-types",
+ "bald-input-cache-state",
+ "bald-input-copy-hash",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",

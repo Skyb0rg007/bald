@@ -307,3 +307,14 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
     }
     Ok(())
 }
+
+/// Bind deferred input digests to actual ordinary copy jobs before writers
+/// observe any data. Alternate writers and absent jobs seal their digest now.
+pub fn prepare_input_hashes<'link>(
+    cache: bald_input_cache_state::CacheRecorder<'link>,
+    files: &[FileRef<'link>],
+    jobs: &[Job],
+    fused: bool,
+) {
+    bald_output_content_tables::input_hash::prepare(cache, files, jobs, fused);
+}

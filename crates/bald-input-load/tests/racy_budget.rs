@@ -40,12 +40,13 @@ fn racy_hash_budget_preserves_boundary_digests_and_untrusted_keys() {
                 assert!(note.racy);
                 assert_eq!(note.size, len as u64);
                 assert_eq!(
-                    note.content_hash,
-                    Some(if limit.is_some_and(|n| len as u64 > n) {
+                    note.content_hash
+                        .unwrap_or_else(|| panic!("missing racy digest")),
+                    if limit.is_some_and(|n| len as u64 > n) {
                         UNKNOWN_CONTENT_HASH
                     } else {
                         probe_hash(&bytes)
-                    })
+                    }
                 );
                 checked = true;
                 break;

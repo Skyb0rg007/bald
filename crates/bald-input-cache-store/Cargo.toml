@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-refresh = { path = "../bald-input-cache-refresh" }
+bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-execution = { path = "../bald-execution" }
 bald-chroot = { path = "../bald-chroot" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
