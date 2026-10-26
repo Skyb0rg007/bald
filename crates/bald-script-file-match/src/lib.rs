@@ -158,6 +158,9 @@ fn archive_separator(bytes: &[u8]) -> Option<usize> {
 // interpret backslash escapes, as GNU's literal loading and selector matching do.
 // An escaped wildcard (`file\?.o`) stays a glob: GNU matches it, never loads it.
 fn file_name_pattern(bytes: &[u8], literal: bool) -> Pattern {
+    if !literal && !bytes.contains(&b'\\') {
+        return Pattern::parse_bytes(bytes, false).expect("GNU file glob accepts byte patterns");
+    }
     if literal || !bytes.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
         return Pattern::exact_bytes(bytes);
     }

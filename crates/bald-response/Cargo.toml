@@ -11,6 +11,7 @@ edition.workspace = true
 fuzzing = []
 
 [dependencies]
+bald-native-argv = { path = "../bald-native-argv" }
 anyhow.workspace = true
 bald-args-spelling = { path = "../bald-args-spelling" }
 bald-error = { path = "../bald-error" }

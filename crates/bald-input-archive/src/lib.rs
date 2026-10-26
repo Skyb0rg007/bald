@@ -187,6 +187,10 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
         .as_deref()
         .and_then(Path::parent)
         .unwrap_or_else(|| Path::new("."));
+    let archive_bytes = source_path.map_or(archive_name.as_bytes(), |path| {
+        path.as_os_str().as_encoded_bytes()
+    });
+    let native_archive = source_path.is_some_and(|path| path.to_str().is_none());
     let one = |&(pos, size): &(usize, usize)| -> Result<Member<'link>> {
         let hdr = &data[pos..pos + 60];
         let body_start = pos
@@ -210,6 +214,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
                 .ok_or_else(|| anyhow!("{archive_name}: bad member name at offset {pos}"))?
         };
         let name = field_str(raw_name);
+        let native_member = matches!(name, Cow::Owned(_));
         let body_start = body_start
             .checked_add(bsd_name_len)
             .ok_or_else(|| anyhow!("{archive_name}: member offset overflow"))?;
@@ -246,10 +251,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             &name,
             UNIQUE_NAMES.then_some(pos),
         );
-        let archive_bytes = source_path.map_or(archive_name.as_bytes(), |path| {
-            path.as_os_str().as_encoded_bytes()
-        });
-        if std::str::from_utf8(raw_name).is_err() || std::str::from_utf8(archive_bytes).is_err() {
+        if native_member || native_archive {
             let member_bytes = if thin && joined_thin_names {
                 archive_parent
                     .join(bald_script_text::native_path(raw_name).map_err(|e| anyhow!(e))?)

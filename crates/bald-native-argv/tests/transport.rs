@@ -1,0 +1,77 @@
+#![cfg(unix)]
+use bald_native_argv::{HEADER, Parse, escape_response, transport};
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+fn raw(bytes: &[u8]) -> OsString {
+    OsString::from_vec(bytes.to_vec())
+}
+
+#[test]
+fn native_inputs_and_literal_decoys_survive_utf8_handoffs() {
+    let decoy = "--bald-internal-native-file=ff";
+    let args = transport(vec![
+        "-o".into(),
+        "out".into(),
+        raw(b"raw\xff.o"),
+        "--".into(),
+        decoy.into(),
+        raw(b"-raw\xc3.o"),
+    ])
+    .unwrap();
+    // A loader's existing NUL-delimited UTF-8 snapshot preserves the canonical
+    // typed stream; no raw path is mistaken for a string-only filename.
+    let snapshot = args.join("\0");
+    let mut argv: Vec<_> = snapshot.split('\0').collect();
+    let mut parse = Parse::prepare(&mut argv);
+    assert_eq!(
+        parse.file(argv[2]).unwrap().unwrap().as_os_str().as_bytes(),
+        b"raw\xff.o"
+    );
+    assert_eq!(argv[4], decoy);
+    assert!(parse.file(argv[4]).unwrap().is_none());
+    assert_eq!(
+        parse.file(argv[5]).unwrap().unwrap().as_os_str().as_bytes(),
+        b"-raw\xc3.o"
+    );
+    parse.finish().unwrap();
+    assert!(std::str::from_utf8(OsStr::from_bytes(b"raw\xff.o").as_bytes()).is_err());
+}
+
+#[test]
+fn option_operands_cannot_silently_become_surrogate_paths() {
+    let args = transport(vec!["-o".into(), raw(b"raw\xff"), "entry.o".into()]).unwrap();
+    let mut argv: Vec<_> = args.iter().map(String::as_str).collect();
+    let parse = Parse::prepare(&mut argv);
+    assert!(parse.finish().is_err());
+    assert!(transport(vec![raw(b"--bad\xff")]).is_err());
+    assert!(transport(vec![raw(b"@raw\xff.rsp")]).is_err());
+    assert!(transport(vec!["--".into(), raw(b"--bad\xff")]).is_ok());
+}
+
+#[test]
+fn response_lookalikes_restore_original_text_without_native_capability() {
+    let decoy = "--bald-internal-native-file=ff";
+    let escaped = escape_response(decoy).unwrap();
+    let mut argv = vec![HEADER, "-o", &escaped, "--", &escaped];
+    let mut parse = Parse::prepare(&mut argv);
+    assert_eq!(argv, ["-o", decoy, "--", decoy]);
+    assert!(parse.file(argv[1]).unwrap().is_none());
+    assert!(parse.file(argv[3]).unwrap().is_none());
+    parse.finish().unwrap();
+    let mut plain = vec!["--", decoy];
+    let mut parse = Parse::prepare(&mut plain);
+    assert!(parse.file(decoy).unwrap().is_none());
+}
+
+#[test]
+fn malformed_transport_rejects_nul_and_invalid_hex() {
+    for text in [
+        "--bald-internal-native-file=f",
+        "--bald-internal-native-file=gg",
+        "--bald-internal-native-file=00",
+    ] {
+        let mut argv = vec![HEADER, text];
+        let mut parse = Parse::prepare(&mut argv);
+        assert!(parse.file(text).is_err());
+    }
+}

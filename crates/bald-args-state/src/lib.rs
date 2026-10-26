@@ -112,6 +112,7 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
 
 #[derive(Default)]
 pub struct InputState<'arg> {
+    pub native_argv: bald_native_argv::Parse,
     pub inputs: Vec<Input<'arg>>,
     pub lib_dirs: Vec<PathBuf>,
     pub as_needed: bool,
@@ -205,6 +206,15 @@ impl<'arg> InputState<'arg> {
     pub fn push_file(&mut self, path: &'arg str) {
         self.inputs
             .push(self.input(InputKind::File(path.into()), true));
+    }
+
+    pub fn push_transported_file(&mut self, path: &str) -> anyhow::Result<bool> {
+        if let Some(path) = self.native_argv.file(path).map_err(anyhow::Error::msg)? {
+            self.inputs
+                .push(self.input(InputKind::NativeFile(path), true));
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// An input named by an option rather than a positional file token.
