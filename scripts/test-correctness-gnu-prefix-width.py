@@ -53,6 +53,8 @@ artifacts={}
 for arm,binary in [('baseline',args.baseline),('fresh',args.bald),('retained',args.bald),('retained-warm',args.bald)]:
  if binary is None:continue
  binary=binary.resolve();artifacts[arm]={'path':str(binary),'sha256':hashlib.sha256(binary.read_bytes()).hexdigest()}
+ if arm=='retained-warm':
+  tools[arm]=tools['retained'];continue
  link=ROOT/arm/'ld';link.parent.mkdir(exist_ok=True);link.unlink(missing_ok=True);link.symlink_to(binary);tools[arm]=link
 
 def run(cmd,w,cache="0"):
