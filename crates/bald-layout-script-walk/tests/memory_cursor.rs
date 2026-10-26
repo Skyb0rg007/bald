@@ -17,7 +17,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
             let text = format!(
                 "MEMORY {{ FLASH : ORIGIN = ALIGN(4096), LENGTH = ALIGN(16) + 64 RAM : ORIGIN = 0x400000, LENGTH = 0x1000000 }} SECTIONS {{ .text 0x400000 : {{ *(.text) }} >RAM .query 0x401000 : {{ QUAD(ORIGIN(FLASH)); }} >RAM . = 0x509123; {} }} late_origin = ORIGIN(FLASH);",
                 if info {
-                    ".note 0x880123 (INFO) : { BYTE(7) }"
+                    ".note 0x880123 (INFO) : { note_start = ABSOLUTE(.); BYTE(7) }"
                 } else if tls {
                     ".tbss 0x880123 : { *(.tbss) } >RAM"
                 } else {
@@ -78,6 +78,11 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                         .map_or(script.commands.len() as i64 - 1, |n| n as i64)
                 })
                 .collect();
+            let dots = script
+                .effective_assignments()
+                .filter(|assignment| assignment.name == "note_start")
+                .map(|assignment| (assignment.id, 0))
+                .collect();
             let result = bald_layout_script_walk::one_pass(
                 &mut outputs,
                 &mut [],
@@ -99,7 +104,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                     },
                     plans: &[],
                     anchors: &anchors,
-                    dots: &Default::default(),
+                    dots: &dots,
                     previous_sections: &Default::default(),
                     previous_relro_len: None,
                     previous_symbols: None,
@@ -123,6 +128,10 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                 "partial={partial}, orphans={orphans}, info={info}, tls={tls}"
             );
             assert_eq!(result.symbols[b"late_origin".as_slice()], 0x50a000);
+            if info {
+                assert_eq!(outputs[2].addr, 0);
+                assert_eq!(result.symbols[b"note_start".as_slice()], 0);
+            }
         }
     }
 }

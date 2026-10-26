@@ -203,6 +203,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 } else if resumes {
                     self.section_resume = Some(before);
                 }
+                if self.inputs.lld {
+                    self.dot_sections.lld_current = Some(index);
+                }
                 self.note_section(index);
                 Ok(())
             }
@@ -391,7 +394,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .script_name_primary
             .then(|| script.overrides().section(&self.outsecs[section].name))
             .flatten();
-        if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands.get(index)) {
+        if self.inputs.lld && self.outsecs[section].flags & SHF_ALLOC == 0 {
+            self.dot = 0;
+            vma_region = None;
+        } else if let Some(Command::Output(output)) =
+            cmd.and_then(|index| script.commands.get(index))
+        {
             let fixed_address = output.addr.is_some() || start.is_some();
             let explicit_region = declared_region(script, &self.regions, output)?;
             let implicit_region = if explicit_region.is_none()
@@ -433,14 +441,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             if !fixed_address && let Some(address) = &output.addr {
                 self.dot = self.eval(address, self.dot)?;
             }
-            if let Some(expression) = &output.align {
-                declared_align =
-                    output_alignment(self.eval(expression, self.dot)?, self.inputs.lld)?;
-            }
-            align = align.max(declared_align);
-            if self.inputs.lld || output.subalign.is_none() {
-                self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
-            }
         } else if let Some(start) = start {
             self.dot = start;
             vma_region = None;
@@ -463,6 +463,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             vma_region = region;
             if let Some(index) = vma_region {
                 self.dot = self.regions[index].cursor;
+            }
+        }
+        if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands.get(index)) {
+            if let Some(expression) = &output.align {
+                declared_align =
+                    output_alignment(self.eval(expression, self.dot)?, self.inputs.lld)?;
+            }
+            align = align.max(declared_align);
+            if self.inputs.lld || output.subalign.is_none() {
+                self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
             }
         }
         if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands.get(index))
@@ -822,7 +832,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let environment = LayoutEnv {
             relocatable: self.inputs.relocatable,
             assignment,
-            dot_section: self.dot_sections.previous.or(self.empty.next_section),
+            dot_section: self
+                .dot_sections
+                .owner(self.inputs.lld, self.empty.next_section),
             sc: self.inputs.layout.sections,
             dot,
             syms: &self.symbols,
