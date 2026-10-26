@@ -23,19 +23,39 @@ impl DefaultCursor {
     /// Enter appended commands with the cursor and owner from the built-in walk.
     pub fn enter(
         &self,
+        event: bald_layout_script_state::Event,
         script: &Sections,
         dots: &mut bald_layout_script_state::DotSections,
-    ) -> u64 {
+        pending: &mut bool,
+    ) -> Option<u64> {
+        use bald_script_sections::Command;
+        if !*pending {
+            return None;
+        }
+        let index = match event {
+            bald_layout_script_state::Event::Command(index)
+            | bald_layout_script_state::Event::Section(_, Some(index)) => index,
+            _ => return None,
+        };
         let explicit = script.commands.iter().any(|command| match command {
-            bald_script_sections::Command::Assign(assignment) => assignment.is_dot(),
-            bald_script_sections::Command::Output(output) => output.addr.is_some(),
+            Command::Assign(assignment) => assignment.is_dot(),
+            Command::Output(output) => output.addr.is_some(),
             _ => false,
         });
-        if explicit {
-            return 0;
+        let first = script
+            .commands
+            .iter()
+            .position(|c| matches!(c, Command::Output(_)));
+        if explicit || first.is_none() {
+            *pending = false;
+            return Some(0);
         }
         dots.previous = self.tail.owner.map(OutputSectionId::index);
-        self.tail.value
+        if first.is_some_and(|first| index < first) {
+            return Some(self.image.value);
+        }
+        *pending = false;
+        Some(if first == Some(0) { self.tail.value } else { 0 })
     }
 }
 /// Compute a pass's built-in cursor without extending the shared pass state.

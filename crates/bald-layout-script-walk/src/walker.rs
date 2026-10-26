@@ -133,13 +133,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
     fn handle_event(&mut self, event: Event) -> Result<()> {
         let script = self.inputs.layout.sections;
-        if self.reset_dot && matches!(event, Event::Command(0) | Event::Section(_, Some(0))) {
-            self.dot = self
-                .default_cursor
-                .as_ref()
-                .unwrap()
-                .enter(script, &mut self.dot_sections);
-            self.reset_dot = false;
+        if let Some(dot) = self.default_cursor.as_ref().and_then(|cursor| {
+            cursor.enter(event, script, &mut self.dot_sections, &mut self.reset_dot)
+        }) {
+            self.dot = dot;
         }
         match event {
             Event::Command(index) => {
