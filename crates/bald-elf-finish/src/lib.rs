@@ -52,7 +52,7 @@ pub fn finish_link_expanded<'link>(
         common: args.common,
         elf: typed.as_deref().unwrap_or(args.elf),
     };
-    let _script_warnings = bald_elf_diagnostics::script_warnings(args.elf, diagnostics);
+    let script_warnings = bald_elf_diagnostics::script_warnings(args.elf, diagnostics);
     // Prove compact-ID bounds after extraction, before unchecked hot loops.
     u32::try_from(files.len()).context("too many regular input files")?;
     u32::try_from(dsos.len()).context("too many shared-object inputs")?;
@@ -472,12 +472,57 @@ pub fn finish_link_expanded<'link>(
         );
         let compress = args.elf.layout.compress_debug != bald_args_elf::DebugCompress::None
             || !args.elf.layout.compress_rules.is_empty();
+        // Data expressions can emit lazy warnings. Resolve them before opening
+        // an existing output so --fatal-warnings preserves its bytes.
+        let script_data = if let Some(sc) = script.filter(|_| !bin.script_data.is_empty()) {
+            let mut objects = bald_layout_script_state::object_symbols(
+                Some(sc),
+                &resolution,
+                &files,
+                &bin.placements,
+            );
+            bald_layout_script_state::add_common_symbols(
+                Some(sc),
+                &resolution,
+                bin.common_sec,
+                &bin.common_offsets,
+                &mut objects,
+            );
+            bald_layout_script_output::relocatable_data_writes(
+                sc,
+                &bin.outsecs.secs,
+                (
+                    script_symbols
+                        .as_ref()
+                        .map(bald_layout_script_relocatable::Symbols::view),
+                    &objects,
+                ),
+                &bin.script_data,
+                (
+                    arch.default_max_page_size(),
+                    script_symbols
+                        .as_ref()
+                        .map_or(0, |symbols| symbols.memory_cursor),
+                ),
+            )?
+        } else {
+            Vec::new()
+        };
+        script_warnings.flush();
+        if args.common.fatal_warnings && diagnostics.warnings() > 0 {
+            return Err(bald_error::message(
+                bald_error::ErrorKind::MalformedInput,
+                format!(
+                    "{} warning(s) treated as errors (--fatal-warnings)",
+                    diagnostics.warnings()
+                ),
+            )
+            .into());
+        }
         bald_output_rel::write(
             input_context.storage(),
             bald_output_rel::RelocatableOutput {
-                memory_cursor: script_symbols
-                    .as_ref()
-                    .map_or(0, |symbols| symbols.memory_cursor),
+                script_data: &script_data,
                 output_machine: opts.target.output_machine,
                 cache: input_context.cache_recorder(),
                 stats: args.common.stats,
@@ -485,7 +530,6 @@ pub fn finish_link_expanded<'link>(
                 path: &args.common.output,
                 compress: compress.then_some(&scheme as &bald_output_rel_compress::Scheme<'_>),
                 transaction: output_transaction,
-                script: args.elf.script.script_sections.as_deref(),
                 symbols: bald_output_rel_metadata::SymbolOptions {
                     elf32: arch.is_32bit(),
                     lld: args.elf.linking.ld_lld,

@@ -24,7 +24,6 @@ use bald_output_rel_copy::bounds::{add, output_range};
 use bald_output_rel_copy::image::Image;
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
-use bald_script_sections::Sections;
 use std::path::Path;
 fn align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
     let alignment = alignment.max(1);
@@ -333,10 +332,9 @@ fn layout_output(
 }
 
 /// The path and ownership capability for one relocatable output, and the
-/// linker script whose data commands and fills it carries.
+/// script data prepared before the destination can be mutated.
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a, 'cache> {
-    pub memory_cursor: u64,
     pub cache: bald_input_cache_state::CacheRecorder<'cache>,
     pub stats: bool,
     pub compression_reuse: bool,
@@ -346,7 +344,8 @@ pub struct RelocatableOutput<'a, 'cache> {
     /// `ELFCOMPRESS_*` type for a section name, if it is to be compressed.
     pub compress: Option<&'a bald_output_rel_compress::Scheme<'a>>,
     pub transaction: &'a bald_output_io::OutputTransaction,
-    pub script: Option<&'a Sections>,
+    /// Prepared values; this writer never reevaluates script expressions.
+    pub script_data: &'a [bald_layout_script_types::ScriptWrite],
     pub script_symbols: Option<ScriptSymbols<'a>>,
     pub note_offsets: &'a [(bald_layout_merge_types::OutputSectionId, u64, u64)],
     pub symbols: bald_output_rel_metadata::SymbolOptions,
@@ -815,7 +814,6 @@ pub fn write<'link>(
     let reuse = bald_relink_reuse::Session::open_derived(output.cache.read(), "elf-partial");
     let (stats, output_machine) = (output.stats, output.output_machine);
     let compression_cache = (output.cache.read(), output.stats, output.compression_reuse);
-    let memory_cursor = output.memory_cursor;
     let (symbols, mut options) = (output.script_symbols, output.symbols);
     options.elf32 = arch.is_32bit();
     let mut plan = plan_relocatable(
@@ -829,7 +827,7 @@ pub fn write<'link>(
     )?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
     let recorder = output.compress.is_none().then_some(output.cache);
-    let (script, compress, note_offsets) = (output.script, output.compress, output.note_offsets);
+    let (data, compress, note_offsets) = (output.script_data, output.compress, output.note_offsets);
     let (mut file, mut output) = create_output(&output, layout.tables.total)?;
     clear_alignment_gaps(&mut output, bin, &plan, &layout, arch)?;
     bald_output_rel_copy::copy(
@@ -844,27 +842,12 @@ pub fn write<'link>(
     if !options.lld {
         merge_sframe(bin, &mut plan, &layout, arch, &mut output)?;
     }
-    if let Some(sc) = script {
-        let mut objects =
-            bald_layout_script_state::object_symbols(Some(sc), resolution, files, &bin.placements);
-        bald_layout_script_state::add_common_symbols(
-            Some(sc),
-            resolution,
-            bin.common_sec,
-            &bin.common_offsets,
-            &mut objects,
-        );
-        bald_layout_script_output::write_relocatable_bytes(
-            sc,
+    if !data.is_empty() || !bin.script_fills.is_empty() {
+        bald_layout_script_output::apply_relocatable_bytes(
             &bin.outsecs.secs,
-            (symbols, &objects),
-            (&bin.script_data, &bin.script_fills),
+            (data, &bin.script_fills),
             &layout.sections,
-            (
-                arch.default_max_page_size(),
-                arch.big_endian(),
-                memory_cursor,
-            ),
+            arch.big_endian(),
             &mut output,
         )?;
     }

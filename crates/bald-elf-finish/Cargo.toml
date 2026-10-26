@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-output = { path = "../bald-layout-script-output" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-elf-prepare = { path = "../bald-elf-prepare" }
 bald-elf-cross-refs = { path = "../bald-elf-cross-refs" }
 bald-elf-partial-policy = { path = "../bald-elf-partial-policy" }

@@ -33,13 +33,19 @@ pub fn script_warnings<'a>(
         diagnostics,
     }
 }
-impl Drop for ScriptWarningFlush<'_> {
-    fn drop(&mut self) {
+impl ScriptWarningFlush<'_> {
+    /// Make lazy script diagnostics available to policy checks before output opens.
+    pub fn flush(&self) {
         if let Some(source) = self.source {
             for text in source.take() {
                 self.diagnostics.warn(format_args!("{text}"));
             }
         }
+    }
+}
+impl Drop for ScriptWarningFlush<'_> {
+    fn drop(&mut self) {
+        self.flush();
     }
 }
 
@@ -561,6 +567,33 @@ mod lazy_warning_tests {
             ["lazy missing-region diagnostic"]
         );
         assert!(warnings.take().is_empty());
+    }
+
+    #[test]
+    fn explicit_pre_output_flush_is_counted_once_under_normal_and_suppressed_policy() {
+        for silenced in [false, true] {
+            let warnings = LazyWarnings::default();
+            warnings.invalid_memory_field(b"R", true);
+            let diagnostics = Diagnostics::default();
+            diagnostics.retain_warnings();
+            if silenced {
+                diagnostics.silence();
+            }
+            let flush = ScriptWarningFlush {
+                source: Some(&warnings),
+                diagnostics: &diagnostics,
+            };
+            flush.flush();
+            flush.flush();
+            assert_eq!(diagnostics.warnings(), u64::from(!silenced));
+            assert!(warnings.take().is_empty());
+            drop(flush);
+            assert_eq!(diagnostics.warnings(), u64::from(!silenced));
+            assert_eq!(
+                diagnostics.take_retained_warnings().len(),
+                usize::from(!silenced)
+            );
+        }
     }
 
     #[test]

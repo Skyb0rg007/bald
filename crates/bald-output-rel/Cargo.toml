@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
@@ -31,7 +32,6 @@ bald-output-rel-addends = { path = "../bald-output-rel-addends" }
 bald-output-io = { path = "../bald-output-io" }
 bald-layout-script-output = { path = "../bald-layout-script-output" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
-bald-script-sections = { path = "../bald-script-sections" }
 bald-sframe = { path = "../bald-sframe" }
 
 [lints]
