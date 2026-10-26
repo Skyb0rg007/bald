@@ -66,12 +66,12 @@ impl Registry {
                 && file.producer
             {
                 let name = file.registration.as_os_str().as_encoded_bytes();
-                if !known.insert(name.to_vec()) {
-                    if let RawGroup::Script(_, _, scripts, _) = group {
-                        for script in scripts {
-                            if let Some(plan) = &mut script.registration {
-                                plan.literals.clear();
-                            }
+                if !known.insert(name.to_vec())
+                    && let RawGroup::Script(_, _, scripts, _) = group
+                {
+                    for script in scripts {
+                        if let Some(plan) = &mut script.registration {
+                            plan.literals.clear();
                         }
                     }
                 }
