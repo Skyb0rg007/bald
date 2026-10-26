@@ -53,9 +53,6 @@ pub fn parse<'a>(
         if parser.eat("}") {
             break;
         }
-        if parser.eat(";") {
-            continue;
-        }
         if parser.pos >= parser.src.len() {
             return Err("unterminated OVERLAY".into());
         }
@@ -70,7 +67,17 @@ pub fn parse<'a>(
     // member, as ld's lang_leave_overlay does: the regions to all, the
     // segments and fill to those that name none of their own.
     let mut trailer = OutputSection::default();
-    read_trailer(parser, &mut trailer)?;
+    if parser.st.lld {
+        // LLD's OVERLAY accepts only one optional run-region trailer.
+        if parser.eat(">") {
+            trailer.region = Some(parser.word_bytes()?);
+        }
+    } else {
+        read_trailer(parser, &mut trailer)?;
+    }
+    if parser.peek() == Some(b';') {
+        return Err("unexpected semicolon after OVERLAY".into());
+    }
     if members.is_empty() {
         // GNU ignores an empty group; LLD applies its explicit run address.
         if parser.st.lld {

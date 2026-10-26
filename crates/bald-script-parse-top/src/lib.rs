@@ -413,6 +413,9 @@ impl<'a> TopParser for Parser<'a> {
         loop {
             self.skip_ws();
             if self.eat("=") {
+                if self.st.lld {
+                    return Err("LLD OVERLAY members do not support fill".into());
+                }
                 if filled {
                     return Err("repeated OVERLAY member fill".into());
                 }
@@ -425,14 +428,16 @@ impl<'a> TopParser for Parser<'a> {
                     return Err("OVERLAY member PHDR follows fill".into());
                 }
                 self.pos += 1;
-                sec.phdrs.push(self.word_bytes()?);
+                sec.phdrs.push(trailer_name(self)?);
                 continue;
             }
             break;
         }
         // An OVERLAY member ends the same way an ordinary description does.
         self.skip_ws();
-        self.eat(",");
+        if !self.st.lld {
+            self.eat(",");
+        }
         Ok(sec)
     }
 

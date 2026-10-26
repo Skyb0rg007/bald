@@ -48,7 +48,7 @@ def scripts():
     prefix = 'PHDRS { text PT_LOAD FLAGS(5); aux PT_NULL; } '
     memory = 'MEMORY { ram (rwx) : ORIGIN = 0x400000, LENGTH = 0x200000 rom : ORIGIN = 0x800000, LENGTH = 0x200000 } '
     base = 'SECTIONS { . = 0x400000; .text : { *(.text) } /DISCARD/ : { *(.data .bss .ov1 .ov2) } '
-    trailer_base = prefix + memory + 'SECTIONS { .text : { *(.text) } >ram :text /DISCARD/ : { *(.data .bss .ov1 .ov2) } .probe : { *(.probe) } '
+    trailer_base = prefix + memory + 'SECTIONS { .text : { *(.text) } >ram :text /DISCARD/ : { *(.data .bss .ov1 .ov2) } .probe 0x500000 : { *(.probe) } '
     atoms = ['>ram', 'AT>rom', ':text', '=0x90']
     for n in range(5):
         for sequence in itertools.product(atoms, repeat=n):
@@ -57,7 +57,7 @@ def scripts():
     for header in ['', 'AT(0x800000)', 'ALIGN(16)', 'SUBALIGN(8)', 'AT(0x800000) ALIGN(16) SUBALIGN(8)',
                    'ALIGN(16) ALIGN(16)', 'ALIGN(16) ALIGN(32)', 'AT(1) AT(2)', 'SUBALIGN(4) SUBALIGN(4)',
                    'ALIGN(16) AT(1)', 'SUBALIGN(8) ALIGN(16)', 'ONLY_IF_RO ALIGN(16)']:
-        yield 'header-' + header, base + '.probe : ' + header + ' { *(.probe) } }', ['.probe']
+        yield 'header-' + header, base + '.probe 0x500000 : ' + header + ' { *(.probe) } }', ['.probe']
     for before in ['(NOLOAD)', '(NOLOAD) (NOLOAD)', '(READONLY)', '(READONLY) (READONLY)',
                    '(READONLY (TYPE = 1))', '(TYPE = 1)', '(TYPE = 1) (TYPE = 1)',
                    '(NOLOAD) (TYPE = 1)', '(DSECT)', '(COPY)', '(INFO)']:
@@ -68,9 +68,19 @@ def scripts():
         for sequence in itertools.product(overlay_atoms, repeat=n):
             options = ' '.join(sequence)
             yield 'overlay-header-' + str(n) + '-' + '-'.join(str(overlay_atoms.index(t)) for t in sequence), overlay_base + 'OVERLAY 0x500000 : ' + options + ' { .one { *(.ov1) } .two { *(.ov2) } } marker = .; }', ['.one', '.two']
+    for n in range(4):
+        for sequence in itertools.product(['AT>rom', ':text', '=0x90'], repeat=n):
+            tail = ' '.join(sequence)
+            yield 'overlay-trailer-' + str(n) + '-' + tail, prefix + memory + 'SECTIONS { .text : { *(.text) } >ram :text /DISCARD/ : { *(.data .bss .probe .ov2) } OVERLAY 0x500000 : { .one { *(.ov1) } } >ram ' + tail + ' }', ['.one']
+    for tail in ['', ':text', '=0x90', ':text =0x90', '=0x90 :text', '=0x90 =0x91', ':text :text']:
+        yield 'overlay-member-' + tail, prefix + 'SECTIONS { . = 0x400000; .text : { *(.text) } :text /DISCARD/ : { *(.data .bss .probe .ov2) } OVERLAY 0x500000 : { .one { *(.ov1) } ' + tail + ' } }', ['.one']
+    for body in [';', '; .one { BYTE(1) }', '.one { BYTE(1) };', '.one { BYTE(1) },']:
+        yield 'overlay-boundary-' + body, base + 'OVERLAY 0x500000 : { ' + body + ' } }', ['.one']
+    for tail in [',', ';', '>ram,', '>ram ;']:
+        yield 'overlay-end-' + tail, prefix + memory + 'SECTIONS { .text : { *(.text) } >ram :text /DISCARD/ : { *(.data .bss .probe .ov2) } OVERLAY 0x500000 : { .one { *(.ov1) } } ' + tail + ' marker = .; }', ['.one']
     for address in ['0x500000', '0x800000']:
         for at in ['', 'AT(0x900000)']:
-            yield 'empty-' + address + at, overlay_base + 'OVERLAY ' + address + ' : ' + at + ' {} marker = .; .after : { BYTE(0x42) } }', ['.after']
+            yield 'empty-' + address + at, overlay_base + 'OVERLAY ' + address + ' : ' + at + ' {} marker = .; .after ALIGN(0x1000) : { BYTE(0x42) } }', ['.after']
     lists = ['', ',', ',,', ',.missing', ', .missing', '.text,.missing', '.text, .missing', '.text , .missing',
              '.text ,, .missing', '.text , , .missing', '.text ,', '.text,,.missing', '".text," .missing', '"" .missing']
     for command in ['NOCROSSREFS', 'NOCROSSREFS_TO']:

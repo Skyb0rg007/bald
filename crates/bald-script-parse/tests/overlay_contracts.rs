@@ -141,3 +141,38 @@ fn cross_reference_names_preserve_frontend_comma_tokens() {
     let lld = parse_linking_for("NOCROSSREFS_TO(, .other .text)", None, false, true).unwrap();
     assert!(lld.no_cross_refs[0].sections[0].is_empty());
 }
+
+#[test]
+fn overlay_trailers_and_member_boundaries_keep_frontend_support() {
+    for lld in [false, true] {
+        for tail in [":text", "=0x90", ">ram AT>rom :text =0x90"] {
+            let script = format!(
+                "PHDRS {{ text PT_LOAD; }} SECTIONS {{ OVERLAY 0x500000 : {{ .one {{ BYTE(1) }} }} {tail} }}"
+            );
+            assert_eq!(
+                parse_linking_for(&script, None, false, lld).is_ok(),
+                !lld,
+                "lld={lld}: {tail}"
+            );
+        }
+        for tail in ["", ">ram"] {
+            let script =
+                format!("SECTIONS {{ OVERLAY 0x500000 : {{ .one {{ BYTE(1) }} }} {tail} }}");
+            assert!(parse_linking_for(&script, None, false, lld).is_ok());
+        }
+        for member in [".one { BYTE(1) } =0x90", ".one { BYTE(1) },"] {
+            let script = format!("SECTIONS {{ OVERLAY 0x500000 : {{ {member} }} }}");
+            assert_eq!(parse_linking_for(&script, None, false, lld).is_ok(), !lld);
+        }
+        for script in [
+            "SECTIONS { OVERLAY 0x500000 : { ; } }",
+            "SECTIONS { OVERLAY 0x500000 : { .one { BYTE(1) }; } }",
+            "SECTIONS { OVERLAY 0x500000 : { .one { BYTE(1) } }; }",
+        ] {
+            assert!(
+                parse_linking_for(script, None, false, lld).is_err(),
+                "lld={lld}: {script}"
+            );
+        }
+    }
+}
