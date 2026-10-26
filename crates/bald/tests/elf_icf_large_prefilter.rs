@@ -23,6 +23,15 @@ _start:
  call h
  cmp $42,%eax
  jne .Lfail
+ call plus
+ cmp $43,%eax
+ jne .Lfail
+ call minus
+ cmp $41,%eax
+ jne .Lfail
+ call plus_twin
+ cmp $43,%eax
+ jne .Lfail
  xor %edi,%edi
  jmp .Lexit
 .Lfail: mov $1,%edi
@@ -36,13 +45,19 @@ _start:
     for (name, value) in [("q1", 42), ("q2", 43)] {
         source.push_str(&format!(".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}: mov ${value},%eax\nret\n.fill 58,1,0x90\n"));
     }
+    // These spans have identical sampled ends but differ in their middle.
+    // All three survive the coarse filter; exact comparison must separate
+    // the decrement and fold only the two increments.
+    for (name, instruction) in [("plus", "inc"), ("minus", "dec"), ("plus_twin", "inc")] {
+        source.push_str(&format!(".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}: mov $42,%eax\n.fill 27,1,0x90\n{instruction} %eax\n.fill 31,1,0x90\nret\n"));
+    }
     // The real production threshold is exercised; no test-only policy exists.
     for i in 0..65_536 {
         source.push_str(&format!(
             ".section .text.unique{i},\"ax\",@progbits\n.byte 0xc3\n.long {i}\n.fill 59,1,0x90\n"
         ));
     }
-    source.push_str(".data\n.globl probes\nprobes: .quad f,g,h,q1,q2\n.section .note.GNU-stack,\"\",@progbits\n");
+    source.push_str(".data\n.globl probes\nprobes: .quad f,g,h,q1,q2,plus,minus,plus_twin\n.section .note.GNU-stack,\"\",@progbits\n");
     let object = t.compile("large.s", &source, &[]);
     for (name, mut command, folding) in [
         ("plain", Command::new(bald_executable()), false),
@@ -62,7 +77,7 @@ _start:
         }
         output_ok(&mut command, "link large ICF prefilter regression");
         assert_eq!(run(&image).status.code(), Some(0), "{name}");
-        let pointers = read_at_va(&image, sym_addr(&image, "probes"), 40);
+        let pointers = read_at_va(&image, sym_addr(&image, "probes"), 64);
         let pointers: Vec<_> = pointers
             .as_chunks::<8>()
             .0
@@ -71,6 +86,8 @@ _start:
             .collect();
         assert_ne!(pointers[0], pointers[1], "distinct unique callees: {name}");
         assert_ne!(pointers[3], pointers[4], "unique functions: {name}");
+        assert_ne!(pointers[5], pointers[6], "sample collision: {name}");
+        assert_eq!(pointers[5] == pointers[7], folding, "sampled twins: {name}");
         assert_eq!(
             pointers[0] == pointers[2],
             folding,
