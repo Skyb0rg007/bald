@@ -66,7 +66,7 @@ impl Env for Trace<'_> {
         self.read(1, Some(name), None, self.env.symbol(name))
     }
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
-        self.read(22, Some(name), None, self.env.symbol_from_dot(name))
+        self.read(24, Some(name), None, self.env.symbol_from_dot(name))
     }
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
         self.read(2, Some(name), None, self.env.symbol_section(name))

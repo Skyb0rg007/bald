@@ -3,7 +3,6 @@
 //! decisions (GOTPCREL, TLS GD/LD/DESC), preemptibility-aware target
 //! predicates, and GOT/IPLT/import demand collection. Shared by the layout
 //! and output crates so the counting and apply passes agree exactly.
-
 use anyhow::{Result, bail};
 use bald_elf_types::{
     Arch, R_386_PC32, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32,
@@ -24,7 +23,6 @@ use bald_reloc_scan::{
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-
 #[derive(Clone, Copy)]
 pub struct BaseRelativeDynamic<'a> {
     pub preemptible: &'a GlobalSet,
@@ -164,7 +162,6 @@ fn absolute_assigned(resolution: &Resolution, global: usize) -> bool {
     let global = GlobalId::from_usize_unchecked(global);
     resolution.absolute_assigned.binary_search(&global).is_ok()
 }
-
 /// Does this global's resolved value slide with the image base? Decides
 /// R_X86_64_RELATIVE emission in PIE — must give identical answers in the
 /// scan (counting) and apply (emitting) passes.
@@ -199,7 +196,6 @@ pub fn base_relative_global(
         }),
     }
 }
-
 /// Does a relocation target slide with the image base, using the final dense
 /// global flags produced after dynamic layout settled canonical PLT/COPY and
 /// preemption decisions?
@@ -222,7 +218,6 @@ pub fn base_relative_target_cached(
         !sym.is_undef() && !sym.is_abs()
     }
 }
-
 /// [`base_relative_target_cached`] for an absolute site of type `rtype`:
 /// a [`size_site`] never is, though its symbol may be (the executable's copy
 /// or canonical PLT entry of a shared library's symbol). Only such a symbol
@@ -255,7 +250,6 @@ pub fn base_relative_site(
         !sym.is_undef() && !sym.is_abs()
     }
 }
-
 /// This image's own IFUNC: a PIC x86 address word takes the resolver's
 /// answer from an IRELATIVE record, and a GOT reference reuses its `.igot`
 /// slot. This keeps function addresses equal across aliases and modules.
@@ -277,7 +271,6 @@ pub fn irelative_site(
             .then(|| GotTarget::local(target.file, target.sym))
     }
 }
-
 /// Does a reference to this global bind through the loader: its definition
 /// lives in a DSO, or it is a preemptible export of this shared library?
 #[inline]
@@ -287,7 +280,6 @@ fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: Globa
         Definition::Dynamic { .. }
     ) || preemptible.contains(&gidx)
 }
-
 /// The global a relocation target names if references to it must stay
 /// loader-mediated (PLT / GLOB_DAT / symbolic reloc).
 pub fn interposable_gidx(
