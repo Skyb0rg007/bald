@@ -19,14 +19,18 @@ def digest(path):
 
 def run(command, cache=True, timeout=120):
     command = list(map(str, command))
+    env = os.environ.copy()
+    if cache:
+        env.pop('BALD_CACHE', None)
+    else:
+        env['BALD_CACHE'] = '0'
     try:
-        result = subprocess.run(command, capture_output=True, timeout=timeout,
-                                env={**os.environ, 'BALD_CACHE': '1' if cache else '0'})
+        result = subprocess.run(command, capture_output=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return {'command': command, 'status': None, 'timeout_seconds': timeout}
     except OSError as error:
         return {'command': command, 'status': None, 'os_error': str(error), 'errno': error.errno}
-    return {'command': command, 'status': result.returncode,
+    return {'command': command, 'cache_mode': 'default-output' if cache else 'disabled', 'status': result.returncode,
             'stdout': result.stdout.decode(errors='replace'),
             'stderr': result.stderr.decode(errors='replace')}
 
@@ -129,10 +133,10 @@ def cases():
     return result
 
 
-def execute(linker, image, script, obj, bits):
+def execute(linker, image, script, obj, bits, cache=True):
     command = [linker, '-m', 'elf_x86_64' if bits == 64 else 'elf_i386',
                '--build-id=none', '-T', script, obj, '-o', image]
-    record = run(command)
+    record = run(command, cache=cache)
     record['output_exists'] = image.exists()
     if record['status'] == 0:
         try:
@@ -238,7 +242,7 @@ def main():
                             if cache.exists():
                                 if cache.is_dir(): shutil.rmtree(cache)
                                 else: cache.unlink()
-                            fresh_record = execute(candidate_tool, fresh, script, obj, bits)
+                            fresh_record = execute(candidate_tool, fresh, script, obj, bits, cache=False)
                             fresh_matches = ((fresh_record['status'] == 0) == (candidate['status'] == 0) and
                                              fresh_record.get('sha256') == candidate.get('sha256') and
                                              fresh_record['output_exists'] == candidate['output_exists'])
