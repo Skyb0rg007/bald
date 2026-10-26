@@ -13,6 +13,8 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
         for partial in [false, true] {
             for first in [
                 "SECTIONS {}",
+                "before = 7;",
+                "before = 7; INSERT AFTER .text;",
                 "before = 7; SECTIONS {}",
                 "MEMORY { RAM : ORIGIN = 0x400000, LENGTH = 0x10000 } SECTIONS {}",
                 "SECTIONS { .first : { before = .; BYTE(1); *(.first) } }",
@@ -40,7 +42,7 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                 // The ELF runtime sets the personality before input scripts are applied.
                 args.elf.linking.ld_lld = program == "ld.lld";
                 let mut second = bald_script::parse_linking_for(
-                    "SECTIONS { .second : { second = .; QUAD(1); *(.second) } } \
+                    "SECTIONS { .second 0x401000 : { second = .; QUAD(1); *(.second) } } \
                      alias = second; PROVIDE(provided = second); HIDDEN(hidden = second);",
                     None,
                     false,
@@ -55,6 +57,19 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                 )
                 .unwrap();
                 let layout = args.elf.script.script_sections.as_ref().unwrap();
+                if program == "ld.lld" && first.contains("INSERT") {
+                    assert!(
+                        layout
+                            .inserts
+                            .iter()
+                            .any(|insert| insert.section == ".text")
+                    );
+                } else if program == "ld.lld" {
+                    assert!(
+                        layout.inserts.is_empty(),
+                        "a real layout replaces the synthetic default anchor: {program} {partial} {first} {:?}", layout.inserts
+                    );
+                }
                 let names: Vec<_> = layout.names().collect();
                 assert_eq!(names.last().copied(), Some(b".second".as_slice()));
                 assert_eq!(

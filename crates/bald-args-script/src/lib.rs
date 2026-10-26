@@ -719,8 +719,19 @@ fn replace_layout(
     let previous = elf.script.script_sections.take();
     let explicit = previous.is_some() && !elf.script.defsyms_only;
     if let Some(previous) = previous {
-        let previous = std::sync::Arc::unwrap_or_clone(previous);
+        let mut previous = std::sync::Arc::unwrap_or_clone(previous);
         if explicit {
+            // A later LLD layout replaces an assignments-only script's built-in anchor.
+            if elf.linking.ld_lld
+                && previous.regions().is_empty()
+                && previous.phdrs().is_empty()
+                && previous
+                    .commands
+                    .iter()
+                    .all(|command| matches!(command, Command::Assign(assign) if !assign.is_dot()))
+            {
+                previous.inserts.retain(|insert| !insert.section.is_empty());
+            }
             layout = bald_script_append::append(previous, layout);
         } else {
             let assigns = previous
