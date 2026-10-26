@@ -148,7 +148,7 @@ def main():
                 for flags, trailer, valid in [('FLAGS(5) FLAGS(5)', '>ram :text :aux', True),
                         ('FLAGS(5)', '>ram >ram', False),
                         ('FLAGS(5) FLAGS(5) FLAGS(5)', '>ram AT>rom :text :aux =0x90', True)]:
-                    script = ('MEMORY { ram (rwx) : ORIGIN=0x400000,LENGTH=0x10000 rom (rwx) : ORIGIN=0x800000,LENGTH=0x10000 } '
+                    script = ('MEMORY { ram (rwx) : ORIGIN = 0x400000, LENGTH = 0x10000 rom (rwx) : ORIGIN = 0x800000, LENGTH = 0x10000 } '
                               'PHDRS { text PT_LOAD ' + flags + '; aux PT_NULL AT(0x800000) AT(0x900000); } '
                               'SECTIONS { .text : { *(.text) } ' + trailer + ' }')
                     (work / 'layout.ld').write_text(script)
