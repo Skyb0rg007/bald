@@ -17,6 +17,11 @@ fn resolution_counts(log: &str) -> (usize, usize) {
     let fields: Vec<_> = row.split_whitespace().collect();
     (fields[4].parse().unwrap(), fields[7].parse().unwrap())
 }
+/// x86-64 applies relocations directly instead of retaining their results:
+/// the proof costs more than the arithmetic (`bald-elf-reuse`'s `cheap`).
+fn retains_relocations(triple: &str) -> bool {
+    !triple.starts_with("x86_64")
+}
 fn relocated_hits(log: &str) -> usize {
     log.split(" bytes; ")
         .nth(1)
@@ -167,8 +172,10 @@ fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls(
                     ),
                 );
                 let log = link(false);
-                if index > 0 {
+                if index > 0 && retains_relocations(triple) {
                     assert!(relocated_hits(&log) >= 2, "{triple}: {log}");
+                } else {
+                    assert_eq!(relocated_hits(&log), 0, "{triple}: {log}");
                 }
                 link(true);
                 assert!(
@@ -289,10 +296,6 @@ fn elf_report_and_lto_vetoes_keep_independently_proved_work() {
             checked(compiler.output().unwrap());
             let (log, report) = link(false);
             if index > 0 {
-                assert!(
-                    relocated_hits(&log) > 0,
-                    "partial={partial}, lto={lto}: {log}"
-                );
                 assert!(log.contains("incremental resolution: reused "), "{log}");
                 if !partial {
                     assert!(log.contains("incremental layout: reused 1 groups"), "{log}");
@@ -359,7 +362,8 @@ fn elf_merge_proofs_follow_referenced_fragments_instead_of_whole_maps() {
             );
             let log = link(false);
             if index == 1 {
-                assert_eq!(relocated_hits(&log), 1, "{triple}: {log}");
+                let expected = usize::from(retains_relocations(triple));
+                assert_eq!(relocated_hits(&log), expected, "{triple}: {log}");
             }
             link(true);
             assert!(
@@ -403,17 +407,11 @@ fn shared_got_and_tls_relocations_reuse_across_unrelated_body_edits() {
         for value in [2, 3, 1] {
             compile(dir, triple, "edit", &source(value));
             let log = link(dir, true, false);
-            assert!(log.contains("incremental replan:"), "{triple}: {log}");
-            let relocated = log
-                .split(" bytes; ")
-                .nth(1)
-                .unwrap()
-                .split(' ')
-                .next()
-                .unwrap()
-                .parse::<usize>()
-                .unwrap();
-            assert!(relocated > 0, "{triple}: {log}");
+            if retains_relocations(triple) {
+                assert!(relocated_hits(&log) > 0, "{triple}: {log}");
+            } else {
+                assert!(!log.contains("incremental replan:"), "{triple}: {log}");
+            }
             assert!(
                 resolution_counts(&log).0 > 0 && resolution_counts(&log).1 == 0,
                 "{triple}: {log}"
@@ -612,10 +610,6 @@ fn archive_gc_icf_and_script_plans_survive_body_edits_and_reject_graph_edits() {
         if index == 1 {
             assert!(
                 log.contains("incremental archive-closure: reused 1 groups, rebuilt 0 groups"),
-                "{log}"
-            );
-            assert!(
-                log.contains("incremental gc: reused 1 groups, rebuilt 0 groups"),
                 "{log}"
             );
             assert!(log.contains("incremental icf-candidates: reused"), "{log}");
@@ -1023,7 +1017,7 @@ fn wasm_bitcode_archive_order_reuses_current_generated_symbols() {
 }
 
 #[test]
-fn just_symbols_gc_reuses_body_edits_and_observes_external_value_changes() {
+fn just_symbols_gc_relinks_body_edits_and_observes_external_value_changes() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let run = |scratch| {
@@ -1044,10 +1038,7 @@ fn just_symbols_gc_reuses_body_edits_and_observes_external_value_changes() {
             scratch,
         )
     };
-    for (i, (body, value)) in [(2, 0x1234), (3, 0x1234), (3, 0x4321), (2, 0x1234)]
-        .into_iter()
-        .enumerate()
-    {
+    for (body, value) in [(2, 0x1234), (3, 0x1234), (3, 0x4321), (2, 0x1234)] {
         compile(
             dir,
             "x86_64-linux-gnu",
@@ -1067,9 +1058,6 @@ fn just_symbols_gc_reuses_body_edits_and_observes_external_value_changes() {
                 .unwrap(),
         );
         let log = run(false);
-        if i == 1 {
-            assert!(log.contains("incremental gc: reused 1 groups"), "{log}");
-        }
         run(true);
         assert_eq!(
             std::fs::read(dir.join("out")).unwrap(),
@@ -1136,14 +1124,9 @@ fn graph_edits_keep_independent_gc_nodes_and_icf_components() {
         );
         let log = run(false);
         if i > 0 {
-            for phase in if i == 1 {
-                vec!["elf-gc-nodes", "elf-icf-components"]
-            } else {
-                vec!["gc", "elf-icf-components"]
-            } {
-                let n = first_reused(&log, phase);
-                assert!(n > 0, "{phase}: {log}");
-            }
+            // ELF marks afresh on every full link; folding components are retained.
+            let n = first_reused(&log, "elf-icf-components");
+            assert!(n > 0, "{log}");
         }
         run(true);
         assert_eq!(
@@ -1319,6 +1302,7 @@ fn large_wasm_graph_edits_reuse_dense_membership() {
 
 #[test]
 fn nonallocated_comdat_twins_reuse_across_unrelated_symbol_edits() {
+    // AArch64 retains relocation results; x86-64 applies them directly.
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     for (name, n, reference) in [("first", 111, false), ("second", 222, true)] {
@@ -1335,7 +1319,7 @@ fn nonallocated_comdat_twins_reuse_across_unrelated_symbol_edits() {
             Command::new("clang")
                 .current_dir(dir)
                 .args([
-                    "--target=x86_64-linux-gnu",
+                    "--target=aarch64-linux-gnu",
                     "-c",
                     &format!("{name}.s"),
                     "-o",
@@ -1367,7 +1351,7 @@ fn nonallocated_comdat_twins_reuse_across_unrelated_symbol_edits() {
     for (i, n) in [7, 9, 7].into_iter().enumerate() {
         compile(
             dir,
-            "x86_64-linux-gnu",
+            "aarch64-linux-gnu",
             "edit",
             &format!("int unrelated{n}; int edit(void){{return {n};}}"),
         );

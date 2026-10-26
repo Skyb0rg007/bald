@@ -1114,12 +1114,11 @@ name = "bald-elf-archive-reuse"
 version = "1.0.0"
 dependencies = [
  "bald-input-cache-state",
+ "bald-input-note",
  "bald-input-storage",
  "bald-input-types",
  "bald-relink-reuse",
  "bald-resolve-extract-types",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1397,7 +1396,6 @@ dependencies = [
  "bald-elf-absolute-assignments",
  "bald-elf-common-policy",
  "bald-elf-driver-inputs",
- "bald-elf-gc-reuse",
  "bald-elf-reports",
  "bald-elf-section-edits",
  "bald-elf-types",
@@ -1450,21 +1448,6 @@ dependencies = [
  "bald-native-runtime",
  "bald-native-types",
  "bald-script-decls",
-]
-
-[[package]]
-name = "bald-elf-gc-reuse"
-version = "1.0.0"
-dependencies = [
- "bald-gc-pre",
- "bald-input-cache-state",
- "bald-input-types",
- "bald-layout-merge-types",
- "bald-relink-reuse",
- "bald-resolve-types",
- "bytemuck",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2113,13 +2096,11 @@ dependencies = [
  "bald-gc-pre",
  "bald-gc-start-stop",
  "bald-gc-state",
- "bald-incremental-graph",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-parallel-write",
  "bald-rayon",
- "bald-relink-reuse",
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-name",
@@ -12253,6 +12234,7 @@ version = "1.0.0"
 dependencies = [
  "bald-test-support-base",
  "bald-test-support-relink-program",
+ "serde_json",
  "tempfile",
 ]
 

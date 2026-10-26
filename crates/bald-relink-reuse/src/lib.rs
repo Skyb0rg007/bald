@@ -90,6 +90,11 @@ impl Key {
     pub fn word(&mut self, word: u64) {
         self.0.extend_from_slice(&word.to_le_bytes());
     }
+    /// Encode a value through its derived `Hash`: the discriminant and every
+    /// fixed-width field in order, without formatting it as text first.
+    pub fn hashed<T: std::hash::Hash + ?Sized>(&mut self, value: &T) {
+        value.hash(&mut KeyHasher(self));
+    }
     pub fn optional(&mut self, value: Option<u64>) {
         self.word(u64::from(value.is_some()));
         if let Some(value) = value {
@@ -104,6 +109,17 @@ impl Key {
     }
     pub fn finish(self) -> [u8; 16] {
         hash(&self.0)
+    }
+}
+
+/// Appends whatever a `Hash` implementation writes; `finish` is never read.
+struct KeyHasher<'k>(&'k mut Key);
+impl std::hash::Hasher for KeyHasher<'_> {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.0.extend_from_slice(bytes);
+    }
+    fn finish(&self) -> u64 {
+        0
     }
 }
 

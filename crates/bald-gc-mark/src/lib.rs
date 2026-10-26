@@ -751,11 +751,10 @@ pub struct GcInputs<'a, 'link> {
 /// can change definitions during `resolve_finish` (`--defsym`, aliases, and
 /// `--just-symbols`). Ordinary links use [`gc_early`] to overlap the same
 /// engine's mark with the resolution tail.
-pub fn collect_after_resolve_reusing<'link>(
+pub fn collect_after_resolve<'link>(
     storage: &'link LinkStorage,
     pre: GcPre<'link>,
     inputs: GcInputs<'_, 'link>,
-    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Option<Vec<MergeRoot>> {
     let files = inputs.files;
     let resolution = inputs.resolution;
@@ -767,12 +766,8 @@ pub fn collect_after_resolve_reusing<'link>(
         let def = &resolution.globals.get(global_index.index())?.def;
         Some((global_index.index(), def))
     });
-    if reuse.is_some() {
-        early.fdes = arm(&early.pre, &early.targets, files);
-    } else {
-        gc_drain(&mut early, files);
-    }
-    gc_finish_reusing(early, inputs, reuse)
+    gc_drain(&mut early, files);
+    gc_finish(early, inputs)
 }
 
 /// Stage 3 of the staged gc, after `resolve_finish`: apply the roots only
@@ -783,13 +778,6 @@ pub fn collect_after_resolve_reusing<'link>(
 pub fn gc_finish<'link>(
     early: GcEarly<'link>,
     inputs: GcInputs<'_, 'link>,
-) -> Option<Vec<MergeRoot>> {
-    gc_finish_reusing(early, inputs, None)
-}
-fn gc_finish_reusing<'link>(
-    early: GcEarly<'link>,
-    inputs: GcInputs<'_, 'link>,
-    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Option<Vec<MergeRoot>> {
     let GcInputs {
         files,
@@ -882,23 +870,6 @@ fn gc_finish_reusing<'link>(
         rings,
         mut fdes,
     } = early;
-    if let Some(session) = reuse {
-        if let Some(group) = start_stop_edges {
-            fdes.groups.push(group);
-        }
-        incremental(
-            session,
-            files,
-            &pre,
-            &targets,
-            &rings,
-            &fdes,
-            &live,
-            &late_roots,
-        );
-        sweep_pre(&pre, &live, files, discarded);
-        return Some(merge_roots_from_pre(&pre, discarded));
-    }
     let mut changed = false;
     if let Some(group) = start_stop_edges.filter(|group| !group.fdes.is_empty()) {
         fdes.groups.push(group);
@@ -917,70 +888,4 @@ fn gc_finish_reusing<'link>(
     }
     sweep_pre(&pre, &live, files, discarded);
     Some(merge_roots_from_pre(&pre, discarded))
-}
-
-#[expect(clippy::too_many_arguments)]
-fn incremental(
-    session: &bald_relink_reuse::Session,
-    files: &[FileRef<'_>],
-    pre: &GcPre<'_>,
-    targets: &[&[GcTarget]],
-    rings: &[Vec<u32>],
-    fdes: &ArmedFdes,
-    live: &Live,
-    late: &[InputSectionId],
-) {
-    let mut starts = vec![0];
-    let mut ids = Vec::new();
-    let mut roots = Vec::new();
-    for (f, file) in files.iter().enumerate() {
-        for s in 0..file.sections.len() {
-            ids.push(bald_incremental_graph::identity(file.name.as_bytes(), s));
-            roots.push(live.get(InputSectionId::from_usize_unchecked(f, s)));
-        }
-        starts.push(ids.len());
-    }
-    let index = |s: InputSectionId| starts[s.file().index()] + s.section().index();
-    for &s in late {
-        roots[index(s)] = true;
-    }
-    let graph = GcGraphView::new(pre, targets, rings, files);
-    let mut edges = vec![Vec::new(); ids.len()];
-    for (f, file) in files.iter().enumerate() {
-        for s in 0..file.sections.len() {
-            let section = InputSectionId::from_usize_unchecked(f, s);
-            let (raw, target) = graph.section(section);
-            for edge in raw {
-                let to = match edge.target() {
-                    GcEdgeTarget::Global(i) => target.get(i).and_then(|t| t.section()),
-                    GcEdgeTarget::Local(s) => Some(InputSectionId::new(section.file(), s)),
-                };
-                if let Some(to) = to {
-                    edges[index(section)].push(index(to));
-                }
-            }
-            if let Some(&next) = rings[f].get(s)
-                && next != u32::MAX
-            {
-                edges[index(section)].push(starts[f] + next as usize);
-            }
-        }
-    }
-    for group in &fdes.groups {
-        for fde in &group.fdes {
-            for &target in
-                &group.lsdas[fde.lsda_start as usize..(fde.lsda_start + fde.lsda_len) as usize]
-            {
-                edges[index(fde.func)].push(index(target));
-            }
-        }
-    }
-    let result = bald_incremental_graph::solve(Some(session), "elf-gc-nodes", &ids, &edges, &roots);
-    for (f, file) in files.iter().enumerate() {
-        for s in 0..file.sections.len() {
-            if result.live[starts[f] + s] {
-                live.mark(InputSectionId::from_usize_unchecked(f, s));
-            }
-        }
-    }
 }

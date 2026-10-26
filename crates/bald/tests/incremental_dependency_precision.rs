@@ -687,7 +687,8 @@ fn elf_plain_data_transform_does_not_observe_an_unrelated_got() {
                 &format!(".text\n.globl edit\nedit: {instruction}; ret\n"),
             );
             let log = link(dir, &args, false);
-            if i == 1 {
+            // x86-64 applies its relocations directly rather than proving them.
+            if i == 1 && !triple.starts_with("x86_64") {
                 assert!(relocated(&log) > 0, "{triple}: {log}");
             }
             fresh_equal(dir, &args);
@@ -697,7 +698,8 @@ fn elf_plain_data_transform_does_not_observe_an_unrelated_got() {
 
 #[test]
 fn elf_unrelated_ifunc_does_not_switch_the_plain_relocation_proof() {
-    // The independent relative field must still reuse across the new IFUNC.
+    // x86-64 applies the independent relative field directly; it must still
+    // match a fresh link across the new IFUNC.
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
@@ -724,7 +726,7 @@ fn elf_unrelated_ifunc_does_not_switch_the_plain_relocation_proof() {
     for (i,body) in ["mov $9,%rax; ret", "call indirect; ret\n.globl indirect\n.type indirect,@gnu_indirect_function\n.set indirect,resolver\nresolver: lea actual(%rip),%rax; ret\nactual: mov $9,%rax; ret"].into_iter().enumerate() {
         compile(dir,"x86_64-linux-gnu","edit",&format!(".text\n.globl edit\nedit: {body}\n"));
         let log=link(dir,&args,false);
-        if i>0 {assert!(relocated(&log)>0,"{log}");}
+        if i>0 {assert_eq!(relocated(&log),0,"{log}");}
         fresh_equal(dir,&args);
     }
 }

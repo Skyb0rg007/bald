@@ -71,6 +71,10 @@ pub struct LinkRun {
     pub verdicts: Vec<&'static str>,
     /// Outputs to compare, as file names inside the output directory.
     pub outputs: Vec<String>,
+    /// Wall time of the linker runs, driver included.
+    pub wall_ms: f64,
+    /// Bald's own `--stats` totals, summed over the linker runs.
+    pub stats_ms: f64,
 }
 
 impl LinkRun {
@@ -79,9 +83,13 @@ impl LinkRun {
         if !self.ok && !self.log.is_empty() {
             return;
         }
-        match crate::exec::output(command, 300) {
+        let start = Instant::now();
+        let result = crate::exec::output(command, 300);
+        self.wall_ms += start.elapsed().as_secs_f64() * 1e3;
+        match result {
             Ok(output) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
+                self.stats_ms += crate::timing::stats_total(&stderr);
                 self.log.push_str(&format!("$ {command:?}\n{stderr}"));
                 self.ok = output.status.success();
                 self.verdicts.push(verdict(&stderr));
@@ -515,6 +523,8 @@ impl<'f> Session<'f> {
         for verdict in &live.verdicts {
             *self.tally.entry(verdict).or_default() += 1;
         }
+        let step = self.log.iter().rev().find(|l| l.starts_with("step"));
+        crate::timing::record(&self.format.name(), self.seed, step, &live, &scratch);
         // Why each cached link fell back, for the edit log.
         let reasons: Vec<&str> = live
             .log

@@ -10,8 +10,6 @@ edition.workspace = true
 [dependencies]
 bald-script-name = { path = "../bald-script-name" }
 bald-gc-state = { path = "../bald-gc-state" }
-bald-incremental-graph = { path = "../bald-incremental-graph" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-gc-edges = { path = "../bald-gc-edges" }
 bald-resolve-shards = { path = "../bald-resolve-shards" }

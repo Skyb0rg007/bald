@@ -1,17 +1,11 @@
 //! Retain archive closure and its ordered extraction report by symbol facts.
 use bald_input_cache_state::{CacheRead, args_identity};
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileId, LazySym};
+use bald_input_types::LazySym;
 use bald_relink_reuse::{Key, Session};
-use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
-use serde::{Deserialize, Serialize};
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract};
 use std::sync::Arc;
-#[derive(Serialize, Deserialize)]
-struct Record {
-    live: Vec<bool>,
-    order: Vec<usize>,
-    why: Vec<(u32, Option<u32>, Vec<u8>)>,
-}
+mod record;
 pub struct Selection<'link> {
     pub live: Vec<bool>,
     pub order: Vec<usize>,
@@ -35,12 +29,12 @@ impl Plan {
         }
         let session = Session::open_derived(cache, "elf-archives")?;
         let mut key = Key::default();
-        key.bytes(b"elf-archive-closure-v5");
+        key.bytes(b"elf-archive-closure-v6");
         key.word(args_identity(cache)?.args_hash());
         key.bytes(policy);
         // Root expressions, option files and shared libraries are inputs too.
         let mut recorded = cache.recorded_inputs();
-        recorded.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.data.cmp(b.data)));
+        recorded.sort_by(|a, b| bald_input_note::path_then_data(a, b));
         for input in recorded {
             if !input.data.starts_with(b"\x7fELF")
                 && !input.data.starts_with(b"!<arch>\n")
@@ -112,11 +106,13 @@ impl Plan {
                     key.bytes(dso.soname.as_slice());
                     key.word(u64::from(dso.as_needed));
                     key.word(u64::from(dso.copy_needed));
-                    let mut defs: Vec<_> = dso.defs.iter().collect();
-                    defs.sort_by_key(|(name, _)| *name);
-                    key.word(defs.len() as u64);
-                    for (name, symbol) in defs {
-                        key.bytes(name);
+                    // The map is filled in dynsym order with a fixed hasher, so
+                    // its iteration order is a function of the library alone; a
+                    // different order can only miss. Sorting the thousands of
+                    // libc definitions cost more than the extraction it skips.
+                    key.word(dso.defs.len() as u64);
+                    for (name, symbol) in &dso.defs {
+                        key.compact_bytes(name);
                         key.word(u64::from(symbol.weak));
                         key.word(symbol.sym_type as u64);
                         key.word(u64::from(symbol.protected));
@@ -147,58 +143,16 @@ impl Plan {
         count: usize,
     ) -> Option<Selection<'link>> {
         let bytes = self.session.probe_plan("archive-closure", self.key)?;
-        let record: Record = serde_json::from_slice(&bytes).ok()?;
-        if record.live.len() != count
-            || record
-                .order
-                .iter()
-                .any(|&id| id >= count || !record.live[id])
-            || record.why.iter().any(|(member, referrer, _)| {
-                *member as usize >= count || referrer.is_some_and(|id| id as usize >= count)
-            })
-        {
-            return None;
-        }
-        let why = storage.with_arena(|arena| {
-            record
-                .why
-                .into_iter()
-                .map(|(member, referrer, symbol)| WhyExtract {
-                    member: FileId::from_u32(member),
-                    referrer: referrer.map_or(WhyReferrer::CommandLine, |id| {
-                        WhyReferrer::File(FileId::from_u32(id))
-                    }),
-                    symbol: arena.copy_slice(&symbol),
-                })
-                .collect()
-        });
+        let (live, order, why) = storage
+            .with_arena(|arena| record::decode(&bytes, count, |symbol| arena.copy_slice(symbol)))?;
         self.session.accept_plan("archive-closure", self.key, bytes);
-        Some(Selection {
-            live: record.live,
-            order: record.order,
-            why,
-        })
+        Some(Selection { live, order, why })
     }
     pub fn finish(&self, live: &[bool], order: &[usize], why: &[WhyExtract<'_>], stats: bool) {
-        let record = Record {
-            live: live.to_vec(),
-            order: order.to_vec(),
-            why: why
-                .iter()
-                .map(|why| {
-                    (
-                        why.member.get(),
-                        match why.referrer {
-                            WhyReferrer::CommandLine => None,
-                            WhyReferrer::File(file) => Some(file.get()),
-                        },
-                        why.symbol.to_vec(),
-                    )
-                })
-                .collect(),
-        };
-        if let Ok(bytes) = serde_json::to_vec(&record) {
-            self.session.record(self.key, &bytes);
+        // A retained plan was accepted as is; re-encoding it changes nothing.
+        if self.session.recorded(self.key).is_none() {
+            self.session
+                .record(self.key, &record::encode(live, order, why));
         }
         self.session.save();
         if stats {

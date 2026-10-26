@@ -13,7 +13,6 @@ bald-resolve-dso-commons = { path = "../bald-resolve-dso-commons" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-elf-absolute-assignments = { path = "../bald-elf-absolute-assignments" }
-bald-elf-gc-reuse = { path = "../bald-elf-gc-reuse" }
 bald-join = { path = "../bald-join" }
 bald-elf-common-policy = { path = "../bald-elf-common-policy" }
 bald-layout-common-storage = { path = "../bald-layout-common-storage" }
