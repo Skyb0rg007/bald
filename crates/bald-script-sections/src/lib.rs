@@ -371,6 +371,8 @@ pub struct Sections {
     pub has_deferred_types: bool,
     /// GNU positional sections follow the built-in descriptions.
     pub default_precedes: bool,
+    /// GNU -r has no built-in COMMON allocation before positional descriptions.
+    pub common_before_default: bool,
     pub has_output_addresses: bool,
     pub commands: Vec<Command>,
     spec_flags: Vec<(bool, SortKind, FileSort)>,
@@ -422,6 +424,7 @@ impl Sections {
             has_output_addresses,
             has_deferred_types,
             default_precedes: false,
+            common_before_default: false,
             commands,
             check_assignment_arithmetic: false,
             spec_flags,
@@ -676,15 +679,12 @@ impl Sections {
     pub fn set_sane_expr(&mut self) {
         self.sane_expr = true;
     }
-
     pub fn common_page_size(&self) -> u64 {
         self.common_page_size
     }
-
     pub fn set_common_page_size(&mut self, size: u64) {
         self.common_page_size = size;
     }
-
     /// `--orphan-handling=discard`: drop what no description claims.
     pub fn set_discard_orphans(&mut self) {
         self.discard_orphans = true;
@@ -697,7 +697,7 @@ impl Sections {
 
     /// Output filters see zero flags; discard filters are ignored.
     pub fn common_place_for(&self, file: Option<Source<'_>>) -> Option<Place<'_>> {
-        if self.default_precedes {
+        if self.default_precedes && !self.common_before_default {
             return None;
         }
         let owns = |s: &InputSpec| s.common && file.is_none_or(|file| s.matches_common_file(file));

@@ -739,6 +739,7 @@ fn replace_layout(
     elf.script.defsyms_only = false;
     if !elf.linking.ld_lld && !explicit {
         layout.default_precedes = true;
+        layout.common_before_default = elf.output_kind.is_relocatable();
     }
     if layout.inserts.is_empty() && (layout.default_precedes || only_adds_sections(&layout)) {
         layout.inserts.push(bald_script_decls::Insert {
