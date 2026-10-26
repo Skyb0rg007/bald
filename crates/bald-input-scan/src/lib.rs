@@ -336,6 +336,9 @@ fn scan_member_impl<'link>(
     let sparc_registers = view.machine() == bald_elf_types::EM_SPARCV9;
     let shnum = view.section_count();
     let shstr = view.section_name_table();
+    // Small name tables fit within a page; fetching future headers merely
+    // to prefetch their nearby names adds work to every tiny archive member.
+    let prefetch_names = shstr.len() >= 4096;
 
     // One walk over the headers: spot `.gnu.lto_*` sections (LTO input) and
     // find the symbol table. The summary is still collected for an LTO
@@ -350,7 +353,8 @@ fn scan_member_impl<'link>(
         has_deplibs |= sh.section_type() == bald_elf_types::SHT_LLVM_DEPENDENT_LIBRARIES;
         // Names sit scattered through a cold section-name table; fetch the
         // name a few headers ahead.
-        if let Some(ahead) = view.section(i + SECTION_NAME_AHEAD)
+        if prefetch_names
+            && let Some(ahead) = view.section(i + SECTION_NAME_AHEAD)
             && let Some(byte) = shstr.get(ahead.name_offset() as usize)
         {
             prefetch_read(byte);
