@@ -179,3 +179,80 @@ fn deep_function_lexical_blocks_do_not_enter_the_global_name_index() {
             .any(|name| name.windows(5).any(|part| part == b"local"))
     );
 }
+
+#[test]
+fn worker_counts_preserve_cu_order_scopes_origins_and_decline_order() {
+    let mut info = Vec::new();
+    let mut abbrev = Vec::new();
+    for number in 0..16 {
+        let (mut unit, declarations, _) = fixture(4, false, Endian::Little);
+        let at = unit
+            .windows(7)
+            .position(|bytes| bytes == b"fixture")
+            .unwrap();
+        unit[at..at + 7].copy_from_slice(format!("mod_{number:03}").as_bytes());
+        info.extend(unit);
+        abbrev = declarations;
+    }
+    let missing = units(&info, false, Endian::Little).unwrap();
+    let strings = Strings {
+        strings: &[],
+        offsets: &[],
+        line_strings: &[],
+        lines: &[],
+    };
+    let mut expected = None;
+    for workers in [1, 2, 4] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .unwrap();
+        let sections = DebugSections {
+            info: &info,
+            abbrev: &abbrev,
+            ..DebugSections::default()
+        };
+        let Discovery::Complete(contributions) = pool
+            .install(|| discover(&sections, &strings, &missing))
+            .unwrap()
+        else {
+            panic!("supported multi-CU fixture declined")
+        };
+        let encoded: Vec<_> = contributions
+            .into_iter()
+            .map(|unit| (unit.unit_offset, unit.names, unit.types))
+            .collect();
+        if let Some(expected) = &expected {
+            assert_eq!(expected, &encoded)
+        } else {
+            expected = Some(encoded)
+        }
+        let names = pool
+            .install(|| decoded(&info, &abbrev, Endian::Little))
+            .unwrap();
+        for number in 0..16 {
+            assert!(names.contains_key(format!("mod_{number:03}::Widget").as_bytes()));
+            assert!(names.contains_key(format!("mod_{number:03}::probe").as_bytes()));
+        }
+        let mut unsupported = info.clone();
+        for index in [3, 7] {
+            let offset = missing[index].offset as usize;
+            unsupported[offset + 12..offset + 14].copy_from_slice(&4u16.to_le_bytes());
+        }
+        let sections = DebugSections {
+            info: &unsupported,
+            abbrev: &abbrev,
+            ..DebugSections::default()
+        };
+        let Discovery::Unsupported(reason) = pool
+            .install(|| discover(&sections, &strings, &missing))
+            .unwrap()
+        else {
+            panic!("unsupported language accepted")
+        };
+        assert!(
+            reason.starts_with(&format!("CU {:#x}:", missing[3].offset)),
+            "{reason}"
+        );
+    }
+}
