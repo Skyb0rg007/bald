@@ -16,7 +16,16 @@ pub fn fill(
     overlay: &mut Overlay<'_>,
     state: &StateView<'_>,
     mini: &Mini,
+    writes: &[(u64, u64)],
 ) -> Result<(), String> {
+    // Bytes that the new image will overwrite need no clearing first.
+    // Subtract exact writes, retaining traps/zeros in every freed tail/gap.
+    let covered = bald_macho_incr_image::ranges::Ranges::new(
+        &writes
+            .iter()
+            .map(|&(at, len)| Ok((at, at.checked_add(len).ok_or("a write extent overflows")?)))
+            .collect::<Result<Vec<_>, String>>()?,
+    );
     // An atom another object's identical code was folded into keeps its
     // bytes unless something new starts there.
     let starts: FxHashSet<u64> = (mini.placed.iter().map(|(_, _, atom)| atom.addr))
@@ -49,18 +58,21 @@ pub fn fill(
             let at = image
                 .file_offset(atom.addr)
                 .ok_or("a freed atom lies outside the file")?;
-            if image.arch == bald_macho_core::Arch::X86_64
+            let value = if image.arch == bald_macho_core::Arch::X86_64
                 && image.sections.iter().any(|s| {
                     s.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0
                         && (s.addr..s.addr + s.size).contains(&atom.addr)
-                })
-            {
-                overlay
-                    .fill(at, atom.slot, 0xcc)
-                    .ok_or("a freed code atom cannot be trapped")?;
+                }) {
+                0xcc
             } else {
+                0
+            };
+            for (from, to) in covered.gaps(
+                at,
+                at.checked_add(atom.slot).ok_or("an old slot overflows")?,
+            ) {
                 overlay
-                    .zero(at, atom.slot)
+                    .fill(from, to - from, value)
                     .ok_or("a freed atom cannot be cleared")?;
             }
         }

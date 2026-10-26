@@ -10,6 +10,11 @@ const PAGE: usize = 1 << bald_macho_types::CS_PAGE_SIZE_LOG2;
 
 /// File writes, by offset.
 pub(crate) type Writes<'input> = Vec<(usize, Cow<'input, [u8]>)>;
+pub(crate) struct Signed<'input> {
+    pub writes: Writes<'input>,
+    pub uuid: [u8; 16],
+    pub zeros: Vec<(u64, u64)>,
+}
 type Page<'input> = (Option<Vec<u8>>, Cow<'input, [u8]>);
 
 pub(crate) struct OutputImage {
@@ -216,7 +221,7 @@ impl<'a, 'input> Pages<'a, 'input> {
     /// Derive the new UUID as a full link would, from page hashes taken
     /// with the UUID zero, then re-sign. Returns every file write, page and
     /// hash slot, and the UUID.
-    pub(crate) fn sign(mut self, image: &OutputImage) -> Option<(Writes<'input>, [u8; 16])> {
+    pub(crate) fn sign(mut self, image: &OutputImage) -> Option<Signed<'input>> {
         let uuid_pages = image.uuid_field / PAGE..=(image.uuid_field + 15) / PAGE;
         for index in uuid_pages.clone() {
             self.page(index)?;
@@ -301,6 +306,15 @@ impl<'a, 'input> Pages<'a, 'input> {
             ));
             start = end;
         }
-        Some((writes, uuid))
+        let zeros = if cfg!(target_os = "macos") {
+            bald_macho_sign::pages::zero_ranges(&hashes, image.code_limit as u64)
+        } else {
+            Vec::new()
+        };
+        Some(Signed {
+            writes,
+            uuid,
+            zeros,
+        })
     }
 }

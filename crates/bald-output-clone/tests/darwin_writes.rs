@@ -108,3 +108,43 @@ fn fragmented_dense_batches_cross_vector_limits_and_keep_zero_batches_sparse() {
     fresh.read_to_end(&mut actual).unwrap();
     assert!(actual == replacement);
 }
+
+#[test]
+fn verified_zero_batches_preserve_nonzero_neighbors_and_reject_bad_ranges() {
+    let batch = 1 << 20;
+    let mut original = vec![7; 4 * batch + 37];
+    original[batch..3 * batch].fill(0);
+    let mut source = tempfile::tempfile().unwrap();
+    source.write_all(&original).unwrap();
+    let mut fresh = tempfile::tempfile().unwrap();
+    let writes = [(17, &[9; 37][..]), ((3 * batch + 19) as u64, &[11; 29][..])];
+    let zeros = [(batch as u64, (3 * batch) as u64)];
+    bald_output_clone::rewrite_with_zeros(&fresh, &source, &writes, original.len() as u64, &zeros)
+        .unwrap();
+    let mut actual = Vec::new();
+    fresh.read_to_end(&mut actual).unwrap();
+    for &(at, bytes) in &writes {
+        original[at as usize..at as usize + bytes.len()].copy_from_slice(bytes);
+    }
+    assert!(actual == original);
+    for bad in [
+        vec![(2, 1)],
+        vec![(0, u64::MAX)],
+        vec![(100, 200), (50, 60)],
+    ] {
+        assert!(
+            bald_output_clone::rewrite_with_zeros(
+                &fresh,
+                &source,
+                &[],
+                original.len() as u64,
+                &bad
+            )
+            .is_err()
+        );
+        fresh.rewind().unwrap();
+        actual.clear();
+        fresh.read_to_end(&mut actual).unwrap();
+        assert!(actual == original);
+    }
+}

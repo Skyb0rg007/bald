@@ -2,4 +2,3 @@
 
 pub mod linkedit;
 mod rewrite;
-pub mod sign;

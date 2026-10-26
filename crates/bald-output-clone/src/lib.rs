@@ -264,7 +264,8 @@ pub fn write(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) -> i
 }
 
 /// Write changed image pages followed by their signature, retaining the
-/// existing coalesced pwrite path outside Darwin.
+/// existing coalesced pwrite path outside Darwin. On Darwin `fresh` requires
+/// an empty inode and rewrites untouched bytes from `source` as well.
 #[cfg(unix)]
 pub fn write_pages<'a>(
     file: &File,
@@ -272,7 +273,16 @@ pub fn write_pages<'a>(
     pages: impl Iterator<Item = (u64, &'a [u8])>,
     signed: u64,
     signature: &'a [u8],
+    fresh: bool,
+    zeros: &[(u64, u64)],
 ) -> io::Result<Vec<std::ops::Range<usize>>> {
+    #[cfg(target_os = "macos")]
+    if fresh && zeros.iter().any(|&(_, end)| end > signed) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "zero range exceeds signed body",
+        ));
+    }
     let mut dirty = Vec::new();
     #[cfg(target_os = "macos")]
     {
@@ -293,12 +303,22 @@ pub fn write_pages<'a>(
                 .iter()
                 .map(|(at, bytes)| *at as usize..*at as usize + bytes.len()),
         );
-        write(file, source, &writes, signed + signature.len() as u64)?;
+        if fresh {
+            rewrite_with_zeros(
+                file,
+                source,
+                &writes,
+                signed + signature.len() as u64,
+                zeros,
+            )?;
+        } else {
+            write(file, source, &writes, signed + signature.len() as u64)?;
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
         use std::os::unix::fs::FileExt as _;
-        let _ = source;
+        let _ = (source, fresh, zeros);
         let mut run = Vec::new();
         let mut run_start = 0;
         for (at, page) in pages {
@@ -360,8 +380,10 @@ pub fn write_pages<'a>(
     pages: impl Iterator<Item = (u64, &'a [u8])>,
     signed: u64,
     signature: &'a [u8],
+    fresh: bool,
+    zeros: &[(u64, u64)],
 ) -> io::Result<Vec<std::ops::Range<usize>>> {
-    let _ = source;
+    let _ = (source, fresh, zeros);
     write_pages_portable(file, pages, signed, signature)
 }
 
@@ -369,6 +391,19 @@ pub fn write_pages<'a>(
 /// COW most of a clone. Reads are bounded; write order remains last-wins.
 #[cfg(target_os = "macos")]
 pub fn rewrite(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) -> io::Result<()> {
+    rewrite_with_zeros(file, source, writes, len, &[])
+}
+
+/// As `rewrite`, with sorted, disjoint ranges proved to be zero in the
+/// final signed image. Only whole covered batches omit their source reads.
+#[cfg(target_os = "macos")]
+pub fn rewrite_with_zeros(
+    file: &File,
+    source: &File,
+    writes: &[(u64, &[u8])],
+    len: u64,
+    zeros: &[(u64, u64)],
+) -> io::Result<()> {
     use std::os::unix::fs::FileExt as _;
     const BATCH: u64 = 1 << 20;
     let mut pieces = Vec::new();
@@ -391,10 +426,26 @@ pub fn rewrite(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) ->
         }
     }
     pieces.sort_unstable_by_key(|&(base, order, _, _)| (base, order));
+    let mut last = 0;
+    for &(from, to) in zeros {
+        if from > to || from < last || to > len {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid verified zero range",
+            ));
+        }
+        last = to;
+    }
     let source_len = source.metadata()?.len();
+    // SAFETY: the predecessor inode is read-only for this fresh rewrite and
+    // remains open until every write has finished.
+    let mapped = (source_len >= BATCH)
+        .then(|| unsafe { memmap2::Mmap::map(source) }.ok())
+        .flatten();
     let mut cursor = 0;
     let mut bytes = vec![0; BATCH.min(len) as usize];
     let zero = vec![0; bytes.len()];
+    let mut zero_cursor = 0;
     for base in (0..len).step_by(BATCH as usize) {
         bytes.resize(BATCH.min(len - base) as usize, 0);
         let stop = cursor
@@ -402,12 +453,33 @@ pub fn rewrite(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) ->
                 .iter()
                 .take_while(|piece| piece.0 == base)
                 .count();
+        while zero_cursor < zeros.len() && zeros[zero_cursor].1 <= base {
+            zero_cursor += 1;
+        }
+        if zeros
+            .get(zero_cursor)
+            .is_some_and(|&(from, to)| from <= base && base + bytes.len() as u64 <= to)
+        {
+            cursor = stop;
+            continue;
+        }
         if dense::write(file, base, &pieces[cursor..stop], &zero[..bytes.len()])? {
             cursor = stop;
             continue;
         }
-        bytes.fill(0);
         let present = source_len.saturating_sub(base).min(bytes.len() as u64) as usize;
+        if cursor == stop
+            && let Some(mapped) = &mapped
+        {
+            if present != 0 {
+                let original = &mapped[base as usize..base as usize + present];
+                if original != &zero[..present] {
+                    file.write_all_at(original, base)?;
+                }
+            }
+            continue;
+        }
+        bytes.fill(0);
         let mut covered = 0;
         for &(_, _, start, patch) in pieces[cursor..].iter().take_while(|piece| piece.0 == base) {
             if start <= covered {
@@ -415,7 +487,14 @@ pub fn rewrite(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) ->
             }
         }
         if covered < bytes.len() {
-            source.read_exact_at(&mut bytes[..present], base)?;
+            if let Some(mapped) = &mapped {
+                if present != 0 {
+                    bytes[..present]
+                        .copy_from_slice(&mapped[base as usize..base as usize + present]);
+                }
+            } else {
+                source.read_exact_at(&mut bytes[..present], base)?;
+            }
         }
         while cursor < pieces.len() && pieces[cursor].0 == base {
             let (_, _, start, patch) = pieces[cursor];

@@ -3,5 +3,6 @@
 pub mod classic;
 pub mod fixups;
 pub mod relocate;
-pub mod trap;
 pub mod unwind;
+
+mod source;

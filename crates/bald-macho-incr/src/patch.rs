@@ -128,6 +128,9 @@ pub fn patch(
     let changed_bytes: u64 = changed.iter().map(|object| object.data.len() as u64).sum();
     if !bald_performance_policy::macho::PRODUCTION
         .incremental_patch_pays(changed_bytes, state.object_bytes)
+        && !(changed.len() == 1
+            && bald_macho_incr_data::pays(changed[0].data)
+            && changes.files.iter().all(|input| input.read_time.is_some()))
     {
         return Err(bald_relink_reason::Decline::new(
             bald_relink_reason::Kind::Performance,
@@ -137,8 +140,15 @@ pub fn patch(
             ),
         ));
     }
-    let prepared = bald_output_io::prepare_signed_patch(request.output, &file, request.transaction)
-        .map_err(|error| format!("the output clone cannot be prepared: {error}"))?;
+    let maybe_dense = cfg!(target_os = "macos")
+        && changed_bytes > 2 << 20
+        && changed_bytes > u64::from(image.signature.offset) / 4;
+    let prepared = if maybe_dense {
+        None
+    } else {
+        bald_output_io::prepare_signed_patch(request.output, &file, request.transaction)
+            .map_err(|error| format!("the output clone cannot be prepared: {error}"))?
+    };
     let mut costed_objects = changed.len();
     // The changed objects' old atoms and the symbol table are read later: have the system fetch them meanwhile.
     let mut ahead: Vec<(u64, u64)> = (changed.iter())
@@ -416,8 +426,17 @@ pub fn patch(
         }
     }
     phase("patch-place");
-    let mut relocated =
-        bald_macho_incr_tables::relocate::relocate(&mini, &image, request.optimize_hints)?;
+    let borrowed_inputs: Vec<_> = if changes.files.iter().all(|input| input.read_time.is_some()) {
+        changes.files.iter().map(|input| input.data).collect()
+    } else {
+        Vec::new()
+    };
+    let mut relocated = bald_macho_incr_tables::relocate::relocate(
+        &mini,
+        &image,
+        request.optimize_hints,
+        &borrowed_inputs,
+    )?;
     let (writes, fixups) = bald_macho_incr_imports::contents(&slots, &image)?;
     let mut replaced_fixups = bald_macho_incr_body::repair(
         &mini,
@@ -461,8 +480,6 @@ pub fn patch(
     }
     // The body's writes stay below the link-edit data, which is rebuilt after them.
     let mut overlay = Overlay::new(&file, linkedit.fileoff);
-    // Freed code traps; other old atoms keep their bytes: nothing reaches them, and a literal may still serve another object's folded copy.
-    bald_macho_incr_tables::trap::fill(&image, &mut overlay, &state, &mini)?;
     // Lay the new atoms down, merged into runs first, so that whole pages
     // need not be read: the reserve this patch fills, from each section's old cursor, held
     // nothing, so the gaps between its atoms are zeroed; elsewhere only
@@ -477,18 +494,58 @@ pub fn patch(
         .collect();
     let in_fresh =
         |from: u64, to: u64| fresh.iter().any(|&(start, end)| start <= from && to <= end);
-    let mut writes: Vec<&(u64, Vec<u8>)> = relocated.writes.iter().collect();
-    writes.sort_unstable_by_key(|(at, _)| *at);
+    let mut writes: Vec<(u64, &[u8])> = relocated
+        .borrowed
+        .iter()
+        .map(|&(at, bytes)| (at, bytes))
+        .chain(
+            relocated
+                .writes
+                .iter()
+                .map(|(at, bytes)| (*at, bytes.as_slice())),
+        )
+        .collect();
+    writes.sort_by_key(|(at, _)| *at);
     let spans: Vec<(u64, u64)> = (writes.iter())
         .map(|(at, bytes)| (*at, bytes.len() as u64))
         .collect();
+    bald_macho_incr_clear::fill(&image, &mut overlay, &state, &mini, &spans)?;
     overlay.preload(&spans).ok_or("the output cannot be read")?;
     let mut run: Vec<u8> = Vec::new();
     let mut run_at = 0;
+    let mut borrowed_end = None;
     for (at, bytes) in writes {
+        if let Some(end) = borrowed_end.take()
+            && at > end
+            && at - end <= 4096
+            && in_fresh(end, at)
+        {
+            overlay
+                .zero(end, at - end)
+                .ok_or("a fresh gap lies outside the file")?;
+        }
+        if bytes.len() >= 1 << 20 {
+            if !run.is_empty() {
+                let end = run_at + run.len() as u64;
+                overlay
+                    .write(run_at, &run)
+                    .ok_or("a new atom lies outside the file")?;
+                run.clear();
+                if at > end && at - end <= 4096 && in_fresh(end, at) {
+                    overlay
+                        .zero(end, at - end)
+                        .ok_or("a fresh gap lies outside the file")?;
+                }
+            }
+            overlay
+                .write_borrowed(at, bytes)
+                .ok_or("a new atom lies outside the file")?;
+            borrowed_end = Some(at + bytes.len() as u64);
+            continue;
+        }
         let end = run_at + run.len() as u64;
-        let joins = !run.is_empty()
-            && (*at == end || (*at > end && *at - end <= 4096 && in_fresh(end, *at)));
+        let joins =
+            !run.is_empty() && (at == end || (at > end && at - end <= 4096 && in_fresh(end, at)));
         if !joins && !run.is_empty() {
             overlay
                 .write(run_at, &run)
@@ -496,10 +553,10 @@ pub fn patch(
             run.clear();
         }
         if run.is_empty() {
-            run_at = *at;
+            run_at = at;
         }
         // Writes never overlap; a gap within a run is fresh reserve.
-        run.resize((*at - run_at) as usize, 0);
+        run.resize((at - run_at) as usize, 0);
         run.extend_from_slice(bytes);
     }
     if !run.is_empty() {
@@ -598,16 +655,28 @@ pub fn patch(
         &strengths,
     )?;
     phase("patch-linkedit");
-    let signature = bald_macho_incr_linkedit::sign::sign(&file, &image, &mut overlay, &tail)?;
+    let signature = bald_macho_incr_sign::sign(&file, &image, &mut overlay, &tail)?;
     phase("patch-sign");
 
     // Every change is proven: write it.
-    let replacement = bald_output_io::stage_prepared_signed_patch(
-        request.output,
-        &file,
-        request.transaction,
-        prepared,
-    )
+    let dense = cfg!(target_os = "macos")
+        && tail.code_limit > 2 << 20
+        && overlay
+            .changed()
+            .map(|(_, bytes)| bytes.len() as u64)
+            .sum::<u64>()
+            > tail.code_limit / 4;
+    let replacement = if dense {
+        drop(prepared);
+        bald_output_io::fresh_signed_patch(request.output, request.transaction).map(Some)
+    } else {
+        bald_output_io::stage_prepared_signed_patch(
+            request.output,
+            &file,
+            request.transaction,
+            prepared,
+        )
+    }
     .map_err(|error| format!("the output cannot be staged: {error}"))?;
     let source = &file;
     let file = replacement.as_ref().unwrap_or(source);
@@ -618,9 +687,16 @@ pub fn patch(
             .changed()
             .map(|(index, page)| (index * bald_macho_incr_image::overlay::PAGE, page)),
         tail.code_limit,
-        &signature,
+        &signature.bytes,
+        dense,
+        &signature.zeros,
     )
     .map_err(|error| format!("cannot write the signed patch: {error}"))?;
+    if !relocated.borrowed.is_empty()
+        && !bald_macho_patch::patch::borrowed_inputs_unchanged(request.context, changes)
+    {
+        return Err("a borrowed patch input changed before publication".into());
+    }
     request
         .transaction
         .publish()

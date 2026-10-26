@@ -38,8 +38,11 @@ pub(crate) fn commit(
         writes,
         uuid,
         code_limit,
+        zeros,
         ..
     } = plan;
+    #[cfg(not(target_os = "macos"))]
+    let _ = zeros;
     let dense = cfg!(target_os = "macos")
         && code_limit > 2 << 20
         && writes.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > code_limit / 4;
@@ -59,11 +62,12 @@ pub(crate) fn commit(
             .collect();
         let len = file.metadata().map_err(|error| error.to_string())?.len();
         let written = if dense {
-            bald_output_clone::rewrite(
+            bald_output_clone::rewrite_with_zeros(
                 file,
                 source,
                 &ranges,
                 source.metadata().map_err(|e| e.to_string())?.len(),
+                &zeros,
             )
         } else {
             bald_output_clone::write(file, source, &ranges, len)
@@ -80,13 +84,7 @@ pub(crate) fn commit(
     if writes
         .iter()
         .any(|(_, bytes)| matches!(bytes, std::borrow::Cow::Borrowed(_)))
-        && !changes.files.iter().all(|input| {
-            input_unchanged(
-                &request.context.resolve(Path::new(&input.path)),
-                input.data.len(),
-                input.read_time,
-            )
-        })
+        && !borrowed_inputs_unchanged(request.context, changes)
     {
         return Err("a borrowed patch input changed before publication".into());
     }
@@ -107,6 +105,20 @@ pub(crate) fn commit(
         }
     });
     Ok(())
+}
+
+/// Guard inputs read again after signing borrowed pages.
+pub fn borrowed_inputs_unchanged(
+    context: &bald_input_load::InputContext<'_>,
+    changes: &ForeignChanges,
+) -> bool {
+    changes.files.iter().all(|input| {
+        input_unchanged(
+            &context.resolve(Path::new(&input.path)),
+            input.data.len(),
+            input.read_time,
+        )
+    })
 }
 
 fn input_unchanged(path: &Path, size: usize, time: Option<bald_input_name::NoteTime>) -> bool {
