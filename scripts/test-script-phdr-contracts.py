@@ -182,6 +182,7 @@ def main():
     parser.add_argument('--source-commit', required=True)
     parser.add_argument('--family', choices=['all', 'flags', 'at', 'load-at', 'membership', 'names', 'decoy', 'quoted-collision'], default='all')
     parser.add_argument('--limit', type=int)
+    parser.add_argument('--positional-only', action='store_true', help='run only the twelve bounded PHDR positional controls')
     parser.add_argument('--self-reference', action='store_true', help='validate the comparator against each reference itself')
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -200,7 +201,7 @@ def main():
     if args.limit:
         selected = selected[:args.limit]
     metadata = {'source_commit': args.source_commit, 'candidate': str(binary),
-                'candidate_sha256': digest(binary), 'self_reference': args.self_reference, 'reproducer_sha256': digest(Path(__file__)),
+                'candidate_sha256': digest(binary), 'positional_only': args.positional_only, 'self_reference': args.self_reference, 'reproducer_sha256': digest(Path(__file__)),
                 'references': {name: {'path': str(path), 'sha256': digest(path),
                                      'version': run([path, '--version'])} for name, path in references.items()}}
     emulator = os.environ.get('BALD_TEST_I386_QEMU')
@@ -216,7 +217,7 @@ def main():
         assert compiled['status'] == 0, compiled
         metadata[f'input{bits}'] = {'assembly': assembly, 'compile': compiled, 'object_sha256': digest(obj)}
         for frontend in references:
-            for route in ['direct', 'include', 'positional']:
+            for route in (['positional'] if args.positional_only else ['direct', 'include', 'positional']):
                 for order in (['before'] if route == 'positional' else ['before', 'after']):
                     for case in selected:
                         if route == 'positional' and not case.get('positional_control'):
