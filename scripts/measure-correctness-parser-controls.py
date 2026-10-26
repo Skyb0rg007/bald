@@ -27,7 +27,10 @@ def main():
     parser.add_argument('--baseline-source', required=True)
     parser.add_argument('--candidate-source', required=True)
     parser.add_argument('--rng-seed', required=True, help='Benchmark-only fixed hexadecimal getrandom seed')
-    parser.add_argument('--probe', action='store_true', help='Only tiny and large ordinary fresh stability controls')
+    parser.add_argument('--probe', action='store_true', help='Only ordinary fresh stability controls')
+    parser.add_argument('--symbols', default='1,10000', help='Comma-separated object symbol counts')
+    parser.add_argument('--fresh-only', action='store_true')
+    parser.add_argument('--controls', default='ordinary,gnu-memory,lld-memory,gnu-phdr,lld-phdr')
     parser.add_argument('--valgrind', type=Path, default=Path('/workspace/tooling/valgrind/usr/bin/valgrind'))
     parser.add_argument('--pairs', type=int, default=2)
     args = parser.parse_args()
@@ -46,6 +49,8 @@ def main():
               'production_source': {'baseline': args.baseline_source, 'candidate': args.candidate_source},
               'scope': 'Integrated comparison includes concurrent upstream changes; gains are not attributed solely to parser fixes.',
               'instruction_increase_budget_percent': 0.1, 'pairs': args.pairs,
+              'selection': {'symbols': args.symbols, 'controls': args.controls,
+                            'fresh_only': args.fresh_only, 'probe': args.probe},
               'within_arm_range_definition': '100 * (max - min) / median instructions',
               'rng_fixture': {'seed': args.rng_seed, 'source_sha256': digest(fixture),
                               'library_sha256': digest(library), 'compile_command': compile_command,
@@ -77,15 +82,16 @@ def main():
     controls = [('ordinary', 'lld', []), ('gnu-memory', 'gnu', ['-T', memory]),
                 ('lld-memory', 'lld', ['-T', memory]), ('gnu-phdr', 'gnu', ['-T', phdr]),
                 ('lld-phdr', 'lld', ['-T', phdr])]
-    for count in [1, 10000]:
+    for count in [int(value) for value in args.symbols.split(',')]:
+        assert count > 0
         source, obj = root / 'input.s', root / 'input.o'
         source.write_text('.text\n.globl _start\n_start: mov $60,%eax; mov $23,%edi; syscall\n' +
                           ''.join(f'.globl f{i}\nf{i}: ret\n' for i in range(count)))
         run(['as', source, '-o', obj], environment)
         for name, mode, flags in controls:
-            if args.probe and name != 'ordinary':
+            if name not in args.controls.split(',') or (args.probe and name != 'ordinary'):
                 continue
-            for retained in ([False] if args.probe else [False, True]):
+            for retained in ([False] if args.probe or args.fresh_only else [False, True]):
                 cell = root / f'{count}-{name}-{int(retained)}'
                 cell.mkdir()
                 commands, environments, hashes = {}, {}, {}
