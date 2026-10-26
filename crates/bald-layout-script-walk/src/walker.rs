@@ -40,6 +40,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     assertion_failures: RefCell<Vec<Vec<u8>>>,
     dot: u64,
     reset_dot: bool,
+    default_cursor: Option<bald_layout_script_defaults::DefaultCursor>,
     section_resume: Option<u64>,
     ignored_dot: Option<u64>,
     rejected_resume: Option<u64>,
@@ -53,6 +54,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         outsecs: &'out mut [OutputSection],
         placements: &'out mut [&'link mut [Placement]],
         inputs: &'pass PassInputs<'script>,
+        default_cursor: Option<bald_layout_script_defaults::DefaultCursor>,
     ) -> Result<Self> {
         bald_layout_script_state::validate(outsecs, placements, inputs)?;
         bald_layout_script_early::check(inputs)?;
@@ -71,7 +73,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             symbols: FxHashMap::default(),
             symbol_sections: FxHashMap::default(),
             dot_sections: DotSections::default(),
-            reset_dot: bald_layout_script_order::resets_positional_dot(sections),
+            reset_dot: default_cursor.is_some(),
+            default_cursor,
             section_resume: None,
             ignored_dot: None,
             rejected_resume: None,
@@ -129,7 +132,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn handle_event(&mut self, event: Event) -> Result<()> {
         let script = self.inputs.layout.sections;
         if self.reset_dot && matches!(event, Event::Command(0) | Event::Section(_, Some(0))) {
-            self.dot = 0;
+            self.dot = self
+                .default_cursor
+                .as_ref()
+                .unwrap()
+                .enter(script, &mut self.dot_sections);
             self.reset_dot = false;
         }
         match event {
@@ -147,8 +154,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.handle_command(index)?;
                     self.ignored_dot = Some(self.dot);
                     self.dot = sizing;
-                    if matches!(&self.inputs.layout.sections.commands[index],Command::Assign(a) if a.is_dot())
-                    {
+                    if matches!(&script.commands[index],Command::Assign(a) if a.is_dot()) {
                         self.handle_command(index)?;
                     }
                     return Ok(());
@@ -161,7 +167,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.rejected_resume = None;
                 }
                 if self.section_resume.is_some() {
-                    match &self.inputs.layout.sections.commands[index] {
+                    match &script.commands[index] {
                         Command::Assign(_) | Command::Assert(_, _) => self.section_resume = None,
                         Command::Output(_) => {
                             if let Some(resume) = self.section_resume.take() {
@@ -518,36 +524,27 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let section_address = self.outsecs[section].addr;
         let mut eval_error = None;
         let mut body_symbols = FxHashMap::default();
-        let body_assignments = &self.body_assignments;
-        let symbols = &self.symbols;
-        let symbol_sections = &self.symbol_sections;
-        let assertion_failures = &self.assertion_failures;
-        let outsecs = &*self.outsecs;
-        let placed = &self.placed;
-        let regions = &self.regions;
         let inputs = self.inputs;
-        let relro_end = &self.relro_end;
-        let data_segment = &self.data_segment;
         let output = {
             let mut set_dot = |id: AssignId, dot: u64| -> Option<u64> {
-                let (name, expression) = body_assignments.get(&id)?;
+                let (name, expression) = self.body_assignments.get(&id)?;
                 let environment = LayoutEnv {
                     assignment: name.as_deref(),
                     dot_section: None,
                     sc: inputs.layout.sections,
                     dot,
-                    syms: symbols,
-                    sym_sections: symbol_sections,
+                    syms: &self.symbols,
+                    sym_sections: &self.symbol_sections,
                     previous: inputs.previous_symbols,
                     body: &body_symbols,
-                    asserts: Some(assertion_failures),
-                    outsecs,
-                    placed,
-                    regions,
+                    asserts: Some(&self.assertion_failures),
+                    outsecs: self.outsecs,
+                    placed: &self.placed,
+                    regions: &self.regions,
                     prev: inputs.previous_sections,
                     objsyms: inputs.layout.object_symbols,
-                    relro_end,
-                    dataseg: data_segment,
+                    relro_end: &self.relro_end,
+                    dataseg: &self.data_segment,
                     prev_relro_len: inputs.previous_relro_len,
                     headers_size: inputs.headers_size * u64::from(!inputs.layout.headerless),
                     page: inputs.layout.page,
@@ -594,12 +591,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
         }
-        let tail = self
-            .inputs
-            .injected_tails
-            .get(section)
-            .copied()
-            .unwrap_or(0);
+        let tails = self.inputs.injected_tails;
+        let tail = tails.get(section).copied().unwrap_or(0);
         self.inputs
             .update_output_size(plan, self.outsecs, &output, tail);
         self.absorbed.extend(
@@ -626,6 +619,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         };
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
+        let context = Some(SectionRef::Output(section as u32));
         for command in &output.body {
             if let SecCommand::Assign(assignment) = command
                 && !assignment.is_dot()
@@ -640,13 +634,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let result = self.eval_in(
                     (&assignment.expr, Some(&assignment.name)),
                     address + offset,
-                    Some(&SectionRef::Output(section as u32)),
+                    context.as_ref(),
                 )?;
-                self.define(
-                    &assignment.name,
-                    result,
-                    Some(&SectionRef::Output(section as u32)),
-                );
+                self.define(&assignment.name, result, context.as_ref());
             }
         }
         Ok(())

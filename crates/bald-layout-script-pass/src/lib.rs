@@ -295,6 +295,7 @@ pub fn assign(
                 injected_tails: &injected_tails,
                 linker_made: &linker_made,
             },
+            arch,
         )?;
         bald_layout_script_defaults::apply(
             sc,
@@ -552,6 +553,7 @@ pub fn symbols(
                 injected_tails: &[],
                 linker_made: &[],
             },
+            arch,
         )?;
         bald_layout_script_defaults::apply(
             inputs.sections,

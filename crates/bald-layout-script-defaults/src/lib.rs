@@ -17,6 +17,34 @@ pub struct DefaultCursor {
     pub image: Binding,
     pub tail: Binding,
 }
+impl DefaultCursor {
+    /// Enter appended commands with the cursor and owner from the built-in walk.
+    pub fn enter(
+        &self,
+        script: &Sections,
+        dots: &mut bald_layout_script_state::DotSections,
+    ) -> u64 {
+        let explicit = script.commands.iter().any(|command| match command {
+            bald_script_sections::Command::Assign(assignment) => assignment.is_dot(),
+            bald_script_sections::Command::Output(output) => output.addr.is_some(),
+            _ => false,
+        });
+        if explicit {
+            return 0;
+        }
+        dots.previous = self.tail.owner.map(OutputSectionId::index);
+        self.tail.value
+    }
+}
+/// Only GNU implicit scripts run after the built-in script.
+pub fn positional(
+    script: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    options: (bald_elf_types::Arch, u64, bool),
+) -> Option<DefaultCursor> {
+    (script.default_precedes && !script.lld).then(|| cursor(outputs, order, options))
+}
 /// Replay the allocated default-script tail, including empty large sections.
 pub fn cursor(
     outputs: &[OutputSection],

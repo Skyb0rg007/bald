@@ -76,6 +76,7 @@ fn fixed_vma_keeps_frontend_memory_eligibility_and_explicit_region_controls() {
                             injected_tails: &[],
                             linker_made: &[],
                         },
+                        bald_elf_types::Arch::X86_64,
                     );
                     assert_eq!(
                         result.is_ok(),

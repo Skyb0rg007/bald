@@ -179,6 +179,7 @@ pub fn assign_reusing(
                 injected_tails: &[],
                 linker_made: &linker_made,
             },
+            arch,
         )?;
         let common_settled = common_block == pass.replayed.bases.commons;
         common_block = pass.replayed.bases.commons;
