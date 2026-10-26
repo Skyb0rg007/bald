@@ -7,6 +7,7 @@ use bald_input_cache_io::output_digest::OutputDigests;
 use bald_input_cache_io::{open_loaded_cache, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
 use bald_input_name::NameHashKeys;
+use bald_input_note::{Bytes, Note};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
     CacheRecordId, DynamicSymbolId, GsymMeta, SectionId, SectionNameLength, SymbolTableId,
@@ -421,19 +422,6 @@ impl<'link> CacheSession<'link> {
     }
 }
 
-/// Original input reads, hashed during teardown and deduplicated on persistence.
-#[derive(Clone)]
-pub struct Note<'link> {
-    pub path: String,
-    pub size: u64,
-    pub time: bald_input_name::NoteTime,
-    /// Changed just before the link read it: record a zero stamp.
-    pub racy: bool,
-    pub data: &'link [u8],
-    /// Original hash for transcoded objects and a foreground digest for racy reads.
-    pub content_hash: Option<u64>,
-}
-
 pub fn note_input<'link>(
     cache: CacheRecorder<'link>,
     path: &str,
@@ -445,7 +433,7 @@ pub fn note_input<'link>(
     note_input_with_size(
         cache,
         path,
-        data,
+        Bytes::Unproven(data),
         data.len() as u64,
         time,
         racy,
@@ -457,21 +445,23 @@ pub fn note_input<'link>(
 pub fn note_input_with_size<'link>(
     cache: CacheRecorder<'link>,
     path: &str,
-    data: &'link [u8],
+    source: Bytes<'link>,
     size: u64,
     time: bald_input_name::NoteTime,
     racy: bool,
     content_hash: Option<u64>,
 ) {
     if let Some(session) = cache.0 {
-        let content_hash =
-            content_hash.or_else(|| racy.then(|| bald_input_fingerprint::probe_hash(data)));
+        let (data, stable) = source.parts();
+        let content_hash = content_hash
+            .or_else(|| (racy && !stable).then(|| bald_input_fingerprint::probe_hash(data)));
         session.recording.notes.lock_ignoring_poison().push(Note {
             path: path.to_owned(),
             size,
             time,
             racy,
             data,
+            stable,
             content_hash,
         });
     }

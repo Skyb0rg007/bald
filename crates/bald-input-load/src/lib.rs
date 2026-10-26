@@ -518,7 +518,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         ),
     };
     let known_len = meta.as_ref().and_then(|m| usize::try_from(m.len()).ok());
-    let (data, content_hash) =
+    let (data, content_hash, stable) =
         mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
     let source_size = meta.as_ref().map_or(data.len() as u64, |m| m.len());
     let content_hash = content_hash.or_else(|| {
@@ -530,7 +530,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         context.cache_recorder(),
         // String-only ledgers cannot prove byte paths; force a fresh link.
         path.to_str().unwrap_or("\0non-UTF8 input"),
-        data,
+        bald_input_note::Bytes::new(data, stable && cfg!(target_os = "macos")),
         source_size,
         time,
         racy,
@@ -597,7 +597,7 @@ fn mmap_opened<'link>(
     known_len: Option<usize>,
     metadata: Option<&std::fs::Metadata>,
 ) -> Result<&'link [u8]> {
-    mmap_opened_hinted(context, path, file, known_len, metadata, None).map(|(data, _)| data)
+    mmap_opened_hinted(context, path, file, known_len, metadata, None).map(|(data, _, _)| data)
 }
 
 /// A big-endian 64-bit object read into the link's own buffer — the latest
@@ -669,6 +669,7 @@ fn read_in_chunks(root: Option<&Path>, path: &Path, len: usize) -> std::io::Resu
     Ok(bytes)
 }
 
+/// The final flag certifies that source-file writes cannot change these bytes.
 fn mmap_opened_hinted<'link>(
     context: &InputContext<'link>,
     path: &Path,
@@ -676,7 +677,7 @@ fn mmap_opened_hinted<'link>(
     known_len: Option<usize>,
     _metadata: Option<&std::fs::Metadata>,
     size_hint: Option<usize>,
-) -> Result<(&'link [u8], Option<u64>)> {
+) -> Result<(&'link [u8], Option<u64>, bool)> {
     if context.record_dependencies {
         context.dependencies.record(path);
     }
@@ -701,7 +702,7 @@ fn mmap_opened_hinted<'link>(
             }
             .with_context(|| format!("cannot read {}", path.display()))?;
             anyhow::ensure!(bytes.len() == len, "input changed size while being read");
-            return Ok((context.storage().retain(bytes), None));
+            return Ok((context.storage().retain(bytes), None, true));
         }
     }
     // Small files are read into the arena instead of mmapped: mmap takes the
@@ -745,7 +746,7 @@ fn mmap_opened_hinted<'link>(
         }),
     };
     match staged {
-        Ok(Some(staged)) => return Ok(staged),
+        Ok(Some(staged)) => return Ok((staged.0, staged.1, true)),
         Ok(None) => {}
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
@@ -782,13 +783,13 @@ fn mmap_opened_hinted<'link>(
             .clone();
         let mut mapped = slot.lock_ignoring_poison();
         if let Some(bytes) = *mapped {
-            return Ok((bytes, None));
+            return Ok((bytes, None, false));
         }
         let bytes = map_large(context, path, file, known_len)?;
         *mapped = Some(bytes);
-        return Ok((bytes, None));
+        return Ok((bytes, None, false));
     }
-    map_large(context, path, file, known_len).map(|bytes| (bytes, None))
+    map_large(context, path, file, known_len).map(|bytes| (bytes, None, false))
 }
 
 fn map_large<'link>(
