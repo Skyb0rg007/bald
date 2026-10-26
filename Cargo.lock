@@ -512,6 +512,7 @@ dependencies = [
 name = "bald-args-state"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-args-common",
  "bald-args-elf",
  "bald-args-elf-formats",
