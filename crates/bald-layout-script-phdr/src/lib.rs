@@ -82,6 +82,22 @@ pub fn phdr_members(
         .transpose()?
         .flatten()
         .unwrap_or_default();
+    // A positional script's default-owned prefix is also mapped by later
+    // LOAD tags. Explicit script-owned sections then resume ordinary inheritance.
+    if sc.default_precedes {
+        for (index, command) in sc.commands.iter().enumerate() {
+            if let Command::Output(output) = command
+                && !sc.dropped(index)
+                && let Some(assigned) = assigned(output)?
+            {
+                for index in assigned {
+                    if decls[index].p_type == PT_LOAD && !current.contains(&index) {
+                        current.push(index);
+                    }
+                }
+            }
+        }
+    }
     // The script commands read so far: a description that came out empty
     // has no output section, but its `:phdr` still carries over to the
     // sections after it, as in ld.
