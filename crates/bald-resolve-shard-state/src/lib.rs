@@ -1,4 +1,5 @@
 //! Typed state at the ELF resolution and shard boundaries.
+pub mod undefined;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_resolve_types::{

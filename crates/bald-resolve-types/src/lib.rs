@@ -167,8 +167,8 @@ pub struct Global<'link> {
     pub strong_ref: Option<StrongReference>,
     /// Type of the undefined regular-object declaration that determines an
     /// unresolved import's dynsym metadata. GNU keeps the first non-NOTYPE
-    /// declaration at the strongest binding seen; a first strong declaration
-    /// therefore replaces metadata accumulated from weak declarations.
+    /// declaration, independent of binding; LLD keeps the first declaration's
+    /// type, including NOTYPE, when later references strengthen the binding.
     pub undef_type: u8,
     /// Merged ELF visibility; non-default undefined symbols cannot bind dynamically.
     pub visibility: u8,

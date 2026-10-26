@@ -643,6 +643,7 @@ fn native_candidate_analyses_survive_an_independent_body_edit() {
 
 #[test]
 fn elf_plain_data_transform_does_not_observe_an_unrelated_got() {
+    // Relative data keeps a substantive reuse proof after absolute words go direct.
     for (triple, got_instruction, initial) in [
         (
             "x86_64-linux-gnu",
@@ -662,7 +663,7 @@ fn elf_plain_data_transform_does_not_observe_an_unrelated_got() {
             dir,
             triple,
             "fixed",
-            ".data\n.globl target,pointer\ntarget: .quad 123\npointer: .quad target\n",
+            ".data\n.globl target,pointer\ntarget: .quad 123\npointer: .quad target\n.section .data.proof,\"aw\"\n.quad target-.\n",
         );
         std::fs::write(dir.join("script"),"SECTIONS { .text 0x400000 : { *(.text*) } .data 0x410000 : { *(.data*) } .got 0x420000 : { *(.got*) } /DISCARD/ : { *(.eh_frame*) } }").unwrap();
         let args = [
@@ -696,6 +697,7 @@ fn elf_plain_data_transform_does_not_observe_an_unrelated_got() {
 
 #[test]
 fn elf_unrelated_ifunc_does_not_switch_the_plain_relocation_proof() {
+    // The independent relative field must still reuse across the new IFUNC.
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
@@ -703,7 +705,7 @@ fn elf_unrelated_ifunc_does_not_switch_the_plain_relocation_proof() {
         dir,
         "x86_64-linux-gnu",
         "fixed",
-        ".data\n.globl target,pointer\ntarget: .quad 123\npointer: .quad target\n",
+        ".data\n.globl target,pointer\ntarget: .quad 123\npointer: .quad target\n.section .data.proof,\"aw\"\n.quad target-.\n",
     );
     std::fs::write(dir.join("script"),"SECTIONS { .text 0x400000 : { *(.text*) *(.iplt*) } .data 0x410000 : { *(.data*) } .got 0x420000 : { *(.got*) *(.igot*) } /DISCARD/ : { *(.eh_frame*) } }").unwrap();
     let args = [

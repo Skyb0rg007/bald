@@ -7460,6 +7460,7 @@ dependencies = [
 name = "bald-output-bytes"
 version = "1.0.0"
 dependencies = [
+ "libc",
  "tempfile",
 ]
 
@@ -7928,6 +7929,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-records",
  "bald-layout-types",
+ "bald-output-bytes",
  "bald-output-digest",
  "bald-output-io",
  "bald-output-patch-validate",

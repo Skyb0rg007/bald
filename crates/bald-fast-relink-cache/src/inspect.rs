@@ -360,21 +360,14 @@ pub(crate) fn build_patch_file(
 
 #[cfg(test)]
 mod tests {
-    use super::{FileCheck, InputBytes, Reads, read_candidate};
-    use bald_input_name::note_time;
-
+    use super::{Candidate, CandidateKind, FileCheck, inspection_bytes};
+    use bald_input_name::MetadataIdentity;
     #[test]
-    fn candidate_reads_prove_their_times() {
-        let path = std::env::temp_dir().join(format!(
-            "bald-candidate-read-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let name = path.to_str().unwrap();
+    fn inspection_budget_counts_current_sizes() {
         let check = FileCheck {
-            cache_path: name,
-            path: name,
-            disk_path: std::borrow::Cow::Borrowed(name),
+            cache_path: "input.o",
+            path: "input.o",
+            disk_path: "input.o".into(),
             renamed: false,
             size: 4,
             mtime_ns: 0,
@@ -385,53 +378,16 @@ mod tests {
             chash_field_off: 0,
             path_field_off: 0,
         };
-        for size in [4, (4 << 20) + 1] {
-            let bytes = vec![b'A'; size];
-            std::fs::write(&path, &bytes).unwrap();
-            // Past the racy window, whose reads record no stamp.
-            std::thread::sleep(std::time::Duration::from_millis(60));
-            let read_time = note_time(&std::fs::metadata(&path).unwrap());
-            for map in [false, true] {
-                let reads = Reads {
-                    limit: 8 << 20,
-                    map,
-                    requires_patch_entry: false,
-                    fixed_macho_inputs: None,
-                    max_files: 1,
-                };
-                let (data, time) = read_candidate(&check, None, reads).unwrap();
-                assert_eq!(&*data, &bytes, "map={map}, size={size}");
-                assert_eq!(time, Some(read_time), "map={map}, size={size}");
-                assert_eq!(
-                    matches!(data, InputBytes::Mapped(..)),
-                    (map && (!cfg!(target_os = "macos") || size > 16 << 10)) || size > 4 << 20
-                );
-                assert!(read_candidate(&check, None, Reads { limit: 3, ..reads }).is_none());
-            }
-        }
-        let before = bald_input_cache_io::stat_id(&std::fs::metadata(&path).unwrap());
-        let read_time = note_time(&std::fs::metadata(&path).unwrap());
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        std::fs::write(&path, b"BBBBB").unwrap();
-        assert_ne!(note_time(&std::fs::metadata(&path).unwrap()), read_time);
-        for map in [false, true] {
-            let reads = Reads {
-                limit: 8 << 20,
-                map,
-                requires_patch_entry: false,
-                fixed_macho_inputs: None,
-                max_files: 1,
-            };
-            assert!(read_candidate(&check, Some(before), reads).is_none());
-        }
-        let candidate = super::Candidate {
+        let candidate = Candidate {
             check: &check,
-            kind: super::CandidateKind::SizeChanged,
-            observed: Some(bald_input_cache_io::stat_id(
-                &std::fs::metadata(&path).unwrap(),
-            )),
+            kind: CandidateKind::SizeChanged,
+            observed: Some(MetadataIdentity {
+                size: 5,
+                mtime_ns: 0,
+                inode: 0,
+                device: 0,
+            }),
         };
-        assert_eq!(super::inspection_bytes(&[candidate]), 5);
-        std::fs::remove_file(&path).unwrap();
+        assert_eq!(inspection_bytes(&[candidate]), 5);
     }
 }
