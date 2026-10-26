@@ -34,10 +34,12 @@ pub struct Script {
     /// A three-name `OUTPUT_FORMAT(default, big, little)` is one entry,
     /// "default,big,little"; the link picks by its endianness.
     pub target_constraints: Vec<String>,
+    /// Unknown GNU TARGET name, diagnosed only for explicitly applied scripts.
+    pub invalid_target: Option<String>,
     /// `OUTPUT("name")`: where to write, when `-o` did not say.
     pub output: Option<std::path::PathBuf>,
     /// `STARTUP(file)`: an input file, placed before every other.
-    pub startup: Option<String>,
+    pub startup: Option<std::path::PathBuf>,
     /// `EXTERN(sym ...)`: undefined references the link must satisfy.
     pub externs: Vec<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.

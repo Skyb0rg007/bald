@@ -26,11 +26,14 @@ pub struct Plan<'input> {
     pub renamed: bool,
 }
 
+/// Retain member digests when a later general incremental patch may need
+/// to identify unchanged members without using plain output coordinates.
 pub fn prove<'link>(
     context: &InputContext<'link>,
     cache_path: &Path,
     output: &Path,
     changes: &ForeignChanges,
+    retain_member_hashes: bool,
 ) -> Result<Plan<'link>, String> {
     let snapshot_path = path_beside(cache_path);
     let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
@@ -96,7 +99,14 @@ pub fn prove<'link>(
             .ok_or_else(|| {
                 String::from("a changed input is not an object or archive the snapshot recorded")
             })?;
-        patch_file(context, record, changed, &mut pages, &mut member_renames)?;
+        patch_file(
+            context,
+            record,
+            changed,
+            &mut pages,
+            &mut member_renames,
+            retain_member_hashes,
+        )?;
     }
     if !renamed.is_empty() || !member_renames.is_empty() {
         rename_debug_map(&file, &image, &renamed, &member_renames, &mut pages)?;
@@ -124,6 +134,7 @@ fn patch_file<'link>(
     changed: &ChangedInput,
     pages: &mut Pages<'_, 'link>,
     member_renames: &mut Vec<(String, String)>,
+    retain_member_hashes: bool,
 ) -> Result<(), String> {
     if !record.archive {
         let [member] = record.members.as_mut_slice() else {
@@ -172,13 +183,22 @@ fn patch_file<'link>(
             ));
             recorded.name = now;
         }
-        patch_member(
-            recorded,
-            member.name,
-            member.data,
-            bald_input_fingerprint::probe_hash(member.data),
-            pages,
-        )?;
+        // Ordinary snapshots can prove selected plain bytes against the
+        // output instead of hashing a large member a second time. Keep the
+        // digest for the general incremental placer, which uses it to skip
+        // unchanged members even when a different member changes shape.
+        let content = if !retain_member_hashes
+            && member.data.len() >= 1 << 20
+            && member.data.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
+            && matches!(&recorded.kind, MemberKind::Linked(object)
+                if object.structure != 0 && object.sections.iter()
+                    .all(|section| section.patchable || section.atoms.is_empty()))
+        {
+            bald_input_fingerprint::UNKNOWN_CONTENT_HASH
+        } else {
+            bald_input_fingerprint::probe_hash(member.data)
+        };
+        patch_member(recorded, member.name, member.data, content, pages)?;
     }
     Ok(())
 }
@@ -190,8 +210,9 @@ fn patch_member<'input>(
     content: u64,
     pages: &mut Pages<'_, 'input>,
 ) -> Result<(), String> {
-    // Loose inputs carry the stable-read hash already proved by inspection.
-    if content == record.content {
+    // Zero is unknown, never an equality proof, including two successive
+    // ordinary archive patches whose large members were not hashed.
+    if content != bald_input_fingerprint::UNKNOWN_CONTENT_HASH && content == record.content {
         return Ok(());
     }
     if bald_macho_patch_snapshot::loading::Loading::of(data) != Some(record.loading) {

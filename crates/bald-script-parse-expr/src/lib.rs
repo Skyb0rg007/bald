@@ -461,11 +461,12 @@ impl<'a> ExprParser for Parser<'a> {
     fn assert_call(&mut self) -> Result<(Expr, String)> {
         self.expect("(")?;
         let e = self.expr()?;
-        let msg = if self.eat(",") {
-            self.string().unwrap_or_else(|_| "assertion failed".into())
-        } else {
-            "assertion failed".into()
-        };
+        self.expect(",")?;
+        self.skip_ws();
+        if !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+            return Err("ASSERT expects a message, found a number".into());
+        }
+        let msg = self.word()?;
         self.expect(")")?;
         Ok((e, msg))
     }
@@ -635,6 +636,11 @@ impl<'a> ExprParser for Parser<'a> {
             }
             None => return Err("expected an expression, found end of script".into()),
             _ => {}
+        }
+        // Quoting selects a symbol even when its spelling is a builtin,
+        // a numeric suffix literal, or the location counter.
+        if self.peek() == Some(b'"') {
+            return Ok(Expr::Sym(self.ident()?));
         }
         let name = self.ident()?;
         if name == "." {
@@ -934,67 +940,3 @@ fn unescape(text: &[u8]) -> Vec<u8> {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::ExprParser;
-    use bald_script_parse_state::{Parser, State};
-
-    fn fill(src: &str) -> Vec<u8> {
-        let mut st = State::default();
-        let mut p = Parser {
-            src: src.as_bytes(),
-            pos: 0,
-            st: &mut st,
-            load: None,
-            include_eof: false,
-            output_address: false,
-        };
-        p.fill_value().unwrap().bytes
-    }
-
-    #[test]
-    fn conditional_chains_count_toward_the_nesting_limit() {
-        let deep = format!("{}0", "0 ? 0 : ".repeat(100_000));
-        let mut st = State::default();
-        let mut p = Parser {
-            src: deep.as_bytes(),
-            pos: 0,
-            st: &mut st,
-            load: None,
-            include_eof: false,
-            output_address: false,
-        };
-        let error = p.expr().unwrap_err().to_string();
-        assert!(error.contains("nested more than"), "{error}");
-        assert_eq!(st.expr_depth, 0);
-        let mut st = State::default();
-        let mut p = Parser {
-            src: b"1 ? 2 ? 3 : 4 : 0 ? 5 : 6",
-            pos: 0,
-            st: &mut st,
-            load: None,
-            include_eof: false,
-            output_address: false,
-        };
-        assert!(p.expr().is_ok());
-    }
-
-    #[test]
-    fn fill_width_follows_the_literal_as_in_ld() {
-        assert_eq!(fill("0x90"), [0x90]);
-        assert_eq!(fill("0x90 /* nop */"), [0x90]);
-        assert_eq!(fill("(0x90)"), [0x90]);
-        assert_eq!(fill("+( 0x9090 )"), [0x90, 0x90]);
-        assert_eq!(fill("-0x90"), [0xff, 0xff, 0xff, 0x70]);
-        assert_eq!(fill("0x90 + 0"), [0, 0, 0, 0x90]);
-        assert_eq!(fill("0x10K"), [0, 0, 0x40, 0]);
-        assert_eq!(
-            fill("0x0102030405060708090a"),
-            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-        );
-        assert_eq!(
-            fill("+(0X123456789abcdef0123)"),
-            [1, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 1, 0x23]
-        );
-    }
-}

@@ -414,7 +414,7 @@ fn link_full<'arg: 'link, 'link>(
     bald_fast_relink_probe::veto_rename_for_script(input_context.cache_recorder(), script);
     let args = scripted.as_ref().unwrap_or(args);
     let mut raw = expanded.units;
-    append_implied_inputs(input_context, args, &mut raw, &mut expanded.input_positions)?;
+    append_implied_inputs(input_context, args, &mut raw)?;
     if let Some(post_workers) = pool::expanded_refinement_workers(
         runtime.workers,
         args.common.threads,
@@ -643,7 +643,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     timer.phase("expand");
 
     let mut raw = expanded.units;
-    append_implied_inputs(input_context, args, &mut raw, &mut expanded.input_positions)?;
+    append_implied_inputs(input_context, args, &mut raw)?;
     let (post_pool, refined) = if let Some(late) = plan
         .late_post
         .filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
@@ -715,17 +715,7 @@ fn append_implied_inputs<'link>(
     input_context: &InputContext<'link>,
     args: &LinkArgs<'_, '_>,
     raw: &mut Vec<bald_input_types::RawInput<'link>>,
-    positions: &mut [u32],
 ) -> Result<()> {
-    let original_len = raw.len();
-    bald_elf_driver_inputs::append_startup(input_context, args, raw)?;
-    let shift = (raw.len() - original_len) as u32;
-    if shift != 0 {
-        for position in positions {
-            *position += shift;
-        }
-    }
-
     if !args.elf.output_kind.is_relocatable() {
         bald_ppc64_save_restore::append_member(input_context.storage(), raw)?;
     }

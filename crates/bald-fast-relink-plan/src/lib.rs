@@ -166,6 +166,10 @@ pub struct ForeignChanges {
 /// A format-specific early refusal before hashing a resized candidate.
 /// Returning true only permits the normal proof; it never accepts a patch.
 pub trait ResizeProof: Sync {
+    /// Whether every resized loose Mach-O object must take a full link.
+    fn fixed_objects(&self) -> bool {
+        true
+    }
     fn permits(&self, path: &str, data: &[u8]) -> bool;
 }
 

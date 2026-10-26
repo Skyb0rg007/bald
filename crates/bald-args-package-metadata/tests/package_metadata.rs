@@ -61,12 +61,11 @@ fn accepts_json_values_without_rewriting_them() {
         "1e2",
         "1E+2",
         "-1.25e-2",
-        "1e9999",
         "[]",
         "{}",
         "[1,2,3]",
         "\r\n\t null ",
-        r#""\"\\\/\b\f\n\r\t\u0000\uABcd""#,
+        r#""\"\\\/\b\f\n\r\t\u0001\uABcd""#,
         r#"{"name":"café 🦀","nested":[true,false,null,{},[]]}"#,
     ] {
         assert!(check_package_metadata(text).is_ok(), "rejected {text:?}");
@@ -102,4 +101,29 @@ fn accepts_bounded_reference_nesting() {
     }
     // Many more open containers fail at the bound, without overflowing the stack.
     assert!(check_package_metadata(&"[".repeat(100_000)).is_err());
+}
+
+#[test]
+fn gnu_rejects_invalid_unicode_and_numeric_range() {
+    for text in [
+        r#"{"x":"\u0000"}"#,
+        r#"{"\u0000":0}"#,
+        r#"{"x":"\ud800"}"#,
+        r#"{"x":"\udc00"}"#,
+        r#"{"x":"\ud800\u0041"}"#,
+        "[9223372036854775808]",
+        "[-9223372036854775809]",
+        "[1e9999]",
+    ] {
+        assert!(check_package_metadata(text).is_err(), "accepted {text}");
+    }
+    for text in [
+        r#"{"x":"\ud83d\ude00"}"#,
+        "[9223372036854775807]",
+        "[-9223372036854775808]",
+        "[1e-9999]",
+        "[1.7976931348623157e308]",
+    ] {
+        assert!(check_package_metadata(text).is_ok(), "rejected {text}");
+    }
 }

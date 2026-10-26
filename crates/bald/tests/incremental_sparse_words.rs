@@ -63,8 +63,18 @@ fn sparse_history_replays_and_body_edits_match_cold_output() {
     link(true);
     assert_eq!(reused, std::fs::read(dir.join("out")).unwrap());
     link(false);
-    // A same-size edit must copy new plain bytes, preserving relocated words.
+    // A forced replan may reuse words across edits to unrelated plain bytes.
     stage(6 << 20, 99);
+    std::fs::write(dir.join("out"), b"force structural relinking").unwrap();
+    let log = link(false);
+    assert!(log.contains("1 relocated"), "{log}");
+    let refreshed = std::fs::read(dir.join("out")).unwrap();
+    link(true);
+    assert_eq!(refreshed, std::fs::read(dir.join("out")).unwrap());
+    assert_ne!(refreshed, reused);
+    link(false);
+    // A same-size patch must still copy new bytes, preserving relocated words.
+    stage(6 << 20, 100);
     let log = link(false);
     assert!(log.contains("patch-link"), "{log}");
     let patched = std::fs::read(dir.join("out")).unwrap();
@@ -72,4 +82,20 @@ fn sparse_history_replays_and_body_edits_match_cold_output() {
     link(true);
     assert_eq!(patched, std::fs::read(dir.join("out")).unwrap());
     assert_ne!(patched, reused);
+    // The word's semantic dependencies remain authoritative.
+    compile_asm(
+        dir,
+        "x86_64-linux-gnu",
+        "input",
+        &format!(
+            ".data\n.quad entry+17\n.fill 32,1,0\n.fill {},1,100\n.section .note.GNU-stack,\"\",@progbits\n",
+            6 << 20
+        ),
+    );
+    let log = link(false);
+    assert!(!log.contains("1 relocated"), "{log}");
+    let rebound = std::fs::read(dir.join("out")).unwrap();
+    link(true);
+    assert_eq!(rebound, std::fs::read(dir.join("out")).unwrap());
+    assert_ne!(rebound, patched);
 }

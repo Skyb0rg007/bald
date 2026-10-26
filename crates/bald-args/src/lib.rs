@@ -268,17 +268,18 @@ struct FinalizedPaths {
 /// while the related state is still grouped by concern.
 fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
     // STARTUP(file) in a script is an input, and the first one of all.
-    if let Some(file) = state.script.startup_file.take() {
+    if let Some(file) = state.script.startup_file.clone() {
         for (_, position, _) in &mut state.elf_dynamic.extraction_definitions {
             *position = position.saturating_add(1);
         }
         if let Some(position) = &mut state.script.script_position {
             *position += 1;
         }
+        let kind = bald_args_startup::resolve(state, file);
         state.input.inputs.insert(
             0,
             Input {
-                kind: InputKind::File(file.into()),
+                kind,
                 direct: false,
                 script_applied: false,
                 as_needed: false,
@@ -669,7 +670,7 @@ fn build_elf_args(
     let ScriptState {
         script_sections,
         script_targets,
-        startup_file: _,
+        startup_file,
         output_from_script: _,
         script_entry: _,
         linker_version: _,
@@ -849,7 +850,7 @@ fn build_elf_args(
             print_dependencies,
         },
         script: ScriptArgs {
-            startup: None,
+            startup_declared: startup_file.is_some(),
             script_sections: script_sections.map(std::sync::Arc::new),
             script_targets,
             force_group_allocation,

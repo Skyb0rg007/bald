@@ -1,5 +1,4 @@
-//! `--package-metadata`: the JSON a `.note.package` carries, validated
-//! before it is written.
+//! Frontend-specific package-note validation without allocating a JSON tree.
 
 use anyhow::{Result, bail};
 
@@ -22,8 +21,16 @@ pub fn parse_package_metadata(
     lld: bool,
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<Option<String>> {
-    check_package_metadata(text)?;
-    if !lld && !text.trim_ascii_start().starts_with(['{', '[']) {
+    if lld {
+        return Ok(Some(text.to_string()));
+    }
+    if check_package_metadata(text).is_err() {
+        diagnostics.warn(format_args!(
+            "--package-metadata is not valid JSON; ignoring"
+        ));
+        return Ok(None);
+    }
+    if !text.trim_ascii_start().starts_with(['{', '[']) {
         diagnostics.warn(format_args!(
             "--package-metadata needs an object/array; ignoring"
         ));
@@ -106,11 +113,19 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
                             b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => *at += 1,
                             b'u' => {
                                 *at += 1;
-                                for _ in 0..4 {
-                                    if !b.get(*at)?.is_ascii_hexdigit() {
-                                        return None;
+                                let scalar = unicode_escape(b, at)?;
+                                match scalar {
+                                    0 | 0xdc00..=0xdfff => return None,
+                                    0xd800..=0xdbff => {
+                                        if b.get(*at..*at + 2)? != b"\\u" {
+                                            return None;
+                                        }
+                                        *at += 2;
+                                        if !(0xdc00..=0xdfff).contains(&unicode_escape(b, at)?) {
+                                            return None;
+                                        }
                                     }
-                                    *at += 1;
+                                    _ => {}
                                 }
                             }
                             _ => return None,
@@ -131,6 +146,8 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
             None
         }
         b'-' | b'0'..=b'9' => {
+            let start = *at;
+            let mut real = false;
             if byte == b'-' {
                 *at += 1;
             }
@@ -140,17 +157,24 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
                 _ => return None,
             }
             if b.get(*at) == Some(&b'.') {
+                real = true;
                 *at += 1;
                 json_digits(b, at)?;
             }
             if b.get(*at).is_some_and(|byte| matches!(byte, b'e' | b'E')) {
+                real = true;
                 *at += 1;
                 if b.get(*at).is_some_and(|byte| matches!(byte, b'+' | b'-')) {
                     *at += 1;
                 }
                 json_digits(b, at)?;
             }
-            Some(())
+            let number = std::str::from_utf8(&b[start..*at]).ok()?;
+            if real {
+                number.parse::<f64>().ok()?.is_finite().then_some(())
+            } else {
+                number.parse::<i64>().ok().map(|_| ())
+            }
         }
         _ => None,
     }
@@ -163,4 +187,14 @@ fn json_digits(b: &[u8], at: &mut usize) -> Option<()> {
         *at += 1;
     }
     (*at != start).then_some(())
+}
+
+fn unicode_escape(b: &[u8], at: &mut usize) -> Option<u16> {
+    let mut value = 0;
+    for _ in 0..4 {
+        let digit = (*b.get(*at)? as char).to_digit(16)?;
+        value = value * 16 + digit as u16;
+        *at += 1;
+    }
+    Some(value)
 }

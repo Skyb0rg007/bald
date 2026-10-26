@@ -140,3 +140,120 @@ fn plain_edits_then_general_placement_keep_state_and_coordinates_current() {
         assert!(log.contains("incremental state is unreadable"), "{log}");
     }
 }
+
+#[test]
+fn oversized_structural_growth_declines_before_patch_loading_but_small_growth_patches() {
+    if !have_tools() {
+        return;
+    }
+    for size in [64 << 10, 17 << 20] {
+        let t = Md::new();
+        std::fs::create_dir(t.path("fresh")).unwrap();
+        let stage = |extra: usize, value: u8| {
+            t.cc_for(
+                "arm64-apple-macos11",
+                "grow.s",
+                &format!(
+                    ".data\n.globl _payload\n_payload: .fill {},1,{value}\n.subsections_via_symbols\n",
+                    size + extra
+                ),
+            )
+        };
+        let link = |cold: bool, input: &std::path::Path| {
+            let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args([
+                    "--no-fork",
+                    "--threads=1",
+                    "--stats",
+                    "--incremental",
+                    "-dylib",
+                    "-arch",
+                    "arm64",
+                    "-platform_version",
+                    "macos",
+                    "11",
+                    "11",
+                    "-install_name",
+                    "/grow",
+                ])
+                .arg(input)
+                .arg("-o")
+                .arg(t.path(if cold { "fresh/out" } else { "out" }))
+                .env(
+                    "BALD_CACHE",
+                    if cold {
+                        "0".into()
+                    } else {
+                        t.path("cache").into_os_string()
+                    },
+                )
+                .output()
+                .unwrap();
+            assert_success(&result, "incremental growth link");
+            String::from_utf8_lossy(&result.stderr).into_owned()
+        };
+        let input = stage(0, 1);
+        link(false, &input);
+        let input = stage(16, 2);
+        let log = link(false, &input);
+        if size > 16 << 20 {
+            assert!(
+                log.contains("changed inputs are not safely patchable"),
+                "{log}"
+            );
+            assert!(
+                !log.contains("patch-load:") && !log.contains("patch-link:"),
+                "{log}"
+            );
+        } else {
+            assert!(log.contains("patch-link:"), "{log}");
+        }
+        let compare = |expected: &[u8], actual: &[u8]| {
+            if size > 16 << 20 {
+                assert!(expected == actual);
+            } else {
+                // General placement retains existing reserves and addresses.
+                let payload = |bytes: &[u8]| {
+                    let addr = symbol_table(bytes)
+                        .iter()
+                        .find(|symbol| symbol.name == "_payload")
+                        .unwrap()
+                        .n_value;
+                    read_at_vmaddr(bytes, addr, size + 16).unwrap()
+                };
+                assert_eq!(payload(expected), payload(actual));
+            }
+        };
+        let grown = std::fs::read(t.path("out")).unwrap();
+        link(true, &input);
+        compare(&grown, &std::fs::read(t.path("fresh/out")).unwrap());
+        assert!(link(false, &input).contains("null-link:"));
+        // The new full-link generation must remain eligible for plain edits.
+        let input = stage(16, 3);
+        let log = link(false, &input);
+        assert!(log.contains("patch-link:"), "{log}");
+        if size > 16 << 20 {
+            assert!(log.contains("patch-plain:"), "{log}");
+        }
+        let patched = std::fs::read(t.path("out")).unwrap();
+        link(true, &input);
+        compare(&patched, &std::fs::read(t.path("fresh/out")).unwrap());
+        if size > 16 << 20 {
+            // The plain proof includes the complete input length, including
+            // trailing padding; this still takes the early policy refusal.
+            use std::io::Write as _;
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&input)
+                .unwrap()
+                .write_all(&[0; 16])
+                .unwrap();
+            let log = link(false, &input);
+            assert!(
+                log.contains("changed inputs are not safely patchable"),
+                "{log}"
+            );
+            assert!(!log.contains("patch-load:"), "{log}");
+        }
+    }
+}

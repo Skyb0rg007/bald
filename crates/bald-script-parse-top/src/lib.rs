@@ -1,8 +1,11 @@
-use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion, PhdrDecl};
+use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_operators::BinOp;
+use bald_script_parse_directives::{
+    parse_ld_feature, parse_output_format, parse_phdrs, parse_target,
+};
 use bald_script_parse_expr::ExprParser;
-use bald_script_parse_state::{Acc, Parser, Result, phdr_type};
+use bald_script_parse_state::{Acc, Parser, Result};
 use bald_script_sections::{Command, OutputSection, SecCommand};
 use bald_script_types::{NoCrossRefs, ScriptInput};
 
@@ -42,7 +45,7 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 // lld's: descriptions that replace SECTIONS' own of the same
                 // name, or join the built-in layout when there is none.
-                "OVERWRITE_SECTIONS" => {
+                "OVERWRITE_SECTIONS" if self.st.lld => {
                     self.expect("{")?;
                     let mut commands = Vec::new();
                     self.sections_body(&mut commands)?;
@@ -73,31 +76,35 @@ impl<'a> TopParser for Parser<'a> {
                 "AS_NEEDED" => self.file_group(&mut acc.script.inputs, true)?,
                 "SEARCH_DIR" => acc.script.search_dirs.extend(self.file_words()?),
                 "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
-                // `OUTPUT("name")`: where to write, when -o did not say.
                 "OUTPUT" => {
                     self.expect("(")?;
                     acc.script.output.get_or_insert(self.file_word()?);
                     self.expect(")")?;
                 }
-                // `STARTUP(file)`: an input, and the FIRST one.
                 "STARTUP" => {
+                    if self.st.lld {
+                        return Err("unknown directive: STARTUP".into());
+                    }
+                    if acc.script.startup.is_some() {
+                        return Err("multiple STARTUP files".into());
+                    }
                     self.expect("(")?;
-                    acc.script.startup.get_or_insert(self.word()?);
+                    acc.script.startup = Some(self.file_word()?);
                     self.expect(")")?;
                 }
                 "EXTERN" => acc.script.externs.extend(parenthesized_words(self)?),
                 // Allocate common symbols even in a relocatable link.
-                "FORCE_COMMON_ALLOCATION" => {
+                "FORCE_COMMON_ALLOCATION" if !self.st.lld => {
                     acc.script.force_common = true;
                     self.eat(";");
                 }
                 // Merge section groups' members like ordinary sections under
                 // -r; a final link does that anyway.
-                "FORCE_GROUP_ALLOCATION" => {
+                "FORCE_GROUP_ALLOCATION" if !self.st.lld => {
                     acc.script.force_group_allocation = true;
                     self.eat(";");
                 }
-                "LD_FEATURE" => {
+                "LD_FEATURE" if !self.st.lld => {
                     acc.sane_expr |= parse_ld_feature(self)?;
                 }
                 // The opposite: leave them for whoever loads the library.
@@ -113,18 +120,7 @@ impl<'a> TopParser for Parser<'a> {
                 // How the files INPUT and GROUP name next are read, as `-b`
                 // says on the command line: `binary` wraps each in an
                 // object, an ELF name (or `default`) reads them as ELF again.
-                "TARGET" => {
-                    self.expect("(")?;
-                    let name = self.word()?;
-                    self.expect(")")?;
-                    self.st.binary_inputs = match name.as_str() {
-                        "binary" => true,
-                        name if name.starts_with("elf") || name == "default" => false,
-                        other => {
-                            return Err(format!("TARGET({other}): unsupported input format").into());
-                        }
-                    };
-                }
+                "TARGET" => parse_target(self, acc)?,
                 "NOCROSSREFS" | "NOCROSSREFS_TO" => {
                     parse_no_cross_refs(self, acc, command == "NOCROSSREFS_TO")?
                 }
@@ -713,42 +709,6 @@ fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>> {
     Ok(words)
 }
 
-// LD_FEATURE("SANE_EXPR") makes ld treat numbers outside output sections as
-// plain numbers rather than absolute addresses; ld knows no other feature.
-fn parse_ld_feature(parser: &mut Parser<'_>) -> Result<bool> {
-    parser.expect("(")?;
-    let text = parser.word()?;
-    parser.expect(")")?;
-    parser.eat(";");
-    let mut requested = false;
-    for feature in text.split([',', ' ']).filter(|f| !f.is_empty()) {
-        if feature != "SANE_EXPR" {
-            return Err(format!("LD_FEATURE: unknown feature `{feature}`").into());
-        }
-        requested = true;
-    }
-    Ok(requested)
-}
-
-// The output format the script expects. bald takes the real one from the
-// input objects, but the caller uses it to reject a script written for
-// another target. `OUTPUT_FORMAT(default, big, little)` is recorded as
-// "default,big,little" so the caller can pick by endianness, as -EB/-EL do.
-fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
-    parser.expect("(")?;
-    let mut names = vec![parser.word()?];
-    while !parser.eat(")") {
-        if !parser.eat(",") {
-            names.push(parser.word()?);
-        }
-    }
-    if names.len() != 3 || names.iter().all(|name| *name == names[0]) {
-        names.truncate(1);
-    }
-    acc.script.target_constraints.push(names.join(","));
-    Ok(())
-}
-
 fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
     parser.skip_ws();
@@ -905,55 +865,6 @@ fn parse_memory_region(
         origin,
         length,
     })
-}
-
-// PHDRS { name TYPE [FILEHDR] [PHDRS] [AT(e)] [FLAGS(n)] ; ... }
-fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
-    parser.expect("{")?;
-    loop {
-        parser.skip_ws();
-        if parser.eat("}") {
-            return Ok(());
-        }
-        if parser.eat(";") {
-            continue;
-        }
-        let name = parser.word()?;
-        let type_name = parser.word()?;
-        let p_type = phdr_type(&type_name)
-            .ok_or_else(|| format!("PHDRS: unknown segment type `{type_name}`"))?;
-        let mut decl = PhdrDecl {
-            name,
-            p_type,
-            filehdr: false,
-            phdrs: false,
-            flags: None,
-            at: None,
-        };
-        parse_phdr_options(parser, &mut decl)?;
-        acc.phdrs.push(decl);
-    }
-}
-
-fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()> {
-    loop {
-        parser.skip_ws();
-        if parser.eat(";") {
-            return Ok(());
-        }
-        let option = parser.word()?;
-        match option.as_str() {
-            "FILEHDR" => decl.filehdr = true,
-            "PHDRS" => decl.phdrs = true,
-            "AT" => decl.at = Some(parser.paren_expr()?),
-            "FLAGS" => decl.flags = Some(parser.paren_expr()?),
-            other => {
-                return Err(
-                    format!("PHDRS: unexpected `{other}` in segment `{}`", decl.name).into(),
-                );
-            }
-        }
-    }
 }
 
 // INCLUDE "file": parse it here into the same script and document order.

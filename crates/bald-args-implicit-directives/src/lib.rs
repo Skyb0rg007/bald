@@ -17,10 +17,12 @@ pub fn apply(
         common.output = common.output_name.clone();
         common.output_explicit = true;
     }
-    if let Some(startup) = script.startup.take() {
-        elf.script
-            .startup
-            .get_or_insert_with(|| (script.path.clone(), startup));
+    if script.startup.take().is_some() {
+        if elf.script.startup_declared {
+            bail!("{}: multiple STARTUP files", script.path);
+        }
+        // GNU validates positional STARTUP declarations but does not load them.
+        elf.script.startup_declared = true;
     }
     elf.linking.force_common |= script.force_common;
     elf.linking.no_define_common |= script.inhibit_common;

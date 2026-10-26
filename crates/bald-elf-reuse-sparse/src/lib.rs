@@ -1,5 +1,6 @@
 //! Compact complete transformation results for large, sparsely relocated data.
-//! The caller's ordinary key still authenticates the entire source and bindings.
+//! The key authenticates the input words and complete relocation bindings;
+//! unchanged-by-transformation bytes are copied from the current source.
 use bald_elf_types::{Arch, R_X86_64_64, SHF_ALLOC, SHF_EXECINSTR};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_relink_reuse::Session;

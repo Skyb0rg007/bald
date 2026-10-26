@@ -1,0 +1,171 @@
+use bald_script_decls::PhdrDecl;
+use bald_script_expr::{ConstEnv, Expr};
+use bald_script_parse_expr::ExprParser;
+use bald_script_parse_state::{Acc, Parser, Result, phdr_type};
+
+// LD_FEATURE("SANE_EXPR") makes ld treat numbers outside output sections as
+// plain numbers rather than absolute addresses; ld knows no other feature.
+pub fn parse_ld_feature(parser: &mut Parser<'_>) -> Result<bool> {
+    parser.expect("(")?;
+    let text = parser.word()?;
+    parser.expect(")")?;
+    parser.eat(";");
+    let mut requested = false;
+    for feature in text.split([',', ' ']).filter(|f| !f.is_empty()) {
+        if feature != "SANE_EXPR" {
+            return Err(format!("LD_FEATURE: unknown feature `{feature}`").into());
+        }
+        requested = true;
+    }
+    Ok(requested)
+}
+
+// The output format the script expects. bald takes the real one from the
+// input objects, but the caller uses it to reject a script written for
+// another target. `OUTPUT_FORMAT(default, big, little)` is recorded as
+// "default,big,little" so the caller can pick by endianness, as -EB/-EL do.
+pub fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
+    parser.expect("(")?;
+    let mut names = vec![format_name(parser)?];
+    if !parser.eat(")") {
+        parser.expect(",")?;
+        names.push(format_name(parser)?);
+        parser.expect(",")?;
+        names.push(format_name(parser)?);
+        parser.expect(")")?;
+    }
+    if names.len() != 3 || names.iter().all(|name| *name == names[0]) {
+        names.truncate(1);
+    }
+    acc.script.target_constraints.push(names.join(","));
+    Ok(())
+}
+
+// GNU's script-mode lexer retains commas inside unquoted names. Only a
+// separate comma token can delimit the three-name production.
+fn format_name(parser: &mut Parser<'_>) -> Result<String> {
+    let quoted = parser.peek() == Some(b'"');
+    let name = parser.word()?;
+    if !parser.st.lld && !quoted && parser.src.get(parser.pos) == Some(&b',') {
+        return Err("OUTPUT_FORMAT: comma in unquoted format name".into());
+    }
+    Ok(name)
+}
+
+// PHDRS { name TYPE [FILEHDR] [PHDRS] [AT(e)] [FLAGS(n)] ; ... }
+pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
+    parser.expect("{")?;
+    loop {
+        parser.skip_ws();
+        if parser.eat("}") {
+            return Ok(());
+        }
+        if parser.eat(";") {
+            continue;
+        }
+        let name = parser.word()?;
+        let p_type = if parser.st.lld {
+            let name = parser.word()?;
+            phdr_type(&name).ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?
+        } else {
+            match parser.expr()? {
+                Expr::Sym(name) => phdr_type(&name)
+                    .ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?,
+                expression => bald_script_expr::eval(
+                    &expression,
+                    &ConstEnv {
+                        lld: false,
+                        max_page_size: 0,
+                        common_page_size: 0,
+                    },
+                )? as u32,
+            }
+        };
+        let mut decl = PhdrDecl {
+            name,
+            p_type,
+            filehdr: false,
+            phdrs: false,
+            flags: None,
+            at: None,
+        };
+        parse_phdr_options(parser, &mut decl)?;
+        acc.phdrs.push(decl);
+    }
+}
+
+fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()> {
+    loop {
+        parser.skip_ws();
+        if parser.eat(";") {
+            return Ok(());
+        }
+        let option = parser.word()?;
+        match option.as_str() {
+            "FILEHDR" => decl.filehdr = true,
+            "PHDRS" => decl.phdrs = true,
+            "AT" => decl.at = Some(parser.paren_expr()?),
+            "FLAGS" => decl.flags = Some(parser.paren_expr()?),
+            other => {
+                return Err(
+                    format!("PHDRS: unexpected `{other}` in segment `{}`", decl.name).into(),
+                );
+            }
+        }
+    }
+}
+
+pub fn parse_target(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
+    parser.expect("(")?;
+    let name = parser.word()?;
+    parser.expect(")")?;
+    parser.st.binary_inputs = match name.as_str() {
+        "binary" => true,
+        "default" if !parser.st.lld => false,
+        name if name.starts_with("elf") => {
+            if !parser.st.lld && !known_elf_target(name) {
+                acc.script
+                    .invalid_target
+                    .get_or_insert_with(|| name.to_owned());
+            }
+            false
+        }
+        other => return Err(format!("TARGET({other}): unsupported input format").into()),
+    };
+    Ok(())
+}
+
+fn known_elf_target(name: &str) -> bool {
+    matches!(
+        name,
+        "elf64-x86-64"
+            | "elf64-x86-64-freebsd"
+            | "elf32-x86-64"
+            | "elf32-i386"
+            | "elf64-littleaarch64"
+            | "elf64-bigaarch64"
+            | "elf32-littlearm"
+            | "elf32-bigarm"
+            | "elf64-littleriscv"
+            | "elf64-bigriscv"
+            | "elf32-littleriscv"
+            | "elf32-bigriscv"
+            | "elf64-loongarch"
+            | "elf32-loongarch"
+            | "elf64-powerpcle"
+            | "elf64-powerpc"
+            | "elf32-powerpc"
+            | "elf32-powerpcle"
+            | "elf64-s390"
+            | "elf32-s390"
+            | "elf64-sparc"
+            | "elf32-sparc"
+            | "elf32-m68k"
+            | "elf32-sh-linux"
+            | "elf32-shbig-linux"
+            | "elf64-little"
+            | "elf64-big"
+            | "elf32-little"
+            | "elf32-big"
+    )
+}
