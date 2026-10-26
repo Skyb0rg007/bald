@@ -166,7 +166,8 @@ fn early_tail_walks_empty_large_descriptions_without_changing_owner() {
 
 #[test]
 fn positional_entry_distinguishes_early_tail_and_leading_command_phases() {
-    use bald_layout_script_state::{DotSections, Event};
+    use bald_layout_script_state::Event;
+    use bald_script_symbol_types::offsets::DotSections;
     let binding = super::Binding {
         value: 0x402008,
         owner: None,
