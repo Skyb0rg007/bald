@@ -11,8 +11,7 @@ pub(crate) enum CandidateKind {
 pub(crate) struct Candidate<'a, 'link> {
     pub check: &'a FileCheck<'link>,
     pub kind: CandidateKind,
-    /// Populated by the parallel sweep so candidate inspection can prove a
-    /// stable file-handle read without serially re-statting the batch.
+    /// Swept identity for proving later file-handle reads.
     pub observed: Option<MetadataIdentity>,
 }
 
@@ -20,20 +19,24 @@ pub(crate) struct Candidate<'a, 'link> {
 enum FileVerdict {
     Unchanged,
     Candidate(CandidateKind),
-    Error,
 }
 
 pub(crate) fn sweep<'a, 'link>(
     manifest: &'a InputManifest<'link>,
+    fixed: bool,
 ) -> Option<Vec<Candidate<'a, 'link>>> {
     // One statx per input dominates large null links, so large manifests use
     // the existing Rayon pool. Small lists stay serial to avoid wakeup cost.
     let parallel =
         bald_performance_policy::fast_relink::PRODUCTION.parallel_stat_sweep(manifest.files.len());
-    let (verdicts, misses_ok): (Vec<_>, bool) = if parallel {
+    let (verdicts, misses_ok): (Option<Vec<_>>, bool) = if parallel {
         use rayon::prelude::*;
         (
-            manifest.files.par_iter().map(file_verdict).collect(),
+            manifest
+                .files
+                .par_iter()
+                .map(|file| file_verdict(file, fixed))
+                .collect(),
             manifest
                 .misses
                 .par_iter()
@@ -44,9 +47,7 @@ pub(crate) fn sweep<'a, 'link>(
             manifest
                 .files
                 .iter()
-                // Keep the observed size for budget accounting. Serial reads
-                // still perform their own stable file-handle proof.
-                .map(file_verdict)
+                .map(|file| file_verdict(file, fixed))
                 .collect(),
             manifest
                 .misses
@@ -54,11 +55,8 @@ pub(crate) fn sweep<'a, 'link>(
                 .all(|path| !std::path::Path::new(path.as_ref()).exists()),
         )
     };
-    if !misses_ok
-        || verdicts
-            .iter()
-            .any(|(verdict, _)| *verdict == FileVerdict::Error)
-    {
+    let verdicts = verdicts?;
+    if !misses_ok {
         return None;
     }
     Some(
@@ -72,13 +70,16 @@ pub(crate) fn sweep<'a, 'link>(
                     kind,
                     observed,
                 }),
-                FileVerdict::Unchanged | FileVerdict::Error => None,
+                FileVerdict::Unchanged => None,
             })
             .collect(),
     )
 }
 
-fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<MetadataIdentity>) {
+fn file_verdict(
+    check: &FileCheck<'_>,
+    fixed: bool,
+) -> Option<(FileVerdict, Option<MetadataIdentity>)> {
     // Windows opens a file to stat it; an unchanged input needs only its
     // attributes by path.
     #[cfg(windows)]
@@ -86,12 +87,25 @@ fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<MetadataIdentity>
         && bald_input_name::path_note_time(std::path::Path::new(check.disk_path.as_ref()))
             .is_some_and(|(size, time)| size == check.size && time == check.time())
     {
-        return (FileVerdict::Unchanged, None);
+        return Some((FileVerdict::Unchanged, None));
     }
     let Ok(metadata) = std::fs::metadata(check.disk_path.as_ref()) else {
-        return (FileVerdict::Error, None);
+        return None;
     };
     let identity = stat_id(&metadata);
+    // Ordinary Mach-O cannot patch a resized loose object's geometry.
+    // Reject while sweeping, before statting the rest of a large manifest.
+    // Archives retain their authoritative selected-member inspection.
+    if fixed && identity.size != check.size {
+        let mut magic = [0; 4];
+        if std::fs::File::open(check.disk_path.as_ref())
+            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
+            .is_ok()
+            && magic == [0xcf, 0xfa, 0xed, 0xfe]
+        {
+            return None;
+        }
+    }
     let time = note_time(&metadata);
     let verdict = if identity.size != check.size {
         FileVerdict::Candidate(CandidateKind::SizeChanged)
@@ -107,7 +121,7 @@ fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<MetadataIdentity>
             .ok()
             .and_then(|file| stat_file(&file))
         else {
-            return (FileVerdict::Error, None);
+            return None;
         };
         let kind = if opened.size != check.size {
             CandidateKind::SizeChanged
@@ -118,5 +132,5 @@ fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<MetadataIdentity>
     } else {
         (identity, verdict)
     };
-    (verdict, Some(identity))
+    Some((verdict, Some(identity)))
 }

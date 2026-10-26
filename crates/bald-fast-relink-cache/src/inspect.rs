@@ -101,25 +101,6 @@ pub(crate) fn inspect<P: Send>(
             limit: limit.limit,
         });
     }
-    // Ordinary Mach-O snapshots include the complete section geometry: a
-    // resized loose object cannot patch or repair timestamps. Archives may
-    // resize unselected members, so keep their existing inspection path.
-    if limit
-        .fixed_macho_inputs
-        .is_some_and(|proof| proof.fixed_objects())
-        && candidates.iter().any(|candidate| {
-            if candidate.kind != CandidateKind::SizeChanged {
-                return false;
-            }
-            let mut magic = [0; 4];
-            std::fs::File::open(candidate.check.disk_path.as_ref())
-                .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut magic))
-                .is_ok()
-                && magic == [0xcf, 0xfa, 0xed, 0xfe]
-        })
-    {
-        return Err(FastRelinkMiss::PatchProofFailed);
-    }
     match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len()) {
         InspectionRoute::Serial => inspect_serial(loaded, candidates, limit, build),
         InspectionRoute::Parallel => inspect_parallel(loaded, candidates, limit, build),
