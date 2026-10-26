@@ -477,7 +477,8 @@ impl<'a> Parser<'a> {
     }
 
     pub fn wild_bytes(&mut self) -> Result<bald_script_name::Name> {
-        self.token_bytes(|b| pattern_char(b) || b == b':', "a name").map(Into::into)
+        self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
+            .map(Into::into)
     }
     /// An expression-mode identifier (or the location counter, `.`).
     pub fn ident(&mut self) -> Result<String> {

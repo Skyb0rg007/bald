@@ -207,7 +207,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     if script.invalid_input_target {
         bail!("{path}: INPUT uses an unsupported TARGET");
     }
-    if let Some(name) = script.invalid_target.as_ref().or(script.invalid_output_format.as_ref()) {
+    if let Some(name) = script
+        .invalid_target
+        .as_ref()
+        .or(script.invalid_output_format.as_ref())
+    {
         bail!("{path}: unsupported script target `{name}`");
     }
     let mut includes = texts.take();
@@ -632,8 +636,11 @@ pub fn apply_implicit_scripts(
         }
         for mut assign in script.assignments {
             let path = &script.path;
-            let folded = bald_script_fold::fold_constants_for(std::mem::replace(&mut assign.expr, Expr::Num(0)), elf.linking.ld_lld)
-                .map_err(bald_error::Error::into_anyhow)?;
+            let folded = bald_script_fold::fold_constants_for(
+                std::mem::replace(&mut assign.expr, Expr::Num(0)),
+                elf.linking.ld_lld,
+            )
+            .map_err(bald_error::Error::into_anyhow)?;
             match folded {
                 Expr::Num(value) if !assign.provide && !assign.hidden => {
                     bald_args_defsym_order::implicit_constant(

@@ -82,7 +82,9 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
             phdr_type(&name).ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?
         } else {
             match parser.expr()? {
-                Expr::Sym(name) => std::str::from_utf8(name.as_bytes()).ok().and_then(phdr_type)
+                Expr::Sym(name) => std::str::from_utf8(name.as_bytes())
+                    .ok()
+                    .and_then(phdr_type)
                     .ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?,
                 mut expression => {
                     phdr_constant(&mut expression, parser.st.pages)?;
