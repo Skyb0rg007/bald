@@ -4313,15 +4313,12 @@ name = "bald-layout-script-output"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",
- "bald-layout-placement",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-expr",
- "bald-script-parse",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -4339,6 +4336,7 @@ dependencies = [
  "bald-layout-script-bounds",
  "bald-layout-script-order",
  "bald-layout-script-output",
+ "bald-layout-script-phdr",
  "bald-layout-script-replay",
  "bald-layout-script-state",
  "bald-layout-script-types",
@@ -4347,6 +4345,25 @@ dependencies = [
  "bald-script-early",
  "bald-script-expr",
  "bald-script-relro-types",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-phdr"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-error",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-output",
+ "bald-layout-script-state",
+ "bald-layout-script-types",
+ "bald-script-expr",
+ "bald-script-parse",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -4411,6 +4428,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-output",
+ "bald-layout-script-phdr",
  "bald-layout-script-state",
  "bald-script-sections",
 ]

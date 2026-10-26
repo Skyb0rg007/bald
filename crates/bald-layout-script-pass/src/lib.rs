@@ -21,7 +21,7 @@ use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, ehdr_size, phdr_size};
 use bald_layout_script_order::Plan;
-use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
+use bald_layout_script_phdr::{DeclaredPhdrInputs, declared_phdrs};
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_state::{
     EmptySections, ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs,
