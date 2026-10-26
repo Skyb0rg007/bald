@@ -386,8 +386,7 @@ impl<'a> TopParser for Parser<'a> {
             }
         }
     }
-    /// `OVERLAY`: several sections that run at one address and are stored
-    /// at consecutive ones.
+    /// `OVERLAY`: one run address, consecutive load addresses.
     fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<()> {
         let group = self.st.next_overlay_id;
         self.st.next_overlay_id += 1;
@@ -481,9 +480,7 @@ impl<'a> TopParser for Parser<'a> {
         for m in members {
             out.push(Command::Output(Box::new(m)));
         }
-        // Only GNU synthesizes symbols for copying an overlay into place.
         for name in names.into_iter().filter(|_| !self.st.lld) {
-            // GNU drops non-identifier bytes: `.ov.a` gives `__load_start_ova`.
             let ident: String = name
                 .iter()
                 .copied()
@@ -520,8 +517,7 @@ impl<'a> TopParser for Parser<'a> {
         section_items(self, &sec.name, &mut sec.body, false)
     }
 
-    /// One member of an `OVERLAY`: `name { contents } [:phdr] [=fill]` —
-    /// no address and no colon, since the group decides both.
+    /// One `OVERLAY` member: `name { contents } [:phdr] [=fill]`.
     fn output_section_body(&mut self, name: bald_script_name::Name) -> Result<OutputSection> {
         let mut sec = OutputSection {
             name,
@@ -532,6 +528,9 @@ impl<'a> TopParser for Parser<'a> {
         loop {
             self.skip_ws();
             if self.eat("=") {
+                if self.st.lld {
+                    return Err("LLD OVERLAY members do not accept fill clauses".into());
+                }
                 sec.fill = Some(self.fill_value_for(true)?);
                 continue;
             }
@@ -542,9 +541,10 @@ impl<'a> TopParser for Parser<'a> {
             }
             break;
         }
-        // An OVERLAY member ends the same way an ordinary description does.
         self.skip_ws();
-        self.eat(",");
+        if self.eat(",") && self.st.lld {
+            return Err("LLD OVERLAY members do not accept comma separators".into());
+        }
         Ok(sec)
     }
 

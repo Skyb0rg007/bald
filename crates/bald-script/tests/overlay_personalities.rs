@@ -107,14 +107,32 @@ fn overlay_trailers_preserve_frontend_support_and_header_load_address() {
                 ("", "=0x90", !lld),
                 ("AT(0x9000)", "AT>ROM", false),
             ] {
-                let text =
-                    format!("SECTIONS {{ OVERLAY 0x5000 : {at} {{ {members} }} {trailer} }}");
+                let text = format!(
+                    "PHDRS {{ text PT_LOAD; }} SECTIONS {{ OVERLAY 0x5000 : {at} {{ {members} }} {trailer} }}"
+                );
                 assert_eq!(
                     parse_linking_for(&text, None, false, lld).is_ok(),
                     expected,
                     "lld={lld}: {at} {trailer}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn overlay_member_phdrs_are_shared_but_fills_and_commas_are_gnu_only() {
+    for lld in [false, true] {
+        for (body, gnu_only) in [
+            (".one {BYTE(1)} :text", false),
+            (".one {BYTE(1)} =0x90", true),
+            (".one {BYTE(1)}, .two {BYTE(2)}", true),
+        ] {
+            let text = format!("PHDRS {{text PT_LOAD;}} SECTIONS {{OVERLAY 0x5000 : {{{body}}}}}");
+            assert_eq!(
+                parse_linking_for(&text, None, false, lld).is_ok(),
+                !gnu_only || !lld
+            );
         }
     }
 }
