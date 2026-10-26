@@ -237,7 +237,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     || self
                         .default_cursor
                         .as_ref()
-                        .is_some_and(|c| c.provided(assignment, script))
+                        .is_some_and(|c| c.provided(assignment, self.inputs.layout.sections))
                 {
                     return Ok(());
                 }
