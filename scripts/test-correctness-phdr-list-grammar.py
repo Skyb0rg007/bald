@@ -8,9 +8,55 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from elf_facts import Elf
+
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def decode(path):
+    elf = Elf(path.read_bytes())
+    return dict(elf_class=64 if elf.is64 else 32, type=elf.type, machine=elf.machine,
+                entry=elf.entry, count=elf.phnum, segments=elf.segments)
+
+
+def compare_headers(row):
+    a, b = (row[label]['headers'] for label in ['reference', 'candidate'])
+    for field in ['elf_class', 'type', 'machine']:
+        assert a[field] == b[field], (row, field)
+    differences = {field: [a[field], b[field]] for field in a if a[field] != b[field]}
+    if row['partial']:
+        assert a['count'] == b['count'] == 0, row
+        scope = 'Exact ELF class/type/machine and no program headers for partial links.'
+    elif row['case'] in ['empty', 'comments']:
+        # Default segment policies differ independently of PHDRS list parsing.
+        for header in [a, b]:
+            assert any(h['type'] == 1 and h['flags'] & 1 and
+                       h['vaddr'] <= header['entry'] < h['vaddr'] + h['memsz']
+                       for h in header['segments']), row
+        scope = ('Default header layout differs between linkers; entry must lie in '
+                 'an executable LOAD. Empty/comment equivalence is checked per tool.')
+    else:
+        assert a['count'] == b['count'], row
+        assert [h['type'] for h in a['segments']] == [h['type'] for h in b['segments']], row
+        for left, right in zip(a['segments'], b['segments']):
+            if left['type'] != 1:
+                # PT_NULL defaults: LLD flags/alignment and GNU ELF32 alignment differ.
+                for field in ['type', 'offset', 'vaddr', 'paddr', 'filesz', 'memsz']:
+                    assert left[field] == right[field], (row, field)
+                continue
+            if row['frontend'] == 'ld' and row['route'] == 'positional':
+                for field in ['type', 'flags', 'filesz', 'memsz', 'align']:
+                    assert left[field] == right[field], (row, field)
+                assert left['paddr'] - left['vaddr'] == right['paddr'] - right['vaddr'] == 0, row
+                assert left['vaddr'] == a['entry'] and right['vaddr'] == b['entry'], row
+            else:
+                assert left == right, row
+        scope = ('Exact declaration count/order/types, exact LOAD headers except GNU '
+                 'positional offsets/addresses (known layout-policy difference), exact '
+                 'PT_NULL address/size fields; default PT_NULL flags/alignment excluded.')
+    row['header_comparison'] = dict(scope=scope, differences=differences)
 
 
 def main():
@@ -87,12 +133,20 @@ def main():
                                 if valid:
                                     result['sha256'] = digest(image)
                                     result['elf'] = run(['readelf', '-hlW', image])['stdout']
+                                    result['headers'] = decode(image)
                                     if bits == 64 and not partial:
                                         result['runtime_exit'] = run([image])['status']
                                         assert result['runtime_exit'] == 7, (row, label, result)
                                 else:
                                     assert result['stderr'], (row, label, result)
                                 row[label] = result
+                            if valid:
+                                compare_headers(row)
+                                if name == 'comments':
+                                    empty = next(r for r in reversed(rows) if r['case'] == 'empty')
+                                    for label in ['reference', 'candidate']:
+                                        assert row[label]['headers'] == empty[label]['headers'], row
+                                    row['empty_comment_headers_identical'] = True
                             rows.append(row)
         retained = []
         for frontend, reference in refs.items():
@@ -105,9 +159,17 @@ def main():
                     script = ('PHDRS { ' + body + ' } SECTIONS { . = 0x400000; '
                               '.text : { *(.text) } :text }')
                     (work / 'layout.ld').write_text(script)
+                    prior_sha = digest(image) if image.exists() else None
                     result = run([tool, '-T', 'layout.ld', 'start.o', '-o', image], cache=str(image) + '.cache')
                     assert (result['status'] == 0) == valid, result
                     result.update(frontend=frontend, label=label, script=script)
+                    result['published'] = image.exists()
+                    result['prior_sha256'] = prior_sha
+                    result['after_sha256'] = digest(image) if image.exists() else None
+                    if not valid:
+                        assert result['stderr'], result
+                        assert result['after_sha256'] in [None, prior_sha], result
+                        result['publication_check'] = 'No output or byte-identical prior image; no replacement published.'
                     if valid:
                         result['runtime_exit'] = run([image])['status']
                         assert result['runtime_exit'] == 7, result
