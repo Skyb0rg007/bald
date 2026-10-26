@@ -331,7 +331,12 @@ fn detect_inner<'input>(
     // Without a positional script that could supply the registration, a
     // producer-only link can still use its present object's architecture.
     // Missing producers stay deferred to the ELF registration walk.
-    if first_unknown.is_none() && !saw_module_definition {
+    if first_unknown.is_none()
+        && !saw_module_definition
+        && inputs
+            .iter()
+            .all(|input| matches!(&input.kind, InputKind::ScriptFile(file) if file.producer))
+    {
         for input in inputs {
             let InputKind::ScriptFile(file) = &input.kind else {
                 continue;
