@@ -51,11 +51,20 @@ def main() -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("23\n")
         with mock.patch.object(scorecard, "BENCH", bench):
-            custom = next(workload for workload in scorecard.workload_matrix()
-                          if workload.name == "custom-sections")
+            matrix = {workload.name: workload for workload in scorecard.workload_matrix()}
+            custom = matrix["custom-sections"]
     assert custom.population == "held-out"
     assert custom.verify == ("exit-sections", 23)
     assert "--no-gc-sections" in custom.args
+    # Wild defaults to GC, so absence of --gc-sections is not a no-GC contract.
+    nogc = matrix["w6-nogc"]
+    assert nogc.args[-1] == "--no-gc-sections"
+    assert "--no-gc-sections" not in matrix["w8-gc"].args
+    for linker in scorecard.LINKERS:
+        argv = scorecard.command(linker, nogc, Path("/tmp/nogc.out"), 4)
+        assert argv.index("--no-gc-sections") > next(
+            i for i, argument in enumerate(argv) if argument.startswith("@")
+        )
     with tempfile.TemporaryDirectory() as temporary_text:
         elf = Path(temporary_text) / "fixture.elf"
         header = bytearray(64)
