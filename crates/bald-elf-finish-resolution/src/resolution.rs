@@ -1,5 +1,6 @@
 use anyhow::Result;
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
+use bald_elf_common_policy::default_bounds;
 use bald_elf_driver_inputs::load_just_symbols;
 use bald_input_types::FileRef;
 use bald_resolve_run as resolve_run;
@@ -83,11 +84,6 @@ pub enum GcWork<'link> {
 }
 
 enum ResolveArm<'link> {
-    RetainedGc(
-        bald_resolve_shards::ResolveMid<'link>,
-        bald_elf_gc_reuse::Retained,
-        bald_gc_pre::GcPre<'link>,
-    ),
     WithoutGc(bald_resolve_shards::ResolveMid<'link>),
     GcAfterResolve(
         bald_resolve_shards::ResolveMid<'link>,
@@ -145,13 +141,6 @@ pub fn run<'link>(
         // Version folding can redirect even an already-defined weak symbol. The early graph keeps the old (or no) target: build from the finished resolution.
         && !files.iter().any(|file| file.versioned_globals);
     let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
-    let gc_plan = match &gc_work {
-        GcWork::Ready(pre) if gc.enabled => {
-            bald_elf_gc_reuse::Plan::open(input_context.cache_read(), files, &discarded, pre)
-        }
-        _ => None,
-    };
-    let retained_gc = gc_plan.as_ref().and_then(|plan| plan.load(files));
     let mut script_symbols = resolve
         .script
         .map(|sections| sections.symbols())
@@ -199,6 +188,7 @@ pub fn run<'link>(
                     standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),
                 },
             )?;
+            default_bounds(resolve.script, &mut result, resolve.relocatable);
             if result.has_common && !dsos.is_empty() && !resolve.relocatable {
                 bald_resolve_dso_commons::bind(
                     &mut result,
@@ -240,11 +230,13 @@ pub fn run<'link>(
                     stats: report_reuse,
                 },
             );
-            match (gc_work, retained_gc) {
-                (GcWork::Ready(pre), Some(retained)) => {
-                    Ok(ResolveArm::RetainedGc(mid, retained, pre))
-                }
-                (GcWork::Ready(gc_pre), None) if overlap_gc && gc_plan.is_none() => {
+            // Marking is a linear walk of the precomputed graph. Proving and
+            // loading a retained closure hashed every input's symbols and
+            // sections, cost several times the marking, and serialized it
+            // behind resolution: linking Bald itself spent 44 ms on GC
+            // against 6 ms without the cache.
+            match gc_work {
+                GcWork::Ready(gc_pre) if overlap_gc => {
                     let mut early = bald_gc_mark::gc_early(
                         input_context.storage(),
                         files,
@@ -259,8 +251,8 @@ pub fn run<'link>(
                         early,
                     })
                 }
-                (GcWork::Ready(gc_pre), None) => Ok(ResolveArm::GcAfterResolve(mid, gc_pre)),
-                (GcWork::Disabled, _) => Ok(ResolveArm::WithoutGc(mid)),
+                GcWork::Ready(gc_pre) => Ok(ResolveArm::GcAfterResolve(mid, gc_pre)),
+                GcWork::Disabled => Ok(ResolveArm::WithoutGc(mid)),
             }
         },
         || -> anyhow::Result<Option<bald_layout_bin_types::PreLayout<'link>>> {
@@ -354,34 +346,6 @@ pub fn run<'link>(
         &with_roots
     };
     let (mut resolution, merge_roots) = match resolve_arm {
-        ResolveArm::RetainedGc(mid, retained, gc_pre) => {
-            let mut resolution = finish(mid)?;
-            timer.phase("resolve");
-            resolution.dso_name_globals = gc_dynamic_globals(gc, dsos, &resolution);
-            if gc_plan
-                .as_ref()
-                .is_some_and(|plan| plan.compatible(&retained, &resolution))
-            {
-                discarded = retained.discarded;
-                (resolution, retained.roots)
-            } else {
-                let dynamic_globals = &resolution.dso_name_globals;
-                let roots = bald_gc_mark::collect_after_resolve_reusing(
-                    input_context.storage(),
-                    gc_pre,
-                    gc_inputs(
-                        gc,
-                        files,
-                        &resolution,
-                        &mut discarded,
-                        undefined,
-                        dynamic_globals,
-                    ),
-                    gc_plan.as_ref().map(|plan| plan.session()),
-                );
-                (resolution, roots)
-            }
-        }
         ResolveArm::GcOverlapped { resolution, early } => {
             timer.phase("resolve");
             let dynamic_globals = gc_dynamic_globals(gc, dsos, &resolution);
@@ -404,7 +368,7 @@ pub fn run<'link>(
             let mut resolution = finish(mid)?;
             timer.phase("resolve");
             let dynamic_globals = gc_dynamic_globals(gc, dsos, &resolution);
-            let merge_roots = bald_gc_mark::collect_after_resolve_reusing(
+            let merge_roots = bald_gc_mark::collect_after_resolve(
                 input_context.storage(),
                 gc_pre,
                 gc_inputs(
@@ -415,7 +379,6 @@ pub fn run<'link>(
                     undefined,
                     &dynamic_globals,
                 ),
-                gc_plan.as_ref().map(|plan| plan.session()),
             );
             resolution.dso_name_globals = dynamic_globals;
             (resolution, merge_roots)
@@ -426,14 +389,6 @@ pub fn run<'link>(
             (resolution, None)
         }
     };
-    if let Some(plan) = gc_plan {
-        plan.finish(
-            &discarded,
-            merge_roots.as_deref(),
-            &resolution,
-            report_reuse,
-        );
-    }
     if gc.enabled {
         bald_gc_start_stop::unbracket_collected(
             files,

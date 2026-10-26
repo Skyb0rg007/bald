@@ -290,8 +290,7 @@ impl Env for LayoutEnv<'_> {
         self.sc.overrides().segment(name)
     }
     fn defers(&self, name: &[u8]) -> bool {
-        // Forward script reads defer during convergence. Once addresses settle,
-        // a name still without a value is undefined and must fail.
+        // Forward reads defer during convergence; names still missing after settling fail.
         self.asserts.is_some() && self.sc.symbols().iter().any(|(n, _, _)| *n == name)
     }
     fn note_assert(&self, msg: &[u8]) -> bool {
@@ -402,7 +401,12 @@ impl Env for LayoutEnv<'_> {
     fn section_ref(&self, section: &bald_script_expr::SectionRef) -> Option<(u64, u64)> {
         match section {
             bald_script_expr::SectionRef::Undefined => Some((0, 0)),
-            bald_script_expr::SectionRef::Name(name) => self.section(name),
+            bald_script_expr::SectionRef::Name(name) => self
+                .empty
+                .listed
+                .get(name.as_bytes())
+                .map(|&(address, _)| (address, 0))
+                .or_else(|| self.section(name)),
             bald_script_expr::SectionRef::Output(index) => {
                 self.outsecs.get(*index as usize).map(|output| {
                     if output.size != 0 {
@@ -428,8 +432,7 @@ impl Env for LayoutEnv<'_> {
                     .get(name)
                     .map(|section| (section.address, section.size))
             })
-            // A forward reference on the first pass: zero now, the real
-            // address on the next one. `section_exists` checked the name.
+            // First-pass forward reference: section_exists checked the name; measure next pass.
             .or(Some((0, 0)))
     }
     fn section_exists(&self, name: &[u8]) -> bool {
@@ -441,8 +444,7 @@ impl Env for LayoutEnv<'_> {
                 .iter()
                 .any(|o| o.name.as_ref() == name)
             || self.sc.names().any(|n| n == name)
-            // Always-made backend sections exist to measure; optional sections
-            // such as .dynamic/.plt exist only when needed.
+            // Always-made backend sections exist even when no optional section was retained.
             || self.empty.made_align(name).is_some()
     }
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
@@ -527,8 +529,7 @@ pub struct ScriptLayoutInputs<'a> {
     pub order: &'a [OutputSectionId],
     pub script_dots: &'a [ScriptDot],
     pub object_symbols: &'a FxHashMap<Vec<u8>, ObjSym>,
-    // Only referenced, otherwise undefined PROVIDEs take effect; unused ones
-    // are not evaluated, allowing PROVIDE(a = b) when b does not exist.
+    // Unused PROVIDEs are not evaluated, allowing PROVIDE(a = missing).
     pub provided_symbols: &'a rustc_hash::FxHashSet<bald_script_expr::AssignId>,
     pub base: u64,
     pub page: u64,
@@ -574,9 +575,7 @@ pub struct Replayed {
     pub bases: bald_layout_script_types::BlockBases,
 }
 impl Replayed {
-    /// Replay results. `absorbed` records (linker-made section, holding section,
-    /// offset); a section described under its own name keeps that offset in itself.
-    /// Notes/eh_frame preserve pattern positions; slot tables require zero.
+    /// Replay results retain (input, host, offset); notes/EH honor pattern positions, slots require zero.
     pub fn collect(
         replay: Vec<ReplayOut>,
         outsecs: &[OutputSection],
@@ -647,8 +646,7 @@ pub struct PassInputs<'a> {
     pub previous_symbols: Option<ScriptSymbols<'a>>,
     pub headers_size: u64,
     pub assign_addresses: bool,
-    /// A `-r` link: orphans sit at address 0 and the walk goes on from their
-    /// end, as ld's do, and there are no segments.
+    /// ET_REL layout: backend header-address policy applies and no segments emit.
     pub relocatable: bool,
     pub lld: bool,
     /// Per-section linker-added tails (e.g. thunk groups), invisible to body replay.
@@ -806,8 +804,7 @@ pub fn region_index(sections: &Sections, regions: &[Region], name: &[u8]) -> Res
             )
         })
 }
-/// Explicit `>` region, or AT> when neither an address nor > exists; the latter
-/// also supplies VMA. Attribute-picked regions are excluded.
+/// Explicit >, or AT> supplying VMA without an address/>; excludes attribute picks.
 pub fn declared_region(
     sections: &Sections,
     regions: &[Region],
@@ -851,8 +848,11 @@ impl PassInputs<'_> {
     #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
         assignment.provide
-            && (self.layout.provided_symbols.is_empty()
-                || !self.layout.provided_symbols.contains(&assignment.id))
+            && !bald_script_early::provide_used(
+                self.layout.early_defined,
+                assignment.id,
+                self.layout.provided_symbols.contains(&assignment.id),
+            )
     }
     pub fn stripped_reference(
         &self,

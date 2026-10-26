@@ -82,7 +82,7 @@ pub fn shard_of_hash(h: u64) -> usize {
     (h as usize) & (NSHARDS - 1)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Hash)]
 pub enum Definition {
     /// Defined relative to a section (or SHN_ABS) in an input file.
     Section(InputSymbolId),
@@ -131,7 +131,7 @@ const _: [(); 24] = [(); std::mem::size_of::<Definition>()];
 /// shared-library import; actual DSO IDs are encoded as `id + 1`, keeping the
 /// field four bytes without exposing a fake `DsoId`.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DynamicSource(u32);
 
 impl DynamicSource {

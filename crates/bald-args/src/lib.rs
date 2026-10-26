@@ -1,12 +1,10 @@
 //! Command-line argument parsing.
 //! Accept implemented GNU ld options and invariants; reject unsupported behavior.
-use bald_args_pe_options::slash;
-
 use anyhow::{Context, Result, bail};
+use bald_args_pe_options::slash;
 use bald_error::{ErrorKind, ResultExt as _};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-
 use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{
@@ -14,17 +12,14 @@ use bald_args_elf::{
     OptimizationArgs, OrphanHandling, OutputKind, ScriptArgs, SectionOrder,
 };
 use bald_args_types::Args;
-
 use bald_args_spelling::{canonical_option, names_ld_lld};
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
     OptimizationState, ParseAction, ParseState, PrintRequest, ScriptState,
 };
 use bald_args_values::{VERSION, expand_sysroot_path, print_text};
-
 /// A link to execute, or stdout requested by an informational option.
 pub type ParseOutcome<'arg> = ControlFlow<String, Args<'arg>>;
-
 pub fn parse<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
 ) -> bald_error::Result<ParseOutcome<'arg>> {
@@ -286,6 +281,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.common.output_explicit = true;
     }
     let dynamic = &mut state.elf_dynamic;
+    bald_args_defsym_order::implicit::snapshot(&state.script.script_sections, dynamic);
     let ordered_defsyms_only = bald_args_script::ordered_defsym_assignments(
         &mut state.script.script_sections,
         dynamic,
@@ -628,6 +624,7 @@ fn build_elf_args(
         extraction_definitions,
         defsym_exprs: _,
         defsym_order: _,
+        cli_script_order,
         defsyms_before_script: _,
         bsymbolic,
         undefined,
@@ -670,6 +667,7 @@ fn build_elf_args(
         script_entry: _,
         linker_version: _,
         force_group_allocation,
+        literal_input_mode,
         script_position: _,
         defsyms_only,
         insert_text: _,
@@ -846,11 +844,13 @@ fn build_elf_args(
         },
         script: ScriptArgs {
             startup_declared: startup_file.is_some(),
+            cli_script_order,
             script_sections: script_sections.map(std::sync::Arc::new),
             script_targets,
             format_events,
             script_output_arch,
             force_group_allocation,
+            literal_input_mode,
             defsyms_only,
             search_dirs,
             replaces_default_script,

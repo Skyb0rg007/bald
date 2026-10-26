@@ -78,6 +78,7 @@ def main():
                         help='separate audit of preexisting LLD implicit-script/defsym order')
     parser.add_argument('--provide-controls', action='store_true',
                         help='separate audit of preexisting GNU PROVIDE/default binding differences')
+    parser.add_argument('--bare-controls', action='store_true', help='F333 bare default-tail cursor oracle')
     args = parser.parse_args()
     gate = module.Gate(args)
     pointer = '.long ' if args.elf32 else '.quad '
@@ -98,6 +99,11 @@ def main():
         gate.rows[-1]['native_expected'] = execute.expected if execute else None
         if not execute:
             gate.rows[-1]['execution_boundary'] = 'ELF32 decode only' if args.elf32 else 'unmapped zero-address code or permission-sharing control; decoded only'
+
+    if args.bare_controls:
+        from positional_bare_controls import audit
+        audit(gate, args, metadata, route_flags, native)
+        return
 
     for mode in ['gnu', 'lld']:
         for route in ['positional', 'direct', 'include']:

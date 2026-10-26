@@ -313,18 +313,19 @@ fn elf_calls_ignore_callee_sizes_but_still_follow_moved_bodies() {
 }
 #[test]
 fn elf_build_id_only_edits_retain_relocations() {
+    // AArch64 retains relocation results; x86-64 applies them directly.
     let temp = fixture();
     let dir = temp.path();
     compile(
         dir,
-        "x86_64-linux-gnu",
+        "aarch64-linux-gnu",
         "entry",
-        ".text\n.globl entry\nentry: call target; ret\n",
+        ".text\n.globl entry\nentry: bl target; ret\n",
         false,
     );
     compile(
         dir,
-        "x86_64-linux-gnu",
+        "aarch64-linux-gnu",
         "target",
         ".text\n.globl target\ntarget: ret\n",
         false,

@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-script-targets = { path = "../bald-script-targets" }
+bald-args-common = { path = "../bald-args-common" }
 bald-input-io = { path = "../bald-input-io" }
 bald-input-note = { path = "../bald-input-note" }
 bald-script-text = { path = "../bald-script-text" }

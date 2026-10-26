@@ -85,6 +85,7 @@ fn lld_partial_orphans_do_not_replace_the_script_location_counter() {
                 injected_tails: &[],
                 linker_made: &[],
             },
+            bald_elf_types::Arch::X86_64,
         )
         .unwrap();
         assert_eq!(outputs[1].addr, expected, "lld={lld}, partial={partial}");

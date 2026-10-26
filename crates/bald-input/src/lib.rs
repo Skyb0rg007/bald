@@ -1,8 +1,4 @@
-//! Input file loading and zero-copy object file parsing.
-//!
-//! Files are mmapped and retained by one link's [`LinkStorage`]. The CLI keeps
-//! that storage until process exit, preserving the one-shot linker's cheap
-//! teardown, while library callers can drop it after all derived views die.
+//! Input loading and borrowed parsing with mappings retained in [`LinkStorage`].
 
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
@@ -10,27 +6,28 @@ use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use bald_input_libsearch::{
-    FilePath, LibrarySearch, library_target, probe, retain_file_path, retain_string,
+use bald_input_expansion_group::RawGroup;
+use bald_input_expansion_group::opening::GroupEnds;
+use bald_input_expansion_group::path::{FilePath, library_target, retain_file_path};
+use bald_input_expansion_group::registry::Registry;
+use bald_input_expansion_units::{
+    binary_input, eager_unit, expand_object, lazy_object, lazy_unit, lto_unit,
 };
+use bald_input_libsearch::{LibrarySearch, probe, retain_string};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
-use bald_input_parse::{parse_object, parse_object_or_lto};
-use bald_input_scan::{MemberScan, is_bitcode, scan_member_retained};
+use bald_input_scan::is_bitcode;
 use bald_input_script::ImplicitScript;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{ExpandedInputs, LtoUnit, MemberUnit, RawInput};
+use bald_input_types::{ExpandedInputs, RawInput};
 
 use bald_input_archive as archive;
-use bald_input_cache_format::Key;
 use bald_input_cache_state as cache;
 use bald_input_elf32 as elf32;
-use bald_input_load::InputTime;
 
 use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 
 use bald_args_common::{Input, InputKind};
 use bald_elf_types::{ELF_MAGIC, ET_DYN, ET_REL};
-use bald_input_binary_object::binary_object;
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
 /// driver interpose an LTO claim pass between expansion and parsing.
@@ -131,22 +128,22 @@ struct ExpansionPath<'link> {
     rank: u32,
     /// Read in a group: a script's entries share `rank`.
     grouped: bool,
-    /// A `-T` script's (not a command-line token's): GNU ld knows its
-    /// INPUT and GROUP entries when it opens the output, and refuses one
-    /// that is the output. It reads an input that is a script only later,
-    /// so that script's entries are not checked.
+    /// GNU checks explicit script entries against the output before loading.
     checks_entries: bool,
     script_applied: bool,
 }
 
 struct ExpansionContext<'work, 'link> {
+    source_inputs: &'work [Input<'link>],
+    format_fallback: &'work std::sync::OnceLock<String>,
+    trailing: Option<(&'work Input<'link>, u32)>,
+    deferred_floor: &'work std::sync::OnceLock<Option<u32>>,
     input: &'work InputContext<'link>,
     libraries: &'work LibrarySearch<'work>,
     static_mode: bool,
     prefer_known_len: bool,
-    source_inputs: &'work [Input<'link>],
-    format_fallback: &'work std::sync::OnceLock<String>,
     dependency_group: (usize, usize),
+    after_default: bool,
 }
 
 fn expand_inputs_mode<'arg: 'link, 'link>(
@@ -160,23 +157,28 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
 ) -> Result<ExpandedInputs<'link>> {
     let collect_stats = after.is_none();
     let mut ranks = bald_input_rank::scan_ranks(inputs, after.unwrap_or(0));
+    // Resolve and expand in parallel; report errors in command-line order.
 
     let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
+    let deferred_floor = std::sync::OnceLock::new();
     let format_fallback = std::sync::OnceLock::new();
     let context = ExpansionContext {
         source_inputs: inputs,
         format_fallback: &format_fallback,
+        trailing: inputs
+            .last()
+            .zip(ranks.last())
+            .map(|(input, &rank)| (input, rank)),
+        deferred_floor: &deferred_floor,
         input: input_context,
         libraries: &libraries,
         static_mode,
         prefer_known_len,
         dependency_group: (input_context.begin_dependency_batch(), 0),
+        after_default: false,
     };
     let resolve = |(input, &rank): (&Input<'arg>, &u32)| -> Result<ExpansionPath<'link>> {
-        // A -l resolves static-only under the global -static or a positional
-        // -Bstatic region; a directly-named file is taken as given
-        // (borrowed — no clone, no revalidation). Resolved library paths
-        // (a handful per link) are retained by this link's storage.
+        // Direct files stay borrowed; resolved -l paths use link storage.
         let (p, dso_name): (FilePath<'link>, Option<&'link str>) = match &input.kind {
             InputKind::File(Cow::Borrowed(p)) => (FilePath::Text(p), None),
             InputKind::NativeFile(path) => (
@@ -192,6 +194,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                     libraries.find(input_context, name, static_mode || input.link_static)?;
                 searched_library(input_context.storage(), name, resolved)
             }
+            InputKind::ScriptFile(file) => (
+                retain_file_path(input_context.storage(), file.path.clone()),
+                None,
+            ),
             InputKind::Framework(name) => {
                 bail!("-framework {name} is a Mach-O option, but this is an ELF link")
             }
@@ -203,9 +209,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             copy_needed: input.copy_needed,
             whole_archive: input.whole_archive,
             binary: input.binary,
-            // --whole-archive takes an archive's members, not objects
-            // between --start-lib and --end-lib, which stay lazy as in
-            // ld.lld and gold.
+            // --whole-archive leaves --start-lib objects lazy, as in lld.
             lazy: input.lazy,
             link_static: input.link_static,
             rank,
@@ -226,13 +230,17 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 .collect(),
         )
     });
-    // Indexed Vec<Result<_>> writes each slot once; Result<Vec<_>> instead
-    // uses Rayon thread buffers and tree merges. Flatten errors in input order.
-    let groups: Vec<Result<RawGroup<'link>>> = inputs
+    // Indexed results avoid Rayon merge buffers; report errors in input order.
+    let mut groups: Vec<Result<RawGroup<'link>>> = inputs
         .par_iter()
         .zip(&ranks)
         .enumerate()
         .map(|(index, input)| {
+            if let InputKind::ScriptFile(file) = &input.0.kind
+                && file.producer
+            {
+                return Ok(RawGroup::producer(file, input.0, *input.1));
+            }
             let input = resolve(input)?;
             let context = ExpansionContext {
                 dependency_group: (context.dependency_group.0, index),
@@ -245,6 +253,64 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             expand_path(input, &context, 0, &mut { input.rank })
         })
         .collect();
+    let mut literal_bindings = None;
+    if let Some(mut registry) = Registry::new(&mut groups, inputs) {
+        let (positions, script_dirs): (Vec<_>, Vec<_>) =
+            input_context.script_search_dirs().into_iter().unzip();
+        let base_dirs = libraries.dirs().len();
+        let all_dirs: Vec<_> = libraries
+            .dirs()
+            .iter()
+            .cloned()
+            .chain(script_dirs)
+            .collect();
+        for (index, group) in groups.iter_mut().enumerate() {
+            let Ok(group) = group else {
+                continue;
+            };
+            group.complete(&mut registry, &mut |pending, rank, cursor| {
+                let limit = if pending.explicit {
+                    positions.partition_point(|&position| position <= index)
+                } else {
+                    positions.len()
+                };
+                let dirs = &all_dirs[..base_dirs + limit];
+                let libraries = LibrarySearch::new(dirs).with_target(context.libraries.target());
+                let searched = ExpansionContext {
+                    libraries: &libraries,
+                    dependency_group: (context.dependency_group.0, index),
+                    ..context
+                };
+                let resolved = std::iter::once(pending.path.clone())
+                    .chain(dirs.iter().map(|dir| dir.join(&pending.path)))
+                    .find_map(|candidate| probe(input_context, candidate).ok())
+                    .unwrap_or(pending.path);
+                let mode = pending.mode;
+                input_context
+                    .check_not_output(&pending.registration.to_string_lossy(), &resolved)?;
+                expand_path(
+                    ExpansionPath {
+                        path: retain_file_path(input_context.storage(), resolved),
+                        dso_name: None,
+                        as_needed: mode.as_needed,
+                        copy_needed: mode.copy_needed,
+                        whole_archive: mode.whole_archive,
+                        binary: mode.binary,
+                        lazy: mode.lazy,
+                        link_static: mode.link_static,
+                        rank,
+                        grouped: mode.grouped,
+                        checks_entries: false,
+                        script_applied: false,
+                    },
+                    &searched,
+                    mode.depth + 1,
+                    cursor,
+                )
+            })?;
+        }
+        literal_bindings = Some(registry.finish(&mut groups));
+    }
     let cap = groups
         .iter()
         .map(|g| g.as_ref().map_or(0, RawGroup::len))
@@ -257,48 +323,70 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         0
     };
     let mut out = Vec::with_capacity(cap);
+    let mut group_ends = GroupEnds::new(inputs, &groups);
     let mut scripts = Vec::new();
     let storage = input_context.storage();
     // Move later inputs past any ranks consumed by a script's entries.
     let mut renumber = bald_input_rank::Renumber::default();
-    let mut push = |g: Result<RawGroup<'link>>,
-                    slot: &mut u32,
-                    scripts: &mut Vec<ImplicitScript>|
-     -> Result<()> {
-        let rank = *slot;
-        *slot = u32::try_from(out.len()).context("too many expanded inputs")?;
+    let mut deferred = Vec::new();
+    let mut formats = format_events.iter().cloned().peekable();
+    for (index, g) in groups.into_iter().enumerate() {
+        if !format_events.is_empty() {
+            bald_input_script::push_format_events(&mut formats, index, true, &mut scripts);
+        }
         let g = g?;
-        let g = match renumber.place(rank, g.last_rank()) {
-            Some(0) => Some(g),
-            Some(shift) => g.shifted(storage, shift),
-            None => None,
-        };
-        g.context("too many inputs to order")?
-            .push_into(&mut out, scripts);
-        Ok(())
-    };
-    if format_events.is_empty() {
-        for (g, slot) in groups.into_iter().zip(&mut ranks) {
-            push(g, slot, &mut scripts)?;
+        let before = out.len();
+        group_ends.before(inputs[index].group, before);
+        if !input_context.lld()
+            && !inputs[index].script_applied
+            && matches!(&g, RawGroup::Script(_, _, scripts, _) if scripts.iter().any(|s| s.sections.is_some()))
+        {
+            deferred.push((index, g));
+            continue;
         }
-    } else {
-        let mut events = format_events.iter().cloned().peekable();
-        let mut groups = groups.into_iter().zip(&mut ranks).enumerate().peekable();
-        while let Some(before) = events.peek().map(|event| event.before_input) {
-            if before > inputs.len() {
-                bail!("script format event exceeds input list");
-            }
-            while groups.peek().is_some_and(|(index, _)| *index < before) {
-                let (_, (g, slot)) = groups.next().unwrap();
-                push(g, slot, &mut scripts)?;
-            }
-            bald_input_script::push_format_events(&mut events, before, true, &mut scripts);
-        }
-        for (_, (g, slot)) in groups {
-            push(g, slot, &mut scripts)?;
-        }
+        g.place(
+            storage,
+            &mut ranks[index],
+            &mut renumber,
+            &mut out,
+            &mut scripts,
+        )?;
+        group_ends.after(inputs[index].group, before, out.len());
     }
-    let removed = bald_input_dedup::repeated_members_positioned(&mut out, object_bytes, &mut ranks);
+    // GNU finishes the argv walk before opening implicit scripts' new inputs.
+    for (index, g) in deferred {
+        let before = out.len();
+        g.place(
+            storage,
+            &mut ranks[index],
+            &mut renumber,
+            &mut out,
+            &mut scripts,
+        )?;
+        group_ends.after(inputs[index].group, before, out.len());
+    }
+    if !format_events.is_empty() {
+        bald_input_script::push_format_events(&mut formats, inputs.len(), true, &mut scripts);
+        anyhow::ensure!(
+            formats.peek().is_none(),
+            "script format event exceeds input list"
+        );
+    }
+    group_ends.assign(inputs, &mut scripts);
+    // Literal registrations can distinguish equal-named lazy candidates.
+    let dedup_bytes = if literal_bindings.is_some() {
+        0
+    } else {
+        object_bytes
+    };
+    let removed =
+        bald_input_expansion_group::deduplicate(&mut out, dedup_bytes, &mut ranks, &mut scripts);
+    if let Some(bindings) = literal_bindings {
+        scripts.push(ImplicitScript {
+            bindings: Some(bindings),
+            ..Default::default()
+        });
+    }
     Ok(ExpandedInputs {
         input_positions: ranks,
         units: out,
@@ -306,77 +394,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         scripts,
     })
 }
-/// Result of expanding one path: almost always a single unit (an object), so
-/// the common case carries it inline instead of heap-allocating a Vec per
-/// input file. Archives return the general form, and linker scripts that
-/// with what they ask of the link besides their files.
-enum RawGroup<'link> {
-    One(RawInput<'link>, u64),
-    Many(Vec<RawInput<'link>>, u64),
-    /// The units, object bytes and directives of a script, and the last
-    /// rank its entries took.
-    Script(Vec<RawInput<'link>>, u64, Vec<ImplicitScript>, u32),
-}
-
-impl<'link> RawGroup<'link> {
-    fn len(&self) -> usize {
-        match self {
-            RawGroup::One(_, _) => 1,
-            RawGroup::Many(v, _) | RawGroup::Script(v, _, _, _) => v.len(),
-        }
-    }
-
-    fn push_into(self, out: &mut Vec<RawInput<'link>>, scripts: &mut Vec<ImplicitScript>) {
-        match self {
-            RawGroup::One(r, _) => out.push(r),
-            RawGroup::Many(v, _) => out.extend(v),
-            RawGroup::Script(v, _, s, _) => {
-                out.extend(v);
-                scripts.extend(s);
-            }
-        }
-    }
-
-    fn object_bytes(&self) -> u64 {
-        match self {
-            RawGroup::One(_, bytes)
-            | RawGroup::Many(_, bytes)
-            | RawGroup::Script(_, bytes, _, _) => *bytes,
-        }
-    }
-
-    /// The last rank a script's entries took; zero for any other input.
-    fn last_rank(&self) -> u32 {
-        match self {
-            RawGroup::Script(_, _, _, last) => *last,
-            _ => 0,
-        }
-    }
-
-    /// The group with every known rank `shift` later.
-    #[cold]
-    fn shifted(self, storage: &'link LinkStorage, shift: u32) -> Option<Self> {
-        let shift_all = |units: Vec<RawInput<'link>>| {
-            (units.into_iter())
-                .map(|unit| bald_input_rank::shifted(storage, unit, shift))
-                .collect::<Option<Vec<_>>>()
-        };
-        Some(match self {
-            RawGroup::One(unit, bytes) => {
-                RawGroup::One(bald_input_rank::shifted(storage, unit, shift)?, bytes)
-            }
-            RawGroup::Many(units, bytes) => RawGroup::Many(shift_all(units)?, bytes),
-            RawGroup::Script(units, bytes, scripts, last) => {
-                RawGroup::Script(shift_all(units)?, bytes, scripts, last)
-            }
-        })
-    }
-}
-/// A library `-l<name>` found at `resolved`, and the name it goes by:
-/// -lfoo and -l:filename name a searched library rather than directly
-/// naming the path found below a -L entry. If it is a DSO without
-/// DT_SONAME, GNU records libfoo.so / filename in DT_NEEDED, not that
-/// resolved path. Static archives never consume this identity.
+/// Searched DSOs without DT_SONAME retain the library basename in DT_NEEDED.
 fn searched_library<'link>(
     storage: &'link LinkStorage,
     name: &str,
@@ -397,151 +415,8 @@ fn searched_library<'link>(
     )
 }
 
-/// An LTO unit for bitcode `scan` describes.
-fn lto_unit<'link>(
-    storage: &'link LinkStorage,
-    name: &'link str,
-    data: &'link [u8],
-    scan: MemberScan<'link>,
-    lazy: bool,
-    (archive_name_len, rank): (u32, u32),
-) -> RawInput<'link> {
-    // SAFETY: metadata teardown does not read borrowed input.
-    RawInput::Lto(storage.with_arena(|arena| unsafe {
-        arena.boxed_borrowed(LtoUnit {
-            name,
-            archive_name_len,
-            rank,
-            data,
-            syms: scan.summary_known.then_some(scan.symbols),
-            meta: scan.metadata,
-            lazy,
-        })
-    }))
-}
-/// A unit that joins the link only if it defines something still needed.
-fn lazy_unit<'link>(
-    storage: &'link LinkStorage,
-    name: &'link str,
-    data: &'link [u8],
-    (archive_name_len, rank): (u32, u32),
-) -> Result<RawInput<'link>> {
-    let scan = scan_member_retained(storage, name, data)?;
-    if scan.is_lto {
-        let origin = (archive_name_len, rank);
-        return Ok(lto_unit(storage, name, data, scan, true, origin));
-    }
-    // SAFETY: metadata teardown does not read borrowed input.
-    Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
-        arena.boxed_borrowed(MemberUnit {
-            has_deplibs: scan.has_deplibs,
-            name,
-            archive_name_len,
-            rank,
-            read_until: rank.into(),
-            data,
-            syms: scan.symbols,
-            meta: scan.metadata,
-        })
-    })))
-}
-
-/// An object, or bitcode for an unconditional LTO unit.
-#[inline]
-fn eager_unit<'link>(
-    storage: &'link LinkStorage,
-    recorder: cache::CacheRecorder<'link>,
-    name: &'link str,
-    data: &'link [u8],
-    cache_key: Option<Key<'link>>,
-    (archive_name_len, rank): (u32, u32),
-) -> Result<RawInput<'link>> {
-    Ok(
-        match parse_object_or_lto(storage, recorder, name, data, cache_key)? {
-            Some(object) => {
-                object.origin = (object.origin)
-                    .with_archive_name_len(archive_name_len)
-                    .with_rank(rank);
-                RawInput::Object(object)
-            }
-            None => {
-                let scan = scan_member_retained(storage, name, data)?;
-                lto_unit(storage, name, data, scan, false, (archive_name_len, rank))
-            }
-        },
-    )
-}
-
-/// One object between `--start-lib` and `--end-lib`: an archive member in
-/// everything but where it lives.
-///
-/// The object joins the link only if it defines something the link still
-/// needs, which is what an archive member does — and is why rustc's lld
-/// invocations bracket rlib objects this way instead of building archives.
-/// Nothing downstream has to know: the extraction fixpoint already speaks in
-/// members. An archive or shared library there is linked as it would be
-/// anywhere else, as lld does.
-fn lazy_object<'link>(
-    storage: &'link LinkStorage,
-    path: &'link str,
-    data: &'link [u8],
-    rank: u32,
-) -> Result<RawGroup<'link>> {
-    Ok(RawGroup::One(
-        lazy_unit(storage, path, data, (0, rank))?,
-        data.len() as u64,
-    ))
-}
-
-/// The object `-b binary` makes of a data file.
-///
-/// A build that wants a blob in its image — a firmware payload, a font, a
-/// canned page of HTML — hands the file to the linker and reads it through
-/// `_binary_<name>_start`. What ld does is wrap it in a relocatable object,
-/// so that is what this does too, and everything downstream (resolution,
-/// placement, the symbol table) sees an ordinary input.
-///
-/// `e_machine` is left at zero: the bytes have no architecture, and saying
-/// so keeps the file usable in a cross link, where claiming the host's
-/// would be a mismatch.
-fn binary_input<'link>(
-    input_context: &InputContext<'link>,
-    path: FilePath<'link>,
-    rank: u32,
-) -> Result<RawGroup<'link>> {
-    let data = mmap_input(input_context, path.as_path())?;
-    let storage = input_context.storage();
-    let obj = binary_object(storage, path.as_path(), data);
-    let path = path.name(storage);
-    let object = parse_object(storage, path, obj)?;
-    object.origin = object.origin.with_rank(rank);
-    Ok(RawGroup::One(RawInput::Object(object), obj.len() as u64))
-}
-
-fn expand_object<'link>(
-    input_context: &InputContext<'link>,
-    path: &'link str,
-    data: &'link [u8],
-    time: InputTime,
-    rank: u32,
-    cacheable: bool,
-) -> Result<RawGroup<'link>> {
-    let recorder = input_context.cache_recorder();
-    let key = (cacheable && recorder.is_enabled()).then_some(Key {
-        path,
-        mtime_ns: time.time.mtime_ns,
-        stamp: time.time.stamp,
-        racy: time.racy,
-    });
-    let unit = eager_unit(
-        input_context.storage(),
-        recorder,
-        path,
-        data,
-        key,
-        (0, rank),
-    )?;
-    Ok(RawGroup::One(unit, data.len() as u64))
+fn retain_string(storage: &LinkStorage, value: String) -> &str {
+    storage.retain(value).as_str()
 }
 
 fn expand_archive<'link>(
@@ -653,29 +528,36 @@ fn expand_input_script<'link>(
         as_needed,
         whole_archive,
         link_static,
-        rank,
+        mut rank,
         grouped,
         lazy,
         checks_entries,
         ..
     } = input;
-    let parent = path.as_path().parent().unwrap_or_else(|| Path::new("."));
+    let parent = bald_script_text::script_parent(path.as_path());
     // GNU keeps the implicit script's directory spelling in INPUT names.
     // A script in the working directory opens `./a.o`, which deliberately
     // differs from `a.o` for exact file selectors and EXCLUDE_FILE.
     let input_parent =
         if !input.script_applied && !context.input.lld() && parent.as_os_str().is_empty() {
             Path::new(".")
+        } else if input.script_applied && !context.input.lld() {
+            Path::new("")
         } else {
             parent
         };
-    // `INCLUDE "file"`: next to the script, then in the -L directories, as
-    // a `-T` script's; the file read is an input of the relink cache.
+    let included = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    // INCLUDE searches cwd then -L; its actual opening path supplies LLD's
+    // INPUT base and is an input of the relink cache.
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
-        let found = std::iter::once(parent.join(name))
+        let found = std::iter::once(name.to_path_buf())
             .chain(context.libraries.dirs().iter().map(|dir| dir.join(name)))
             .find_map(|candidate| probe(context.input, candidate).ok())
             .unwrap_or_else(|| PathBuf::from(name));
+        included.borrow_mut().insert(
+            name.as_os_str().to_owned(),
+            std::sync::Arc::<Path>::from(found.as_path()),
+        );
         let text = mmap_input(context.input, &found)
             .map(|data| data.to_vec())
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
@@ -701,10 +583,13 @@ fn expand_input_script<'link>(
         )
         .with_context(|| format!("{}: incompatible input script", path.as_path().display()))?;
     }
-    let registered = bald_input_libsearch::registered_script_inputs(
-        &script,
-        !input.script_applied && !context.input.lld(),
-    );
+    // GNU registers literals independently of INPUT's eventual opening names.
+    // Only new literal producers bypass the implicit script's directory.
+    let literals = if !input.script_applied && !context.input.lld() {
+        bald_input_script::registration::literals(&script)?
+    } else {
+        Vec::new()
+    };
     // LLD walks INPUT scripts before later OUTPUT directives. Keep this
     // directive separate from the script's already-applied layout options.
     let mut output = context.input.lld().then(|| script.output.take()).flatten();
@@ -718,20 +603,48 @@ fn expand_input_script<'link>(
     let mut formats = formats.into_iter().peekable();
     let mut next_directive =
         bald_input_script::next_directive(&mut formats, output.is_some(), output_after);
-    let mut scripts = if input.script_applied {
-        Vec::new()
-    } else {
-        vec![bald_input_script::directives(
-            path.name(context.input.storage()),
-            &mut script,
-        )?]
+    let (mut scripts, command_order) = bald_input_script::ordered_directives(
+        path.name(context.input.storage()),
+        &mut script,
+        input.script_applied,
+        context.input.lld(),
+        context.dependency_group.1,
+    )?;
+    let after_default = bald_input_script::opening::inherit(
+        &mut scripts,
+        context.after_default,
+        context.input.lld(),
+    );
+    let context = &ExpansionContext {
+        after_default,
+        ..*context
     };
+    let mut rank_bias = 0;
+    if depth == 0
+        && !input.script_applied
+        && !context.input.lld()
+        && command_order.is_none()
+        && literals.is_empty()
+        && !script.inputs.is_empty()
+        && scripts.iter().any(|script| script.sections.is_some())
+        && let Some(floor) = *context.deferred_floor.get_or_init(|| {
+            bald_input_expansion_group::path::trailing_object_floor(context.input, context.trailing)
+        })
+        && rank.checked_add(2).is_some_and(|rank| rank < floor)
+    {
+        rank_bias = floor - rank;
+        rank = floor;
+        *cursor = floor;
+    }
+    let mut groups = bald_input_script::opening::Groups::default();
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
     // SEARCH_DIR adds to the end of the path, for this script's libraries
     // and the ones the scripts it names name.
     let (dirs, libraries, searched);
-    context.input.note_search_dirs(rank, &script.search_dirs);
+    context
+        .input
+        .note_search_dirs(rank, context.dependency_group.1, &script.search_dirs);
     let context = match script.search_dirs.is_empty() {
         true => context,
         false => {
@@ -746,12 +659,39 @@ fn expand_input_script<'link>(
             &searched
         }
     };
+    let mut registrations = (!context.input.lld()).then(|| bald_input_script::registration::Plan {
+        rank_bias,
+        explicit: input.script_applied,
+        inputs: Vec::with_capacity(script.inputs.len()),
+        literals,
+        opened: None,
+        at: 0,
+        mode: bald_input_script::registration::Mode::final_flags(
+            context
+                .input
+                .literal_input_mode()
+                .unwrap_or(bald_args_common::NamedFilePosition {
+                    index: 0,
+                    as_needed: false,
+                    whole_archive: false,
+                    lazy: false,
+                    binary: false,
+                    link_static: false,
+                }),
+            rank,
+            depth,
+        ),
+    });
+    if registrations.is_some() && scripts.is_empty() {
+        scripts.push(ImplicitScript::default());
+    }
     // INPUT entries take ranks in turn; a GROUP shares one rank.
     let mut last = 0;
     for (index, entry) in script.inputs.into_iter().enumerate() {
+        groups.enter(entry.group, units.len(), &mut scripts);
         if index == next_directive {
             if index == output_after {
-                push_output_directive(&mut scripts, &mut output);
+                bald_input_script::push_output_directive(&mut scripts, &mut output);
             }
             bald_input_script::push_format_events(
                 &mut formats,
@@ -768,21 +708,29 @@ fn expand_input_script<'link>(
         }
         let at = if grouped { rank } else { *cursor };
         let storage = context.input.storage();
-        // A script's -l honors the -Bstatic mode where it was read.
+        // A script's -l is searched like the command line's, under the
+        // -Bstatic in force where the script was read.
         let (resolved, dso_name) = if let Some(lib) =
             entry.path.to_str().and_then(|path| path.strip_prefix("-l"))
         {
             let found =
                 (context.libraries).find(context.input, lib, context.static_mode || link_static)?;
-            searched_library(storage, lib, found)
+            let (path, identity) = searched_library(storage, lib, found);
+            (path, identity)
         } else {
             let direct = context.input.script_input_path(path.as_path(), &entry.path);
-            // Relative entries search beside the script, then the cwd, then -L.
+            // A relative entry: next to the script, then in the working
+            // directory, then on the -L path, as GNU ld and lld search.
             let resolved = if direct.is_absolute() {
                 probe(context.input, direct).unwrap_or_else(|path| path)
             } else {
-                let parent = if registered.get(index) == Some(&true) {
-                    Path::new("")
+                let included = entry
+                    .include
+                    .as_ref()
+                    .filter(|_| context.input.lld())
+                    .and_then(|name| included.borrow().get(name.as_os_str()).cloned());
+                let parent = if let Some(included) = &included {
+                    bald_script_text::script_parent(included)
                 } else {
                     input_parent
                 };
@@ -833,10 +781,36 @@ fn expand_input_script<'link>(
             depth + 1,
             cursor,
         )?;
+        if let Some(plan) = &mut registrations {
+            plan.inputs.push(bald_input_script::registration::Entry {
+                path: entry.path,
+                units: units.len()
+                    ..units.len()
+                        + if matches!(group, RawGroup::Script(..)) {
+                            0
+                        } else {
+                            group.len()
+                        },
+            });
+        }
         object_bytes = object_bytes.saturating_add(group.object_bytes());
         group.push_into(&mut units, &mut scripts);
+        if command_order.is_some() {
+            bald_input_script::CommandOrder::push_after(&command_order, index, &mut scripts);
+            bald_input_script::CommandOrder::load_after(
+                &command_order,
+                index,
+                units.len(),
+                &mut scripts,
+            );
+        }
     }
-    push_output_directive(&mut scripts, &mut output);
+    if let Some(mut plan) = registrations {
+        plan.at = units.len();
+        scripts[0].registration = Some(Box::new(plan));
+    }
+    groups.finish(units.len(), &mut scripts);
+    bald_input_script::push_output_directive(&mut scripts, &mut output);
     bald_input_script::push_format_events(
         &mut formats,
         input_count,
@@ -844,18 +818,6 @@ fn expand_input_script<'link>(
         &mut scripts,
     );
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
-}
-
-fn push_output_directive(
-    scripts: &mut Vec<bald_input_script::ImplicitScript>,
-    output: &mut Option<PathBuf>,
-) {
-    if let Some(output) = output.take() {
-        scripts.push(bald_input_script::ImplicitScript {
-            output: Some(output),
-            ..Default::default()
-        });
-    }
 }
 
 fn expand_path<'link>(

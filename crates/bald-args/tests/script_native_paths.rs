@@ -8,7 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 #[test]
-fn script_input_kinds_keep_utf8_on_the_existing_route() {
+fn script_input_kinds_keep_native_byte_identity() {
     let dir = std::env::temp_dir().join(format!("bald-script-native-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let top = dir.join("main.ld");
@@ -28,7 +28,13 @@ fn script_input_kinds_keep_utf8_on_the_existing_route() {
             .concat();
             std::fs::write(&include, body).unwrap();
             std::fs::write(&top, b"INCLUDE \"include\xff.ld\"").unwrap();
-            let options = ["-T", top.to_str().unwrap(), "entry.o"];
+            let options = [
+                "-L",
+                dir.to_str().unwrap(),
+                "-T",
+                top.to_str().unwrap(),
+                "entry.o",
+            ];
             let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
                 options.into_iter(),
@@ -43,6 +49,9 @@ fn script_input_kinds_keep_utf8_on_the_existing_route() {
                     InputKind::NativeFile(path) =>
                         native && path == &PathBuf::from(OsStr::from_bytes(name)),
                     InputKind::File(path) => !native && path.as_bytes() == name,
+                    InputKind::ScriptFile(file) =>
+                        file.path.as_os_str().as_bytes() == name
+                            && file.registration.as_os_str().as_bytes() == name,
                     _ => false,
                 }),
                 "{program}: {name:?}"

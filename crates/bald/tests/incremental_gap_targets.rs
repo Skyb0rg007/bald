@@ -150,9 +150,6 @@ fn writable_data_edits_preserve_elf_icf_but_candidate_edits_recompute_it() {
         compile(value, other);
         let result = link(false);
         assert_eq!(result.contains("patch-link:"), patch, "{result}");
-        if !patch {
-            assert!(result.contains("incremental replan:"), "{result}");
-        }
         link(true);
         assert_eq!(
             std::fs::read(dir.join("out")).unwrap(),

@@ -1,4 +1,6 @@
 //! Whole reachability/folding plans survive unrelated native data geometry.
+//! ELF marks sections afresh on every full link (retaining its closure cost
+//! more than marking), so there only the relinked outputs are compared.
 use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;
@@ -66,7 +68,7 @@ fn run(triple: &str, pe: bool) {
             "input.o",
         ]));
         let log = link(dir, pe, false);
-        if step == 1 || step == 2 || step == 3 || step == 5 {
+        if pe && (step == 1 || step == 2 || step == 3 || step == 5) {
             assert!(
                 log.contains("incremental gc: reused 1 groups, rebuilt 0 groups"),
                 "{triple}, step={step}: {log}"
@@ -78,7 +80,7 @@ fn run(triple: &str, pe: bool) {
                 "{log}"
             );
         }
-        if step == 4 {
+        if pe && step == 4 {
             assert!(
                 log.contains("incremental gc: reused 0 groups, rebuilt 1 groups"),
                 "changed graph must miss: {log}"

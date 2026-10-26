@@ -1,7 +1,6 @@
 use bald_args_common::CommonArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
 use std::path::{Path, PathBuf};
-
 /// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
 /// order of input sections inside their output section. A debugging aid —
 /// code that depends on an order nothing promised shows up as a program that
@@ -24,7 +23,6 @@ pub enum SectionOrder {
     /// `--sort-section=alignment`: strictest alignment first.
     SortByAlignment,
 }
-
 /// `-N`/`-n`: the old a.out "magic" layouts, still how a boot image or a
 /// standalone binary asks for one compact segment instead of page-separated
 /// text and data.
@@ -38,7 +36,6 @@ pub enum Magic {
     /// `-N`/`--omagic`: one segment, nothing page-aligned inside it.
     OMagic,
 }
-
 /// `--orphan-handling`: what to do about an output section a linker script
 /// never named.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -54,7 +51,6 @@ pub enum OrphanHandling {
     /// `discard`: drop it, as `/DISCARD/` would.
     Discard,
 }
-
 /// What an undefined reference does to the link.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum UndefAction {
@@ -69,7 +65,6 @@ pub enum UndefAction {
     /// executable is more use than none.
     ReportOnly,
 }
-
 /// The .note.gnu.build-id descriptor to emit.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BuildId {
@@ -608,6 +603,7 @@ pub struct DiagnosticsArgs {
 pub struct ScriptArgs {
     /// Whether an explicit or positional script already declared STARTUP.
     pub startup_declared: bool,
+    pub cli_script_order: Option<Box<bald_input_script::CliScriptOrder>>,
     /// `-T`/`--script`: the SECTIONS command of a linker script — which
     /// output section each input section joins, in what order, at what
     /// address (see `bald_script`), or, with INSERT, a block added to the
@@ -623,6 +619,8 @@ pub struct ScriptArgs {
     /// `--force-group-allocation` or `FORCE_GROUP_ALLOCATION`: a relocatable
     /// output's group members become ordinary sections.
     pub force_group_allocation: bool,
+    /// GNU literal file producers observe the final command-line input mode.
+    pub literal_input_mode: Option<bald_args_common::NamedFilePosition>,
     /// `script_sections` is no `-T` script, only the `--defsym name=expr`
     /// assignments: an ELF link evaluates them, other formats ignore them
     /// like any `--defsym`.

@@ -78,9 +78,9 @@ impl Reuse {
         if relas.is_empty() && !matches!(output_name, b".init_array" | b".fini_array") {
             return None;
         }
-        // Copying the current source and applying simple data words costs
-        // less than proving, looking up and publishing their cached values.
-        if cheap::word_data(job, layout) {
+        // Copying the current source and applying the relocations costs less
+        // than proving, looking up and publishing their cached values.
+        if cheap::direct(job, layout) {
             return None;
         }
         let mut key = Key::default();
@@ -215,7 +215,7 @@ impl Reuse {
             key.optional(real.map(|s| s.index() as u64));
             if let Some(real) = real {
                 let placement = layout.placements[file].get(real.index())?;
-                key.bytes(format!("{:?}", placement.out_sec).as_bytes());
+                key.hashed(&placement.out_sec);
                 key.word(placement.offset);
             }
             key.word(u64::from(sym.st_info));
@@ -225,7 +225,7 @@ impl Reuse {
             if symbol >= object.first_global {
                 let global = resolution.file_globals[file].get(symbol - object.first_global)?;
                 key.word(u64::from(*layout.global_flags.get(global.index())?));
-                key.bytes(format!("{:?}", resolution.globals.get(global.index())?.def).as_bytes());
+                key.hashed(&resolution.globals.get(global.index())?.def);
                 if scope.needs.got {
                     key.optional(
                         layout

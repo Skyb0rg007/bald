@@ -1,50 +1,13 @@
 //! Transformations whose cache proof costs more than their direct application.
-use bald_elf_types::{
-    Arch, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, SHF_ALLOC,
-    SHF_EXECINSTR,
-};
+use bald_elf_types::Arch;
 use bald_output_apply_types::{Job, RelocationLayout};
 
-pub(super) fn word_data(job: &Job, layout: RelocationLayout<'_, '_>) -> bool {
-    if layout.arch != Arch::X86_64 || layout.deletions.section(job.section).is_some() {
-        return false;
-    }
-    let file = job.section.file().index();
-    let section = job.section.section().index();
-    let object = &layout.files[file];
-    let header = &object.sections[section];
-    let placement = layout.placements[file][section];
-    let name: &[u8] = &layout.outsecs[placement.out_sec.output_index()].name;
-    if header.sh_flags & SHF_ALLOC == 0
-        || header.sh_flags & SHF_EXECINSTR != 0
-        || header.sh_size != job.output.len() as u64
-        || matches!(name, b".init_array" | b".fini_array")
-    {
-        return false;
-    }
-    object.relas_for(section).is_ok_and(|relas| {
-        // Rebuild simple data words instead of proving and retaining their
-        // results. Keep rejecting a complex dense suffix without a full walk.
-        !relas.is_empty()
-            && (relas.len() <= 512 || relas.last().is_some_and(|r| word(r.rtype())))
-            && {
-                // Keep the common absolute-pointer loop as a single comparison.
-                let mut relas = relas.iter();
-                relas.find(|r| r.rtype() != R_X86_64_64).is_none_or(|r| {
-                    job.output.len() > 4096 && other_words(r.rtype(), relas.map(|r| r.rtype()))
-                })
-            }
-    })
-}
-
-#[inline(never)]
-fn other_words(first: u32, mut rest: impl Iterator<Item = u32>) -> bool {
-    word(first) && rest.all(word)
-}
-
-fn word(kind: u32) -> bool {
-    matches!(
-        kind,
-        R_X86_64_64 | R_X86_64_PC64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32
-    )
+/// x86-64 relocations are local arithmetic and occasional instruction
+/// rewrites. Proving a retained result reads the same source, relocation and
+/// binding state, and a hit then copies as many retained bytes as the source
+/// supplies, so the proof never pays for itself. Linking Bald itself after a
+/// non-patchable edit spent 3.3x the cold write time on replay despite an 85%
+/// hit rate. Instruction-deletion streams keep the retained path.
+pub(super) fn direct(job: &Job, layout: RelocationLayout<'_, '_>) -> bool {
+    layout.arch == Arch::X86_64 && layout.deletions.section(job.section).is_none()
 }

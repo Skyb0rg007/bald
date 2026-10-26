@@ -176,11 +176,25 @@ The environment turns that into a long run:
 | `BALD_RELINK_FUZZ_JOBS` | Seeds run at once within each test. |
 | `BALD_RELINK_FUZZ_SKIP` | Comma-separated edit kinds (`Revert`) and link flags (`--emit-relocs`) to leave out, to steer around a known bug. |
 | `BALD_RELINK_FUZZ_KEEP` | Keep every session directory, not just failing ones. |
+| `BALD_RELINK_FUZZ_TIMING` | Append one JSON line per checked step to this file: the cached link's verdicts, wall and `--stats` times of both links, and both logs. `relink-fuzz-timing.py FILE...` groups them by format and verdict and lists the steps where the cached link lost to the scratch link. |
 
 ```bash
 BALD_RELINK_FUZZ_STEPS=40 BALD_RELINK_FUZZ_SECONDS=1800 BALD_RELINK_FUZZ_JOBS=8 \
   cargo test --profile ci-test -p bald --test elf_relink_fuzz -- --nocapture
 ```
+
+The same sessions screen relink latency: every step runs a cached link and a
+cache-disabled link on identical inputs, so
+
+```bash
+BALD_RELINK_FUZZ_TIMING=/tmp/t.jsonl BALD_RELINK_FUZZ_STEPS=25 BALD_RELINK_FUZZ_SEEDS=8 \
+  cargo test --profile ci-test -p bald --test elf_relink_fuzz -- x86_64
+python3 scripts/relink-fuzz-timing.py /tmp/t.jsonl
+```
+
+reports, per verdict, the median cached/scratch time ratio and how many
+steps lost. These are single unpaired samples of small programs with
+`--no-fork` (teardown included): a screen for losing routes, not a benchmark.
 
 A failure keeps its session directory and names it; `REPRO.txt` there holds
 the seed, the generated program, every edit with the cached link's verdict

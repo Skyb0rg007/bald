@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-version-script-lex = { path = "../bald-version-script-lex" }
+bald-args-common = { path = "../bald-args-common" }
 bald-script-name = { path = "../bald-script-name" }
 bald-script-text = { path = "../bald-script-text" }
 bald-memory-advice = { path = "../bald-memory-advice" }

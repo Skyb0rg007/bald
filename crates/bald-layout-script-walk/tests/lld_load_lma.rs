@@ -151,7 +151,7 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
             }
         })
         .collect();
-        let result = bald_layout_script_walk::one_pass(
+        let (result, _) = bald_layout_script_walk::one_pass(
             &mut outputs,
             &mut [],
             &PassInputs {
@@ -187,6 +187,7 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
                 injected_tails: &[],
                 linker_made: &[],
             },
+            bald_elf_types::Arch::X86_64,
         )
         .unwrap();
         assert_eq!(

@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-
 use bald_args_common::{IcfArg, Input, InputKind};
 use bald_args_elf::{
     Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, OrphanHandling,
@@ -9,13 +8,11 @@ use bald_args_elf_formats::MemtagMode;
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
-
 pub enum ParseAction {
     Unrecognized,
     Handled,
     Print(PrintRequest),
 }
-
 pub enum PrintRequest {
     Help,
     Version,
@@ -23,7 +20,6 @@ pub enum PrintRequest {
     OutputFormat,
     Sysroot(PathBuf),
 }
-
 #[derive(Default)]
 pub struct ParseState<'arg> {
     /// Original argv tokens parsed as output-independent options.
@@ -40,7 +36,6 @@ pub struct ParseState<'arg> {
     pub optimization: OptimizationState,
     pub input_stack: Vec<SavedInputState>,
 }
-
 #[derive(Clone, Copy)]
 pub struct SavedInputState {
     as_needed: bool,
@@ -50,7 +45,6 @@ pub struct SavedInputState {
     binary_format: bool,
     lazy_objects: bool,
 }
-
 pub struct InputScope<'state, 'arg> {
     input: &'state mut InputState<'arg>,
     stack: &'state mut Vec<SavedInputState>,
@@ -552,6 +546,7 @@ pub struct ElfDynamicState {
     /// Argument order across the three storage paths. Empty for the ordinary
     /// all-numeric case, whose injection loop already applies last-wins order.
     pub defsym_order: Vec<(DefsymKind, usize)>,
+    pub cli_script_order: Option<Box<bald_input_script::CliScriptOrder>>,
     /// How many `defsyms`, `defsym_aliases` and `defsym_exprs` came before
     /// the last `-T` script: a script assignment beats those and loses to
     /// the rest, as GNU ld and lld assign them in command-line order.
@@ -602,6 +597,8 @@ pub struct ScriptState {
     pub linker_version: bool,
     /// A script asked for `FORCE_GROUP_ALLOCATION`.
     pub force_group_allocation: bool,
+    /// GNU literal file producers observe the final command-line input mode.
+    pub literal_input_mode: Option<bald_args_common::NamedFilePosition>,
     /// How many inputs preceded the first `-T` script with sections.
     pub script_position: Option<usize>,
     /// `script_sections` holds only `--defsym` expressions, no `-T` script.
@@ -880,6 +877,7 @@ impl Default for ElfDynamicState {
             extraction_definitions: Vec::new(),
             defsym_exprs: Vec::new(),
             defsym_order: Vec::new(),
+            cli_script_order: None,
             defsyms_before_script: None,
             bsymbolic: Bsymbolic::Off,
             undefined: Vec::new(),

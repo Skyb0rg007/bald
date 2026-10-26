@@ -132,8 +132,18 @@ pub fn load<'link>(
                 "{}: non-UTF-8 filelist paths require a Mach-O link",
                 path.display()
             ),
-            InputKind::File(p) => {
-                let mut path = std::path::PathBuf::from(p.as_ref());
+            kind @ (InputKind::File(_) | InputKind::ScriptFile(_)) => {
+                let p = match kind {
+                    InputKind::File(path) => path.as_ref(),
+                    InputKind::ScriptFile(file) => file.path.to_str().ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "{}: non-UTF-8 input path requires an ELF or Mach-O link",
+                            file.path.display()
+                        )
+                    })?,
+                    _ => unreachable!(),
+                };
+                let mut path = std::path::PathBuf::from(p);
                 // Native link commands name SDK libraries directly. As with
                 // link.exe, search a bare name in /LIBPATH and LIB only after
                 // checking the working directory; explicit paths stay exact.
@@ -850,7 +860,6 @@ pub fn load<'link>(
         paths.push(path);
         datas.push(data);
     };
-
     // lld-link infers a missing /SUBSYSTEM from the entry functions defined,
     // lazily or not; under -lldmingw, a DLL's is GUI and a program's console.
     let subsystem = if pe_args.lld_mingw
@@ -892,7 +901,6 @@ pub fn load<'link>(
             object
         })
         .collect();
-
     // GNU ld and lld-link warn of each fixup unless asked for them.
     if pe_args.stdcall.fixup_warnings && !stdcall_fixups.made.is_empty() {
         for (name, target) in &stdcall_fixups.made {
@@ -933,7 +941,6 @@ pub fn load<'link>(
         compact_arena,
     ))
 }
-
 /// lld-link's findMangle() of an undefined entry, among the symbols defined
 /// eagerly or by a library's index: on i386 the first stdcall, fastcall,
 /// vectorcall or C++ function of its name, elsewhere the C++ one.
@@ -964,7 +971,6 @@ fn mangled_entry(
     bald_pe_write_types::find_mangle(entry, i386, false, names)
         .map(|name| String::from_utf8_lossy(name).into_owned())
 }
-
 /// lld-link's subsystem for an image without /SUBSYSTEM: a DLL is a GUI
 /// image; otherwise `main` or `wmain` makes a console one, `WinMain` or
 /// `wWinMain` a GUI one, and anything else cannot be inferred.
@@ -977,7 +983,6 @@ fn infer_subsystem(dll: bool, [main, wmain, win_main, w_win_main]: [bool; 4]) ->
         None
     }
 }
-
 /// The entry of a 32-bit x86 link, which decorates C names with `_`. A
 /// default entry (`defaulted`) is the CRT's: GNU ld's `_` plus its name, with
 /// `@12` for a DLL's stdcall entry; lld-link's MSVC CRT names its DLL entry

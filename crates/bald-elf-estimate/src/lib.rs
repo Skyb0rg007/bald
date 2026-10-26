@@ -96,6 +96,9 @@ fn price(input: &Input) -> u64 {
         InputKind::NativeFile(path) => std::fs::metadata(path)
             .map(|metadata| metadata.len())
             .unwrap_or_else(|_| ESTIMATE_POLICY.nominal_library_bytes()),
+        InputKind::ScriptFile(file) => std::fs::metadata(&file.path)
+            .map(|metadata| metadata.len())
+            .unwrap_or_else(|_| ESTIMATE_POLICY.nominal_library_bytes()),
         InputKind::Lib(_) | InputKind::Framework(_) => ESTIMATE_POLICY.nominal_library_bytes(),
     }
 }
@@ -156,7 +159,14 @@ fn names_shared_library(path: &str) -> bool {
 
 /// A direct input that is object work: a file that is not a shared library.
 fn object_file(input: &Input) -> bool {
-    matches!(&input.kind, InputKind::File(path) if !names_shared_library(path))
+    match &input.kind {
+        InputKind::File(path) => !names_shared_library(path),
+        InputKind::ScriptFile(file) => file
+            .path
+            .to_str()
+            .is_some_and(|path| !names_shared_library(path)),
+        _ => false,
+    }
 }
 
 pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> InputEstimate {
@@ -164,8 +174,14 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
     // substantial parallel work. Stop once the policy threshold is decided
     // or the stat budget is exhausted.
     let two_direct_files = inputs.len() == 2
-        && matches!(inputs[0].kind, InputKind::File(_))
-        && matches!(inputs[1].kind, InputKind::File(_));
+        && matches!(
+            inputs[0].kind,
+            InputKind::File(_) | InputKind::ScriptFile(_)
+        )
+        && matches!(
+            inputs[1].kind,
+            InputKind::File(_) | InputKind::ScriptFile(_)
+        );
     // A compiler-driver link can name a handful of tiny objects followed by
     // many dynamic libraries. Each unresolved `-l` is priced at 2 MiB as a
     // search-cost proxy, not object work, so such a link could look
@@ -178,7 +194,10 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
         let library = match &input.kind {
             InputKind::Lib(_) | InputKind::Framework(_) => true,
             InputKind::File(path) if names_shared_library(path) => true,
-            InputKind::File(_) | InputKind::NativeFile(_) => {
+            InputKind::ScriptFile(file) if file.path.to_str().is_some_and(names_shared_library) => {
+                true
+            }
+            InputKind::File(_) | InputKind::NativeFile(_) | InputKind::ScriptFile(_) => {
                 direct_files += 1;
                 false
             }

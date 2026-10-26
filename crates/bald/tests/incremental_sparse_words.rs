@@ -42,7 +42,8 @@ fn small_absolute_words_keep_current_bindings_without_result_publication() {
                 &format!(".data\n.rept {sites}\n.quad entry+{addend}\n.endr\n{relative}"),
             );
             link(false);
-            assert_eq!(dir.join("cache.elf-reuse").exists(), mixed);
+            // x86-64 applies every word directly, mixed or not.
+            assert!(!dir.join("cache.elf-reuse").exists());
             let actual = std::fs::read(dir.join("out")).unwrap();
             link(true);
             assert_eq!(actual, std::fs::read(dir.join("cold-out")).unwrap());
@@ -149,18 +150,19 @@ fn sparse_history_and_body_edits_match_cold_without_result_publication() {
 
 #[test]
 fn data_words_choose_direct_rebuild_across_types_and_densities() {
-    for (sites, tail, cached) in [
-        (1, "", false),
-        (32, "", false),
-        (512, "", false),
-        (513, "", false),
-        (4096, "", false),
-        (513, ".quad entry-.\n", false),
-        (513, ".long entry\n", false),
-        (513, ".long entry-.\n", false),
-        (513, ".reloc ., R_X86_64_32S, entry\n.long 0\n", false),
-        (513, ".quad entry@GOT\n", true),
-        (513, ".quad entry@GOT\n.quad entry\n", true),
+    // x86-64 publishes no relocation results at any type or density.
+    for (sites, tail) in [
+        (1, ""),
+        (32, ""),
+        (512, ""),
+        (513, ""),
+        (4096, ""),
+        (513, ".quad entry-.\n"),
+        (513, ".long entry\n"),
+        (513, ".long entry-.\n"),
+        (513, ".reloc ., R_X86_64_32S, entry\n.long 0\n"),
+        (513, ".quad entry@GOT\n"),
+        (513, ".quad entry@GOT\n.quad entry\n"),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
@@ -208,7 +210,7 @@ fn data_words_choose_direct_rebuild_across_types_and_densities() {
                 !log.contains("patch-link") && !log.contains("null-link"),
                 "{log}"
             );
-            assert_eq!(dir.join("cache.elf-reuse").exists(), cached);
+            assert!(!dir.join("cache.elf-reuse").exists());
             assert!(link(false).contains("null-link"));
             if generation == 1 {
                 compile_asm(dir, "x86_64-linux-gnu", "input", &source(generation, 9));

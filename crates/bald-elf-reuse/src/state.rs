@@ -66,7 +66,7 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
         let p = l.placements[id.file().index()][id.section().index()];
         k.word(id.file().get() as u64);
         k.word(id.section().get() as u64);
-        k.bytes(format!("{:?}", p.out_sec).as_bytes());
+        k.hashed(&p.out_sec);
         k.word(p.offset);
         if unallocated && l.lld {
             // Folding can change without moving the target's runtime address.
@@ -176,7 +176,7 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
         k.optional(l.got_addr_off_global[i].map(|o| o.get() as u64));
         let g = &r.globals[i];
         k.bytes(g.name);
-        k.bytes(format!("{:?}", g.def).as_bytes());
+        k.hashed(&g.def);
         k.optional(g.value.get());
     }
     k.finish()

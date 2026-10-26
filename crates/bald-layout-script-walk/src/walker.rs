@@ -5,6 +5,7 @@ use bald_layout_bin_script::{output_alignment, power_of_two};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_body_index::BodyAssignment;
+use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::events;
 use bald_layout_script_output::is_tbss;
 use bald_layout_script_regions::RegionChecks;
@@ -12,9 +13,7 @@ use bald_layout_script_state::{
     EmptySections, Event, LayoutEnv, PassInputs, PassResult, RelroBounds, Replayed,
     declared_region, layout_regions, region_index,
 };
-use bald_layout_script_types::{
-    LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, ScriptSecPlan, region_slot,
-};
+use bald_layout_script_types::{LoadTracking, ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
 use bald_script_eval_reuse::eval_in_section;
 use bald_script_expr::{AssignId, Expr, SectionRef, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
@@ -43,6 +42,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     assertion_failures: RefCell<Vec<Vec<u8>>>,
     dot: u64,
     reset_dot: bool,
+    default_cursor: Option<bald_layout_script_defaults::DefaultCursor>,
     section_resume: Option<u64>,
     ignored_dot: Option<u64>,
     rejected_resume: Option<u64>,
@@ -57,12 +57,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         outsecs: &'out mut [OutputSection],
         placements: &'out mut [&'link mut [Placement]],
         inputs: &'pass PassInputs<'script>,
+        default_cursor: Option<bald_layout_script_defaults::DefaultCursor>,
     ) -> Result<Self> {
         bald_layout_script_state::validate(outsecs, placements, inputs)?;
         bald_layout_script_early::check(inputs)?;
         let sections = inputs.layout.sections;
         let body = bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;
         let regions = layout_regions(&inputs.layout)?;
+        let (symbols, symbol_sections) = provide::initial(inputs, default_cursor.as_ref());
         Ok(Self {
             load_lmas: bald_layout_script_phdr::LldLoadLmas::new(
                 sections,
@@ -78,10 +80,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 inputs.plans.iter().map(|p| p.out_sec.index()),
                 outsecs.len(),
             ),
-            symbols: FxHashMap::default(),
-            symbol_sections: FxHashMap::default(),
+            symbols,
+            symbol_sections,
             dot_sections: DotSections::default(),
-            reset_dot: bald_layout_script_order::resets_positional_dot(sections),
+            reset_dot: default_cursor.is_some(),
+            default_cursor,
             section_resume: None,
             ignored_dot: None,
             rejected_resume: None,
@@ -137,10 +140,21 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.finish()
     }
     fn handle_event(&mut self, event: Event) -> Result<()> {
+        provide::enter(
+            self.default_cursor.as_ref(),
+            self.inputs,
+            event,
+            &mut self.symbols,
+            &mut self.symbol_sections,
+        );
         let script = self.inputs.layout.sections;
-        if self.reset_dot && matches!(event, Event::Command(0) | Event::Section(_, Some(0))) {
-            self.dot = 0;
-            self.reset_dot = false;
+        if let Some(dot) = self
+            .default_cursor
+            .as_ref()
+            .and_then(|cursor| cursor.enter(event, &mut self.dot_sections, &mut self.reset_dot))
+        {
+            self.dot = dot;
+            self.section_resume = None;
         }
         match event {
             Event::Command(index) => {
@@ -157,8 +171,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.handle_command(index)?;
                     self.ignored_dot = Some(self.dot);
                     self.dot = sizing;
-                    if matches!(&self.inputs.layout.sections.commands[index],Command::Assign(a) if a.is_dot())
-                    {
+                    if matches!(&script.commands[index],Command::Assign(a) if a.is_dot()) {
                         self.handle_command(index)?;
                     }
                     return Ok(());
@@ -171,7 +184,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.rejected_resume = None;
                 }
                 if self.section_resume.is_some() {
-                    match &self.inputs.layout.sections.commands[index] {
+                    match &script.commands[index] {
                         Command::Assign(_) | Command::Assert(_, _) => self.section_resume = None,
                         Command::Output(_) => {
                             if let Some(resume) = self.section_resume.take() {
@@ -244,7 +257,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         match &self.inputs.layout.sections.commands[index] {
             Command::Assign(assignment) => {
-                if self.inputs.unused_provide(assignment) {
+                if self.inputs.unused_provide(assignment)
+                    || self
+                        .default_cursor
+                        .as_ref()
+                        .is_some_and(|c| c.provided(assignment, self.inputs))
+                {
                     return Ok(());
                 }
                 if !assignment.is_dot() && assignment.name.strip_leading(b'_') == b"end" {
@@ -285,7 +303,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let address = output
                     .addr
                     .as_ref()
-                    .map_or(Ok(start), |address| self.eval(address, start));
+                    .map_or(Ok(start), |address| self.eval_address(address, start));
                 let align = output
                     .align
                     .as_ref()
@@ -301,12 +319,19 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
                 let has_assignments = assigns.clone().next().is_some();
                 let section = SectionRef::Name(output.name.clone());
+                let owner = self
+                    .default_cursor
+                    .as_ref()
+                    .and_then(|cursor| cursor.empty_owner(index, self.dot_sections.previous))
+                    .or(self.dot_sections.previous);
                 for assignment in assigns {
                     let result = self.eval_in(
                         (&assignment.expr, Some(&assignment.name)),
                         body_dot,
                         Some(&section),
                     )?;
+                    let result =
+                        bald_layout_script_defaults::empty_body(result, &section, inputs, owner);
                     self.define(&assignment.name, result, Some(&section));
                 }
                 self.dot = if !has_assignments && inputs.lld {
@@ -421,7 +446,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = start;
                 vma_region = explicit_region;
             } else if let Some(address) = output.addr.as_ref().filter(|_| fixed_address) {
-                self.dot = self.eval(address, self.dot)?;
+                self.dot = self.eval_address(address, self.dot)?;
                 vma_region = explicit_region.or(implicit_region);
             } else if output.overlay.is_some() && self.overlay.group == output.overlay {
                 self.dot = self.overlay.vma;
@@ -439,7 +464,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = 0;
             }
             if !fixed_address && let Some(address) = &output.addr {
-                self.dot = self.eval(address, self.dot)?;
+                self.dot = self.eval_address(address, self.dot)?;
             }
         } else if let Some(start) = start {
             self.dot = start;
@@ -505,25 +530,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             && kept
     }
     fn orphan_region(&self, section: usize) -> Result<Option<usize>> {
-        let script = self.inputs.layout.sections;
-        let Some(&anchor) = self.inputs.anchors.get(section) else {
-            return Ok(self.current_region);
-        };
-        let Ok(anchor) = usize::try_from(anchor) else {
-            return Ok(None);
-        };
-        let declared = script.commands[..=anchor.min(script.commands.len() - 1)]
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(index, command)| match command {
-                Command::Output(output) if !script.dropped(index) => Some(output),
-                _ => None,
-            });
-        Ok(declared
-            .map(|output| declared_region(script, &self.regions, output))
-            .transpose()?
-            .flatten())
+        bald_layout_script_regions::orphan_region(
+            self.inputs.layout.sections,
+            &self.regions,
+            self.inputs.anchors.get(section).copied(),
+            self.current_region,
+        )
     }
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
         bald_layout_script_regions::implicit_region(
@@ -543,37 +555,28 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let section_address = self.outsecs[section].addr;
         let mut eval_error = None;
         let mut body_symbols = FxHashMap::default();
-        let body_assignments = &self.body_assignments;
-        let symbols = &self.symbols;
-        let symbol_sections = &self.symbol_sections;
-        let assertion_failures = &self.assertion_failures;
-        let outsecs = &*self.outsecs;
-        let placed = &self.placed;
-        let regions = &self.regions;
         let inputs = self.inputs;
-        let relro_end = &self.relro_end;
-        let data_segment = &self.data_segment;
         let output = {
             let mut set_dot = |id: AssignId, dot: u64| -> Option<u64> {
-                let (name, expression) = body_assignments.get(&id)?;
+                let (name, expression) = self.body_assignments.get(&id)?;
                 let environment = LayoutEnv {
                     relocatable: inputs.relocatable,
                     assignment: name.as_deref(),
                     dot_section: None,
                     sc: inputs.layout.sections,
                     dot,
-                    syms: symbols,
-                    sym_sections: symbol_sections,
+                    syms: &self.symbols,
+                    sym_sections: &self.symbol_sections,
                     previous: inputs.previous_symbols,
                     body: &body_symbols,
-                    asserts: Some(assertion_failures),
-                    outsecs,
-                    placed,
-                    regions,
+                    asserts: Some(&self.assertion_failures),
+                    outsecs: self.outsecs,
+                    placed: &self.placed,
+                    regions: &self.regions,
                     prev: inputs.previous_sections,
                     objsyms: inputs.layout.object_symbols,
-                    relro_end,
-                    dataseg: data_segment,
+                    relro_end: &self.relro_end,
+                    dataseg: &self.data_segment,
                     prev_relro_len: inputs.previous_relro_len,
                     headers_size: inputs.headers_size * u64::from(!inputs.layout.headerless),
                     page: inputs.layout.page,
@@ -620,12 +623,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
         }
-        let tail = self
-            .inputs
-            .injected_tails
-            .get(section)
-            .copied()
-            .unwrap_or(0);
+        let tails = self.inputs.injected_tails;
+        let tail = tails.get(section).copied().unwrap_or(0);
         self.inputs
             .update_output_size(plan, self.outsecs, &output, tail);
         self.absorbed.extend(
@@ -652,6 +651,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         };
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
+        let context = Some(SectionRef::Output(section as u32));
         for command in &output.body {
             if let SecCommand::Assign(assignment) = command
                 && !assignment.is_dot()
@@ -666,13 +666,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let result = self.eval_in(
                     (&assignment.expr, Some(&assignment.name)),
                     address + offset,
-                    Some(&SectionRef::Output(section as u32)),
+                    context.as_ref(),
                 )?;
-                self.define(
-                    &assignment.name,
-                    result,
-                    Some(&SectionRef::Output(section as u32)),
-                );
+                self.define(&assignment.name, result, context.as_ref());
             }
         }
         Ok(())
@@ -808,16 +804,26 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 (!is_tbss(&self.outsecs[section]), overlay_group.is_some()),
             )?;
         }
-        bald_layout_script_output::advance_dot(
+        bald_layout_script_output::advance_cursor(
             &mut self.overlay,
             &mut self.dot,
             overlay_group,
-            address,
-            lma,
-            size,
+            (address, lma, size),
             !is_tbss(&self.outsecs[section]),
         );
         Ok(())
+    }
+    fn eval_address(&mut self, expression: &Expr, dot: u64) -> Result<u64> {
+        let saved = provide::address(
+            self.default_cursor.as_ref(),
+            self.inputs,
+            expression,
+            &mut self.symbols,
+            &mut self.symbol_sections,
+        );
+        let result = self.eval(expression, dot);
+        provide::restore(saved, &mut self.symbols, &mut self.symbol_sections);
+        result
     }
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
         self.eval_in((expression, None), dot, None)
@@ -919,16 +925,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &absorbed,
             self.inputs.linker_made,
         )?;
-        let spent = self
-            .regions
-            .iter()
-            .map(|region| MemoryRegionUsage {
-                name: region.name.clone(),
-                origin: region.origin,
-                length: region.length,
-                used: region.cursor - region.origin,
-            })
-            .collect();
+        let spent = bald_layout_script_regions::spent(&self.regions);
         let assign = self.inputs.assign_addresses && !self.inputs.relocatable;
         let (segments, file_offset, image_end, relro) = if assign {
             let (segments, offset, image_end) = bald_layout_script_segments::layout(

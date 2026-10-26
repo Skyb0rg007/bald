@@ -41,7 +41,7 @@ fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
             .filter(|a| a.provide)
             .map(|a| a.id)
             .collect();
-        let pass = bald_layout_script_walk::one_pass(
+        let (pass, _) = bald_layout_script_walk::one_pass(
             &mut outputs,
             &mut [],
             &PassInputs {
@@ -73,6 +73,7 @@ fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
                 injected_tails: &[],
                 linker_made: &[],
             },
+            bald_elf_types::Arch::X86_64,
         )
         .unwrap();
         for name in [b"marker".as_slice(), b"alias", b"provided", b"hidden"] {

@@ -62,7 +62,7 @@ fn lld_restores_nonalloc_dot_without_restoring_the_current_output_owner() {
                 .filter(|a| a.provide)
                 .map(|a| a.id)
                 .collect();
-            let pass = bald_layout_script_walk::one_pass(
+            let (pass, _) = bald_layout_script_walk::one_pass(
                 &mut outputs,
                 &mut [],
                 &PassInputs {
@@ -94,6 +94,7 @@ fn lld_restores_nonalloc_dot_without_restoring_the_current_output_owner() {
                     injected_tails: &[],
                     linker_made: &[],
                 },
+                bald_elf_types::Arch::X86_64,
             )
             .unwrap();
             for name in [b"after".as_slice(), b"alias", b"provided", b"hidden"] {

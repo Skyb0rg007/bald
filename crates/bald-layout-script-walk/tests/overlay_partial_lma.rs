@@ -59,6 +59,7 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
                 injected_tails: &[],
                 linker_made: &[],
             },
+            bald_elf_types::Arch::X86_64,
         )
         .unwrap();
         assert_eq!(

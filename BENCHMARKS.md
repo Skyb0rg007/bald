@@ -949,6 +949,13 @@ of the extra work, and the reason the remaining cost is justified. Investigate
 avoidable overhead and larger regressions before accepting a tradeoff. There
 is no blanket higher cold-link allowance.
 
+The relink fuzzers double as a latency screen over generated C programs:
+`BALD_RELINK_FUZZ_TIMING=FILE` records every step's cached and cache-disabled
+link, and `scripts/relink-fuzz-timing.py FILE` reports per-verdict ratios
+(see [scripts/README.md](scripts/README.md#relink-fuzzing)). The
+[cached full relink record](scripts/results/relink-cached-full-2026-10-26/README.md)
+also measures declined patches on Bald's own link.
+
 `scripts/incremental_perf_policy.py REPORT.json` classifies measured candidate /
 baseline ratios without changing their raw values or prior verdicts. Each row
 needs a `mode` and `ratio`; a cold review also needs a `coverage` description.

@@ -10,6 +10,19 @@ use bald_resolve_types::{Definition, Resolution, merge_visibility};
 use bald_script_sections::{Place, Sections};
 use rustc_hash::FxHashSet;
 
+/// GNU executable defaults replace input definitions before COMMON allocation
+/// and relocation binding. Bytes already folded by the assembler stay intact.
+pub fn default_bounds(script: Option<&Sections>, resolution: &mut Resolution<'_>, partial: bool) {
+    if partial || script.is_none_or(|s| !s.default_overrides(b"_end")) {
+        return;
+    }
+    for name in [b"_end".as_slice(), b"_edata", b"__bss_start"] {
+        if let Some(index) = resolution.lookup_idx(name) {
+            resolution.globals[index.index()].def = Definition::LinkerDefined;
+        }
+    }
+}
+
 /// Archive-only policy stays behind one optional reference on ordinary links.
 pub struct ArchiveVisibility<'a> {
     pub libraries: &'a [String],

@@ -9,9 +9,20 @@ pub enum InputKind<'arg> {
     File(std::borrow::Cow<'arg, str>),
     /// A generated path whose native bytes cannot be represented as UTF-8.
     NativeFile(PathBuf),
+    /// GNU script input provenance stays cold, preserving ordinary record size.
+    ScriptFile(Box<ScriptFile>),
     Lib(String),
     /// `-framework Foo`, resolved under the framework search paths.
     Framework(String),
+}
+
+/// Raw registration and opened path for a GNU explicit script's file.
+#[derive(Clone)]
+pub struct ScriptFile {
+    pub path: PathBuf,
+    pub registration: PathBuf,
+    pub producer: bool,
+    pub literal: bool,
 }
 
 /// Per-input switches captured at the position where an input appeared.
@@ -34,6 +45,11 @@ pub struct Input<'arg> {
     /// outside any group.
     pub group: u32,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: [(); 32] = [(); std::mem::size_of::<InputKind<'static>>()];
+#[cfg(target_pointer_width = "64")]
+const _: [(); 48] = [(); std::mem::size_of::<Input<'static>>()];
 
 /// The first of `count` fresh group numbers for a linker script's
 /// `GROUP`s, above any `--start-group`'s; only equality matters.

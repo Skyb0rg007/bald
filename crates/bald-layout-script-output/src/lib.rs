@@ -374,18 +374,16 @@ pub fn place_absorbed(
     }
 }
 
-/// Advance ordinary/OVERLAY location counters after placing one section.
+/// Advance an output's VMA cursor while keeping overlay members at one base.
 #[inline]
-pub fn advance_dot(
+pub fn advance_cursor(
     overlay: &mut bald_script_symbol_types::snapshots::Overlay,
     dot: &mut u64,
-    overlay_group: Option<u32>,
-    address: u64,
-    lma: u64,
-    size: u64,
+    group: Option<u32>,
+    (address, lma, size): (u64, u64, u64),
     advances: bool,
 ) {
-    match overlay_group {
+    match group {
         Some(group) => {
             if overlay.group != Some(group) {
                 overlay.group = Some(group);

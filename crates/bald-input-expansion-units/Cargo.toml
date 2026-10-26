@@ -1,0 +1,21 @@
+[package]
+name = "bald-input-expansion-units"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+[dependencies]
+anyhow.workspace = true
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-scan = { path = "../bald-input-scan" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-expansion-group = { path = "../bald-input-expansion-group" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-binary-object = { path = "../bald-input-binary-object" }
+[lints]
+workspace = true

@@ -26,8 +26,9 @@ impl bald_script_early::Inputs for Inputs<'_> {
             .and_then(|facts| {
                 facts
                     .binary_search_by(|fact| {
-                        fact.assignment
-                            .cmp(&assignment.id)
+                        fact.kind
+                            .cmp(&bald_script_early::FactKind::Defined)
+                            .then_with(|| fact.assignment.cmp(&Some(assignment.id)))
                             .then_with(|| fact.name.as_slice().cmp(name))
                     })
                     .ok()

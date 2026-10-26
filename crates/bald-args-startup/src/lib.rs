@@ -39,6 +39,11 @@ pub fn prepend(state: &mut bald_args_state::ParseState<'_>) {
         for event in &mut state.script.format_events {
             event.before_input += 1;
         }
+        if let Some(order) = &mut state.elf_dynamic.cli_script_order {
+            for (position, _) in &mut order.events {
+                *position = position.saturating_add(1);
+            }
+        }
         let kind = resolve(state, file);
         state.input.inputs.insert(
             0,

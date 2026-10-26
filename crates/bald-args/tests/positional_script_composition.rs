@@ -57,14 +57,7 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                 )
                 .unwrap();
                 let layout = args.elf.script.script_sections.as_ref().unwrap();
-                if program == "ld.lld" && first.contains("INSERT") {
-                    assert!(
-                        layout
-                            .inserts
-                            .iter()
-                            .any(|insert| insert.section == ".text")
-                    );
-                } else if program == "ld.lld" {
+                if program == "ld.lld" && !first.contains("INSERT") {
                     assert!(
                         layout.inserts.is_empty(),
                         "a real layout replaces the synthetic default anchor: {program} {partial} {first} {:?}", layout.inserts
@@ -81,6 +74,11 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                     usize::from(first.contains("MEMORY"))
                 );
                 let symbols = layout.symbols();
+                // Named INSERTs may already be spliced by the explicit-script parser.
+                // Their definition must survive regardless of the internal marker.
+                if first.contains("INSERT") {
+                    assert!(symbols.contains(&(b"before".as_slice(), false, false)));
+                }
                 assert!(symbols.contains(&(b"alias".as_slice(), false, false)));
                 assert!(symbols.contains(&(b"provided".as_slice(), true, false)));
                 assert!(symbols.contains(&(b"hidden".as_slice(), false, true)));

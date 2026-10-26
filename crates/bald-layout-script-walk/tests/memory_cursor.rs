@@ -83,7 +83,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                 .filter(|assignment| assignment.name == "note_start")
                 .map(|assignment| (assignment.id, 0))
                 .collect();
-            let result = bald_layout_script_walk::one_pass(
+            let (result, _) = bald_layout_script_walk::one_pass(
                 &mut outputs,
                 &mut [],
                 &PassInputs {
@@ -115,6 +115,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                     injected_tails: &[],
                     linker_made: &[],
                 },
+                bald_elf_types::Arch::X86_64,
             )
             .unwrap();
             let expected = if orphans && !partial {

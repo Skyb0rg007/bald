@@ -54,6 +54,11 @@ pub struct Renumber {
 }
 
 impl Renumber {
+    /// Preserve original scan coordinates when parsing preassigned a proven
+    /// lower-bound shift. Only the remaining shift requires metadata copies.
+    pub fn place_prepared(&mut self, rank: u32, last: u32, bias: u32) -> Option<u32> {
+        self.place(rank, last.checked_sub(bias)?)?.checked_sub(bias)
+    }
     /// How much later the next input, at `rank`, comes; `last` is the last
     /// rank its script entries took (zero for any other input). `None` when
     /// ranks run out.
@@ -139,6 +144,28 @@ pub fn rescan_after_plugin(kept: &[RawInput<'_>], generated_at: usize, claimed_m
 #[cfg(test)]
 mod tests {
     use super::Renumber;
+
+    #[test]
+    fn prepared_deferred_entries_retain_exact_original_rank_history() {
+        for prefix in [
+            vec![(2048, 0)],
+            vec![(1024, 5000), (3072, 0)],
+            vec![(2048, 4000), (4096, 0)],
+        ] {
+            let mut original = Renumber::default();
+            let mut prepared = Renumber::default();
+            for &(rank, last) in &prefix {
+                assert_eq!(original.place(rank, last), prepared.place(rank, last));
+            }
+            let floor = prefix.last().unwrap().0 + 2;
+            for (rank, last) in [(1024, 3024), (1024, 1024), (2048, 2050)] {
+                let bias = if rank + 2 < floor { floor - rank } else { 0 };
+                let expected = original.place(rank, last).unwrap();
+                let remaining = prepared.place_prepared(rank, last + bias, bias).unwrap();
+                assert_eq!(remaining + bias, expected);
+            }
+        }
+    }
 
     #[test]
     fn inputs_after_a_long_script_move_past_its_entries() {

@@ -63,8 +63,13 @@ pub fn order(sections: &Sections, events: &mut [Event]) {
         }
     }
     let eligible = |event: &Event| {
-        assignment(sections, event)
-            .filter(|a| counts[a.name.as_bytes()] == 1 && independent(&a.expr))
+        assignment(sections, event).filter(|a| {
+            // The GNU default script already assigned these names. Their
+            // apparent unique definition is a real reassignment in this run.
+            !sections.default_overrides(&a.name)
+                && counts[a.name.as_bytes()] == 1
+                && independent(&a.expr)
+        })
     };
     let mut start = 0;
     while start < events.len() {
@@ -135,4 +140,54 @@ fn order_run(sections: &Sections, events: &mut [Event]) {
         }
     }
     events.copy_from_slice(&result);
+}
+
+#[cfg(test)]
+mod tests {
+    use bald_layout_script_state::Event;
+    use bald_script_expr::{Assign, AssignId, Expr};
+    use bald_script_sections::{Command, Sections};
+
+    #[test]
+    fn default_bound_reassignments_do_not_move_before_historical_aliases() {
+        for name in ["_end", "_edata", "__bss_start"] {
+            for (lld, positional, shared, reordered) in [
+                (false, true, false, false),
+                (false, false, false, true),
+                (false, true, true, true),
+                (true, true, false, true),
+            ] {
+                let commands = [("alias", Expr::Sym(name.into())), (name, Expr::Num(0x5678))]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(id, (name, expr))| {
+                        Command::Assign(Assign {
+                            id: AssignId::from_u32(id as u32),
+                            name: name.into(),
+                            expr,
+                            provide: false,
+                            hidden: false,
+                            overlay_boundary: false,
+                        })
+                    })
+                    .collect();
+                let mut script =
+                    Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
+                script.lld = lld;
+                script.default_precedes = positional;
+                script.default_bounds_provided = shared;
+                let mut events = [Event::Command(0), Event::Command(1)];
+                super::order(&script, &mut events);
+                let first = match events[0] {
+                    Event::Command(index) => index,
+                    _ => unreachable!(),
+                };
+                assert_eq!(
+                    first,
+                    usize::from(reordered),
+                    "{name}, lld={lld}, positional={positional}, shared={shared}"
+                );
+            }
+        }
+    }
 }
