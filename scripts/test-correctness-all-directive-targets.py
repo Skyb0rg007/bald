@@ -32,6 +32,8 @@ def main():
          [binary, '--lld', lld, '--evidence', root / 'target-policy.json']),
         ('target-partial', 'test-correctness-target-partial.py',
          ['--bald', binary, '--lld', lld, '--source', a.source, '--output', root / 'target-partial.json']),
+        ('format-encounters', 'test-correctness-format-encounters.py',
+         ['--bald', binary, '--lld', lld, '--source', a.source, '--output', root / 'format-encounters.json']),
         ('positional-lma', 'test-correctness-positional-lma.py',
          ['--bald', binary, '--source', a.source, '--out', root / 'positional-lma']),
         ('positional-partial', 'test-correctness-positional-partial.py',
@@ -57,10 +59,13 @@ def main():
         assert result.returncode == 0, (name, result.stdout, result.stderr[-10000:])
         print(name + ': ' + result.stdout.decode(errors='replace').strip(), flush=True)
     targets = json.loads((root / 'target-partial.json').read_text())
+    encounters = json.loads((root / 'format-encounters.json').read_text())
     assert targets['discrepancies'] == 0
     report['coverage'] = dict(directive_pairs=588, directive_retained_steps=588,
                              target_policy_pairs=150, expanded_target_comparisons=targets['comparisons'],
                              target_scope_discrepancies=targets['discrepancies'],
+                             format_encounter_comparisons=encounters['comparisons'],
+                             format_encounter_discrepancies=encounters['discrepancies'],
                              unsupported_BFD_conversion_discrepancies=targets['unsupported_conversion_discrepancies'],
                              outside_scope_LLD_GNU_only_option_discrepancies=targets['unsupported_compatibility_option_discrepancies'],
                              positional_LMA_pairs=24, exact_raw_images=24,
