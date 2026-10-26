@@ -1,0 +1,56 @@
+use bald_elf_types::{SHF_ALLOC, SHT_PROGBITS};
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_segments::drop_empty_sections;
+use bald_script_sections::{Command, Sections};
+
+#[test]
+fn lld_retains_empty_overlay_member_headers_while_gnu_and_ordinary_empty_sections_drop() {
+    for lld in [false, true] {
+        for overlay in [None, Some(1)] {
+            let script = Sections::from_parsed(
+                vec![Command::Output(Box::new(
+                    bald_script_sections::OutputSection {
+                        name: ".one".into(),
+                        overlay,
+                        ..Default::default()
+                    },
+                ))],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+            );
+            let output = OutputSection {
+                name: b".one".to_vec().into_boxed_slice(),
+                flags: SHF_ALLOC,
+                sh_type: SHT_PROGBITS,
+                script_command: std::num::NonZeroU32::new(1),
+                align: 1,
+                size: 0,
+                entsize: 0,
+                addr: 0x500000,
+                lma: 0x500000,
+                offset: 0x1000,
+                rank: 0,
+                inputs: 0,
+                script_name_primary: true,
+                backend_metadata: 0,
+                script_input_policy: 0,
+            };
+            let id = OutputSectionId::from_u32(0);
+            let mut order = vec![id];
+            drop_empty_sections(&[output], &mut order, Some(&script), &[false], lld, || {
+                (vec![false], vec![false])
+            });
+            assert_eq!(
+                order,
+                if lld && overlay.is_some() {
+                    vec![id]
+                } else {
+                    vec![]
+                }
+            );
+        }
+    }
+}
