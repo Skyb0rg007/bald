@@ -95,6 +95,20 @@ pub fn complete_fast_relink_mode(
                     | bald_fast_relink_plan::FastRelinkMiss::InspectionFilePolicy { .. }
             ) {
                 bald_input_cache_state::veto_replan(cache.read());
+                if stats {
+                    eprintln!(
+                        "bald: relink strategy: full rebuild; changed-input budget, cache refresh retained"
+                    );
+                }
+            } else if stats
+                && matches!(
+                    reason,
+                    bald_fast_relink_plan::FastRelinkMiss::ResizeCountPolicy { .. }
+                )
+            {
+                eprintln!(
+                    "bald: relink strategy: structural replan; resized-input patch budget, cached work retained"
+                );
             }
             if stats {
                 eprintln!("bald: fast relink declined: {reason}");

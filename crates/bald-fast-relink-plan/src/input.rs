@@ -1,5 +1,5 @@
 //! One decoded source identity and its cache repair fields.
-use bald_input_name::NoteTime;
+use bald_input_name::{MetadataIdentity, NoteTime};
 use std::borrow::Cow;
 /// One decoded input-note record. All strings borrow the process-lifetime
 /// cache mapping or the process-lifetime parsed argument storage.
@@ -25,4 +25,18 @@ impl FileCheck<'_> {
             stamp: self.stamp,
         }
     }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum CandidateKind {
+    SameSize,
+    SizeChanged,
+}
+
+/// A stat-swept input awaiting its content proof; never an accepted patch.
+pub struct Candidate<'a, 'link> {
+    pub check: &'a FileCheck<'link>,
+    pub kind: CandidateKind,
+    /// Swept identity for proving later file-handle reads.
+    pub observed: Option<MetadataIdentity>,
 }
