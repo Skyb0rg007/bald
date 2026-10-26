@@ -2,6 +2,7 @@
 
 use bald_input_types::FileRef;
 use bald_parallel_write::prefetch_read;
+use bald_section_class::names::{NameSlices, identifier_prefix};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
@@ -34,6 +35,7 @@ pub fn allocated<'link>(files: &[FileRef<'link>], lengths: u64) -> FxHashSet<&'l
                     .is_some();
             }
             let mut names = Vec::new();
+            let mut recent = NameSlices::default();
             for index in 0..object.sections.len() {
                 let ahead = candidate(index + AHEAD);
                 if let Some(header) = ahead {
@@ -45,8 +47,8 @@ pub fn allocated<'link>(files: &[FileRef<'link>], lengths: u64) -> FxHashSet<&'l
                 let header = &object.sections[index];
                 // Reject ineligible prefixes before scanning lazy names to NUL.
                 let first = object.shstrtab.get(header.sh_name as usize);
-                if first.is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_') {
-                    names.push(object.section_name(header));
+                if first.is_some_and(identifier_prefix) {
+                    recent.push(object.section_name(header), &mut names);
                 }
             }
             names

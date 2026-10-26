@@ -11241,6 +11241,7 @@ dependencies = [
  "bald-input-types",
  "bald-parallel-write",
  "bald-rayon",
+ "bald-section-class",
  "hashbrown 0.15.5",
  "rustc-hash",
 ]

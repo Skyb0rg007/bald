@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-section-class = { path = "../bald-section-class" }
 rayon.workspace = true
 bald-parallel-write = { path = "../bald-parallel-write" }
 rustc-hash.workspace = true
