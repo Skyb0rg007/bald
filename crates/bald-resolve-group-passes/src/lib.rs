@@ -2,30 +2,14 @@
 mod dense;
 mod prepared;
 pub mod tracking;
-use bald_input_name::{NameHashKeys, name_confirm};
+use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_group_growing::EagerName;
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
-
-// The borrowed name plus its cached identity fits the former Cow's space.
-#[derive(Clone, Copy, Default)]
-struct EagerName<'link> {
-    bytes: &'link [u8],
-    confirm: u64,
-}
-
-#[cfg(test)]
-impl<'link> EagerName<'link> {
-    fn hashed(keys: &NameHashKeys, bytes: &'link [u8]) -> Self {
-        Self {
-            bytes,
-            confirm: name_confirm(keys, bytes),
-        }
-    }
-}
 
 #[derive(Default)]
 pub struct GroupPasses<'link> {
@@ -57,20 +41,8 @@ impl<'link> GroupPasses<'link> {
                 } else {
                     None
                 };
-                let name = renamed.unwrap_or(name);
-                let confirm = keys.map_or(0, |keys| {
-                    cached
-                        .filter(|_| renamed.is_none())
-                        .unwrap_or_else(|| name_confirm(keys, name))
-                });
-                self.eager.push((
-                    order.read(index),
-                    EagerName {
-                        bytes: name,
-                        confirm,
-                    },
-                    kind,
-                ))
+                let name = EagerName::new(keys, name, cached, renamed);
+                self.eager.push((order.read(index), name, kind))
             };
             match file.extraction_view() {
                 ExtractionView::Object(object) => {

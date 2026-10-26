@@ -481,7 +481,7 @@ pub fn write_tail(
                 let narrow = class32.then(|| Sym32::try_from(&sym)).transpose()?;
                 // SAFETY: unit ranges are disjoint by the prefix sums;
                 // each stays within the regions sized from the same
-                // sums. Names are copied with an inline word loop —
+                // sums. Names are copied with inline blocks —
                 // the average symbol name is a few dozen bytes, and a
                 // memcpy call's fixed dispatch dominated at that size
                 // (~100k calls per large link).
@@ -489,8 +489,18 @@ pub fn write_tail(
                     let n = name.len();
                     let (s, d) = (name.as_ptr(), strp.add(so));
                     let mut i = 0;
-                    if n >= 8 {
-                        while i + 8 <= n {
+                    if n >= 16 {
+                        while i + 16 < n {
+                            d.add(i)
+                                .cast::<u128>()
+                                .write_unaligned(s.add(i).cast::<u128>().read_unaligned());
+                            i += 16;
+                        }
+                        d.add(n - 16)
+                            .cast::<u128>()
+                            .write_unaligned(s.add(n - 16).cast::<u128>().read_unaligned());
+                    } else if n >= 8 {
+                        while i + 8 < n {
                             d.add(i)
                                 .cast::<u64>()
                                 .write_unaligned(s.add(i).cast::<u64>().read_unaligned());

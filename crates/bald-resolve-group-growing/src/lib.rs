@@ -1,0 +1,197 @@
+//! Exact group-rescan flags, materialized only when a literal name is used.
+use bald_input_name::{NameHashKeys, name_confirm};
+use bald_input_types::{GsymMeta, LazySym};
+use bald_resolve_lazy_table::{EntryRef, LazyTable};
+use bald_resolve_scan_order::Visit;
+use hashbrown::{HashTable, hash_table::Entry};
+use rayon::prelude::*;
+use rustc_hash::FxHashSet;
+use std::borrow::Cow;
+
+const SEEN: u8 = 1;
+const DEFINED: u8 = 2;
+struct State<'link> {
+    name: Cow<'link, [u8]>,
+    confirm: u64,
+    flags: u8,
+}
+/// A mapped spelling and its identity in the parser's name-hash context.
+#[derive(Clone, Copy, Default)]
+pub struct EagerName<'link> {
+    pub bytes: &'link [u8],
+    pub confirm: u64,
+}
+impl<'link> EagerName<'link> {
+    /// A rename invalidates the cached identity. Without keys the identity is
+    /// unused by the original small-table tracker.
+    #[inline]
+    pub fn new(
+        keys: Option<&NameHashKeys>,
+        original: &'link [u8],
+        cached: Option<u64>,
+        renamed: Option<&'link [u8]>,
+    ) -> Self {
+        let bytes = renamed.unwrap_or(original);
+        let confirm = keys.map_or(0, |keys| {
+            cached
+                .filter(|_| renamed.is_none())
+                .unwrap_or_else(|| name_confirm(keys, bytes))
+        });
+        Self { bytes, confirm }
+    }
+
+    pub fn hashed(keys: &NameHashKeys, bytes: &'link [u8]) -> Self {
+        Self {
+            bytes,
+            confirm: name_confirm(keys, bytes),
+        }
+    }
+}
+type EagerEvent<'link> = (Visit, EagerName<'link>, u8);
+
+pub struct GrowingPasses<'link> {
+    keys: &'link NameHashKeys,
+    names: HashTable<State<'link>>,
+    eager: Vec<EagerEvent<'link>>,
+    read: usize,
+    changed: FxHashSet<(u32, u32)>,
+}
+
+impl<'link> GrowingPasses<'link> {
+    pub fn new(
+        keys: &'link NameHashKeys,
+        eager: Vec<EagerEvent<'link>>,
+        roots: &[bald_script_name::Name],
+        lazy: &LazyTable,
+    ) -> Self {
+        // The caller already sorted the original events. Indexed collection
+        // preserves the order of every retained equal-visit event.
+        let prepare = |(visit, name, kind): EagerEvent<'link>| {
+            lazy.may_query(name.confirm).then_some((visit, name, kind))
+        };
+        let eager = if eager.len() >= 16_384 && rayon::current_num_threads() > 1 {
+            eager.into_par_iter().filter_map(prepare).collect()
+        } else {
+            eager.into_iter().filter_map(prepare).collect()
+        };
+        let mut result = Self {
+            keys,
+            names: HashTable::new(),
+            eager,
+            read: 0,
+            changed: FxHashSet::default(),
+        };
+        for root in roots {
+            let hash = name_confirm(keys, root.as_bytes());
+            *result.state(hash, Cow::Owned(root.as_bytes().to_vec())) |= SEEN;
+        }
+        result
+    }
+
+    #[inline]
+    fn state(&mut self, hash: u64, name: Cow<'link, [u8]>) -> &mut u8 {
+        match self.names.entry(
+            hash,
+            |prior| prior.name.as_ref() == name.as_ref(),
+            |prior| prior.confirm,
+        ) {
+            Entry::Occupied(entry) => &mut entry.into_mut().flags,
+            Entry::Vacant(entry) => {
+                &mut entry
+                    .insert(State {
+                        name,
+                        confirm: hash,
+                        flags: 0,
+                    })
+                    .into_mut()
+                    .flags
+            }
+        }
+    }
+
+    pub fn allows(&mut self, visit: Visit) -> bool {
+        while let Some((at, name, kind)) = self.eager.get_mut(self.read) {
+            if *at > visit {
+                break;
+            }
+            let (at, name, kind) = (*at, std::mem::take(name), *kind);
+            let flags = self.state(name.confirm, Cow::Borrowed(name.bytes));
+            if kind == 2 {
+                *flags |= DEFINED;
+            } else if *flags & (SEEN | DEFINED) == 0 {
+                *flags |= SEEN;
+                if kind != 3 {
+                    self.changed.insert(at.group_pass());
+                }
+            }
+            self.read += 1;
+        }
+        let (rank, pass) = visit.group_pass();
+        pass == 0 || self.changed.contains(&(rank, pass - 1))
+    }
+
+    pub fn extracted<R: Fn(&[u8]) -> Option<&'link [u8]>>(
+        &mut self,
+        lazy: &LazyTable,
+        visit: Visit,
+        symbols: &[LazySym<'link>],
+        metadata: &[GsymMeta],
+        entries: &[Option<EntryRef<'_>>],
+        rename: &R,
+    ) {
+        let keys = self.keys;
+        let hash = |index: usize, name: &[u8], renamed: bool| {
+            if renamed {
+                name_confirm(keys, name)
+            } else {
+                metadata
+                    .get(index)
+                    .map_or_else(|| name_confirm(keys, name), |m| m.c)
+            }
+        };
+        // Weak names precede references; definitions follow them, as in the
+        // original tracker. Prune only literal spellings never queried by any
+        // potential input. This is not provider/default-version alias pruning.
+        for (index, symbol) in symbols.iter().enumerate() {
+            if let LazySym::WeakUndef(name) = symbol {
+                let renamed = rename(name);
+                let name = renamed.unwrap_or(name);
+                let hash = hash(index, name, renamed.is_some());
+                if lazy.may_query(hash) {
+                    *self.state(hash, Cow::Borrowed(name)) |= SEEN;
+                }
+            }
+        }
+        for (index, (symbol, entry)) in symbols.iter().zip(entries).enumerate() {
+            let (name, common, renamed) = match symbol {
+                LazySym::StrongUndef(name) => {
+                    let renamed = rename(name);
+                    (renamed.unwrap_or(name), false, renamed.is_some())
+                }
+                LazySym::Common(name) => (*name, true, false),
+                _ => continue,
+            };
+            let hash = hash(index, name, renamed);
+            if lazy.may_query(hash)
+                && (common || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+            {
+                let flags = self.state(hash, Cow::Borrowed(name));
+                if *flags & (SEEN | DEFINED) == 0 {
+                    *flags |= SEEN;
+                    self.changed.insert(visit.group_pass());
+                }
+            }
+        }
+        for (index, symbol) in symbols.iter().enumerate() {
+            if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol {
+                let hash = hash(index, name, false);
+                if lazy.may_query(hash) {
+                    *self.state(hash, Cow::Borrowed(name)) |= DEFINED;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

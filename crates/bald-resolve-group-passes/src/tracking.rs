@@ -3,6 +3,7 @@ use super::{GroupPasses, dense::DensePasses};
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_types::ExtractionInput;
+use bald_resolve_group_growing::GrowingPasses;
 use bald_resolve_group_queries as queries;
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
@@ -12,6 +13,7 @@ enum Mode<'link> {
     Inactive,
     All(GroupPasses<'link>),
     Dense(Box<DensePasses<'link>>),
+    Growing(Box<GrowingPasses<'link>>),
 }
 impl Default for GroupTracking<'_> {
     fn default() -> Self {
@@ -34,10 +36,14 @@ impl<'link> GroupTracking<'link> {
         let mut base = GroupPasses::default();
         self.0 = if lazy.is_partitioned() {
             base.seed(files, lazy.order(), &[], Some(keys), rename);
-            let names = queries::collect(files, lazy, keys, rename);
-            let mut dense = DensePasses::new(keys, names, base.eager, roots);
-            dense.prepare(files, rename);
-            Mode::Dense(Box::new(dense))
+            if lazy.filters_definitions() && lazy.name_key_bound() >= 1 << 17 {
+                Mode::Growing(Box::new(GrowingPasses::new(keys, base.eager, roots, lazy)))
+            } else {
+                let names = queries::collect(files, lazy, keys, rename);
+                let mut dense = DensePasses::new(keys, names, base.eager, roots);
+                dense.prepare(files, rename);
+                Mode::Dense(Box::new(dense))
+            }
         } else {
             base.seed(files, lazy.order(), roots, None, rename);
             Mode::All(base)
@@ -48,6 +54,7 @@ impl<'link> GroupTracking<'link> {
             Mode::Inactive => true,
             Mode::All(base) => base.allows(visit),
             Mode::Dense(dense) => dense.allows(visit),
+            Mode::Growing(growing) => growing.allows(visit),
         }
     }
     pub fn extracted<R: Fn(&[u8]) -> Option<&'link [u8]>>(
@@ -64,6 +71,9 @@ impl<'link> GroupTracking<'link> {
             Mode::All(base) => base.extracted(lazy, visit, symbols, entries, rename),
             Mode::Dense(dense) => {
                 dense.extracted_member(lazy, (member, visit), symbols, metadata, entries, rename)
+            }
+            Mode::Growing(growing) => {
+                growing.extracted(lazy, visit, symbols, metadata, entries, rename)
             }
         }
     }

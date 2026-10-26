@@ -11397,6 +11397,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-group-growing"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-types",
+ "bald-rayon",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-queries",
+ "bald-resolve-scan-order",
+ "bald-script-name",
+ "hashbrown 0.15.5",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-resolve-group-passes"
 version = "1.0.0"
 dependencies = [
@@ -11406,6 +11422,7 @@ dependencies = [
  "bald-input-types",
  "bald-rayon",
  "bald-resolve-extract-types",
+ "bald-resolve-group-growing",
  "bald-resolve-group-queries",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",

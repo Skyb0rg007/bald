@@ -434,18 +434,19 @@ impl<'a> TopParser for Parser<'a> {
             members.push(sec);
         }
         // Empty GNU groups ignore addresses; LLD still advances dot.
-        if members.is_empty() && self.st.lld {
-            if let Some(expr) = addr.clone() {
-                let id = self.st.next_assign_id;
-                self.st.next_assign_id += 1;
-                out.push(Command::Assign(Assign {
-                    id: AssignId::from_u32(id),
-                    name: ".".into(),
-                    expr,
-                    provide: false,
-                    hidden: false,
-                }));
-            }
+        if members.is_empty()
+            && self.st.lld
+            && let Some(expr) = addr.clone()
+        {
+            let id = self.st.next_assign_id;
+            self.st.next_assign_id += 1;
+            out.push(Command::Assign(Assign {
+                id: AssignId::from_u32(id),
+                name: ".".into(),
+                expr,
+                provide: false,
+                hidden: false,
+            }));
         }
         let header_at = at.is_some();
         if let Some(first) = members.first_mut() {
