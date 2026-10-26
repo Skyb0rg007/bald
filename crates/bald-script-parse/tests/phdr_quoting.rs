@@ -37,7 +37,7 @@ fn phdr_attribute_quotation_follows_frontend_grammar() {
 }
 
 #[test]
-fn lld_requires_unquoted_phdr_type_while_gnu_accepts_quotes() {
+fn phdr_types_preserve_quotation_before_numeric_recognition() {
     for lld in [false, true] {
         for token in ["PT_LOAD", "1", "0x1"] {
             for quoted in [false, true] {
@@ -52,7 +52,7 @@ fn lld_requires_unquoted_phdr_type_while_gnu_accepts_quotes() {
                 let actual = parse_linking_for(&script, None, false, lld);
                 assert_eq!(
                     actual.is_ok(),
-                    !(quoted && lld),
+                    !quoted || (!lld && token == "\"PT_LOAD\""),
                     "lld={lld}: {script}: {actual:?}"
                 );
                 if let Ok(script) = actual {
