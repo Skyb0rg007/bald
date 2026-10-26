@@ -462,7 +462,6 @@ pub fn prepare<'link>(
         | Arch::Ppc32 => opts.arch.default_image_base(),
         _ => BASE_ADDR,
     };
-    // PIC starts at 0 unless -Ttext-segment overrides it.
     let base: u64 = opts
         .image_base
         .unwrap_or(if pic { 0 } else { default_base });
@@ -588,7 +587,6 @@ pub fn prepare<'link>(
                             .is_some_and(|ci| sc.command_owns_address(ci))
                 })
     });
-    // Raw images use script RELRO; static ELF images protect it too.
     let relro_enabled = relro
         && match replacing_script {
             Some(sc) if !sc.default_precedes => sc.marks_relro_end(),
@@ -726,7 +724,6 @@ pub fn prepare<'link>(
             for message in &assigned.warnings {
                 diagnostics.warn(format_args!("{message}"));
             }
-            // The reserved PT_GNU_RELRO goes when the region holds nothing.
             extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch)
                 - u64::from(relro_phdr && assigned.plan.relro.is_none());
             (Some(assigned.plan), assigned.object_symbols)

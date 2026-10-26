@@ -52,7 +52,6 @@ pub fn finish_link_expanded<'link>(
         common: args.common,
         elf: typed.as_deref().unwrap_or(args.elf),
     };
-    // Prove compact-ID bounds after extraction, before unchecked hot loops.
     u32::try_from(files.len()).context("too many regular input files")?;
     u32::try_from(dsos.len()).context("too many shared-object inputs")?;
     validate_elf_id_capacities(
@@ -60,7 +59,6 @@ pub fn finish_link_expanded<'link>(
         args.elf.script.script_sections.as_deref(),
         args.elf.optimization.emit_relocs,
     )?;
-    // Convert to BSS before any pass reads the section types.
     if args.elf.layout.content.zero_to_bss && !args.elf.output_kind.is_relocatable() {
         bald_elf_section_edits::zero_to_bss(input_context.storage(), &mut files)?;
     }
@@ -130,7 +128,6 @@ pub fn finish_link_expanded<'link>(
             &mut discarded,
         )?;
     }
-    // Dependency reports need the discard mask before section GC.
     let comdat_discarded = args
         .elf
         .diagnostics
@@ -209,7 +206,6 @@ pub fn finish_link_expanded<'link>(
             (name.clone(), value)
         })
         .collect();
-    // Borrow loader hook names as GC roots without allocating.
     let hook_roots = [
         args.common.init.as_deref().unwrap_or("_init"),
         args.elf.linking.fini.as_deref().unwrap_or("_fini"),
@@ -397,7 +393,6 @@ pub fn finish_link_expanded<'link>(
     } else {
         opts
     };
-    // Partial outputs preserve relocations and do not assign final addresses.
     if args.elf.output_kind.is_relocatable() {
         if !dsos.is_empty() {
             return Err(bald_error::invalid_invocation(
