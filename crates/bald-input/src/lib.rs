@@ -13,12 +13,12 @@ use bald_input_expansion_group::registry::Registry;
 use bald_input_expansion_units::{
     binary_input, eager_unit, expand_object, lazy_object, lazy_unit, lto_unit,
 };
-use bald_input_libsearch::{LibrarySearch, probe, retain_string};
+use bald_input_libsearch::{LibrarySearch, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
-use bald_input_scan::is_bitcode;
+use bald_input_scan::{is_bitcode, scan_member_retained};
 use bald_input_script::ImplicitScript;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{ExpandedInputs, RawInput};
+use bald_input_types::{ExpandedInputs, MemberUnit, RawInput};
 
 use bald_input_archive as archive;
 use bald_input_cache_state as cache;
