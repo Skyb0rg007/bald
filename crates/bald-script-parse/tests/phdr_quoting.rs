@@ -62,3 +62,27 @@ fn phdr_types_preserve_quotation_before_numeric_recognition() {
         }
     }
 }
+
+#[test]
+fn gnu_quoted_type_names_remain_symbolic_inside_parentheses() {
+    for token in [
+        "\"1\"",
+        "\"0x1\"",
+        "\"PT_LOAD\"",
+        "\" PT_LOAD\"",
+        "\"PT_LOAD \"",
+    ] {
+        for depth in 0..3 {
+            let token = format!("{}{}{}", "(".repeat(depth), token, ")".repeat(depth));
+            let script = format!(
+                "PHDRS {{ text {token} FLAGS(5); }} SECTIONS {{ .text : {{ BYTE(1) }} :text }}"
+            );
+            let actual = parse_linking_for(&script, None, false, false);
+            assert_eq!(
+                actual.is_ok(),
+                token.trim_matches(['(', ')']) == "\"PT_LOAD\"",
+                "{script}: {actual:?}"
+            );
+        }
+    }
+}

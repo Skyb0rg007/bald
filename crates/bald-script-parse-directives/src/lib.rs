@@ -77,21 +77,17 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
             return Ok(());
         }
         let name = parser.declaration_name()?;
-        let quoted_type = parser.peek() == Some(b'"');
-        let p_type = if parser.st.lld || quoted_type {
-            if parser.st.lld && quoted_type {
+        let p_type = if parser.st.lld {
+            if parser.peek() == Some(b'"') {
                 return Err("PHDRS: expected unquoted segment type".into());
             }
             let name = parser.word()?;
-            // Quotation makes a GNU type a symbolic name, never a number.
-            phdr_type(&name)
-                .filter(|_| !quoted_type || name.starts_with("PT_"))
-                .ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?
+            phdr_type(&name).ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?
         } else {
             match parser.expr()? {
                 Expr::Sym(name) => std::str::from_utf8(name.as_bytes())
                     .ok()
-                    .and_then(phdr_type)
+                    .and_then(|name| phdr_type(name).filter(|_| name.starts_with("PT_")))
                     .ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?,
                 mut expression => {
                     phdr_constant(&mut expression, parser.st.pages)?;
