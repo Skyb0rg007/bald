@@ -677,18 +677,37 @@ impl<'a> TopParser for Parser<'a> {
 /// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`,
 /// `=fill`.
 fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
+    let mut phase = 0;
     loop {
         p.skip_ws();
         if p.eat(">") {
+            if phase >= 1 {
+                return Err("duplicate or misplaced output region".into());
+            }
+            phase = 1;
             sec.region = Some(p.word_bytes()?);
         } else if p.eat("=") {
+            if phase >= 4 {
+                return Err("duplicate output fill".into());
+            }
+            phase = 4;
             sec.fill = Some(p.fill_value_for(true)?);
         } else if p.eat(":") {
+            if phase > 3 {
+                return Err("program header after output fill".into());
+            }
+            phase = 3;
             sec.phdrs.push(p.word_bytes()?);
         } else {
             let save = p.pos;
             match p.optional_ident()? {
-                Some(w) if w == "AT" && p.eat(">") => sec.lma_region = Some(p.word_bytes()?),
+                Some(w) if w == "AT" && p.eat(">") => {
+                    if phase >= 2 {
+                        return Err("duplicate or misplaced load region".into());
+                    }
+                    phase = 2;
+                    sec.lma_region = Some(p.word_bytes()?);
+                }
                 _ => {
                     p.pos = save;
                     break;
