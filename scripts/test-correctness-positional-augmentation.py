@@ -218,9 +218,9 @@ def main():
                         for edit, expression in enumerate(['ABSOLUTE(0x1234)', 'obj', 'ABSOLUTE(0x1234)']):
                             script = path / 'script.ld'
                             script.write_text(f'{name} = {expression}; alias = {name};')
-                            layout = 'ENTRY(_start) SECTIONS { .text 0x1000 : { *(.text) } .data 0x2000 : { *(.data) } .bss 0x3000 : { *(.bss) } }\n'
+                            layout = 'ENTRY(_start) SECTIONS { .text 0x1000 : { *(.text) } .data 0x8000 : { *(.data) } .bss 0x9000 : { *(.bss) } }\n'
                             flags = route_flags(route, script, path, layout)
-                            flags = [f'-{kind}', '--section-start=.text=0x1000', '--section-start=.data=0x2000', '--section-start=.bss=0x3000', *flags]
+                            flags = [f'-{kind}', '--section-start=.text=0x1000', '--section-start=.data=0x8000', '--section-start=.bss=0x9000', *flags]
                             link('output-mode-bound-policy', mode, path, edit, flags, [name, 'alias'])
                             gate.rows[-1]['execution_boundary'] = 'shared/PIE symbol value and provenance audit; native loading outside scope'
             for name in ['_end', '__bss_start', '_edata']:
