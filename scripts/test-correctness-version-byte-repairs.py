@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
@@ -89,6 +90,7 @@ class Gate:
         self.root = args.out.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.drivers = {}
+        self.assembler = Path(shutil.which('clang'))
         self.refs = {'gnu': Path('/usr/bin/ld'), 'lld': Path(args.lld or reference_lld('ld.lld')).absolute()}
         for mode, name in [('gnu', 'ld'), ('lld', 'ld.lld')]:
             driver = self.root / name
@@ -100,7 +102,7 @@ class Gate:
         directory = self.root / name
         directory.mkdir(exist_ok=True)
         (directory / 'input.s').write_bytes(assembly)
-        checked(['clang', '-c', directory / 'input.s', '-o', directory / 'input.o'])
+        checked([self.assembler, '-c', directory / 'input.s', '-o', directory / 'input.o'])
         return directory
 
     def link(self, *args, **kwargs):
@@ -166,6 +168,12 @@ class Gate:
             counts['failed_rows'] = sum(r['family'] == family and 'failure' in r for r in self.rows)
         report = {'build_source': self.args.build_source,
                   'passed': not any('failure' in row for row in self.rows),
+                  'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                  'assembler': {'path': str(self.assembler),
+                                'sha256': hashlib.sha256(self.assembler.read_bytes()).hexdigest(),
+                                'version': checked([self.assembler, '--version']).stdout.decode().splitlines()[0]},
+                  'worker_policy': {'candidate': ['--threads=1', '--no-fork'],
+                                    'reference_lld': ['--threads=1'], 'RAYON_NUM_THREADS': '1'},
                   'candidate': str(self.args.bald.resolve()),
                   'candidate_sha256': hashlib.sha256(self.args.bald.read_bytes()).hexdigest(),
                   'references': {mode: {'path': str(path),
@@ -291,7 +299,7 @@ def strings(gate):
                     asm = (b'.globl _start\n.text\n_start: cmpb $0xa5, blob+' + str(1 + len(emitted)).encode() +
                            b'(%rip)\njne fail\nmov $7,%edi\njmp done\nfail: mov $11,%edi\ndone: mov $60,%eax\nsyscall\n.section .note.GNU-stack,"",@progbits\n')
                     (directory / 'input.s').write_bytes(asm)
-                    checked(['clang', '-c', directory / 'input.s', '-o', directory / 'input.o'])
+                    checked([gate.assembler, '-c', directory / 'input.s', '-o', directory / 'input.o'])
                     body = b'blob = .; BYTE(0x5a); ASCIZ "' + operand + b'" tail = .; BYTE(0xa5);'
                     (directory / 'body.ld').write_bytes(body)
                     command = body if route == 'direct' else b'INCLUDE "' + os.fsencode(directory / 'body.ld') + b'"'
@@ -353,7 +361,10 @@ def build_ids(gate):
                 valid = selected in ['none', 'sha1', 'md5', '0x12', '0x1234']
                 warning = mode == 'gnu' and not valid and not any(o in options for o in ['-w', '--no-warnings'])
                 def inspect(path):
-                    note = BUILD_ID(path.read_bytes())
+                    data = path.read_bytes()
+                    kind = struct.unpack_from('<H', data, 16)[0]
+                    assert kind == (1 if partial else 2), (path, kind, partial)
+                    note = BUILD_ID(data)
                     if selected in ['sha1', 'md5']:
                         assert len(bytes.fromhex(note)) == (20 if selected == 'sha1' else 16)
                         return {'descriptor_length': len(bytes.fromhex(note))}
