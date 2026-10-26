@@ -263,32 +263,7 @@ struct FinalizedPaths {
 
 /// Apply cross-option and script semantics after positional parsing.
 fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
-    // STARTUP(file) in a script is an input, and the first one of all.
-    if let Some(file) = state.script.startup_file.clone() {
-        for (_, position, _) in &mut state.elf_dynamic.extraction_definitions {
-            *position = position.saturating_add(1);
-        }
-        if let Some(position) = &mut state.script.script_position {
-            *position += 1;
-        }
-        let kind = bald_args_startup::resolve(state, file);
-        state.input.inputs.insert(
-            0,
-            Input {
-                kind,
-                direct: false,
-                script_applied: false,
-                as_needed: false,
-                copy_needed: false,
-                weak: false,
-                whole_archive: false,
-                link_static: false,
-                binary: false,
-                lazy: false,
-                group: 0,
-            },
-        );
-    }
+    bald_args_startup::prepend(state);
     if !state.common.output_explicit
         && let Some(output) = state.script.output_from_script.take()
     {
@@ -322,6 +297,9 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         sections.set_common_page_size(size);
     }
     bald_args_script::apply_address_overrides(state);
+    if state.elf_layout.build_id_ignored {
+        diagnostics.warn(format_args!("unrecognized --build-id style ignored"));
+    }
     (state.script.warnings.drain(..)).for_each(|w| diagnostics.warn(format_args!("{w}")));
     bald_args_script::check_insert_phdrs(state.script.script_sections.as_ref())?;
     match (
@@ -558,6 +536,7 @@ fn build_elf_args(
         dynamic_linker_given,
         pie: _,
         build_id,
+        build_id_ignored: _,
         package_metadata,
         magic,
         unique,

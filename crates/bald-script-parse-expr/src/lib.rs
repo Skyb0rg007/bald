@@ -22,7 +22,7 @@ pub trait ExprParser {
         self.fill_value_for(false)
     }
     fn fill_value_for(&mut self, trailer: bool) -> Result<Fill>;
-    fn assert_call(&mut self) -> Result<(Expr, String)>;
+    fn assert_call(&mut self) -> Result<(Expr, Name)>;
     fn expr(&mut self) -> Result<Expr>;
     fn paren_expr(&mut self) -> Result<Expr>;
     fn paren_pair(&mut self) -> Result<(Expr, Expr)>;
@@ -467,7 +467,7 @@ impl<'a> ExprParser for Parser<'a> {
         let bytes = value.to_be_bytes()[4..].to_vec();
         Ok(Fill { bytes })
     }
-    fn assert_call(&mut self) -> Result<(Expr, String)> {
+    fn assert_call(&mut self) -> Result<(Expr, Name)> {
         self.expect("(")?;
         let e = self.expr()?;
         self.expect(",")?;
@@ -475,7 +475,7 @@ impl<'a> ExprParser for Parser<'a> {
         if !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
             return Err("ASSERT expects a message, found a number".into());
         }
-        let msg = self.word()?;
+        let msg = self.word_bytes()?.into();
         self.expect(")")?;
         Ok((e, msg))
     }
@@ -935,6 +935,9 @@ fn unescape(text: &[u8]) -> Vec<u8> {
             continue;
         }
         let Some(&c) = text.get(i) else { break };
+        if c == 0 {
+            break;
+        }
         i += 1;
         out.push(match c {
             b'n' => b'\n',

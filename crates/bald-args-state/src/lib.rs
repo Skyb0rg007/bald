@@ -271,6 +271,8 @@ pub struct ElfLayoutState {
     pub dynamic_linker_given: bool,
     pub pie: bool,
     pub build_id: Option<BuildId>,
+    /// The selected GNU style is unsupported; warn after option ordering and -w.
+    pub build_id_ignored: bool,
     pub package_metadata: Option<String>,
     pub magic: Magic,
     pub unique: Option<String>,
@@ -765,6 +767,7 @@ impl Default for ElfLayoutState {
             dynamic_linker_given: false,
             pie: false,
             build_id: None,
+            build_id_ignored: false,
             package_metadata: None,
             magic: Magic::default(),
             unique: None,

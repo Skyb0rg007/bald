@@ -14,7 +14,7 @@ fn script(assigned: &[&str], reads: &[&str]) -> Sections {
     }
     for name in reads {
         s.commands
-            .push(Command::Assert(Expr::Sym((*name).into()), String::new()));
+            .push(Command::Assert(Expr::Sym((*name).into()), "".into()));
     }
     s
 }

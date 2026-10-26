@@ -86,7 +86,7 @@ pub struct PreparedScript {
     pub script_writes: Vec<ScriptWrite>,
     pub script_phdrs: Option<Vec<Phdr>>,
     pub script_regions: Vec<MemoryRegionUsage>,
-    pub assertion_failure: Option<String>,
+    pub assertion_failure: Option<Vec<u8>>,
 }
 
 pub struct PreparedSymbols {

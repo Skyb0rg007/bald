@@ -25,3 +25,33 @@ pub fn declare(slot: &mut Option<PathBuf>, file: PathBuf) -> anyhow::Result<()> 
     }
     Ok(())
 }
+
+/// Prepend the selected explicit STARTUP input and adjust source-order facts.
+pub fn prepend(state: &mut bald_args_state::ParseState<'_>) {
+    // STARTUP(file) in a script is an input, and the first one of all.
+    if let Some(file) = state.script.startup_file.clone() {
+        for (_, position, _) in &mut state.elf_dynamic.extraction_definitions {
+            *position = position.saturating_add(1);
+        }
+        if let Some(position) = &mut state.script.script_position {
+            *position += 1;
+        }
+        let kind = resolve(state, file);
+        state.input.inputs.insert(
+            0,
+            bald_args_common::Input {
+                kind,
+                direct: false,
+                script_applied: false,
+                as_needed: false,
+                copy_needed: false,
+                weak: false,
+                whole_archive: false,
+                link_static: false,
+                binary: false,
+                lazy: false,
+                group: 0,
+            },
+        );
+    }
+}

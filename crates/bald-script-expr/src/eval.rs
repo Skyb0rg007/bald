@@ -425,7 +425,12 @@ impl<'a> Evaluator<'a> {
             Expr::Assert(cond, msg) => {
                 let v = self.eval(cond)?;
                 if v.value == 0 && env.note_assert(msg) {
-                    return Err(msg.clone().into());
+                    return Err(bald_error::message_bytes(
+                        bald_error::ErrorKind::MalformedInput,
+                        "",
+                        msg.as_bytes(),
+                    )
+                    .into());
                 }
                 if self.lld { self.number(env.dot()) } else { v }
             }

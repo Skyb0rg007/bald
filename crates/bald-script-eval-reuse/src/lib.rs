@@ -134,7 +134,7 @@ impl Env for Trace<'_> {
         self.env.note_data_segment(address, page);
         self.effects.borrow_mut().push(Effect::Data(address, page));
     }
-    fn note_assert(&self, message: &str) -> bool {
+    fn note_assert(&self, message: &[u8]) -> bool {
         // Assertions belong to the current pass and its diagnostics.
         self.reusable.set(false);
         self.env.note_assert(message)

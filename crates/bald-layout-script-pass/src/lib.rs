@@ -98,11 +98,14 @@ fn linker_bounds(
         .collect()
 }
 
-fn check_assertions(failures: &[String]) -> Result<()> {
+fn check_assertions(failures: &[Vec<u8>]) -> Result<()> {
     match failures.first() {
-        Some(msg) => Err(bald_error::invalid_invocation(format!(
-            "linker script assertion failed: {msg}"
-        ))),
+        Some(msg) => Err(bald_error::message_bytes(
+            bald_error::ErrorKind::InvalidInvocation,
+            "linker script assertion failed: ",
+            msg,
+        )
+        .into_anyhow()),
         None => Ok(()),
     }
 }

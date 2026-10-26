@@ -40,7 +40,7 @@ pub enum Expr {
     /// `SEGMENT_START("name", default)`: an explicit base or the default.
     SegmentStart(String, Box<Expr>),
     /// `ASSERT(cond, "message")` fails the link when its condition is zero.
-    Assert(Box<Expr>, String),
+    Assert(Box<Expr>, bald_script_name::Name),
     /// DATA_SEGMENT_ALIGN starts a fresh page, preserving the file offset.
     DataSegmentAlign(Box<Expr>, Box<Expr>),
     /// `DATA_SEGMENT_RELRO_END(offset, exp)`: where the read-only-after-
@@ -160,7 +160,7 @@ pub trait Env {
     /// A false `ASSERT`. Returning true (the default) makes it the error it
     /// reads as; a caller that is still iterating towards final addresses
     /// records the message instead and answers false.
-    fn note_assert(&self, _msg: &str) -> bool {
+    fn note_assert(&self, _msg: &[u8]) -> bool {
         true
     }
     /// A forward script assignment may read as zero before the layout

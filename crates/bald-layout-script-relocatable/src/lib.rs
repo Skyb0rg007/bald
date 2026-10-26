@@ -194,9 +194,12 @@ pub fn assign_reusing(
         snapshot = next;
         if settled {
             if let Some(message) = pass.assertion_failures.first() {
-                return Err(bald_error::invalid_invocation(format!(
-                    "linker script assertion failed: {message}"
-                )));
+                return Err(bald_error::message_bytes(
+                    bald_error::ErrorKind::InvalidInvocation,
+                    "linker script assertion failed: ",
+                    message,
+                )
+                .into_anyhow());
             }
             bin.script_data = pass.replayed.data;
             bin.script_fills = pass.replayed.fills;
