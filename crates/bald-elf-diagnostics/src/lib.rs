@@ -14,6 +14,35 @@ use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 use std::path::Path;
 
+/// Flush the effective script's lazy diagnostics before the ELF driver's
+/// existing cache-note collection and the runtime's fatal-warning check.
+pub struct ScriptWarningFlush<'a> {
+    source: Option<&'a bald_script_decls::LazyWarnings>,
+    diagnostics: &'a Diagnostics,
+}
+pub fn script_warnings<'a>(
+    elf: &'a bald_args_elf::ElfArgs,
+    diagnostics: &'a Diagnostics,
+) -> ScriptWarningFlush<'a> {
+    ScriptWarningFlush {
+        source: elf
+            .script
+            .script_sections
+            .as_deref()
+            .map(|script| &script.lazy_warnings),
+        diagnostics,
+    }
+}
+impl Drop for ScriptWarningFlush<'_> {
+    fn drop(&mut self) {
+        if let Some(source) = self.source {
+            for text in source.take() {
+                self.diagnostics.warn(format_args!("{text}"));
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct SymbolUseOptions<'a> {
     pub trace: &'a [String],
@@ -506,4 +535,48 @@ fn write_map(
         print!("{map}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod lazy_warning_tests {
+    use super::ScriptWarningFlush;
+    use bald_args_diagnostics::Diagnostics;
+    use bald_script_decls::LazyWarnings;
+
+    #[test]
+    fn actual_script_warnings_enter_normal_policy_and_cache_retention() {
+        let warnings = LazyWarnings::default();
+        warnings.push("lazy missing-region diagnostic".to_owned());
+        let diagnostics = Diagnostics::default();
+        diagnostics.retain_warnings();
+        {
+            let _flush = ScriptWarningFlush {
+                source: Some(&warnings),
+                diagnostics: &diagnostics,
+            };
+        }
+        assert_eq!(diagnostics.warnings(), 1);
+        assert_eq!(
+            diagnostics.take_retained_warnings(),
+            ["lazy missing-region diagnostic"]
+        );
+        assert!(warnings.take().is_empty());
+    }
+
+    #[test]
+    fn silenced_lazy_warnings_are_neither_counted_nor_retained() {
+        let warnings = LazyWarnings::default();
+        warnings.push("silenced diagnostic".to_owned());
+        let diagnostics = Diagnostics::default();
+        diagnostics.retain_warnings();
+        diagnostics.silence();
+        {
+            let _flush = ScriptWarningFlush {
+                source: Some(&warnings),
+                diagnostics: &diagnostics,
+            };
+        }
+        assert_eq!(diagnostics.warnings(), 0);
+        assert!(diagnostics.take_retained_warnings().is_empty());
+    }
 }

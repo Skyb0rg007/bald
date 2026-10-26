@@ -27,14 +27,22 @@ def run(command, cwd):
 
 
 def elf(data):
-    assert data[:6] == b'\x7fELF\x02\x01'
+    assert data[:4] == b'\x7fELF' and data[5] == 1
+    bits = 64 if data[4] == 2 else 32
     kind, machine = struct.unpack_from('<HH', data, 16)
-    entry, phoff, shoff = struct.unpack_from('<QQQ', data, 24)
-    phsize, phnum, shsize, shnum, names_id = struct.unpack_from('<HHHHH', data, 54)
-    headers = [struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * shsize) for i in range(shnum)]
+    if bits == 64:
+        entry, phoff, shoff = struct.unpack_from('<QQQ', data, 24)
+        phsize, phnum, shsize, shnum, names_id = struct.unpack_from('<HHHHH', data, 54)
+        headers = [struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * shsize) for i in range(shnum)]
+        loads = [struct.unpack_from('<IIQQQQQQ', data, phoff + i * phsize) for i in range(phnum)]
+    else:
+        entry, phoff, shoff = struct.unpack_from('<III', data, 24)
+        phsize, phnum, shsize, shnum, names_id = struct.unpack_from('<HHHHH', data, 42)
+        headers = [struct.unpack_from('<IIIIIIIIII', data, shoff + i * shsize) for i in range(shnum)]
+        raw = [struct.unpack_from('<IIIIIIII', data, phoff + i * phsize) for i in range(phnum)]
+        loads = [(p[0], p[6], p[1], p[2], p[3], p[4], p[5], p[7]) for p in raw]
     names = headers[names_id]
     strings = data[names[4]:names[4] + names[5]]
-    loads = [struct.unpack_from('<IIQQQQQQ', data, phoff + i * phsize) for i in range(phnum)]
     selected = {}
     for sh in headers:
         name = strings[sh[0]:].split(b'\0', 1)[0]
@@ -50,7 +58,7 @@ def elf(data):
         selected[name.decode()] = {'type': sh[1], 'flags': sh[2], 'address': sh[3],
                                   'size': sh[5], 'bytes': payload, 'loads': mapped}
     assert '.text' in selected
-    return {'type': kind, 'machine': machine, 'entry': entry, 'sections': selected}
+    return {'class': bits, 'type': kind, 'machine': machine, 'entry': entry, 'sections': selected}
 
 
 def case(suite, label, script, mode='gnu', route='direct', partial=False, assembly=ENTRY):
@@ -249,9 +257,12 @@ def dynamic():
                             # case() performs generic partial literal rewriting;
                             # this fixture already models partial addresses.
                             label = f'{kind}-{name.hex()}-{bias}-{extent}'
-                            yield dict(suite='dynamic', label=label, script=script, mode=mode,
-                                       route=route, partial=partial, assembly=assembly,
-                                       expected_accept=mode == 'gnu' or kind == 'collision' or (name == b'ram' and kind in ['symbol', 'query', 'alias']))
+                            item = dict(suite='dynamic', label=label, script=script, mode=mode,
+                                        route=route, partial=partial, assembly=assembly,
+                                        expected_accept=mode == 'gnu' or kind == 'collision' or (name == b'ram' and kind in ['symbol', 'query', 'alias']))
+                            if mode == 'gnu' and kind == 'missing':
+                                item['expected_warning'] = 'not declared'
+                            yield item
     # Attribute predicates must still choose the correct region when MEMORY
     # fields depend on earlier assignments instead of literal addresses.
     path = ROOT / 'scripts/results/correctness-memory-attributes-2026-10-26/matrix.json.gz'
@@ -314,14 +325,47 @@ def missing_phases():
                         script = script.replace(b'0x401000', b'0')
                     item = case('phases', label, script, mode, route, partial, assembly)
                     item['expected_accept'] = mode == 'gnu' and label in ['selector', 'load-selector', 'selector-alias', 'fill-alias', 'fill-redeclare', 'lazy-query', 'lazy-field']
+                    if item['expected_accept']:
+                        item['expected_warning'] = 'not declared'
                     yield item
+
+
+def widths():
+    for bits in [32, 64]:
+        assembly = ('.global _start\n.text\n_start: mov $7,%ebx; mov $1,%eax; int $0x80\n'
+                    if bits == 32 else ENTRY)
+        for mode in ['gnu', 'lld']:
+            for context in ['lazy', 'selector-alias', 'fill-alias', 'explicit-max']:
+                for route in ['direct', 'include']:
+                    for partial in [False, True]:
+                        prefix, body, trailer, tail, name = '', '*(.text)', '', '', 'missing'
+                        if context == 'selector-alias':
+                            trailer, tail, name = '>missing', 'REGION_ALIAS("a", missing)', 'a'
+                        elif context == 'fill-alias':
+                            body += ' FILL(ORIGIN(missing))'
+                            tail, name = 'REGION_ALIAS("a", missing)', 'a'
+                        elif context == 'explicit-max':
+                            prefix = 'MEMORY { missing : ORIGIN = 0, LENGTH = 0xffffffffffffffff }'
+                            trailer = '>missing'
+                        query_trailer = '' if context == 'lazy' else '>missing'
+                        script = (prefix + ' SECTIONS { .text 0x400000 : { ' + body + ' } ' + trailer +
+                                  ' .query 0x401000 : { QUAD(ORIGIN(' + name + ')); QUAD(LENGTH(' + name +
+                                  ')); } ' + query_trailer + ' /DISCARD/ : { *(.data .bss) } } ' + tail)
+                        if partial:
+                            script = script.replace('0x401000', '0')
+                        item = case('widths', f'{bits}-{context}', script, mode, route, partial, assembly)
+                        item.update(bits=bits, expected_accept=mode == 'gnu' or context == 'explicit-max',
+                                    expected_query=[0, 0xffffffffffffffff])
+                        if mode == 'gnu' and context != 'explicit-max':
+                            item['expected_warning'] = 'not declared'
+                        yield item
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bald', type=Path)
     parser.add_argument('--build-source')
-    parser.add_argument('--suite', choices=['grammar', 'names', 'attributes', 'dynamic', 'phases', 'punctuation', 'all'], default='all')
+    parser.add_argument('--suite', choices=['grammar', 'names', 'attributes', 'dynamic', 'phases', 'punctuation', 'widths', 'all'], default='all')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
     candidate = args.bald.resolve() if args.bald else None
@@ -333,7 +377,7 @@ def main():
     for mode, path in refs.items():
         report['references'][mode] = {'path': str(path), 'sha256': digest(path.read_bytes()),
                                       'version': run([path, '--version'], ROOT)['stdout'].splitlines()[0]}
-    generators = {'grammar': grammar, 'names': names, 'attributes': attributes, 'dynamic': dynamic, 'phases': missing_phases, 'punctuation': punctuation}
+    generators = {'grammar': grammar, 'names': names, 'attributes': attributes, 'dynamic': dynamic, 'phases': missing_phases, 'punctuation': punctuation, 'widths': widths}
     with tempfile.TemporaryDirectory(prefix='bald-memory-contracts-') as directory:
         work = Path(directory)
         if candidate:
@@ -344,10 +388,10 @@ def main():
             if args.suite not in ['all', family]:
                 continue
             for item in generate():
-                if assembly != item['assembly']:
-                    assembly = item['assembly']
-                    (work / 'entry.s').write_text(assembly)
-                    assert run(['as', work / 'entry.s', '-o', work / 'entry.o'], work)['status'] == 0
+                if assembly != (item['assembly'], item.get('bits', 64)):
+                    assembly = (item['assembly'], item.get('bits', 64))
+                    (work / 'entry.s').write_text(assembly[0])
+                    assert run(['as', '--' + str(assembly[1]), work / 'entry.s', '-o', work / 'entry.o'], work)['status'] == 0
                 (work / 'included.ld').write_bytes(item['script'])
                 source = item['script'] if item['route'] == 'direct' else b'INCLUDE "included.ld"'
                 (work / 'layout.ld').write_bytes(source)
@@ -365,18 +409,23 @@ def main():
                         image.unlink(missing_ok=True)
                     previous = image.read_bytes() if image.exists() else None
                     limits = ['--no-fork', '--threads=1'] if actor != 'reference' else (['--threads=1'] if item['mode'] == 'lld' else [])
-                    command = [linker] + limits + (['-r'] if item['partial'] else []) + ['-T', 'layout.ld', 'entry.o', '-o', image]
+                    target = ['-m', 'elf_i386'] if item.get('bits', 64) == 32 else []
+                    command = [linker] + limits + target + (['-r'] if item['partial'] else []) + ['-T', 'layout.ld', 'entry.o', '-o', image]
                     linked = run(command, work)
                     if actor == 'reference' and 'expected_accept' in item and (linked['status'] == 0) != item['expected_accept']:
                         row['errors'].append('reference fixture has unexpected acceptance')
                     linked['previous_sha256'] = digest(previous) if previous is not None else None
                     linked['output_exists'] = image.exists()
                     if linked['status'] == 0:
+                        if 'expected_warning' in item and item['expected_warning'] not in linked['stderr']:
+                            row['errors'].append(actor + ': missing expected warning')
                         images[actor] = image.read_bytes()
                         linked['sha256'] = digest(images[actor])
                         linked['elf'] = elf(images[actor])
                         assert linked['elf']['type'] == (1 if item['partial'] else 2)
-                        if not item['partial']:
+                        if 'expected_query' in item and list(struct.unpack('<QQ', bytes.fromhex(linked['elf']['sections']['.query']['bytes']))) != item['expected_query']:
+                            row['errors'].append(actor + ': unexpected exact QUAD values')
+                        if not item['partial'] and item.get('bits', 64) == 64:
                             linked['native_exit'] = run([image], work)['status']
                             if linked['native_exit'] != 7:
                                 row['errors'].append(actor + ': native execution did not return 7')

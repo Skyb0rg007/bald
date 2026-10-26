@@ -52,6 +52,7 @@ pub fn finish_link_expanded<'link>(
         common: args.common,
         elf: typed.as_deref().unwrap_or(args.elf),
     };
+    let _script_warnings = bald_elf_diagnostics::script_warnings(args.elf, diagnostics);
     // Prove compact-ID bounds after extraction, before unchecked hot loops.
     u32::try_from(files.len()).context("too many regular input files")?;
     u32::try_from(dsos.len()).context("too many shared-object inputs")?;
@@ -572,8 +573,7 @@ pub fn finish_link_expanded<'link>(
         // link prepared all 2 GiB of a 10 GiB output 300 ms before the
         // write). Extend it to what the unmergeable input alone will fill,
         // less a sixteenth for .eh_frame and relaxation; folding,
-        // compression, stripping and --gdb-index (which omits pubnames)
-        // shrink that input.
+        // compression, stripping and --gdb-index (which omits pubnames) shrink that input.
         if args.common.icf == IcfArg::None
             && args.elf.layout.compress_debug == Default::default()
             && !(args.common.strip_debug || args.common.strip_all)

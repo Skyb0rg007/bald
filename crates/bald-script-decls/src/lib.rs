@@ -131,17 +131,47 @@ impl MemoryRegion {
     }
 }
 
+/// Per-link warnings produced lazily by expression evaluation. Empty links
+/// keep the cell uninitialized; parsed-script clones start a fresh observation.
+#[derive(Debug, Default)]
+pub struct LazyWarnings(std::sync::OnceLock<Box<std::sync::Mutex<Vec<String>>>>);
+impl Clone for LazyWarnings {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+impl LazyWarnings {
+    pub fn push(&self, text: String) {
+        let messages = self
+            .0
+            .get_or_init(|| Box::new(std::sync::Mutex::new(Vec::new())));
+        messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(text);
+    }
+    pub fn take(&self) -> Vec<String> {
+        self.0.get().map_or_else(Vec::new, |messages| {
+            std::mem::take(
+                &mut *messages
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+        })
+    }
+}
+
 /// GNU's missing-region value. Only evaluated lookups issue this warning.
 #[cold]
 #[inline(never)]
-pub fn undeclared_region(name: &[u8], lld: bool) -> Option<(u64, u64)> {
+pub fn undeclared_region(name: &[u8], lld: bool, warnings: &LazyWarnings) -> Option<(u64, u64)> {
     if lld {
         return None;
     }
-    eprintln!(
-        "bald: warning: memory region `{}` not declared",
+    warnings.push(format!(
+        "memory region `{}` not declared",
         String::from_utf8_lossy(name)
-    );
+    ));
     Some((0, u64::MAX))
 }
 
@@ -284,7 +314,22 @@ pub fn default_script_section(name: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::MemoryAttributes;
+    use super::{LazyWarnings, MemoryAttributes, undeclared_region};
+
+    #[test]
+    fn lazy_warnings_keep_empty_links_unallocated_and_track_only_evaluated_defaults() {
+        let warnings = LazyWarnings::default();
+        assert!(warnings.take().is_empty());
+        assert!(warnings.0.get().is_none());
+        assert_eq!(undeclared_region(b"absent", true, &warnings), None);
+        assert!(warnings.0.get().is_none());
+        assert_eq!(
+            undeclared_region(b"absent", false, &warnings),
+            Some((0, u64::MAX))
+        );
+        assert_eq!(warnings.take(), ["memory region `absent` not declared"]);
+        assert!(warnings.take().is_empty());
+    }
 
     /// `(w)` is BFD's SEC_DATA and `(r)` its SEC_READONLY, as GNU ld assigns
     /// default regions: `.rodata` answers to both, code and a read-only

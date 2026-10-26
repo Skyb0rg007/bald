@@ -307,7 +307,6 @@ pub enum Place<'a> {
         keep: bool,
     },
 }
-
 impl Sections {
     /// The symbol assignments, when they are all this holds: no output
     /// section, `MEMORY`, `PHDRS` or `.` assignment. GNU ld adds such an
@@ -397,8 +396,8 @@ pub struct Sections {
     #[expect(clippy::box_collection)]
     dropped: std::sync::OnceLock<Box<Vec<bool>>>,
     linker_file: std::sync::OnceLock<Box<(String, Origin)>>,
+    pub lazy_warnings: bald_script_decls::LazyWarnings,
 }
-
 const SHF_WRITE: u64 = 0x1;
 
 impl Sections {
@@ -444,6 +443,7 @@ impl Sections {
             overrides: AddressOverrides::default(),
             dropped: std::sync::OnceLock::new(),
             linker_file: std::sync::OnceLock::new(),
+            lazy_warnings: Default::default(),
         }
     }
 

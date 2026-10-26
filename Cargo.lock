@@ -1223,6 +1223,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-cross-refs",
@@ -1238,6 +1239,7 @@ dependencies = [
  "bald-output-io",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-decls",
  "rustc-hash",
 ]
 
