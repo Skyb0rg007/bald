@@ -254,6 +254,21 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         *state.sections = None;
     }
     let initial_output = script.take_initial_output(state.lld, !state.inputs.is_empty());
+    for dir in script.search_dirs {
+        state.lib_dirs.push(PathBuf::from(&dir));
+        state.search_dirs.0.push(dir);
+    }
+    if !state.lld {
+        bald_args_script_files::named::bind_inputs(
+            script.sections.as_mut(),
+            &script.inputs,
+            bald_args_script_files::named::Search {
+                lib_dirs: state.lib_dirs,
+                sysroot: None,
+                root: state.root,
+            },
+        );
+    }
     let has_sections = script.sections.is_some();
     if let Some(new) = script.sections {
         if state.sections.is_some() {
@@ -264,10 +279,6 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     if let Some(e) = script.entry {
         state.entry.get_or_insert(e);
-    }
-    for dir in script.search_dirs {
-        state.lib_dirs.push(PathBuf::from(&dir));
-        state.search_dirs.0.push(dir);
     }
     state.targets.extend(script.target_constraints);
     if script.output_arch.is_some() {
