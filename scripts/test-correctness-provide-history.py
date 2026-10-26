@@ -41,7 +41,7 @@ def main():
             width = ['-m', 'elf_i386'] if args.elf32 else []
             gate.link(family, mode, path, edit, [*width, *flags, *script_flags],
                       lambda image: positional.metadata(image, [name, 'alias', 'obj'], ['.text', '.data']),
-                      None if args.elf32 else positional.native(7))
+                      None if args.elf32 or '-shared' in flags or '-pie' in flags else positional.native(7))
 
     names = ['_end', 'end', '_edata', 'edata', '__bss_start', '_etext', 'etext', '__etext']
     for mode in ['gnu', 'lld']:
@@ -55,7 +55,10 @@ def main():
             f'PROVIDE({name} = 0x1234); alias = {name};',
             f'{name} = 0x5678; PROVIDE({name} = 0x1234); alias = {name};',
             f'PROVIDE({name} = 0x1234); alias = {name}; {name} = 0x5678;',
-            f'PROVIDE({name} = 0x1234); alias = {name};'])
+            f'PROVIDE({name} = 0x1234); alias = {name};',
+            f'alias = {name};',
+            f'alias = {name}; PROVIDE({name} = 0x1234);',
+            f'alias = {name}; {name} = 0x5678;'])
         case('conditional-page', 'gnu', 'positional', name,
              [f'PROVIDE({name} = 0x1234); alias = {name};',
               f'PROVIDE({name} = obj); alias = {name};'], flags=['-z', 'max-page-size=8192'])
@@ -68,12 +71,19 @@ def main():
                                   ('common', f'.comm {name},16,8')]:
             case(f'conditional-object-{label}', 'gnu', 'positional', name,
                  [f'PROVIDE({name} = 0x1234); alias = {name};'], object_definition=definition)
+    for mode in ['gnu', 'lld']:
+        for route in ['positional', 'direct', 'include']:
+            for name in names:
+                case('conditional-shared-guard', mode, route, name,
+                     [f'{name} = ABSOLUTE(0x1234); PROVIDE({name} = obj); alias = {name};',
+                      f'{name} = ABSOLUTE(0x5678); PROVIDE({name} = 0x1234); alias = {name};'],
+                     flags=['-shared'])
     gate.finish()
     report_path = gate.root / 'results.json'
     report = json.loads(report_path.read_text())
     report['runner_sha256'] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     report['elf32'] = args.elf32
-    report['scope'] = 'GNU executable conditional default-bound histories; explicit GNU/LLD script and object-definition controls'
+    report['scope'] = 'GNU executable conditional default-bound histories; explicit GNU/LLD scripts, shared explicit-definition guards and object-definition controls'
     report_path.write_text(json.dumps(report, indent=2) + '\n')
     assert report['passed'], report['summary']
 
