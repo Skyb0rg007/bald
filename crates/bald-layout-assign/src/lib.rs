@@ -12,8 +12,8 @@ use bald_input_types::{FileRef, SectionFold, SymbolValue};
 use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_records::{
-    alias_records, bulk_copy_records, filter_global_records, localize_script_records,
-    script_symbol_records,
+    alias_records, bulk_copy_records, default_bound_records, filter_global_records,
+    localize_script_records, script_symbol_records,
 };
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::{SectionOptions, prepare};
@@ -304,6 +304,28 @@ pub fn assign_addresses<'link>(
     };
     if !resolution.script_symbols.is_empty() {
         script_symbol_records(&mut global_records, resolution, &resolve_context);
+    }
+    if options
+        .sections
+        .script
+        .is_some_and(|s| s.default_overrides(b"_end"))
+    {
+        use bald_script_expr::{SectionRef, eval::SymbolSection};
+        let bindings = [b"_end".as_slice(), b"_edata", b"__bss_start"]
+            .into_iter()
+            .filter_map(|name| {
+                let global = resolution.lookup_idx(name)?;
+                let value = *symbols.script_syms.get(name)?;
+                let section = match symbols.script_sym_sections.get(name)? {
+                    SymbolSection::Absolute => (bald_elf_types::SHN_ABS, 0),
+                    SymbolSection::Section(SectionRef::Output(index)) => {
+                        bald_layout_placement::symbol_section(*prep.sec_shndx.get(*index as usize)?)
+                    }
+                    _ => return None,
+                };
+                Some((global.index(), value, section))
+            });
+        default_bound_records(&mut global_records, bindings);
     }
     if let Some(copies) = &bulk_copies {
         bulk_copy_records(&mut global_records, resolution, &resolve_context, copies);
