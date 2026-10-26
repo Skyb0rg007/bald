@@ -39,6 +39,8 @@ def main():
                 ('before-location', 'foo = ADDR(.text); ' + base),
                 ('after-location', base + ' foo = ADDR(.text);'),
                 ('missing', base),
+                ('input-symbol', base.replace('DEFINED(foo)', 'DEFINED(_start)')),
+                ('defsym', base),
                 ('current-length', 'MEMORY { R : ORIGIN = LENGTH(R) == 0xffffffffffffffff ? 0x400000 : 0x800000, LENGTH = 0x1000 } SECTIONS { .text : { chosen = .; *(.text) } > R }'),
                 ('literal-restored', base.replace('DEFINED(foo)', '1')),
             ]
@@ -51,7 +53,8 @@ def main():
                     if who != 'retained':
                         output.unlink(missing_ok=True)
                     previous = output.read_bytes() if output.exists() else None
-                    result = run([linker, '-T', script, root / 'entry.o', '-o', output])
+                    extra = ['--defsym', 'foo=7'] if label == 'defsym' else []
+                    result = run([linker, *extra, '-T', script, root / 'entry.o', '-o', output])
                     if result['rc'] == 0:
                         result['symbol'] = chosen(output)
                         result['runtime'] = run([output])['rc']

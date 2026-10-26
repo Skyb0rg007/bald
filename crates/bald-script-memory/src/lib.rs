@@ -96,12 +96,16 @@ impl<'a> MemoryEnv<'a> {
         } else {
             Node::Length(index)
         };
-        // The usual prior-region lookup keeps one comparison before memoization.
-        if index < self.current.get() {
-            return self.query(node);
+        if index >= self.current.get() {
+            return self.initial_region(index, node, origin);
         }
-        // GNU reads undeclared fields' defaults. LLD requires the entire region
-        // declaration to precede a MEMORY query, including in its own LENGTH.
+        self.query(node)
+    }
+    // These query sites are exceptional: ordinary MEMORY graphs refer back to
+    // prior regions. Keep their frontend-specific initialization off that path.
+    #[cold]
+    #[inline(never)]
+    fn initial_region(&self, index: usize, node: Node<'a>, origin: bool) -> Option<u64> {
         if self.sections.lld {
             return None;
         }
