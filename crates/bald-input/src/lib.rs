@@ -90,7 +90,10 @@ impl<'a> FilePath<'a> {
     fn name(self, storage: &'a LinkStorage) -> &'a str {
         match self {
             Self::Text(path) => path,
-            Self::Native(path) => retain_string(storage, format!("{path:?}")),
+            Self::Native(path) => retain_string(
+                storage,
+                bald_input_file_name::encode(path.as_os_str().as_encoded_bytes()).into_owned(),
+            ),
         }
     }
     fn native(self) -> bool {

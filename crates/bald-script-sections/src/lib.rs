@@ -28,6 +28,8 @@ pub enum SortKind {
     ByNameReverse,
     /// `SORT_BY_INIT_PRIORITY(REVERSE(...))`: highest priority number first.
     ByInitPriorityReverse,
+    /// Frontend-specific composed sort; interpreted by bald-script-sort-policy.
+    Composed(u8),
 }
 /// `SORT(*)(...)` and `REVERSE(*)(...)` order files before ordering their sections.
 /// Without one, sections sort across every file at once.
@@ -326,13 +328,13 @@ impl Sections {
     /// The files input specs name literally (`crt0.o(.text)`), in script
     /// order. ld loads each when its statement walk reaches the spec, so
     /// one named by a script ahead of it on the command line loads first.
-    pub fn named_files(&self) -> Vec<&str> {
+    pub fn named_files(&self) -> Vec<std::borrow::Cow<'_, str>> {
         if !self.file_sensitive {
             return Vec::new();
         }
         (self.commands.iter())
             .flat_map(Command::input_specs)
-            .filter_map(|spec| spec.file.named_file())
+            .filter_map(|spec| spec.file.named_identity())
             .collect()
     }
 }
@@ -946,8 +948,7 @@ impl Sections {
         name
     }
 
-    /// The `PHDRS` declarations, empty when the script leaves the program
-    /// headers to the linker.
+    /// Script-declared program headers.
     pub fn phdrs(&self) -> &[PhdrDecl] {
         &self.phdrs
     }
@@ -956,7 +957,6 @@ impl Sections {
         self.spec_flags.len()
     }
 
-    /// How the sections matched by this spec rank are ordered.
     /// Reorder a spec's sections (`--sort-section`).
     pub fn set_sort_kind(&mut self, rank: InputSpecId, kind: SortKind) {
         if let Some(flags) = self.spec_flags.get_mut(rank.index()) {

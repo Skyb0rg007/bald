@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-file-name = { path = "../bald-input-file-name" }
+bald-script-sort-policy = { path = "../bald-script-sort-policy" }
 bald-script-linker-made = { path = "../bald-script-linker-made" }
 bald-script-pattern-order = { path = "../bald-script-pattern-order" }
 bald-elf-types = { path = "../bald-elf-types" }

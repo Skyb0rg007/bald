@@ -218,7 +218,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             // relative to the archive's directory. mmap_input_meta so the
             // member lands in the null-link ledger — thin members are real
             // files that can change independently of the archive's header.
-            let member_path = archive_parent.join(&*name);
+            let member_path = archive_parent.join(bald_input_file_name::path(&name));
             let data = match nested_origin(&hdr[..16]) {
                 Some(origin) => nested_member(context, &member_path, origin, archive_name)?,
                 None => {
@@ -228,7 +228,10 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
                 }
             };
             let name = if joined_thin_names {
-                Cow::Owned(member_path.to_string_lossy().into_owned())
+                Cow::Owned(
+                    bald_input_file_name::encode(member_path.as_os_str().as_encoded_bytes())
+                        .into_owned(),
+                )
             } else {
                 name
             };
@@ -406,7 +409,7 @@ fn field_str(bytes: &[u8]) -> Cow<'_, str> {
         // ASCII is valid UTF-8.
         Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(bytes) })
     } else {
-        String::from_utf8_lossy(bytes)
+        bald_input_file_name::encode(bytes)
     }
 }
 

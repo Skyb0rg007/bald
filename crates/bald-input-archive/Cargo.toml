@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-file-name = { path = "../bald-input-file-name" }
 bald-memory-advice = { path = "../bald-memory-advice" }
 bald-ar = { path = "../bald-ar" }
 anyhow.workspace = true

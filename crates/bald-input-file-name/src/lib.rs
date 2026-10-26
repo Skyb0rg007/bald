@@ -1,0 +1,83 @@
+//! Rare native filename identities inside otherwise UTF-8 diagnostic records.
+//! NUL cannot occur in an OS filename, so a NUL-prefixed hex spelling cannot
+//! collide with a real UTF-8 filename (including U+FFFD and literal escapes).
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+
+pub fn encode(bytes: &[u8]) -> Cow<'_, str> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.into();
+    }
+    let mut text = String::with_capacity(1 + bytes.len() * 2);
+    text.push('\0');
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for byte in bytes {
+        text.push(HEX[(byte >> 4) as usize] as char);
+        text.push(HEX[(byte & 15) as usize] as char);
+    }
+    text.into()
+}
+
+pub fn decode(name: &str) -> Cow<'_, [u8]> {
+    let Some(hex) = name.as_bytes().strip_prefix(&[0]) else {
+        return name.as_bytes().into();
+    };
+    let digit = |byte: u8| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    };
+    if hex.len() % 2 != 0 {
+        return name.as_bytes().into();
+    }
+    let mut bytes = Vec::with_capacity(hex.len() / 2);
+    for pair in hex.as_chunks::<2>().0 {
+        let (Some(high), Some(low)) = (digit(pair[0]), digit(pair[1])) else {
+            return name.as_bytes().into();
+        };
+        bytes.push(high * 16 + low);
+    }
+    bytes.into()
+}
+
+pub fn path(name: &str) -> Cow<'_, Path> {
+    if !name.starts_with('\0') {
+        return Path::new(name).into();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        PathBuf::from(std::ffi::OsString::from_vec(decode(name).into_owned())).into()
+    }
+    // Unsupported native encodings fail normal filesystem validation, never
+    // alias a lossy replacement filename. Unix byte paths are qualified here.
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(name).into()
+    }
+}
+
+pub fn compare(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.starts_with('\0') || b.starts_with('\0') {
+        decode(a).cmp(&decode(b))
+    } else {
+        a.cmp(b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decode, encode};
+    #[test]
+    fn invalid_native_names_never_alias_unicode_or_display_escapes() {
+        for bytes in [
+            b"x\xff.o".as_slice(),
+            b"x\xc3.o",
+            b"x\xef\xbf\xbd.o",
+            br"x\xff.o",
+        ] {
+            assert_eq!(decode(&encode(bytes)).as_ref(), bytes);
+        }
+        assert_ne!(encode(b"x\xff.o"), encode(b"x\xef\xbf\xbd.o"));
+    }
+}

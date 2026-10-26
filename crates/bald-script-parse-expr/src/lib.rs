@@ -219,8 +219,9 @@ impl<'a> ExprParser for Parser<'a> {
         self.skip_ws();
         if self.peek() != Some(b'(') {
             let mut quoted = self.peek() == Some(b'"');
-            let mut w = self.wild_word()?;
-            while !quoted && matches!(w.as_str(), "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
+            let mut bytes = self.wild_bytes()?;
+            let mut w = std::str::from_utf8(&bytes).unwrap_or("");
+            while !quoted && matches!(w, "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
                 if w == "EXCLUDE_FILE" {
                     let exclude = self.input_exclusions()?;
                     spec.exclude.extend(exclude);
@@ -228,15 +229,16 @@ impl<'a> ExprParser for Parser<'a> {
                     self.input_flags(&mut spec)?;
                 }
                 quoted = self.peek() == Some(b'"');
-                w = self.wild_word()?;
+                bytes = self.wild_bytes()?;
+                w = std::str::from_utf8(&bytes).unwrap_or("");
             }
-            if !quoted && is_sort_keyword(&w) && self.peek() == Some(b'(') {
+            if !quoted && is_sort_keyword(w) && self.peek() == Some(b'(') {
                 if self.st.lld {
                     return Err("filename sorting wrappers are not supported by LLD".into());
                 }
                 // SORT_BY_NAME(file)(sections): the files are put in order,
                 // and the section order applies within each one.
-                let (chain, names) = sort_group(self, w)?;
+                let (chain, names) = sort_group(self, w.to_owned())?;
                 let [(pattern, exclude)] = names.as_slice() else {
                     return Err(format!(
                         "{} around a file name takes exactly one pattern {}",
@@ -245,14 +247,12 @@ impl<'a> ExprParser for Parser<'a> {
                     )
                     .into());
                 };
-                spec.file = FilePattern::parse(
-                    std::str::from_utf8(pattern).map_err(|_| "non-UTF-8 file pattern")?,
-                );
+                spec.file = FilePattern::parse_bytes(pattern);
                 spec.exclude.extend(exclude.iter().cloned());
-                spec.file_sort = file_sort_of(&chain)?;
+                spec.file_sort = bald_script_sort_policy::file(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
             } else {
-                spec.file = FilePattern::parse(&w);
+                spec.file = FilePattern::parse_bytes(&bytes);
             }
         }
         if !self.eat("(") {
@@ -282,7 +282,10 @@ impl<'a> ExprParser for Parser<'a> {
                 "EXCLUDE_FILE" => exclusions.extend(self.input_exclusions()?),
                 keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
                     let (chain, names) = sort_group(self, w.clone())?;
-                    let kind = section_sort_of(&chain)?;
+                    if !self.st.lld && names.len() != 1 {
+                        return Err("GNU section sorting requires exactly one pattern".into());
+                    }
+                    let kind = bald_script_sort_policy::section(&chain, self.st.lld)?;
                     spec.sort_none |= chain[0] == "SORT_NONE";
                     if kind != SortKind::None {
                         spec.sort = kind;
@@ -326,7 +329,7 @@ impl<'a> ExprParser for Parser<'a> {
                 return Ok(exclude);
             }
             if !self.eat(",") {
-                exclude.push(FilePattern::parse(&self.wild_word()?));
+                exclude.push(FilePattern::parse_bytes(&self.wild_bytes()?));
             }
         }
     }
@@ -838,6 +841,7 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
     let mut depth = 1usize;
     let mut names = Vec::new();
     let mut exclude = Vec::new();
+    let mut closed_inner = false;
     loop {
         p.skip_ws();
         if p.eat(")") {
@@ -850,17 +854,25 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
                 }
                 return Ok((chain, names));
             }
+            closed_inner = true;
             continue;
+        }
+        if closed_inner {
+            return Err("patterns after a nested sort are not permitted".into());
         }
         if p.eat(",") {
             continue;
         }
+        let quoted = p.peek() == Some(b'"');
         let word = p.word_bytes()?;
-        if word == "EXCLUDE_FILE" {
+        if !quoted && word == "EXCLUDE_FILE" {
             exclude.extend(p.input_exclusions()?);
             continue;
         }
-        if is_sort_keyword(std::str::from_utf8(&word).unwrap_or("")) && p.peek() == Some(b'(') {
+        if !quoted
+            && is_sort_keyword(std::str::from_utf8(&word).unwrap_or(""))
+            && p.peek() == Some(b'(')
+        {
             if !names.is_empty() || !exclude.is_empty() {
                 return Err(format!("`{word}(` after a pattern {}", p.here()).into());
             }
@@ -874,52 +886,6 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
 }
 
 type SortGroup = (Vec<String>, Vec<(Name, Vec<FilePattern>)>);
-
-/// The section order a chain of sort keywords asks for, with GNU ld's
-/// grammar: two levels at most, and REVERSE only around a name or
-/// constructor-priority sort.
-fn section_sort_of(chain: &[String]) -> Result<SortKind> {
-    let key = |word: &str| match word {
-        "SORT" | "SORT_BY_NAME" => "name",
-        "SORT_BY_ALIGNMENT" => "align",
-        "SORT_BY_INIT_PRIORITY" => "init",
-        "SORT_NONE" => "none",
-        _ => "reverse",
-    };
-    let keys: Vec<&str> = chain.iter().map(|w| key(w)).collect();
-    Ok(match keys.as_slice() {
-        ["none", ..] => SortKind::None,
-        ["name"] | ["name", "name"] => SortKind::ByName,
-        ["align"] | ["align", "align"] => SortKind::ByAlignment,
-        ["init"] => SortKind::ByInitPriority,
-        ["name", "align"] => SortKind::ByNameThenAlignment,
-        ["align", "name"] => SortKind::ByAlignmentThenName,
-        ["reverse"] | ["reverse", "name"] | ["name", "reverse"] => SortKind::ByNameReverse,
-        ["reverse", "init"] | ["init", "reverse"] => SortKind::ByInitPriorityReverse,
-        // ld accepts this and sorts by alignment alone.
-        ["align", "reverse"] => SortKind::ByAlignment,
-        _ => return Err(format!("`{}(...)` is not a sort ld accepts", chain.join("(")).into()),
-    })
-}
-
-/// The file order `SORT(*)`-style wrappers ask for: by name, or reversed.
-fn file_sort_of(chain: &[String]) -> Result<FileSort> {
-    let words: Vec<&str> = chain.iter().map(String::as_str).collect();
-    Ok(match words.as_slice() {
-        ["SORT_NONE"] => FileSort::None,
-        ["SORT" | "SORT_BY_NAME"] => FileSort::ByName,
-        ["REVERSE"]
-        | ["SORT" | "SORT_BY_NAME", "REVERSE"]
-        | ["REVERSE", "SORT" | "SORT_BY_NAME"] => FileSort::ByNameReverse,
-        _ => {
-            return Err(format!(
-                "`{}(...)` cannot order file names: only SORT_BY_NAME and REVERSE can",
-                chain.join("(")
-            )
-            .into());
-        }
-    })
-}
 
 /// The bytes `ASCIZ` writes for a string: GNU ld understands `\n`, `\r`,
 /// `\t` and octal bytes (two digits when starting with 4–7); other escapes

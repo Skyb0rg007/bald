@@ -13,6 +13,7 @@ use bald_layout_script_types::{
     SortedInputs, header_align,
 };
 use bald_script_sections::{FileSort, InputSpecId, Sections, SortKind};
+use bald_script_sort_policy::tie;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::num::{NonZeroU32, NonZeroUsize};
 /// One script contribution, recorded in input order and grouped by its spec.
@@ -311,8 +312,6 @@ pub fn apply_script_order(
             None => (file, c.section.section().index()),
         }
     };
-    // Materialized COMMON retains its position among its owner's inputs.
-    // Other input-order buckets need no sorting.
     let specs = bald_script_pattern_order::specs(sc);
     for rank in 0..nspecs {
         let spec = InputSpecId::from_usize_unchecked(rank);
@@ -323,7 +322,6 @@ pub fn apply_script_order(
             continue;
         }
         let range = ends[rank] as usize..ends[rank + 1] as usize;
-        // Sorted files come first; the section order applies within each.
         let order = |a: &Contrib<'_>, b: &Contrib<'_>| {
             bald_layout_script_input_order::compare_contributions(
                 mixed.then(|| specs[rank].unwrap()),
@@ -366,9 +364,11 @@ pub fn apply_script_order(
                 tree_order(bucket, order);
             }
         } else if commons {
-            bucket.sort_by(|a, b| order(a, b).then_with(|| source_key(a).cmp(&source_key(b))));
+            bucket.sort_by(|a, b| {
+                order(a, b).then_with(|| tie(kind, source_key(a).cmp(&source_key(b))))
+            });
         } else {
-            bucket.sort_by(|a, b| order(a, b).then_with(|| a.section.cmp(&b.section)));
+            bucket.sort_by(|a, b| order(a, b).then_with(|| tie(kind, a.section.cmp(&b.section))));
         }
     }
     let contribs = sorted;

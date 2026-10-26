@@ -65,11 +65,11 @@ pub fn compare_file_sources(
         file.map_or(("", None), |file| file.origin.file_names(file.name))
     }
     let ((an, am), (bn, bm)) = (split(a), split(b));
-    let order = an.cmp(bn).then_with(|| {
+    let order = bald_input_file_name::compare(an, bn).then_with(|| {
         if am.is_none() && bm.is_none() {
             std::cmp::Ordering::Equal
         } else {
-            am.unwrap_or(an).cmp(bm.unwrap_or(bn))
+            bald_input_file_name::compare(am.unwrap_or(an), bm.unwrap_or(bn))
         }
     });
     if sort == FileSort::ByNameReverse {
@@ -135,7 +135,7 @@ fn insert_rebuilt(
                     (source_name(*candidate, files), align),
                 )
             })
-            .then_with(|| source.cmp(&other_source))
+            .then_with(|| bald_script_sort_policy::tie(group.kind, source.cmp(&other_source)))
             .then_with(|| match candidate {
                 ScriptInputKey::Synthetic(name) => rank.cmp(
                     &bald_script_linker_made::LINKER_MADE
@@ -248,7 +248,9 @@ pub fn order(
                                 .map_or_else(|| "".into(), |file| file.origin.source(file.name));
                             bald_script_pattern_order::kind(spec, source, an)
                         });
-                        compare_sections(kind, (an, aa), (bn, ba))
+                        compare_sections(kind, (an, aa), (bn, ba)).then_with(|| {
+                            bald_script_sort_policy::tie(kind, source_a.cmp(&source_b))
+                        })
                     })
                 })
             };
@@ -407,6 +409,7 @@ pub fn compare_sections(kind: SortKind, a: (&[u8], u64), b: (&[u8], u64)) -> std
     };
     match kind {
         SortKind::None => std::cmp::Ordering::Equal,
+        SortKind::Composed(code) => bald_script_sort_policy::compare(code, a, b),
         SortKind::ByName => by_name(false),
         SortKind::ByNameReverse => by_name(true),
         SortKind::ByAlignment => by_alignment(),
@@ -490,6 +493,9 @@ pub fn sort_pattern_contributions<'link, T>(
             let kind = first
                 .and_then(|index| spec.pattern_sorts.get(index))
                 .map_or(spec.sort, |&(kind, _)| kind);
+            if bald_script_sort_policy::tie(kind, std::cmp::Ordering::Less).is_gt() {
+                items.reverse();
+            }
             items.sort_by(|a, b| {
                 let (_, an, aa) = descriptor(a);
                 let (_, bn, ba) = descriptor(b);
@@ -518,6 +524,7 @@ pub fn sort_pattern_contributions<'link, T>(
                     .get(patterns[a])
                     .map_or(spec.sort, |&(kind, _)| kind);
                 compare_sections(kind, (an, aa), (bn, ba))
+                    .then_with(|| bald_script_sort_policy::tie(kind, a.cmp(&b)))
             })
     });
     // Reuse the classification array as the inverse permutation, applying

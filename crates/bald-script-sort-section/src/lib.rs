@@ -39,7 +39,7 @@ pub fn apply(sections: &mut Sections, by_alignment: bool) {
                     (SortKind::None, by) => by,
                     (SortKind::ByName, SortKind::ByAlignment) => SortKind::ByNameThenAlignment,
                     (SortKind::ByAlignment, SortKind::ByName) => SortKind::ByAlignmentThenName,
-                    (kind, _) => kind,
+                    (kind, _) => bald_script_sort_policy::command_line(kind, by_alignment),
                 };
             }
             spec.sort = spec
