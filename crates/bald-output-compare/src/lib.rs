@@ -84,7 +84,7 @@ impl Context<'_, '_> {
                 array.reverse(buffer);
             }
             if let Some((reuse, identity)) = self.reuse.zip(identity) {
-                reuse.session.record(identity, buffer);
+                reuse.record(job, identity, buffer, self.layout);
             }
             Ok(())
         })
