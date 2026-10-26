@@ -247,6 +247,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         }
         let env = LayoutEnv {
             assignment: None,
+            dot_section: None,
             sc,
             body: &FxHashMap::default(),
             asserts: None,
@@ -457,6 +458,7 @@ pub fn data_writes(
         }
         let env = LayoutEnv {
             assignment: None,
+            dot_section: Some(section_index),
             sc,
             body: &FxHashMap::default(),
             // Addresses are final here, so a false ASSERT is fatal on the

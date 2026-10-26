@@ -70,8 +70,8 @@ impl EmptySections {
             _ => &[],
         }
     }
-    fn made_align(&self, name: &str) -> Option<u64> {
-        let made = self.made.iter().find(|(made, _)| *made == name.as_bytes());
+    fn made_align(&self, name: &[u8]) -> Option<u64> {
+        let made = self.made.iter().find(|(made, _)| *made == name);
         made.map(|&(_, align)| align)
     }
 }
@@ -79,6 +79,7 @@ pub struct LayoutEnv<'a> {
     pub assignment: Option<&'a [u8]>,
     pub sc: &'a Sections,
     pub dot: u64,
+    pub dot_section: Option<usize>,
     pub syms: &'a FxHashMap<Vec<u8>, u64>,
     /// The section each of `syms` is relative to, as ld assigned it.
     pub sym_sections: &'a FxHashMap<Vec<u8>, SymbolSection>,
@@ -100,7 +101,7 @@ pub struct LayoutEnv<'a> {
     /// `DATA_SEGMENT_ALIGN` started the data segment; the last pass's length.
     pub relro_end: &'a std::cell::Cell<Option<(u64, u64, u64)>>,
     pub dataseg: &'a std::cell::Cell<Option<(u64, u64)>>,
-    pub prev_relro_len: Option<bald_script_expr::RelroAdjustment>,
+    pub prev_relro_len: Option<bald_script_relro_types::RelroAdjustment>,
     pub headers_size: u64,
     pub page: u64,
     pub empty: &'a EmptySections,
@@ -277,6 +278,10 @@ impl Env for LayoutEnv<'_> {
     fn dot(&self) -> u64 {
         self.dot
     }
+    fn dot_section(&self) -> Option<bald_script_expr::SectionRef> {
+        self.dot_section
+            .map(|i| bald_script_expr::SectionRef::Output(i as u32))
+    }
     fn segment_start(&self, name: &str) -> Option<u64> {
         self.sc.overrides().segment(name)
     }
@@ -375,11 +380,11 @@ impl Env for LayoutEnv<'_> {
             bald_script_expr::SectionRef::Name(name) => self.section(name),
             bald_script_expr::SectionRef::Output(index) => {
                 self.outsecs.get(*index as usize).map(|output| {
-                    match self
-                        .empty
-                        .made_align(&String::from_utf8_lossy(&output.name))
-                    {
-                        Some(align) if output.size == 0 => (output.addr.next_multiple_of(align), 0),
+                    if output.size != 0 {
+                        return (output.addr, output.size);
+                    }
+                    match self.empty.made_align(&output.name) {
+                        Some(align) => (output.addr.next_multiple_of(align), 0),
                         _ => (output.addr, output.size),
                     }
                 })
@@ -388,7 +393,7 @@ impl Env for LayoutEnv<'_> {
     }
     fn section(&self, name: &str) -> Option<(u64, u64)> {
         self.placed_section(name)
-            .map(|o| match self.empty.made_align(name) {
+            .map(|o| match self.empty.made_align(name.as_bytes()) {
                 Some(align) if o.size == 0 => (o.addr.next_multiple_of(align), 0),
                 _ => (o.addr, o.size),
             })
@@ -414,7 +419,7 @@ impl Env for LayoutEnv<'_> {
             // The sections GNU ld's backend makes whether the link needs
             // them or not are there to measure; the others it makes only
             // when needed (`.dynamic`, `.plt`, ...) are not.
-            || self.empty.made_align(name).is_some()
+            || self.empty.made_align(name.as_bytes()).is_some()
     }
     fn section_lma(&self, name: &str) -> Option<u64> {
         self.placed_section(name)
@@ -436,7 +441,7 @@ impl Env for LayoutEnv<'_> {
     fn data_segment_page_size(&self) -> u64 {
         self.dataseg.get().map_or(self.page, |(_, max)| max)
     }
-    fn relro_adjustment(&self) -> Option<bald_script_expr::RelroAdjustment> {
+    fn relro_adjustment(&self) -> Option<bald_script_relro_types::RelroAdjustment> {
         self.prev_relro_len
     }
     fn region(&self, name: &str) -> Option<(u64, u64)> {
@@ -453,7 +458,7 @@ impl Env for LayoutEnv<'_> {
                 .next_section
                 .map(|index| self.outsecs[index].align);
         }
-        let made = self.empty.made_align(name);
+        let made = self.empty.made_align(name.as_bytes());
         self.outsecs
             .iter()
             .find(|o| o.name.as_ref() == name.as_bytes())
@@ -609,7 +614,7 @@ pub struct PassInputs<'a> {
     pub anchors: &'a [i64],
     pub dots: &'a FxHashMap<AssignId, u64>,
     pub previous_sections: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
-    pub previous_relro_len: Option<bald_script_expr::RelroAdjustment>,
+    pub previous_relro_len: Option<bald_script_relro_types::RelroAdjustment>,
     /// The symbols the previous pass assigned, so a name read above the
     /// assignment that defines it has its value, as it does in ld.
     pub previous_symbols: Option<ScriptSymbols<'a>>,
@@ -988,7 +993,7 @@ impl PassInputs<'_> {
         !self.lld
             && matches!(
                 self.previous_relro_len,
-                Some(bald_script_expr::RelroAdjustment::Start(..))
+                Some(bald_script_relro_types::RelroAdjustment::Start(..))
             )
     }
 }

@@ -1,0 +1,120 @@
+use bald_script_expr::eval::{SymbolSection, eval_in};
+use bald_script_expr::{Env, Expr, SectionRef};
+use bald_script_operators::BinOp;
+
+struct Context {
+    lld: bool,
+    base: u64,
+}
+impl Env for Context {
+    fn lld(&self) -> bool {
+        self.lld
+    }
+    fn dot(&self) -> u64 {
+        self.base + 16
+    }
+    fn dot_section(&self) -> Option<SectionRef> {
+        Some(".text".into())
+    }
+    fn symbol(&self, _: &str) -> Option<u64> {
+        Some(self.base)
+    }
+    fn symbol_section(&self, _: &str) -> Option<SectionRef> {
+        Some(".text".into())
+    }
+    fn section(&self, _: &str) -> Option<(u64, u64)> {
+        Some((self.base, 16))
+    }
+    fn headers_size(&self) -> u64 {
+        0
+    }
+    fn max_page_size(&self) -> u64 {
+        0x1000
+    }
+    fn common_page_size(&self) -> u64 {
+        0x1000
+    }
+}
+fn abs(e: Expr) -> Expr {
+    Expr::Absolute(Box::new(e))
+}
+fn sub(a: Expr, b: Expr) -> Expr {
+    Expr::Bin(BinOp::Sub, Box::new(a), Box::new(b))
+}
+
+#[test]
+fn forced_absolute_subtraction_recovers_underlying_section() {
+    for lld in [false, true] {
+        for base in [0x400000, 0x800000] {
+            let env = Context { lld, base };
+            let section = if lld {
+                SymbolSection::Section(".text".into())
+            } else {
+                SymbolSection::Absolute
+            };
+            for lhs in [
+                abs(Expr::Sym("start".into())),
+                abs(abs(Expr::Sym("start".into()))),
+            ] {
+                for rhs in [
+                    Expr::Num(2),
+                    Expr::Sym("start".into()),
+                    abs(Expr::Sym("start".into())),
+                ] {
+                    let expected = if matches!(rhs, Expr::Num(_)) {
+                        base - 2
+                    } else {
+                        0
+                    };
+                    let expression = sub(lhs.clone(), rhs);
+                    assert_eq!(bald_script_expr::eval(&expression, &env).unwrap(), expected);
+                    assert_eq!(
+                        eval_in(&expression, &env, None).unwrap(),
+                        (expected, section.clone())
+                    );
+                    assert_eq!(
+                        eval_in(&abs(expression), &env, None).unwrap(),
+                        (expected, SymbolSection::Absolute)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lld_dot_arithmetic_and_two_section_validation() {
+    let env = Context {
+        lld: true,
+        base: 0x400000,
+    };
+    let section = SymbolSection::Section(".text".into());
+    assert_eq!(
+        eval_in(&sub(Expr::Dot, Expr::Num(2)), &env, None).unwrap(),
+        (0x40000e, section)
+    );
+    assert_eq!(
+        eval_in(&sub(Expr::Sym("start".into()), Expr::Dot), &env, None).unwrap(),
+        (u64::MAX - 15, SymbolSection::Absolute)
+    );
+    for op in [BinOp::Add, BinOp::And, BinOp::Or, BinOp::Xor] {
+        let expression = Expr::Bin(op, Box::new(Expr::Dot), Box::new(Expr::Sym("start".into())));
+        assert!(eval_in(&expression, &env, None).is_err());
+        assert!(bald_script_expr::eval(&expression, &env).is_err());
+    }
+}
+
+#[test]
+fn gnu_data_segment_end_evaluates_operand_before_returning_body_zero() {
+    let env = Context {
+        lld: false,
+        base: 0x400000,
+    };
+    let end = |e| Expr::DataSegmentEnd(Box::new(e));
+    assert_eq!(
+        eval_in(&end(Expr::Dot), &env, Some(".text")).unwrap(),
+        (0, SymbolSection::Absolute)
+    );
+    let invalid = Expr::Bin(BinOp::Div, Box::new(Expr::Num(1)), Box::new(Expr::Num(0)));
+    assert!(eval_in(&end(invalid), &env, Some(".text")).is_err());
+}

@@ -1,13 +1,5 @@
-use bald_script_operators::BinOp;
-
-/// Previous-pass placement of a script's RELRO prefix.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum RelroAdjustment {
-    /// LLD's measured prefix length and alignment.
-    Span(u64, u64),
-    /// GNU's unadjusted base and the chosen replay start.
-    Start(u64, u64),
-}
+use bald_script_operators::{BinOp, ConstantKind};
+use bald_script_relro_types::RelroAdjustment;
 
 /// An expression in a script — addresses, sizes, symbol values.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,12 +50,6 @@ pub enum Expr {
     DataSegmentEnd(Box<Expr>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConstantKind {
-    MaxPageSize,
-    CommonPageSize,
-}
-
 /// A section name from a script, or the identity of an actual output section.
 /// Live output descriptions can share a name without sharing a relocation base.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -97,6 +83,10 @@ pub trait Env {
 
     /// The location counter's current value.
     fn dot(&self) -> u64;
+    /// Relocation base of the location counter, if one has been established.
+    fn dot_section(&self) -> Option<SectionRef> {
+        None
+    }
     /// A symbol's value, if it has one yet.
     fn symbol(&self, name: &str) -> Option<u64>;
     /// The output section a symbol's value is an offset into, or None for an
@@ -213,7 +203,7 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
                 if max.is_power_of_two() {
                     align_up(value, max)
                 } else {
-                    eval::align_n(value, max)
+                    bald_script_operators::align_n(value, max)
                 }
             };
             let base = if env.lld() && !max.is_power_of_two() {

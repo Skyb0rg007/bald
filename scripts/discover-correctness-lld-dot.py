@@ -38,6 +38,7 @@ def symbols(path):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--expect-fixed', action='store_true', help='require metadata and loader fixes')
     parser.add_argument('--bald', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--build-source', help='Source commit used for the supplied binary')
@@ -123,15 +124,15 @@ SECTIONS { . = SIZEOF_HEADERS;
                                'start_returns': 7}
             runtime.append({'expression': expr, **pair})
         assert all(row['agrees'] for row in rows if row['flavor'] == 'ld' or row['inside'])
-        assert all(not row['agrees'] for row in rows if row['flavor'] == 'ld.lld'
+        assert all(row['agrees'] == args.expect_fixed for row in rows if row['flavor'] == 'ld.lld'
                    and not row['inside'] and row['expression'] in expressions[:affected])
         assert all(row['agrees'] for row in rows if row['expression'] in expressions[affected:])
-        assert all(row['reference']['chosen_rebased'] and not row['candidate']['chosen_rebased']
+        assert all(row['reference']['chosen_rebased'] and row['candidate']['chosen_rebased'] == args.expect_fixed
                    for row in runtime[:3])
         assert all(row['reference']['chosen_rebased'] == row['candidate']['chosen_rebased']
                    for row in runtime[3:])
     record = {'source': run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
-              'candidate_build_source': args.build_source,
+              'candidate_build_source': args.build_source, 'expected_fixed': args.expect_fixed,
               'candidate': str(candidate),
               'candidate_sha256': hashlib.sha256(candidate.read_bytes()).hexdigest(),
               'gnu_version': run(['ld', '--version']).stdout.decode().splitlines()[0],

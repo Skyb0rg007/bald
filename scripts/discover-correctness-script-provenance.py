@@ -43,6 +43,7 @@ def main():
     p.add_argument('--bald', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--source-commit', help='revision used to build --bald (defaults to checkout HEAD)')
+    p.add_argument('--expect-fixed', action='store_true', help='require every reference comparison to agree')
     p.add_argument('--family', choices=['dot', 'subtraction', 'dot-builtins'], default='dot')
     args = p.parse_args()
     out = args.out.resolve()
@@ -123,14 +124,14 @@ def main():
                     results[label] = record
                 a, b = (results[k] for k in ['reference', 'candidate'])
                 differs = (a['ok'], a.get('chosen')) != (b['ok'], b.get('chosen'))
-                assert differs == mismatch, (expression, after_data, results)
+                assert differs == (mismatch and not args.expect_fixed), (expression, after_data, results)
                 if args.family in ('subtraction', 'dot-builtins'):
                     assert results['gnu_reference']['ok'] and results['gnu_candidate']['ok']
                     assert results['gnu_reference']['chosen'] == results['gnu_candidate']['chosen'], results
                 cases.append({'expression': expression, 'vma': vma, 'after_data': after_data,
                               'mismatch': differs, 'results': results})
     metadata = {'source_commit': args.source_commit or run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
-                'checkout_commit': run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
+                'expected_fixed': args.expect_fixed, 'checkout_commit': run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
                 'reproducer_sha256': digest(Path(__file__)),
                 'candidate': str(bald), 'candidate_sha256': digest(bald),
                 'reference': str(reference), 'reference_sha256': digest(reference),

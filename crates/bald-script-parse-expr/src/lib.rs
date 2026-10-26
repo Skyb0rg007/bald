@@ -1,7 +1,7 @@
-use bald_script_expr::{Assign, AssignId, ConstEnv, ConstantKind, DataCommandId, Expr, eval};
+use bald_script_expr::{Assign, AssignId, ConstEnv, DataCommandId, Expr, eval};
 use bald_script_file_match::FilePattern;
 use bald_script_fold::fold_constants_for;
-use bald_script_operators::BinOp;
+use bald_script_operators::{BinOp, ConstantKind};
 use bald_script_parse_state::{Parser, Result, section_flag};
 use bald_script_sections::{
     DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
@@ -37,7 +37,6 @@ pub trait ExprParser {
 }
 
 impl<'a> ExprParser for Parser<'a> {
-    /// One statement inside an output section body.
     fn section_body_command(&mut self) -> Result<SecCommand> {
         let save = self.pos;
         let w = self.wild_word()?;
@@ -95,8 +94,6 @@ impl<'a> ExprParser for Parser<'a> {
                     expr,
                 }));
             }
-            // Bytes an output section's body writes; see
-            // `section_body_commands`.
             "ASCIZ" | "LINKER_VERSION" => {
                 return Err(format!("{w} belongs in an output section's body").into());
             }
@@ -106,28 +103,6 @@ impl<'a> ExprParser for Parser<'a> {
                 self.expect(")")?;
                 self.eat(";");
                 return Ok(SecCommand::Fill(fill));
-            }
-            // ld ignores CONSTRUCTORS when the output format has real
-            // sections, which ELF does: `.init_array` is where constructors
-            // live. Refusing it would reject scripts ld accepts.
-            "CONSTRUCTORS" => {
-                self.eat(";");
-                return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
-            }
-            // ld's own scripts write `SORT(CONSTRUCTORS)`: the same keyword,
-            // not a file to load.
-            "SORT" | "SORT_BY_NAME"
-                if self.eat("(") && self.eat("CONSTRUCTORS") && self.eat(")") =>
-            {
-                self.eat(";");
-                return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
-            }
-            // An a.out construct: a symbol per input file, which GNU ld's
-            // ELF output leaves out of `.symtab` (the assembler's STT_FILE
-            // symbols say the same). Nothing to place.
-            "CREATE_OBJECT_SYMBOLS" => {
-                self.eat(";");
-                return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
             }
             _ => {}
         }
@@ -141,11 +116,34 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(SecCommand::Input(self.input_item()?))
     }
 
-    /// One statement inside an output section body, which may stand for
-    /// several commands.
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
         let save = self.pos;
         match self.wild_word()?.as_str() {
+            // ELF ignores these commands; they must not replace an active FILL.
+            "CONSTRUCTORS" | "CREATE_OBJECT_SYMBOLS" => {
+                self.eat(";");
+            }
+            "SORT" | "SORT_BY_NAME"
+                if self.eat("(") && self.eat("CONSTRUCTORS") && self.eat(")") =>
+            {
+                self.eat(";");
+            }
+            // LLD ignores tokens through the first closing parenthesis.
+            "SQUAD" if self.st.lld => {
+                self.expect("(")?;
+                while !self.eat(")") {
+                    match self.peek() {
+                        Some(b'"') => {
+                            self.quoted_bytes()?;
+                        }
+                        Some(_) => self.pos += 1,
+                        None => {
+                            self.expect(")")?;
+                        }
+                    }
+                }
+                self.eat(";");
+            }
             "ASCIZ" => {
                 let text = self.word()?;
                 self.eat(";");
@@ -175,7 +173,6 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(())
     }
 
-    /// One BYTE command per byte, each with its own place in document order.
     fn string_bytes(&mut self, bytes: &[u8], out: &mut Vec<SecCommand>) {
         for &b in bytes {
             let id = self.st.next_data_id;
@@ -336,8 +333,6 @@ impl<'a> ExprParser for Parser<'a> {
         }
     }
 
-    // --- Assignments and calls -------------------------------------------
-
     /// Parse the `= expr;` half of an assignment. Returns None (leaving the
     /// cursor where it was) when what follows is not an assignment operator,
     /// which is how an output section description is told from a symbol.
@@ -474,8 +469,6 @@ impl<'a> ExprParser for Parser<'a> {
         self.expect(")")?;
         Ok((e, msg))
     }
-
-    // --- Expressions ------------------------------------------------------
 
     fn expr(&mut self) -> Result<Expr> {
         let mut c = self.binary(0)?;
@@ -648,13 +641,14 @@ impl<'a> ExprParser for Parser<'a> {
             return Ok(Expr::Dot);
         }
         if self.peek() != Some(b'(') {
-            if self.st.lld
-                && name.len() > 1
-                && matches!(name.as_bytes().last(), Some(b'h' | b'H'))
+            if name.len() > 1
+                && (matches!(name.as_bytes().last(), Some(b'h' | b'H'))
+                    || !self.st.lld && matches!(name.as_bytes().last(), Some(b'x' | b'X')))
                 && name.as_bytes()[..name.len() - 1]
                     .iter()
                     .all(u8::is_ascii_hexdigit)
-                && let Some((value, _)) = bald_script_number::scan_for(name.as_bytes(), true)?
+                && let Some((value, _)) =
+                    bald_script_number::scan_for(name.as_bytes(), self.st.lld)?
             {
                 return Ok(Expr::Num(value));
             }
@@ -681,8 +675,7 @@ impl<'a> ExprParser for Parser<'a> {
                 self.expect(")")?;
                 Ok(e)
             }
-            "ADDR" | "LOADADDR" | "SIZEOF" | "ALIGNOF" | "DEFINED" | "ORIGIN" | "LENGTH"
-            | "org" | "len" => {
+            "ADDR" | "LOADADDR" | "SIZEOF" | "ALIGNOF" | "DEFINED" | "ORIGIN" | "LENGTH" => {
                 self.expect("(")?;
                 let arg = if name == "DEFINED" {
                     self.ident()?
@@ -695,18 +688,20 @@ impl<'a> ExprParser for Parser<'a> {
                     "LOADADDR" => Expr::LoadAddr(arg),
                     "SIZEOF" => Expr::SizeOf(arg),
                     "ALIGNOF" => Expr::AlignOf(arg),
-                    "ORIGIN" | "org" => Expr::Origin(arg),
-                    "LENGTH" | "len" => Expr::Length(arg),
+                    "ORIGIN" => Expr::Origin(arg),
+                    "LENGTH" => Expr::Length(arg),
                     _ => Expr::Defined(arg),
                 })
             }
             "ABSOLUTE" => Ok(Expr::Absolute(Box::new(self.paren_expr()?))),
-            // `BLOCK(n)` is an old spelling of `ALIGN(n)`. `NEXT(n)` is the
-            // same rounding, and ld's result is an absolute number.
-            "BLOCK" => Ok(Expr::Align(None, Box::new(self.paren_expr()?))),
-            "NEXT" => Ok(Expr::Absolute(Box::new(Expr::Align(
+            // GNU NEXT converts its alignment operand to an absolute address.
+            "BLOCK" if !self.st.lld => Ok(Expr::Align(None, Box::new(self.paren_expr()?))),
+            "NEXT" if !self.st.lld => Ok(Expr::Absolute(Box::new(Expr::Align(
                 None,
-                Box::new(self.paren_expr()?),
+                Box::new(match self.paren_expr()? {
+                    a @ (Expr::Num(_) | Expr::Absolute(_)) => a,
+                    a => Expr::Absolute(Box::new(a)),
+                }),
             )))),
             "LOG2CEIL" => Ok(Expr::Log2Ceil(Box::new(self.paren_expr()?))),
             "MAX" | "MIN" => {
@@ -746,6 +741,12 @@ impl<'a> ExprParser for Parser<'a> {
                 } else {
                     Expr::DataSegmentRelroEnd(Box::new(a), Box::new(b))
                 })
+            }
+            "DATA_SEGMENT_END" if self.st.lld => {
+                self.expect("(")?;
+                self.expect(".")?;
+                self.expect(")")?;
+                Ok(Expr::DataSegmentEnd(Box::new(Expr::Dot)))
             }
             "DATA_SEGMENT_END" => Ok(Expr::DataSegmentEnd(Box::new(self.paren_expr()?))),
             _ => {

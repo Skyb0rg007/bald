@@ -133,7 +133,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub aux_hash: &'a mut u64,
     pub aux_files: &'a mut Vec<PathBuf>,
     pub targets: &'a mut Vec<String>,
-    pub output: &'a mut Option<String>,
+    pub output: &'a mut Option<PathBuf>,
     pub startup: &'a mut Option<String>,
     pub externs: &'a mut Vec<String>,
     pub force_common: &'a mut bool,

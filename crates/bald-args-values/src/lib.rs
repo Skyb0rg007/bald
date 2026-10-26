@@ -849,7 +849,13 @@ fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'))
                 && !val.starts_with(|c: char| c.is_ascii_digit())
-                && !matches!(val, "." | "SIZEOF_HEADERS") =>
+                && !matches!(val, "." | "SIZEOF_HEADERS")
+                && !(val.len() > 1
+                    && (matches!(val.as_bytes().last(), Some(b'h' | b'H'))
+                        || !lld && matches!(val.as_bytes().last(), Some(b'x' | b'X')))
+                    && val.as_bytes()[..val.len() - 1]
+                        .iter()
+                        .all(u8::is_ascii_hexdigit)) =>
         {
             DefsymRhs::Alias(val.to_string())
         }

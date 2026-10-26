@@ -76,7 +76,7 @@ impl<'a> TopParser for Parser<'a> {
                 // `OUTPUT("name")`: where to write, when -o did not say.
                 "OUTPUT" => {
                     self.expect("(")?;
-                    acc.script.output.get_or_insert(self.word()?);
+                    acc.script.output.get_or_insert(self.file_word()?);
                     self.expect(")")?;
                 }
                 // `STARTUP(file)`: an input, and the FIRST one.
@@ -98,8 +98,7 @@ impl<'a> TopParser for Parser<'a> {
                     self.eat(";");
                 }
                 "LD_FEATURE" => {
-                    parse_ld_feature(self)?;
-                    acc.sane_expr = true;
+                    acc.sane_expr |= parse_ld_feature(self)?;
                 }
                 // The opposite: leave them for whoever loads the library.
                 "INHIBIT_COMMON_ALLOCATION" => {
@@ -716,17 +715,19 @@ fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>> {
 
 // LD_FEATURE("SANE_EXPR") makes ld treat numbers outside output sections as
 // plain numbers rather than absolute addresses; ld knows no other feature.
-fn parse_ld_feature(parser: &mut Parser<'_>) -> Result<()> {
+fn parse_ld_feature(parser: &mut Parser<'_>) -> Result<bool> {
     parser.expect("(")?;
     let text = parser.word()?;
     parser.expect(")")?;
     parser.eat(";");
+    let mut requested = false;
     for feature in text.split([',', ' ']).filter(|f| !f.is_empty()) {
         if feature != "SANE_EXPR" {
             return Err(format!("LD_FEATURE: unknown feature `{feature}`").into());
         }
+        requested = true;
     }
-    Ok(())
+    Ok(requested)
 }
 
 // The output format the script expects. bald takes the real one from the
@@ -980,6 +981,7 @@ fn parse_top_assignment(
     command_start: usize,
     command: &str,
 ) -> Result<()> {
+    let command = &command[..command.floor_char_boundary(80.min(command.len()))];
     parser.pos = command_start;
     let name = parser
         .optional_statement_name()?
