@@ -608,6 +608,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         dynamic_undefined_weak: args.elf.linking.z_flags.symbols.dynamic_undefined_weak,
     };
     let script = ScriptOptions {
+        no_cross_refs: !args.elf.linking.no_cross_refs.is_empty(),
         early_defined,
         orphan_handling: args.elf.linking.orphan_handling,
         section_start: &args.elf.layout.section_start,

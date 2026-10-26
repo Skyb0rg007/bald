@@ -563,7 +563,7 @@ pub fn patch_output_mode(
                 // large copy. Bounds/proofs and transaction staging precede
                 // this optional advice; older kernels use ordinary faults.
                 #[cfg(target_os = "linux")]
-                if output.len() >= 4 << 20 {
+                if output.len() >= bald_input_patch_bytes::MAP_ABOVE_BYTES {
                     let _ = map.advise_range(
                         memmap2::Advice::PopulateWrite,
                         output.start,

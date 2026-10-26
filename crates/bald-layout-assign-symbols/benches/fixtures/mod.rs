@@ -25,6 +25,7 @@ pub fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resol
         original_script_defs: FxHashMap::default(),
         undefined_assigned: Vec::new(),
         script_sections: None,
+        crossref_sections: None,
     }
 }
 

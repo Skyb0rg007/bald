@@ -48,7 +48,6 @@ pub fn canonical_plts(
         _ => FxHashMap::default(),
     }
 }
-
 /// Targets on which an executable's PLT entry is its function's address
 /// only when canonical (ppc64's never are).
 pub fn plain_plts(arch: Arch) -> bool {
@@ -61,7 +60,6 @@ pub fn plain_plts(arch: Arch) -> bool {
         || arch.is_arm()
         || arch.is_sh4()
 }
-
 /// Build the per-global flag array used by relocation scanning.
 pub fn build_global_flags(
     files: &[FileRef],
@@ -142,7 +140,6 @@ pub fn build_global_flags(
         })
         .collect()
 }
-
 /// A walk over globals reads each section definition's input symbol behind
 /// its object's (scattered) symbol-table field: fetch that field 24 globals
 /// ahead and, once it is cached, the symbol 12 ahead.
@@ -161,7 +158,6 @@ fn prefetch_definition(files: &[FileRef], globals: &[bald_resolve_types::Global]
         bald_parallel_write::prefetch_read(symbol);
     }
 }
-
 /// Did a script assign this linker-defined global a value that does not
 /// move with the image?
 fn absolute_assigned(resolution: &Resolution, global: usize) -> bool {
@@ -474,7 +470,8 @@ fn mapped_global(
 /// reference `.to`. An overlay is the reason the command exists — only one
 /// member is resident, so a call into another lands on whatever is loaded
 /// there instead. The check is a walk over the relocations of the sections
-/// named, and runs only for a link whose script asked for it.
+/// named, and runs only for a link whose script asked for it. Script targets
+/// use evaluator ownership, including ABSOLUTE, rather than address ranges.
 pub fn check_no_cross_refs<'link, 'names>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
@@ -504,22 +501,26 @@ pub fn check_no_cross_refs<'link, 'names>(
                 }
                 for rela in obj.relas_for(shndx)? {
                     let si = SymbolId::from_u32(rela.sym()).index();
-                    // Where the target lives: a global's definition, or the
-                    // local symbol's own section.
-                    let target = match mapped_global(file_globals, obj.first_global, si) {
+                    let target = |file: usize, sym| {
+                        files[file]
+                            .sym_real_section(sym)
+                            .and_then(|s| placements[file].get(s.index()))
+                            .and_then(|p| p.out_sec.output_section())
+                    };
+                    let target_section = match mapped_global(file_globals, obj.first_global, si) {
                         Some(g) => match resolution.globals[g.index()].def {
-                            Definition::Section(r) => files[r.file.index()]
-                                .sym_real_section(r.sym.index())
-                                .and_then(|s| placements[r.file.index()].get(s.index())),
+                            Definition::Section(r) => target(r.file.index(), r.sym.index()),
+                            Definition::LinkerDefined => resolution
+                                .crossref_sections
+                                .as_deref()
+                                .and_then(|sections| sections.get(&g))
+                                .filter(|&&s| s != bald_resolve_types::SCRIPT_ABSOLUTE)
+                                .map(|&s| OutputSectionId::from_u32(s)),
                             _ => None,
                         },
-                        None => obj
-                            .sym_real_section(si)
-                            .and_then(|s| placements[fi].get(s.index())),
+                        None => target(fi, si),
                     };
-                    let Some(target_section) =
-                        target.and_then(|target| target.out_sec.output_section())
-                    else {
+                    let Some(target_section) = target_section else {
                         continue;
                     };
                     let Some(to) = member(target_section) else {

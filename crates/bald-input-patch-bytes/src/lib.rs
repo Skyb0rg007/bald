@@ -2,6 +2,9 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+/// Above the largest ordinary owned-input cutoff, keep proved candidates mapped.
+pub const MAP_ABOVE_BYTES: usize = 256 << 10;
+
 pub struct View {
     owner: Arc<InputBytes>,
     range: Range<usize>,
@@ -88,7 +91,7 @@ impl InputBytes {
         let observed = observed.or_else(|| {
             bald_input_cache_io::stat_path(std::path::Path::new(path)).map(|(_, id)| id)
         })?;
-        if observed.size > 4 << 20 {
+        if observed.size > MAP_ABOVE_BYTES as u64 {
             Self::map(path, Some(observed), limit)
         } else {
             let (data, time) =

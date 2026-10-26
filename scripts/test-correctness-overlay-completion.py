@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Reference/native/fresh-retained qualification for F318-R3/F322/F327."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+from reference_lld import reference_lld
+import runpy
+cases = runpy.run_path(str(Path(__file__).with_name("discover-correctness-overlay-contracts.py")))["cases"]
+
+ap = argparse.ArgumentParser(description=__doc__)
+ap.add_argument('--bald', required=True, type=Path)
+ap.add_argument('--output', type=Path)
+ap.add_argument('--elf32', action='store_true', help='Decode symbols instead of executing IA32 outputs')
+a = ap.parse_args()
+report = []
+link_flags = ['-m', 'elf_i386'] if a.elf32 else []
+compile_flags = ['-target', 'i386-linux-gnu'] if a.elf32 else []
+
+def assembly_for_target(text):
+    if a.elf32:
+        for old, new in [('%rax', '%eax'), ('%edi', '%ebx'), ('mov $60,%eax', 'mov $1,%eax'), ('syscall', 'int $0x80')]:
+            text = text.replace(old, new)
+    return text
+
+def execution(path, cwd):
+    return None if a.elf32 else run([path], cwd).returncode
+
+def run(argv, cwd, cache='off'):
+    return subprocess.run(list(map(str, argv)), cwd=cwd, capture_output=True, timeout=30,
+                          env=dict(os.environ, BALD_CACHE=str(cache)))
+
+def symbols(path):
+    p = run(['readelf', '-sW', path], path.parent)
+    assert p.returncode == 0, p.stderr
+    return {m[2]: int(m[1], 16) for line in p.stdout.decode().splitlines()
+            if (m := re.match(r'\s*\d+:\s+([0-9a-f]+)\s+.*\s(\S+)$', line))
+            and (m[2].startswith('__load_') or m[2] in ('marker', 'check', 'after'))}
+
+with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory:
+    work = Path(directory)
+    for name in ('ld', 'ld.lld'):
+        (work / name).symlink_to(a.bald.resolve())
+    all_cases = list(cases('grammar')) + list(cases('symbols'))
+    base = '.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n'
+    overlay = 'OVERLAY 0x500000 : AT(0x600000) { .one { BYTE(1) } .two { BYTE(2) } }'
+    for symbol in ('__load_start_one', '__load_stop_one', '__load_start_two', '__load_stop_two'):
+        strong = (f'.globl _start\n.text\n_start: mov ${symbol},%eax; '
+                  'mov $60,%eax; mov $7,%edi; syscall\n')
+        all_cases.append(('strong-object-' + symbol, strong, overlay, ''))
+        all_cases.append(('object-definition-' + symbol,
+                          base + f'.globl {symbol}\n.set {symbol},0x1234\n', overlay,
+                          f'check = {symbol};'))
+    all_cases.append(('sanitized-collision', base,
+                      'OVERLAY 0x500000 : AT(0x600000) { .o.ne { BYTE(1) } .one { BYTE(2) } }',
+                      'check = __load_start_one;'))
+    all_cases += [('empty-dot', '.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n',
+                   'OVERLAY 0x500000 : AT(0x900000) {}', 'marker = .; .after : { BYTE(11) }')]
+    for label, assembly, overlay, suffix in all_cases:
+        (work / 'entry.s').write_text(assembly_for_target(assembly))
+        p = run(['clang', *compile_flags, '-c', 'entry.s', '-o', 'entry.o'], work)
+        assert p.returncode == 0, p.stderr
+        content = 'SECTIONS { .text 0x400000 : { *(.text) } ' + overlay + ' ' + suffix + ' }\n'
+        for route in ('direct', 'include'):
+            (work / 'child.ld').write_text(content)
+            (work / 'layout.ld').write_text(content if route == 'direct' else 'INCLUDE child.ld\n')
+            for dialect, reference in [('gnu', '/usr/bin/ld'), ('lld', reference_lld('ld.lld'))]:
+                records = []
+                for side, linker in [('reference', reference), ('candidate', work / ('ld' if dialect == 'gnu' else 'ld.lld'))]:
+                    out = work / side
+                    out.unlink(missing_ok=True)
+                    p = run([linker, *link_flags, '-T', 'layout.ld', 'entry.o', '-o', out], work)
+                    record = {'ok': p.returncode == 0}
+                    if p.returncode == 0:
+                        record.update(exit=execution(out, work), symbols=symbols(out))
+                    else:
+                        assert not out.exists(), (label, dialect, side, p.stderr)
+                    records.append(record)
+                assert records[0] == records[1], (label, route, dialect, records)
+                report.append(dict(case=label, route=route, dialect=dialect, result=records[1]))
+    # Warm/fresh links after grammar, group shape and symbol-use edits at one pathname.
+    for dialect in ('gnu', 'lld'):
+        linker = work / ('ld' if dialect == 'gnu' else 'ld.lld')
+        (work / 'entry.s').write_text(assembly_for_target('.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n'))
+        assert run(['clang', *compile_flags, '-c', 'entry.s', '-o', 'entry.o'], work).returncode == 0
+        for overlay in ('OVERLAY 0x500000 : {}', 'OVERLAY 0x600000 : AT(0x900000) {}',
+                        'OVERLAY 0x600000 : { .one { BYTE(4) } }', 'OVERLAY 0x500000 : {}'):
+            (work / 'layout.ld').write_text('SECTIONS { .text 0x400000 : { *(.text) } ' + overlay + ' after = .; }')
+            for mode in ('warm', 'fresh'):
+                out = work / mode
+                if mode == 'fresh':
+                    out.unlink(missing_ok=True)
+                p = run([linker, *link_flags, '--incremental', '-T', 'layout.ld', 'entry.o', '-o', out], work,
+                        work / 'cache' if mode == 'warm' else 'off')
+                assert p.returncode == 0, (dialect, mode, p.stderr)
+                assert execution(out, work) == (None if a.elf32 else 7)
+            assert (work / 'warm').read_bytes() == (work / 'fresh').read_bytes(), (dialect, overlay)
+print(f'{len(report)} reference/native pairs and 8 retained/fresh edits passed')
+if a.output:
+    a.output.parent.mkdir(parents=True, exist_ok=True)
+    a.output.write_text(json.dumps(report, indent=2) + '\n')

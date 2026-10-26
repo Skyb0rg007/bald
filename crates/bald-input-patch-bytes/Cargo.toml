@@ -12,5 +12,8 @@ bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-name = { path = "../bald-input-name" }
 memmap2.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true
