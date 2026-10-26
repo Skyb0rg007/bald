@@ -5,8 +5,6 @@ use bald_output_gdb_units::DebugSections;
 use bald_relink_reuse::{Key, Session};
 use std::sync::Arc;
 pub enum Payload<'a> {
-    /// Transient DIE-discovered names cannot outlive their owning supplement.
-    Owned(Vec<u8>),
     Fresh(Index<'a>),
     Record(Index<'a>, Arc<Session>, [u8; 16], bool),
     Retained(Arc<[u8]>, Arc<Session>, bool),
@@ -14,7 +12,6 @@ pub enum Payload<'a> {
 impl Payload<'_> {
     pub fn len(&self) -> usize {
         match self {
-            Self::Owned(bytes) => bytes.len(),
             Self::Fresh(index) | Self::Record(index, ..) => index.len(),
             Self::Retained(bytes, ..) => bytes.len(),
         }
@@ -24,7 +21,6 @@ impl Payload<'_> {
     }
     pub fn write(self, output: &mut [u8]) {
         match self {
-            Self::Owned(bytes) => output.copy_from_slice(&bytes),
             Self::Fresh(index) => index.write(output),
             Self::Record(index, session, key, stats) => {
                 index.write(output);
@@ -44,14 +40,9 @@ impl Payload<'_> {
         }
     }
     pub fn into_vec(self) -> Vec<u8> {
-        match self {
-            Self::Owned(bytes) => bytes,
-            other => {
-                let mut output = vec![0; other.len()];
-                other.write(&mut output);
-                output
-            }
-        }
+        let mut output = vec![0; self.len()];
+        self.write(&mut output);
+        output
     }
 }
 pub fn prepare<'a>(
