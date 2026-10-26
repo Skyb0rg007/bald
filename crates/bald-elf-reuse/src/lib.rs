@@ -78,7 +78,7 @@ impl Reuse {
         if relas.is_empty() && !matches!(output_name, b".init_array" | b".fini_array") {
             return None;
         }
-        // Copying the current source and applying a few absolute words costs
+        // Copying the current source and applying absolute words costs
         // less than proving, looking up and publishing their cached values.
         if cheap::absolute_data(job, layout) {
             return None;
