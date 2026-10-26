@@ -31,6 +31,13 @@ def scenarios(mode, route):
     yield 'empty-overlay', [p + s for s in ['0x600000 : AT(0x800000) {} marker = .; /DISCARD/ : { *(.probe .ov1 .ov2) } }', '0x600000 : AT(0x800000) { ; } marker = .; /DISCARD/ : { *(.probe .ov1 .ov2) } }', '0x700000 : AT(0x900000) {} marker = .; /DISCARD/ : { *(.probe .ov1 .ov2) } }', '0x600000 : AT(0x800000) {} marker = .; /DISCARD/ : { *(.probe .ov1 .ov2) } }']], []
     p = ordinary + '.probe 0x500000 : { *(.probe) } /DISCARD/ : { *(.ov1 .ov2) } }'
     yield 'nocross-tokens', [r + p for r in ['NOCROSSREFS(.missing .target) ', 'NOCROSSREFS(.text .target) ', 'NOCROSSREFS_TO(.text .target) ', 'NOCROSSREFS(.missing .target) ']], ['.target']
+    p = ordinary + 'OVERLAY 0x600000 : '
+    tail = ' { .one.a { *(.ov1) } .onea { *(.ov2) } } /DISCARD/ : { *(.probe) } '
+    expected = '0x800003' if mode == 'gnu' else '0'
+    initial = p + 'AT(0x800000)' + tail + ' expected = ' + expected + '; }'
+    invalid = p + 'AT(0x800000) AT(0x900000)' + tail + ' expected = 0; }'
+    changed = p + 'AT(0x800000)' + tail + ' PROVIDE(__load_start_onea = 0x1234); expected = 0x1234; }'
+    yield 'overlay-symbols', [initial, invalid, changed, initial], ['.one.a', '.onea']
 
 
 def main():
@@ -67,6 +74,16 @@ def main():
             for mode, ref in refs.items():
                 for route in a.routes:
                     for scenario, scripts, selected in scenarios(mode, route):
+                        scenario_assembly = assembly
+                        if scenario == 'overlay-symbols':
+                            register, result_register = ('%rax', '%edi') if bits == 64 else ('%eax', '%ebx')
+                            consume = ('mov $__load_start_onea,'+register+';cmp $expected,'+register+
+                                       ';jne failed;mov $7,'+result_register+';jmp finish;failed:mov $99,'+
+                                       result_register+';finish:'+('mov $60,%eax;syscall' if bits == 64 else 'mov $1,%eax;int $0x80'))
+                            scenario_assembly = assembly.replace(exit_code, consume).replace('.globl _start', '.weak __load_start_onea\n.globl _start')
+                        (work/'entry.s').write_text(scenario_assembly)
+                        built = run(['clang', '-m'+str(bits), '-c', 'entry.s', '-o', 'entry.o'])
+                        assert built['status'] == 0, built
                         cached = work/'retained'
                         cached.unlink(missing_ok=True)
                         cache = str(work/('cache-'+str(bits)+'-'+mode+'-'+route+'-'+scenario))
@@ -78,7 +95,7 @@ def main():
                             common += ['layout.ld'] if route == 'positional' else ['-T', 'layout.ld']
                             common += ['entry.o', '-o']
                             row = dict(bits=bits, mode=mode, route=route, scenario=scenario, step=step,
-                                       script=script, assembly=assembly)
+                                       script=script, assembly=scenario_assembly)
                             previous = cached.read_bytes() if cached.exists() else None
                             valid = None
                             for label, exe in [('reference', ref), ('fresh', links[mode]), ('retained', links[mode])]:
