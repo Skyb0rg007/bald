@@ -8,11 +8,18 @@ use std::num::NonZeroU32;
 #[test]
 fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
     for partial in [false, true] {
-        for (orphans, info) in [(false, false), (true, false), (false, true)] {
+        for (orphans, info, tls) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
             let text = format!(
                 "MEMORY {{ FLASH : ORIGIN = ALIGN(4096), LENGTH = ALIGN(16) + 64 RAM : ORIGIN = 0x400000, LENGTH = 0x1000000 }} SECTIONS {{ .text 0x400000 : {{ *(.text) }} >RAM .query 0x401000 : {{ QUAD(ORIGIN(FLASH)); }} >RAM . = 0x509123; {} }} late_origin = ORIGIN(FLASH);",
                 if info {
                     ".note 0x880123 (INFO) : { BYTE(7) }"
+                } else if tls {
+                    ".tbss 0x880123 : { *(.tbss) } >RAM"
                 } else {
                     ""
                 }
@@ -30,6 +37,8 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                 ]
             } else if info {
                 &[(b".text", 12, 6), (b".query", 8, 2), (b".note", 1, 0)]
+            } else if tls {
+                &[(b".text", 12, 6), (b".query", 8, 2), (b".tbss", 1, 0x403)]
             } else {
                 &[(b".text", 12, 6), (b".query", 8, 2)]
             };
@@ -42,7 +51,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                     OutputSection {
                         name: name.to_vec().into_boxed_slice(),
                         flags,
-                        sh_type: 1,
+                        sh_type: if name == b".tbss" { 8 } else { 1 },
                         script_command: command.and_then(|n| NonZeroU32::new(n as u32 + 1)),
                         align: 1,
                         size,
@@ -111,7 +120,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
             assert_eq!(
                 result.replayed.empty.memory_cursor,
                 Some(expected),
-                "partial={partial}, orphans={orphans}, info={info}"
+                "partial={partial}, orphans={orphans}, info={info}, tls={tls}"
             );
             assert_eq!(result.symbols[b"late_origin".as_slice()], 0x50a000);
         }

@@ -73,14 +73,14 @@ def main():
               'harness_sha256': digest(__file__), 'source_oracle_sha256': digest(oracle),
               'reference': {'path': str(reference), 'sha256': digest(reference)},
               'elf32_execution': {'path': str(args.qemu_i386), 'sha256': digest(args.qemu_i386)},
-              'expected_rows': 64, 'rows': []}
+              'expected_rows': 80, 'rows': []}
     for bits in [32, 64]:
         for item in examples:
             additions = [('original', False)]
             if item['shape'] == 'forward-dot':
                 additions.append(('no-empty-alloc-orphans', True))
             if item['shape'] == 'ordinary':
-                additions.append(('nonalloc-tail', True))
+                additions.extend([('nonalloc-tail', True), ('tbss-tail', True), ('tbss-forward-tail', True)])
             for variant, clean, early in [(variant, clean, early) for variant, clean in additions for early in [False, True]]:
                 script = item['script']
                 if not early:
@@ -88,11 +88,17 @@ def main():
                     assert 'early PT_NULL' not in script
                 if variant == 'nonalloc-tail':
                     script = script.replace('} late_origin', '.note 0x880123 (INFO) : { BYTE(7) } } late_origin')
+                if variant.startswith('tbss-'):
+                    tail = '. = 0x509123; ' if variant == 'tbss-forward-tail' else ''
+                    script = script.replace('} late_origin', tail + '.tbss 0x880123 : { *(.tbss) } >RAM } late_origin')
+                    script = script.replace('end_cursor = .;', 'end_cursor = ABSOLUTE(.);')
                 label = f"{bits}-{item['shape']}-{variant}-{'partial' if item['partial'] else 'full'}-{'early' if early else 'late-only'}"
                 work = args.work / label
                 work.mkdir()
                 code = 'mov $7,%ebx; mov $1,%eax; int $0x80' if bits == 32 else 'mov $7,%edi; mov $60,%eax; syscall'
                 assembly = '.globl _start\n.text\n_start: ' + code + '\n'
+                if variant.startswith('tbss-'):
+                    assembly += '.section .tbss,"awT",@nobits\n.space 1\n'
                 if item['shape'] == 'orphan':
                     assembly += '.section .orphan,"a"\n.balign 4096\n.byte 0x5a\n.space 4096\n.byte 0x6b\n'
                 (work / 'entry.s').write_text(assembly)

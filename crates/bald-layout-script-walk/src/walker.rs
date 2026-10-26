@@ -197,12 +197,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 } else {
                     self.place_section(index, command)?;
                 }
-                if self.inputs.resumes_counter(index, self.outsecs) {
-                    if self.inputs.lld {
-                        self.dot = before;
-                    } else {
-                        self.section_resume = Some(before);
-                    }
+                let resumes = self.inputs.resumes_counter(index, self.outsecs);
+                if self.inputs.lld && (resumes || is_tbss(&self.outsecs[index])) {
+                    self.dot = before;
+                } else if resumes {
+                    self.section_resume = Some(before);
                 }
                 self.note_section(index);
                 Ok(())
