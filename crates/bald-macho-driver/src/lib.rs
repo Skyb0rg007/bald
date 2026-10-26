@@ -158,6 +158,10 @@ fn link_inner(
     // LLD's LTO options are checked whether or not an input is bitcode.
     let lto = bald_macho_driver_lto::settings::settings(macho_args)?.adapter;
     let (index_only, emit_llvm) = (lto.index_only, lto.emit_llvm);
+    bald_macho_driver_load::enable_copy_hashes(
+        input_context,
+        !relocatable && !incremental && icf == IcfArg::None && !index_only && !emit_llvm,
+    );
     // Null-link proofs cover the image, not LTO side files or full-link diagnostics.
     if macho_args.object_path_lto.is_none()
         && !index_only
@@ -599,6 +603,7 @@ fn link_inner(
         )),
         other => other.map(str::to_string),
     };
+    bald_macho_driver_load::attach_signature_reuse(input_context, &mut objects);
     // Open before linking so segment emission overlaps symbol-table construction.
     // Rollback removes the staged image and may restore the previous output.
     #[cfg(unix)]
@@ -772,6 +777,7 @@ fn link_inner(
         Some(pool) => pool.install(run),
         None => run(),
     }?;
+    bald_macho_driver_load::report_copy_hashes(input_context, stats);
     if let Some(reuse) = &options.replan {
         reuse.save();
         if stats {
@@ -802,7 +808,7 @@ fn link_inner(
             output,
             map,
             output_transaction,
-        );
+        )?;
     }
     if let Some(source) = patch {
         let direct = bald_macho_patch::record::direct_positions(

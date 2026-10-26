@@ -1,5 +1,5 @@
 //! Frontend-specific section sort grammar and composed stable ordering.
-use bald_script_sections::{FileSort, SortKind};
+use bald_script_sections::{FileSort, SectionOrder, SortKind};
 use std::cmp::Ordering;
 
 // LLD: Default, None, Name, Alignment, Priority, Reverse, packed outer/inner.
@@ -17,11 +17,17 @@ pub fn section(chain: &[String], lld: bool) -> Result<SortKind, String> {
         .collect();
     if lld {
         return match keys.as_slice() {
-            [1] | [1, _] => Ok(SortKind::None),
+            [1] => Ok(SortKind::None),
             [2] => Ok(SortKind::ByName),
             [3] => Ok(SortKind::ByAlignment),
-            [outer] => Ok(SortKind::Composed(*outer)),
-            [outer, inner] => Ok(SortKind::Composed(*outer | (*inner << 3))),
+            [outer] => Ok(SortKind::Lld {
+                outer: operation(*outer),
+                inner: None,
+            }),
+            [outer, inner] => Ok(SortKind::Lld {
+                outer: operation(*outer),
+                inner: Some(operation(*inner)),
+            }),
             _ => Err("LLD section sorting permits at most two wrappers".into()),
         };
     }
@@ -34,9 +40,9 @@ pub fn section(chain: &[String], lld: bool) -> Result<SortKind, String> {
         [3, 2] => SortKind::ByAlignmentThenName,
         [5] | [5, 2] | [2, 5] | [2, 2, 5] => SortKind::ByNameReverse,
         [5, 4] | [4, 5] => SortKind::ByInitPriorityReverse,
-        [3, 5] | [3, 3, 5] => SortKind::Composed(66),
-        [2, 3, 5] => SortKind::Composed(64),
-        [3, 2, 5] => SortKind::Composed(65),
+        [3, 5] | [3, 3, 5] => SortKind::ByAlignmentWithReverse,
+        [2, 3, 5] => SortKind::ByNameReverseThenAlignment,
+        [3, 2, 5] => SortKind::ByAlignmentThenNameReverse,
         _ => {
             return Err(format!(
                 "`{}(...)` is not a sort ld accepts",
@@ -65,14 +71,27 @@ pub fn file(chain: &[String]) -> Result<FileSort, String> {
 
 /// Preserve original encounter order (or reverse it) when stable keys tie.
 pub fn tie(kind: SortKind, order: Ordering) -> Ordering {
-    let SortKind::Composed(code) = kind else {
-        return order;
+    let reverse = match kind {
+        SortKind::Composed(code) => {
+            let (outer, inner) = (code & 7, (code >> 3) & 7);
+            code < 64 && outer != 1 && ((outer == 5) != (inner == 5))
+        }
+        SortKind::Lld { outer, inner } => {
+            outer != SectionOrder::None
+                && ((outer == SectionOrder::Reverse) != (inner == Some(SectionOrder::Reverse)))
+        }
+        _ => false,
     };
-    let (outer, inner) = (code & 7, (code >> 3) & 7);
-    if code < 64 && outer != 1 && ((outer == 5) != (inner == 5)) {
-        order.reverse()
-    } else {
-        order
+    if reverse { order.reverse() } else { order }
+}
+
+fn operation(code: u8) -> SectionOrder {
+    match code {
+        2 => SectionOrder::Name,
+        3 => SectionOrder::Alignment,
+        4 => SectionOrder::Priority,
+        5 => SectionOrder::Reverse,
+        _ => SectionOrder::None,
     }
 }
 
@@ -105,7 +124,7 @@ pub fn compare(code: u8, a: (&[u8], u64), b: (&[u8], u64)) -> Ordering {
     }
 }
 
-fn priority(name: &[u8]) -> i32 {
+fn priority(name: &[u8]) -> i64 {
     let Some(at) = name.iter().rposition(|&byte| byte == b'.') else {
         return 65536;
     };
@@ -114,19 +133,32 @@ fn priority(name: &[u8]) -> i32 {
         .and_then(|digits| digits.parse::<i32>().ok());
     match value {
         Some(value) if at == 6 && (name.starts_with(b".ctors") || name.starts_with(b".dtors")) => {
-            65535i32.wrapping_sub(value)
+            65535 - i64::from(value)
         }
-        value => value.unwrap_or(65536),
+        value => i64::from(value.unwrap_or(65536)),
     }
 }
 
 pub fn command_line(kind: SortKind, alignment: bool) -> SortKind {
     match kind {
+        SortKind::Lld { outer, inner: None } if outer != SectionOrder::None => SortKind::Lld {
+            outer,
+            inner: Some(if alignment {
+                SectionOrder::Alignment
+            } else {
+                SectionOrder::Name
+            }),
+        },
         SortKind::Composed(code) if code < 64 && code & 7 != 1 && code >> 3 == 0 => {
             SortKind::Composed(code | ((if alignment { 3 } else { 2 }) << 3))
         }
-        SortKind::Composed(66) if !alignment => SortKind::Composed(65),
-        SortKind::ByNameReverse if alignment => SortKind::Composed(64),
+        SortKind::Composed(64) => SortKind::ByNameReverseThenAlignment,
+        SortKind::Composed(65) => SortKind::ByAlignmentThenNameReverse,
+        SortKind::Composed(66) | SortKind::ByAlignmentWithReverse if !alignment => {
+            SortKind::ByAlignmentThenNameReverse
+        }
+        SortKind::Composed(66) => SortKind::ByAlignmentWithReverse,
+        SortKind::ByNameReverse if alignment => SortKind::ByNameReverseThenAlignment,
         _ => kind,
     }
 }

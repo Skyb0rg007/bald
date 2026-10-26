@@ -139,6 +139,13 @@ impl LazyTable {
         self.queries.is_some()
     }
 
+    /// Whether this literal spelling may be queried. Definition aliases still
+    /// require `definition_is_unused`, which keeps default-version providers.
+    #[inline]
+    pub fn may_query(&self, confirm: u64) -> bool {
+        self.queries.as_ref().is_none_or(|q| q.may_contain(confirm))
+    }
+
     #[inline]
     pub fn definition_is_unused(&self, meta: &GsymMeta) -> bool {
         self.queries.as_ref().is_some_and(|q| !q.relevant(meta))

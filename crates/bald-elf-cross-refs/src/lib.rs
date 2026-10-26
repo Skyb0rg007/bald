@@ -232,7 +232,11 @@ pub fn record<'link>(
                 .or_else(|| symbols.sections.get(name))
             {
                 Some(SymbolSection::Section(section)) => Some(section),
-                Some(SymbolSection::DotIn(section)) if !input.lld => Some(section),
+                Some(SymbolSection::DotIn(section) | SymbolSection::BodyDot(section))
+                    if !input.lld =>
+                {
+                    Some(section)
+                }
                 _ => None,
             };
             match reference {

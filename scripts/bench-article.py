@@ -16,8 +16,9 @@ from bench_env import controlled_environment
 from bench_exec import run
 from bench_stats import balanced_pair_orders, paired_ratio
 from elf_exports import dynamic_exports
+from elf_icf_probe import validate_icf_support
 from large_cpp_validate import elf_identity, optional_reference_exports, runtime_environment, smoke
-from large_cpp_corpus import captured_flavor
+from large_cpp_corpus import captured_flavor, captured_requires_icf
 from script_support import sha256_file as digest
 
 
@@ -86,6 +87,7 @@ def main():
     }
     configuration = vars(a) | {
         "runtime_library_dir": [str(path) for path in a.runtime_library_dir],
+        "gc_sections_default": False,
     }
     report = {
         "purpose": "development diagnostic; not scorecard or rival qualification",
@@ -98,6 +100,8 @@ def main():
             k: {"path": v, "sha256": digest(Path(v))} for k, v in bins.items()
         },
         "cells": [],
+        "icf_capability": {},
+        "required_features": {},
         "complete": False,
     }
     if a.reference:
@@ -108,6 +112,24 @@ def main():
         flavor, evidence = captured_flavor(cwd / "rsp")
         if a.bald_flavor != "auto":
             flavor = a.bald_flavor
+        requires_icf = captured_requires_icf(cwd / "rsp")
+        report["required_features"][workload] = ["--icf=all"] if requires_icf else []
+        if requires_icf:
+            programs = bins | ({"reference": str(a.reference.absolute())} if a.reference else {})
+            for arm, binary in programs.items():
+                if arm not in report["icf_capability"]:
+                    assert_no_compilers()
+                    report["icf_capability"][arm] = validate_icf_support(Path(binary), env)
+            unsupported = [arm for arm, capability in report["icf_capability"].items()
+                           if capability["status"] != "passed"]
+            if unsupported:
+                report["ineligible_workload"] = {
+                    "workload": workload, "unsupported_features": {
+                        arm: ["--icf=all"] for arm in unsupported},
+                    "reason": "requested identical-code folding failed functional probe",
+                }
+                (a.output_dir / (a.name + ".json")).write_text(json.dumps(report, indent=2) + "\n")
+                raise RuntimeError(f"{workload}: --icf=all unsupported by {', '.join(unsupported)}")
         for fs in a.filesystems.split(","):
             for mode in a.modes.split(","):
                 with tempfile.TemporaryDirectory(
@@ -139,7 +161,7 @@ def main():
                         if fs == "ext4":
                             assert_output_space(root)
                         assert_no_compilers()
-                        subprocess.run([str(a.reference.absolute()), "@rsp", "-o", str(reference_output)],
+                        subprocess.run([str(a.reference.absolute()), "--no-gc-sections", "@rsp", "-o", str(reference_output)],
                                        cwd=cwd, env=env, check=True, capture_output=True, timeout=300)
                         assert_no_compilers()
                         exceptions = optional_reference_exports(workload)
@@ -166,8 +188,10 @@ def main():
                             executable = directory / flavor
                             executable.symlink_to(binary)
                             executables[arm] = str(executable)
+                    # Match GNU/LLD's default before replaying captured options.
+                    # An explicit GC option in the response file overrides it.
                     commands = {
-                        k: [v, "@rsp", "-o", str(root / (k + ".out"))]
+                        k: [v, "--no-gc-sections", "@rsp", "-o", str(root / (k + ".out"))]
                         + ([] if a.fork else ["--no-fork"])
                         + ([f"--{'thread-count' if k == 'base' and a.control_linker == 'wild' else 'threads'}={widths[k]}"]
                            if widths[k] else [])

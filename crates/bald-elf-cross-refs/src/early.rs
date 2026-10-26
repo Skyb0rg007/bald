@@ -148,9 +148,9 @@ impl Env for Phase<'_, '_> {
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
         if let Some((_, section)) = self.values.get(name) {
             return match section {
-                SymbolSection::Section(section) | SymbolSection::DotIn(section) => {
-                    Some(section.clone())
-                }
+                SymbolSection::Section(section)
+                | SymbolSection::DotIn(section)
+                | SymbolSection::BodyDot(section) => Some(section.clone()),
                 SymbolSection::Dot => Some(SectionRef::Undefined),
                 SymbolSection::Absolute => None,
             };

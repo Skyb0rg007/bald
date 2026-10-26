@@ -61,7 +61,6 @@ pub fn finish_link_expanded<'link>(
         args.elf.script.script_sections.as_deref(),
         args.elf.optimization.emit_relocs,
     )?;
-    // Convert to BSS before any pass reads the section types.
     if args.elf.layout.content.zero_to_bss && !args.elf.output_kind.is_relocatable() {
         bald_elf_section_edits::zero_to_bss(input_context.storage(), &mut files)?;
     }
@@ -131,7 +130,6 @@ pub fn finish_link_expanded<'link>(
             &mut discarded,
         )?;
     }
-    // Dependency reports need the discard mask before section GC.
     let comdat_discarded = args
         .elf
         .diagnostics
@@ -215,7 +213,6 @@ pub fn finish_link_expanded<'link>(
             (name.clone(), value)
         })
         .collect();
-    // Borrow loader hook names as GC roots without allocating.
     let hook_roots = [
         args.common.init.as_deref().unwrap_or("_init"),
         args.elf.linking.fini.as_deref().unwrap_or("_fini"),
@@ -443,6 +440,11 @@ pub fn finish_link_expanded<'link>(
             )?),
             None => None,
         };
+        if let Some(symbols) = &script_symbols {
+            for message in &symbols.warnings {
+                diagnostics.warn(format_args!("{message}"));
+            }
+        }
         if let Some(session) = script_reuse {
             session.save();
             if args.common.stats {
@@ -464,28 +466,12 @@ pub fn finish_link_expanded<'link>(
             },
         )?;
         timer.phase("layout");
-        let rules: Vec<_> = (args.elf.layout.compress_rules.iter())
-            .map(|(glob, scheme)| (bald_symbol_pattern::Pattern::parse(glob), *scheme))
-            .collect();
-        let debug = args.elf.layout.compress_debug;
-        let scheme = |name: &[u8]| {
-            let mut scheme = if name.starts_with(b".debug") {
-                debug
-            } else {
-                bald_args_elf::DebugCompress::None
-            };
-            for (pattern, rule) in &rules {
-                if pattern.matches(name) {
-                    scheme = *rule;
-                }
-            }
-            match scheme {
-                bald_args_elf::DebugCompress::None => None,
-                bald_args_elf::DebugCompress::Zlib => Some(bald_elf_types::ELFCOMPRESS_ZLIB),
-                bald_args_elf::DebugCompress::Zstd => Some(bald_elf_types::ELFCOMPRESS_ZSTD),
-            }
-        };
-        let compress = debug != bald_args_elf::DebugCompress::None || !rules.is_empty();
+        let scheme = bald_elf_partial_policy::compression(
+            args.elf.layout.compress_debug,
+            &args.elf.layout.compress_rules,
+        );
+        let compress = args.elf.layout.compress_debug != bald_args_elf::DebugCompress::None
+            || !args.elf.layout.compress_rules.is_empty();
         bald_output_rel::write(
             input_context.storage(),
             bald_output_rel::RelocatableOutput {

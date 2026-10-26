@@ -177,7 +177,7 @@ pub fn lookup<'link>(
         && e.meta.len() == (nsyms - first_global) as usize
         && names_in_bounds(e.meta, st_names, strtab_len as usize)
         // Last: hashing the tables is the one validator that costs.
-        && e.tables_intact(loaded.keys))
+        && e.tables_intact(loaded.key_check))
     .then(|| {
         e.validated.store(true, Ordering::Release);
         CachedParseTables {
@@ -470,7 +470,8 @@ fn try_persist(
     layout.take(paths_len)?;
     layout.align(align_of::<GsymMeta>())?;
     let archives = bald_elf_archive_patch::ArchiveInputs::new(&notes, &records);
-    let memo = bald_input_cache_types::note_hash::HashMemo::new(&notes, FOREGROUND_HASH_LIMIT);
+    // Large stable inputs can retain a digest; do not rehash them merely to share a stat.
+    let memo = bald_input_cache_types::note_hash::HashMemo::new(&notes, 64 << 10);
     let refresh = stored
         .filter(|_| !incremental && !has_dynsym)
         .and_then(|l| bald_input_cache_refresh::Refresh::new(l, eff_args, symtab_off));
@@ -582,7 +583,8 @@ fn try_persist(
             }
         },
         |note| {
-            memo.get_or_else(note, || {
+            let current = || time_now(source_path(read, &note.path), note.size) == Some(note.time);
+            memo.get_or_else(note, current, || {
                 if foreground && !note.racy && note.data.len() > FOREGROUND_HASH_LIMIT {
                     return UNKNOWN_CONTENT_HASH;
                 }
@@ -591,9 +593,10 @@ fn try_persist(
                     .filter(|_| !note.racy)
                     .and_then(|r| r.content_hash(&note.path, note.size, note.time))
                     .filter(|&hash| hash != UNKNOWN_CONTENT_HASH)
+                    .filter(|_| !note.stable || current())
                     .unwrap_or_else(|| probe_hash(note.data));
                 if note.stable
-                    || time_now(source_path(read, &note.path), note.size) == Some(note.time)
+                    || current()
                     || bald_input_cache_io::vanished(source_path(read, &note.path))
                 {
                     hash
@@ -756,11 +759,21 @@ fn try_persist(
             cache_range_mut(&mut *buf, plan.patch, plan.patch_len)?.copy_from_slice(blob);
         }
     }
+    let key_seed = bald_input_cache_check::key_check(name_hash_keys.words());
     for i in 0..count {
-        CacheEntryRecord::seal_at(&mut *buf, i)
+        CacheEntryRecord::seal_at(&mut *buf, i, Some(key_seed))
             .ok_or_else(|| std::io::Error::other("cache entry regions out of bounds"))?;
     }
-    replace_cache_atomically(path, buf)
+    replace_cache_atomically(path, buf)?;
+    if notes.len() >= 64 && read.input_snapshots_enabled() {
+        let _ = bald_input_snapshots::store::publish(
+            path,
+            read.input_snapshots(),
+            &notes,
+            &note_hashes,
+        );
+    }
+    Ok(())
 }
 
 fn cache_temporary_path(path: &Path) -> PathBuf {

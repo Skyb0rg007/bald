@@ -55,7 +55,11 @@ fn section_truth_uses_addresses_only_in_lld_and_keeps_branch_provenance() {
                         selected,
                         (
                             vma.wrapping_add(offset),
-                            SymbolSection::Section(env.section_identity(b".text"))
+                            if lld {
+                                SymbolSection::BodyDot(env.section_identity(b".text"))
+                            } else {
+                                SymbolSection::Section(env.section_identity(b".text"))
+                            }
                         )
                     );
                 } else {

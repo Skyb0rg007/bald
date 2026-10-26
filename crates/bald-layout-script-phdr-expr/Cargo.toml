@@ -1,0 +1,19 @@
+[package]
+name = "bald-layout-script-phdr-expr"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-error = { path = "../bald-error" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-sections = { path = "../bald-script-sections" }
+
+[dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }
+
+[lints]
+workspace = true

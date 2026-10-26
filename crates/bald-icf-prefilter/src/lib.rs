@@ -6,10 +6,11 @@ use bald_elf_types::Arch;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use bald_reloc_records::Relocations;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::FxHasher;
 use std::hash::Hasher;
 
-const SHARDS: usize = 256;
+mod duplicates;
+use duplicates::repeated;
 
 fn fingerprint(arch: Arch, bytes: &[u8], relas: &Relocations<'_>, widths: &[usize]) -> u64 {
     let mut hash = FxHasher::default();
@@ -36,42 +37,6 @@ fn fingerprint(arch: Arch, bytes: &[u8], relas: &Relocations<'_>, widths: &[usiz
     // Zero means unpriced or too small. Coalescing zero with one can only
     // keep extra candidates, just like any other fingerprint collision.
     hash.finish().max(1)
-}
-
-fn repeated(hashes: &[u64]) -> Vec<bool> {
-    let batches: Vec<_> = hashes
-        .par_chunks(16_384)
-        .map(|chunk| {
-            let mut shards: [Vec<u64>; SHARDS] = std::array::from_fn(|_| Vec::new());
-            for &hash in chunk {
-                if hash != 0 {
-                    shards[(hash >> 56) as usize].push(hash);
-                }
-            }
-            shards
-        })
-        .collect();
-    let counts: Vec<_> = (0..SHARDS)
-        .into_par_iter()
-        .map(|shard| {
-            let capacity = batches.iter().map(|batch| batch[shard].len()).sum();
-            let mut counts =
-                FxHashMap::<u64, u8>::with_capacity_and_hasher(capacity, Default::default());
-            for batch in &batches {
-                for &hash in &batch[shard] {
-                    counts
-                        .entry(hash)
-                        .and_modify(|count| *count = 2)
-                        .or_insert(1);
-                }
-            }
-            counts
-        })
-        .collect();
-    hashes
-        .par_iter()
-        .map(|&hash| hash == 0 || counts[(hash >> 56) as usize][&hash] != 1)
-        .collect()
 }
 
 /// Preserve order while pruning uniquely fingerprinted, nontrivial sections.

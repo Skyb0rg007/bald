@@ -6,6 +6,8 @@ pub enum Bytes<'a> {
     Unproven(&'a [u8]),
     /// A private copy, held immutable through linking and cache persistence.
     Stable(&'a [u8]),
+    /// Complete private raw bytes, checked against this original-file digest.
+    Verified(&'a [u8], u64),
 }
 impl<'a> Bytes<'a> {
     /// `stable` certifies that source-file writes cannot alter these bytes.
@@ -16,10 +18,17 @@ impl<'a> Bytes<'a> {
             Self::Unproven(data)
         }
     }
+    pub fn verified_hash(&self) -> Option<u64> {
+        if let Self::Verified(_, hash) = self {
+            Some(*hash)
+        } else {
+            None
+        }
+    }
     pub fn parts(self) -> (&'a [u8], bool) {
         match self {
             Self::Unproven(data) => (data, false),
-            Self::Stable(data) => (data, true),
+            Self::Stable(data) | Self::Verified(data, _) => (data, true),
         }
     }
 }

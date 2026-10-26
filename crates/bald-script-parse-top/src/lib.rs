@@ -1,12 +1,12 @@
 use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion};
 use bald_script_parse_directives::{
-    parse_extern, parse_ld_feature, parse_output_arch, parse_output_format, parse_phdrs,
-    parse_target,
+    parse_extern, parse_ld_feature, parse_no_cross_refs, parse_output_arch, parse_output_format,
+    parse_phdrs, parse_target,
 };
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result};
 use bald_script_sections::{Command, OutputSection, SecCommand};
-use bald_script_types::{NoCrossRefs, ScriptInput};
+use bald_script_types::ScriptInput;
 
 pub trait TopParser {
     fn script_into(&mut self, acc: &mut Acc) -> Result<()>;
@@ -384,8 +384,7 @@ impl<'a> TopParser for Parser<'a> {
             }
         }
     }
-    /// `OVERLAY`: several sections that run at one address and are stored
-    /// at consecutive ones.
+    /// `OVERLAY`: one run address, consecutive load addresses.
     fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<()> {
         bald_script_parse_overlay::parse(
             self,
@@ -400,8 +399,7 @@ impl<'a> TopParser for Parser<'a> {
         section_items(self, &sec.name, &mut sec.body, false)
     }
 
-    /// One member of an `OVERLAY`: `name { contents } [:phdr] [=fill]` —
-    /// no address and no colon, since the group decides both.
+    /// One `OVERLAY` member: `name { contents } [:phdr] [=fill]`.
     fn output_section_body(&mut self, name: bald_script_name::Name) -> Result<OutputSection> {
         let mut sec = OutputSection {
             name,
@@ -433,10 +431,9 @@ impl<'a> TopParser for Parser<'a> {
             }
             break;
         }
-        // An OVERLAY member ends the same way an ordinary description does.
         self.skip_ws();
-        if !self.st.lld {
-            self.eat(",");
+        if self.eat(",") && self.st.lld {
+            return Err("LLD OVERLAY members do not accept comma separators".into());
         }
         Ok(sec)
     }
@@ -653,8 +650,7 @@ fn section_items(
             return Err(format!("unterminated body of section {name}").into());
         }
         let save = p.pos;
-        let quoted = p.peek() == Some(b'"');
-        if !quoted && p.word().is_ok_and(|word| word == "INCLUDE") {
+        if p.unquoted_word_is("INCLUDE") {
             let path = p.file_word()?;
             p.eat(";");
             p.include(
@@ -667,38 +663,6 @@ fn section_items(
         p.pos = save;
         p.section_body_commands(body)?;
     }
-}
-
-// NOCROSSREFS(.a .b): none of these output sections may reference another.
-// NOCROSSREFS_TO(.to .from...): none of the `from` sections may reference
-// `.to`.
-fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool) -> Result<()> {
-    parser.expect("(")?;
-    let mut sections = Vec::new();
-    while !parser.eat(")") {
-        if parser.st.lld {
-            if parser.eat(",") {
-                // A leading empty target is meaningful to LLD's _TO form.
-                if sections.is_empty() {
-                    sections.push(bald_script_name::Name::default());
-                }
-            } else {
-                sections.push(parser.word_bytes()?);
-            }
-        } else {
-            if parser.peek() == Some(b',') {
-                return Err("expected a section name before comma".into());
-            }
-            // Attached commas belong to a GNU script-mode section name.
-            sections.push(parser.section_bytes()?);
-            parser.eat(",");
-        }
-    }
-    parser.eat(";");
-    acc.script
-        .no_cross_refs
-        .push(NoCrossRefs { to_only, sections });
-    Ok(())
 }
 
 // `INSERT AFTER .data;` / `INSERT BEFORE .text;` adds script sections to the

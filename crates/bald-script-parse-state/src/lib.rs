@@ -150,12 +150,16 @@ impl Acc {
             return Err(error);
         }
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
+        self.script.has_invalid_characters = st.invalid_script_token || st.invalid_filename_token;
         self.script.warnings.append(&mut st.lex_warnings);
         if let Some(entry) = st.entry.take() {
             self.script.entry = Some(entry);
         }
+        let seed_unchanged = self.overwrite.is_empty();
+        let command_count = self.commands.len();
         self.apply_overwrite(&mut st.spec_flags)?;
         self.keep_secure_plt_descriptions(&mut st.spec_flags);
+        let seed_unchanged = seed_unchanged && command_count == self.commands.len();
         // INSERT address constraints depend on the actual output allocation
         // flags. Layout validates them once inputs have been binned.
         // A `:name` on a section is only meaningful against a PHDRS command,
@@ -218,7 +222,10 @@ impl Acc {
                     .collect(),
                 self.phdrs,
             );
-            sections.commands.seed(st.overlay_selection);
+            // Removed/replaced bodies may have contained an explicit override.
+            if seed_unchanged {
+                sections.commands.seed(st.overlay_selection);
+            }
             sections.lld = st.lld;
             sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
             if self.sane_expr {
@@ -413,6 +420,8 @@ pub struct State {
     pub unsupported_target: bool,
     pub unsupported_target_used: bool,
     pub invalid_filename_token: bool,
+    /// The scanner skipped invalid script syntax, independently of warnings.
+    pub invalid_script_token: bool,
     /// Deferred scanner error, checked even when a caller reaches EOF.
     pub lex_error: Option<bald_error::Diagnostic>,
     pub lex_warnings: Vec<String>,
@@ -572,6 +581,10 @@ impl<'a> Parser<'a> {
         self.token(|b| pattern_char(b) || b == b':', "a name")
     }
 
+    /// Borrow the existing filename token; compiled patterns own their storage.
+    pub fn wild_slice(&mut self) -> Result<&'a [u8]> {
+        self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
+    }
     pub fn wild_bytes(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
             .map(Into::into)
@@ -672,6 +685,11 @@ impl<'a> Parser<'a> {
             name
         }
         .into())
+    }
+    /// Probe an unquoted keyword without allocating a temporary name.
+    pub fn unquoted_word_is(&mut self, word: &str) -> bool {
+        self.token_bytes(pattern_char, "a name")
+            .is_ok_and(|bytes| bytes == word.as_bytes() && self.src[self.pos - 1] != b'"')
     }
     /// A quoted string, or a run of bytes `accept` allows.
     fn token(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<String> {

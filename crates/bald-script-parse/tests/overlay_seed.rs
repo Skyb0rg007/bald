@@ -44,3 +44,14 @@ fn completed_parser_seeds_first_symbol_iteration_without_lookahead() {
     assert_eq!(sections.commands.effective(assignments).count(), count);
     assert_eq!(visits.get(), count);
 }
+
+#[test]
+fn pruned_special_body_cannot_suppress_a_surviving_generated_boundary() {
+    let text = "SECTIONS { OVERLAY 0x500000 : AT(0x800000) { .one { BYTE(1) } } .victim : SPECIAL { BYTE(2) } .victim : SPECIAL { PROVIDE(__load_start_one = 99); BYTE(3) } }";
+    let sections = bald_script_parse::parse(text).unwrap().sections.unwrap();
+    assert_eq!(sections.names().filter(|name| *name == b".victim").count(), 1);
+    let choices: Vec<_> = sections.effective_assignments()
+        .filter(|assignment| assignment.name == "__load_start_one").collect();
+    assert_eq!(choices.len(), 1);
+    assert!(choices[0].overlay_boundary);
+}

@@ -13,14 +13,10 @@ use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_
 use bald_layout_types::CopyRelocation;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Global, Resolution, StrongReference};
-use bald_script_expr::eval::SymbolSection;
+use bald_script_expr::{SectionRef, eval::SymbolSection};
 use rustc_hash::{FxHashMap, FxHashSet};
-/// Where a label inside an input .eh_frame landed in the rebuilt .eh_frame:
-/// the byte within its surviving record, else the first record at or after
-/// `offset`, including in subsequent input sections (records are laid out
-/// in input-section order, as ld lays the sections out), else the terminator.
-/// crtbeginT's __EH_FRAME_BEGIN__ names the following objects' records and must
-/// reach the rebuilt records, including in a high-address LoongArch image.
+/// Locate an input .eh_frame label in its surviving record, the next record
+/// in input-section order, or the terminator (including crtbeginT's label).
 pub fn eh_frame_label(
     layout: &PreparedLayout<'_>,
     section: InputSectionId,
@@ -318,10 +314,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .unwrap_or((0, 0))
     }
 
-    /// `array_bounds` for an init/fini array, which startup code reaches
-    /// PC-relative: the image base when there is none, as lld defines them
-    /// (as GNU ld's script does), so the
-    /// empty range is inside the image rather than at 0, out of reach.
+    /// Absent init/fini arrays use the image base, within startup's PC-relative reach.
     fn init_array_bounds(&self, name: &[u8]) -> (u64, u64) {
         match self.symbols.by_name.get(name) {
             Some(_) => self.array_bounds(name),
@@ -383,13 +376,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     /// or the script says so.
     fn section_index(&self, section: &bald_script_expr::SectionRef) -> Option<usize> {
         match section {
-            bald_script_expr::SectionRef::Undefined => None,
-            bald_script_expr::SectionRef::Name(name) => self
+            SectionRef::Undefined => None,
+            SectionRef::Name(name) => self
                 .symbols
                 .by_name
                 .get(name.as_bytes())
                 .map(|id| id.index()),
-            bald_script_expr::SectionRef::Output(index) => Some(*index as usize),
+            SectionRef::Output(index) => Some(*index as usize),
         }
     }
 
@@ -400,9 +393,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 .map_or((SHN_ABS, 0), symbol_section)
         };
         match self.symbols.script_sym_sections.get(name) {
-            Some(SymbolSection::Section(bald_script_expr::SectionRef::Undefined)) => (SHN_UNDEF, 0),
+            Some(
+                SymbolSection::Section(SectionRef::Undefined)
+                | SymbolSection::BodyDot(SectionRef::Undefined),
+            ) => (SHN_UNDEF, 0),
             Some(SymbolSection::Absolute) => (SHN_ABS, 0),
-            Some(SymbolSection::Section(section) | SymbolSection::DotIn(section)) => self
+            Some(
+                SymbolSection::Section(section)
+                | SymbolSection::BodyDot(section)
+                | SymbolSection::DotIn(section),
+            ) => self
                 .section_index(section)
                 .and_then(|index| self.prep.sec_shndx.get(index).copied())
                 .filter(|&shndx| shndx != 0)

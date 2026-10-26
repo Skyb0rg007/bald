@@ -112,6 +112,7 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
 
 #[derive(Default)]
 pub struct InputState<'arg> {
+    pub native_argv: bald_native_argv::Parse,
     pub inputs: Vec<Input<'arg>>,
     pub lib_dirs: Vec<PathBuf>,
     pub as_needed: bool,
@@ -205,6 +206,15 @@ impl<'arg> InputState<'arg> {
     pub fn push_file(&mut self, path: &'arg str) {
         self.inputs
             .push(self.input(InputKind::File(path.into()), true));
+    }
+
+    pub fn push_transported_file(&mut self, path: &str) -> anyhow::Result<bool> {
+        if let Some(path) = self.native_argv.file(path).map_err(anyhow::Error::msg)? {
+            self.inputs
+                .push(self.input(InputKind::NativeFile(path), true));
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// An input named by an option rather than a positional file token.
@@ -443,9 +453,8 @@ impl ParseState<'_> {
         }
     }
 
-    /// The defaults that differ when the program is ld.lld.
-    /// `lib_dirs`: the `-L` directories ld.lld collects before reading any
-    /// `-T` script (empty for ld).
+    /// Select ld.lld defaults and its -L directories collected before -T scripts.
+    /// GNU's directory list is empty here.
     pub fn set_lld(&mut self, lld: bool, lib_dirs: Vec<PathBuf>) {
         self.common.lld = lld;
         self.input.lib_dirs = lib_dirs;
@@ -465,9 +474,8 @@ impl ParseState<'_> {
         self.optimization.branch_to_branch = (!lld).then_some(false);
     }
 
-    /// What the options decide together once all are read. ld.lld ignores
-    /// -s and -S under -r (GNU ld strips there too), and refuses -shared
-    /// with -pie (GNU ld takes the last of the two).
+    /// Reconcile options: LLD ignores -s/-S under -r and rejects -shared with -pie;
+    /// GNU strips partial links and keeps the last shared/PIE choice.
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
         self.diagnostics
             .warn_textrel
@@ -590,8 +598,7 @@ pub struct ScriptState {
     pub startup_file: Option<PathBuf>,
     pub output_from_script: Option<PathBuf>,
     pub script_entry: Option<bald_script_name::Name>,
-    /// `--enable-linker-version`, as of the current argument: ld applies it
-    /// only to scripts that come after it.
+    /// Apply LINKER_VERSION only to scripts following --enable-linker-version.
     pub linker_version: bool,
     /// A script asked for `FORCE_GROUP_ALLOCATION`.
     pub force_group_allocation: bool,
@@ -599,21 +606,17 @@ pub struct ScriptState {
     pub script_position: Option<usize>,
     /// `script_sections` holds only `--defsym` expressions, no `-T` script.
     pub defsyms_only: bool,
-    /// The `-T` scripts behind `script_sections` when they INSERT: a
-    /// further script is read as their continuation.
+    /// INSERT source texts that a subsequent script reparses as its continuation.
     pub insert_text: InsertScripts,
     /// Warnings the `-T` scripts raised, not yet reported.
     pub warnings: Vec<String>,
-    /// The `-T` scripts' `SEARCH_DIR`s, and whether one replaced the
-    /// default script.
+    /// Script SEARCH_DIRs and whether a script replaced the default directory set.
     pub search_dirs: (Vec<PathBuf>, bool),
 }
 
 impl ParseState<'_> {
-    /// The entry the scripts name, unless `-e` did. A replacing SECTIONS
-    /// script without `ENTRY` displaces GNU ld's default script's
-    /// `ENTRY(_start)`, and ld falls back to the target's `start` (then
-    /// `.text`, or no entry for a library); ld.lld keeps `_start`.
+    /// Script ENTRY loses to -e. Replacing GNU scripts without ENTRY use start,
+    /// then .text (or no entry for libraries); LLD keeps the default _start.
     pub fn take_script_entry(&mut self) {
         if self.common.entry_explicit {
             return;
@@ -685,9 +688,8 @@ impl ParseState<'_> {
     }
 }
 
-/// The text of the INSERT scripts read so far, and of the files they
-/// INCLUDE in the order they were read: read again with a later script,
-/// each INCLUDE takes the text its own script found.
+/// INSERT scripts and INCLUDE contents, in encounter order. A later script
+/// reparses these texts, retaining the INCLUDE file each original script found.
 #[derive(Default)]
 pub struct InsertScripts {
     pub text: Vec<u8>,
@@ -963,15 +965,13 @@ pub struct ZOptions {
     pub now: bool,
     pub pack_relative_relocs: bool,
     pub android_packed_relocs: bool,
-    /// `-z mark-plt`: x86-64 PLT tags and JUMP_SLOT addends for glibc's
-    /// PLT rewriting.
+    /// -z mark-plt: PLT tags and JUMP_SLOT addends for glibc rewriting.
     pub mark_plt: bool,
     pub no_undefined: bool,
     pub allow_multiple_def: bool,
     pub max_page_size: Option<u64>,
     pub no_section_headers: bool,
-    /// `-z relro`/`-z norelro` was given: `--section-order` turns RELRO
-    /// off only when neither was.
+    /// Explicit -z relro/norelro; otherwise --section-order disables RELRO.
     pub relro_explicit: bool,
     pub keep_text_section_prefix: bool,
     pub separate_code: Option<bald_layout_control::SeparateCode>,

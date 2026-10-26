@@ -44,7 +44,7 @@ fn lld_preserves_the_default_expression_base() {
         lld: true,
         start: None,
     };
-    let section = SymbolSection::Section(env.section_identity(b".data"));
+    let section = SymbolSection::BodyDot(env.section_identity(b".data"));
     assert_eq!(
         eval_in(&segment(Expr::Dot), &env, Some(".data")).unwrap(),
         (0x20000, section)

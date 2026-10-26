@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-file-name = { path = "../bald-input-file-name" }
+bald-input-storage = { path = "../bald-input-storage" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-script-types = { path = "../bald-script-types" }
 bald-script-targets = { path = "../bald-script-targets" }
@@ -19,7 +21,6 @@ bald-input-load = { path = "../bald-input-load" }
 rustc-hash.workspace = true
 
 [dev-dependencies]
-bald-input-storage = { path = "../bald-input-storage" }
 tempfile.workspace = true
 
 [lints]

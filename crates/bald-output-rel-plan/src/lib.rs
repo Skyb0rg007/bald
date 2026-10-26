@@ -467,17 +467,15 @@ pub fn plan<'link>(
                 let section = script_symbols
                     .and_then(|symbols| symbols.sections.get(g.name))
                     .and_then(|section| match section {
-                        SymbolSection::Section(section) | SymbolSection::DotIn(section) => {
-                            match section {
-                                bald_script_expr::SectionRef::Undefined => None,
-                                bald_script_expr::SectionRef::Name(name) => outsecs
-                                    .iter()
-                                    .position(|o| o.name.as_ref() == name.as_bytes()),
-                                bald_script_expr::SectionRef::Output(index) => {
-                                    Some(*index as usize)
-                                }
-                            }
-                        }
+                        SymbolSection::Section(section)
+                        | SymbolSection::BodyDot(section)
+                        | SymbolSection::DotIn(section) => match section {
+                            bald_script_expr::SectionRef::Undefined => None,
+                            bald_script_expr::SectionRef::Name(name) => outsecs
+                                .iter()
+                                .position(|o| o.name.as_ref() == name.as_bytes()),
+                            bald_script_expr::SectionRef::Output(index) => Some(*index as usize),
+                        },
                         SymbolSection::Absolute | SymbolSection::Dot => None,
                     });
                 let undefined = script_symbols
@@ -486,6 +484,7 @@ pub fn plan<'link>(
                         matches!(
                             s,
                             SymbolSection::Section(bald_script_expr::SectionRef::Undefined)
+                                | SymbolSection::BodyDot(bald_script_expr::SectionRef::Undefined)
                         )
                     });
                 let binding = resolution

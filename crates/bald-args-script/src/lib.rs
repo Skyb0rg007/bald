@@ -692,6 +692,9 @@ pub fn apply_implicit_scripts(
     append_assignments(&mut sections, aliases);
     if let Some(layout) = sections.as_mut() {
         layout.lld = elf.linking.ld_lld;
+        layout.default_bounds_provided = elf.output_kind.is_shared();
+        // Assignments-only positional scripts precede the built-in definitions.
+        layout.default_precedes |= elf.script.defsyms_only && !layout.lld;
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     Ok(())
@@ -754,6 +757,7 @@ fn replace_layout(
         layout.set_discard_orphans();
     }
     layout.lld = elf.linking.ld_lld;
+    layout.default_bounds_provided = elf.output_kind.is_shared();
     if let order @ (bald_args_elf::SectionOrder::SortByName
     | bald_args_elf::SectionOrder::SortByAlignment) = &elf.layout.section_order
     {
@@ -785,14 +789,14 @@ fn only_adds_sections(layout: &Sections) -> bool {
 }
 
 /// Load the files the `-T` script's input descriptions name literally.
-pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) {
+pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> Result<()> {
     if state.common.lld {
-        return;
+        return Ok(());
     }
     let Some(sections) =
         (state.script.script_sections.as_mut()).filter(|_| !state.script.defsyms_only)
     else {
-        return;
+        return Ok(());
     };
     let position = state
         .input
@@ -808,7 +812,7 @@ pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) {
         &mut state.input.inputs,
         search,
         &mut state.common.aux_hash,
-    );
+    )
 }
 
 /// An INSERT script with no full script after it to declare its segments:

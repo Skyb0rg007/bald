@@ -8,7 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-file-name = { path = "../bald-input-file-name" }
+anyhow.workspace = true
+bald-script-text = { path = "../bald-script-text" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-values = { path = "../bald-args-values" }
 bald-script-sections = { path = "../bald-script-sections" }

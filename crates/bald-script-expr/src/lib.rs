@@ -1,11 +1,9 @@
 use bald_script_operators::{BinOp, ConstantKind};
 use bald_script_relro_types::RelroAdjustment;
 
-/// An expression in a script — addresses, sizes, symbol values.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Num(u64),
-    /// `.`, the location counter.
     Dot,
     Sym(bald_script_name::Name),
     Neg(Box<Expr>),
@@ -17,21 +15,14 @@ pub enum Expr {
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `ALIGN(align)` (against `.`) or `ALIGN(value, align)`.
     Align(Option<Box<Expr>>, Box<Expr>),
-    /// `ADDR(section)`.
     Addr(bald_script_name::Name),
-    /// `LOADADDR(section)`: the load address.
     LoadAddr(bald_script_name::Name),
-    /// `ORIGIN(region)` / `LENGTH(region)`.
     Origin(bald_script_name::Name),
     Length(bald_script_name::Name),
-    /// `SIZEOF(section)`.
     SizeOf(bald_script_name::Name),
-    /// `ALIGNOF(section)`.
     AlignOf(bald_script_name::Name),
     SizeOfHeaders,
-    /// `DEFINED(symbol)`.
     Defined(bald_script_name::Name),
-    /// `CONSTANT(MAXPAGESIZE | COMMONPAGESIZE)`.
     Constant(ConstantKind),
     Max(Box<Expr>, Box<Expr>),
     Min(Box<Expr>, Box<Expr>),
@@ -50,8 +41,7 @@ pub enum Expr {
     DataSegmentEnd(Box<Expr>),
 }
 
-/// A section name from a script, or the identity of an actual output section.
-/// Live output descriptions can share a name without sharing a relocation base.
+/// Named or actual output identity; same-named descriptions can have distinct bases.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SectionRef {
     /// Rejected output descriptions have the undefined section as their base.
@@ -75,33 +65,35 @@ impl From<String> for SectionRef {
     }
 }
 
-/// What an evaluator needs to answer about the link in progress.
 pub trait Env {
     fn lld(&self) -> bool {
         false
     }
-    /// Restore every state mutation made by the note_data/relro hooks. A
-    /// speculative retained evaluation must roll back on both hit and miss.
+    /// Roll back all speculative note_data/relro effects, on hits and misses.
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
         None
     }
 
-    /// The location counter's current value.
     fn dot(&self) -> u64;
     /// Relocation base of the location counter, if one has been established.
     fn dot_section(&self) -> Option<SectionRef> {
         None
     }
-    /// A symbol's value, if it has one yet.
     fn symbol(&self, name: &[u8]) -> Option<u64>;
-    /// The output section a symbol's value is an offset into, or None for an
-    /// absolute symbol. What a name means in an expression depends on it:
-    /// inside a section, an absolute symbol reads as a plain number.
+    /// Relocation base of a symbol; absolute symbols read as plain numbers in bodies.
     fn symbol_section(&self, _name: &[u8]) -> Option<SectionRef> {
         None
     }
-    /// `LD_FEATURE("SANE_EXPR")`: numbers outside sections are plain numbers
-    /// too, not absolute addresses.
+    /// Preserve dot origin through aliases for frontend-specific restrictions.
+    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, bool) {
+        let section = self.symbol_section(name);
+        let from_dot = section.is_some() && self.symbol_from_dot(name);
+        (section, from_dot)
+    }
+    fn symbol_from_dot(&self, _name: &[u8]) -> bool {
+        false
+    }
+    /// LD_FEATURE(SANE_EXPR) treats outside-section numbers as plain numbers.
     fn sane_expr(&self) -> bool {
         false
     }
@@ -109,7 +101,6 @@ pub trait Env {
     fn defined(&self, name: &[u8]) -> bool {
         self.symbol(name).is_some()
     }
-    /// An output section's address and size, if it has been placed.
     fn section(&self, name: &[u8]) -> Option<(u64, u64)>;
     /// Resolve a script name to the section whose relocation base it denotes.
     fn section_identity(&self, name: &[u8]) -> SectionRef {
@@ -122,17 +113,13 @@ pub trait Env {
             SectionRef::Undefined => Some((0, 0)),
         }
     }
-    /// Distinguish a missing section from a forward reference answered by the
-    /// previous pass. Only evaluated operands require existence; untaken branches
-    /// and unused PROVIDEs may name anything.
+    /// Require existence only for evaluated operands, preserving forward references.
     fn section_exists(&self, _name: &[u8]) -> bool {
         true
     }
-    /// An output section's load address, if it has been placed.
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.section(name).map(|(addr, _)| addr)
     }
-    /// A memory region's origin and length.
     fn region(&self, _name: &[u8]) -> Option<(u64, u64)> {
         None
     }
@@ -168,16 +155,13 @@ pub trait Env {
     fn defers(&self, _name: &[u8]) -> bool {
         false
     }
-    /// `SIZEOF_HEADERS`.
     fn headers_size(&self) -> u64;
     fn max_page_size(&self) -> u64;
     fn common_page_size(&self) -> u64;
-    /// The address the command line gave a segment, which
-    /// `SEGMENT_START(name, ...)` reads instead of its default.
+    /// Command-line segment address, overriding SEGMENT_START's default.
     fn segment_start(&self, _name: &str) -> Option<u64> {
         None
     }
-    /// An output section's alignment, if it has been placed.
     fn section_align(&self, name: &[u8]) -> Option<u64> {
         self.section(name).map(|_| 1)
     }
@@ -477,8 +461,7 @@ impl Assign {
     }
 }
 
-/// An environment for expressions that must be answerable before layout:
-/// constants and page sizes only.
+/// Expression environment for constants and page sizes before layout.
 pub struct ConstEnv {
     pub lld: bool,
     pub max_page_size: u64,

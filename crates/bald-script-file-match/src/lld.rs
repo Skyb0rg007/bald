@@ -46,25 +46,37 @@ impl LldPattern {
             .then(|| self.pattern.exact_name())
             .flatten()
     }
+    pub fn rename_named(&mut self, bytes: &[u8]) {
+        if self.named().is_some() {
+            self.pattern = Pattern::exact_bytes(bytes);
+        }
+    }
     pub fn matches(&self, source: Source<'_>) -> bool {
-        let (archive, member) = source.origin.file_names(source.name);
+        let native = source.origin.native(source.name);
+        let decoded_archive;
+        let decoded_member;
+        let (archive, member) = if let Some(native) = &native {
+            native.parts()
+        } else {
+            let (archive, member) = source.origin.file_names(source.name);
+            decoded_archive = bald_input_file_name::decode(archive);
+            decoded_member = member.map(bald_input_file_name::decode);
+            (decoded_archive.as_ref(), decoded_member.as_deref())
+        };
         if self.kind == 1 {
-            return member.is_some()
-                && self.pattern.matches(&bald_input_file_name::decode(archive));
+            return member.is_some() && self.pattern.matches(archive);
         }
         if self.kind == 2 && member.is_some() {
             return false;
         }
-        let archive = bald_input_file_name::decode(archive);
         let Some(member) = member else {
-            return self.pattern.matches(&archive);
+            return self.pattern.matches(archive);
         };
-        let member = bald_input_file_name::decode(member);
         if let Some(exact) = self.pattern.exact_name() {
             return exact.len() == archive.len() + member.len() + 1
-                && exact.starts_with(&archive)
+                && exact.starts_with(archive)
                 && exact[archive.len()] == b':'
-                && exact[archive.len() + 1..] == *member;
+                && &exact[archive.len() + 1..] == member;
         }
         let size = archive.len() + member.len() + 1;
         let mut stack = [0; 1024];
@@ -75,9 +87,9 @@ impl LldPattern {
             heap = vec![0; size];
             &mut heap
         };
-        joined[..archive.len()].copy_from_slice(&archive);
+        joined[..archive.len()].copy_from_slice(archive);
         joined[archive.len()] = b':';
-        joined[archive.len() + 1..].copy_from_slice(&member);
+        joined[archive.len() + 1..].copy_from_slice(member);
         self.pattern.matches(joined)
     }
 }

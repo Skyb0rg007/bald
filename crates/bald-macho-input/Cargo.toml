@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-macho-sign-reuse = { path = "../bald-macho-sign-reuse" }
+bald-input-copy-hash = { path = "../bald-input-copy-hash" }
 bald-name-table = { path = "../bald-name-table" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-macho-read = { path = "../bald-macho-read" }

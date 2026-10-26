@@ -141,6 +141,7 @@ pub fn load<'link>(
         trace_loaded_inputs(&state.objects, &state.dylibs);
     }
 
+    attach_copy_hashes(input_context, &mut state.objects);
     Ok(LoadedInputs {
         paths: paths.into_iter().map(|(path, _, _)| path).collect(),
         duplicate_archives,
@@ -586,5 +587,59 @@ fn trace_loaded_inputs(
     }
     for (path, _, _, _) in dylibs {
         println!("{}", path.display());
+    }
+}
+
+/// Only ordinary native data copies participate; other writers keep eager hashes.
+pub fn enable_copy_hashes(context: &InputContext<'_>, ordinary: bool) {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) && ordinary {
+        context.cache_recorder().enable_copy_hash();
+    }
+}
+fn attach_copy_hashes<'link>(
+    context: &InputContext<'link>,
+    objects: &mut [macho_input::MachoObject<'link>],
+) {
+    let Some(slot) = context.cache_recorder().copy_hashes() else {
+        return;
+    };
+    let plans = slot.get_or_init(|| {
+        context.cache_read().with_recorded_inputs(|notes| {
+            bald_input_copy_hash::Plans::new(
+                notes.iter().filter_map(|note| note.content_hash.plan()),
+            )
+        })
+    });
+    if plans.is_empty() {
+        return;
+    }
+    for object in objects {
+        object.copy_hashes = Some(plans);
+    }
+}
+
+/// Report the completed route only when the caller explicitly requested stats.
+pub fn report_copy_hashes(context: &InputContext<'_>, stats: bool) {
+    if !stats {
+        return;
+    }
+    let bytes = context
+        .cache_recorder()
+        .copy_hashes()
+        .and_then(|slot| slot.get())
+        .map_or(0, bald_input_copy_hash::Plans::copied_bytes);
+    if bytes != 0 {
+        eprintln!("bald: input-copy-hash: {bytes} data bytes hashed alongside signing");
+    }
+}
+
+/// Only a full image emission needs a predecessor signature view.
+pub fn attach_signature_reuse(
+    context: &InputContext<'_>,
+    objects: &mut [macho_input::MachoObject<'_>],
+) {
+    let reuse = bald_macho_sign_reuse::Reuse::open(context.cache_read()).map(std::sync::Arc::new);
+    for object in objects {
+        object.signature_reuse = reuse.clone();
     }
 }

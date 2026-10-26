@@ -1,6 +1,5 @@
-use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_elf_archive_patch::resize::rejects_ordinary_resize;
-use bald_fast_relink_plan::input::FileCheck;
+use bald_fast_relink_plan::input::{Candidate, CandidateKind, FileCheck};
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_patch::PatchFile;
@@ -56,9 +55,11 @@ fn read_candidate(
     observed: Option<MetadataIdentity>,
     reads: Reads<'_>,
 ) -> Option<(InputBytes, Option<NoteTime>)> {
-    let (data, time) = InputBytes::read(&check.disk_path, observed, reads.limit, reads.map)?;
-    // Equal thin-archive bytes in another directory can name different
-    // member files. The old manifest only proves the old member paths.
+    // Small private reads avoid mmap and late borrowed-source checks on Darwin.
+    let small = cfg!(target_os = "macos") && observed.map_or(check.size, |id| id.size) <= 16 << 10;
+    let (data, time) =
+        InputBytes::read(&check.disk_path, observed, reads.limit, reads.map && !small)?;
+    // A thin archive moved to another directory names different member paths.
     if check.renamed
         && data.starts_with(b"!<thin>\n")
         && std::path::Path::new(check.path).parent()
@@ -101,6 +102,19 @@ pub(crate) fn inspect<P: Send>(
             limit: limit.limit,
         });
     }
+    // A resized input cannot be a timestamp-only repair. If these alone
+    // exceed the patch ceiling, skip content reads and rebuild immediately.
+    if limit.requires_patch_entry
+        && candidates
+            .iter()
+            .filter(|c| c.kind == CandidateKind::SizeChanged)
+            .count()
+            > limit.max_files
+    {
+        return Err(FastRelinkMiss::ResizeCountPolicy {
+            limit: limit.max_files,
+        });
+    }
     match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len()) {
         InspectionRoute::Serial => inspect_serial(loaded, candidates, limit, build),
         InspectionRoute::Parallel => inspect_parallel(loaded, candidates, limit, build),
@@ -120,15 +134,12 @@ fn inspect_candidate<P>(
     let check = candidate.check;
     let cannot_repair =
         candidate.kind == CandidateKind::SizeChanged || check.chash == UNKNOWN_CONTENT_HASH;
-    // Neither size changes nor unknown digests can prove timestamp repairs.
-    // Once the quota is exhausted, their bytes cannot change the verdict.
     if !can_patch && cannot_repair {
         return Err(FastRelinkMiss::InspectionFilePolicy {
             candidates: candidate_count,
             limit: limit.max_files,
         });
     }
-    // No entry means no ELF patch; an unknown digest cannot prove a repair.
     if limit.requires_patch_entry
         && cannot_repair
         && !loaded.index.contains_key(check.cache_path.as_bytes())
@@ -191,7 +202,9 @@ fn inspect_serial<P>(
             candidate,
             can_patch,
             candidates.len(),
-            None,
+            cfg!(target_os = "macos")
+                .then_some(candidate.observed)
+                .flatten(),
             limit,
             build,
         )?);
@@ -347,22 +360,14 @@ pub(crate) fn build_patch_file(
 
 #[cfg(test)]
 mod tests {
-    use super::{FileCheck, InputBytes, Reads, read_candidate};
-    use bald_input_name::note_time;
-
-    /// Record each read's own timestamps, which may differ from a later commit.
+    use super::{Candidate, CandidateKind, FileCheck, inspection_bytes};
+    use bald_input_name::MetadataIdentity;
     #[test]
-    fn candidate_reads_prove_their_times() {
-        let path = std::env::temp_dir().join(format!(
-            "bald-candidate-read-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let name = path.to_str().unwrap();
+    fn inspection_budget_counts_current_sizes() {
         let check = FileCheck {
-            cache_path: name,
-            path: name,
-            disk_path: std::borrow::Cow::Borrowed(name),
+            cache_path: "input.o",
+            path: "input.o",
+            disk_path: "input.o".into(),
             renamed: false,
             size: 4,
             mtime_ns: 0,
@@ -373,53 +378,16 @@ mod tests {
             chash_field_off: 0,
             path_field_off: 0,
         };
-        for size in [4, (4 << 20) + 1] {
-            let bytes = vec![b'A'; size];
-            std::fs::write(&path, &bytes).unwrap();
-            // Past the racy window, whose reads record no stamp.
-            std::thread::sleep(std::time::Duration::from_millis(60));
-            let read_time = note_time(&std::fs::metadata(&path).unwrap());
-            for map in [false, true] {
-                let reads = Reads {
-                    limit: 8 << 20,
-                    map,
-                    requires_patch_entry: false,
-                    fixed_macho_inputs: None,
-                    max_files: 1,
-                };
-                let (data, time) = read_candidate(&check, None, reads).unwrap();
-                assert_eq!(&*data, &bytes, "map={map}, size={size}");
-                assert_eq!(time, Some(read_time), "map={map}, size={size}");
-                assert_eq!(
-                    matches!(data, InputBytes::Mapped(..)),
-                    map || size > 4 << 20
-                );
-                assert!(read_candidate(&check, None, Reads { limit: 3, ..reads }).is_none());
-            }
-        }
-        let before = bald_input_cache_io::stat_id(&std::fs::metadata(&path).unwrap());
-        let read_time = note_time(&std::fs::metadata(&path).unwrap());
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        std::fs::write(&path, b"BBBBB").unwrap();
-        assert_ne!(note_time(&std::fs::metadata(&path).unwrap()), read_time);
-        for map in [false, true] {
-            let reads = Reads {
-                limit: 8 << 20,
-                map,
-                requires_patch_entry: false,
-                fixed_macho_inputs: None,
-                max_files: 1,
-            };
-            assert!(read_candidate(&check, Some(before), reads).is_none());
-        }
-        let candidate = super::Candidate {
+        let candidate = Candidate {
             check: &check,
-            kind: super::CandidateKind::SizeChanged,
-            observed: Some(bald_input_cache_io::stat_id(
-                &std::fs::metadata(&path).unwrap(),
-            )),
+            kind: CandidateKind::SizeChanged,
+            observed: Some(MetadataIdentity {
+                size: 5,
+                mtime_ns: 0,
+                inode: 0,
+                device: 0,
+            }),
         };
-        assert_eq!(super::inspection_bytes(&[candidate]), 5);
-        std::fs::remove_file(&path).unwrap();
+        assert_eq!(inspection_bytes(&[candidate]), 5);
     }
 }

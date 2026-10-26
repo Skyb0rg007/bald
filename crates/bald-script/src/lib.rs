@@ -443,7 +443,7 @@ mod tests {
             ),
             (
                 "*(SORT_BY_ALIGNMENT(REVERSE(.t.*)))",
-                SortKind::Composed(66),
+                SortKind::ByAlignmentWithReverse,
             ),
             ("*(SORT_NONE(REVERSE(.t.*)))", SortKind::None),
         ] {
@@ -749,10 +749,10 @@ mod tests {
         assert_eq!(
             syms,
             [
-                "__load_start_over0",
-                "__load_stop_over0",
                 "__load_start_over1",
-                "__load_stop_over1"
+                "__load_stop_over1",
+                "__load_start_over0",
+                "__load_stop_over0"
             ]
         );
         assert!(sec.symbols().iter().all(|s| s.1), "they are PROVIDEd");

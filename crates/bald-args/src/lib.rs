@@ -54,7 +54,8 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     program: Option<&std::ffi::OsStr>,
 ) -> Result<ParseOutcome<'arg>> {
     // `--chroot` applies to every parser read, wherever the option appears.
-    let argv: Vec<&'arg str> = argv.collect();
+    let mut argv: Vec<&'arg str> = argv.collect();
+    let native_argv = bald_native_argv::Parse::prepare(&mut argv);
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
     let lld = program.is_some_and(names_ld_lld);
@@ -62,9 +63,15 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     match parse_options(
         diagnostics,
         (chroot, pe_gnu, slash::Flags::for_program(program), lld),
+        native_argv,
         &mut bald_args_spelling::JoinedValues::new(&mut argv, lld),
     )? {
         ControlFlow::Continue(mut state) => {
+            state
+                .input
+                .native_argv
+                .finish()
+                .map_err(anyhow::Error::msg)?;
             if state.common.print_version {
                 if state.input.inputs.is_empty() {
                     return Ok(ControlFlow::Break(print_text(PrintRequest::Version)));
@@ -93,13 +100,18 @@ type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
 fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     diagnostics: &Diagnostics,
     (chroot, pe_gnu, mut pe_flags, lld): (Option<PathBuf>, bool, slash::Flags, bool),
+    native_argv: bald_native_argv::Parse,
     argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
     state.common.chroot = chroot;
+    state.input.native_argv = native_argv;
     state.set_lld(lld, argv.lld_library_dirs());
     let mut empty_input = false;
     while let Some(arg) = argv.next() {
+        if state.input.native_argv.active() && state.input.push_transported_file(arg)? {
+            continue;
+        }
         if arg.is_empty() {
             if lld {
                 continue;
@@ -315,7 +327,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         }
         _ => {}
     }
-    bald_args_script::load_script_named_files(state);
+    bald_args_script::load_script_named_files(state)?;
     // RELR records only word-aligned places; R_X86_64_32 fields need not be.
     if state.elf_link.z.flags.no_reloc_overflow && state.elf_link.z.pack_relative_relocs {
         bail!("-z noreloc-overflow cannot be combined with -z pack-relative-relocs");
@@ -919,6 +931,7 @@ fn finish_parse<'arg>(
     } = state;
     optimization.opt_level = Some(macho.optimize);
     let InputState {
+        native_argv: _,
         inputs,
         lib_dirs,
         as_needed: _,

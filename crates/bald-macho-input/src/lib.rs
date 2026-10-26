@@ -192,6 +192,9 @@ impl MachoSection {
 }
 
 pub struct MachoObject<'link> {
+    /// Shared digests for copied inputs and verified predecessor pages.
+    pub signature_reuse: Option<std::sync::Arc<bald_macho_sign_reuse::Reuse>>,
+    pub copy_hashes: Option<&'link bald_input_copy_hash::Plans<'link>>,
     pub name: String,
     /// The object's bytes, borrowed from this link's input storage (a
     /// mapping, an arena, or a subslice of an archive's mapping) so parsing
@@ -782,6 +785,8 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         .unzip();
 
     Ok(MachoObject {
+        signature_reuse: None,
+        copy_hashes: None,
         name,
         data,
         cputype: hdr.cputype,

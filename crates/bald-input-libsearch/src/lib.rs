@@ -16,6 +16,7 @@ use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_input_cache_state as cache;
 use bald_input_load::InputContext;
+use bald_input_storage::LinkStorage;
 use rustc_hash::FxHashSet;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Seek, SeekFrom};
@@ -307,6 +308,77 @@ fn infer_format(
         })
         .unwrap_or(bald_elf_types::Arch::X86_64);
     bald_script_targets::canonical_format(arch).to_owned()
+}
+
+#[derive(Clone, Copy)]
+pub enum FilePath<'a> {
+    Text(&'a str),
+    Native(&'a Path),
+}
+impl<'a> FilePath<'a> {
+    #[inline]
+    pub fn as_path(self) -> &'a Path {
+        match self {
+            Self::Text(path) => Path::new(path),
+            Self::Native(path) => path,
+        }
+    }
+    #[inline]
+    pub fn name(self, storage: &'a LinkStorage) -> &'a str {
+        match self {
+            Self::Text(path) => path,
+            Self::Native(path) => retain_string(
+                storage,
+                bald_input_file_name::encode(path.as_os_str().as_encoded_bytes()).into_owned(),
+            ),
+        }
+    }
+    #[inline]
+    pub fn native(self) -> bool {
+        matches!(self, Self::Native(_))
+    }
+}
+#[inline]
+pub fn retain_file_path(storage: &LinkStorage, path: PathBuf) -> FilePath<'_> {
+    match path.into_os_string().into_string() {
+        Ok(path) => FilePath::Text(retain_string(storage, path)),
+        Err(path) => FilePath::Native(storage.retain(PathBuf::from(path)).as_path()),
+    }
+}
+
+#[inline]
+pub fn retain_string(storage: &LinkStorage, value: String) -> &str {
+    storage.retain(value).as_str()
+}
+
+/// GNU registers literal selectors before opening the matching INPUT entry.
+pub fn registered_script_inputs(script: &bald_script_types::Script, enabled: bool) -> Vec<bool> {
+    // GNU registers literal file selectors before opening INPUT entries.
+    // A shared registration keeps its literal spelling rather than adding
+    // the implicit script's directory prefix a second time.
+    let mut named = if enabled {
+        script
+            .sections
+            .as_ref()
+            .map(|s| s.named_files_bytes())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    named.sort_unstable();
+    if named.is_empty() {
+        Vec::new()
+    } else {
+        script
+            .inputs
+            .iter()
+            .map(|entry| {
+                named
+                    .binary_search(&entry.path.as_os_str().as_encoded_bytes())
+                    .is_ok()
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]

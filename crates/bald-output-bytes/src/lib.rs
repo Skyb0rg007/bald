@@ -1,4 +1,21 @@
 use std::io::Write;
+#[cfg(test)]
+mod stream_tests;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod streaming;
+
+/// Copy large, disjoint contributions without allocating destination cache lines.
+pub fn copy_streaming(dst: &mut [u8], src: &[u8]) {
+    assert_eq!(dst.len(), src.len());
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if src.len() >= 4 << 20 && std::is_x86_feature_detected!("avx512f") {
+        // SAFETY: feature support and equal lengths were checked. The borrows
+        // are disjoint; the implementation bounds every read and aligned store.
+        unsafe { streaming::copy(dst, src) };
+        return;
+    }
+    dst.copy_from_slice(src);
+}
 /// Sequential output that represents long zero runs as sparse file ranges.
 /// Construction truncates the exclusively borrowed file, so skipped bytes can
 /// never expose old contents. Flush before reading or publishing the file.

@@ -44,5 +44,6 @@ pub fn prepare<'link>(
 }
 
 pub fn copy(cache: cache::CacheRecorder<'_>, source: &[u8], output: &mut [u8]) -> bool {
-    source.len() >= 4 << 20 && input_hash_plans(cache).is_some_and(|p| p.copy(source, output))
+    source.len() >= bald_input_copy_hash::MIN_COPY_BYTES
+        && input_hash_plans(cache).is_some_and(|p| p.copy(source, output))
 }

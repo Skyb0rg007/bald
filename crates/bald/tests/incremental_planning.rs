@@ -76,6 +76,7 @@ fn link(dir: &Path, shared: bool, scratch: bool) -> String {
 }
 #[test]
 fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls() {
+    // Retain a relative data field alongside the directly applied absolute word.
     for (triple, arm) in [
         ("x86_64-linux-gnu", false),
         ("aarch64-linux-gnu", true),
@@ -112,7 +113,7 @@ fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls(
             assemble(
                 "fixed",
                 &format!(
-                    ".text\n.globl fixed\nfixed: {call} target_a\nret\n.data\n.quad fixed_data\n"
+                    ".text\n.globl fixed\nfixed: {call} target_a\nret\n.data\n.quad fixed_data\n.quad fixed_data-.\n"
                 ),
             );
             let entry_target = if local_bridge { "bridge" } else { "edit_chain" };
@@ -313,6 +314,7 @@ fn elf_report_and_lto_vetoes_keep_independently_proved_work() {
 
 #[test]
 fn elf_merge_proofs_follow_referenced_fragments_instead_of_whole_maps() {
+    // Mixed absolute/relative data still exercises a real cached transformation.
     for triple in [
         "x86_64-linux-gnu",
         "aarch64-linux-gnu",
@@ -326,7 +328,7 @@ fn elf_merge_proofs_follow_referenced_fragments_instead_of_whole_maps() {
         };
         asm(
             "fixed",
-            ".section .rodata.str1.1,\"aMS\",@progbits,1\n.Lkeep: .asciz \"KEEP\"\n.asciz \"tail\"\n.data\n.quad .Lkeep\n.text\n.globl _start\n_start: ret\n",
+            ".section .rodata.str1.1,\"aMS\",@progbits,1\n.Lkeep: .asciz \"KEEP\"\n.asciz \"tail\"\n.data\n.quad .Lkeep\n.quad .Lkeep-.\n.text\n.globl _start\n_start: ret\n",
         );
         std::fs::write(dir.join("script"), "SECTIONS { .text 0x400000 : { *(.text) } .rodata 0x410000 : { *(.rodata*) } .data 0x420000 : { *(.data) } }").unwrap();
         let link = |scratch| {

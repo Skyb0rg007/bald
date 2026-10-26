@@ -20,6 +20,17 @@ from script_support import load_script
 
 
 class CorpusIntegrityTests(unittest.TestCase):
+    def test_effective_icf_requirement_respects_option_order_and_quoting(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            response = Path(temporary) / "rsp"
+            for text, required in [
+                ("--icf=all", True), ("--icf all", True),
+                ("--icf=all --icf=none", False), ("--icf=none --icf=all", True),
+                ("'path with --icf=all'", False), ("-Map=contains--icf=all", False),
+            ]:
+                response.write_text(text)
+                self.assertEqual(corpus.captured_requires_icf(response), required, text)
+
     def test_one_workload_verification_keeps_full_pinned_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

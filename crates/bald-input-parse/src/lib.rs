@@ -864,7 +864,7 @@ fn object_parse_impl<'link>(
             elf32: headers.ehdr.e_ident[EI_WIDENED_ELF32] == ELFCLASS32,
             big_endian: headers.ehdr.e_ident[EI_TRANSCODED_MSB] == ELFDATA2MSB,
             e_flags: headers.ehdr.e_flags,
-            origin: Default::default(),
+            origin: bald_input_origin::Origin::default().with_native(storage.has_native_name(name)),
             gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
             section_features: scan.section_features,
             common_storage: None,

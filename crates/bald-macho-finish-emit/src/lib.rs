@@ -262,8 +262,23 @@ pub fn emit(
             .iter()
             .all(|&b| b == 0)
     });
+    let plans = input
+        .context
+        .objects
+        .iter()
+        .find_map(|object| object.copy_hashes)
+        .filter(|plans| plans.has_deferred());
+    let signature_reuse = input
+        .context
+        .objects
+        .iter()
+        .find_map(|object| object.signature_reuse.as_deref());
     let (head, tail) = image.split_at_mut(split);
     let (emitted, early) = bald_execution::threads::scope(|scope| {
+        let digest = plans.map(|plans| {
+            let tail: &[u8] = tail;
+            scope.spawn(move || plans.hash_output(tail, split))
+        });
         let early = early_output.filter(|_| !tail.is_empty()).map(|file| {
             let (tail, holes): (&[u8], &[_]) = (tail, &holes);
             scope.spawn(move || -> std::io::Result<Vec<[u8; 32]>> {
@@ -271,7 +286,12 @@ pub fn emit(
                 {
                     let (written, hashes) = rayon::join(
                         || bald_macho_linkedit::write_around_holes(file, tail, split as u64, holes),
-                        || bald_macho_sign::page_hashes(tail),
+                        || {
+                            signature_reuse.map_or_else(
+                                || bald_macho_sign::page_hashes(tail),
+                                |reuse| reuse.page_hashes(tail, split),
+                            )
+                        },
                     );
                     written.map(|()| hashes)
                 }
@@ -284,8 +304,14 @@ pub fn emit(
         });
         let emitted = emit_parts(input, head, split + tail.len(), early_output, phase);
         let early = early.map(|writer| writer.join().expect("early output writer panicked"));
+        if let Some(digest) = digest {
+            digest.join().expect("input digest worker panicked");
+        }
         (emitted, early)
     });
+    if signature_reuse.is_some_and(|reuse| reuse.reused() != 0) {
+        phase("macho-sign-reuse");
+    }
     let Parts {
         linkedit,
         linkedit_start,

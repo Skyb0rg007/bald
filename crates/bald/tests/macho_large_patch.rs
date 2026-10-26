@@ -14,7 +14,7 @@ fn large_loose_and_archived_patches_preserve_relocations_and_signatures() {
             "anchor.s",
             ".text\n.globl _anchor\n_anchor: ret\n.subsections_via_symbols\n",
         );
-        let size = (6 << 20) + 37;
+        let size = (17 << 20) + 37;
         let stage = |value: u8, sparse: bool, grow: bool| {
             let bytes = if sparse {
                 format!(
@@ -184,4 +184,93 @@ fn ordinary_patches_keep_archives_with_resized_unselected_members() {
     let patched = std::fs::read(t.path("out")).unwrap();
     link(&archive, true);
     assert_eq!(patched, std::fs::read(t.path("out")).unwrap());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn native_copy_hashes_are_persisted_and_null_relinks_keep_their_proof() {
+    use bald_input_cache_format::CacheHeader;
+    use bald_input_cache_notes::DecodedCacheNotes;
+    use bald_input_fingerprint::probe_hash;
+    use std::os::unix::fs::FileExt as _;
+    if !have_tools() {
+        return;
+    }
+    for archive in [false, true] {
+        let t = Md::new();
+        for size in [17 << 20, (17 << 20) + 16] {
+            let object = t.cc_for("arm64-apple-macos11", "copied.s", &format!(
+                ".data\n.globl _payload\n_payload:\n.fill {size},1,7\n.subsections_via_symbols\n"
+            ));
+            let input = if archive {
+                let _ = std::fs::remove_file(t.path("copied.a"));
+                t.archive("copied.a", &[&object])
+            } else {
+                object
+            };
+            let original = std::fs::read(&input).unwrap();
+            let link = |cache: &std::ffi::OsStr| {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+                command.args([
+                    "--no-fork",
+                    "--threads=1",
+                    "--stats",
+                    "-dylib",
+                    "-arch",
+                    "arm64",
+                    "-platform_version",
+                    "macos",
+                    "11",
+                    "11",
+                    "-install_name",
+                    "/copied-data",
+                ]);
+                if archive {
+                    command.arg("-force_load");
+                }
+                let result = command
+                    .arg(&input)
+                    .arg("-o")
+                    .arg(t.path("out"))
+                    .env("BALD_CACHE", cache)
+                    .output()
+                    .unwrap();
+                assert_success(&result, "copy-hash link");
+                String::from_utf8_lossy(&result.stderr).into_owned()
+            };
+            let mut copied = None;
+            for attempt in 0..8 {
+                // Retry if process scheduling misses the loader's racy window.
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&input)
+                    .unwrap();
+                file.write_all_at(&original[original.len() - 1..], original.len() as u64 - 1)
+                    .unwrap();
+                let cache = t.path(&format!("cache-{size}-{attempt}"));
+                let log = link(cache.as_os_str());
+                if log.contains(&format!("input-copy-hash: {size} data bytes")) {
+                    copied = Some(cache);
+                    break;
+                }
+            }
+            let cache = copied.expect("no copy-time digest observed");
+            let warm = std::fs::read(t.path("out")).unwrap();
+            let null = link(cache.as_os_str());
+            assert!(null.contains("null-link:"), "{null}");
+            let bytes = std::fs::read(&cache).unwrap();
+            let (at, len) = CacheHeader::notes_span(&bytes).unwrap();
+            let mut notes = DecodedCacheNotes::decode(&bytes[at..at + len], at).unwrap();
+            let mut hash = None;
+            for _ in 0..notes.counts.notes {
+                let note = notes.cursor.next_note().unwrap();
+                if note.path == input.to_str().unwrap() {
+                    hash = Some(note.content_hash);
+                }
+            }
+            assert_eq!(hash, Some(probe_hash(&original)));
+            link(std::ffi::OsStr::new("0"));
+            assert_eq!(warm, std::fs::read(t.path("out")).unwrap());
+        }
+    }
 }

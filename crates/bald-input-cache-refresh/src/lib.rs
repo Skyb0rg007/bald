@@ -1,7 +1,5 @@
 //! Reuse byte-identical ordinary fingerprints while refreshing output geometry.
-use bald_binary_read::{read_u32_le as u32_at, read_u64_le as u64_at};
-use bald_elf_types::Arch;
-use bald_input_cache_fingerprint::decode_patch_blob;
+use bald_binary_read::read_u32_le as u32_at;
 use bald_input_cache_format::Loaded;
 use bald_input_cache_notes::retained::RetainedNotes;
 use bald_input_cache_state::Record;
@@ -63,61 +61,46 @@ fn geometry(
     slots: &[SymbolSlot<SymbolTableId>],
     symtab_off: u64,
 ) -> Option<Vec<u8>> {
-    let old = decode_patch_blob(bytes)?;
-    if old.arch != Arch::X86_64
-        || old.incremental
-        || old.has_dynsym
-        || old.eh_shndx.is_some()
-        || !old.fdes.is_empty()
-        || !old.deletions.is_empty()
-        || old.flags.iter().any(|f| f & 64 != 0)
-        || old.jobs.len() != jobs.len()
-        || old.sym_slots.len() != slots.len()
-        || u32_at(bytes, 4)? as usize != jobs.len()
-        || u32_at(bytes, 32)? as usize != slots.len()
-        || u32_at(bytes, 44)? != 0
-        || u32_at(bytes, 68)? != 0
-        || u64_at(bytes, 36)? != old.out_symtab_off
-    {
+    let old = bald_input_cache_fingerprint::geometry::Ordinary::decode(bytes)?;
+    if old.jobs.len() != jobs.len() || old.slots.len() != slots.len() {
         return None;
     }
-    let mut at = old.symbol_slots_offset();
     let mut result = bytes.to_vec();
     result
         .get_mut(36..44)?
         .copy_from_slice(&symtab_off.to_le_bytes());
-    let mut seen = std::collections::BTreeSet::new();
-    for _ in slots {
-        let input = SymbolId::from_u32(u32_at(bytes, at)?);
-        if !seen.insert(input.get()) || old.sym_slots.get(&input)?.get() != u32_at(bytes, at + 4)? {
+    for (i, row) in old.slots.iter().enumerate() {
+        let input = SymbolId::from_u32(u32_at(row, 0)?);
+        if old.slots[..i]
+            .iter()
+            .any(|r| u32_at(r, 0) == Some(input.get()))
+        {
             return None;
         }
         let new = slots.iter().find(|s| s.input == input)?;
+        let at = old.slots_offset + i * 8 + 4;
         result
-            .get_mut(at + 4..at + 8)?
+            .get_mut(at..at + 4)?
             .copy_from_slice(&new.output.get().to_le_bytes());
-        at = at.checked_add(8)?;
     }
-    seen.clear();
-    for _ in jobs {
-        let section = bald_input_types::SectionId::from_u32(u32_at(bytes, at)?);
-        let size = u32_at(bytes, at + 4)? as u64;
-        let offset = u64_at(bytes, at + 8)?;
-        if !seen.insert(section.get()) || old.jobs.get(&section)? != &(offset, size) {
+    let mut seen = [false; 64];
+    for (i, row) in old.jobs.iter().enumerate() {
+        let section = bald_input_types::SectionId::from_u32(u32_at(row, 0)?);
+        let size = u32_at(row, 4)?;
+        let prior = seen.get_mut(section.index())?;
+        if *prior || old.section_size(section.get())? != size {
             return None;
         }
-        if old.sizes.get(section.index()).copied().map(u64::from) != Some(size) {
-            return None;
-        }
+        *prior = true;
         let new = jobs
             .iter()
-            .find(|j| j.section == section && j.size == size)?;
+            .find(|j| j.section == section && j.size == u64::from(size))?;
+        let at = old.jobs_offset + i * 16 + 8;
         result
-            .get_mut(at + 8..at + 16)?
+            .get_mut(at..at + 8)?
             .copy_from_slice(&new.output_offset.to_le_bytes());
-        at = at.checked_add(16)?;
     }
-    (at == bytes.len()).then_some(result)
+    Some(result)
 }
 
 #[cfg(test)]
@@ -195,5 +178,64 @@ mod tests {
         for end in 0..bytes.len() {
             assert!(geometry(&bytes[..end], &jobs, &slots, 300).is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod hashed_geometry_tests {
+    use super::geometry;
+    use bald_input_cache_fingerprint::decode_patch_blob;
+    use bald_input_cache_types::patch_header::{PATCH_BLOB_HEADER_LEN, PatchBlobHeader};
+    use bald_input_cache_types::{SectionCopyRecord, SymbolSlot};
+    use bald_input_types::{SectionId, SymbolId, SymbolTableId};
+    #[test]
+    fn borrowed_refresh_preserves_section_and_relocation_hash_tables() {
+        // Two sections: aggregate metadata and one hashed, relocated body.
+        let h = PatchBlobHeader {
+            section_count: 2,
+            job_count: 1,
+            shdr_hash: 1,
+            strtab_hash: 2,
+            incremental: false,
+            has_dynsym: false,
+            arch: bald_elf_types::Arch::X86_64,
+            symtab_idx: None,
+            symbol_size_count: 0,
+            symtab_slot_count: 1,
+            out_symtab_off: 100,
+            dynsym_slot_count: 0,
+            masked_symtab_hash: 3,
+            eh_struct_hash: 0,
+            eh_shndx: None,
+            fde_count: 0,
+            out_dynsym_off: 0,
+            aggregate_hash: 4,
+            branch_hash: 5,
+        };
+        let mut bytes = h.encode().to_vec();
+        assert_eq!(bytes.len(), PATCH_BLOB_HEADER_LEN);
+        bytes.extend_from_slice(&[32, 5, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(&8u64.to_le_bytes()); // compact size plus padding
+        bytes.extend_from_slice(&17u64.to_le_bytes()); // section hash
+        bytes.extend_from_slice(&29u64.to_le_bytes()); // relocation-window hash
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        bytes.extend_from_slice(&200u64.to_le_bytes());
+        let jobs = [SectionCopyRecord::new(SectionId::from_u32(1), 400, 8)];
+        let slots = [SymbolSlot::new(
+            SymbolId::from_u32(1),
+            SymbolTableId::from_u32(7),
+        )];
+        let fresh = geometry(&bytes, &jobs, &slots, 300).unwrap();
+        let old = decode_patch_blob(&bytes).unwrap();
+        let new = decode_patch_blob(&fresh).unwrap();
+        assert_eq!(old.sechash, new.sechash);
+        assert_eq!(old.winhash, new.winhash);
+        assert_eq!(new.sechash[1], 17);
+        assert_eq!(new.winhash[1], 29);
+        assert_eq!(new.jobs[&jobs[0].section], (400, 8));
+        assert_eq!(new.sym_slots[&slots[0].input].get(), 7);
     }
 }

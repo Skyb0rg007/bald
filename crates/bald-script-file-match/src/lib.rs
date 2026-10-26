@@ -16,13 +16,29 @@ pub enum FilePattern {
 
 impl FilePattern {
     pub fn parse(text: &str) -> Self {
-        Self::parse_bytes(text.as_bytes())
+        Self::parse_text(text)
     }
 
     pub fn parse_bytes(bytes: &[u8]) -> Self {
-        if bytes == b"*" {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return Self::parse_text(text);
+        }
+        Self::parse_raw(bytes)
+    }
+    fn parse_text(text: &str) -> Self {
+        if text == "*" {
             return Self::Name(Pattern::Any);
         }
+        match archive_separator(text.as_bytes()) {
+            Some(at) => Self::Archive(Box::new((
+                file_name_pattern_text(&text[..at]),
+                file_name_pattern_text(&text[at + 1..]),
+            ))),
+            None => Self::Name(file_name_pattern_text(text)),
+        }
+    }
+    #[cold]
+    fn parse_raw(bytes: &[u8]) -> Self {
         match archive_separator(bytes) {
             Some(at) => Self::Archive(Box::new((
                 file_name_pattern(&bytes[..at]),
@@ -83,15 +99,27 @@ impl FilePattern {
         }
     }
 
-    /// Select the named file by the path its search opened it by.
-    pub fn rename_named_file(&mut self, path: &str) {
+    pub fn named_file_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Name(pattern) => pattern.exact_name(),
+            Self::Lld(pattern) => pattern.named(),
+            Self::Scoped(scoped) => scoped.0.named_file_bytes(),
+            _ => None,
+        }
+    }
+    pub fn rename_named_file_bytes(&mut self, path: &[u8]) {
         match self {
             Self::Name(pattern) if pattern.exact_name().is_some() => {
-                *pattern = Pattern::exact_bytes(&bald_input_file_name::decode(path))
+                *pattern = Pattern::exact_bytes(path)
             }
-            Self::Scoped(scoped) => scoped.0.rename_named_file(path),
+            Self::Lld(pattern) => pattern.rename_named(path),
+            Self::Scoped(scoped) => scoped.0.rename_named_file_bytes(path),
             _ => {}
         }
+    }
+    /// Select the named file by the path its search opened it by.
+    pub fn rename_named_file(&mut self, path: &str) {
+        self.rename_named_file_bytes(&bald_input_file_name::decode(path));
     }
 
     pub fn scopes(&self) -> Option<&ScopedExclusions> {
@@ -120,14 +148,26 @@ impl FilePattern {
         if let Self::Scoped(scoped) = self {
             return scoped.0.matches(file);
         }
-        let (archive, member) = file.origin.file_names(file.name);
+        if let Self::Lld(pattern) = self {
+            return pattern.matches(file);
+        }
+        let native = file.origin.native(file.name);
+        let decoded_archive;
+        let decoded_member;
+        let (archive, member) = if let Some(native) = &native {
+            native.parts()
+        } else {
+            let (archive, member) = file.origin.file_names(file.name);
+            decoded_archive = bald_input_file_name::decode(archive);
+            decoded_member = member.map(bald_input_file_name::decode);
+            (decoded_archive.as_ref(), decoded_member.as_deref())
+        };
         match self {
             Self::Name(pattern) => {
                 matches_name(pattern, archive)
                     || member.is_some_and(|member| matches_name(pattern, member))
             }
-            Self::Lld(pattern) => pattern.matches(file),
-            Self::Scoped(_) => unreachable!(),
+            Self::Lld(_) | Self::Scoped(_) => unreachable!(),
             // GNU: an empty member half takes every member, and an empty
             // archive half (`:file`) a file in no archive.
             Self::Archive(patterns) => match member {
@@ -156,13 +196,27 @@ fn archive_separator(bytes: &[u8]) -> Option<usize> {
 // Non-wildcard file components use literal spelling; only wildcard components
 // interpret backslash escapes, as GNU's literal loading and selector matching do.
 // An escaped wildcard (`file\?.o`) stays a glob: GNU matches it, never loads it.
+fn file_name_pattern_text(text: &str) -> Pattern {
+    if !text.contains('\\') {
+        return Pattern::parse(text);
+    }
+    if !text.bytes().any(|b| matches!(b, b'*' | b'?' | b'[')) {
+        return Pattern::Exact(text.to_owned());
+    }
+    match Pattern::parse(text) {
+        Pattern::Exact(_) => Pattern::Glob(text.to_owned()),
+        pattern => pattern,
+    }
+}
 fn file_name_pattern(bytes: &[u8]) -> Pattern {
-    if bytes.contains(&b'\\') && !bytes.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
+    if !bytes.contains(&b'\\') {
+        return Pattern::parse_bytes(bytes, false).expect("GNU file glob accepts byte patterns");
+    }
+    if !bytes.iter().any(|b| matches!(b, b'*' | b'?' | b'[')) {
         return Pattern::exact_bytes(bytes);
     }
-    let pattern =
-        Pattern::parse_bytes(bytes, false).expect("GNU file glob has no invalid UTF-8 condition");
-    if bytes.contains(&b'\\') && pattern.exact_name().is_some() {
+    let pattern = Pattern::parse_bytes(bytes, false).expect("GNU file glob accepts byte patterns");
+    if pattern.exact_name().is_some() {
         match std::str::from_utf8(bytes) {
             Ok(text) => Pattern::Glob(text.to_owned()),
             Err(_) => {
@@ -180,12 +234,11 @@ fn file_name_pattern(bytes: &[u8]) -> Pattern {
 }
 
 fn is_empty(pattern: &Pattern) -> bool {
-    matches!(pattern, Pattern::Exact(text) if text.is_empty())
+    pattern.exact_name() == Some(b"".as_slice())
 }
 
 #[inline]
-fn matches_name(pattern: &Pattern, name: &str) -> bool {
-    let name = bald_input_file_name::decode(name);
+fn matches_name(pattern: &Pattern, name: &[u8]) -> bool {
     let locale = match pattern {
         Pattern::Raw(raw) => !raw.exact,
         Pattern::Glob(text) => {
@@ -194,10 +247,10 @@ fn matches_name(pattern: &Pattern, name: &str) -> bool {
         }
         _ => false,
     };
-    if locale && let Some(result) = locale_glob::matches(&pattern.expression_bytes(), &name) {
+    if locale && let Some(result) = locale_glob::matches(&pattern.expression_bytes(), name) {
         return result;
     }
-    pattern.matches(&name)
+    pattern.matches(name)
 }
 
 // Positive literal ASCII classes have identical byte/character semantics on

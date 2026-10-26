@@ -225,7 +225,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // it looks like.
         "--" => {
             for rest in argv.by_ref() {
-                state.input.push_file(rest);
+                if !state.input.native_argv.active() || !state.input.push_transported_file(rest)? {
+                    state.input.push_file(rest);
+                }
             }
         }
         // getopt's joined short options, once no long option matched:

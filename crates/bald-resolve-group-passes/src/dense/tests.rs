@@ -2,6 +2,7 @@ use super::*;
 use crate::GroupPasses;
 use bald_input_name::NameHashContext;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_group_growing::{EagerName, GrowingPasses};
 use bald_resolve_scan_order::ScanOrder;
 
 struct Input(&'static str);
@@ -55,7 +56,7 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
     let order = ScanOrder::new(&[Input("one(a)"), Input("two(b)")]);
     for root in [None, Some("a"), Some("c")] {
         let roots: Vec<_> = root.into_iter().map(bald_script_name::Name::from).collect();
-        let eager = vec![(order.read(0), Cow::Borrowed(names[0]), 2)];
+        let eager = vec![(order.read(0), EagerName::hashed(keys, names[0]), 2)];
         let mut original = GroupPasses {
             eager: eager.clone(),
             ..Default::default()
@@ -81,6 +82,7 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
             .collect();
         let members: Vec<_> = histories.iter().map(|symbols| Member(symbols)).collect();
         let mut dense = DensePasses::new(keys, query_names(keys, names), eager.clone(), &roots);
+        let mut growing = GrowingPasses::new(keys, eager.clone(), &roots, &lazy);
         let mut prepared = DensePasses::new(keys, query_names(keys, names), eager, &roots);
         prepared.prepare(&members, &|_| None);
         let mut visit = order.read(0);
@@ -89,10 +91,12 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
             let allowed = original.allows(visit);
             assert_eq!(allowed, dense.allows(visit));
             assert_eq!(allowed, prepared.allows(visit));
+            assert_eq!(allowed, growing.allows(visit));
             let entries = vec![None; symbols.len()];
             original.extracted(&lazy, visit, symbols, &entries, &|_| None);
             dense.extracted(&lazy, visit, symbols, &[], &entries, &|_| None);
             prepared.extracted_member(&lazy, (index, visit), symbols, &[], &entries, &|_| None);
+            growing.extracted(&lazy, visit, symbols, &[], &entries, &|_| None);
             assert_eq!(original.changed, dense.changed);
             assert_eq!(original.changed, prepared.changed);
             for name in names {
@@ -143,15 +147,32 @@ fn parallel_eager_lookup_preserves_equal_visit_event_order() {
                 let events: Vec<_> = (0..20_000)
                     .map(|i| {
                         let name: &[u8] = if i % 4 == 3 { b"absent" } else { names[i % 4] };
-                        (order.read(i / 10_000), Cow::Borrowed(name), (i % 3) as u8)
+                        (
+                            order.read(i / 10_000),
+                            EagerName::hashed(keys, name),
+                            (i % 3) as u8,
+                        )
                     })
                     .collect();
                 let dense = DensePasses::new(keys, query_names(keys, names), events.clone(), &[]);
+                let lazy = bald_resolve_lazy_table::build_lazy_table::<
+                    bald_input_types::LoadedFile<'_>,
+                >(keys, &[], &[]);
+                let mut original = GroupPasses {
+                    eager: events.clone(),
+                    ..Default::default()
+                };
+                let mut growing = GrowingPasses::new(keys, events.clone(), &[], &lazy);
+                let mut visit = order.read(0);
+                for target in [0, 1, 0, 1, 0, 1] {
+                    visit = order.next_visit(target, visit);
+                    assert_eq!(original.allows(visit), growing.allows(visit));
+                }
                 let expected: Vec<_> = events
                     .into_iter()
                     .filter_map(|(visit, name, kind)| {
                         dense
-                            .find(name_confirm(keys, &name), &name)
+                            .find(name_confirm(keys, name.bytes), name.bytes)
                             .map(|id| (visit, id, kind))
                     })
                     .collect();

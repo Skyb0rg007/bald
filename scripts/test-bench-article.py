@@ -17,6 +17,7 @@ def main():
     article = load_script("bench-article.py", "bench_article_test")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
+        (root / "fixture").mkdir()
         for arm in ("base", "candidate", "reference"):
             (root / arm).write_bytes(arm.encode())
         reference_driver = root / "ld.lld"
@@ -35,7 +36,8 @@ def main():
             return 1.0, 0, True, ""
 
         def exercise(destination, candidate_names, *, reference_names=None, base_names=None, identities=None, space_check=None,
-                     mode="fresh", control_linker="bald", runner=run):
+                     mode="fresh", control_linker="bald", runner=run, response="", unsupported_icf=()):
+            (root / "fixture/rsp").write_text(response)
             argv = ["bench-article.py", "--control", str(root / "base"),
                     "--candidate", str(root / "candidate"), "--name", "test",
                     "--rounds", "3", "--workloads", "fixture", "--modes", mode,
@@ -51,6 +53,8 @@ def main():
                 mock.patch.object(article, "assert_no_compilers"),
                 mock.patch.object(article, "assert_output_space", side_effect=space_check or (lambda *_args, **_kwargs: {})),
                 mock.patch.object(article, "captured_flavor", return_value=("ld", [])),
+                mock.patch.object(article, "validate_icf_support", side_effect=lambda binary, _env: {
+                    "status": "unsupported" if binary.name in unsupported_icf else "passed"}),
                 mock.patch.object(article.subprocess, "check_output", return_value="ext4\n"),
                 mock.patch.object(article.subprocess, "run", side_effect=run),
                 mock.patch.object(article, "run", side_effect=runner),
@@ -66,6 +70,7 @@ def main():
         report_path = root / "equal/test.json"
         report = json.loads(report_path.read_text())
         assert report["complete"]
+        assert report["configuration"]["gc_sections_default"] is False
         cell = report["cells"][0]
         assert len(cell["samples"]) == 8  # Two warmups and three pairs.
         validation = cell["validation"]
@@ -94,6 +99,37 @@ def main():
         assert cell["reference_validation"]["required_exports"]["count"] == len(required)
         assert all(not value["missing_required_exports"] for value in cell["validation"].values())
         assert cell["validation"]["base"]["exports"] != cell["validation"]["candidate"]["exports"]
+        exercise(root / "wild-policy", names, reference_names=required, control_linker="wild")
+        exercise(root / "icf-supported", names, response="--icf=all")
+        admitted_icf = json.loads((root / "icf-supported/test.json").read_text())
+        assert admitted_icf["complete"] and len(admitted_icf["cells"][0]["samples"]) == 8
+        for options in ["--icf=all", "--icf=none --icf=all", "--icf all"]:
+            calls_before = len(calls)
+            destination = root / ("icf-blocked-" + str(calls_before))
+            try:
+                exercise(destination, names, response=options, unsupported_icf=("base",))
+            except RuntimeError as error:
+                assert "--icf=all unsupported by base" in str(error), error
+            else:
+                raise AssertionError("a linker ignoring required ICF was admitted")
+            refused = json.loads((destination / "test.json").read_text())
+            assert not refused["complete"] and refused["cells"] == []
+            assert refused["ineligible_workload"]["unsupported_features"] == {"base": ["--icf=all"]}
+            assert len(calls) == calls_before  # No workload, reference, warmup or scored links.
+        exercise(root / "icf-disabled-last", names, response="--icf=all --icf=none",
+                 unsupported_icf=("base", "candidate"))
+        for binary, role in [("candidate", "candidate"), ("ld.lld", "reference")]:
+            calls_before = len(calls)
+            try:
+                exercise(root / ("icf-blocked-" + role), names, reference_names=required,
+                         response="--icf=all", unsupported_icf=(binary,))
+            except RuntimeError as error:
+                assert "unsupported by " + role in str(error), error
+            else:
+                raise AssertionError("required ICF was not checked for " + role)
+            assert len(calls) == calls_before
+        exercise(root / "icf-option-in-path", names, response="'-Map=contains--icf=all'",
+                 unsupported_icf=("base", "candidate"))
         calls_before = len(calls)
         try:
             exercise(root / "reference-missing", required[:-1], reference_names=required)
@@ -199,7 +235,8 @@ def main():
         assert failed["incomplete_cell"]["samples"] == [
             {"arm": "base", "round": -1, "ms": 7.0, "output_existed_before": False}]
         assert failed["incomplete_cell"]["last_link"]["exit_code"] == 1
-    print("bench-article: exact export checks and compact reports OK")
+        assert all(command[1:3] == ["--no-gc-sections", "@rsp"] for command in calls)
+    print("bench-article: matched GC defaults, ICF admission, exact exports and compact reports OK")
 
 
 if __name__ == "__main__":

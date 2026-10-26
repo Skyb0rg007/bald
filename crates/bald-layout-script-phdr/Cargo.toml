@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-phdr-expr = { path = "../bald-layout-script-phdr-expr" }
 bald-layout-script-phdr-members = { path = "../bald-layout-script-phdr-members" }
 bald-layout-script-output = { path = "../bald-layout-script-output" }
 bald-layout-placement = { path = "../bald-layout-placement" }

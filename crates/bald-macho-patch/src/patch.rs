@@ -111,7 +111,7 @@ fn commit_prepared(
     #[cfg(not(target_os = "macos"))]
     let _ = (zeros, prewritten);
     let dense = cfg!(target_os = "macos")
-        && code_limit > 2 << 20
+        && code_limit >= 64 << 10
         && writes.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > code_limit / 4;
     if prepared.is_some() != prewritten.is_some() {
         return Err("the private body does not match its signed plan".into());

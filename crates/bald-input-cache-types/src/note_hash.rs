@@ -39,15 +39,16 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
     ) -> Option<(usize, u64)> {
         let &i = self.index.get(path)?;
         let note = &self.notes[i];
+        let verified = note.content_hash.verified_raw().filter(|_| note.stable);
         ((note.stable || !note.racy)
-            && note.content_hash.is_none()
+            && (note.content_hash.is_none() || verified.is_some())
             && note.size == size
             && note.size == data.len() as u64
             && note.time.mtime_ns == time.0
             && (note.time.stamp == time.1 || (note.stable && note.time.stamp == !time.1))
             && data.len() <= self.limit
             && std::ptr::eq(note.data, data))
-        .then(|| (i, probe_hash(data)))
+        .then(|| (i, verified.unwrap_or_else(|| probe_hash(data))))
     }
     pub fn stable(&self, pending: Option<(usize, u64)>) -> bool {
         pending.is_some_and(|(i, _)| self.notes[i].stable)
@@ -78,9 +79,23 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
         }
         record_matches || gone
     }
-    pub fn get_or_else(&self, note: &Note<'_>, fallback: impl FnOnce() -> u64) -> u64 {
-        note.content_hash
-            .unwrap_or_else(|| self.cached(&note.path).unwrap_or_else(fallback))
+    pub fn get_or_else(
+        &self,
+        note: &Note<'_>,
+        current: impl FnOnce() -> bool,
+        fallback: impl FnOnce() -> u64,
+    ) -> u64 {
+        let deferred = note.content_hash.is_some() && note.content_hash.plan().is_some();
+        let hash = note
+            .content_hash
+            .unwrap_or_else(|| self.cached(&note.path).unwrap_or_else(fallback));
+        // A deferred mapped digest can read the body after the output writer.
+        // Only a private generation may omit the final source identity check.
+        if hash != 0 && deferred && !note.stable && !current() {
+            0
+        } else {
+            hash
+        }
     }
     pub fn cached(&self, path: &str) -> Option<u64> {
         let hash = self.hashes[*self.index.get(path)?].load(Ordering::Relaxed);
@@ -93,6 +108,112 @@ mod tests {
     use super::HashMemo;
     use bald_input_name::NoteTime;
     use bald_input_note::Note;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn borrowed_deferred_digests_cannot_publish_after_the_source_moves() {
+        if !std::is_x86_feature_detected!("avx512f") {
+            return;
+        }
+        let size = (4 << 20) + 64;
+        let names = b"\0.data\0.shstrtab\0";
+        let names_at = 64 + size;
+        let table = (names_at + names.len()).next_multiple_of(8);
+        let mut bytes = vec![0; table + 192];
+        bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        for (at, value) in [(16, 1u16), (18, 62), (52, 64), (58, 64), (60, 3), (62, 2)] {
+            bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+        bytes[40..48].copy_from_slice(&(table as u64).to_le_bytes());
+        for (i, name, kind, flags, offset, len) in [
+            (1, 1u32, 1u32, 3u64, 64, size),
+            (2, 7, 3, 0, names_at, names.len()),
+        ] {
+            let at = table + i * 64;
+            bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
+            bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
+            bytes[at + 8..at + 16].copy_from_slice(&flags.to_le_bytes());
+            bytes[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+            bytes[at + 32..at + 40].copy_from_slice(&(len as u64).to_le_bytes());
+        }
+        bytes[names_at..names_at + names.len()].copy_from_slice(names);
+        bytes[64..64 + size].fill(37);
+        let hash = bald_input_fingerprint::probe_hash(&bytes);
+        for racy in [false, true] {
+            let digest =
+                bald_input_copy_hash::Digest::new(&bytes, bytes.len() as u64, racy, None, true);
+            let plans = bald_input_copy_hash::Plans::new(digest.plan().into_iter());
+            let mut output = vec![0; size];
+            assert!(plans.copy(&bytes[64..64 + size], &mut output));
+            assert_eq!(output, bytes[64..64 + size]);
+            let note = Note {
+                path: "input.o".into(),
+                size: bytes.len() as u64,
+                time: NoteTime {
+                    mtime_ns: 2,
+                    stamp: 3,
+                },
+                racy,
+                stable: false,
+                data: &bytes,
+                content_hash: digest,
+            };
+            let notes = [note.clone()];
+            let memo = HashMemo::new(&notes, 64);
+            let fallback = || panic!("the supplied digest bypasses hashing");
+            assert_eq!(memo.get_or_else(&note, || false, fallback), 0);
+            assert_eq!(memo.get_or_else(&note, || true, fallback), hash);
+            let private = Note {
+                stable: true,
+                ..note
+            };
+            assert_eq!(
+                memo.get_or_else(&private, || panic!("private generation"), fallback),
+                hash
+            );
+        }
+    }
+    #[test]
+    fn verified_raw_digests_require_a_private_exact_source_view() {
+        use bald_input_copy_hash::Digest;
+        let bytes = b"raw snapshot";
+        let note = Note {
+            path: "input.o".into(),
+            size: bytes.len() as u64,
+            time: NoteTime {
+                mtime_ns: 2,
+                stamp: 3,
+            },
+            racy: false,
+            stable: true,
+            data: bytes,
+            content_hash: Digest::VerifiedRaw(bald_input_fingerprint::probe_hash(bytes)),
+        };
+        let notes = [note.clone()];
+        let memo = HashMemo::new(&notes, 64);
+        assert!(
+            memo.prepare("input.o", bytes, bytes.len() as u64, (2, 3))
+                .is_some()
+        );
+        let notes = [Note {
+            stable: false,
+            ..note.clone()
+        }];
+        assert!(
+            HashMemo::new(&notes, 64)
+                .prepare("input.o", bytes, bytes.len() as u64, (2, 3))
+                .is_none()
+        );
+        let notes = [Note {
+            content_hash: Digest::Known(1),
+            ..note
+        }];
+        assert!(
+            HashMemo::new(&notes, 64)
+                .prepare("input.o", bytes, bytes.len() as u64, (2, 3))
+                .is_none()
+        );
+    }
     #[test]
     fn immutable_raw_views_keep_the_linked_generation_without_path_checks() {
         let bytes = b"private generation";

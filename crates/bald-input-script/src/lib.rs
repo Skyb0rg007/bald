@@ -85,6 +85,9 @@ pub fn parse_with_pages(
     let mut script =
         bald_script::parse_linking_bytes_with_pages(data, load, false, lld, pages, 0x1000)
             .map_err(bald_error::Error::into_anyhow)?;
+    if !lld && script.has_invalid_characters {
+        return Ok(None);
+    }
     if !lld && !script.version.is_empty() {
         let text = script.version.join(&b'\n');
         let Ok(tokens) = bald_version_script_lex::tokenize_gnu_implicit(&text) else {

@@ -1,0 +1,99 @@
+//! Final unconditional symbol assignments from GNU's built-in ELF script.
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_script_state::PassResult;
+use bald_script_expr::eval::SymbolSection;
+use bald_script_sections::Sections;
+
+/// GNU's default script evaluates these assignments after the input script's
+/// assignments. Preserve earlier values seen by aliases and diagnostics, then
+/// replace only the final value and provenance with the built-in definition.
+pub fn apply(
+    script: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    (arch, page, separate_code): (bald_elf_types::Arch, u64, bool),
+    pass: &mut PassResult,
+) {
+    if !script.default_overrides(b"_end")
+        || ![b"_end".as_slice(), b"_edata", b"__bss_start"]
+            .iter()
+            .any(|name| pass.symbols.contains_key(*name))
+    {
+        return;
+    }
+    let builtins: Vec<_> = order
+        .iter()
+        .copied()
+        .filter(|id| {
+            let output = &outputs[id.index()];
+            output.flags & bald_elf_types::SHF_ALLOC != 0
+                && output.script_index().is_none()
+                && !(output.flags & bald_elf_types::SHF_TLS != 0 && output.is_nobits())
+        })
+        .collect();
+    let end = |id: OutputSectionId| outputs[id.index()].addr + outputs[id.index()].size;
+    let mut file = builtins
+        .iter()
+        .copied()
+        .filter(|id| !outputs[id.index()].is_nobits());
+    let has_data = file.clone().any(|id| {
+        outputs[id.index()].size != 0 && outputs[id.index()].flags & bald_elf_types::SHF_WRITE != 0
+    });
+    let mut file_value = file.clone().map(end).next_back().unwrap_or(0);
+    let mut file_owner = file.rfind(|id| outputs[id.index()].size != 0);
+    let bss = builtins
+        .iter()
+        .copied()
+        .find(|id| outputs[id.index()].name.as_ref() == b".bss");
+    if !has_data {
+        // DATA_SEGMENT_ALIGN still advances dot when .data has no inputs.
+        // With separate code the RO/RW boundary starts a fresh page; without
+        // it the shared file page retains the read-only end's page offset.
+        file_value =
+            bald_arithmetic::align_up_pow2(file_value, page).wrapping_add(if separate_code {
+                0
+            } else {
+                file_value & (page - 1)
+            });
+        file_owner = bss
+            .filter(|id| outputs[id.index()].size != 0)
+            .or(file_owner);
+    }
+    let image_value = bald_arithmetic::align_up_pow2(
+        builtins
+            .last()
+            .copied()
+            .map(end)
+            .unwrap_or(0)
+            .max(file_value),
+        arch.word_size(),
+    );
+    let image_owner = builtins
+        .iter()
+        .copied()
+        .rfind(|id| outputs[id.index()].size != 0);
+    for (name, value, owner) in [
+        (b"_end".as_slice(), image_value, image_owner),
+        (b"_edata".as_slice(), file_value, file_owner),
+        (
+            b"__bss_start".as_slice(),
+            bald_arithmetic::align_up_pow2(
+                file_value,
+                bss.map_or(1, |id| outputs[id.index()].align),
+            ),
+            bss.filter(|id| outputs[id.index()].size != 0)
+                .or(file_owner),
+        ),
+    ] {
+        if let Some(slot) = pass.symbols.get_mut(name) {
+            *slot = value;
+            let section = owner.map_or(SymbolSection::Absolute, |id| {
+                SymbolSection::Section(bald_script_expr::SectionRef::Output(id.index() as u32))
+            });
+            pass.symbol_sections.insert(name.to_vec(), section);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

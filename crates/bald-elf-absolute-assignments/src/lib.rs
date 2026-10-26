@@ -107,6 +107,7 @@ pub fn absolute_assignments(
         high.value(index);
     }
     let mut absolute: Vec<_> = (assigned.keys())
+        .filter(|name| !script.default_overrides(name))
         .filter(|name| {
             !rejected.contains(**name)
                 || matches!(

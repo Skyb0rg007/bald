@@ -84,7 +84,6 @@ pub fn replay_all(
     }
     Ok(all)
 }
-
 pub fn splitmix64(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -131,7 +130,6 @@ impl ScriptBuckets {
             orphan_count,
         })
     }
-
     /// `contribution` must be one of the set the buckets were built from.
     #[inline]
     fn bucket(&self, contribution: &Contrib<'_>) -> usize {
@@ -144,19 +142,15 @@ impl ScriptBuckets {
             }
         }
     }
-
     fn count(&self) -> usize {
         self.spec_count + self.orphan_count
     }
-
     fn orphan_slot(&self, output: OutputSectionId) -> Option<NonZeroUsize> {
         self.orphan.get(output.index()).copied().flatten()
     }
 }
-
 fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
     use bald_script_sections::{Command, SecCommand};
-
     let count = sc.spec_count();
     if count > u32::MAX as usize {
         return Err(bald_error::internal(format!(
@@ -203,7 +197,6 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
     }
     Ok(())
 }
-
 /// Order the script-named output sections: every input section the first
 /// `*(...)` spec matched, then the second's, and so on, with the body's
 /// padding, data commands and symbol assignments between them. Ties inside
@@ -246,7 +239,7 @@ pub fn apply_script_order(
     };
     let property_input_policy =
         (u8::from(notes.contains(b".note.gnu.property")) << 3) | (u8::from(notes.any()) << 4);
-    let insert_mode = sc.insert().is_some();
+    let insert_mode = sc.insert().is_some() && !sc.default_precedes;
     let x86_64 = files.first().map(|file| file.e_machine) == Some(bald_elf_types::EM_X86_64);
     let allocated_common = files
         .last()
@@ -295,8 +288,7 @@ pub fn apply_script_order(
     let mut sorted = contribs
         .first()
         .map_or_else(Vec::new, |&first| vec![first; contribs.len()]);
-    // Input order within a bucket: the walk visited files in command-line
-    // order and sections in index order, and the scatter preserves it.
+    // Stable scatter preserves command-line file order, then section-index order.
     for c in contribs {
         let b = buckets.bucket(c);
         sorted[at[b] as usize] = *c;
@@ -322,22 +314,34 @@ pub fn apply_script_order(
             continue;
         }
         let range = ends[rank] as usize..ends[rank + 1] as usize;
+        if !mixed && file_sort == FileSort::None && !commons {
+            match kind {
+                SortKind::ByName => {
+                    sorted[range]
+                        .sort_by(|a, b| a.name.cmp(b.name).then_with(|| a.section.cmp(&b.section)));
+                    continue;
+                }
+                SortKind::ByAlignment | SortKind::ByAlignmentWithReverse => {
+                    sorted[range].sort_by(|a, b| {
+                        b.align
+                            .cmp(&a.align)
+                            .then_with(|| a.section.cmp(&b.section))
+                    });
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        // Sorted files come first; the section order applies within each.
+        let file = |c: &Contrib<'_>| files.get(c.section.file().index()).copied();
         let order = |a: &Contrib<'_>, b: &Contrib<'_>| {
             bald_layout_script_input_order::compare_contributions(
                 mixed.then(|| specs[rank].unwrap()),
                 file_sort,
                 pattern_order,
                 kind,
-                (
-                    files.get(a.section.file().index()).copied(),
-                    a.name,
-                    a.align,
-                ),
-                (
-                    files.get(b.section.file().index()).copied(),
-                    b.name,
-                    b.align,
-                ),
+                (file(a), a.name, a.align, source_key(a)),
+                (file(b), b.name, b.align, source_key(b)),
             )
         };
         let bucket = &mut sorted[range];
@@ -445,6 +449,9 @@ pub fn apply_script_order(
         }) {
             Some(i) => i,
             // Data commands create output even without inputs.
+            None if lld && os.overlay.is_some() => outsecs.get_script_sec(
+                os.name.as_bytes(), flags, empty_output_type(os.name.as_bytes()), ci,
+            ),
             None if writes_bytes => outsecs.get_script_sec(
                 os.name.as_bytes(),
                 flags,
@@ -719,7 +726,6 @@ pub fn apply_script_order(
 pub fn power_of_two(n: u64) -> u64 {
     n.max(1).checked_next_power_of_two().unwrap_or(1 << 63)
 }
-
 /// Put a script section's SHF_LINK_ORDER inputs in the order of the sections
 /// they point at.
 ///
@@ -803,7 +809,6 @@ fn fill_item(bytes: &[u8]) -> ScriptItem {
         pattern: bytes.to_vec(),
     }
 }
-
 pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
     let mut candidates = Vec::with_capacity(bald_script_linker_made::LINKER_MADE.len());
     candidates.extend(
@@ -836,7 +841,6 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
         })
         .collect()
 }
-
 /// Apply profile ranks only inside an unsorted input specification. Other
 /// commands and explicit SORT rules are barriers, as are fixed input sections.
 pub fn order_profile_inputs(
@@ -865,7 +869,6 @@ pub fn order_profile_inputs(
     }
     order_link_order_items(files, link_order_inputs, plans)
 }
-
 #[cold]
 pub fn apply_backend_inputs(
     plan: &ScriptSecPlan,
@@ -973,7 +976,6 @@ pub fn apply_backend_inputs(
         );
     }
 }
-
 /// GNU rounds output alignment; LLD rejects non-power-of-two values.
 pub fn output_alignment(value: u64, lld: bool) -> Result<u64> {
     if lld && value != 0 && !value.is_power_of_two() {
@@ -981,11 +983,9 @@ pub fn output_alignment(value: u64, lld: bool) -> Result<u64> {
     }
     Ok(power_of_two(value))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn contribution_rank_reserves_orphan_without_panicking_at_capacity() {
         assert_eq!(ContribRank::ORPHAN.spec(), None);

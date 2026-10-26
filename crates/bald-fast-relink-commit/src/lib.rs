@@ -114,7 +114,21 @@ pub fn commit_foreign(
     let Some(file) = loaded_cache_file(cache) else {
         return;
     };
-    let mut write = |offset, bytes: &[u8]| write_exact_at(&file, bytes, offset);
+    // Match the established ELF batch policy while retaining the final
+    // output-identity commit marker and notes checksum ordering below.
+    let mut mapped = (cfg!(target_os = "macos")
+        && plan.cache.rename.is_none()
+        && bald_performance_policy::fast_relink::PRODUCTION.mapped_commit(plan.files.len()))
+    .then(|| {
+        // SAFETY: the same transaction-owned cache as the existing mapped
+        // ELF commit. Fields are copied before checksum and marker writes.
+        unsafe { memmap2::MmapMut::map_mut(&file) }.ok()
+    })
+    .flatten();
+    let mut write = |offset, bytes: &[u8]| match mapped.as_mut() {
+        Some(bytes_out) => write_field(bytes_out, offset, bytes),
+        None => write_exact_at(&file, bytes, offset),
+    };
     let mut fields_valid = disown_code_state(cache, &plan.cache, &mut write)
         && write_repair_fields(&plan.cache, &mut write);
     for input in &plan.files {
@@ -132,6 +146,8 @@ pub fn commit_foreign(
         .rename
         .as_ref()
         .is_none_or(|rename| write_cache_rename_fields(&file, rename));
+    drop(mapped);
+    let mut write = |offset, bytes: &[u8]| write_exact_at(&file, bytes, offset);
     if !fields_valid || !reseal_notes(&file) || !write_code_root(&plan.cache, &mut write) {
         return;
     }
@@ -307,16 +323,6 @@ fn commit_patch_mapped(
     let Ok(mut cache) = (unsafe { memmap2::MmapMut::map_mut(&file) }) else {
         return false;
     };
-    fn write_field(cache: &mut [u8], offset: usize, bytes: &[u8]) -> bool {
-        let Some(end) = offset.checked_add(bytes.len()) else {
-            return false;
-        };
-        let Some(destination) = cache.get_mut(offset..end) else {
-            return false;
-        };
-        destination.copy_from_slice(bytes);
-        true
-    }
     let mut write = |offset: usize, bytes: &[u8]| write_field(&mut cache, offset, bytes);
     if !disown_code_state(cache_session, &plan.cache, &mut write) {
         return true;
@@ -353,6 +359,17 @@ fn commit_patch_mapped(
     }
     // No flush: readers observe coherent page-cache contents, and stale state
     // after a crash only disables the fast path.
+    true
+}
+
+fn write_field(cache: &mut [u8], offset: usize, bytes: &[u8]) -> bool {
+    let Some(end) = offset.checked_add(bytes.len()) else {
+        return false;
+    };
+    let Some(destination) = cache.get_mut(offset..end) else {
+        return false;
+    };
+    destination.copy_from_slice(bytes);
     true
 }
 

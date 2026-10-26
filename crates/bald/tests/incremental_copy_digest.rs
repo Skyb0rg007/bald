@@ -7,6 +7,15 @@ use std::process::Command;
 
 #[test]
 fn large_data_digests_survive_resize_and_following_timestamp_repairs() {
+    exercise_data_digests(6 << 20);
+}
+
+#[test]
+fn medium_data_digests_survive_resize_and_following_timestamp_repairs() {
+    exercise_data_digests(1 << 20);
+}
+
+fn exercise_data_digests(bytes: usize) {
     for archive in [false, true] {
         for discarded in [false, true] {
             let temp = tempfile::tempdir().unwrap();
@@ -24,7 +33,7 @@ fn large_data_digests_survive_resize_and_following_timestamp_repairs() {
                     ".text\n.globl entry\nentry: ret\n{reference}.section .note.GNU-stack,\"\",@progbits\n"
                 ),
             );
-            for (name, size, value) in [("base", 6 << 20, 1), ("grown", (6 << 20) + 16, 2)] {
+            for (name, size, value) in [("base", bytes, 1), ("grown", bytes + 16, 2)] {
                 compile_asm(
                     dir,
                     "x86_64-linux-gnu",

@@ -757,7 +757,7 @@ impl<'link> ObjectFile<'link> {
     }
 
     /// Name + routing sample + keyed identity hash (see `name_confirm`).
-    #[inline]
+    #[inline(always)]
     pub fn sym_name_hashed2_at(
         &self,
         name_hash_keys: &NameHashKeys,

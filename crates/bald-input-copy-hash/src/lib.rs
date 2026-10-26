@@ -5,15 +5,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod avx512;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod darwin;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod secret;
+#[cfg(any(not(all(target_os = "macos", target_arch = "aarch64")), test))]
 mod shape;
+
+pub const MIN_COPY_BYTES: usize = 1 << 20;
 
 #[derive(Clone, Default)]
 pub enum Digest<'a> {
     #[default]
     Missing,
     Known(u64),
+    /// A complete immutable raw view already checked against its recorded digest.
+    VerifiedRaw(u64),
     Copy(Arc<Plan<'a>>),
 }
 impl<'a> Digest<'a> {
@@ -22,7 +29,9 @@ impl<'a> Digest<'a> {
             return Self::Known(hash);
         }
         if allowed
-            && (4 << 20..=64 << 20).contains(&data.len())
+            && (!cfg!(all(target_os = "macos", target_arch = "aarch64")) || racy)
+            && (MIN_COPY_BYTES..=64 << 20).contains(&data.len())
+            && (racy || data.len() >= 4 << 20)
             && size == data.len() as u64
             && let Some(plan) = Plan::new(data, racy)
         {
@@ -38,13 +47,20 @@ impl<'a> Digest<'a> {
         matches!(self, Self::Missing)
             || matches!(self, Self::Copy(p) if !p.required && p.digest.get().is_none())
     }
+    pub fn verified_raw(&self) -> Option<u64> {
+        if let Self::VerifiedRaw(hash) = self {
+            Some(*hash)
+        } else {
+            None
+        }
+    }
     pub fn is_some(&self) -> bool {
         !self.is_none()
     }
     pub fn unwrap_or_else(&self, fallback: impl FnOnce() -> u64) -> u64 {
         match self {
             Self::Missing => fallback(),
-            Self::Known(hash) => *hash,
+            Self::Known(hash) | Self::VerifiedRaw(hash) => *hash,
             Self::Copy(plan) => match plan.digest.get() {
                 Some(&hash) => hash,
                 None if plan.required => UNKNOWN_CONTENT_HASH,
@@ -54,7 +70,7 @@ impl<'a> Digest<'a> {
     }
     pub fn plan(&self) -> Option<Arc<Plan<'a>>> {
         match self {
-            Self::Missing | Self::Known(_) => None,
+            Self::Missing | Self::Known(_) | Self::VerifiedRaw(_) => None,
             Self::Copy(plan) => Some(plan.clone()),
         }
     }
@@ -68,17 +84,29 @@ pub struct Plan<'a> {
     digest: OnceLock<u64>,
     required: bool,
     disabled: AtomicBool,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    output: OnceLock<usize>,
 }
 impl<'a> Plan<'a> {
     fn new(data: &'a [u8], required: bool) -> Option<Self> {
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         let supported = std::is_x86_feature_detected!("avx512f");
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let supported = true;
+        #[cfg(not(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64")
+        )))]
         let supported = false;
         if !supported {
             return None;
         }
-        let body = shape::body(data)?;
+        let body = copy_body(data)?;
+        // Settled medium inputs may retain their digest; avoid hashing their
+        // unchanged bodies merely because a full replan copies them again.
+        if !required && body.len() <= 4 << 20 {
+            return None;
+        }
         let plan = Self {
             before: data[..body.start].to_vec(),
             after: data[body.end..].to_vec(),
@@ -87,10 +115,12 @@ impl<'a> Plan<'a> {
             digest: OnceLock::new(),
             required,
             disabled: AtomicBool::new(false),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            output: OnceLock::new(),
         };
         // Confirm the captured metadata describes the same eligible body.
         (plan.metadata_intact()
-            && shape::body(data) == Some(plan.body.clone())
+            && copy_body(data) == Some(plan.body.clone())
             && plan.metadata_intact())
         .then_some(plan)
     }
@@ -132,7 +162,18 @@ impl<'a> Plan<'a> {
                 let _ = self.digest.set(if hash == 0 { 1 } else { hash });
             }
         }
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            let wide = darwin::copy_hash(&self.before, source, output, &self.after);
+            if self.metadata_intact() {
+                let hash = wide as u64 ^ (wide >> 64) as u64;
+                let _ = self.digest.set(if hash == 0 { 1 } else { hash });
+            }
+        }
+        #[cfg(not(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64")
+        )))]
         output.copy_from_slice(source);
         true
     }
@@ -147,6 +188,23 @@ impl<'a> Plans<'a> {
     }
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+    /// Unique body bytes whose digest came from the copy, excluding fallbacks.
+    pub fn copied_bytes(&self) -> usize {
+        let mut previous = None;
+        self.0
+            .iter()
+            .filter(|plan| {
+                let source = (plan.source().as_ptr() as usize, plan.source().len());
+                let copied = !plan.disabled.load(Ordering::Relaxed) && plan.digest.get().is_some();
+                let fresh = copied && previous != Some(source);
+                if fresh {
+                    previous = Some(source);
+                }
+                fresh
+            })
+            .map(|plan| plan.body.len())
+            .sum()
     }
     pub fn within(&self, data: &[u8]) -> bool {
         let start = data.as_ptr() as usize;
@@ -172,6 +230,80 @@ impl<'a> Plans<'a> {
                 plan.seal();
             }
         }
+    }
+    /// A relocation-free Mach-O body remains immutable after placement. Hash
+    /// that private output range alongside signing, rather than before copying.
+    pub fn copy_deferred(&self, source: &[u8], output: &mut [u8], offset: usize) -> bool {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            let address = source.as_ptr() as usize;
+            let start = self
+                .0
+                .partition_point(|p| (p.source().as_ptr() as usize) < address);
+            let group = self.0[start..]
+                .iter()
+                .take_while(|p| p.source().as_ptr() as usize == address);
+            let Some(plan) = group.clone().find(|p| std::ptr::eq(p.source(), source)) else {
+                return false;
+            };
+            if output.len() != source.len() || plan.disabled.load(Ordering::Relaxed) {
+                return false;
+            }
+            let intact = plan.metadata_intact();
+            output.copy_from_slice(source);
+            if intact && plan.metadata_intact() {
+                for alias in group {
+                    if std::ptr::eq(alias.data, plan.data)
+                        && alias.body == plan.body
+                        && alias.before == plan.before
+                        && alias.after == plan.after
+                    {
+                        let _ = alias.output.set(offset);
+                    }
+                }
+            }
+            true
+        }
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        {
+            let _ = offset;
+            self.copy(source, output)
+        }
+    }
+    pub fn has_deferred(&self) -> bool {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            self.0.iter().any(|plan| plan.output.get().is_some())
+        }
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        {
+            false
+        }
+    }
+    /// Hash only copied plain bodies wholly within the immutable image tail.
+    /// Missing or out-of-range placements leave the digest unknown and cannot
+    /// authorize a null relink. No live source bytes are reread here.
+    pub fn hash_output(&self, image: &[u8], base: usize) {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        for plan in &self.0 {
+            let Some(&offset) = plan.output.get() else {
+                continue;
+            };
+            let Some(start) = offset.checked_sub(base) else {
+                continue;
+            };
+            let Some(end) = start.checked_add(plan.body.len()) else {
+                continue;
+            };
+            let Some(body) = image.get(start..end) else {
+                continue;
+            };
+            let wide = darwin::hash(&plan.before, body, &plan.after);
+            let hash = wide as u64 ^ (wide >> 64) as u64;
+            let _ = plan.digest.set(if hash == 0 { 1 } else { hash });
+        }
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let _ = (image, base);
     }
     pub fn copy(&self, source: &[u8], output: &mut [u8]) -> bool {
         let address = source.as_ptr() as usize;
@@ -210,3 +342,14 @@ impl<'a> Plans<'a> {
 
 #[cfg(test)]
 mod tests;
+
+fn copy_body(data: &[u8]) -> Option<Range<usize>> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        bald_macho_copy_shape::body(data)
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    {
+        shape::body(data)
+    }
+}

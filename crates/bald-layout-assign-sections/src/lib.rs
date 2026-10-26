@@ -35,6 +35,7 @@ use bald_script_sections::Sections;
 use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
+    pub no_cross_refs: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub arch: Arch,
     pub lld: bool,
@@ -52,7 +53,6 @@ pub struct SectionOptions<'a> {
     pub execute_only: bool,
     pub spare_program_headers: u64,
     pub gnu_stack: bool,
-    /// No headers in the loaded image (a raw output format).
     pub headerless: bool,
     pub now: bool,
     pub check_sections: bool,
@@ -90,7 +90,6 @@ fn order_sections(
         .collect();
     let mut script_anchors = Vec::new();
     match script {
-        // Slot orphans into script order by their ordinary rank.
         Some(sc) if sc.insert().is_none() => {
             let fed = fed_sections(outsecs, placements);
             report_orphans(diagnostics, sc, outsecs, &fed, orphan_handling)?;
@@ -270,7 +269,8 @@ fn assign_addresses(
                         provided_symbols: &provided_syms(sc, resolution),
                         base,
                         page,
-                        separate_code: false,
+                        separate_code: control
+                            .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
                         headerless,
                         load_headers: false,
                         always_made: &[],
@@ -462,7 +462,6 @@ pub fn prepare<'link>(
         | Arch::Ppc32 => opts.arch.default_image_base(),
         _ => BASE_ADDR,
     };
-    // PIC starts at 0 unless -Ttext-segment overrides it.
     let base: u64 = opts
         .image_base
         .unwrap_or(if pic { 0 } else { default_base });
@@ -577,18 +576,9 @@ pub fn prepare<'link>(
     let has_tls = outsecs
         .iter()
         .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
-    let replacing_script = opts.script.filter(|sc| {
-        sc.owns_addresses()
-            || sc.default_precedes
-                && sc.has_output_addresses
-                && outsecs.iter().any(|output| {
-                    output.flags & SHF_ALLOC != 0
-                        && output
-                            .script_index()
-                            .is_some_and(|ci| sc.command_owns_address(ci))
-                })
-    });
-    // Raw images use script RELRO; static ELF images protect it too.
+    let replacing_script = opts
+        .script
+        .filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
     let relro_enabled = relro
         && match replacing_script {
             Some(sc) if !sc.default_precedes => sc.marks_relro_end(),
@@ -650,6 +640,7 @@ pub fn prepare<'link>(
                         .map(|plt| plt.got)
                         .or(dynamic.layout.plt.reserved())
                 })
+                .or_else(|| by_name.get(b".got.plt".as_slice()).copied())
                 .or(got_sec)
         } else {
             got_sec
@@ -723,7 +714,9 @@ pub fn prepare<'link>(
                 extra_phdrs,
                 arch,
             )?;
-            // The reserved PT_GNU_RELRO goes when the region holds nothing.
+            for message in &assigned.warnings {
+                diagnostics.warn(format_args!("{message}"));
+            }
             extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch)
                 - u64::from(relro_phdr && assigned.plan.relro.is_none());
             (Some(assigned.plan), assigned.object_symbols)
@@ -861,7 +854,6 @@ pub fn prepare<'link>(
     let got_addr = got_sec
         .map(|section| outsecs[section.index()].addr)
         .unwrap_or(0);
-    // `_GLOBAL_OFFSET_TABLE_` names i386's `.got.plt` when present, else `.got`.
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
         dyn_info
             .as_ref()
@@ -872,6 +864,7 @@ pub fn prepare<'link>(
                     .map(|plt| plt.got)
                     .or(d.layout.plt.reserved())
             })
+            .or_else(|| by_name.get(b".got.plt".as_slice()).copied())
             .map(|section| outsecs[section.index()].addr)
             .unwrap_or(got_addr)
     } else {
