@@ -32,8 +32,9 @@ def main():
     environment = {**os.environ, 'VALGRIND_LIB': '/workspace/tooling/valgrind/usr/libexec/valgrind'}
     report = {'binary_sha256': {}, 'cases': [], 'notes': __doc__}
     binaries = {}
+    tags = {'baseline': 'base', 'candidate': 'cand'}
     for arm, source in [('baseline', args.baseline), ('candidate', args.candidate)]:
-        directory = root / arm
+        directory = root / tags[arm]
         directory.mkdir()
         binary = directory / 'ld.lld'
         shutil.copy2(source, binary)
@@ -69,11 +70,11 @@ def main():
                 commands, environments, hashes = {}, {}, {}
                 times, instructions, nulls = {}, {}, {}
                 for arm, binary in binaries.items():
-                    output = cell / arm
+                    output = cell / tags[arm]
                     commands[arm] = [binary.with_name('ld') if mode == 'gnu' else binary,
                                      '--no-fork', '--threads=1', *(['--incremental'] if retained else []),
                                      *flags, obj, '-o', output]
-                    environments[arm] = {**environment, 'BALD_CACHE': str(cell / (arm + '.cache')) if retained else 'off'}
+                    environments[arm] = {**environment, 'BALD_CACHE': str(cell / (tags[arm] + '.cache')) if retained else 'off'}
                     for _ in range(3):
                         run(commands[arm], environments[arm])
                     hashes[arm] = digest(output)
@@ -99,8 +100,8 @@ def main():
                         run([*instrument, '--callgrind-out-file=' + str(profile), *commands[arm]], environments[arm])
                         instructions[arm].append(int(next(line.split()[1] for line in profile.read_text().splitlines()
                                                            if line.startswith('summary:'))))
-                        assert digest(cell / arm) == hashes[arm]
-                        assert subprocess.run([cell / arm], capture_output=True, timeout=5).returncode == 23
+                        assert digest(Path(commands[arm][-1])) == hashes[arm]
+                        assert subprocess.run([Path(commands[arm][-1])], capture_output=True, timeout=5).returncode == 23
                 medians = {arm: statistics.median(values) for arm, values in instructions.items()}
                 row = {'symbols': count, 'control': name, 'retained': retained,
                        'commands': {arm: list(map(str, cmd)) for arm, cmd in commands.items()},
