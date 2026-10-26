@@ -28,6 +28,13 @@ impl bald_script_early::Inputs for Inputs<'_> {
     fn relocatable(&self) -> bool {
         self.0.relocatable
     }
+    fn input_section(&self, name: &[u8]) -> Option<(usize, usize)> {
+        match *self.0.layout.object_symbols.get(name)? {
+            ObjSym::Sec { input, .. } => Some((input.file().index(), input.section().index())),
+            ObjSym::Common { sec, .. } | ObjSym::Output(sec) => Some((usize::MAX, sec.index())),
+            _ => None,
+        }
+    }
 }
 pub fn check(inputs: &PassInputs<'_>) -> bald_error::Result<()> {
     if !inputs.layout.sections.check_assignment_arithmetic {

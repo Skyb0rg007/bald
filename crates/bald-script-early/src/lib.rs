@@ -25,6 +25,9 @@ pub trait Inputs {
     fn relocatable(&self) -> bool {
         false
     }
+    fn input_section(&self, _name: &[u8]) -> Option<(usize, usize)> {
+        None
+    }
 }
 
 pub fn check(
@@ -65,6 +68,7 @@ pub fn check(
             }
             let env = Early {
                 section_address,
+                first_input_section: Cell::new(None),
                 zero_symbols,
                 saw_place: Cell::new(false),
                 unknown_sections: Cell::new(0),
@@ -97,6 +101,7 @@ struct Early<'a> {
     inputs: Option<&'a dyn Inputs>,
     zero_symbols: bool,
     section_address: u64,
+    first_input_section: Cell<Option<(usize, usize)>>,
     saw_place: Cell<bool>,
     unknown_sections: Cell<u32>,
     stack: RefCell<Vec<usize>>,
@@ -126,9 +131,24 @@ impl Env for Early<'_> {
                 .position(|(assignment, _)| assignment.name == name)
         });
         let Some(index) = index else {
-            return self
-                .inputs?
-                .symbol(name, self.assignments[self.cursor.get()].1);
+            let inputs = self.inputs?;
+            let value = inputs.symbol(name, self.assignments[self.cursor.get()].1)?;
+            // GNU must resolve absolute bases before combining distinct
+            // input sections; their provisional offsets cannot prove zero.
+            if !self.lld
+                && !inputs.relocatable()
+                && let Some(section) = inputs.input_section(name)
+            {
+                if self
+                    .first_input_section
+                    .get()
+                    .is_some_and(|first| first != section)
+                {
+                    self.unavailable.set(true);
+                }
+                self.first_input_section.set(Some(section));
+            }
+            return Some(value);
         };
         if index >= self.cursor.get() && self.lld {
             return Some(0);
