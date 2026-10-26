@@ -2,6 +2,7 @@
 """GNU positional -r -d COMMON ownership with independent GNU final consumers."""
 import argparse
 import json
+import os
 from pathlib import Path
 import tempfile
 from correctness_elf_facts import digest, elf, run
@@ -13,6 +14,7 @@ def main():
     p.add_argument('--source', default='reference-only')
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--audit', action='store_true')
+    p.add_argument('--qemu-i386', type=Path, default=os.environ.get('BALD_TEST_I386_QEMU'))
     a = p.parse_args()
     rows = []
     with tempfile.TemporaryDirectory(prefix='common-partial-consumers-') as directory:
@@ -76,8 +78,9 @@ def main():
                             consumed = run(['/usr/bin/ld', '-m', emulation, image, '-e', '_start', '-o', consumer], work)
                             assert consumed['status'] == 0, (row, label, consumed)
                             consumed.update(elf=elf(consumer), sha256=digest(consumer))
-                            if bits == 64:
-                                consumed['native'] = run([consumer], work)
+                            if bits == 64 or a.qemu_i386:
+                                command = [consumer] if bits == 64 else [a.qemu_i386, consumer]
+                                consumed['native'] = run(command, work)
                                 assert consumed['native']['status'] == 7, row
                             linked['independent_gnu_consumer'] = consumed
                             row[label] = linked
@@ -87,7 +90,8 @@ def main():
     report = dict(source=a.source, candidate_sha256=digest(a.bald) if a.bald else None,
                   reference_sha256=digest('/usr/bin/ld'), comparisons=len(rows),
                   discrepancies=sum(bool(r.get('discrepancies')) for r in rows),
-                  elf32_runtime='decoded plus independently linked; not executed', rows=rows)
+                  qemu_sha256=digest(a.qemu_i386) if a.qemu_i386 else None,
+                  elf32_runtime=str(a.qemu_i386) if a.qemu_i386 else 'decoded and independently linked; not executed', rows=rows)
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(report, indent=2) + '\n')
     print(f'{len(rows)} COMMON partial ownership and independent GNU final consumers; {report["discrepancies"]} discrepancies')
