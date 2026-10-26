@@ -17,6 +17,8 @@ def main():
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--valgrind', default='/workspace/tooling/valgrind/usr/bin/valgrind')
+    parser.add_argument('--flavor', choices=['gnu', 'lld'], default='gnu')
+    parser.add_argument('--cases', help='Comma-separated controls; default: all')
     args = parser.parse_args()
     valgrind_lib = Path('/workspace/tooling/valgrind/usr/libexec/valgrind')
     if valgrind_lib.is_dir():
@@ -24,10 +26,10 @@ def main():
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=False)
     report = {'purpose': 'bounded instruction-work diagnostic; timings are not a latency ranking',
-              'binaries': {}, 'cases': []}
+              'binaries': {}, 'cases': [], 'flavor': args.flavor}
     bins = {}
     for arm, path in [('baseline', args.baseline), ('candidate', args.candidate)]:
-        bins[arm] = work / arm / 'ld'
+        bins[arm] = work / arm / ('ld' if args.flavor == 'gnu' else 'ld.lld')
         bins[arm].parent.mkdir()
         bins[arm].symlink_to(path.resolve())
         report['binaries'][arm] = {'path': str(path.resolve()),
@@ -55,8 +57,12 @@ def main():
         'sort': 'SECTIONS { .text 0x400000 : { *(.text) } .data 0x500000 : { *(SORT_BY_NAME(.data.*)) } }',
         'crossrefs': 'NOCROSSREFS(.text .data) SECTIONS { .text 0x400000 : { *(.text) } .data 0x500000 : { *(.data.*) } }',
         'overlay': 'SECTIONS { .text 0x400000 : { *(.text) } OVERLAY 0x500000 : AT(0x600000) { .data { *(.data.*) } } }',
+        'aliases': 'SECTIONS { .text 0x400000 : { *(.text) } .data 0x500000 : { ' +
+                   ' '.join(f'a{i} = .; b{i} = a{i};' for i in range(1000)) + ' *(.data.*) } }',
     }
     for name, content in scripts.items():
+        if args.cases and name not in args.cases.split(','):
+            continue
         flags = []
         if name == 'archive':
             flags = ['--whole-archive', str(archive), '--no-whole-archive']
