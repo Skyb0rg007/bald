@@ -20,6 +20,9 @@ impl FilePattern {
     }
 
     pub fn parse_bytes(bytes: &[u8]) -> Self {
+        if bytes == b"*" {
+            return Self::Name(Pattern::Any);
+        }
         if let Ok(text) = std::str::from_utf8(bytes) {
             return Self::parse_text(text);
         }

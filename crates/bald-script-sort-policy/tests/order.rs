@@ -1,4 +1,4 @@
-use bald_script_sections::SortKind;
+use bald_script_sections::{SectionOrder, SortKind};
 use bald_script_sort_policy::{compare, section, tie};
 
 fn kind(words: &[&str], lld: bool) -> SortKind {
@@ -10,6 +10,25 @@ fn kind(words: &[&str], lld: bool) -> SortKind {
         lld,
     )
     .unwrap()
+}
+
+// Exercise the legacy packed comparator with the normalized frontend policy;
+// actual layout comparators are covered by bald-layout-script-input-order tests.
+fn packed(kind: SortKind) -> u8 {
+    match kind {
+        SortKind::Composed(code) => code,
+        SortKind::Lld { outer, inner } => {
+            let code = |order| match order {
+                SectionOrder::None => 1,
+                SectionOrder::Name => 2,
+                SectionOrder::Alignment => 3,
+                SectionOrder::Priority => 4,
+                SectionOrder::Reverse => 5,
+            };
+            code(outer) | (inner.map_or(0, code) << 3)
+        }
+        other => panic!("expected frontend operation: {other:?}"),
+    }
 }
 
 #[test]
@@ -37,13 +56,12 @@ fn nested_frontend_grammar_and_reverse_precedence() {
         (vec!["REVERSE", "SORT_BY_NAME"], vec![3, 2, 1]),
         (vec!["REVERSE", "SORT_BY_ALIGNMENT"], vec![1, 3, 2]),
     ] {
-        let SortKind::Composed(code) = kind(&words, true) else {
-            panic!()
-        };
+        let policy = kind(&words, true);
+        let code = packed(policy);
         let mut indices = [0, 1, 2];
         indices.sort_by(|&a, &b| {
             compare(code, (input[a].0, input[a].1), (input[b].0, input[b].1))
-                .then_with(|| tie(SortKind::Composed(code), a.cmp(&b)))
+                .then_with(|| tie(policy, a.cmp(&b)))
         });
         assert_eq!(
             indices
@@ -57,9 +75,7 @@ fn nested_frontend_grammar_and_reverse_precedence() {
 
 #[test]
 fn lld_priority_ties_preserve_encounter_order_and_ctor_priorities_invert() {
-    let SortKind::Composed(code) = kind(&["SORT_BY_INIT_PRIORITY"], true) else {
-        panic!()
-    };
+    let code = packed(kind(&["SORT_BY_INIT_PRIORITY"], true));
     assert!(compare(code, (b".ctors.65530", 1), (b".ctors.65525", 1)).is_lt());
     assert!(compare(code, (b".init_array", 1), (b".init_array.65536", 1)).is_eq());
     assert!(compare(code, (b".data.zz", 1), (b".data.aa", 1)).is_eq());
