@@ -700,7 +700,7 @@ mod tests {
         // LLD wraps __LINKEDIT to zero here; keep our checked layout contract.
         for (arch, page) in [(Arch::X86_64, 0x1000), (Arch::Arm64, 0x4000)] {
             let header = bald_macho_core::HeaderOptions {
-                pagezero_size: Some(u64::MAX & !(page - 1)),
+                pagezero_size: Some(!(page - 1)),
                 ..Default::default()
             };
             let mut sections = [text_section(1)];
