@@ -6,13 +6,14 @@ use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
 use bald_parallel_write::UninitVec;
+use bald_resolve_section_names as section_names;
 use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, UndefinedClassification};
 use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
     Resolution, Shard, StrongReference, defines_reserved, intern_extra, lookup_gidx,
-    phys_start_stop_target, section_names, start_stop_spells, start_stop_suffix, start_stop_target,
-    tls_mismatch, visibility_name,
+    phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target, tls_mismatch,
+    visibility_name,
 };
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -406,8 +407,9 @@ fn classify_undefined<'link>(
         }
         None
     };
-    // Collect the existing sparse undefined list and all possible marker lengths together. The lazy section walk stays bounded to one pass.
-    let mut marker_lengths = 0u64;
+    // Collect sparse undefineds and possible marker targets together. Search
+    // lazily, only if classification actually asks about a section marker.
+    let mut marker_names = Vec::new();
     let undefined: Vec<usize> = candidates
         .iter()
         .map(|global| global.index())
@@ -419,14 +421,14 @@ fn classify_undefined<'link>(
                 .then(|| phys_start_stop_target(name))
                 .flatten();
             for section in [start_stop_target(name), physical].into_iter().flatten() {
-                marker_lengths |= 1u64 << section.len().min(63);
+                marker_names.push(section);
             }
         })
         .collect();
     let mut alloc_section_names: Option<FxHashSet<&'link [u8]>> = None;
     let mut have_section = |name: &[u8]| {
         alloc_section_names
-            .get_or_insert_with(|| section_names::allocated(inputs.files, marker_lengths))
+            .get_or_insert_with(|| section_names::present(inputs.files, &marker_names))
             .contains(name)
     };
     let mut start_stop_defined = Vec::new();

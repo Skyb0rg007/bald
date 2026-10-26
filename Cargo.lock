@@ -11153,6 +11153,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-rayon",
  "bald-resolve-defsym",
+ "bald-resolve-section-names",
  "bald-resolve-shard-state",
  "bald-resolve-shards",
  "bald-resolve-symver",
@@ -11170,6 +11171,18 @@ name = "bald-resolve-scan-order"
 version = "1.0.0"
 dependencies = [
  "bald-resolve-extract-types",
+]
+
+[[package]]
+name = "bald-resolve-section-names"
+version = "1.0.0"
+dependencies = [
+ "bald-input-types",
+ "bald-parallel-write",
+ "bald-rayon",
+ "bald-resolve-types",
+ "bald-section-class",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -11252,9 +11265,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
- "bald-parallel-write",
  "bald-rayon",
- "bald-section-class",
  "hashbrown 0.15.5",
  "rustc-hash",
 ]

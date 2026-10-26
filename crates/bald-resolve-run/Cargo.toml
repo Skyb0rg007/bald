@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-section-names = { path = "../bald-resolve-section-names" }
 bald-undefined-references = { path = "../bald-undefined-references" }
 bald-resolve-shard-state = { path = "../bald-resolve-shard-state" }
 bald-byte-search = { path = "../bald-byte-search" }

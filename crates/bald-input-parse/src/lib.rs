@@ -287,6 +287,7 @@ fn scan_sections<'link>(
             );
         }
     }
+    scan.section_features.finish_names();
     Ok(Some(scan))
 }
 

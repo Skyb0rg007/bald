@@ -9,6 +9,19 @@ const GNU: u8 = 1;
 const LLD: u8 = 2;
 const SPLIT_STACK: u8 = 4;
 const LINKONCE: u8 = 8;
+const NAME_COMPLETE: u8 = 128;
+
+/// Three alphabet ranges conservatively group identifier prefixes. A hit
+/// still needs an exact name match; unknown synthetic objects never reject.
+#[inline]
+fn name_group(name: &[u8]) -> u8 {
+    match name.first() {
+        Some(b'a'..=b'i' | b'A'..=b'I' | b'_') => 16,
+        Some(b'j'..=b'r' | b'J'..=b'R') => 32,
+        Some(b's'..=b'z' | b'S'..=b'Z') => 64,
+        _ => 0,
+    }
+}
 
 /// A conservative summary of sections requiring special final-link checks.
 /// Header copies that only change PROGBITS to NOBITS preserve these facts.
@@ -19,6 +32,7 @@ impl SectionFeatures {
     /// `tail` starts at sh_name and includes the remaining string table.
     #[inline]
     pub fn observe(&mut self, header: &Shdr, tail: &[u8]) {
+        self.0 |= name_group(tail);
         self.0 |= excluded_modes(header, tail);
         if tail.starts_with(b".note.GNU-split-stack\0") {
             self.0 |= SPLIT_STACK;
@@ -26,6 +40,16 @@ impl SectionFeatures {
         if tail.starts_with(b".gnu.linkonce.") {
             self.0 |= LINKONCE;
         }
+    }
+
+    /// Call only after observing every header, including lazy-name types.
+    pub fn finish_names(&mut self) {
+        self.0 |= NAME_COMPLETE;
+    }
+
+    #[inline]
+    pub fn may_have_identifier(self, name: &[u8]) -> bool {
+        self.0 & NAME_COMPLETE == 0 || self.0 & name_group(name) != 0
     }
 
     #[inline]
@@ -43,6 +67,8 @@ impl SectionFeatures {
         self.0 & if lld { LLD } else { GNU } != 0
     }
 }
+
+const _: [(); 1] = [(); std::mem::size_of::<SectionFeatures>()];
 
 /// Whether this section can define a symbol that the final link drops.
 /// Split-DWARF sections define none. Allocated SHF_EXCLUDE sections always
@@ -156,5 +182,36 @@ mod tests {
         assert!(excluded(&header, b".debug_info\0", true));
         header.sh_flags = SHF_ALLOC;
         assert!(!excluded(&header, b".gnu.lto_x\0", true));
+    }
+
+    #[test]
+    fn prefix_groups_never_reject_a_present_name_or_an_unknown_object() {
+        let header = Shdr {
+            sh_type: SHT_RELA,
+            ..Shdr::zeroed()
+        };
+        for byte in 0..=u8::MAX {
+            let name = [byte, 0];
+            let mut facts = SectionFeatures::default();
+            assert!(facts.may_have_identifier(&name));
+            facts.observe(&header, &name); // Include lazy and non-allocated names.
+            facts.finish_names();
+            assert_eq!(
+                facts.may_have_identifier(&name),
+                byte.is_ascii_alphabetic() || byte == b'_'
+            );
+        }
+        let mut facts = SectionFeatures::default();
+        facts.observe(&header, b"xylophone\0");
+        assert!(facts.may_have_identifier(b"parrot")); // Incomplete remains conservative.
+        facts.finish_names();
+        assert!(!facts.may_have_identifier(b"parrot"));
+        assert!(!facts.may_have_identifier(b"lemon"));
+        assert!(facts.may_have_identifier(b"zebra")); // Allowed collision.
+        facts.observe(&header, b"parrot\0");
+        assert!(facts.may_have_identifier(b"Parrot"));
+        let mut empty = SectionFeatures::default();
+        empty.finish_names();
+        assert!(!empty.may_have_identifier(b"_empty"));
     }
 }
