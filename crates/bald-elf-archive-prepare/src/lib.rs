@@ -423,6 +423,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         }
     }
     Ok(PreparedLink {
+        early_defined: None,
         archive_members,
         write_workers: None,
         undefined,

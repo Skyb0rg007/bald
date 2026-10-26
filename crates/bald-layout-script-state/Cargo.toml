@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-early = { path = "../bald-script-early" }
 bald-script-relro-types = { path = "../bald-script-relro-types" }
 bald-script-memory = { path = "../bald-script-memory" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

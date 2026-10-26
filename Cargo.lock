@@ -1296,6 +1296,7 @@ dependencies = [
  "bald-lto",
  "bald-output-prepopulate",
  "bald-pool-policy",
+ "bald-script-early",
  "bald-script-name",
 ]
 
@@ -1638,6 +1639,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-options",
+ "bald-script-early",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -1777,8 +1779,10 @@ dependencies = [
  "bald-performance-policy",
  "bald-resolve-extract",
  "bald-resolve-extract-demand",
+ "bald-script-early",
  "bald-script-name",
  "bald-timing",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3251,6 +3255,7 @@ dependencies = [
  "bald-layout-user-placement",
  "bald-relink-reuse",
  "bald-resolve-types",
+ "bald-script-early",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -4118,6 +4123,7 @@ dependencies = [
  "bald-elf-types",
  "bald-layout-control",
  "bald-layout-dyn-common",
+ "bald-script-early",
  "bald-script-sections",
  "bald-symbol-pattern",
  "bald-version-script",
@@ -4345,6 +4351,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-script-walk",
  "bald-relink-reuse",
+ "bald-script-early",
  "bald-script-expr",
  "bald-script-relro-types",
  "bald-script-sections",
@@ -4380,6 +4387,7 @@ dependencies = [
  "bald-layout-script-walk",
  "bald-relink-reuse",
  "bald-resolve-types",
+ "bald-script-early",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -4428,6 +4436,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-relink-reuse",
  "bald-resolve-types",
+ "bald-script-early",
  "bald-script-expr",
  "bald-script-memory",
  "bald-script-relro-types",

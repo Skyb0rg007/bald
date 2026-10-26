@@ -47,6 +47,7 @@ struct SettledState {
 }
 
 pub struct AssignInputs<'a> {
+    pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub sections: &'a Sections,
     pub order: &'a [OutputSectionId],
@@ -177,6 +178,7 @@ pub fn assign(
     let AssignInputs {
         reuse,
         sections: sc,
+        early_defined,
         order,
         script_dots,
         object_symbols: mut objsyms,
@@ -264,6 +266,7 @@ pub fn assign(
                 reuse,
                 layout: ScriptLayoutInputs {
                     sections: sc,
+                    early_defined,
                     order,
                     script_dots,
                     object_symbols: objsyms_view,

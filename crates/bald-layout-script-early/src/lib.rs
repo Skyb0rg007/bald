@@ -19,6 +19,17 @@ impl bald_script_early::Inputs for Inputs<'_> {
     fn defined(&self, name: &[u8]) -> bool {
         self.0.layout.object_symbols.contains_key(name)
     }
+    fn defined_at(&self, name: &[u8], assignment: &bald_script_expr::Assign) -> bool {
+        self.0
+            .layout
+            .early_defined
+            .and_then(|facts| {
+                facts
+                    .iter()
+                    .find(|fact| fact.assignment == assignment.id && fact.name == name)
+            })
+            .map_or_else(|| self.defined(name), |fact| fact.value)
+    }
     fn max_page_size(&self) -> u64 {
         self.0.layout.page
     }

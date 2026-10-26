@@ -13,6 +13,7 @@ use bald_layout_options::{
 };
 
 pub struct LinkOptionsInputs<'a> {
+    pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub tuning: Tuning,
     pub args: &'a LinkArgs<'a, 'a>,
     pub files: &'a [FileRef<'a>],
@@ -119,6 +120,7 @@ fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &
 
 pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let LinkOptionsInputs {
+        early_defined,
         tuning,
         args,
         files,
@@ -662,6 +664,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         dynamic_undefined_weak: args.elf.linking.z_flags.symbols.dynamic_undefined_weak,
     };
     let script = ScriptOptions {
+        early_defined,
         orphan_handling: args.elf.linking.orphan_handling,
         section_start: &args.elf.layout.section_start,
         sections: args.elf.script.script_sections.as_deref(),

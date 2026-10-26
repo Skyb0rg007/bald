@@ -20,6 +20,9 @@ fn divides(expr: &Expr) -> bool {
 pub trait Inputs {
     fn symbol(&self, name: &[u8], body: bool) -> Option<u64>;
     fn defined(&self, name: &[u8]) -> bool;
+    fn defined_at(&self, name: &[u8], _assignment: &Assign) -> bool {
+        self.defined(name)
+    }
     fn max_page_size(&self) -> u64;
     fn common_page_size(&self) -> u64;
     fn relocatable(&self) -> bool {
@@ -239,6 +242,84 @@ impl Env for Early<'_> {
         self.assignments[..self.cursor.get()]
             .iter()
             .any(|(assignment, _)| assignment.name == name)
-            || self.inputs.is_some_and(|inputs| inputs.defined(name))
+            || self.inputs.is_some_and(|inputs| {
+                inputs.defined_at(name, self.assignments[self.cursor.get()].0)
+            })
     }
+}
+
+/// One input-definition observation before an assignment is processed.
+#[derive(Clone, Debug)]
+pub struct Defined {
+    pub boundary: usize,
+    pub assignment: bald_script_expr::AssignId,
+    pub name: Vec<u8>,
+    pub value: bool,
+}
+/// Preserve ordered CLI definitions (including same-position defsym ties).
+/// Only DEFINED operands are probed; ordinary symbol tables are never scanned
+/// for scripts without such a query.
+#[cold]
+#[inline(never)]
+pub fn observe_definitions(
+    sections: &bald_script_sections::Sections,
+    definitions: &[(Vec<u8>, usize, bool)],
+    input: &dyn Fn(&[u8], usize) -> bool,
+) -> Vec<Defined> {
+    if !sections.effective_assignments().any(|assignment| {
+        assignment
+            .expr
+            .any(&|expr| matches!(expr, Expr::Defined(_)))
+    }) {
+        return Vec::new();
+    }
+    // Flat successor links avoid a per-name allocation or a quadratic scan
+    // when an explicit script contains many assignments.
+    let mut positions = std::collections::HashMap::new();
+    let mut next = vec![usize::MAX; definitions.len()];
+    for (index, (name, _, provide)) in definitions.iter().enumerate().rev() {
+        let entry = positions
+            .entry(name.as_slice())
+            .or_insert((usize::MAX, usize::MAX));
+        next[index] = entry.0;
+        entry.0 = index;
+        if !provide {
+            entry.1 = index;
+        }
+    }
+    let mut facts = Vec::new();
+    for assignment in sections.effective_assignments() {
+        let Some(entry) = positions.get_mut(assignment.name.as_bytes()) else {
+            continue;
+        };
+        let at = entry.0;
+        if at == usize::MAX {
+            continue;
+        }
+        entry.0 = next[at];
+        let boundary = definitions[at].1;
+        let names = RefCell::new(Vec::new());
+        assignment.expr.any(&|expr| {
+            if let Expr::Defined(name) = expr {
+                names.borrow_mut().push(name.as_bytes().to_vec());
+            }
+            false
+        });
+        let mut names = names.into_inner();
+        names.sort_unstable();
+        names.dedup();
+        for name in names {
+            let value = positions
+                .get(name.as_slice())
+                .is_some_and(|&(_, first)| first < at)
+                || input(&name, boundary);
+            facts.push(Defined {
+                boundary,
+                assignment: assignment.id,
+                name,
+                value,
+            });
+        }
+    }
+    facts
 }

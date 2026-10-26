@@ -33,6 +33,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// Section address policy.
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
+    pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub arch: Arch,
     pub lld: bool,
     pub pie: bool,
@@ -162,6 +163,7 @@ fn report_orphans(
 struct AddressInputs<'a, 'opts, 'link> {
     reuse: Option<&'a bald_relink_reuse::Session>,
     script: Option<&'opts Sections>,
+    early_defined: Option<&'opts Vec<bald_script_early::Defined>>,
     section_start: &'opts [(String, u64)],
     control: &'opts LayoutControl,
     magic: Magic,
@@ -207,6 +209,7 @@ fn assign_addresses(
     let AddressInputs {
         reuse,
         script,
+        early_defined,
         section_start,
         control,
         magic,
@@ -293,6 +296,7 @@ fn assign_addresses(
                     arch,
                     ScriptLayoutInputs {
                         sections: sc,
+                        early_defined,
                         order,
                         script_dots,
                         object_symbols: script_objsyms,
@@ -530,8 +534,7 @@ pub fn prepare<'link>(
         mut by_name,
         by_command: _,
     } = outsecs;
-    // `--start-stop` markers spelled differently from their section find
-    // it under their own suffix too.
+    // `--start-stop` markers spelled differently from their section find it under their own suffix too.
     for &(suffix, section) in &resolution.start_stop_renamed {
         if let Some(&id) = by_name.get(section) {
             by_name.entry(suffix.into()).or_insert(id);
@@ -565,8 +568,7 @@ pub fn prepare<'link>(
         !opts.section_start.is_empty(),
         opts.magic != Magic::Normal,
     )?;
-    // `--section-align` replaces the alignment the inputs gave the section,
-    // lower as well as higher, as Mold does: the user is asking for it.
+    // `--section-align` replaces the alignment the inputs gave the section, lower as well as higher, as Mold does: the user is asking for it.
     if !opts.control.section_align.is_empty() {
         for osec in &mut outsecs {
             if let Some(align) = opts.control.section_align(&osec.name) {
@@ -609,8 +611,7 @@ pub fn prepare<'link>(
     let has_tls = outsecs
         .iter()
         .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
-    // RELRO is page-granular padding the linker inserts. A replacing script owns the addresses,
-    // so none is padded into existence: `DATA_SEGMENT_RELRO_END` says where one ends.
+    // RELRO is page-granular padding the linker inserts. A replacing script owns the addresses, so none is padded into existence: `DATA_SEGMENT_RELRO_END` says where one ends.
     let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
     // Raw images use script RELRO; static ELF images protect it too.
     let relro_enabled = relro
@@ -684,13 +685,12 @@ pub fn prepare<'link>(
         &common_offsets,
         &mut script_objsyms,
     );
-    // A SECTIONS command owns the allocated image: which sections exist, in
-    // what order, at what address, in which segments, and what the symbols
-    // it assigns are worth.
+    // A SECTIONS command owns the allocated image: which sections exist, in what order, at what address, in which segments, and what the symbols it assigns are worth.
     let (script_plan, script_objsyms) = match replacing_script {
         Some(sc) => {
             let assigned = script::assign(
                 script::AssignInputs {
+                    early_defined: opts.early_defined,
                     reuse,
                     lld: opts.lld,
                     sections: sc,
@@ -766,8 +766,7 @@ pub fn prepare<'link>(
         (None, Some(o)) => o.phnum,
         (None, None) => segments.len() as u64 + extra_phdrs + u64::from(headers_apart),
     };
-    // A PHDRS script owns the complete table. The ordinary synthesized table
-    // reserves requested PT_NULL slots after its real entries.
+    // A PHDRS script owns the complete table. The ordinary synthesized table reserves requested PT_NULL slots after its real entries.
     let spare_program_headers = if let Some(plan) = &script_plan {
         plan.spare_phdrs(extra_phdrs - opts.spare_program_headers)
     } else {
@@ -799,6 +798,7 @@ pub fn prepare<'link>(
             AddressInputs {
                 reuse,
                 script: opts.script,
+                early_defined: opts.early_defined,
                 section_start: opts.section_start,
                 control: opts.control,
                 magic: opts.magic,

@@ -475,6 +475,7 @@ impl Env for LayoutEnv<'_> {
 /// Script and symbol inputs shared by replacing and INSERT layout walks.
 #[derive(Clone, Copy)]
 pub struct ScriptLayoutInputs<'a> {
+    pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub sections: &'a Sections,
     pub order: &'a [OutputSectionId],
     pub script_dots: &'a [ScriptDot],

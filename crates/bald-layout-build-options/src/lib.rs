@@ -90,6 +90,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
     bald_layout_assign::AssignOptions {
         stats: opts.stats,
         sections: bald_layout_assign_sections::SectionOptions {
+            early_defined: opts.script.early_defined,
             lld: opts.dynamic.lld_exports,
             arch: opts.target.arch,
             pie: opts.image.pie,
