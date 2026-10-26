@@ -87,7 +87,18 @@ impl Env for Phase<'_> {
             .map(|align| if self.lld() && self.flags { 1 } else { align })
     }
     fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
-        self.layout.region(name)
+        self.layout.region(name).or_else(|| {
+            if self.lld() {
+                return None;
+            }
+            // BFD creates an undeclared region lazily with its default bounds.
+            // Untaken operands never call this hook and produce no warning.
+            eprintln!(
+                "bald: warning: memory region `{}` not declared",
+                String::from_utf8_lossy(name)
+            );
+            Some((0, u64::MAX))
+        })
     }
     fn headers_size(&self) -> u64 {
         if self.lld() { self.elf_header_size } else { 0 }
@@ -190,6 +201,8 @@ mod tests {
             assert_eq!(value(text, true, false).ok(), lld, "LLD AT({text})");
         }
         assert!(value("1 / (chosen - 5)", false, false).is_err());
-        assert!(value("ORIGIN(missing)", false, true).is_err());
+        assert_eq!(value("ORIGIN(missing)", false, true).unwrap(), 0);
+        assert_eq!(value("LENGTH(missing)", false, false).unwrap(), u64::MAX);
+        assert!(value("ORIGIN(missing)", true, true).is_err());
     }
 }
