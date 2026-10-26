@@ -96,6 +96,7 @@ pub fn resolve_phase1<'link>(
     // normally. LinkStorage retains the derived names for the symbol-name
     // lifetime.
     let wrap_rename = build_wrap_rename(storage, wrap);
+    let longest_wrap = wrap_rename.keys().map(|name| name.len()).max().unwrap_or(0);
 
     // Establish representation bounds before the parallel counting/scatter.
     u32::try_from(files.len()).context("regular input-file count exceeds u32")?;
@@ -159,8 +160,7 @@ pub fn resolve_phase1<'link>(
                 let mut counts = [0u32; NSHARDS];
                 for (i, m) in metas.iter().enumerate() {
                     let sym_idx = fg + i;
-                    // Each undefined name is hashed for the rename lookup;
-                    // fetch it a few symbols ahead from the cold strtab.
+                    // Prefetch undefined names for the rename lookup.
                     if let Some(ahead) = obj.symbols.get(sym_idx + WRAP_NAME_AHEAD)
                         && ahead.is_undef()
                         && let Some(byte) = obj.strtab.get(ahead.st_name as usize)
@@ -170,7 +170,7 @@ pub fn resolve_phase1<'link>(
                     let sym = &obj.symbols[sym_idx];
                     let mut hash = m.h;
                     let mut confirm = m.c;
-                    if sym.is_undef() && m.len != 0 {
+                    if sym.is_undef() && m.len != 0 && m.len as usize <= longest_wrap {
                         // SAFETY: a non-zero `m.len` means parse reached the
                         // scanning path in `c_str_hash2`, so `st_name` is inside
                         // `strtab` and the NUL scan bounded the length by the

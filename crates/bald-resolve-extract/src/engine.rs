@@ -69,7 +69,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             wrap_rename.remove(name.as_bytes());
         }
     }
-    let rename = |name: &[u8]| wrap_rename.get(name).copied();
+    let longest_wrap = wrap_rename.keys().map(|name| name.len()).max().unwrap_or(0);
+    let rename = |name: &[u8]| {
+        (name.len() <= longest_wrap)
+            .then(|| wrap_rename.get(name).copied())
+            .flatten()
+    };
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
         wrap_queries.extend_from_slice(undefined);
