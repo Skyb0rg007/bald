@@ -49,7 +49,7 @@ pub fn exclusions(p: &mut Parser<'_>) -> Result<Vec<FilePattern>> {
         if !p.eat(",") {
             let quoted = p.peek() == Some(b'"');
             let bytes = filename_token(p)?;
-            exclude.push(FilePattern::parse_exclusion(&bytes, p.st.lld, quoted)?);
+            exclude.push(FilePattern::parse_exclusion(bytes, p.st.lld, quoted)?);
         }
     }
 }
@@ -86,7 +86,7 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<S
         }
         let quoted = p.peek() == Some(b'"');
         let word = if filename {
-            filename_token(p)?
+            filename_token(p)?.into()
         } else {
             p.word_bytes()?
         };
@@ -124,17 +124,39 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<S
 pub type SortGroup = (Vec<String>, Vec<SortPattern>);
 
 /// Filename wildcard token; quoted names preserve every original byte.
-pub fn filename_token(p: &mut Parser<'_>) -> Result<Name> {
-    p.skip_file_noise();
-    if p.peek() == Some(b'"') {
-        return p.quoted_bytes().map(Into::into);
+pub fn filename_token<'a>(p: &mut Parser<'a>) -> Result<&'a [u8]> {
+    let mut first = p.peek();
+    let lld = p.st.lld;
+    if !lld && first.is_some_and(|byte| !byte.is_ascii()) {
+        p.skip_file_noise();
+        first = p.src.get(p.pos).copied();
+    }
+    if first == Some(b'"') {
+        return p.quoted_bytes();
     }
     let start = p.pos;
     while let Some(&byte) = p.src.get(p.pos) {
         if !(byte.is_ascii_alphanumeric()
-            || b"_./\\$~-+:[]=*?^!".contains(&byte)
-            || !p.st.lld && byte == b',')
-            || p.src[p.pos..].starts_with(b"/*")
+            || matches!(
+                byte,
+                b'_' | b'.'
+                    | b'/'
+                    | b'\\'
+                    | b'$'
+                    | b'~'
+                    | b'-'
+                    | b'+'
+                    | b':'
+                    | b'['
+                    | b']'
+                    | b'='
+                    | b'*'
+                    | b'?'
+                    | b'^'
+                    | b'!'
+            )
+            || !lld && byte == b',')
+            || byte == b'/' && p.src.get(p.pos + 1) == Some(&b'*')
         {
             break;
         }
@@ -147,7 +169,7 @@ pub fn filename_token(p: &mut Parser<'_>) -> Result<Name> {
             return Err(format!("expected a filename pattern {}", p.here()).into());
         }
     }
-    Ok(p.src[start..p.pos].into())
+    Ok(&p.src[start..p.pos])
 }
 
 #[cfg(test)]
@@ -173,7 +195,12 @@ mod tests {
                 output_address: false,
             };
             for want in expected {
-                assert_eq!(filename_token(&mut p).unwrap().as_bytes(), want);
+                let bytes = filename_token(&mut p).unwrap();
+                assert_eq!(bytes, want);
+                assert!(
+                    (p.src.as_ptr().addr()..p.src.as_ptr().addr() + p.src.len())
+                        .contains(&bytes.as_ptr().addr())
+                );
             }
             assert!(p.eof());
         }

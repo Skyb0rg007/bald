@@ -221,7 +221,7 @@ impl<'a> ExprParser for Parser<'a> {
         if self.peek() != Some(b'(') {
             let mut quoted = self.peek() == Some(b'"');
             let mut bytes = bald_script_parse_selectors::filename_token(self)?;
-            let mut w = std::str::from_utf8(&bytes).unwrap_or("");
+            let mut w = std::str::from_utf8(bytes).unwrap_or("");
             while !quoted && (w == "INPUT_SECTION_FLAGS" || (!self.st.lld && w == "EXCLUDE_FILE")) {
                 if w == "EXCLUDE_FILE" {
                     let exclude = self.input_exclusions()?;
@@ -231,7 +231,7 @@ impl<'a> ExprParser for Parser<'a> {
                 }
                 quoted = self.peek() == Some(b'"');
                 bytes = bald_script_parse_selectors::filename_token(self)?;
-                w = std::str::from_utf8(&bytes).unwrap_or("");
+                w = std::str::from_utf8(bytes).unwrap_or("");
             }
             if !quoted && is_sort_keyword(w) && self.peek() == Some(b'(') {
                 if self.st.lld {
@@ -261,7 +261,7 @@ impl<'a> ExprParser for Parser<'a> {
                 spec.file_sort = bald_script_sort_policy::file(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
             } else {
-                spec.file = FilePattern::parse_bytes_for(&bytes, self.st.lld, quoted)?;
+                spec.file = FilePattern::parse_bytes_for(bytes, self.st.lld, quoted)?;
             }
         }
         if !self.eat("(") {
