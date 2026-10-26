@@ -405,13 +405,13 @@ pub(super) fn run<'a>(
         output,
         validated,
     };
-    // The existing comparison route already proves the compact resource class.
+    // The existing comparison route proves the eight/sixteen-worker classes.
     // Raw merged metadata has no relocations; exact identity avoids stores.
     let compare_metadata = request.mode.reused
         && request.mode.compare_reused
         && request.inputs.reuse.is_none()
         && output_len >= 1 << 30
-        && rayon::current_num_threads() == 8;
+        && matches!(rayon::current_num_threads(), 8 | 16);
     let merge = MergeWriter {
         groups: request.inputs.layout.merge_writes.groups(),
         outsecs: request.inputs.layout.relocation.outsecs,
