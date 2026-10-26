@@ -1,0 +1,87 @@
+//! Exceptional --defsym assignment-name lexing.
+use anyhow::{Result, bail};
+use bald_args_diagnostics::Diagnostics;
+
+#[cold]
+pub fn parse<'a>(
+    text: &'a str,
+    lld: bool,
+    diagnostics: Option<&Diagnostics>,
+) -> Result<(String, &'a str, Option<&'static str>)> {
+    use bald_script_parse_state::{Parser, State};
+    let mut state = State {
+        lld,
+        ..State::default()
+    };
+    let mut parser = Parser {
+        src: text.as_bytes(),
+        pos: 0,
+        st: &mut state,
+        load: None,
+        include_eof: false,
+        output_address: false,
+    };
+    if !lld {
+        skip_gnu_invalid(&mut parser, diagnostics);
+    }
+    parser.skip_ws();
+    let name = if !lld && parser.src.get(parser.pos) != Some(&b'"') {
+        let start = parser.pos;
+        while parser.src.get(parser.pos).is_some_and(|&b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'_' | b'.' | b'$' | b'-' | b'/' | b'~' | b'\\')
+        }) {
+            parser.pos += 1;
+        }
+        if parser.pos > start
+            && parser.src[parser.pos - 1] == b'-'
+            && parser.src.get(parser.pos) == Some(&b'=')
+        {
+            parser.pos -= 1;
+        }
+        if parser.pos == start || parser.src[start].is_ascii_digit() || parser.src[start] == b'-' {
+            bail!("--defsym expects an assignment name");
+        }
+        text[start..parser.pos].to_owned()
+    } else {
+        parser
+            .optional_statement_name()?
+            .ok_or_else(|| anyhow::anyhow!("--defsym expects an assignment name"))?
+    };
+    if !lld {
+        skip_gnu_invalid(&mut parser, diagnostics);
+    }
+    let op = if !lld {
+        ["<<", ">>", "+", "-", "*", "/", "&", "|", "^"]
+            .into_iter()
+            .find(|op| parser.eat(&format!("{op}=")))
+    } else {
+        None
+    };
+    if op.is_none() {
+        parser.expect("=")?;
+    }
+    Ok((name, &text[parser.pos..], op))
+}
+
+#[cold]
+fn skip_gnu_invalid(
+    parser: &mut bald_script_parse_state::Parser<'_>,
+    diagnostics: Option<&Diagnostics>,
+) {
+    loop {
+        parser.skip_ws();
+        let Some(&byte) = parser.src.get(parser.pos) else {
+            return;
+        };
+        if byte < 128 && byte != b'@' {
+            return;
+        }
+        if let Some(diagnostics) = diagnostics {
+            diagnostics.warn(format_args!(
+                "--defsym: ignoring invalid character 0x{byte:02x} in expression"
+            ));
+        }
+        parser.pos += 1;
+    }
+}

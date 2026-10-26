@@ -133,7 +133,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--no-undefined" | "-no-undefined" => state.elf_link.set_no_undefined(),
         s if s.starts_with("--section-start=") => state.elf_layout.set_section_start(
-            parse_section_start(&s["--section-start=".len()..])?,
+            parse_section_start(&s["--section-start=".len()..], state.common.lld)?,
             false,
             state.common.lld,
         ),
@@ -142,7 +142,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-Ttext=") || s.starts_with("-Tdata=") || s.starts_with("-Tbss=") => {
             let (which, addr) = s.split_once('=').unwrap();
             state.elf_layout.set_section_start(
-                (format!(".{}", &which[2..]), parse_section_address(addr)?),
+                (
+                    format!(".{}", &which[2..]),
+                    if addr.is_empty() && !state.common.lld {
+                        0
+                    } else {
+                        parse_section_address(addr, state.common.lld)?
+                    },
+                ),
                 true,
                 state.common.lld,
             );

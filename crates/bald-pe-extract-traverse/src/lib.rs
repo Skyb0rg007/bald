@@ -309,7 +309,11 @@ pub fn extract<'a>(
                     object.clone()
                 } else {
                     let name = match &thin_path {
-                        Some(path) => format!("{}({})", paths[loc.0].display(), path.display()),
+                        Some(path) => format!(
+                            "{}({})",
+                            paths[loc.0].display(),
+                            bald_coff_archive::path_identity(path)
+                        ),
                         None => archives[&loc.0].object_name(&paths[loc.0], loc.1),
                     };
                     let object = lto.parse(name, bytes)?;

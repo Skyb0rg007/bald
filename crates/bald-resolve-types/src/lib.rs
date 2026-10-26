@@ -1,8 +1,6 @@
 //! Sharded global symbol resolution in deterministic input order.
 //! Per-file dense maps let relocations reference globals without hashing names.
 
-pub mod section_names;
-
 use rustc_hash::FxHashMap;
 
 use bald_elf_types::{STB_GLOBAL, STB_WEAK, STT_NOTYPE};
@@ -735,12 +733,38 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
     )
 }
 
+/// Exact wrap mappings with a conservative name-length rejection filter.
+pub struct WrapRenames<'link> {
+    names: FxHashMap<&'link [u8], &'link [u8]>,
+    lengths: u64,
+    max_len: usize,
+}
+
+impl<'link> WrapRenames<'link> {
+    #[inline]
+    pub fn get(&self, name: &[u8]) -> Option<&&'link [u8]> {
+        if name.len() > self.max_len || self.lengths & (1 << (name.len() % 64)) == 0 {
+            return None;
+        }
+        self.names.get(name)
+    }
+
+    pub fn remove(&mut self, name: &[u8]) {
+        // Stale length bits only admit extra exact lookups.
+        self.names.remove(name);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+}
+
 /// Build the undefined-reference renames implied by --wrap. Both archive
 /// extraction and final resolution must use this exact mapping.
 pub fn build_wrap_rename<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     wrap: &[String],
-) -> FxHashMap<&'link [u8], &'link [u8]> {
+) -> WrapRenames<'link> {
     let mut rename = FxHashMap::default();
     for w in wrap {
         let orig: &'link [u8] = storage.retain(w.clone().into_bytes());
@@ -749,7 +773,14 @@ pub fn build_wrap_rename<'link>(
         rename.insert(orig, wrapped);
         rename.insert(real, orig);
     }
-    rename
+    let (lengths, max_len) = rename.keys().fold((0u64, 0usize), |(bits, max), name| {
+        (bits | (1 << (name.len() % 64)), max.max(name.len()))
+    });
+    WrapRenames {
+        names: rename,
+        lengths,
+        max_len,
+    }
 }
 
 /// ld.lld's --wrap also sends a file's references through its own defined

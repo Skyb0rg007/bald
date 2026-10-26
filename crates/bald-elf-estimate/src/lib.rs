@@ -93,6 +93,9 @@ fn price(input: &Input) -> u64 {
         InputKind::File(path) => std::fs::metadata(path.as_ref())
             .map(|metadata| metadata.len())
             .unwrap_or_else(|_| ESTIMATE_POLICY.nominal_library_bytes()),
+        InputKind::NativeFile(path) => std::fs::metadata(path)
+            .map(|metadata| metadata.len())
+            .unwrap_or_else(|_| ESTIMATE_POLICY.nominal_library_bytes()),
         InputKind::Lib(_) | InputKind::Framework(_) => ESTIMATE_POLICY.nominal_library_bytes(),
     }
 }
@@ -175,7 +178,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
         let library = match &input.kind {
             InputKind::Lib(_) | InputKind::Framework(_) => true,
             InputKind::File(path) if names_shared_library(path) => true,
-            InputKind::File(_) => {
+            InputKind::File(_) | InputKind::NativeFile(_) => {
                 direct_files += 1;
                 false
             }

@@ -12,9 +12,9 @@ import os
 from pathlib import Path
 import random
 import resource
+import runpy
 import shutil
 import statistics
-import subprocess
 import time
 
 
@@ -22,11 +22,15 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# Use the same prepared exec boundary as article/scorecard measurements.
+run_link = runpy.run_path(str(Path(__file__).with_name("bench_exec.py")))["run"]
+
 def checked(command, directory, env=None):
-    result = subprocess.run(command, cwd=directory, env=env, capture_output=True, timeout=120)
-    if result.returncode:
-        raise RuntimeError(result.stderr.decode(errors="replace"))
-    return result.stderr.decode(errors="replace")
+    _, code, drained, log = run_link(command, cwd=directory,
+                                    environment=dict(os.environ) if env is None else env)
+    if code or not drained:
+        raise RuntimeError(log)
+    return log
 
 
 def summarize(rows):
@@ -110,11 +114,13 @@ def main():
     inputs = [f"input-{i}.o" for i in range(args.objects)]
     (work / "inputs.rsp").write_text("\n".join(inputs))
     command = [str(binary), "--no-fork", f"--threads={args.threads}", "--build-id=none",
-               "-e", "entry", "entry.o", "@inputs.rsp", "-o", "out"]
+               "-e", "entry", "entry.o", "@inputs.rsp", "-o", "out", "--stats"]
 
     def clear_cache():
         for path in work.glob("cache*"):
-            if path.is_file():
+            if path.is_dir():
+                shutil.rmtree(path)
+            elif path.is_file():
                 path.unlink()
 
     def stage(case, command):
@@ -145,7 +151,7 @@ def main():
         for label, executable in binaries.items():
             probe_command = [str(executable), *command[1:]]
             stage(case, probe_command)
-            probes[f"{label}/{case}"] = checked([*probe_command, "--stats"], work, env)
+            probes[f"{label}/{case}"] = checked(probe_command, work, env)
         modes = ["incremental", "cold"] + (["cold-cache"] if args.cold_cache else [])
         schedule = [(label, mode) for label in binaries for mode in modes]
         for pair, order in enumerate(round_orders(schedule, args.rounds, rng)):
@@ -157,15 +163,18 @@ def main():
                     clear_cache()
                 age_ms = (time.time_ns() - max((work / p).stat().st_ctime_ns for p in inputs)) / 1e6
                 before = resource.getrusage(resource.RUSAGE_CHILDREN)
-                start = time.perf_counter_ns()
-                checked(run_command, work, cold_env if mode == "cold" else env)
-                wall = (time.perf_counter_ns() - start) / 1e6
+                wall, code, drained, route_log = run_link(
+                    run_command, cwd=work, environment=cold_env if mode == "cold" else env)
+                if code or not drained:
+                    raise RuntimeError(route_log)
+                route = ("patch" if "patch-link" in route_log else
+                         "null" if "null-link" in route_log else "full")
                 after = resource.getrusage(resource.RUSAGE_CHILDREN)
                 cpu = (after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime) * 1000
                 output_hash = digest(work / "out")
                 outputs.append(output_hash)
                 hashes.append(input_hash)
-                rows.append(dict(case=case, binary=label, pair=pair, position=position, input_age_ms=age_ms, mode=mode, wall_ms=wall, cpu_ms=cpu,
+                rows.append(dict(case=case, binary=label, pair=pair, position=position, input_age_ms=age_ms, mode=mode, wall_ms=wall, cpu_ms=cpu, route=route, route_log=route_log,
                                  minor_faults=after.ru_minflt - before.ru_minflt,
                                  major_faults=after.ru_majflt - before.ru_majflt,
                                  input_sha256=input_hash, output_sha256=output_hash))
@@ -176,7 +185,7 @@ def main():
         raise RuntimeError("A linker binary changed during measurement")
     report = dict(binaries=identities, command=command,
                   rounds=args.rounds, objects=args.objects, bytes=args.bytes, threads=args.threads, relocations=args.relocations, cold_cache=args.cold_cache, settle_ms=args.settle_ms, affinity=sorted(os.sched_getaffinity(0)),
-                  protocol="warm inputs; reused output; no fork; seed outside timing; Williams order blocks; median bootstrap; intervals unadjusted across cases",
+                  protocol="ready/go direct exec wall; CPU includes launcher setup; stats on every timed link; warm inputs; reused output; no fork; seed outside timing; Williams order blocks; median bootstrap; intervals unadjusted across cases",
                   probes=probes, rows=rows, summary=summarize(rows))
     args.json.write_text(json.dumps(report, indent=2) + "\n")
     for row in report["summary"]:

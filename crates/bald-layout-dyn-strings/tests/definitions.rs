@@ -64,3 +64,49 @@ fn undeclared_versions_still_reject_exhausting_the_index_namespace() {
     assert!(error.to_string().contains("15-bit namespace"));
     assert_eq!(dynstr, [0]);
 }
+
+#[test]
+fn byte_version_names_parents_hashes_and_explicit_bindings_survive_emission() {
+    for lld in [false, true] {
+        let text = if lld {
+            b"\"VER_\xff\" {}; \"CHILD_\xc3\" {} \"VER_\xff\";".as_slice()
+        } else {
+            b"VER_ {}; CHILD_ {} VER_;"
+        };
+        let first = if lld {
+            b"\"VER_\xff\"".as_slice()
+        } else {
+            b"VER_"
+        };
+        let second = if lld {
+            b"\"CHILD_\xc3\"".as_slice()
+        } else {
+            b"CHILD_"
+        };
+        let script = VersionScript::parse_bytes_with(text, lld).unwrap();
+        let mut explicit = FxHashMap::default();
+        explicit.insert(GlobalId::from_usize_unchecked(0), (first.to_vec(), false));
+        let mut strings = vec![0];
+        let definitions = build_definitions(
+            &mut strings,
+            Some(&script),
+            "test.so",
+            Vec::new(),
+            &explicit,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            definitions.explicit_versions[&GlobalId::from_usize_unchecked(0)],
+            2 | VERSYM_HIDDEN
+        );
+        for (record, expected) in definitions.records[1..].iter().zip([first, second]) {
+            let offset = record.name_off.index();
+            assert_eq!(&strings[offset..offset + expected.len()], expected);
+        }
+        assert_eq!(
+            definitions.records[2].parent_name_offsets.len(),
+            usize::from(!lld)
+        );
+    }
+}

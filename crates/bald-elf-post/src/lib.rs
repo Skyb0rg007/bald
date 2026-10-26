@@ -3,6 +3,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::endian::Endian;
 use bald_elf_section_table::format::Format;
 use bald_elf_types::SHF_COMPRESSED;
+use bald_input_storage::LinkStorage;
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_inputs::InputPubs;
 use bald_output_gdb_units::DebugSections;
@@ -68,6 +69,7 @@ fn debug_section<'a>(image: &'a [u8], name: &[u8]) -> Result<Option<Cow<'a, [u8]
 }
 
 mod names;
+mod rust;
 
 /// Whether completed-image debug transformations were requested.
 pub fn requested(args: &bald_args_elf::ElfArgs) -> bool {
@@ -82,6 +84,8 @@ fn build_gdb_index<'a>(
     input_pubs: Option<&InputPubs<'a>>,
     size_hint: &(dyn Fn(usize) + Sync),
     reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
+    image: &[u8],
+    storage: &'a LinkStorage,
 ) -> Result<Option<bald_output_gdb_reuse::Payload<'a>>> {
     let [
         info,
@@ -115,16 +119,28 @@ fn build_gdb_index<'a>(
         Some(input) => input.is_empty(),
         None => sections.pubnames.is_empty() && sections.pubtypes.is_empty(),
     };
+    let missing = bald_output_gdb_index::coverage::missing(&sections, input_pubs)?;
+    let mut declined = String::new();
+    if !missing.is_empty() {
+        match rust::supplement(&sections, &missing, image, input_pubs, size_hint, storage)? {
+            rust::Supplement::Complete(index) => {
+                return Ok(Some(bald_output_gdb_reuse::Payload::Fresh(*index)));
+            }
+            rust::Supplement::Declined(reason) => {
+                declined = format!("; name discovery declined: {reason}")
+            }
+        }
+    }
     if no_pubs {
         diagnostics.warn(format_args!(
             "--gdb-index: the inputs have no .debug_gnu_pubnames \
-             (compile with -ggnu-pubnames); the index has no symbol table"
+             (compile with -ggnu-pubnames); the index has no symbol table{declined}"
         ));
-    } else if !bald_output_gdb_index::coverage::complete(&sections, input_pubs)? {
+    } else if !missing.is_empty() {
         diagnostics.warn(format_args!(
             "--gdb-index: some compilation units lack GNU pubnames/pubtypes \
              (compile all sources with -ggnu-pubnames); omitting the incomplete \
-             index so GDB can read the full DWARF"
+             index so GDB can read the full DWARF{declined}"
         ));
         return Ok(None);
     }
@@ -172,6 +188,7 @@ fn add_gdb_index_in_place(
     input_pubs: Option<&InputPubs<'_>>,
     build_id: Option<RetainedBuildId>,
     reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
+    storage: &LinkStorage,
 ) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -209,6 +226,8 @@ fn add_gdb_index_in_place(
         input_pubs,
         &size_hint,
         reuse,
+        &image,
+        storage,
     );
     // The prepared pages stay in the page cache; the index is written to
     // them through the tail mapping below.
@@ -366,7 +385,7 @@ pub fn post_process_debug(
     output_transaction: &bald_output_io::OutputTransaction,
     input_pubs: Option<&InputPubs<'_>>,
     build_id: Option<RetainedBuildId>,
-    (cache, stats): (bald_input_cache_state::CacheRead<'_>, bool),
+    (cache, stats, storage): (bald_input_cache_state::CacheRead<'_>, bool, &LinkStorage),
 ) -> Result<()> {
     let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-debug-index")
         .map(|session| (session, stats));
@@ -375,7 +394,7 @@ pub fn post_process_debug(
     // The output is still at its working file until the link publishes it.
     let output = &*output_transaction.resolve(output);
     if add_gdb_index && !args.diagnostics.debug_names && separate_debug_file.is_none() {
-        return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id, reuse);
+        return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id, reuse, storage);
     }
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
@@ -397,6 +416,8 @@ pub fn post_process_debug(
             input_pubs,
             &|_| {},
             reuse,
+            &image,
+            storage,
         )?
         .map(bald_output_gdb_reuse::Payload::into_vec)
     {

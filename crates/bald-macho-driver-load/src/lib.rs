@@ -305,6 +305,7 @@ fn resolve_input_paths(
     for input in request.inputs {
         let path = match &input.kind {
             InputKind::File(path) => PathBuf::from(path.as_ref()),
+            InputKind::NativeFile(path) => path.clone(),
             InputKind::Lib(name) => {
                 find_lib(input_context, name, request.lib_dirs, &search(request))
                     .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?

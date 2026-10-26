@@ -24,11 +24,12 @@ use bald_args_diagnostics::Diagnostics;
 use bald_elf_types::Arch;
 use bald_icf_candidates::{
     AddressSignificance, CandidateContext, GlobalTargets, RelocationContext, build_candidate,
-    collect_candidates, fde_index,
+    collect_candidates,
 };
 use bald_icf_refine::refine_classes_reusing;
 use bald_icf_types::target_record::TargetContext;
 use bald_icf_types::{Cand, Folds, IcfMode};
+use bald_icf_unwind::fde_index;
 use bald_input_types::{FileRef, InputSectionId, SectionFold};
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
@@ -94,7 +95,18 @@ pub fn compute(
     let fde_indexes: Vec<_> = files
         .par_iter()
         .zip(&locations.eh_frames)
-        .map(|(obj, eh_frames)| fde_index(obj, eh_frames))
+        .enumerate()
+        .map(|(file, (obj, eh_frames))| {
+            let count = locations.counts[file];
+            if count == 0 {
+                return None;
+            }
+            fde_index(obj, eh_frames, count, |section| {
+                locations
+                    .ids
+                    .contains(InputSectionId::from_usize_unchecked(file, section.index()))
+            })
+        })
         .collect();
     let globals = GlobalTargets::new(resolution.globals.len());
     let merges = bald_icf_merge_targets::MergeTargets::new(files.len(), policy.merge_prescan);
@@ -114,19 +126,25 @@ pub fn compute(
         fde_indexes: &fde_indexes,
         lsda_indexes: &locations.lsda_indexes,
     };
-    let proof = policy
-        .reuse
-        .map(|_| bald_icf_reuse::Proof::new(&context, locations.order.len()));
+    let proof = policy.reuse.map(|_| {
+        bald_icf_reuse::Proof::new(
+            &context,
+            locations.order.len(),
+            !locations.fingerprints.is_empty(),
+        )
+    });
     let candidates: Vec<Option<Cand>> = locations
         .order
         .par_iter()
-        .map(|&section| {
+        .enumerate()
+        .map(|(index, &section)| {
             if let Some((session, proof)) = policy.reuse.zip(proof.as_ref())
                 && let Some(candidate) = proof.load(session, section, files)
             {
                 return candidate;
             }
-            let candidate = build_candidate(&context, section);
+            let fingerprint = locations.fingerprints.get(index).copied().unwrap_or(0);
+            let candidate = build_candidate(&context, section, fingerprint);
             if let Some((session, proof)) = policy.reuse.zip(proof.as_ref()) {
                 proof.record(session, section, candidate.as_ref());
             }

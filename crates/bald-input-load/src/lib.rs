@@ -21,7 +21,7 @@ impl<T> LockIgnoringPoison<T> for Mutex<T> {
         self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
-pub type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
+pub type Remap<'a> = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync + 'a>;
 #[cfg(target_os = "linux")]
 type MappingKey = (u64, u64, u64, i64, i64, i64, i64);
 #[cfg(target_os = "linux")]
@@ -42,18 +42,17 @@ pub struct InputContext<'a> {
     record_dependencies: bool,
     /// The `SEARCH_DIR`s of the scripts read as inputs, by the script's
     /// rank: GNU ld adds them to its path, for DT_NEEDED entries too.
-    search_dirs: Mutex<Vec<(u32, String)>>,
+    search_dirs: Mutex<Vec<(u32, PathBuf)>>,
+    native_sources: bald_input_cache_notes::native_paths::Registry,
     verbose: bool,
-    remap: Option<Remap>,
+    remap: Option<Remap<'a>>,
     sysroot: Option<PathBuf>,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     chroot: Option<PathBuf>,
     /// The existing output file, which no input named by path may be.
     output: Option<bald_special_output::OutputFile>,
     cleanup_pool: Mutex<Option<&'a rayon::ThreadPool>>,
-    // Both tables are touched once per mapped input by every loading worker;
-    // shard them so a debug link's thousands of large inputs do not queue on
-    // one mutex.
+    // Shard mapped-input tables to avoid a mutex queue among loading workers.
     #[cfg(target_os = "linux")]
     mapped_inputs: [Mutex<Vec<&'a Mmap>>; LOAD_SHARDS],
     #[cfg(target_os = "linux")]
@@ -73,7 +72,7 @@ impl<'a> InputContext<'a> {
         cache: cache::CacheRecorder<'a>,
         record_dependencies: bool,
         verbose: bool,
-        remap: Option<Remap>,
+        remap: Option<Remap<'a>>,
     ) -> Self {
         Self {
             lld: false,
@@ -82,6 +81,7 @@ impl<'a> InputContext<'a> {
             dependencies: bald_input_cache_notes::dependencies::Ledger::new(record_dependencies),
             record_dependencies,
             search_dirs: Mutex::new(Vec::new()),
+            native_sources: bald_input_cache_notes::native_paths::Registry::default(),
             verbose,
             remap,
             sysroot: None,
@@ -99,15 +99,18 @@ impl<'a> InputContext<'a> {
         }
     }
 
+    pub fn native_sources(&self) -> &bald_input_cache_notes::native_paths::Registry {
+        &self.native_sources
+    }
     /// Note the `SEARCH_DIR`s of a script read as an input at `rank`.
-    pub fn note_search_dirs(&self, rank: u32, dirs: &[String]) {
+    pub fn note_search_dirs(&self, rank: u32, dirs: &[PathBuf]) {
         let mut noted = self.search_dirs.lock_ignoring_poison();
         noted.extend(dirs.iter().map(|dir| (rank, dir.clone())));
     }
 
     /// The `SEARCH_DIR`s of the scripts read as inputs, in command-line
     /// order.
-    pub fn search_dirs(&self) -> Vec<String> {
+    pub fn search_dirs(&self) -> Vec<PathBuf> {
         let mut noted = self.search_dirs.lock_ignoring_poison().clone();
         noted.sort_by_key(|&(rank, _)| rank);
         noted.into_iter().map(|(_, dir)| dir).collect()
@@ -229,17 +232,9 @@ impl<'a> InputContext<'a> {
     /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there.
     /// Explicit `=` and `$SYSROOT` names request this even in outside scripts.
     pub fn script_input_path(&self, script: &Path, input: &Path) -> PathBuf {
-        let text = input.to_string_lossy();
-        let forced = text
-            .strip_prefix('=')
-            .or_else(|| text.strip_prefix("${SYSROOT}"))
-            .or_else(|| text.strip_prefix("$SYSROOT"));
+        let forced = bald_script_text::sysroot_tail(input);
         if let Some(tail) = forced {
-            return self
-                .sysroot
-                .as_deref()
-                .unwrap_or(Path::new("/"))
-                .join(tail.trim_start_matches('/'));
+            return self.sysroot.as_deref().unwrap_or(Path::new("/")).join(tail);
         }
         if input.is_absolute()
             && let Some(root) = &self.sysroot
@@ -252,7 +247,7 @@ impl<'a> InputContext<'a> {
             if inside {
                 // Retain the configured path (including symlinks) so cache
                 // dependency checks observe a changed sysroot target.
-                return root.join(text.trim_start_matches('/'));
+                return root.join(input.strip_prefix("/").unwrap_or(input));
             }
         }
         input.to_path_buf()
@@ -410,6 +405,14 @@ impl<'a> InputContext<'a> {
         }
     }
 
+    /// Resolve an archive's native parent without opening it or chaining rules.
+    pub fn remap_path<'p>(&self, path: &'p Path) -> Cow<'p, Path> {
+        self.remap
+            .as_ref()
+            .and_then(|remap| remap(path))
+            .map_or(Cow::Borrowed(path), Cow::Owned)
+    }
+
     /// Every opened path once, in input order followed by other discovered paths.
     pub fn dependencies(&self) -> Vec<PathBuf> {
         self.dependencies.snapshot()
@@ -441,26 +444,12 @@ pub struct InputTime {
     pub racy: bool,
 }
 
-/// `mmap_input` plus the file's timestamps, for the warm-relink cache key. The fstat is on the already-open fd (no path walk) and is
-/// skipped on cache-disabled tiny-object-shaped links. Large-file-shaped
-/// links deliberately use it as their one size lookup; that size is passed
-/// to mmap so it never becomes a second statx.
+/// Load bytes and cache timestamps, reusing fd metadata for mmap sizing.
 pub fn mmap_input_meta<'link>(
     context: &InputContext<'link>,
     path: &Path,
 ) -> Result<(&'link [u8], InputTime)> {
-    mmap_input_meta_impl(context, path, false, None, false)
-}
-
-/// Like `mmap_input_meta`, with an expected size (a thin archive member's
-/// header size) that sizes the stat-free optimistic read. The file's own
-/// size still decides: a larger file falls back to the ordinary path.
-pub fn mmap_input_meta_hinted<'link>(
-    context: &InputContext<'link>,
-    path: &Path,
-    size_hint: usize,
-) -> Result<(&'link [u8], InputTime)> {
-    mmap_input_meta_impl(context, path, false, Some(size_hint), false)
+    mmap_input_meta_impl::<true>(context, path, false, None, false)
 }
 
 /// `named`: the command line names `path`, which must not be the existing
@@ -471,23 +460,39 @@ pub fn mmap_input_meta_mode<'link>(
     prefer_known_len: bool,
     named: bool,
 ) -> Result<(&'link [u8], InputTime)> {
-    mmap_input_meta_impl(context, path, prefer_known_len, None, named)
+    mmap_input_meta_impl::<true>(context, path, prefer_known_len, None, named)
 }
 
-fn mmap_input_meta_impl<'link>(
+/// LLVM rewrites archive inputs, but not the external members they own.
+/// Keep native paths, mmap sizing and the ordinary cache ledger in both modes.
+pub fn mmap_archive_member<'link>(
+    context: &InputContext<'link>,
+    path: &Path,
+    size: Option<usize>,
+) -> Result<(&'link [u8], InputTime)> {
+    if context.lld() {
+        mmap_input_meta_impl::<false>(context, path, false, size, false)
+    } else {
+        mmap_input_meta_impl::<true>(context, path, false, size, false)
+    }
+}
+
+fn mmap_input_meta_impl<'link, const REMAP: bool>(
     context: &InputContext<'link>,
     path: &Path,
     prefer_known_len: bool,
     size_hint: Option<usize>,
     named: bool,
 ) -> Result<(&'link [u8], InputTime)> {
-    let path = &*remapped(context, path);
+    let mapped = if REMAP {
+        remapped(context, path)
+    } else {
+        Cow::Borrowed(path)
+    };
+    let path = &*mapped;
     let file = File::open(context.resolve(path))
         .with_context(|| format!("cannot open {}", path.display()))?;
-    // Cache-enabled links already need metadata for the identity ledger. A
-    // large-file-shaped cold link may request it too: one fstat then chooses
-    // exact-read vs mmap, and the known mmap length suppresses memmap2's own
-    // fstat. Tiny-object links leave this unset and keep the stat-free probe.
+    // Reuse cache/large-file metadata; tiny uncached inputs stay stat-free.
     let meta = (context.cache_recorder().is_enabled() || prefer_known_len)
         .then(|| file.metadata().ok())
         .flatten();
@@ -518,19 +523,18 @@ fn mmap_input_meta_impl<'link>(
         (racy && source_size > context.racy_hash_limit.load(Ordering::Relaxed) as u64)
             .then_some(bald_input_fingerprint::UNKNOWN_CONTENT_HASH)
     });
-    // Null-link ledger: every file the link consumes, with the identity the
-    // next invocation will re-check (see cache::try_null_link).
+    // Record the actual path/identity that the next null-link will re-check.
     cache::note_input_with_size(
         context.cache_recorder(),
-        &path.to_string_lossy(),
+        // String-only ledgers cannot prove byte paths; force a fresh link.
+        path.to_str().unwrap_or("\0non-UTF8 input"),
         data,
         source_size,
         time,
         racy,
         content_hash,
     );
-    // What a cache entry may record: a racy identity (a write may yet land
-    // in the same timestamp tick) is explicitly marked unmatchable.
+    // A write may land in this timestamp tick: racy identities cannot match.
     let key_time = NoteTime {
         stamp: if racy { !time.stamp } else { time.stamp },
         ..time

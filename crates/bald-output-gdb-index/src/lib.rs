@@ -29,7 +29,8 @@ type PubUnit<'a> = (&'a [u8], Option<u64>);
 
 // Unit lengths let workers decode names independently without splitting a
 // string or changing the encounter order used by the symbol table.
-fn read_pubs(section: &[u8], endian: Endian) -> Result<Vec<PubUnit<'_>>> {
+/// Split an output GNU pubnames section into complete encoded contributions.
+pub fn read_pubs(section: &[u8], endian: Endian) -> Result<Vec<PubUnit<'_>>> {
     let mut chunks = Vec::new();
     let mut start = 0;
     while section.len().saturating_sub(start) >= 14 {

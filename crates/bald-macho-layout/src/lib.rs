@@ -606,8 +606,8 @@ fn layout_regions(
             .checked_add(filesize)
             .context("Mach-O data-segment file offset exceeds u64")?;
     }
-    // -segprot overrides the defaults, including __DATA_CONST's.
-    for (name, mx, ip) in opts.segprot {
+    // First -segprot wins, including __DATA_CONST overrides, as in LLD.
+    for (name, mx, ip) in opts.segprot.iter().rev() {
         for sg in data_segs.iter_mut().filter(|s| &s.name == name) {
             sg.maxprot = *mx;
             sg.initprot = *ip;
@@ -692,6 +692,25 @@ mod tests {
             error.to_string().contains("header and command padding"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn rejects_pagezero_that_wraps_following_segments() {
+        // Signed hexadecimal sizes can describe the final virtual page.
+        // LLD wraps __LINKEDIT to zero here; keep our checked layout contract.
+        for (arch, page) in [(Arch::X86_64, 0x1000), (Arch::Arm64, 0x4000)] {
+            let header = bald_macho_core::HeaderOptions {
+                pagezero_size: Some(!(page - 1)),
+                ..Default::default()
+            };
+            let mut sections = [text_section(1)];
+            let mut request = request(&mut sections, None);
+            request.options.header = &header;
+            request.arch = arch;
+            request.page = page;
+            let error = layout(request).err().unwrap();
+            assert!(error.to_string().contains("exceeds u64"), "{error}");
+        }
     }
 
     #[test]

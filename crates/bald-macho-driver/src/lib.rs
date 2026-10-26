@@ -544,17 +544,16 @@ fn link_inner(
             .flat_map(|d| d.exports.iter().map(Vec::as_slice)),
     )?;
     let page = Arch::from_cputype(target_cputype).map_or(0x4000, Arch::page);
-    let pagezero_size = (macho_args.pagezero_size.map(|size| {
-        let aligned =
-            (size.checked_next_multiple_of(page)).context("-pagezero_size is too large")?;
+    let pagezero_size = macho_args.pagezero_size.map(|size| {
+        // ld64 rounds down; a sub-page request removes __PAGEZERO entirely.
+        let aligned = size & !(page - 1);
         if aligned != size {
             diagnostics.warn(format_args!(
-                "-pagezero_size not aligned, rounded up to: {aligned:#x}"
+                "-pagezero_size not aligned, rounded down to: {aligned:#x}"
             ));
         }
-        anyhow::Ok(aligned)
-    }))
-    .transpose()?;
+        aligned
+    });
     // -bundle_loader: the bundle may bind to what its loader exports.
     let loader_exports = match &macho_args.bundle_loader {
         Some(path) => {

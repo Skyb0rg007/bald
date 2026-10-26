@@ -361,11 +361,7 @@ fn resume_output_preparation<'link>(
     // and then overrun a small stack segment. Check selected archive members
     // too, including -r so a partial link cannot erase the requirement.
     for object in &prepared.files {
-        if object
-            .sections
-            .iter()
-            .any(|section| object.section_name(section) == b".note.GNU-split-stack")
-        {
+        if object.section_features.has_split_stack() {
             return Err(bald_error::unsupported(format!(
                 "{}: split-stack objects are not supported; recompile without -fsplit-stack",
                 object.name

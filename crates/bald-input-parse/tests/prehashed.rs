@@ -126,3 +126,20 @@ fn empty_symbol_string_tables_preserve_unnamed_symbols() {
         }
     }
 }
+
+#[test]
+fn identifier_prefix_summary_includes_lazy_metadata_names() {
+    for (offset, prefix, absent) in [(1, b'a', b'z'), (11, b'm', b'a'), (19, b'z', b'm')] {
+        let mut bytes = object(false);
+        bytes[384 + offset] = prefix; // Rename a STRTAB or SYMTAB without changing its type.
+        let storage = LinkStorage::new();
+        let scanned = scan_elf_member(&storage, "prefix.o", &bytes).unwrap();
+        for parsed in [
+            parse_object(&storage, "prefix.o", &bytes).unwrap(),
+            parse_object_prehashed(&storage, "prefix.o", &bytes, scanned.metadata).unwrap(),
+        ] {
+            assert!(parsed.section_features.may_have_identifier(&[prefix]));
+            assert!(!parsed.section_features.may_have_identifier(&[absent]));
+        }
+    }
+}

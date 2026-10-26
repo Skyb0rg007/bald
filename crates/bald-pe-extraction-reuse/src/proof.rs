@@ -98,7 +98,7 @@ pub fn inputs(
                     }
                     Member::Thin(name) => {
                         key.word(1);
-                        key.bytes(name.as_bytes());
+                        key.bytes(name.as_os_str().as_encoded_bytes());
                         let data = lto
                             .load_thin(&super::thin_path(paths, (index, *offset), name)?)
                             .ok()?;

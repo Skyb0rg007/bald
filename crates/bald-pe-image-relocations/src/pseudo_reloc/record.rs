@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(super) struct Recorder<'a> {
     rows: BTreeMap<u32, Vec<Site>>,
-    imports: FxHashMap<&'a str, u128>,
+    imports: FxHashMap<&'a [u8], u128>,
     aliases: Vec<Alias>,
 }
 pub(super) struct Source<'a> {
@@ -22,21 +22,21 @@ pub(super) struct Source<'a> {
     pub offset: u32,
     pub bits: u32,
     pub ordinal: u32,
-    pub import: &'a str,
+    pub import: &'a [u8],
 }
 impl<'a> Recorder<'a> {
-    fn import_key(&mut self, name: &'a str) -> u128 {
+    fn import_key(&mut self, name: &'a [u8]) -> u128 {
         *self
             .imports
             .entry(name)
-            .or_insert_with(|| symbol_key(format!("__imp_{name}").as_bytes()))
+            .or_insert_with(|| symbol_key(&[b"__imp_".as_slice(), name].concat()))
     }
-    pub fn aliases(&mut self, imported: &FxHashMap<&[u8], &'a str>) {
+    pub fn aliases(&mut self, imported: &FxHashMap<&[u8], &'a [u8]>) {
         let aliases = imported
             .iter()
             .map(|(&name, &base)| Alias {
                 source: symbol_key(name),
-                base: symbol_key(base.as_bytes()),
+                base: symbol_key(base),
                 import: self.import_key(base),
                 owned: true,
                 pinned: false,

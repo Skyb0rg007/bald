@@ -16,6 +16,7 @@ pub(super) struct State<'state, 'arg> {
 }
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
     mut state: State<'_, 'arg>,
@@ -120,6 +121,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             &s["--defsym=".len()..],
             state.common.lld,
             state.input.inputs.len(),
+            diagnostics,
         )?,
         // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib,
         // and zlib-gabi is GNU ld's name for the same SHF_COMPRESSED format.
@@ -162,13 +164,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // address of the first (text) segment for a non-PIE image.
         "-Ttext-segment" => {
             state.common.image_base = Some(
-                parse_section_address(next("-Ttext-segment")?)
+                parse_section_address(next("-Ttext-segment")?, state.common.lld)
                     .map_err(|_| anyhow::anyhow!("invalid address for -Ttext-segment"))?,
             )
         }
         s if s.starts_with("-Ttext-segment=") => {
             state.common.image_base = Some(
-                parse_section_address(&s["-Ttext-segment=".len()..])
+                parse_section_address(&s["-Ttext-segment=".len()..], state.common.lld)
                     .map_err(|_| anyhow::anyhow!("invalid address for -Ttext-segment"))?,
             )
         }
@@ -176,13 +178,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // large-data segment. Matched before `-T<script>`, which would
         // otherwise read them as a script named `rodata-segment=...`.
         "-Trodata-segment" | "-Tldata-segment" => {
-            let addr = parse_section_address(next(arg)?)
+            let addr = parse_section_address(next(arg)?, state.common.lld)
                 .map_err(|_| anyhow::anyhow!("invalid address for {arg}"))?;
             segment_address(state.elf_layout, arg, addr);
         }
         s if s.starts_with("-Trodata-segment=") || s.starts_with("-Tldata-segment=") => {
             let (name, value) = s.split_once('=').unwrap();
-            let addr = parse_section_address(value)
+            let addr = parse_section_address(value, state.common.lld)
                 .map_err(|_| anyhow::anyhow!("invalid address for {name}"))?;
             segment_address(state.elf_layout, name, addr);
         }

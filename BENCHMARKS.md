@@ -115,7 +115,9 @@ in their runbooks under [scripts/](scripts/README.md).
   tmpfs`). Scorecard runs before 2026-10-07 wrote to tmpfs.
 - Do not time outputs on a nearly full disk: at 94% full, fresh-output writes
   on the i9 slowed 20-40%. The harnesses refuse to run with less than 10% or
-  20 GiB free on the output filesystem.
+  20 GiB free on the output filesystem. That reserve must remain after the
+  output is written; reserve its reference/warm-up size before accepting
+  samples, and record actual output sizes.
 - State the fork mode. Match it across arms: both linkers use their
   fork-enabled defaults, or both get `--no-fork`.
 - Wall, CPU, completion and memory accounting start at the same pre-exec
@@ -902,8 +904,13 @@ existing output and no fork; seed links and edits are outside timing. Randomized
 Williams blocks balance positions and ordered within-round predecessor pairs
 over complete blocks. Blocks contain one round per role for even role counts,
 twice that for odd counts; a trailing partial block may be unbalanced. Reports
-retain binary hashes, untimed route probes, paired wall/CPU samples, output
-hashes, role positions, input ages and child page-fault counts. `--cold-cache`
+retain binary hashes, untimed route probes, every timed route/log, paired wall/CPU
+samples, output hashes, role positions, input ages and child page-fault counts.
+Wall time uses the shared ready/go launcher, excluding driver subprocess setup;
+child CPU accounting includes the small launcher setup. Every timed invocation
+uses `--stats`. Earlier reports that timed Python subprocess setup or omitted
+timed route logs retain their original protocol and must not be pooled with
+these observations. `--cold-cache`
 adds a cache-producing full-link reference by removing
 cache files outside timing; it retains the cache-disabled reference and gate.
 All reference arms use the same existing output. Outputs must agree across all

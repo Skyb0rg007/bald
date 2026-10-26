@@ -1,5 +1,5 @@
 //! Use ordinary weak aliases to select IAT providers and retain their sections.
-use anyhow::{Context, Result};
+use anyhow::{Result, ensure};
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
@@ -7,10 +7,12 @@ use bald_pe_extract_types::{ExtractionCache, ParsedCoff};
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
+pub type Alias = (Vec<u8>, Vec<u8>);
+
 #[derive(Default)]
 pub struct Aliases {
-    pub names: Vec<String>,
-    seen: FxHashSet<String>,
+    pub names: Vec<Vec<u8>>,
+    seen: FxHashSet<Vec<u8>>,
 }
 impl Aliases {
     pub fn discover(
@@ -18,7 +20,7 @@ impl Aliases {
         objects: &[ParsedCoff<'_>],
         imports: &[coff_archive::ShortImport],
         cache: &ExtractionCache<'_>,
-    ) -> Result<Option<Vec<String>>> {
+    ) -> Result<Option<Vec<Alias>>> {
         let defined: FxHashSet<_> = objects
             .iter()
             .flat_map(|o| {
@@ -50,7 +52,7 @@ impl Aliases {
             .filter(|i| i.import_type == coff_archive::IMPORT_TYPE_CODE)
             .map(|i| i.name.as_slice())
             .collect();
-        let mut directives = Vec::new();
+        let mut generated = Vec::new();
         let candidates = objects
             .iter()
             .flat_map(|o| {
@@ -71,7 +73,6 @@ impl Aliases {
             {
                 continue;
             }
-            let name = std::str::from_utf8(name).context("auto-import symbol is not UTF-8")?;
             if self.seen.contains(name) {
                 continue;
             }
@@ -81,20 +82,63 @@ impl Aliases {
                 (cache.names.lookup(name))
                     .is_some_and(|i| cache.definers.get(i).is_some_and(Option::is_some))
             };
-            if archived(name.as_bytes()) && !data_imports.contains(name.as_bytes()) {
+            if archived(name) && !data_imports.contains(name) {
                 continue;
             }
-            let indirect = format!("__imp_{name}");
-            let available = data_imports.contains(name.as_bytes())
-                || defined.contains(indirect.as_bytes())
-                || archived(indirect.as_bytes());
+            let indirect = [b"__imp_".as_slice(), name].concat();
+            let available = data_imports.contains(name)
+                || defined.contains(indirect.as_slice())
+                || archived(indirect.as_slice());
             if !available {
                 continue;
             }
             self.seen.insert(name.to_owned());
             self.names.push(name.to_owned());
-            directives.push(format!("/alternatename:{name}={indirect}"));
+            generated.push((name.to_owned(), indirect));
         }
-        Ok((!directives.is_empty()).then_some(directives))
+        Ok((!generated.is_empty()).then_some(generated))
     }
+}
+
+/// Encode generated aliases as weak externals, without directive name grammar.
+pub fn object(machine: u16, aliases: &[Alias]) -> Result<Vec<u8>> {
+    let mut out = vec![0; 20];
+    out[..2].copy_from_slice(&machine.to_le_bytes());
+    out[8..12].copy_from_slice(&20u32.to_le_bytes());
+    let count = u32::try_from(aliases.len())?
+        .checked_mul(3)
+        .ok_or_else(|| anyhow::anyhow!("too many auto-import aliases"))?;
+    out[12..16].copy_from_slice(&count.to_le_bytes());
+    let mut strings = vec![0; 4];
+    for (index, (from, to)) in aliases.iter().enumerate() {
+        for (name, weak) in [(to, false), (from, true)] {
+            ensure!(
+                !name.is_empty() && !name.contains(&0),
+                "invalid auto-import symbol"
+            );
+            let mut record = [0; 18];
+            if name.len() <= 8 {
+                record[..name.len()].copy_from_slice(name);
+            } else {
+                record[4..8].copy_from_slice(&u32::try_from(strings.len())?.to_le_bytes());
+                strings.extend_from_slice(name);
+                strings.push(0);
+            }
+            record[16] = if weak {
+                IMAGE_SYM_CLASS_WEAK_EXTERNAL
+            } else {
+                IMAGE_SYM_CLASS_EXTERNAL
+            };
+            record[17] = u8::from(weak);
+            out.extend_from_slice(&record);
+        }
+        let mut aux = [0; 18];
+        aux[..4].copy_from_slice(&u32::try_from(index * 3)?.to_le_bytes());
+        aux[4..8].copy_from_slice(&3u32.to_le_bytes()); // IMAGE_WEAK_EXTERN_SEARCH_ALIAS
+        out.extend_from_slice(&aux);
+    }
+    let size = u32::try_from(strings.len())?;
+    strings[..4].copy_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&strings);
+    Ok(out)
 }

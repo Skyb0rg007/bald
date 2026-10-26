@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-common = { path = "../bald-args-common" }
+bald-performance-policy = { path = "../bald-performance-policy" }
 bald-execution = { path = "../bald-execution" }
 bald-env = { path = "../bald-env" }
 bald-input-storage = { path = "../bald-input-storage" }
@@ -23,6 +25,3 @@ workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 bald-output-stage = { path = "../bald-output-stage" }
 libc.workspace = true
-
-[target.'cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))'.dependencies]
-bald-performance-policy = { path = "../bald-performance-policy" }

@@ -417,19 +417,23 @@ fn feature_report(option: &str, value: &str) -> Result<bald_args_elf::CetReport>
     })
 }
 
-/// Parse a segment protection: some of `r`, `w`, `x`, or `-`/`none`.
+/// Parse LLD segment protections: lowercase `r`, `w`, `x` and optional dashes.
 pub fn parse_prot(v: &str) -> Result<i32> {
-    if v == "-" || v.eq_ignore_ascii_case("none") {
-        return Ok(0);
-    }
+    const MASKS: [u8; 256] = {
+        let mut masks = [u8::MAX; 256];
+        masks[b'r' as usize] = 1; // VM_PROT_READ
+        masks[b'w' as usize] = 2; // VM_PROT_WRITE
+        masks[b'x' as usize] = 4; // VM_PROT_EXECUTE
+        masks[b'-' as usize] = 0;
+        masks
+    };
     let mut p = 0;
-    for c in v.chars() {
-        p |= match c {
-            'r' | 'R' => 1, // VM_PROT_READ
-            'w' | 'W' => 2, // VM_PROT_WRITE
-            'x' | 'X' => 4, // VM_PROT_EXECUTE
-            other => bail!("-segprot: {other:?} is not one of r, w, x"),
-        };
+    for c in v.bytes() {
+        let mask = MASKS[usize::from(c)];
+        if mask == u8::MAX {
+            bail!("-segprot: invalid protection {v:?}: expected r, w, x, or -");
+        }
+        p |= i32::from(mask);
     }
     Ok(p)
 }
@@ -541,13 +545,29 @@ pub fn check_emulation(emu: &str) -> Result<Option<bald_elf_types::Arch>> {
     }
 }
 
-/// `--remap-inputs=<glob>=<file>`. The pattern may itself contain `=` only
-/// before the last one, which is the separator ld and lld both use.
-pub fn parse_remap_rule(rule: &str) -> Result<(String, String)> {
-    match rule.rsplit_once('=') {
-        Some((from, to)) if !from.is_empty() => Ok((from.to_string(), to.to_string())),
-        _ => bail!("--remap-inputs needs <glob>=<file>, not {rule:?}"),
-    }
+/// `--remap-inputs=<glob>=<file>` contains exactly one separator.
+pub fn parse_remap_rule(rule: &str) -> Result<(Vec<u8>, PathBuf)> {
+    parse_remap_bytes(rule.as_bytes())
+}
+
+pub fn parse_remap_bytes(rule: &[u8]) -> Result<(Vec<u8>, PathBuf)> {
+    let mut parts = rule.split(|b| *b == b'=');
+    let from = parts.next().unwrap();
+    let to = parts.next();
+    let Some(to) = to.filter(|to| !to.is_empty() && parts.next().is_none()) else {
+        bail!(
+            "--remap-inputs needs <glob>=<file>, not {:?}",
+            String::from_utf8_lossy(rule)
+        );
+    };
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(to))
+    };
+    #[cfg(not(unix))]
+    let path = PathBuf::from(std::str::from_utf8(to)?);
+    Ok((from.to_vec(), path))
 }
 
 pub fn parse_hash_style(style: &str) -> Result<HashStyle> {
@@ -569,27 +589,40 @@ pub fn parse_unresolved(mode: &str) -> Result<Unresolved> {
     })
 }
 
-pub fn parse_section_start(spec: &str) -> Result<(String, u64)> {
+pub fn parse_section_start(spec: &str, lld: bool) -> Result<(String, u64)> {
     let Some((name, addr)) = spec.split_once('=') else {
         bail!("--section-start expects NAME=ADDRESS, got `{spec}`");
     };
-    Ok((name.to_string(), parse_section_address(addr)?))
+    Ok((name.to_string(), parse_section_address(addr, lld)?))
 }
 
-/// The address of `--section-start`, `-Ttext`/`-Tdata`/`-Tbss` and the
-/// `-T*-segment` options: hexadecimal whether or not it has a 0x prefix, as
-/// GNU ld (and lld and Mold, where they take these) read it.
-pub fn parse_section_address(text: &str) -> Result<u64> {
-    let trimmed = text.trim();
-    let hex = trimmed
+/// Section/segment addresses are hexadecimal; GNU also accepts ASCII leading
+/// space, signed values modulo 2^64 and an uppercase prefix. No trailing padding.
+pub fn parse_section_address(text: &str, lld: bool) -> Result<u64> {
+    let body = if lld {
+        text
+    } else {
+        text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c'])
+    };
+    let (negative, body) = match (lld, body.as_bytes().first()) {
+        (false, Some(b'-')) => (true, &body[1..]),
+        (false, Some(b'+')) => (false, &body[1..]),
+        _ => (false, body),
+    };
+    let hex = body
         .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-        .unwrap_or(trimmed);
-    // `from_str_radix` would also take a sign.
+        .or_else(|| if lld { None } else { body.strip_prefix("0X") })
+        .unwrap_or(body);
     if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("cannot parse address `{text}`");
     }
-    u64::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("cannot parse address `{text}`"))
+    let value = u64::from_str_radix(hex, 16)
+        .map_err(|_| anyhow::anyhow!("cannot parse address `{text}`"))?;
+    Ok(if negative {
+        value.wrapping_neg()
+    } else {
+        value
+    })
 }
 
 pub fn parse_memtag_mode(mode: &str) -> Result<MemtagMode> {
@@ -733,57 +766,88 @@ fn strtoul(text: &str) -> (Option<u64>, &str) {
     (Some(value), &digits[len..])
 }
 
-/// The right-hand side of a `--defsym name=<rhs>`: an absolute integer, the
-/// name of another symbol to alias, or any other linker-script expression,
-/// which GNU ld reads as the script assignment `name = expr;`.
+/// An absolute value, alias or deferred linker-script expression.
 pub enum DefsymRhs {
     Abs(u64),
     Alias(String),
     Expr(String),
 }
 
-pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
-    let text = s.trim_ascii();
-    if matches!(text.as_bytes().first(), Some(b'"' | b'#' | 0x0b)) || text.starts_with("/*") {
-        let (name, val) = quoted_defsym_name(text, lld)?;
-        let val = val.trim_ascii();
-        if val.is_empty() {
-            bail!("--defsym expects name=value, got `{s}`");
-        }
-        return Ok((name, defsym_rhs(val, lld)));
+// Bit 0 is GNU statement-name syntax; bit 1 is LLD syntax.
+const DEFSYM_NAME_BYTES: [u8; 256] = {
+    let mut table = [0; 256];
+    let mut index = 0;
+    while index < 256 {
+        let byte = index as u8;
+        table[index] = if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'$' | b'-')
+        {
+            3
+        } else if matches!(byte, b'/' | b'~' | b'\\') {
+            1
+        } else {
+            0
+        };
+        index += 1;
     }
-    let (name, val) = text
-        .split_once('=')
-        .ok_or_else(|| anyhow::anyhow!("--defsym expects name=value, got `{s}`"))?;
-    let (name, val) = (name.trim_ascii(), val.trim_ascii());
-    if name.is_empty() || val.is_empty() {
+    table
+};
+
+pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
+    parse_defsym_for(s, lld, None)
+}
+
+#[inline(always)]
+fn parse_defsym_for(
+    s: &str,
+    lld: bool,
+    diagnostics: Option<&Diagnostics>,
+) -> Result<(String, DefsymRhs)> {
+    let text = s;
+    if let Some((name, val)) = text.split_once('=') {
+        let (name, val) = (name.trim_ascii(), val.trim_ascii());
+        // Keep ordinary options allocation-equivalent to the direct path.
+        if !name.is_empty()
+            && !val.is_empty()
+            && name
+                .bytes()
+                .all(|b| DEFSYM_NAME_BYTES[b as usize] & if lld { 2 } else { 1 } != 0)
+            && !name.starts_with('-')
+            && (lld || !name.as_bytes()[0].is_ascii_digit())
+            && !name.ends_with('-')
+        {
+            return Ok((name.to_owned(), defsym_rhs(val, lld)));
+        }
+    }
+    let (name, val, op) = bald_args_defsym_lex::parse(text, lld, diagnostics)?;
+    let val = val.trim_ascii();
+    if val.is_empty() {
         bail!("--defsym expects name=value, got `{s}`");
     }
-    Ok((name.to_owned(), defsym_rhs(val, lld)))
+    let rhs = match op {
+        Some(op) => DefsymRhs::Expr(format!("\"{name}\" {op} ({val})")),
+        None => defsym_rhs(val, lld),
+    };
+    Ok((name, rhs))
 }
 
 fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
-    // Plain integers and bare names, which is what nearly every --defsym
-    // is, keep their direct paths; the rest is parsed and evaluated as a
-    // script assignment once the command line is read.
-    let ident = val
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'));
-    let digits = val.strip_prefix('+').unwrap_or(val);
-    let number = if !lld
-        && digits.len() > 1
-        && digits.starts_with('0')
-        && !digits[1..].starts_with(['x', 'X'])
-    {
-        u64::from_str_radix(&digits[1..], 8)
-    } else {
+    let number = if lld {
         parse_u64(val)
+    } else {
+        let digits = val.strip_prefix('+').unwrap_or(val);
+        if digits.len() > 1 && digits.starts_with('0') && !digits[1..].starts_with(['x', 'X']) {
+            u64::from_str_radix(&digits[1..], 8)
+        } else {
+            parse_u64(val)
+        }
     };
     match number {
         Ok(n) => DefsymRhs::Abs(n),
         // `SIZEOF_HEADERS` is a keyword even standing alone, as in GNU ld.
         Err(_)
-            if ident
+            if val
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'))
                 && !val.starts_with(|c: char| c.is_ascii_digit())
                 && !matches!(val, "." | "SIZEOF_HEADERS") =>
         {
@@ -793,37 +857,16 @@ fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
     }
 }
 
-#[cold]
-fn quoted_defsym_name(text: &str, lld: bool) -> Result<(String, &str)> {
-    use bald_script_parse_state::{Parser, State};
-    let mut state = State {
-        lld,
-        ..State::default()
-    };
-    let mut parser = Parser {
-        src: text.as_bytes(),
-        pos: 0,
-        st: &mut state,
-        load: None,
-        include_eof: false,
-        output_address: false,
-    };
-    let name = parser
-        .optional_statement_name()?
-        .ok_or_else(|| anyhow::anyhow!("--defsym expects an assignment name"))?;
-    parser.expect("=")?;
-    Ok((name, &text[parser.pos..]))
-}
-
 /// Record one `--defsym` on the state its kind of value belongs to.
 pub fn push_defsym(
     state: &mut bald_args_state::ElfDynamicState,
     text: &str,
     lld: bool,
     position: usize,
+    diagnostics: &Diagnostics,
 ) -> Result<()> {
     use bald_args_state::DefsymKind;
-    let (name, rhs) = parse_defsym(text, lld)?;
+    let (name, rhs) = parse_defsym_for(text, lld, Some(diagnostics))?;
     if !lld {
         state
             .extraction_definitions
@@ -878,6 +921,12 @@ pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf_formats::RawForm
 
 /// lld's `--image-base` and GNU ld's PE numbers: `0x` hexadecimal, a
 /// leading `0` octal, or decimal (see [`parse_c_u64`]).
+/// ELF image bases require an exact base-zero number; PE callers retain their
+/// existing whitespace policy through `parse_address`.
+pub fn parse_image_address(text: &str) -> Result<u64> {
+    parse_c_u64(text).ok_or_else(|| anyhow::anyhow!("cannot parse address `{text}`"))
+}
+
 pub fn parse_address(text: &str) -> Result<u64> {
     parse_c_u64(text.trim()).ok_or_else(|| anyhow::anyhow!("cannot parse address `{text}`"))
 }
@@ -891,63 +940,10 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
-/// Ends, like GNU ld's, lld's and mold's, with a `<name>: supported targets:`
-/// line: libtool.m4 builds shared libraries only when `$LD --help` matches
-/// `: supported targets:.* elf`.
-pub const HELP: &str = "bald — a fast ELF linker
+/// Includes the supported-targets line required by libtool.
+pub const HELP: &str = include_str!("help.txt");
 
-USAGE: bald [OPTIONS] <objects/archives>...
-
-OPTIONS:
-    -o <file>       Output path (default: a.out)
-    -e <symbol>     Entry point symbol (default: _start)
-    -L <dir>        Add a library search directory
-    -l <name>       Link lib<name>.so, else lib<name>.a, from the search path
-                    (only .a under -Bstatic; -l:file for exact)
-    -s              Omit the symbol table and debug info
-    -S              Omit debug info, keep the symbol table
-    -E, --export-dynamic  Export defined globals from the executable's dynsym
-    -rpath <dir>    Add a DT_RUNPATH loader search path (repeatable)
-    -u <symbol>     Enter an undefined reference (forces archive extraction)
-    -Bsymbolic[-functions]  Bind a shared library's own references directly
-    -init/-fini <sym>  Symbol for DT_INIT/DT_FINI (default: section address)
-    -Map <file>, -M Write/print a link map
-    --whole-archive Force-include every member of following archives
-    -Bstatic/-Bdynamic  Search following -l for .a-only / .so (positional)
-    --exclude-libs <libs|ALL>  Do not export symbols from these archives
-    --version-script <file>  Filter/version exported symbols (global/local)
-    -T, --script <file>  Linker script: SECTIONS lays the image out
-    --section-start=<name>=<addr>, -Ttext/-Tdata/-Tbss=<addr>  Place one section
-    --wrap <sym>    Redirect refs: sym→__wrap_sym, __real_sym→sym
-    --defsym <s=e>  Define symbol s as the script expression e (s = e;)
-    --allow-multiple-definition  Keep the first of duplicated symbols
-    --no-undefined, -z defs  Error on undefined symbols in -shared links
-    -z max-page-size=<n>  Loadable-segment alignment
-    -Ttext-segment=<addr>  Load address of the first segment (non-PIE)
-    --stack/--heap reserve[,commit]  Set PE memory reservations
-    --file-alignment/--section-alignment <n>  Set PE layout alignment
-    --pdb <file>    Write a PE CodeView record and matching source-level PDB
-    --out-implib <file>  Write a PE import library for DLL exports
-    --output-def <file>  Write a module-definition file for DLL exports
-    --export <spec>      Export a PE symbol (also accepts /EXPORT:<spec>)
-    /DEF:<file>          Read exports from a PE module-definition file
-    /OPT:REF|NOREF       Enable/disable PE COMDAT garbage collection (--gc-sections)
-    --no-fork       Do not fork (fork hides teardown latency from the caller)
-    --stats, --perf Print per-phase timing to stderr
-    --chroot <dir>  Look up absolute paths under <dir>
-    --repro         Write a reproducer tar to <output>.repro.tar
-    -run <cmd> ...  Run a build with bald standing in for ld (first argument only)
-    --version       Print version and exit
-    -v, -V          Print version, then link any inputs
-
-bald: supported targets: elf64-x86-64 elf32-i386 elf64-littleaarch64 elf64-bigaarch64 \
-elf32-littlearm elf32-bigarm elf64-littleriscv elf64-bigriscv elf32-littleriscv elf32-bigriscv \
-elf64-loongarch elf32-loongarch elf64-powerpcle elf64-powerpc elf32-powerpc elf64-s390 \
-elf64-sparc elf32-m68k elf32-sh-linux elf32-shbig-linux";
-
-/// The version line. Like mold's and lld's, it says "compatible with GNU
-/// linkers": meson's linker detection and libtool's `$LD -v | grep GNU`
-/// look for "GNU" to use GNU ld's options.
+/// Includes GNU compatibility for Meson and libtool detection.
 pub const VERSION: &str = concat!(
     "bald ",
     env!("CARGO_PKG_VERSION"),

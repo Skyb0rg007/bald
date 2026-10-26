@@ -80,7 +80,8 @@ struct SectionScan<'link> {
     has_relocations: bool,
     has_compressed: bool,
     has_lto: bool,
-    has_linkonce: bool,
+    section_features: bald_section_class::features::SectionFeatures,
+    name_facts: bald_section_class::features::NameFacts,
     has_cg_profile: bool,
     has_deplibs: bool,
     attributes_section: Option<NonZeroU32>,
@@ -209,7 +210,8 @@ fn scan_sections<'link>(
         has_relocations: false,
         has_compressed: false,
         has_lto: false,
-        has_linkonce: false,
+        section_features: Default::default(),
+        name_facts: Default::default(),
         has_cg_profile: false,
         has_deplibs: false,
         attributes_section: None,
@@ -234,18 +236,15 @@ fn scan_sections<'link>(
         // asked for the probe (the expansion path, where a plugin may claim
         // the file), stop immediately — the bits are the plugin's problem.
         let nm = name_at(headers.shstrtab, shdr.sh_name);
+        scan.section_features.observe(shdr, nm);
+        scan.name_facts.observe(shdr, nm);
         // Prehashed globals can also come from a declined LTO archive
         // member. Reusing hashes must not bypass slim-LTO rejection.
-        // `.gnu.lto_` and `.gnu.linkonce.` share their first six bytes,
-        // so the common case pays one comparison for both.
-        if nm.starts_with(b".gnu.l") {
-            if nm.starts_with(b".gnu.lto_") {
-                if options.probe_lto {
-                    return Ok(None);
-                }
-                scan.has_lto = true;
+        if nm.starts_with(b".gnu.lto_") {
+            if options.probe_lto {
+                return Ok(None);
             }
-            scan.has_linkonce |= nm.starts_with(b".gnu.linkonce.");
+            scan.has_lto = true;
         }
         if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
             scan.has_compressed = true;
@@ -291,6 +290,7 @@ fn scan_sections<'link>(
             );
         }
     }
+    scan.section_features.finish_names(scan.name_facts);
     Ok(Some(scan))
 }
 
@@ -806,16 +806,17 @@ fn object_parse_impl<'link>(
     // Section GC needs each allocated section's name; its lengths were just
     // measured, so slicing it here is cheaper than GC's cold reread later.
     let gc_names = storage.gc_names_enabled();
-    // Only GC asks, so only a GC link pays to look; otherwise assume some.
-    let mut may_have_link_order = !gc_names;
+    // COMDAT also drops link-order dependents without GC. Record all section
+    // types here, including non-allocated metadata such as .stack_sizes.
+    let mut may_have_link_order = false;
     for ((class, shdr), length) in sec_class
         .iter_mut()
         .zip(headers.sections)
         .zip(sec_name_lens)
     {
         *class = SectionClass::of(shdr);
+        may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if gc_names && class.alloc() {
-            may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
             let start = shdr.sh_name as usize;
             let name = length
                 .get()
@@ -865,7 +866,7 @@ fn object_parse_impl<'link>(
             e_flags: headers.ehdr.e_flags,
             origin: Default::default(),
             gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
-            has_linkonce: scan.has_linkonce,
+            section_features: scan.section_features,
             common_storage: None,
             has_cg_profile: scan.has_cg_profile,
             has_deplibs: scan.has_deplibs,

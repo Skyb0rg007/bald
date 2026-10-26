@@ -294,7 +294,7 @@ pub fn fold_versions<'link>(
             global.version_alias = index != canonical;
         } else if version_script.is_some_and(|script| {
             script.exact_global_node(base).is_some_and(|node| {
-                script.nodes[node].name.as_deref().map(str::as_bytes) == Some(version)
+                script.nodes[node].name().map(|name| name.as_ref()) == Some(version)
             })
         }) {
             global.visibility = STV_HIDDEN;

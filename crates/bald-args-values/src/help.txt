@@ -1,0 +1,47 @@
+bald — a fast ELF linker
+
+USAGE: bald [OPTIONS] <objects/archives>...
+
+OPTIONS:
+    -o <file>       Output path (default: a.out)
+    -e <symbol>     Entry point symbol (default: _start)
+    -L <dir>        Add a library search directory
+    -l <name>       Link lib<name>.so, else lib<name>.a, from the search path
+                    (only .a under -Bstatic; -l:file for exact)
+    -s              Omit the symbol table and debug info
+    -S              Omit debug info, keep the symbol table
+    -E, --export-dynamic  Export defined globals from the executable's dynsym
+    -rpath <dir>    Add a DT_RUNPATH loader search path (repeatable)
+    -u <symbol>     Enter an undefined reference (forces archive extraction)
+    -Bsymbolic[-functions]  Bind a shared library's own references directly
+    -init/-fini <sym>  Symbol for DT_INIT/DT_FINI (default: section address)
+    -Map <file>, -M Write/print a link map
+    --whole-archive Force-include every member of following archives
+    -Bstatic/-Bdynamic  Search following -l for .a-only / .so (positional)
+    --exclude-libs <libs|ALL>  Do not export symbols from these archives
+    --version-script <file>  Filter/version exported symbols (global/local)
+    -T, --script <file>  Linker script: SECTIONS lays the image out
+    --section-start=<name>=<addr>, -Ttext/-Tdata/-Tbss=<addr>  Place one section
+    --wrap <sym>    Redirect refs: sym→__wrap_sym, __real_sym→sym
+    --defsym <s=e>  Define symbol s as the script expression e (s = e;)
+    --allow-multiple-definition  Keep the first of duplicated symbols
+    --no-undefined, -z defs  Error on undefined symbols in -shared links
+    -z max-page-size=<n>  Loadable-segment alignment
+    -Ttext-segment=<addr>  Load address of the first segment (non-PIE)
+    --stack/--heap reserve[,commit]  Set PE memory reservations
+    --file-alignment/--section-alignment <n>  Set PE layout alignment
+    --pdb <file>    Write a PE CodeView record and matching source-level PDB
+    --out-implib <file>  Write a PE import library for DLL exports
+    --output-def <file>  Write a module-definition file for DLL exports
+    --export <spec>      Export a PE symbol (also accepts /EXPORT:<spec>)
+    /DEF:<file>          Read exports from a PE module-definition file
+    /OPT:REF|NOREF       Enable/disable PE COMDAT garbage collection (--gc-sections)
+    --no-fork       Do not fork (fork hides teardown latency from the caller)
+    --stats, --perf Print per-phase timing to stderr
+    --chroot <dir>  Look up absolute paths under <dir>
+    --repro         Write a reproducer tar to <output>.repro.tar
+    -run <cmd> ...  Run a build with bald standing in for ld (first argument only)
+    --version       Print version and exit
+    -v, -V          Print version, then link any inputs
+
+bald: supported targets: elf64-x86-64 elf32-i386 elf64-littleaarch64 elf64-bigaarch64 elf32-littlearm elf32-bigarm elf64-littleriscv elf64-bigriscv elf32-littleriscv elf32-bigriscv elf64-loongarch elf32-loongarch elf64-powerpcle elf64-powerpc elf32-powerpc elf64-s390 elf64-sparc elf32-m68k elf32-sh-linux elf32-shbig-linux

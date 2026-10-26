@@ -146,11 +146,12 @@ impl<'a> ExprParser for Parser<'a> {
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
         let save = self.pos;
         match self.wild_word()?.as_str() {
-            // `ASCIZ "text"`: the string's bytes and a terminating zero, as
-            // BYTE commands so they land wherever a BYTE would.
             "ASCIZ" => {
                 let text = self.word()?;
                 self.eat(";");
+                if self.st.lld {
+                    return Ok(());
+                }
                 let mut bytes = unescape(text.as_bytes());
                 bytes.push(0);
                 self.string_bytes(&bytes, out);
@@ -895,7 +896,7 @@ fn file_sort_of(chain: &[String]) -> Result<FileSort> {
 }
 
 /// The bytes `ASCIZ` writes for a string: GNU ld understands `\n`, `\r`,
-/// `\t` and up to three octal digits, and any other escaped character
+/// `\t` and octal bytes (two digits when starting with 4–7); other escapes
 /// stands for itself.
 fn unescape(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
@@ -915,7 +916,7 @@ fn unescape(text: &[u8]) -> Vec<u8> {
             b't' => b'\t',
             b'0'..=b'7' => {
                 let mut value = u32::from(c - b'0');
-                for _ in 0..2 {
+                for _ in 0..if c <= b'3' { 2 } else { 1 } {
                     match text.get(i) {
                         Some(&d @ b'0'..=b'7') => {
                             value = value * 8 + u32::from(d - b'0');

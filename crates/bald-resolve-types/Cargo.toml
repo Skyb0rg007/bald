@@ -9,7 +9,6 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
-bald-parallel-write = { path = "../bald-parallel-write" }
 rustc-hash.workspace = true
 hashbrown.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }

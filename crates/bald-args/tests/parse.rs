@@ -57,6 +57,7 @@ fn paths(a: &Args<'_>) -> Vec<String> {
         .iter()
         .map(|i| match &i.kind {
             InputKind::File(p) => format!("F:{p}"),
+            InputKind::NativeFile(p) => format!("F:{}", p.display()),
             InputKind::Lib(l) => format!("L:{l}"),
             InputKind::Framework(f) => format!("W:{f}"),
         })
@@ -1600,4 +1601,29 @@ fn bare_undefined_keeps_macho_treatments_and_gnu_symbol_roots() {
     let macho = ok(&["-undefined", "error", "-demangle", "input.o"]);
     assert!(!macho.macho.undefined_dynamic);
     assert!(macho.macho.demangle);
+}
+
+#[test]
+fn empty_macho_filelists_still_count_as_explicit_inputs() {
+    let directory =
+        std::env::temp_dir().join(format!("bald-empty-filelist-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let list = directory.join("inputs");
+    for contents in ["", " \t\r\n", "#ignored.o\n"] {
+        std::fs::write(&list, contents).unwrap();
+        let argv = [
+            "-arch",
+            "x86_64",
+            "-dylib",
+            "-filelist",
+            list.to_str().unwrap(),
+        ];
+        let parsed = ok(&argv);
+        assert!(parsed.common.inputs.is_empty());
+        assert!(parsed.macho.filelist_given);
+    }
+    assert!(p(&["-arch", "x86_64", "-dylib"]).is_err());
+    assert!(p(&["-shared"]).is_err());
+    assert!(p(&["-filelist", list.to_str().unwrap()]).is_err());
+    std::fs::remove_dir_all(directory).unwrap();
 }

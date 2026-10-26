@@ -1,6 +1,6 @@
 use super::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, Magic,
-    OptimizationState, Result, bail, parse_address, parse_hash_style, parse_memtag_mode,
+    OptimizationState, Result, bail, parse_hash_style, parse_image_address, parse_memtag_mode,
     parse_section_address, parse_section_start, parse_u64, parse_unresolved, read_remap_file,
 };
 
@@ -49,10 +49,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--unique" => state.optimization.unique_orphans = true,
         // lld's separated-value spellings, and its name for the image base.
         "--image-base" => {
-            state.common.image_base = Some(parse_address(next(arg)?)?);
+            state.common.image_base = Some(parse_image_address(next(arg)?)?);
         }
         s if s.starts_with("--image-base=") => {
-            state.common.image_base = Some(parse_address(&s["--image-base=".len()..])?);
+            state.common.image_base = Some(parse_image_address(&s["--image-base=".len()..])?);
         }
         "--lto" => bail!(
             "--lto is not implemented: silently discarding an LTO code-generation policy can change the program"
@@ -75,7 +75,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             )?;
         }
         "-Ttext" | "-Tdata" | "-Tbss" => {
-            let addr = parse_section_address(next(arg)?)?;
+            let addr = match next(arg)? {
+                "" if !state.common.lld => 0,
+                value => parse_section_address(value, state.common.lld)?,
+            };
             state.elf_layout.set_section_start(
                 (format!(".{}", &arg[2..]), addr),
                 true,
@@ -87,7 +90,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         ),
         "--hash-style" => state.elf_layout.hash_style = parse_hash_style(next(arg)?)?,
         "--section-start" => state.elf_layout.set_section_start(
-            parse_section_start(next(arg)?)?,
+            parse_section_start(next(arg)?, state.common.lld)?,
             false,
             state.common.lld,
         ),

@@ -3,6 +3,8 @@ use rayon::prelude::*;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+pub mod seen;
+
 #[derive(Default)]
 pub struct StatePair {
     pub regular: AtomicU8,
@@ -63,6 +65,11 @@ impl<T: Copy + Send + Sync> Slots<T> {
             pair.regular.store(0, Ordering::Relaxed);
             pair.shared.store(0, Ordering::Relaxed);
         });
+    }
+
+    /// Exclusive bound for the nonzero keys produced from these slots.
+    pub fn key_bound(&self) -> usize {
+        self.states.len() + 1
     }
 }
 
@@ -126,6 +133,7 @@ mod tests {
     #[test]
     fn disjoint_build_growth_and_reset_preserve_state_associations() {
         let mut slots = Slots::new(4);
+        assert_eq!(slots.key_bound(), 5);
         for (start, part) in slots.metadata_parts(&[1, 0, 3]) {
             for (index, value) in part.iter_mut().enumerate() {
                 *value = Some(start + index);
@@ -134,6 +142,7 @@ mod tests {
         for i in 4..2048 {
             assert_eq!(slots.push(i), i);
         }
+        assert_eq!(slots.key_bound(), 2049);
         for i in 0..2048 {
             assert_eq!(*slots.metadata(i), i);
             slots

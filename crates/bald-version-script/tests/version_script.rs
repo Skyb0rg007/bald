@@ -36,7 +36,7 @@ fn unterminated_comments_are_errors_even_after_a_complete_node() {
 #[test]
 fn comments_separate_tokens_without_needing_whitespace() {
     let script = VersionScript::parse("V/*name*/{ global: foo/*symbol*/; local: *; };").unwrap();
-    assert_eq!(script.nodes[0].name.as_deref(), Some("V"));
+    assert_eq!(script.nodes[0].name.as_ref().unwrap().as_slice(), b"V");
     assert_eq!(script.classify(b"foo"), node(0));
     assert_eq!(script.classify(b"other"), None);
 }

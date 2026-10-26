@@ -2,6 +2,7 @@
 """Short paired development comparisons on article inputs, with byte validation."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import statistics
@@ -10,14 +11,24 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bench_host import assert_no_compilers
+from bench_host import assert_no_compilers, assert_output_space
 from bench_env import controlled_environment
 from bench_exec import run
 from bench_stats import balanced_pair_orders, paired_ratio
 from elf_exports import dynamic_exports
-from large_cpp_validate import runtime_environment, smoke
+from large_cpp_validate import elf_identity, optional_reference_exports, runtime_environment, smoke
 from large_cpp_corpus import captured_flavor
 from script_support import sha256_file as digest
+
+
+def export_receipt(names):
+    """Retain identity without serializing millions of names into each report."""
+    hasher = hashlib.sha256()
+    encoder = json.JSONEncoder(ensure_ascii=True, separators=(",", ":"))
+    for piece in encoder.iterencode(names):
+        hasher.update(piece.encode("ascii"))
+    return {"count": len(names), "sha256": hasher.hexdigest(),
+            "encoding": "compact JSON array, ensure_ascii=True, ASCII"}
 
 
 def main():
@@ -44,6 +55,8 @@ def main():
                    help="additional library directory for runtime validation (repeatable)")
     p.add_argument("--allow-layout-change", action="store_true",
                    help="require runtime/export parity and per-arm determinism instead of cross-arm byte identity")
+    p.add_argument("--reference", type=Path,
+                   help="use the canonical reference's required exports and ELF identity; requires --allow-layout-change")
     p.add_argument(
         "--input-root",
         type=Path,
@@ -52,6 +65,8 @@ def main():
     )
     p.add_argument("--output-dir", type=Path, required=True)
     a = p.parse_args()
+    if a.reference and not a.allow_layout_change:
+        p.error("--reference requires --allow-layout-change")
     a.output_dir.mkdir(parents=True, exist_ok=True)
     if any(v not in ("fresh", "reuse") for v in a.modes.split(",")):
         p.error("modes must be fresh or reuse")
@@ -74,6 +89,8 @@ def main():
     }
     report = {
         "purpose": "development diagnostic; not scorecard or rival qualification",
+        "harness_sha256": digest(Path(__file__)),
+        "reuse_semantics": "output path exists; Bald retains its inode; rival inode policy is recorded",
         "configuration": {
             k: str(v) if isinstance(v, Path) else v for k, v in configuration.items()
         },
@@ -83,6 +100,8 @@ def main():
         "cells": [],
         "complete": False,
     }
+    if a.reference:
+        report["reference"] = {"path": str(a.reference.absolute()), "sha256": digest(a.reference)}
     (a.output_dir / (a.name + ".json")).write_text(json.dumps(report, indent=2) + "\n")
     for workload in a.workloads.split(","):
         cwd = a.input_root.resolve() / workload
@@ -105,11 +124,32 @@ def main():
                         raise RuntimeError(
                             f"expected {fs} output filesystem, got {actual_fs}"
                         )
+                    storage = assert_output_space(root) if fs == "ext4" else None
                     samples = []
                     hashes = {}
                     identities = {}
                     validation = {}
                     runtime_env = runtime_environment(workload, cwd, root, a.runtime_library_dir) if a.allow_layout_change else None
+                    required_exports = None
+                    reference_identity = None
+                    reference_validation = None
+                    output_bytes = {}
+                    if a.reference:
+                        reference_output = root / "reference.out"
+                        if fs == "ext4":
+                            assert_output_space(root)
+                        assert_no_compilers()
+                        subprocess.run([str(a.reference.absolute()), "@rsp", "-o", str(reference_output)],
+                                       cwd=cwd, env=env, check=True, capture_output=True, timeout=300)
+                        assert_no_compilers()
+                        exceptions = optional_reference_exports(workload)
+                        required_exports = dynamic_exports(reference_output) - exceptions
+                        reference_identity = elf_identity(reference_output)
+                        output_bytes["reference"] = reference_output.stat().st_size
+                        reference_validation = {"identity": reference_identity,
+                                                "required_exports": export_receipt(sorted(required_exports)),
+                                                "optional_exports": sorted(exceptions)}
+                        reference_output.unlink()
                     widths = {
                         "base": a.threads,
                         "candidate": a.threads
@@ -135,6 +175,8 @@ def main():
                     }
                     for k in bins:
                         (root / (k + ".out")).unlink(missing_ok=True)
+                    inode_replacements = {arm: 0 for arm in bins}
+                    inode_retention_required = ["candidate"] + (["base"] if a.control_linker == "bald" else [])
                     orders = ["AB"] + balanced_pair_orders(a.rounds, key)
                     for idx, order in enumerate(orders):
                         for ch in order:
@@ -142,12 +184,35 @@ def main():
                             out = root / (arm + ".out")
                             if mode == "fresh":
                                 out.unlink(missing_ok=True)
+                            existed = out.exists()
+                            if mode == "reuse" and idx > 0:
+                                assert existed, (key, arm, "reuse output path was missing")
+                            if fs == "ext4":
+                                pending = max(output_bytes.values(), default=0) if mode == "fresh" else 0
+                                assert_output_space(root, pending_bytes=pending)
                             assert_no_compilers()
                             ms, code, drained, err = run(
                                 commands[arm], cwd=cwd, environment=env, timeout=300
                             )
+                            samples.append({"arm": arm, "round": idx - 1, "ms": ms,
+                                            "output_existed_before": existed})
+                            observed = (out.stat().st_dev, out.stat().st_ino) if out.exists() else None
+                            report["incomplete_cell"] = {
+                                "key": key, "samples": samples, "orders": orders,
+                                "commands": commands, "hashes": hashes,
+                                "validation_pending": True,
+                                "last_link": {"arm": arm, "exit_code": code, "drained": drained,
+                                              "stderr": err, "output_identity": observed},
+                                "previous_identities": identities,
+                            }
+                            (a.output_dir / (a.name + ".json")).write_text(json.dumps(report, indent=2) + "\n")
                             assert_no_compilers()
                             assert code == 0 and drained, (key, arm, err)
+                            output_bytes[arm] = out.stat().st_size
+                            if fs == "ext4":
+                                # A warm-up also establishes the actual arm's size.
+                                # Reject low reserves before accepting any samples.
+                                assert_output_space(root)
                             if idx == 0:
                                 hashes[arm] = digest(out)
                                 identities[arm] = (out.stat().st_dev, out.stat().st_ino)
@@ -156,18 +221,30 @@ def main():
                                         "exports": sorted(dynamic_exports(out)),
                                         "runtime": smoke(workload, out, runtime_env, root, a.arm64_runtime),
                                     }
+                                    if required_exports is not None:
+                                        missing = required_exports - set(validation[arm]["exports"])
+                                        validation[arm]["identity"] = elf_identity(out)
+                                        validation[arm]["missing_required_exports"] = sorted(missing)
+                                        assert not missing, (key, arm, "required reference exports missing", sorted(missing)[:20])
+                                        assert validation[arm]["identity"] == reference_identity, (key, arm, "ELF identity mismatch")
                             elif mode == "reuse":
-                                assert identities[arm] == (
-                                    out.stat().st_dev,
-                                    out.stat().st_ino,
-                                ), (key, arm, "output inode was not reused")
-                            samples.append({"arm": arm, "round": idx - 1, "ms": ms})
+                                if identities[arm] != observed:
+                                    inode_replacements[arm] += 1
+                                    assert arm not in inode_retention_required, (key, arm, "output inode was not reused")
+                                identities[arm] = observed
                             if idx == a.rounds:
                                 assert digest(out) == hashes[arm], (key, arm, "nondeterministic output")
                             if mode == "fresh":
                                 out.unlink()
+                        if idx == 0 and a.allow_layout_change and required_exports is None:
+                            assert validation["base"]["exports"] == validation["candidate"]["exports"], (key, "export mismatch")
                     if a.allow_layout_change:
-                        assert validation["base"]["exports"] == validation["candidate"]["exports"], (key, "export mismatch")
+                        if required_exports is None:
+                            assert validation["base"]["exports"] == validation["candidate"]["exports"], (key, "export mismatch")
+                        # Compare the complete lists first. Only their retained
+                        # representation changes; this runs outside timing.
+                        for arm in bins:
+                            validation[arm]["exports"] = export_receipt(validation[arm]["exports"])
                     else:
                         assert hashes["base"] == hashes["candidate"], (key, hashes)
                     for k in bins:
@@ -185,13 +262,18 @@ def main():
                     }
                     cell = {
                         "key": key,
+                        "storage": storage,
+                        "output_bytes": output_bytes,
                         "bald_flavor": {"selected": flavor, "evidence": evidence},
                         "commands": commands,
                         "samples": samples,
                         "orders": orders,
                         "hashes": hashes,
                         "validation": validation,
-                        "reuse_inode_check": mode == "reuse",
+                        "reference_validation": reference_validation,
+                        "reuse_inode_check": mode == "reuse" and a.control_linker == "bald",
+                        "inode_retention_required": inode_retention_required if mode == "reuse" else [],
+                        "inode_replacements": inode_replacements,
                         "medians_ms": {
                             k: statistics.median(v) for k, v in values.items()
                         },
@@ -200,6 +282,7 @@ def main():
                         ),
                     }
                     report["cells"].append(cell)
+                    report.pop("incomplete_cell", None)
                     (a.output_dir / (a.name + ".json")).write_text(
                         json.dumps(report, indent=2) + "\n"
                     )

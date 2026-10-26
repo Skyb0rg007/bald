@@ -15,7 +15,7 @@ impl File {
         std::fs::write(&path, text).unwrap();
         Self(path)
     }
-    fn read(&self) -> (Vec<(String, String)>, u64) {
+    fn read(&self) -> (Vec<(Vec<u8>, PathBuf)>, u64) {
         let mut files = Vec::new();
         let mut rules = Vec::new();
         let mut hash = 0;
@@ -46,8 +46,6 @@ fn file_rules_preserve_the_same_identities_as_direct_rules() {
         "logical.o=chosen.o#",
         "logical.o=chosen #.o",
         "logical#.o=chosen.o",
-        "logical.o=",
-        "a=b=c.o",
     ] {
         assert_eq!(
             File::new(&format!("{rule}\n")).read().0,
@@ -71,7 +69,7 @@ fn file_rules_preserve_the_same_identities_as_direct_rules() {
 fn ascii_padding_comments_crlf_and_empty_lines() {
     let file =
         File::new(" \t\x0b\x0c# ignored=ignored\r\n\n\t\x0b\x0c logical.o=chosen.o \t\x0b\x0c\r\n");
-    assert_eq!(file.read().0, [("logical.o".into(), "chosen.o".into())]);
+    assert_eq!(file.read().0, [(b"logical.o".to_vec(), "chosen.o".into())]);
 }
 
 #[test]
@@ -83,5 +81,55 @@ fn edits_to_hash_or_unicode_paths_invalidate_auxiliary_hash() {
         let (next, next_hash) = file.read();
         assert_ne!(first, next);
         assert_ne!(hash, next_hash);
+    }
+}
+
+#[test]
+fn remap_delimiters_are_validated_for_direct_and_file_rules() {
+    for rule in ["a=b=c", "a==b", "a=b=", "=a=b", "a", "a="] {
+        assert!(parse_remap_rule(rule).is_err(), "{rule}");
+        let file = File::new(rule);
+        assert!(
+            read_remap_file(
+                &mut Vec::new(),
+                None,
+                file.0.to_str().unwrap(),
+                &mut Vec::new(),
+                &mut 0
+            )
+            .is_err()
+        );
+    }
+    assert_eq!(
+        parse_remap_rule("=b").unwrap(),
+        (Vec::new(), PathBuf::from("b"))
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn raw_patterns_paths_and_comments_survive_remap_file_edits() {
+    use std::os::unix::ffi::OsStrExt;
+    let file = File::new("");
+    let mut previous_hash = None;
+    for byte in [0xff, 0xc3] {
+        let text = [
+            b" # ignored \xff\nlogical*=raw".as_slice(),
+            &[byte],
+            b".o\nunused",
+            &[byte],
+            b"=unused.o\n",
+        ]
+        .concat();
+        std::fs::write(&file.0, text).unwrap();
+        let (rules, hash) = file.read();
+        assert_eq!(rules[0].0, b"logical*");
+        assert_eq!(
+            rules[0].1.as_os_str().as_bytes(),
+            [b"raw".as_slice(), &[byte], b".o"].concat()
+        );
+        assert_eq!(rules[1].0, [b"unused".as_slice(), &[byte]].concat());
+        assert_ne!(previous_hash, Some(hash));
+        previous_hash = Some(hash);
     }
 }

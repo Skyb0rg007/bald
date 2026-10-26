@@ -12,8 +12,13 @@ fuzzing = []
 
 [dependencies]
 anyhow.workspace = true
+bald-args-spelling = { path = "../bald-args-spelling" }
 bald-error = { path = "../bald-error" }
 libc.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "nul"
+harness = false

@@ -101,7 +101,14 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.common.chroot = chroot;
     state.set_lld(lld, argv.lld_library_dirs());
 
+    let mut empty_input = false;
     while let Some(arg) = argv.next() {
+        if arg.is_empty() {
+            if lld {
+                continue;
+            }
+            empty_input = true;
+        }
         // Relative files and nested absolute paths cannot be options. Avoid
         // PE option dispatch and lowercasing for ordinary absolute inputs.
         if !arg.starts_with(['-', '/']) || slash::is_nested_absolute_path(arg) {
@@ -242,6 +249,12 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         "-shared and -pie may not be used together"
     );
     slash::finish(&mut state, pe_flags)?;
+    if empty_input && state.pe.lld_link {
+        state.input.inputs.retain(|input| {
+            !matches!(&input.kind,
+            InputKind::File(path) if input.direct && path.is_empty())
+        });
+    }
     Ok(ControlFlow::Continue(state))
 }
 
@@ -351,8 +364,8 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     state.take_script_entry();
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(
-            bald_version_script::VersionScript::parse_with(
-                &state.elf_dynamic.version_text.join("\n"),
+            bald_version_script::VersionScript::parse_bytes_with(
+                &state.elf_dynamic.version_text.join(b"\n".as_slice()),
                 state.common.lld,
             )
             .context("version script")?,
@@ -368,7 +381,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         let script = state.elf_dynamic.version_script.take().unwrap_or_default();
         state.elf_dynamic.version_script = Some(script.with_default_version(&name));
     }
-    if state.input.inputs.is_empty() {
+    if state.input.inputs.is_empty() && !(state.macho.filelist_given && state.macho.ld64_syntax) {
         bail!("no input files");
     }
     if state.elf_link.inhibit_common && !state.common.shared {

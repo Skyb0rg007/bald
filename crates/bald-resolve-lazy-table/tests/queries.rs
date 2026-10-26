@@ -96,6 +96,8 @@ fn filtered_names_keep_latent_references_versions_and_provider_order() {
             a.state_and_members(&filtered),
             b.state_and_members(&original)
         );
+        assert!(a.key() < filtered.name_key_bound());
+        assert!(b.key() < original.name_key_bound());
         for referrer in 0..files.len() {
             assert_eq!(filtered.pick(a, referrer), original.pick(b, referrer));
             assert_eq!(

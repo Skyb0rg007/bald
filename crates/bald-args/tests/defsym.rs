@@ -32,3 +32,73 @@ fn overwritten_invalid_expressions_are_still_rejected() {
         assert!(parse([earlier.as_str(), "--defsym=result=2", "a.o"].into_iter()).is_err());
     }
 }
+
+#[test]
+fn assignment_names_obey_script_token_boundaries() {
+    use bald_args::parse_with_diagnostics_and_program;
+    use bald_args_diagnostics::Diagnostics;
+    use std::ffi::OsStr;
+    fn parse_one<'a>(
+        program: &str,
+        text: &'a str,
+    ) -> anyhow::Result<ControlFlow<String, Args<'a>>> {
+        Ok(parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            ["--defsym", text, "a.o"].into_iter(),
+            Some(OsStr::new(program)),
+        )?)
+    }
+    for program in ["ld", "ld.lld"] {
+        for text in [
+            "foo /* comment */ =42",
+            "foo# comment\n=42",
+            "foo\n/* comment */=42",
+        ] {
+            let ControlFlow::Continue(args) = parse_one(program, text).unwrap() else {
+                panic!()
+            };
+            assert_eq!(args.elf.dynamic.defsyms, [("foo".to_owned(), 42)]);
+        }
+        for text in ["foo bar=42", "foo;bar=42", "foo\tbar=42"] {
+            assert!(parse_one(program, text).is_err(), "{program}: {text}");
+        }
+        for op in ["+", "-", "*", " /", "&", "|", "<<", ">>", "^"] {
+            let text = format!("foo{op}=3");
+            assert_eq!(
+                parse_one(program, &text).is_ok(),
+                program == "ld",
+                "{program}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gnu_invalid_name_bytes_warn_without_joining_tokens() {
+    use bald_args::parse_with_diagnostics_and_program;
+    use bald_args_diagnostics::Diagnostics;
+    use std::ffi::OsStr;
+    for text in ["fooé=42", "éfoo=42", "foo@=42"] {
+        let diagnostics = Diagnostics::default();
+        let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
+            &diagnostics,
+            ["--defsym", text, "a.o"].into_iter(),
+            Some(OsStr::new("ld")),
+        )
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(args.elf.dynamic.defsyms, [("foo".to_owned(), 42)]);
+        assert!(diagnostics.warnings() > 0);
+    }
+    for text in ["fooébar=42", "foo@bar=42"] {
+        assert!(
+            parse_with_diagnostics_and_program(
+                &Diagnostics::default(),
+                ["--defsym", text, "a.o"].into_iter(),
+                Some(OsStr::new("ld"))
+            )
+            .is_err()
+        );
+    }
+}

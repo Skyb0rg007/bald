@@ -16,6 +16,7 @@ use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::{gcpre, record_gcpre};
 use bald_input_storage::{LinkArena, LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId, SymbolId};
+use bald_reloc_records::Relocations;
 use bald_section_class::is_pinned;
 
 /// Reconstruct the sweep bitmap for a cached GC precompute. Cache misses build
@@ -636,10 +637,17 @@ pub fn precompute<'link>(
                             // Keep the metadata in the cached edge table too.
                             edge_writer.push(edge);
                         }
-                        // Records come in offset order, so over sorted
-                        // relocations (the norm) a forward cursor finds each
-                        // record's range without two binary searches.
-                        let sorted = relas.is_sorted_by_key(|r| r.r_offset);
+                        // A tool may reorder relocations. Sort that rare
+                        // stream once: partitioning an unsorted view can
+                        // attach another FDE's edges and retain dead code.
+                        let mut reordered;
+                        let relas = if relas.is_sorted_by_key(|r| r.r_offset) {
+                            *relas
+                        } else {
+                            reordered = relas.to_vec();
+                            reordered.sort_by_key(|r| r.r_offset);
+                            Relocations::Full(&reordered)
+                        };
                         let mut cursor = 0usize;
                         for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
                             let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
@@ -648,27 +656,18 @@ pub fn precompute<'link>(
                             if record.format() != bald_eh_frame_read::Format::Dwarf32 {
                                 break;
                             }
-                            let (lo, hi) = if sorted {
-                                let below = |cursor: &mut usize, bound: usize| {
-                                    while *cursor < relas.len()
-                                        && (relas.at(*cursor).r_offset as usize) < bound
-                                    {
-                                        *cursor += 1;
-                                    }
-                                    *cursor
-                                };
-                                (
-                                    below(&mut cursor, record.offset()),
-                                    below(&mut cursor, record.end()),
-                                )
-                            } else {
-                                (
-                                    relas.partition_point(|r| {
-                                        (r.r_offset as usize) < record.offset()
-                                    }),
-                                    relas.partition_point(|r| (r.r_offset as usize) < record.end()),
-                                )
+                            let below = |cursor: &mut usize, bound: usize| {
+                                while *cursor < relas.len()
+                                    && (relas.at(*cursor).r_offset as usize) < bound
+                                {
+                                    *cursor += 1;
+                                }
+                                *cursor
                             };
+                            let (lo, hi) = (
+                                below(&mut cursor, record.offset()),
+                                below(&mut cursor, record.end()),
+                            );
                             if record.is_cie() {
                                 // A CIE. Its only relocation is the personality
                                 // routine, reached through a `DW.ref.*` pointer in
@@ -884,15 +883,12 @@ pub fn precompute_pipelined<'link>(
     pipeline: GcPipeline<'link>,
 ) -> Result<GcPre<'link>> {
     debug_assert_eq!(files.len(), file_indices.len());
-    let mut slots: Vec<Option<GcPre<'link>>> = pipeline
-        .slots
-        .into_iter()
-        .map(std::sync::OnceLock::into_inner)
-        .map(Option::flatten)
-        .collect();
+    // Only selected input slots are needed. Taking directly avoids converting
+    // the entire expanded population, including unselected archive members.
+    let mut slots = pipeline.slots;
     let mut pieces = Vec::with_capacity(files.len());
     for (&obj, &loaded_idx) in files.iter().zip(file_indices) {
-        pieces.push(match slots[loaded_idx].take() {
+        pieces.push(match slots[loaded_idx].take().flatten() {
             Some(pre) => pre,
             // Members below the parse-pipeline byte threshold, and any
             // speculative analysis that hit malformed data, retain the

@@ -2,7 +2,6 @@ use bald_icf_types::target_record::{TargetBuilder, TargetContext};
 use bald_reloc_records::Relocations;
 mod indirect;
 
-use bald_eh_frame_read::{Entry, Format, records_in};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB,
@@ -10,6 +9,7 @@ use bald_elf_types::{
 };
 use bald_icf_relocations::{field, preserved, size_value};
 use bald_icf_types::{Cand, CandidateId, FdeRef, IcfMode, Target, fde_identity_end, h};
+use bald_icf_unwind::FdeIndex;
 use bald_input_types::{
     FileId, FileRef, InputSectionId, InputSymbolId, ObjectFile, SectionId, SymbolId,
 };
@@ -154,121 +154,6 @@ fn addrsig_symbols(obj: &ObjectFile) -> Addrsig {
     }
     Addrsig::Symbols(symbols)
 }
-/// A file's FDEs grouped by the section they describe, in record order.
-/// One sorted table replaces a small vector allocation per function.
-pub struct FdeIndex {
-    sections: Vec<u32>,
-    fdes: Vec<FdeRef>,
-}
-impl FdeIndex {
-    pub fn get(&self, section: SectionId) -> &[FdeRef] {
-        self.records(&self.span(section))
-    }
-    /// Record range for a section, retaining the table's stable FDE order.
-    pub fn span(&self, section: SectionId) -> std::ops::Range<u32> {
-        let key = section.index() as u32;
-        let start = self.sections.partition_point(|&s| s < key);
-        let end = start + self.sections[start..].partition_point(|&s| s == key);
-        start as u32..end as u32
-    }
-    /// Resolve a range obtained from this index.
-    pub fn records(&self, span: &std::ops::Range<u32>) -> &[FdeRef] {
-        &self.fdes[span.start as usize..span.end as usize]
-    }
-}
-
-/// Per-section FDE attribution for one file: each FDE's pc_begin relocation
-/// resolved to its target section. None when .eh_frame does not parse
-/// cleanly — an FDE we cannot attribute could belong to any section, so the
-/// whole file is then ineligible.
-pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> {
-    let mut map: Vec<(u32, FdeRef)> = Vec::new();
-    for &section in eh_frames {
-        let ei = section.index();
-        let bytes = obj.section_bytes(ei).ok()?;
-        let relas = obj.relas_for(ei).ok()?;
-        let relocations_sorted = relas.is_sorted_by_key(|row| row.r_offset);
-        // off -> (len, relocation range)
-        let mut cies: FxHashMap<u32, (u32, (u32, u32))> = FxHashMap::default();
-        // Records come in offset order, so in a sorted table each one's
-        // relocations start where the previous record's search stopped.
-        let mut cursor = 0usize;
-        let mut range = |offset: u32, len: u32| {
-            if !relocations_sorted {
-                return (0, 0);
-            }
-            let (start, end) = (u64::from(offset), u64::from(offset) + u64::from(len));
-            while relas.get(cursor).is_some_and(|rela| rela.r_offset < start) {
-                cursor += 1;
-            }
-            let count = relas
-                .slice(cursor..)
-                .iter()
-                .take_while(|rela| rela.r_offset < end)
-                .count();
-            (cursor as u32, count as u32)
-        };
-        for entry in records_in(bytes, obj.big_endian) {
-            let record = match entry.ok()? {
-                Entry::Terminator { .. } => break,
-                Entry::Record(record) => record,
-            };
-            if record.format() != Format::Dwarf32 {
-                return None; // 64-bit DWARF records: out of scope
-            }
-            let pos = record.offset();
-            let pos_u32 = u32::try_from(pos).ok()?;
-            let record_len = u32::try_from(record.total_len()).ok()?;
-            if record.is_cie() {
-                cies.insert(pos_u32, (record_len, range(pos_u32, record_len)));
-            } else {
-                let cie_off = u32::try_from(record.id_offset())
-                    .ok()?
-                    .checked_sub(record.id().try_into().ok()?)?;
-                let (cie_len, cie_relas) = *cies.get(&cie_off)?;
-                let fde_relas = range(pos_u32, record_len);
-                // pc_begin follows the record's CIE-pointer field.
-                let want = (record.id_offset() + 4) as u64;
-                let r = if relocations_sorted {
-                    let (first, count) = fde_relas;
-                    relas
-                        .slice(first as usize..(first + count) as usize)
-                        .iter()
-                        .find(|r| r.r_offset == want)?
-                } else {
-                    relas
-                        .binary_search_by_key(&want, |r| r.r_offset)
-                        .ok()
-                        .map(|i| relas.at(i))?
-                };
-                let si = r.sym() as usize;
-                if si >= obj.symbols.len() {
-                    return None;
-                }
-                let target = obj.sym_real_section(si)?;
-                map.push((
-                    target.index() as u32,
-                    FdeRef {
-                        eh_shndx: SectionId::from_usize_unchecked(ei),
-                        off: pos_u32,
-                        len: record_len,
-                        cie_off,
-                        cie_len,
-                        relocations_sorted,
-                        fde_relas,
-                        cie_relas,
-                    },
-                ));
-            }
-        }
-    }
-    // Stable: each section keeps its FDEs in record order.
-    map.sort_by_key(|&(section, _)| section);
-    u32::try_from(map.len()).ok()?;
-    let (sections, fdes) = map.into_iter().unzip();
-    Some(FdeIndex { sections, fdes })
-}
-
 /// Candidate id of every input section, stored densely per file.
 pub struct CandidateIds {
     /// First slot of each file's sections in `ids`.
@@ -278,6 +163,12 @@ pub struct CandidateIds {
 }
 
 impl CandidateIds {
+    /// Whether the section survived eligibility and the coarse prefilter.
+    #[inline]
+    pub fn contains(&self, section: InputSectionId) -> bool {
+        self.get(section).is_some()
+    }
+
     #[inline]
     fn get(&self, section: InputSectionId) -> Option<CandidateId> {
         let start = *self.starts.get(section.file().index())?;
@@ -301,6 +192,10 @@ pub type LsdaIndex<'link> = (FxHashMap<&'link [u8], SectionId>, bool);
 pub struct CandidateLocations<'link> {
     pub ids: CandidateIds,
     pub order: Vec<InputSectionId>,
+    /// Retained candidate count per file, for bounded unwind-index reservation.
+    pub counts: Vec<usize>,
+    /// Prefilter fingerprints in retained order, or empty when unpriced.
+    pub fingerprints: Vec<u64>,
     /// Per file: its exception tables (see `LsdaIndex`).
     pub lsda_indexes: Vec<LsdaIndex<'link>>,
     /// Per file: its `.eh_frame` sections, for `fde_index`.
@@ -411,14 +306,16 @@ pub fn collect_candidates<'link>(
         lsda_indexes.push(scan.lsda);
         eh_frames.push(scan.eh_frames);
     }
-    bald_icf_prefilter::retain(files, &mut per_file, arch);
+    let fingerprints = bald_icf_prefilter::retain(files, &mut per_file, arch);
     // Number candidates in file order; fill each file's dense slots in parallel.
     let mut starts = Vec::with_capacity(files.len());
     let mut first_ids = Vec::with_capacity(files.len());
+    let mut counts = Vec::with_capacity(files.len());
     let (mut slots, mut candidates) = (0usize, 0usize);
     for (obj, secs) in files.iter().zip(&per_file) {
         starts.push(slots);
         first_ids.push(candidates);
+        counts.push(secs.len());
         slots += obj.sections.len();
         candidates += secs.len();
     }
@@ -453,6 +350,8 @@ pub fn collect_candidates<'link>(
     CandidateLocations {
         ids: CandidateIds { starts, ids },
         order,
+        counts,
+        fingerprints,
         lsda_indexes,
         eh_frames,
     }
@@ -738,25 +637,58 @@ fn hash_relocation_stream(
     file: FileId,
     obj: &ObjectFile,
     section: SectionId,
+    fingerprint: u64,
+    seed: &mut u64,
+    targets: &mut TargetBuilder<'_>,
+) -> Option<()> {
+    if fingerprint == 0 {
+        hash_stream::<false>(context, file, obj, section, fingerprint, seed, targets)
+    } else {
+        hash_stream::<true>(context, file, obj, section, fingerprint, seed, targets)
+    }
+}
+
+fn hash_stream<const PRICED: bool>(
+    context: &RelocationContext<'_>,
+    file: FileId,
+    obj: &ObjectFile,
+    section: SectionId,
+    fingerprint: u64,
     seed: &mut u64,
     targets: &mut TargetBuilder<'_>,
 ) -> Option<()> {
     let bytes = obj.section_bytes(section.index()).ok()?;
     let relas = obj.relas_for(section.index()).ok()?;
-    *seed = h(*seed, bytes.len() as u64);
+    // The fingerprint covers length, unchanged bytes, offsets and types.
+    // Preserved instruction bits and exact relocation targets still join
+    // the seed below; equality/refinement remain authoritative.
+    *seed = h(
+        *seed,
+        if PRICED {
+            fingerprint
+        } else {
+            bytes.len() as u64
+        },
+    );
     let mut position = 0usize;
     targets.reserve(relas.len());
     for rela in relas {
         let offset = rela.r_offset as usize;
         let end = offset.min(bytes.len());
-        hash_bytes(seed, &bytes[position.min(end)..end]);
+        if !PRICED {
+            hash_bytes(seed, &bytes[position.min(end)..end]);
+            position = position.max(offset + field(context.arch, rela.rtype()).0);
+        }
         *seed = h(*seed, preserved(context.arch, rela.rtype(), bytes, offset));
-        position = position.max(offset + field(context.arch, rela.rtype()).0);
-        *seed = h(*seed, rela.r_offset);
-        *seed = h(*seed, rela.rtype() as u64);
+        if !PRICED {
+            *seed = h(*seed, rela.r_offset);
+            *seed = h(*seed, rela.rtype() as u64);
+        }
         targets.push(relocation_target(context, file, obj, section, &rela)?);
     }
-    hash_bytes(seed, &bytes[position.min(bytes.len())..]);
+    if !PRICED {
+        hash_bytes(seed, &bytes[position.min(bytes.len())..]);
+    }
     Some(())
 }
 
@@ -828,7 +760,7 @@ fn hash_cfi(
     section: InputSectionId,
     mut lsda: Option<SectionId>,
     find_lsda: bool,
-    fdes: &[FdeRef],
+    (index, fdes): (&FdeIndex, &[FdeRef]),
     seed: &mut u64,
     targets: &mut TargetBuilder<'_>,
 ) -> Option<Option<SectionId>> {
@@ -846,7 +778,7 @@ fn hash_cfi(
     };
     for fde in fdes {
         let bytes = obj.section_bytes(fde.eh_shndx.index()).ok()?;
-        let relas = obj.relas_for(fde.eh_shndx.index()).ok()?;
+        let relas = index.relocations(obj, fde.eh_shndx)?;
         for (cie, offset, len) in [(false, fde.off, fde.len), (true, fde.cie_off, fde.cie_len)] {
             let visit = |rela: &Rela| {
                 if !cie && rela.r_offset == u64::from(offset) + 8 {
@@ -874,14 +806,18 @@ fn hash_cfi(
                 }
                 Some(0)
             };
-            let relas = fde.record_relocations(relas, cie);
+            let relas = fde.record_relocations(&relas, cie);
             hash_cfi_record(seed, bytes, &relas, context.arch, offset, len, !cie, visit)?;
         }
     }
     Some(lsda)
 }
 
-pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) -> Option<Cand> {
+pub fn build_candidate(
+    context: &CandidateContext<'_>,
+    section: InputSectionId,
+    fingerprint: u64,
+) -> Option<Cand> {
     let relocations = &context.relocations;
     let file = section.file();
     let input = section.section();
@@ -904,19 +840,27 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
         obj.relocation_count(input.index()),
         relocations.target_context,
     );
-    hash_relocation_stream(relocations, file, obj, input, &mut seed, &mut targets)?;
+    hash_relocation_stream(
+        relocations,
+        file,
+        obj,
+        input,
+        fingerprint,
+        &mut seed,
+        &mut targets,
+    )?;
     let find_lsda = !lsdas.is_empty() || *has_bare_lsda;
     let lsda = hash_cfi(
         relocations,
         section,
         lsda,
         find_lsda,
-        fde_index.records(&fdes),
+        (fde_index, fde_index.records(&fdes)),
         &mut seed,
         &mut targets,
     )?;
     if let Some(lsda) = lsda {
-        hash_relocation_stream(relocations, file, obj, lsda, &mut seed, &mut targets)?;
+        hash_relocation_stream(relocations, file, obj, lsda, 0, &mut seed, &mut targets)?;
     }
     // Bucket by static relocation identities too, so many equal instruction
     // streams calling distinct external symbols do not require pairwise scans.

@@ -1,8 +1,142 @@
 use super::*;
 use bald_input_name::NameHashContext;
 use bald_input_types::{LoadedFile, MemberUnit};
-use bald_resolve_extract_queue::{NO_DEF, REAL_DEF};
+use bald_resolve_extract_chosen::Chosen;
+use bald_resolve_extract_queue::{NO_DEF, REAL_DEF, WEAK_DEF};
 use bald_resolve_lazy_table::{build_lazy_table, raise_definition_state};
+
+#[test]
+fn recording_multiply_provided_definitions_preserves_states_and_symbol_order() {
+    use crate::symbols::{raise_and_record_definitions, raise_definitions};
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let first = [
+        LazySym::StrongDef(b"unique"),
+        LazySym::StrongDef(b"dup"),
+        LazySym::Def(b"many"),
+        LazySym::Common(b"common"),
+        LazySym::StrongUndef(b"dup"),
+        LazySym::WeakUndef(b"many"),
+    ];
+    let second = [LazySym::Def(b"dup")];
+    let third = [LazySym::StrongDef(b"many"), LazySym::StrongDef(b"common")];
+    let metadata = |names: &[&[u8]]| {
+        names
+            .iter()
+            .map(|name| GsymMeta {
+                len: name.len() as u32,
+                flags: 0,
+                h: name_hash(name),
+                c: name_confirm(keys, name),
+            })
+            .collect::<Vec<_>>()
+    };
+    let a = metadata(&[b"unique", b"dup", b"many", b"common", b"dup", b"many"]);
+    let b = metadata(&[b"dup"]);
+    let c = metadata(&[b"many", b"common"]);
+    let member = |name: &'static str, syms, meta| MemberUnit {
+        has_deplibs: false,
+        name,
+        archive_name_len: 3,
+        rank: if name.starts_with("a.") { 2 } else { 4 },
+        read_until: Default::default(),
+        data: &[],
+        syms,
+        meta,
+    };
+    let members = [
+        member("a.a(first)", &first[..], &a[..]),
+        member("a.a(second)", &second[..], &b[..]),
+        member("b.a(third)", &third[..], &c[..]),
+    ];
+    let files = members.each_ref().map(LoadedFile::Lazy);
+    let lazy_metadata = [(&a[..], 4), (&b[..], 1), (&c[..], 2)];
+    let table = build_lazy_table(keys, &files, &lazy_metadata);
+    let shadows = DsoShadows::default();
+    let resolved = resolve_eagerly(
+        &files,
+        MemberResolver {
+            name_hash_keys: keys,
+            lazy_metadata: &lazy_metadata,
+            lazy: &table,
+            rename: &|_| None,
+            has_wrap: false,
+            shadows: &shadows,
+        },
+    );
+    let symbols = (first.as_slice(), a.as_slice(), resolved.member(0));
+    let states = || {
+        resolved
+            .member(0)
+            .iter()
+            .map(|entry| entry.map(|entry| entry.regular_state(&table)))
+            .collect::<Vec<_>>()
+    };
+    raise_definitions(&table, symbols).unwrap();
+    let expected_states = states();
+    table.reset_states();
+    let mut recorded = Vec::new();
+    raise_and_record_definitions(&table, symbols, |entry, _| {
+        recorded.push((entry.key(), entry.dup()))
+    })
+    .unwrap();
+    assert_eq!(states(), expected_states);
+    let key = |name| table.entry_by_name(keys, name).unwrap().key();
+    assert_eq!(
+        recorded,
+        [
+            (key(b"dup"), true),
+            (key(b"many"), false),
+            (key(b"common"), false)
+        ]
+    );
+    // Provider claims use only immutable metadata in ordered mode. Check
+    // both a first-provider pick and a scan pick after state updates move
+    // into the same walk, including strong/weak duplicates and COMMON.
+    let reference = QueueEntry::new(&table, table.entry_by_name(keys, b"many").unwrap(), false);
+    for member in [0, 2] {
+        table.reset_states();
+        let mut original = Chosen::in_scan_order(&table, files.len());
+        let mut fused = Chosen::in_scan_order(&table, files.len());
+        original.claim_names(
+            &table,
+            &reference,
+            member,
+            Chosen::multi_names(&table, symbols),
+        );
+        raise_definitions(&table, symbols).unwrap();
+        let original_states = states();
+        table.reset_states();
+        let claim = fused.ordered_claim(&table, &reference, member);
+        raise_and_record_definitions(&table, symbols, |entry, state| {
+            if entry.multi() || (entry.dup() && state == WEAK_DEF) {
+                fused.claim_ordered_name(table.order(), member, entry.key(), claim);
+            }
+        })
+        .unwrap();
+        assert_eq!(states(), original_states);
+        for name in [b"unique".as_slice(), b"dup", b"many", b"common"] {
+            let entry = QueueEntry::new(&table, table.entry_by_name(keys, name).unwrap(), false);
+            for next in 0..files.len() {
+                assert_eq!(
+                    original.admits(&table, &entry, next),
+                    fused.admits(&table, &entry, next)
+                );
+            }
+        }
+        assert_eq!(original.contested(), fused.contested());
+    }
+    let mut missing = resolved.member(0).to_vec();
+    missing[0] = None;
+    let invalid = (first.as_slice(), a.as_slice(), missing.as_slice());
+    let original_error = raise_definitions(&table, invalid).unwrap_err().to_string();
+    assert_eq!(
+        raise_and_record_definitions(&table, invalid, |_, _| {})
+            .unwrap_err()
+            .to_string(),
+        original_error
+    );
+}
 
 /// Members resolved on demand, as small archive sets are, match the eager
 /// parallel resolution large ones take, --wrap renaming included.

@@ -97,6 +97,7 @@ impl NativeBackend for Backend {
         if let Some(input) = args.common.inputs.iter().find(|input| input.binary) {
             let name = match &input.kind {
                 bald_args_common::InputKind::File(path) => path.to_string(),
+                bald_args_common::InputKind::NativeFile(path) => path.display().to_string(),
                 bald_args_common::InputKind::Lib(name)
                 | bald_args_common::InputKind::Framework(name) => name.clone(),
             };

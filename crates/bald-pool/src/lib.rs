@@ -119,13 +119,10 @@ pub fn automatic_route(
     )
 }
 
-/// The byte-large route's widths for a fresh output, as (link workers,
-/// write workers): the phases before the write use every worker the
-/// host's default allows, while the write keeps the route's width.
-/// Allocating a fresh output's pages does not scale past that (see
-/// `reused_output_route`), but extraction, resolution and layout do: Godot
-/// release linked 6% faster with 24 workers and a 12-worker write. `None`
-/// for any other width, including a reused output's already widened one.
+/// Fresh byte-large link and writer widths. Compact homogeneous SMT hosts
+/// keep one narrow pool: extra workers slowed the archive-heavy front end.
+/// Other hosts retain the wider front end and bounded writer. Reused outputs
+/// are widened before this point and do not take this route.
 pub fn fresh_output_widths(post_workers: usize) -> Option<(usize, usize)> {
     if post_workers != PRODUCTION.wide_workers() {
         return None;
@@ -133,7 +130,14 @@ pub fn fresh_output_widths(post_workers: usize) -> Option<(usize, usize)> {
     let topology = TopologySnapshot::place_on_performance_cores();
     let widest =
         PRODUCTION.cap_default_workers(topology.worker_capacity(), topology.logical_per_core());
-    (widest > post_workers).then_some((widest, post_workers))
+    let link = bald_performance_policy::pool::fresh_route_link_workers(
+        widest,
+        post_workers,
+        topology.physical_cores(),
+        topology.logical_per_core(),
+        topology.performance_cores().is_some() || bald_pool_topology::linux_hybrid_host(),
+    );
+    (widest > post_workers).then_some((link, post_workers))
 }
 
 /// Widen a route for inputs of at least 256 MiB when its output is reused:
@@ -457,6 +461,44 @@ pub fn sized_builder(
     bald_execution::builder(rayon::ThreadPoolBuilder::new().num_threads(n))
 }
 
+/// Size ELF work, refining only priced archive pairs in automatic mode.
+pub fn sized_elf_builder(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+    inputs: &[bald_args_common::Input<'_>],
+    bytes: Option<u64>,
+    two_direct_files: bool,
+    small_dynamic_link: bool,
+) -> rayon::ThreadPoolBuilder {
+    let builder = sized_builder(
+        environment,
+        requested,
+        inputs.len(),
+        bytes,
+        two_direct_files,
+        small_dynamic_link,
+    );
+    let current = builder.get_num_threads();
+    if !allows_automatic_route(environment, requested)
+        || !two_direct_files
+        || PRODUCTION
+            .archive_pair_workers(current, bytes, usize::MAX)
+            .is_none()
+        || !inputs.iter().any(|input| {
+            matches!(
+                &input.kind, bald_args_common::InputKind::File(path)
+                    if path.ends_with(".a") || path.ends_with(".rlib")
+            )
+        })
+    {
+        return builder;
+    }
+    match PRODUCTION.archive_pair_workers(current, bytes, threads(environment, None)) {
+        Some(workers) => bald_execution::builder(builder.num_threads(workers)),
+        None => builder,
+    }
+}
+
 pub fn build(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
@@ -484,6 +526,8 @@ where
 
 /// A single process-lifetime worker runs on the caller without a handoff.
 /// Pools priced at most one MiB with up to eight workers recruit the caller.
+/// Teams of four to eight also recruit it through four MiB, amortizing startup
+/// over enough lanes without changing the two- and three-worker handoff.
 /// Embedded links need a removable registry; wider pools retain their workers.
 /// A caller already in Rayon must not replace its existing thread-local state.
 /// Larger, wider or unpriced links retain dedicated workers and their local heaps.
@@ -493,8 +537,10 @@ pub fn build_for_link(
     input_bytes: Option<u64>,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let workers = builder.get_num_threads();
+    let caller_bytes = if workers >= 4 { 4 << 20 } else { 1 << 20 };
     let use_caller = one_shot
-        && (workers == 1 || (workers <= 8 && input_bytes.is_some_and(|bytes| bytes <= 1 << 20)));
+        && (workers == 1
+            || (workers <= 8 && input_bytes.is_some_and(|bytes| bytes <= caller_bytes)));
     build_seeded(builder, None, use_caller, StartupWait::Backoff)
 }
 
@@ -679,7 +725,7 @@ mod tests {
                             worker_starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         }),
                     true,
-                    Some(1 << 20),
+                    Some(if workers >= 4 { 4 << 20 } else { 1 << 20 }),
                 )
                 .unwrap();
                 assert_eq!(pool.current_num_threads(), workers);
@@ -740,9 +786,18 @@ mod tests {
     #[test]
     fn larger_or_unpriced_parallel_links_keep_dedicated_workers() {
         let caller = std::thread::current().id();
-        for bytes in [Some((1 << 20) + 1), Some(2 << 30), None] {
-            let pool = build_for_link(rayon::ThreadPoolBuilder::new().num_threads(2), true, bytes)
-                .unwrap();
+        for (workers, bytes) in [
+            (2, Some((1 << 20) + 1)),
+            (4, Some((4 << 20) + 1)),
+            (8, Some(2 << 30)),
+            (4, None),
+        ] {
+            let pool = build_for_link(
+                rayon::ThreadPoolBuilder::new().num_threads(workers),
+                true,
+                bytes,
+            )
+            .unwrap();
             assert_ne!(pool.install(|| std::thread::current().id()), caller);
             drop(pool);
             assert_eq!(rayon::current_thread_index(), None);

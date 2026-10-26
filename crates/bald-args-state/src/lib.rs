@@ -523,7 +523,7 @@ pub struct ElfDynamicState {
     pub filter: Vec<String>,
     pub auxiliary: Vec<String>,
     pub version_script: Option<bald_version_script::VersionScript>,
-    pub version_text: Vec<String>,
+    pub version_text: Vec<Vec<u8>>,
     pub dynamic_list: Option<bald_version_script::DynamicList>,
     pub dynamic_list_symbolic: bool,
     pub dynamic_data: bool,
@@ -653,8 +653,8 @@ impl ParseState<'_> {
 /// each INCLUDE takes the text its own script found.
 #[derive(Default)]
 pub struct InsertScripts {
-    pub text: String,
-    pub includes: Vec<String>,
+    pub text: Vec<u8>,
+    pub includes: Vec<Vec<u8>>,
 }
 
 pub struct OptimizationState {
@@ -679,7 +679,7 @@ pub struct OptimizationState {
     /// The byte order the `-m` emulation names.
     pub emulation: Option<bald_elf_types::Arch>,
     pub emulation_error: Option<String>,
-    pub remap_inputs: Vec<(String, String)>,
+    pub remap_inputs: Vec<(Vec<u8>, PathBuf)>,
     pub android_relr_tags: bool,
     pub memtag_mode: Option<MemtagMode>,
     pub memtag_heap: bool,

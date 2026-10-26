@@ -130,6 +130,11 @@ pub struct LazyTable {
 }
 
 impl LazyTable {
+    /// Exclusive bound for immutable name keys, including version aliases.
+    pub fn name_key_bound(&self) -> usize {
+        self.slots.key_bound()
+    }
+
     pub fn filters_definitions(&self) -> bool {
         self.queries.is_some()
     }

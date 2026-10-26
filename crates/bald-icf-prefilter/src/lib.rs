@@ -11,7 +11,7 @@ use std::hash::Hasher;
 
 const SHARDS: usize = 256;
 
-fn fingerprint(arch: Arch, bytes: &[u8], relas: &Relocations<'_>) -> u64 {
+fn fingerprint(arch: Arch, bytes: &[u8], relas: &Relocations<'_>, widths: &[usize]) -> u64 {
     let mut hash = FxHasher::default();
     hash.write_usize(bytes.len());
     let mut position = 0usize;
@@ -23,8 +23,11 @@ fn fingerprint(arch: Arch, bytes: &[u8], relas: &Relocations<'_>) -> u64 {
         hash.write(&bytes[position.min(end)..end]);
         hash.write_u64(rela.r_offset);
         hash.write_u32(rela.rtype());
-        let Some(next) = offset.checked_add(bald_icf_relocations::field(arch, rela.rtype()).0)
-        else {
+        let width = widths
+            .get(rela.rtype() as usize)
+            .copied()
+            .unwrap_or_else(|| bald_icf_relocations::field(arch, rela.rtype()).0);
+        let Some(next) = offset.checked_add(width) else {
             return 0;
         };
         position = position.max(next);
@@ -74,11 +77,16 @@ fn repeated(hashes: &[u64]) -> Vec<bool> {
 /// Preserve order while pruning uniquely fingerprinted, nontrivial sections.
 /// Tiny sections remain on the original path: they are cheap to analyze and
 /// common short instruction sequences are especially likely to repeat.
-pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch) {
+/// Return fingerprints in surviving order, or empty when the filter is off.
+pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch) -> Vec<u64> {
     let count: usize = per_file.iter().map(Vec::len).sum();
     if count < 65_536 {
-        return;
+        return Vec::new();
     }
+    // Decode the architecture once per large pass. Unusual relocation kinds
+    // still use the authoritative field decoder; fingerprints stay identical.
+    let widths: [usize; 2048] =
+        std::array::from_fn(|kind| bald_icf_relocations::field(arch, kind as u32).0);
     let mut starts = Vec::with_capacity(per_file.len());
     let mut total = 0;
     for sections in &*per_file {
@@ -99,7 +107,7 @@ pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch
             })
             .collect(),
     );
-    let hashes: Vec<_> = sections
+    let mut hashes: Vec<_> = sections
         .par_iter()
         .map(|section| {
             let object = files[section.file().index()];
@@ -112,7 +120,7 @@ pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch
             let Ok(relas) = object.relas_for(section.section().index()) else {
                 return 0;
             };
-            fingerprint(arch, bytes, relas)
+            fingerprint(arch, bytes, relas, &widths)
         })
         .collect();
     let keep = repeated(&hashes);
@@ -127,6 +135,15 @@ pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch
                 keep
             });
         });
+    // Compact in the same file/section order as the retained candidate list.
+    // Zero remains an unpriced entry and takes the original hashing path.
+    let mut position = 0;
+    hashes.retain(|_| {
+        let retained = keep[position];
+        position += 1;
+        retained
+    });
+    hashes
 }
 
 #[cfg(test)]
@@ -135,6 +152,46 @@ mod tests {
     use bald_elf_abi::Rela;
     use bald_elf_types::{Arch, R_AARCH64_CALL26};
     use bald_reloc_records::Relocations;
+
+    #[test]
+    fn cached_widths_preserve_fingerprints_across_architectures_and_fallbacks() {
+        let bytes: Vec<u8> = (0..128).map(|i| (i * 37) as u8).collect();
+        for arch in [
+            Arch::X86_64,
+            Arch::Aarch64,
+            Arch::Aarch64Be,
+            Arch::Riscv64,
+            Arch::LoongArch64,
+            Arch::Ppc64,
+            Arch::Sh4,
+            Arch::Arm,
+        ] {
+            let widths: [usize; 2048] =
+                std::array::from_fn(|kind| bald_icf_relocations::field(arch, kind as u32).0);
+            for kind in (0..2051).chain([u32::MAX]) {
+                // Include overlapping and decreasing sites. The prefilter's
+                // coarse byte masking must remain identical even there.
+                let records = [
+                    Rela {
+                        r_offset: 4,
+                        r_info: u64::from(kind),
+                        r_addend: 9,
+                    },
+                    Rela {
+                        r_offset: 2,
+                        r_info: u64::from(kind),
+                        r_addend: -1,
+                    },
+                ];
+                let relas = Relocations::Full(&records);
+                assert_eq!(
+                    fingerprint(arch, &bytes, &relas, &widths),
+                    fingerprint(arch, &bytes, &relas, &[]),
+                    "{arch:?}, {kind}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn collisions_and_unpriced_sections_survive_every_partition() {
@@ -174,17 +231,17 @@ mod tests {
             ..a
         };
         assert_eq!(
-            fingerprint(Arch::Aarch64, &left, &Relocations::Full(&[a])),
-            fingerprint(Arch::Aarch64, &right, &Relocations::Full(&[b]))
+            fingerprint(Arch::Aarch64, &left, &Relocations::Full(&[a]), &[]),
+            fingerprint(Arch::Aarch64, &right, &Relocations::Full(&[b]), &[])
         );
         right[32] = 1;
         assert_ne!(
-            fingerprint(Arch::Aarch64, &left, &Relocations::Full(&[a])),
-            fingerprint(Arch::Aarch64, &right, &Relocations::Full(&[b]))
+            fingerprint(Arch::Aarch64, &left, &Relocations::Full(&[a]), &[]),
+            fingerprint(Arch::Aarch64, &right, &Relocations::Full(&[b]), &[])
         );
         assert_ne!(
-            fingerprint(Arch::Aarch64, &left, &Relocations::Full(&[a])),
-            fingerprint(Arch::Aarch64, &left[..63], &Relocations::Full(&[a]))
+            fingerprint(Arch::Aarch64, &left, &Relocations::Full(&[a]), &[]),
+            fingerprint(Arch::Aarch64, &left[..63], &Relocations::Full(&[a]), &[])
         );
     }
 }

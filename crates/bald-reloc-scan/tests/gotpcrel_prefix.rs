@@ -1,0 +1,134 @@
+use bald_elf_types::{
+    R_X86_64_CODE_4_GOTPCRELX, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX,
+};
+use bald_reloc_scan::{GotUse, classify_gotpcrel};
+
+const TYPES: [u32; 8] = [
+    0,
+    R_X86_64_GOTPCREL,
+    R_X86_64_GOTPCRELX,
+    R_X86_64_REX_GOTPCRELX,
+    R_X86_64_CODE_4_GOTPCRELX,
+    44,
+    45,
+    u32::MAX,
+];
+
+fn compare(bytes: &[u8], offset: u64, addend: i64, executable: bool) {
+    for kind in TYPES {
+        assert!(
+            classify_gotpcrel(kind, bytes, offset, addend, executable)
+                == previous_classifier(kind, bytes, offset, addend, executable),
+            "kind={kind} bytes={bytes:x?} offset={offset} addend={addend} executable={executable}"
+        );
+    }
+}
+
+#[test]
+fn every_rex_payload_and_modrm_preserves_classification() {
+    for first in 0..=u8::MAX {
+        for last in 0..=u8::MAX {
+            for prefix in [
+                &[first, 0x8b, last][..],
+                &[0xd5, first, 0x8b, last],
+                &[first, last],
+            ] {
+                let mut bytes = prefix.to_vec();
+                bytes.extend_from_slice(&[0; 4]);
+                for executable in [false, true] {
+                    compare(&bytes, prefix.len() as u64, -4, executable);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn boundaries_addends_and_trailing_bytes_preserve_classification() {
+    for instruction in [
+        &[0x48, 0x8b, 5][..],
+        &[0xd5, 8, 0x8b, 5],
+        &[0xff, 0x15],
+        &[0xff, 0x25],
+    ] {
+        for padding in 0..=5 {
+            let mut bytes = vec![0xcc; padding];
+            bytes.extend_from_slice(instruction);
+            bytes.extend_from_slice(&[0; 7]);
+            for length in 0..=bytes.len() {
+                for offset in 0..=bytes.len() + 2 {
+                    for addend in [-4, -3, 0, i64::MIN, i64::MAX] {
+                        for executable in [false, true] {
+                            compare(&bytes[..length], offset as u64, addend, executable);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unrepresentable_and_extreme_offsets_cannot_read_an_instruction() {
+    for offset in [u64::MAX, u64::MAX - 3, u32::MAX as u64, 1 << 32] {
+        for kind in TYPES {
+            assert!(
+                classify_gotpcrel(kind, &[0xff, 0x15, 0, 0, 0, 0], offset, -4, true)
+                    == GotUse::Slot
+            );
+        }
+    }
+}
+
+// Frozen pre-change algorithm is the differential oracle for valid offsets.
+fn previous_classifier(
+    rtype: u32,
+    sec: &[u8],
+    r_offset: u64,
+    addend: i64,
+    executable: bool,
+) -> GotUse {
+    // Relaxation requires the standard -4 addend (value points at the end of
+    // the 4-byte field, i.e. the next instruction).
+    if addend != -4 {
+        return GotUse::Slot;
+    }
+    let off = r_offset as usize;
+    if off < 2 || off + 4 > sec.len() {
+        return GotUse::Slot;
+    }
+    // REX.W prefix + 8b /r (mov r64, m64) with RIP-relative modrm.
+    let rex_mov = || {
+        off >= 3
+            && (0x48..=0x4f).contains(&sec[off - 3])
+            && sec[off - 2] == 0x8b
+            && sec[off - 1] & 0xc7 == 0x05
+    };
+    // ff /2 (call m64) with RIP-relative modrm.
+    let indirect_call = || sec[off - 2] == 0xff && sec[off - 1] == 0x15;
+    match rtype {
+        R_X86_64_REX_GOTPCRELX if rex_mov() => GotUse::RelaxMovToLea,
+        // APX: REX2 (d5, payload) + 8b /r with RIP-relative modrm, and the
+        // payload's W bit set so `lea` keeps the full 64-bit address.
+        R_X86_64_CODE_4_GOTPCRELX
+            if off >= 4
+                && sec[off - 4] == 0xd5
+                && sec[off - 3] & 0x08 != 0
+                && sec[off - 2] == 0x8b
+                && sec[off - 1] & 0xc7 == 0x05 =>
+        {
+            GotUse::RelaxMovToLea
+        }
+        R_X86_64_GOTPCRELX if indirect_call() => GotUse::RelaxCallToDirect,
+        R_X86_64_GOTPCRELX if sec[off - 2..off] == [0xff, 0x25] => GotUse::RelaxJumpToDirect,
+        // Rust's current x86-64 codegen uses legacy GOTPCREL for -fno-plt
+        // indirect calls and address loads, even when the final target binds
+        // locally. The relocation's opcode is not an assembler promise as it
+        // is for GOTPCRELX, so inspect the complete instruction form before
+        // applying the same length-preserving rewrites. The caller separately
+        // proves the symbol is non-preemptible and has a concrete address.
+        R_X86_64_GOTPCREL if executable && indirect_call() => GotUse::RelaxCallToDirect,
+        R_X86_64_GOTPCREL if executable && rex_mov() => GotUse::RelaxMovToLea,
+        _ => GotUse::Slot,
+    }
+}

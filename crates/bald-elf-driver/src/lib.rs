@@ -41,14 +41,13 @@ fn two_stage_plan(
             .then(|| pool::fresh_output_widths(plan.post_workers))
             .flatten();
         TwoStagePlan {
-            // Expanding a byte-large link scans every archive member's
-            // symbols; on eight workers Godot release spent 11 ms there, on
-            // the link's width 7 ms, for 1 ms more pool construction.
+            // Fresh byte-large links share the selected pool for expansion
+            // and later phases; other routes retain their bootstrap width.
             bootstrap_workers: fresh.map_or(plan.bootstrap_workers, |(link, _)| link),
             post_workers: fresh.map_or(plan.post_workers, |(link, _)| link),
             precreate_post: automatic,
             late_post: plan.late_post,
-            write_workers: fresh.map(|(_, write)| write),
+            write_workers: fresh.and_then(|(link, write)| (link != write).then_some(write)),
         }
     })
 }
@@ -197,10 +196,7 @@ fn link_inner<'arg: 'link, 'link>(
     if input_estimate.bytes.is_none_or(|bytes| bytes >= 16 << 20) {
         bald_memory_advice::process_heap::advise();
     }
-    // Two priced direct files have no unresolved library-search estimates.
-    // Keep the existing policy for larger fan-in and byte-heavy links.
-    if input_estimate.two_direct_files && input_estimate.bytes.is_some_and(|bytes| bytes <= 8 << 20)
-    {
+    if bald_elf_memory::may_defer_initial_heap(&args.common.inputs, input_estimate) {
         bald_memory_advice::process_heap::defer();
     }
     let automatic_route = if automatic_route_deferred && !input_estimate.small_dynamic_link {
@@ -237,10 +233,10 @@ fn link_inner<'arg: 'link, 'link>(
         );
     }
     if defer_pool {
-        let builder = pool::sized_builder(
+        let builder = pool::sized_elf_builder(
             runtime.workers,
             args.common.threads,
-            args.common.inputs.len(),
+            &args.common.inputs,
             input_estimate.bytes,
             input_estimate.two_direct_files,
             input_estimate.small_dynamic_link,

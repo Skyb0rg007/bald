@@ -10,9 +10,10 @@ use bald_args_elf::Unresolved;
 use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
 use bald_gc_edges::GcEdgeTarget;
 use bald_gc_pre::GcPre;
-use bald_input_types::{FileRef, GlobalId, InputSectionId};
+use bald_input_types::{FileRef, GlobalId, InputSectionId, ObjectFile};
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, DynamicSource, Resolution};
+use bald_section_class::names::identifier_prefix;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -77,11 +78,7 @@ pub fn unbracket_collected(
     if markers.is_empty() {
         return;
     }
-    let mut live = vec![false; names.len()];
-    for (name, section) in selected(files, &names, true) {
-        let (file, index) = (section.file().index(), section.section().index());
-        live[name] |= !discarded[file].as_ref().is_some_and(|mask| mask[index]);
-    }
+    let live = surviving_names(files, discarded, &names);
     let allow_dynamic = (!no_undefined
         || matches!(
             unresolved,
@@ -285,59 +282,130 @@ impl<'a> StartStop<'a> {
 /// The allocated sections named as `names` are, as (name index, section):
 /// what their markers select. A SHF_LINK_ORDER section hangs off another
 /// instead, as in lld, and counts only with `link_order`.
+fn name_lengths(names: &[&[u8]]) -> u64 {
+    names
+        .iter()
+        .fold(0, |bits, name| bits | 1u64 << name.len().min(63))
+}
+
+fn may_select(object: &ObjectFile<'_>, name: &[u8], link_order: bool) -> bool {
+    !name.first().is_some_and(identifier_prefix)
+        || if link_order {
+            object.section_features.may_have_identifier(name)
+        } else {
+            object.section_features.may_have_root_identifier(name)
+        }
+}
+
+fn surviving_names(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    names: &[&[u8]],
+) -> Vec<bool> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    if names.len() > 64 {
+        let mut live = vec![false; names.len()];
+        for (name, section) in selected(files, names, true) {
+            let (file, index) = (section.file().index(), section.section().index());
+            live[name] |= !discarded[file].as_ref().is_some_and(|mask| mask[index]);
+        }
+        return live;
+    }
+    let lengths = name_lengths(names);
+    let live = files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            let possible = names.iter().enumerate().fold(0, |bits, (index, name)| {
+                bits | if may_select(obj, name, true) {
+                    1u64 << index
+                } else {
+                    0
+                }
+            });
+            if possible == 0 {
+                return 0;
+            }
+            let mut live = 0u64;
+            for (name, section) in selected_file(fi, obj, names, true, lengths) {
+                if !discarded[fi]
+                    .as_ref()
+                    .is_some_and(|mask| mask[section.section().index()])
+                {
+                    live |= 1u64 << name;
+                    if live == possible {
+                        break;
+                    }
+                }
+            }
+            live
+        })
+        .reduce(|| 0, |left, right| left | right);
+    (0..names.len())
+        .map(|name| live & (1u64 << name) != 0)
+        .collect()
+}
+
 fn selected(files: &[FileRef], names: &[&[u8]], link_order: bool) -> Vec<(usize, InputSectionId)> {
     if names.is_empty() {
         return Vec::new();
     }
-    // The parse measured every section's name: a length no start/stop
-    // name has rules the section out from the dense length table alone,
-    // without reading its header or name.
-    let mut lengths = 0u64;
-    for name in names {
-        lengths |= 1u64 << name.len().min(63);
-    }
-    let may_match =
-        |length: Option<usize>| length.is_none_or(|length| lengths & 1u64 << length.min(63) != 0);
+    let lengths = name_lengths(names);
     files
         .par_iter()
         .enumerate()
-        .flat_map_iter(|(fi, obj)| {
-            // The length test, then SHF_ALLOC from the dense class
-            // table: the unmeasured relocation and symbol tables pass
-            // the length test and are never allocated.
-            let candidate = move |si: usize| {
-                let shdr = obj.sections.get(si)?;
-                (obj.sec_name_lens
-                    .get(si)
-                    .is_none_or(|length| may_match(length.get()))
-                    && obj
-                        .sec_class
-                        .get(si)
-                        .map_or(shdr.sh_flags & SHF_ALLOC != 0, |class| class.alloc()))
-                .then_some(shdr)
-            };
-            // Sparse candidates defeat the hardware prefetcher: each
-            // section's test runs `AHEAD` sections early, prefetching
-            // a candidate's header, and its result waits in a ring.
-            const AHEAD: usize = 8;
-            let mut ring = [false; AHEAD];
-            for (si, slot) in ring.iter_mut().enumerate() {
-                *slot = candidate(si).inspect(|shdr| prefetch_read(*shdr)).is_some();
-            }
-            (0..obj.sections.len()).filter_map(move |si| {
-                let ahead = candidate(si + AHEAD);
-                if let Some(shdr) = ahead {
-                    prefetch_read(shdr);
-                }
-                let here = std::mem::replace(&mut ring[si % AHEAD], ahead.is_some());
-                let shdr = obj.sections.get(si).filter(|_| here)?;
-                if !link_order && shdr.sh_flags & SHF_LINK_ORDER != 0 {
-                    return None;
-                }
-                let name = obj.section_name(shdr);
-                let index = names.iter().position(|n| *n == name)?;
-                Some((index, InputSectionId::from_usize_unchecked(fi, si)))
-            })
-        })
+        .filter(|(_, obj)| names.iter().any(|name| may_select(obj, name, link_order)))
+        .flat_map_iter(|(fi, obj)| selected_file(fi, obj, names, link_order, lengths))
         .collect()
+}
+
+fn selected_file<'a>(
+    fi: usize,
+    obj: &'a ObjectFile<'_>,
+    names: &'a [&[u8]],
+    link_order: bool,
+    lengths: u64,
+) -> impl Iterator<Item = (usize, InputSectionId)> + 'a {
+    // Cached lengths reject most sections without reading headers or names.
+    let may_match = move |length: Option<usize>| {
+        length.is_none_or(|length| lengths & 1u64 << length.min(63) != 0)
+    };
+    // The length test, then SHF_ALLOC from the dense class
+    // table: the unmeasured relocation and symbol tables pass
+    // the length test and are never allocated.
+    let candidate = move |si: usize| {
+        let shdr = obj.sections.get(si)?;
+        (obj.sec_name_lens
+            .get(si)
+            .is_none_or(|length| may_match(length.get()))
+            && obj
+                .sec_class
+                .get(si)
+                .map_or(shdr.sh_flags & SHF_ALLOC != 0, |class| class.alloc()))
+        .then_some(shdr)
+    };
+    // Sparse candidates defeat the hardware prefetcher: each
+    // section's test runs `AHEAD` sections early, prefetching
+    // a candidate's header, and its result waits in a ring.
+    const AHEAD: usize = 8;
+    let mut ring = [false; AHEAD];
+    for (si, slot) in ring.iter_mut().enumerate() {
+        *slot = candidate(si).inspect(|shdr| prefetch_read(*shdr)).is_some();
+    }
+    (0..obj.sections.len()).filter_map(move |si| {
+        let ahead = candidate(si + AHEAD);
+        if let Some(shdr) = ahead {
+            prefetch_read(shdr);
+        }
+        let here = std::mem::replace(&mut ring[si % AHEAD], ahead.is_some());
+        let shdr = obj.sections.get(si).filter(|_| here)?;
+        if !link_order && shdr.sh_flags & SHF_LINK_ORDER != 0 {
+            return None;
+        }
+        let name = obj.section_name(shdr);
+        let index = names.iter().position(|n| *n == name)?;
+        Some((index, InputSectionId::from_usize_unchecked(fi, si)))
+    })
 }

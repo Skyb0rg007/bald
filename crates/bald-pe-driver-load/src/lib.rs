@@ -128,6 +128,10 @@ pub fn load<'link>(
     let mut module_definition: Option<ModuleDefinition> = None;
     for input in inputs {
         match &input.kind {
+            InputKind::NativeFile(path) => anyhow::bail!(
+                "{}: non-UTF-8 filelist paths require a Mach-O link",
+                path.display()
+            ),
             InputKind::File(p) => {
                 let mut path = std::path::PathBuf::from(p.as_ref());
                 // Native link commands name SDK libraries directly. As with
@@ -737,7 +741,7 @@ pub fn load<'link>(
                 continue;
             }
             if (pe_args.auto_import || !(pe_args.lld_link || pe_args.auto_import_disabled))
-                && let Some(directives) =
+                && let Some(aliases) =
                     auto_imports.discover(&objects, &imports, &extraction_cache)?
             {
                 let machine = objects
@@ -745,7 +749,7 @@ pub fn load<'link>(
                     .map(|o| o.header.machine)
                     .or(pe_args.machine)
                     .unwrap_or(IMAGE_FILE_MACHINE_AMD64);
-                let bytes = directives::object(machine, &directives)?;
+                let bytes = auto_import::object(machine, &aliases)?;
                 paths.push("<auto-import>".into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
                 extraction_cache = ExtractionCache {

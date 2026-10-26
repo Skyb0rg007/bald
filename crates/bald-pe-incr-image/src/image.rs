@@ -166,6 +166,28 @@ impl<'a> Image<'a> {
         Ok(())
     }
 
+    /// Fill a repeated instruction word, anchored at the image's byte zero.
+    pub fn fill_word(&mut self, at: usize, len: usize, mut word: [u8; 4]) -> Result<(), String> {
+        let end = at
+            .checked_add(len)
+            .filter(|&end| end <= self.len)
+            .ok_or("a patch write is outside the image")?;
+        word.rotate_left(at & 3);
+        let mut pos = at;
+        while pos < end {
+            let within = pos % PAGE;
+            let take = (PAGE - within).min(end - pos);
+            let (chunks, tail) = self.page(pos / PAGE)[within..within + take].as_chunks_mut::<4>();
+            for chunk in chunks {
+                *chunk = word;
+            }
+            tail.copy_from_slice(&word[..tail.len()]);
+            word.rotate_left(take & 3);
+            pos += take;
+        }
+        Ok(())
+    }
+
     /// Grow with zeros or shrink the file.
     pub fn resize(&mut self, len: usize) {
         if len < self.len {

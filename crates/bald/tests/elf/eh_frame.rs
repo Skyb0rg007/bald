@@ -128,6 +128,175 @@ fn unsorted_eh_frame_relocations_are_sorted() {
     );
 }
 
+#[test]
+fn icf_matches_unwind_rules_with_unsorted_relocations() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let mut source = String::from(
+        ".text\n.globl _start\n_start: lea probes(%rip),%r12\ncall f\nmov %eax,%ebx\ncall k\n\
+         add %ebx,%eax\nsub $42,%eax\nmov %eax,%edi\nmov $60,%eax\nsyscall\n",
+    );
+    for (name, cfa) in [("f", 8), ("g", 8), ("h", 16), ("k", 16)] {
+        source.push_str(&format!(
+            ".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}:\n\
+             .cfi_startproc\n.cfi_def_cfa_offset {cfa}\nmov $42,%eax\nret\n.cfi_endproc\n"
+        ));
+    }
+    source.push_str(".data\n.globl probes\nprobes: .quad f,g,h,k\n");
+    let object = t.compile("icf.s", &source, &[]);
+    for reversed in [false, true] {
+        if reversed {
+            edit_relocations(&object, ".rela.eh_frame", |records| records.reverse());
+        }
+        for threads in [1, 4] {
+            let cache = t.path(&format!("icf-{reversed}-{threads}.cache"));
+            for (attempt, cached) in [false, true, true].into_iter().enumerate() {
+                let image = t.path("icf.out");
+                let linked = output_ok(
+                    Command::new(bald_test_support_base::bald_executable())
+                        .env(
+                            "BALD_CACHE",
+                            if cached {
+                                cache.as_path()
+                            } else {
+                                Path::new("0")
+                            },
+                        )
+                        .args([
+                            "--no-fork",
+                            "--incremental",
+                            "--stats",
+                            "--icf=all",
+                            "--eh-frame-hdr",
+                            "--build-id=uuid",
+                            &format!("--threads={threads}"),
+                        ])
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&image),
+                    "link ICF unwind ordering regression",
+                );
+                if attempt == 2 {
+                    let stderr = String::from_utf8_lossy(&linked.stderr);
+                    let line = stderr
+                        .lines()
+                        .find(|line| line.contains("incremental icf-candidates:"))
+                        .unwrap_or_else(|| panic!("missing ICF cache metrics: {stderr}"));
+                    let reused: usize = line
+                        .split_once("reused ")
+                        .unwrap()
+                        .1
+                        .split_whitespace()
+                        .next()
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    assert!(reused > 0, "{line}");
+                }
+                assert_eq!(run(&image).status.code(), Some(42));
+                let pointers = read_at_va(&image, sym_addr(&image, "probes"), 32);
+                let addresses: Vec<_> = pointers
+                    .chunks_exact(8)
+                    .map(|bytes| u64::from_le_bytes(bytes.try_into().unwrap()))
+                    .collect();
+                assert_eq!(
+                    addresses[0], addresses[1],
+                    "matching CFI: reversed={reversed}"
+                );
+                assert_eq!(
+                    addresses[2], addresses[3],
+                    "matching CFI: reversed={reversed}"
+                );
+                assert_ne!(addresses[0], addresses[2], "distinct unwind rules");
+            }
+        }
+    }
+}
+
+#[test]
+fn unsorted_unwind_edges_collect_dead_functions_across_record_runs() {
+    use bald_test_support_base::bald_executable;
+    use std::fmt::Write as _;
+    if !cfg!(target_os = "linux") || !x86_64_host() {
+        return;
+    }
+    let Some(reference_ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let mut source = String::new();
+    for i in 0..6144 {
+        writeln!(source, ".section .text.f{i},\"ax\",@progbits\nf{i}:\n.cfi_startproc\nmov $42,%eax\nadd ${i},%eax\nsub ${i},%eax\nret\n.cfi_endproc").unwrap();
+    }
+    source.push_str(".data\ntable:\n");
+    for i in 0..6144 {
+        if i % 4 != 0 {
+            writeln!(source, ".quad f{i}").unwrap();
+        }
+    }
+    source.push_str(".section .text.start,\"ax\",@progbits\n.globl _start\n_start:\nlea table(%rip),%rbx\ncall *(%rbx)\ncmp $42,%eax\njne 1f\ncall *36856(%rbx)\ncmp $42,%eax\njne 1f\nmov $42,%edi\njmp 2f\n1: mov $99,%edi\n2: mov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n");
+    let object = t.obj("cursor.s", &source, &[]);
+    let image = t.path("cursor");
+    let cache_path = t.path("cursor.cache");
+    for reversed in [false, true] {
+        if reversed {
+            edit_relocations(&object, ".rela.eh_frame", |records| records.reverse());
+        }
+        for gc in [false, true] {
+            let flag = if gc {
+                "--gc-sections"
+            } else {
+                "--no-gc-sections"
+            };
+            let expected = if gc { 4608 } else { 6144 };
+            if !reversed {
+                output_ok(
+                    Command::new(reference_ld)
+                        .args([flag, "--eh-frame-hdr"])
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&image),
+                    "link cursor oracle",
+                );
+                assert_eq!(run(&image).status.code(), Some(42));
+                assert_eq!(search_table(&image).len(), expected);
+            }
+            for (threads, cache) in [(1, false), (4, false), (4, true), (4, true)] {
+                output_ok(
+                    Command::new(bald_executable())
+                        .env(
+                            "BALD_CACHE",
+                            if cache {
+                                cache_path.as_path()
+                            } else {
+                                Path::new("0")
+                            },
+                        )
+                        .args([
+                            "--no-fork",
+                            "--eh-frame-hdr",
+                            // Force a full link so repeated cache-enabled
+                            // runs exercise saved GC/FDE precomputation.
+                            "--build-id=uuid",
+                            flag,
+                            &format!("--threads={threads}"),
+                        ])
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&image),
+                    "link cursor runs",
+                );
+                assert_eq!(run(&image).status.code(), Some(42));
+                let table = search_table(&image);
+                assert_eq!(table.len(), expected, "gc={gc}, reversed={reversed}");
+                assert!(table.windows(2).all(|pair| pair[0].0 < pair[1].0));
+            }
+        }
+    }
+}
+
 /// A relocatable link that discards a duplicate COMDAT function turns its
 /// FDE's reference into R_*_NONE (lld's `-r` does). That FDE describes
 /// nothing: like GNU ld and lld, the final link drops it, rather than

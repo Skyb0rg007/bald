@@ -32,3 +32,16 @@ pub fn matches_cpp(patterns: &[Pattern], name: &[u8], lld: bool) -> bool {
     let demangled = demangle(name, lld);
     patterns.iter().any(|pattern| pattern.matches(&demangled))
 }
+
+#[cold]
+pub fn node_name_bytes(word: &[u8]) -> bstr::BString {
+    [b"\"".as_slice(), word, b"\""].concat().into()
+}
+#[cold]
+pub fn pattern_bytes(word: &[u8], lld: bool) -> Result<Pattern, &'static str> {
+    if lld {
+        Pattern::parse_bytes(word, true)
+    } else {
+        Ok(Pattern::exact_bytes(word))
+    }
+}
