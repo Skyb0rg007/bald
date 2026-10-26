@@ -373,7 +373,7 @@ pub struct Sections {
     /// GNU -r has no built-in COMMON allocation before positional descriptions.
     pub common_before_default: bool,
     pub has_output_addresses: bool,
-    pub commands: Vec<Command>,
+    pub commands: bald_script_assignments::commands::Commands<Command>,
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
     pub inserts: Vec<Insert>,
@@ -425,7 +425,7 @@ impl Sections {
             has_deferred_types,
             default_precedes: false,
             common_before_default: false,
-            commands,
+            commands: commands.into(),
             check_assignment_arithmetic: false,
             spec_flags,
             inserts,
@@ -452,7 +452,7 @@ impl Sections {
     pub fn replace_commands(&mut self, commands: Vec<Command>) {
         // Reordered, not changed: the bloom and file sensitivity still hold.
         self.index = spec_index(&commands).0;
-        self.commands = commands;
+        self.commands = commands.into();
     }
 
     /// Which output section an input section belongs to, or None when the
@@ -766,7 +766,7 @@ impl Sections {
     /// the same name. Input-definition and reference checks still belong to
     /// resolution. Assignment identities let layout skip exactly these nodes.
     pub fn effective_assignments(&self) -> impl Iterator<Item = &Assign> {
-        bald_script_assignments::effective(self.symbol_assignments())
+        self.commands.effective(self.symbol_assignments())
     }
 
     /// Explicit ABSOLUTE() and expressions independent of places yield SHN_ABS.

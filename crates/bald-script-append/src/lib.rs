@@ -60,7 +60,8 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
             end: commands.len(),
         }];
     }
-    let mut combined = Sections::from_parsed(commands, flags, inserts, regions, aliases, phdrs);
+    let mut combined =
+        Sections::from_parsed(commands.into_vec(), flags, inserts, regions, aliases, phdrs);
     combined.default_precedes = before.default_precedes;
     combined.common_before_default = before.common_before_default;
     combined.check_assignment_arithmetic =
