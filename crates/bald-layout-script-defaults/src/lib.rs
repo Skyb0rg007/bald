@@ -4,23 +4,25 @@ use bald_layout_script_state::PassResult;
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 
-/// GNU's default script evaluates these assignments after the input script's
-/// assignments. Preserve earlier values seen by aliases and diagnostics, then
-/// replace only the final value and provenance with the built-in definition.
-pub fn apply(
-    script: &Sections,
+/// A built-in cursor keeps its section owner even when alignment moves its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub value: u64,
+    pub owner: Option<OutputSectionId>,
+}
+/// Values observed before appended positional commands and after relaxation.
+pub struct DefaultCursor {
+    pub file: Binding,
+    pub bss: Binding,
+    pub image: Binding,
+    pub tail: Binding,
+}
+/// Replay the allocated default-script tail, including empty large sections.
+pub fn cursor(
     outputs: &[OutputSection],
     order: &[OutputSectionId],
     (arch, page, separate_code): (bald_elf_types::Arch, u64, bool),
-    pass: &mut PassResult,
-) {
-    if !script.default_overrides(b"_end")
-        || ![b"_end".as_slice(), b"_edata", b"__bss_start"]
-            .iter()
-            .any(|name| pass.symbols.contains_key(*name))
-    {
-        return;
-    }
+) -> DefaultCursor {
     let builtins: Vec<_> = order
         .iter()
         .copied()
@@ -72,18 +74,68 @@ pub fn apply(
         .iter()
         .copied()
         .rfind(|id| outputs[id.index()].size != 0);
-    for (name, value, owner) in [
-        (b"_end".as_slice(), image_value, image_owner),
-        (b"_edata".as_slice(), file_value, file_owner),
-        (
-            b"__bss_start".as_slice(),
-            bald_arithmetic::align_up_pow2(
+    let mut tail = image_value;
+    if arch == bald_elf_types::Arch::X86_64 {
+        // An empty output's explicit address participates in the early sizing
+        // walk, although relaxation later removes it from the final bounds.
+        let large = builtins.iter().rposition(|id| {
+            matches!(outputs[id.index()].name.as_ref(), b".lrodata" | b".ldata")
+                && outputs[id.index()].size != 0
+        });
+        let remaining = large.map_or(2, |at| {
+            usize::from(outputs[builtins[at].index()].name.as_ref() == b".lrodata")
+        });
+        for _ in 0..remaining {
+            tail = bald_arithmetic::align_up_pow2(tail, page).wrapping_add(tail & (page - 1));
+        }
+    }
+    DefaultCursor {
+        file: Binding {
+            value: file_value,
+            owner: file_owner,
+        },
+        bss: Binding {
+            value: bald_arithmetic::align_up_pow2(
                 file_value,
                 bss.map_or(1, |id| outputs[id.index()].align),
             ),
-            bss.filter(|id| outputs[id.index()].size != 0)
+            owner: bss
+                .filter(|id| outputs[id.index()].size != 0)
                 .or(file_owner),
-        ),
+        },
+        image: Binding {
+            value: image_value,
+            owner: image_owner,
+        },
+        tail: Binding {
+            value: tail,
+            owner: image_owner,
+        },
+    }
+}
+
+/// GNU's default script evaluates these assignments after the input script's
+/// assignments. Preserve earlier values seen by aliases and diagnostics, then
+/// replace only the final value and provenance with the built-in definition.
+pub fn apply(
+    script: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    (arch, page, separate_code): (bald_elf_types::Arch, u64, bool),
+    pass: &mut PassResult,
+) {
+    if !script.default_overrides(b"_end")
+        || ![b"_end".as_slice(), b"_edata", b"__bss_start"]
+            .iter()
+            .any(|name| pass.symbols.contains_key(*name))
+    {
+        return;
+    }
+    let cursor = cursor(outputs, order, (arch, page, separate_code));
+    for (name, Binding { value, owner }) in [
+        (b"_end".as_slice(), cursor.image),
+        (b"_edata".as_slice(), cursor.file),
+        (b"__bss_start".as_slice(), cursor.bss),
     ] {
         if let Some(slot) = pass.symbols.get_mut(name) {
             *slot = value;
