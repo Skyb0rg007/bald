@@ -76,10 +76,12 @@ def main():
                                     'mov payload(%rip),%edi; mov $60,%eax; syscall')
                             assembly = '.global _start\n.text\n_start: ' + code + '\n.data\npayload: .long ' + str(answer) + '\n'
                             (w / 'entry.s').write_text(assembly)
-                            assert run(['as', '--' + str(bits), 'entry.s', '-o', 'entry.o'])['status'] == 0
+                            assembled = run(['as', '--' + str(bits), 'entry.s', '-o', 'entry.o'])
+                            assert assembled['status'] == 0, assembled
                             # The unused assembler-created zero-length .bss is not a
                             # MEMORY orphan-placement control in this F316 fixture.
-                            assert run(['objcopy', '-R', '.bss', 'entry.o'])['status'] == 0
+                            trimmed = run(['objcopy', '-R', '.bss', 'entry.o'])
+                            assert trimmed['status'] == 0, trimmed
                             rom = '0x800000' if step != 1 else '0x900000'
                             script = ('MEMORY { run : ORIGIN = 0x400000, LENGTH = 0x10000 '
                                       'rom : ORIGIN = ' + rom + ', LENGTH = 0x10000 } SECTIONS { ')
@@ -96,7 +98,8 @@ def main():
                             options = ['-m', 'elf_i386' if bits == 32 else 'elf_x86_64', '-r']
                             options += ['layout.ld'] if route == 'positional' else ['-T', 'layout.ld']
                             row = dict(bits=bits, custom=custom, at=at, route=route, step=step,
-                                       script=script, assembly=assembly, answer=answer)
+                                       script=script, assembly=assembly, answer=answer,
+                                       input_preparation=[assembled, trimmed], input_sha256=digest(w / 'entry.o'))
                             for label, tool in [('reference', '/usr/bin/ld'), ('fresh', driver), ('retained', driver)]:
                                 image = w / label
                                 flags = [] if label == 'reference' else ['--no-fork', '--threads=1']
