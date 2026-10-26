@@ -11800,6 +11800,7 @@ dependencies = [
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-targets",
+ "bald-script-types",
 ]
 
 [[package]]

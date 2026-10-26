@@ -3,6 +3,7 @@ use bald_script_expr::{ConstEnv, Expr};
 use bald_script_operators::BinOp;
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result, phdr_type};
+use bald_script_types::NoCrossRefs;
 
 // LD_FEATURE("SANE_EXPR") makes ld treat numbers outside output sections as
 // plain numbers rather than absolute addresses; ld knows no other feature.
@@ -318,5 +319,39 @@ pub fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
         }
         acc.script.output_arch = Some(name);
     }
+    Ok(())
+}
+
+// NOCROSSREFS(.a .b): none of these output sections may reference another.
+// NOCROSSREFS_TO(.to .from...): none of the `from` sections may reference
+// `.to`.
+pub fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool) -> Result<()> {
+    parser.expect("(")?;
+    let mut sections = Vec::new();
+    while !parser.eat(")") {
+        if parser.st.lld {
+            // LLD retains punctuation tokens as names. In particular a leading
+            // comma is NOCROSSREFS_TO's destination, not a discarded separator.
+            sections.push(if parser.eat(",") {
+                ",".into()
+            } else {
+                parser.word_bytes()?
+            });
+        } else {
+            // GNU's script lexer keeps attached commas in names, but a comma
+            // starting a token is an optional separator after a name.
+            if parser.peek() == Some(b',') {
+                return Err("expected a section name in NOCROSSREFS".into());
+            }
+            sections.push(parser.section_bytes()?);
+            if parser.eat(",") && parser.eat(")") {
+                break;
+            }
+        }
+    }
+    parser.eat(";");
+    acc.script
+        .no_cross_refs
+        .push(NoCrossRefs { to_only, sections });
     Ok(())
 }
