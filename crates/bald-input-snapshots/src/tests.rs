@@ -53,12 +53,13 @@ fn owned_values_require_current_identity_and_digest_and_append_only_changes() {
     std::thread::sleep(std::time::Duration::from_millis(50));
     let mut notes: Vec<_> = inputs
         .iter()
-        .map(|p| Note {
+        .enumerate()
+        .map(|(i, p)| Note {
             path: p.to_str().unwrap().into(),
             size: original.len() as u64,
             time: note_time(&std::fs::metadata(p).unwrap()),
             racy: false,
-            stable: true,
+            stable: i % 2 == 0,
             data: &original,
             content_hash: Default::default(),
         })
