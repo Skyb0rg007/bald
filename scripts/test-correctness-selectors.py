@@ -100,7 +100,7 @@ class Gate:
         work.mkdir(exist_ok=True)
         script_inputs = [name for name in inputs if not (label.startswith('implicit:') and name == bytes.fromhex(label.split(':', 1)[1]))]
         prefix = b'INPUT(' + b' '.join(b'"' + name + b'"' for name in script_inputs) + b')\n' if family == 'files' else b''
-        body = body.replace(b'.chosen 0x401000 :', b'. = 0x401000; .chosen :')
+        body = body.replace(b'.chosen 0x401000 :', b'. = 0x500000; .chosen :')
         script = prefix + b'ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } ' + body + b' }\n'
         if family == 'sorts':
             script += b'chosen_size = SIZEOF(.chosen);\n'
