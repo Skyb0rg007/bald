@@ -321,7 +321,6 @@ impl Env for LayoutEnv<'_> {
             .or_else(|| self.previous?.values.get(name).copied())
     }
     fn defined(&self, name: &[u8]) -> bool {
-        let name = name;
         self.body.contains_key(name)
             || self.syms.contains_key(name)
             || self.objsyms.contains_key(name)

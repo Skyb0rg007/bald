@@ -141,24 +141,32 @@ fn overlapping_writes_preserve_last_write_wins_and_short_bodies_do_not_extend_th
     let mut bytes = [0; 7];
     file.read_exact_at(&mut bytes, 8).unwrap();
     assert_eq!(&bytes, b"xxxnged");
-    let transaction = OutputTransaction::default();
-    let target = directory.path().join("short");
-    std::fs::write(&target, vec![b'x'; 8192]).unwrap();
-    let file = bald_output_io::stage_signed_patch(&target, &source, &transaction)
-        .unwrap()
+    for fresh in [false, true] {
+        let transaction = OutputTransaction::default();
+        let target = directory.path().join(format!("short-{fresh}"));
+        std::fs::write(&target, vec![b'x'; 8192]).unwrap();
+        let file = if fresh {
+            bald_output_io::fresh_signed_patch(&target, &transaction).unwrap()
+        } else {
+            bald_output_io::stage_signed_patch(&target, &source, &transaction)
+                .unwrap()
+                .unwrap()
+        };
+        let page = [b'y'; 4096];
+        bald_output_clone::write_pages(
+            &file,
+            &source,
+            std::iter::once((0, page.as_slice())),
+            16,
+            b"signature",
+            fresh,
+            &[],
+        )
         .unwrap();
-    let page = [b'y'; 4096];
-    bald_output_clone::write_pages(
-        &file,
-        &source,
-        std::iter::once((0, page.as_slice())),
-        16,
-        b"signature",
-    )
-    .unwrap();
-    assert_eq!(file.metadata().unwrap().len(), 25);
-    let mut bytes = [0; 25];
-    file.read_exact_at(&mut bytes, 0).unwrap();
-    assert_eq!(&bytes[..16], &[b'y'; 16]);
-    assert_eq!(&bytes[16..], b"signature");
+        assert_eq!(file.metadata().unwrap().len(), 25);
+        let mut bytes = [0; 25];
+        file.read_exact_at(&mut bytes, 0).unwrap();
+        assert_eq!(&bytes[..16], &[b'y'; 16]);
+        assert_eq!(&bytes[16..], b"signature");
+    }
 }

@@ -22,6 +22,22 @@ impl Ranges {
         Self(merged)
     }
 
+    /// The portions of `[from, to)` not covered by these ranges.
+    pub fn gaps(&self, from: u64, to: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let index = self.0.partition_point(|&(_, end)| end <= from);
+        let mut cursor = from;
+        self.0[index..]
+            .iter()
+            .copied()
+            .take_while(move |&(start, _)| start < to)
+            .chain(std::iter::once((to, to)))
+            .filter_map(move |(start, end)| {
+                let gap = (cursor, start.min(to));
+                cursor = cursor.max(end).min(to);
+                (gap.0 < gap.1).then_some(gap)
+            })
+    }
+
     pub fn contains(&self, address: u64) -> bool {
         let index = self.0.partition_point(|&(from, _)| from <= address);
         index > 0 && address < self.0[index - 1].1
@@ -31,6 +47,20 @@ impl Ranges {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gaps_preserve_boundaries_and_subtract_overlapping_writes() {
+        let ranges = Ranges::new(&[(20, 30), (25, 40), (5, 10), (50, 60)]);
+        assert_eq!(
+            ranges.gaps(0, 70).collect::<Vec<_>>(),
+            [(0, 5), (10, 20), (40, 50), (60, 70)]
+        );
+        assert_eq!(ranges.gaps(7, 55).collect::<Vec<_>>(), [(10, 20), (40, 50)]);
+        assert_eq!(ranges.gaps(30, 40).count(), 0);
+        assert_eq!(ranges.gaps(40, 50).collect::<Vec<_>>(), [(40, 50)]);
+        assert_eq!(ranges.gaps(40, 40).count(), 0);
+        assert_eq!(Ranges::new(&[]).gaps(1, 9).collect::<Vec<_>>(), [(1, 9)]);
+    }
 
     #[test]
     fn finds_addresses_in_merged_ranges() {

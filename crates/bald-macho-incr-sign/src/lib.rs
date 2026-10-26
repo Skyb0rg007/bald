@@ -2,9 +2,9 @@
 //! the UUID derived from them as a full link derives it, and the whole
 //! signature rebuilt for the new code limit.
 
-use crate::linkedit::Tail;
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::{Overlay, PAGE};
+use bald_macho_incr_linkedit::linkedit::Tail;
 use bald_macho_sign::pages::changed_hash_slots;
 use std::fs::File;
 
@@ -58,6 +58,12 @@ fn old_signature(file: &File, image: &OutputImage) -> Option<OldSignature> {
     })
 }
 
+/// Signed bytes and full zero pages whose holes preserve the signed image.
+pub struct Signed {
+    pub bytes: Vec<u8>,
+    pub zeros: Vec<(u64, u64)>,
+}
+
 /// The new signature, with the commands that locate it and the image's new
 /// UUID already written to `overlay`.
 pub fn sign(
@@ -65,7 +71,7 @@ pub fn sign(
     image: &OutputImage,
     overlay: &mut Overlay<'_>,
     tail: &Tail,
-) -> Result<Vec<u8>, String> {
+) -> Result<Signed, String> {
     let old = old_signature(file, image).ok_or("the image's signature is not one bald wrote")?;
     let code_limit = tail.code_limit;
     let slots = code_limit.div_ceil(PAGE) as usize;
@@ -130,7 +136,7 @@ pub fn sign(
             .read(index as u64 * PAGE, 1)
             .ok_or("a page cannot be read")?;
     }
-    let fresh: Vec<(usize, [u8; 32])> = {
+    let hash_pages = || {
         use rayon::prelude::*;
         let overlay = &*overlay;
         (fresh.par_iter())
@@ -145,8 +151,18 @@ pub fn sign(
                     bald_sha256::sha256(page.get(..len).ok_or("a page is short")?),
                 ))
             })
-            .collect::<Result<_, String>>()?
+            .collect::<Result<Vec<_>, String>>()
     };
+    let fresh = if fresh.len() as u64 * PAGE >= 1 << 20 {
+        bald_execution::threads::scope(|scope| {
+            scope
+                .spawn(hash_pages)
+                .join()
+                .expect("page hashing panicked")
+        })
+    } else {
+        hash_pages()
+    }?;
     for (index, hash) in fresh {
         hashes[index] = hash;
     }
@@ -169,5 +185,10 @@ pub fn sign(
     if blob.len() != size {
         return Err("the new signature is not the size planned".into());
     }
-    Ok(blob)
+    let zeros = if cfg!(target_os = "macos") {
+        bald_macho_sign::pages::zero_ranges(&hashes, code_limit)
+    } else {
+        Vec::new()
+    };
+    Ok(Signed { bytes: blob, zeros })
 }

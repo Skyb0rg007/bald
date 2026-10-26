@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-macho-incr-data = { path = "../bald-macho-incr-data" }
+bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-incr-chain-pages = { path = "../bald-macho-incr-chain-pages" }
 bald-macho-incr-chain-imports = { path = "../bald-macho-incr-chain-imports" }
 bald-binary-read = { path = "../bald-binary-read" }

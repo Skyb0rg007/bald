@@ -2,6 +2,7 @@
 //! become, read from the file on first touch.
 
 use crate::image::read_exact_at;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs::File;
 
@@ -15,15 +16,22 @@ pub struct Overlay<'a> {
     limit: u64,
     /// The old file's length: pages past it read as zeros.
     file_len: u64,
-    pages: BTreeMap<u64, (Vec<u8>, Vec<u8>)>,
+    mapped: Option<memmap2::Mmap>,
+    pages: BTreeMap<u64, (Vec<u8>, Cow<'a, [u8]>)>,
 }
 
 impl<'a> Overlay<'a> {
     pub fn new(file: &'a File, limit: u64) -> Self {
+        let file_len = file.metadata().map_or(0, |metadata| metadata.len());
         Self {
             file,
             limit,
-            file_len: file.metadata().map_or(0, |metadata| metadata.len()),
+            file_len,
+            // SAFETY: a read-only view of the validated predecessor inode,
+            // retained until this transaction publishes a different inode.
+            mapped: (cfg!(target_os = "macos") && file_len >= 1 << 20)
+                .then(|| unsafe { memmap2::Mmap::map(file) }.ok())
+                .flatten(),
             pages: BTreeMap::new(),
         }
     }
@@ -42,17 +50,26 @@ impl<'a> Overlay<'a> {
                 .filter(|&len| len > 0)?;
             let mut bytes = vec![0; len as usize];
             let present = self.file_len.saturating_sub(start).min(len) as usize;
-            read_exact_at(self.file, &mut bytes[..present], start).ok()?;
+            if let Some(mapped) = &self.mapped {
+                if present != 0 {
+                    bytes[..present]
+                        .copy_from_slice(mapped.get(start as usize..start as usize + present)?);
+                }
+            } else {
+                read_exact_at(self.file, &mut bytes[..present], start).ok()?;
+            }
             // A page the old file does not wholly hold is always written,
             // so that the file grows without holes.
-            let before = if present == bytes.len() {
+            let before = if self.mapped.is_none() && present == bytes.len() {
                 bytes.clone()
             } else {
                 Vec::new()
             };
-            self.pages.insert(index, (before, bytes));
+            self.pages.insert(index, (before, Cow::Owned(bytes)));
         }
-        self.pages.get_mut(&index).map(|(_, current)| current)
+        self.pages
+            .get_mut(&index)
+            .map(|(_, current)| current.to_mut())
     }
 
     /// Read the pages that `writes` (file offset, length) touch but do not
@@ -70,33 +87,38 @@ impl<'a> Overlay<'a> {
                 }
             }
         }
-        let (file, file_len) = (self.file, self.file_len);
+        let (file, file_len, mapped) = (self.file, self.file_len, &self.mapped);
         let loaded: Vec<(u64, Vec<u8>)> = (wanted.into_iter().collect::<Vec<_>>().par_iter())
             .map(|&index| {
                 let start = index * PAGE;
                 let mut bytes = vec![0; PAGE as usize];
                 let present = file_len.saturating_sub(start).min(PAGE) as usize;
-                read_exact_at(file, &mut bytes[..present], start).ok()?;
+                if let Some(mapped) = mapped {
+                    if present != 0 {
+                        bytes[..present]
+                            .copy_from_slice(mapped.get(start as usize..start as usize + present)?);
+                    }
+                } else {
+                    read_exact_at(file, &mut bytes[..present], start).ok()?;
+                }
                 Some((index, bytes))
             })
             .collect::<Option<_>>()?;
         for (index, bytes) in loaded {
             let start = index * PAGE;
-            let before = if file_len >= start + PAGE {
+            let before = if mapped.is_none() && file_len >= start + PAGE {
                 bytes.clone()
             } else {
                 Vec::new()
             };
-            self.pages.insert(index, (before, bytes));
+            self.pages.insert(index, (before, Cow::Owned(bytes)));
         }
         Some(())
     }
 
     /// Page `index` as the patch leaves it, if it is loaded.
     pub fn page_bytes(&self, index: u64) -> Option<&[u8]> {
-        self.pages
-            .get(&index)
-            .map(|(_, current)| current.as_slice())
+        self.pages.get(&index).map(|(_, current)| current.as_ref())
     }
 
     /// Where writes must stop.
@@ -106,6 +128,16 @@ impl<'a> Overlay<'a> {
 
     /// Put `bytes` at file offset `at`.
     pub fn write(&mut self, at: u64, bytes: &[u8]) -> Option<()> {
+        self.write_inner(at, bytes, None)
+    }
+
+    /// Relocated buffers remain immutable until publication. Borrow whole
+    /// pages; a later table or relocation repair copies only its own page.
+    pub fn write_borrowed(&mut self, at: u64, bytes: &'a [u8]) -> Option<()> {
+        self.write_inner(at, bytes, Some(bytes))
+    }
+
+    fn write_inner(&mut self, at: u64, bytes: &[u8], input: Option<&'a [u8]>) -> Option<()> {
         if at.checked_add(bytes.len() as u64)? > self.limit {
             return None;
         }
@@ -125,7 +157,13 @@ impl<'a> Overlay<'a> {
                 // A fresh APFS inode must COW every written block. Link-edit
                 // tables often rebuild to identical bytes: compare existing
                 // pages on Darwin rather than copying them needlessly.
-                let before = if cfg!(target_os = "macos") && (index + 1) * PAGE <= self.file_len {
+                let before = if let Some(mapped) = &self.mapped {
+                    if mapped.get(offset as usize..offset as usize + PAGE as usize) == Some(whole) {
+                        done += PAGE as usize;
+                        continue;
+                    }
+                    Vec::new()
+                } else if cfg!(target_os = "macos") && (index + 1) * PAGE <= self.file_len {
                     let mut before = vec![0; PAGE as usize];
                     read_exact_at(self.file, &mut before, index * PAGE).ok()?;
                     if before == whole {
@@ -136,7 +174,11 @@ impl<'a> Overlay<'a> {
                 } else {
                     Vec::new()
                 };
-                self.pages.insert(index, (before, whole.to_vec()));
+                let after = input.map_or_else(
+                    || Cow::Owned(whole.to_vec()),
+                    |input| Cow::Borrowed(&input[done..done + PAGE as usize]),
+                );
+                self.pages.insert(index, (before, after));
                 done += PAGE as usize;
                 continue;
             }
@@ -158,10 +200,11 @@ impl<'a> Overlay<'a> {
         if at.checked_add(len)? > self.limit {
             return None;
         }
+        let pattern = vec![value; PAGE as usize];
         let mut done = 0;
         while done < len {
             let count = (PAGE - (at + done) % PAGE).min(len - done);
-            self.write(at + done, &vec![value; count as usize])?;
+            self.write(at + done, &pattern[..count as usize])?;
             done += count;
         }
         Some(())
@@ -191,7 +234,17 @@ impl<'a> Overlay<'a> {
     /// Each changed page, by index, and its new bytes.
     pub fn changed(&self) -> impl Iterator<Item = (u64, &[u8])> {
         (self.pages.iter())
-            .filter(|(_, (before, after))| before != after)
-            .map(|(&index, (_, after))| (index, after.as_slice()))
+            .filter(|(index, (before, after))| {
+                self.mapped
+                    .as_ref()
+                    .and_then(|mapped| {
+                        let at = **index as usize * PAGE as usize;
+                        mapped.get(at..at + after.len())
+                    })
+                    .map_or(before.as_slice() != after.as_ref(), |original| {
+                        original != after.as_ref()
+                    })
+            })
+            .map(|(&index, (_, after))| (index, after.as_ref()))
     }
 }

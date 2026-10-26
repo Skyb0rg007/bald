@@ -5625,6 +5625,8 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-incr-body",
  "bald-macho-incr-changed",
+ "bald-macho-incr-clear",
+ "bald-macho-incr-data",
  "bald-macho-incr-exports",
  "bald-macho-incr-image",
  "bald-macho-incr-imports",
@@ -5633,6 +5635,7 @@ dependencies = [
  "bald-macho-incr-objc",
  "bald-macho-incr-place",
  "bald-macho-incr-pull",
+ "bald-macho-incr-sign",
  "bald-macho-incr-slots",
  "bald-macho-incr-state",
  "bald-macho-incr-tables",
@@ -5702,6 +5705,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-incr-clear"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-core",
+ "bald-macho-incr-image",
+ "bald-macho-incr-place",
+ "bald-macho-incr-state",
+ "bald-macho-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-data"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-input",
+ "bald-macho-types",
+]
+
+[[package]]
 name = "bald-macho-incr-exports"
 version = "1.0.0"
 dependencies = [
@@ -5725,6 +5748,7 @@ dependencies = [
  "bald-macho-types",
  "bald-rayon",
  "libc",
+ "memmap2",
  "tempfile",
 ]
 
@@ -5769,11 +5793,9 @@ dependencies = [
  "bald-macho-incr-slots",
  "bald-macho-incr-state",
  "bald-macho-linkedit",
- "bald-macho-sign",
  "bald-macho-types",
  "bald-macho-write",
  "bald-rayon",
- "bald-sha256",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -5883,6 +5905,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-incr-sign"
+version = "1.0.0"
+dependencies = [
+ "bald-execution",
+ "bald-macho-finish-emit",
+ "bald-macho-incr-image",
+ "bald-macho-incr-linkedit",
+ "bald-macho-sign",
+ "bald-rayon",
+ "bald-sha256",
+]
+
+[[package]]
 name = "bald-macho-incr-slots"
 version = "1.0.0"
 dependencies = [
@@ -5924,10 +5959,12 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-incr-chain-imports",
  "bald-macho-incr-chain-pages",
+ "bald-macho-incr-data",
  "bald-macho-incr-image",
  "bald-macho-incr-place",
  "bald-macho-incr-state",
  "bald-macho-incr-thunks",
+ "bald-macho-input",
  "bald-macho-link-util",
  "bald-macho-names",
  "bald-macho-thunks",
@@ -6240,6 +6277,7 @@ dependencies = [
  "bald-macho-finish-emit",
  "bald-macho-input",
  "bald-macho-patch-snapshot",
+ "bald-macho-sign",
  "bald-macho-types",
  "bald-rayon",
  "bald-rustc-unit-name",
@@ -6372,6 +6410,7 @@ dependencies = [
  "bald-fast-relink-probe",
  "bald-input-cache-io",
  "bald-input-cache-state",
+ "bald-macho-incr-data",
  "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-patch-snapshot",
@@ -7213,6 +7252,7 @@ dependencies = [
  "bald-output-stage",
  "bald-rayon",
  "libc",
+ "memmap2",
  "tempfile",
 ]
 
