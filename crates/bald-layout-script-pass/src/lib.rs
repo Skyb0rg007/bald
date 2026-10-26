@@ -816,12 +816,12 @@ fn default_assignments(
         })
         .collect();
     let end = |id: OutputSectionId| outputs[id.index()].addr + outputs[id.index()].size;
-    let file = builtins
+    let mut file = builtins
         .iter()
         .copied()
         .filter(|id| !outputs[id.index()].is_nobits());
     let file_value = file.clone().map(end).max().unwrap_or(0);
-    let file_owner = file.filter(|id| outputs[id.index()].size != 0).next_back();
+    let file_owner = file.rfind(|id| outputs[id.index()].size != 0);
     let bss = builtins
         .iter()
         .copied()
@@ -833,8 +833,7 @@ fn default_assignments(
     let image_owner = builtins
         .iter()
         .copied()
-        .filter(|id| outputs[id.index()].size != 0)
-        .next_back();
+        .rfind(|id| outputs[id.index()].size != 0);
     for (name, value, owner) in [
         (b"_end".as_slice(), image_value, image_owner),
         (b"_edata".as_slice(), file_value, file_owner),

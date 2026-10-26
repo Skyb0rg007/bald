@@ -592,3 +592,14 @@ pub fn owns_addresses(script: &Sections, outputs: &[OutputSection]) -> bool {
                     .is_some_and(|command| cursor || address(command))
         })
 }
+
+/// Explicit addresses and dot programs in a positional script begin with the
+/// script's zero cursor, independently of the preceding built-in sections.
+pub fn resets_positional_dot(script: &Sections) -> bool {
+    script.default_precedes
+        && script.commands.iter().any(|command| match command {
+            Command::Assign(assignment) => assignment.is_dot(),
+            Command::Output(output) => output.addr.is_some(),
+            _ => false,
+        })
+}
