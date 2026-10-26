@@ -1,8 +1,17 @@
 //! Per-link GNU definition visibility before an explicit script's argv position.
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
-#[inline]
 pub(super) fn record(
+    args: &LinkArgs<'_, '_>,
+    prepared: &mut PreparedLink<'_>,
+    definitions: &[(Vec<u8>, usize, bool)],
+    provides: &[bald_input_script::PositionalProvide],
+) {
+    defined(args, prepared, definitions);
+    crate::provide::record(args, prepared, provides);
+}
+#[inline]
+fn defined(
     args: &LinkArgs<'_, '_>,
     prepared: &mut PreparedLink<'_>,
     definitions: &[(Vec<u8>, usize, bool)],
