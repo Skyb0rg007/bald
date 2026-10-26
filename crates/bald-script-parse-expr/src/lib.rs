@@ -773,12 +773,16 @@ impl<'a> ExprParser for Parser<'a> {
                 if self.output_address && self.st.expr_depth == 1 {
                     let save = self.pos;
                     self.expect("(")?;
-                    let section_type = self.optional_ident()?.is_some_and(|word| {
-                        matches!(
-                            word.as_str(),
-                            "NOLOAD" | "DSECT" | "COPY" | "INFO" | "OVERLAY" | "READONLY" | "TYPE"
-                        )
-                    }) && self.eat(")");
+                    let section_type = if self.peek() == Some(b'"') {
+                        false
+                    } else {
+                        match self.optional_ident()?.as_deref() {
+                            Some("TYPE") => self.peek() == Some(b'='),
+                            Some("READONLY") => matches!(self.peek(), Some(b')' | b'(')),
+                            Some("NOLOAD" | "DSECT" | "COPY" | "INFO" | "OVERLAY") => self.eat(")"),
+                            _ => false,
+                        }
+                    };
                     self.pos = save;
                     if section_type {
                         return Ok(Expr::Sym(name.into()));

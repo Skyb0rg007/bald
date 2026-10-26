@@ -537,16 +537,24 @@ impl<'a> TopParser for Parser<'a> {
             if self.peek() == Some(b'(') {
                 let save = self.pos;
                 self.pos += 1;
-                let mut t = self.ident().unwrap_or_default();
-                // `(READONLY (TYPE = exp))` is ld's form; the unnested one
-                // is accepted too.
+                let mut t = if self.peek() == Some(b'"') {
+                    String::new()
+                } else {
+                    self.ident().unwrap_or_default()
+                };
+                if self.st.lld && matches!(t.as_str(), "READONLY" | "DSECT") {
+                    t.clear();
+                }
+                // GNU combines READONLY and TYPE inside one nested group.
                 let mut nested = false;
                 if t == "READONLY" {
                     sec.readonly = true;
                     if self.eat(")") {
-                        continue;
+                        self.expect(":")?;
+                        break;
                     }
-                    nested = self.eat("(");
+                    self.expect("(")?;
+                    nested = true;
                     self.expect("TYPE")?;
                     t = "TYPE".into();
                 }
@@ -573,14 +581,15 @@ impl<'a> TopParser for Parser<'a> {
                     if nested {
                         self.expect(")")?;
                     }
-                    continue;
+                    self.expect(":")?;
+                    break;
                 }
-                if matches!(t.as_str(), "NOLOAD" | "DSECT" | "COPY" | "INFO" | "OVERLAY")
-                    && self.eat(")")
-                {
+                if matches!(t.as_str(), "NOLOAD" | "DSECT" | "COPY" | "INFO" | "OVERLAY") {
+                    self.expect(")")?;
                     sec.noload = t == "NOLOAD";
                     sec.nonalloc = t != "NOLOAD";
-                    continue;
+                    self.expect(":")?;
+                    break;
                 }
                 self.pos = save;
             }
@@ -598,13 +607,29 @@ impl<'a> TopParser for Parser<'a> {
             self.output_address = previous;
             sec.addr = Some(address?);
         }
-        // Between the `:` and the `{`: AT(...), ALIGN(...), SUBALIGN(...).
+        // Header clauses have a fixed order, not last-value-wins semantics.
+        let mut header_stage = 0;
         loop {
             self.skip_ws();
             if self.eat("{") {
                 break;
             }
+            if self.peek() == Some(b'"') {
+                return Err("quoted output-section header option".into());
+            }
             let w = self.ident()?;
+            let stage = match (w.as_str(), self.st.lld) {
+                ("AT", _) => 1,
+                ("ALIGN", _) | ("ALIGN_WITH_INPUT", false) => 2,
+                ("SUBALIGN", _) => 3,
+                ("ONLY_IF_RO", _) | ("SPECIAL", false) | ("ONLY_IF_RW", false) => 4,
+                ("ONLY_IF_RW", true) => 5,
+                _ => return Err(format!("unexpected `{w}` before the body of {}", sec.name).into()),
+            };
+            if stage <= header_stage {
+                return Err(format!("repeated or misordered output-section option `{w}`").into());
+            }
+            header_stage = stage;
             match w.as_str() {
                 "ALIGN" => sec.align = Some(self.paren_expr()?),
                 "SUBALIGN" => sec.subalign = Some(self.paren_expr()?),
@@ -615,17 +640,8 @@ impl<'a> TopParser for Parser<'a> {
                 "ONLY_IF_RO" => sec.only_if_write = Some(false),
                 "ONLY_IF_RW" => sec.only_if_write = Some(true),
                 "SPECIAL" => sec.special = true,
-                _ => {
-                    return Err(format!("unexpected `{w}` before the body of {}", sec.name).into());
-                }
+                _ => unreachable!("validated header option"),
             }
-        }
-        if sec.align_with_input && sec.align.is_some() {
-            return Err(format!(
-                "{}: ALIGN_WITH_INPUT and ALIGN(...) together, which ld refuses too",
-                sec.name
-            )
-            .into());
         }
         self.section_contents(&mut sec)?;
         section_trailer(self, &mut sec)?;
