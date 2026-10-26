@@ -25,6 +25,9 @@ pub fn bind_inputs(
         return;
     };
     let names: BTreeSet<_> = sections.named_files_bytes().into_iter().collect();
+    if names.is_empty() {
+        return;
+    }
     let mut paths = BTreeMap::new();
     for entry in entries {
         let name = entry.path.as_os_str().as_encoded_bytes();

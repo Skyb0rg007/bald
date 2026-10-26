@@ -246,7 +246,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         let g = g?;
         if !input_context.lld()
             && !inputs[index].script_applied
-            && matches!(g, RawGroup::Script(..))
+            && matches!(&g, RawGroup::Script(_, _, scripts, _) if scripts.iter().any(|s| s.sections.is_some()))
         {
             deferred.push((index, g));
             continue;
