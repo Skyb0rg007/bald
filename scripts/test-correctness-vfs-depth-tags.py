@@ -31,7 +31,7 @@ def main():
     args = ap.parse_args()
     bald = args.bald.resolve()
     lld = reference_lld('lld-link')
-    report = {'bald_sha256': hashlib.sha256(bald.read_bytes()).hexdigest(), 'cases': []}
+    report = {'bald_sha256': hashlib.sha256(bald.read_bytes()).hexdigest(), 'cases': [], 'reference_splits': []}
     with tempfile.TemporaryDirectory(prefix='bald-vfs-repair-') as td:
         root = Path(td)
         candidate = root / 'lld-link'
@@ -61,6 +61,8 @@ def main():
                 for tag in ['!<tag:yaml.org,2002:str>', '!<tag:yaml.org,2002:int>', '!<foo1>', '!<foo%3Abar>', '!!str', '!!int', '!<str>', '!<foo:bar>', '!<http://foo>', '!<tag:yaml.org,ABCD:str>', '!<!>']:
                     text = base.replace(json.dumps(field) + ': ' + token, json.dumps(field) + ': ' + tag + ' ' + token)
                     variants.append((field + '-' + tag, text, root / 'virtual.obj', tag in ['!!str', '!!int', '!<str>', '!<foo:bar>', '!<http://foo>', '!<tag:yaml.org,ABCD:str>', '!<!>']))
+            unused = '{type: file, name: !<tag:yaml.org,2002:str> unused.obj, external-contents: absent.obj}'
+            variants.append(('unused-verbatim-tag', 'version: 0\nroots: [' + json.dumps(mapping) + ', ' + unused + ']', root / 'virtual.obj', False))
             archive = root / (arch + '.lib')
             assert run(['llvm-ar', 'rcs', archive, obj])['rc'] == 0
             node = dict(type='file', name='entry.lib', **{'external-contents': str(archive)})
@@ -72,7 +74,7 @@ def main():
             for label, text, query, succeeds in variants + [variants[0]]:
                 overlay = root / 'map.yaml'
                 overlay.write_text(text + '\n')
-                options = ['/entry:mainCRTStartup', '/subsystem:console', '/nodefaultlib', '/timestamp:0', '/vfsoverlay:' + str(overlay), str(query)]
+                options = ['/machine:' + arch, '/entry:mainCRTStartup', '/subsystem:console', '/nodefaultlib', '/timestamp:0', '/vfsoverlay:' + str(overlay), str(query)]
                 case = {'arch': arch, 'label': label, 'yaml': text, 'success': succeeds}
                 for who, linker in [('reference', lld), ('retained', candidate), ('fresh', candidate)]:
                     output = root / (who + '.exe')
@@ -80,8 +82,9 @@ def main():
                         output.unlink(missing_ok=True)
                     previous = output.read_bytes() if output.exists() else None
                     result = run([linker, *options, '/out:' + str(output)])
-                    assert (result['rc'] == 0) == succeeds, (case, who, result)
-                    if succeeds:
+                    expected_success = succeeds or (label == 'unused-verbatim-tag' and who == 'reference')
+                    assert (result['rc'] == 0) == expected_success, (case, who, result)
+                    if expected_success:
                         result['entry'] = entry_code(output, len(bytes.fromhex(expected)))
                         assert result['entry'] == expected, (case, who, result)
                     else:
@@ -90,10 +93,10 @@ def main():
                 if succeeds:
                     # PE output differs only by output-independent image content.
                     assert (root / 'fresh.exe').read_bytes() == (root / 'retained.exe').read_bytes(), case
-                report['cases'].append(case)
+                report['reference_splits' if label == 'unused-verbatim-tag' else 'cases'].append(case)
     if args.out:
         args.out.write_text(json.dumps(report, indent=2) + '\n')
-    print(f'{len(report["cases"])} VFS full CLI/reference/retained triples pass')
+    print(f'{len(report["cases"])} VFS full CLI/reference/retained triples pass; {len(report["reference_splits"])} bounded LLVM partial-parse splits retained')
 
 
 if __name__ == '__main__':
