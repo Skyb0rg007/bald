@@ -677,6 +677,7 @@ impl<'a> TopParser for Parser<'a> {
 /// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`,
 /// `=fill`.
 fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
+    // Clauses advance through run region, load region, PHDR list, then fill.
     let mut phase = 0;
     loop {
         p.skip_ws();

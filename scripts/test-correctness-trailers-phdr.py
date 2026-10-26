@@ -48,7 +48,7 @@ def main():
     rows = []
     cases = {}
     for name, trailer in {
-        'region': '>ram', 'load': '>ram AT>rom', 'fill': '>ram =0x90',
+        'region': '>ram :text', 'load': '>ram AT>rom :text', 'fill': '>ram :text =0x90',
         'all': '>ram AT>rom :text :aux =0x90', 'phdrs': ':text :aux',
         'repeat-region': '>ram >ram', 'conflict-region': '>ram >rom',
         'repeat-load': '>ram AT>rom AT>rom', 'conflict-load': '>ram AT>rom AT>ram',
@@ -102,8 +102,8 @@ def main():
                 for route in ['direct', 'include', 'positional']:
                     for partial in [False, True]:
                         for name, (flags, at, trailer, valid) in cases.items():
-                            fragment = ('MEMORY { ram : ORIGIN = 0x400000, LENGTH = 0x10000 '
-                                        'rom : ORIGIN = 0x800000, LENGTH = 0x10000 } '
+                            fragment = ('MEMORY { ram (rwx) : ORIGIN = 0x400000, LENGTH = 0x10000 '
+                                        'rom (rwx) : ORIGIN = 0x800000, LENGTH = 0x10000 } '
                                         'PHDRS { text PT_LOAD ' + flags + '; aux PT_NULL FLAGS(5) ' + at + '; }\n')
                             (work / 'fragment.ld').write_text(fragment)
                             script = fragment if route != 'include' else 'INCLUDE fragment.ld\n'
@@ -148,7 +148,7 @@ def main():
                 for flags, trailer, valid in [('FLAGS(5) FLAGS(5)', '>ram :text :aux', True),
                         ('FLAGS(5)', '>ram >ram', False),
                         ('FLAGS(5) FLAGS(5) FLAGS(5)', '>ram AT>rom :text :aux =0x90', True)]:
-                    script = ('MEMORY { ram : ORIGIN=0x400000,LENGTH=0x10000 rom : ORIGIN=0x800000,LENGTH=0x10000 } '
+                    script = ('MEMORY { ram (rwx) : ORIGIN=0x400000,LENGTH=0x10000 rom (rwx) : ORIGIN=0x800000,LENGTH=0x10000 } '
                               'PHDRS { text PT_LOAD ' + flags + '; aux PT_NULL AT(0x800000) AT(0x900000); } '
                               'SECTIONS { .text : { *(.text) } ' + trailer + ' }')
                     (work / 'layout.ld').write_text(script)
