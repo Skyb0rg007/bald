@@ -450,8 +450,12 @@ pub fn finish_link_expanded<'link>(
             script_symbols
                 .as_ref()
                 .map(bald_layout_script_relocatable::Symbols::view),
-            args.elf.linking.ld_lld,
-            &args.elf.linking.no_cross_refs,
+            bald_elf_cross_refs::PartialPolicy {
+                script,
+                lld: args.elf.linking.ld_lld,
+                page: opts.target.page_size,
+                groups: &args.elf.linking.no_cross_refs,
+            },
         )?;
         timer.phase("layout");
         let rules: Vec<_> = (args.elf.layout.compress_rules.iter())

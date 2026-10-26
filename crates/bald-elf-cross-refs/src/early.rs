@@ -1,0 +1,271 @@
+//! LLD checks cross references after addSymbol, before assignAddresses.
+//! Its dot still belongs to the anonymous aether section. Re-evaluate only
+//! diagnostic ownership in that typed phase; final values/symtab stay intact.
+use crate::OwnerInputs;
+use anyhow::Result;
+use bald_layout_merge_types::OutputSection;
+use bald_layout_script_state::{Region, ScriptSymbols};
+use bald_resolve_types::{Definition, Resolution};
+use bald_script_expr::{Env, SectionRef, eval::SymbolSection};
+use bald_script_sections::Sections;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+type Values = FxHashMap<Vec<u8>, (u64, SymbolSection)>;
+
+pub(super) fn sections<'link>(
+    script: &Sections,
+    final_symbols: ScriptSymbols<'_>,
+    input: &OwnerInputs<'_, 'link>,
+    resolution: &Resolution<'link>,
+) -> Result<FxHashMap<Vec<u8>, SymbolSection>> {
+    let assignments: Vec<_> = script
+        .effective_assignments()
+        .filter(|assignment| {
+            final_symbols
+                .values
+                .contains_key(assignment.name.as_bytes())
+        })
+        .collect();
+    // declareSymbol gives every effective script name an absolute zero
+    // placeholder. A forward read sees that placeholder, not its final value.
+    let mut values: Values = assignments
+        .iter()
+        .map(|assignment| {
+            (
+                assignment.name.as_bytes().to_vec(),
+                (0, SymbolSection::Absolute),
+            )
+        })
+        .collect();
+    let mut assigned = FxHashSet::default();
+    let source = Source {
+        input,
+        resolution,
+        common_offsets: std::cell::OnceCell::new(),
+    };
+    let regions = if script.regions().is_empty() {
+        Vec::new()
+    } else {
+        let regions = bald_script_memory::evaluate_defined(
+            script,
+            input.page,
+            &|name| {
+                source
+                    .lookup(name, 0)
+                    .and_then(|(value, section)| section.is_none().then_some(value))
+            },
+            &|name| {
+                source
+                    .lookup(name, 0)
+                    .is_some_and(|(_, section)| section != Some(SectionRef::Undefined))
+            },
+        )?;
+        script
+            .regions()
+            .iter()
+            .zip(regions)
+            .map(|(region, (origin, length))| Region {
+                name: region.name.clone(),
+                origin,
+                length,
+                cursor: origin,
+            })
+            .collect()
+    };
+    for assignment in assignments {
+        let env = Phase {
+            script,
+            source: &source,
+            values: &values,
+            assigned: &assigned,
+            outputs: input.sections,
+            regions: &regions,
+            page: input.page,
+            headers: input.header_size,
+        };
+        let (value, section) =
+            bald_script_expr::eval::eval_in_section(&assignment.expr, &env, None)?;
+        assigned.insert(assignment.name.as_bytes().to_vec());
+        values.insert(assignment.name.as_bytes().to_vec(), (value, section));
+    }
+    Ok(values
+        .into_iter()
+        .map(|(name, (_, section))| (name, section))
+        .collect())
+}
+
+struct Phase<'a, 'link> {
+    script: &'a Sections,
+    source: &'a Source<'a, 'link>,
+    values: &'a Values,
+    assigned: &'a FxHashSet<Vec<u8>>,
+    outputs: &'a [OutputSection],
+    regions: &'a [Region],
+    page: u64,
+    headers: u64,
+}
+
+impl Env for Phase<'_, '_> {
+    fn lld(&self) -> bool {
+        true
+    }
+    fn dot(&self) -> u64 {
+        0
+    }
+    fn dot_section(&self) -> Option<SectionRef> {
+        // A typed non-output base preserves dot arithmetic without claiming
+        // any section by its numeric value or the final symbol's ELF index.
+        Some(SectionRef::Undefined)
+    }
+    fn symbol(&self, name: &[u8]) -> Option<u64> {
+        self.values
+            .get(name)
+            .map(|(value, _)| *value)
+            .or_else(|| self.source.lookup(name, 0).map(|(value, _)| value))
+    }
+    fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
+        if let Some((_, section)) = self.values.get(name) {
+            return match section {
+                SymbolSection::Section(section) | SymbolSection::DotIn(section) => {
+                    Some(section.clone())
+                }
+                SymbolSection::Dot => Some(SectionRef::Undefined),
+                SymbolSection::Absolute => None,
+            };
+        }
+        self.source.lookup(name, 0).and_then(|(_, section)| section)
+    }
+    fn defined(&self, name: &[u8]) -> bool {
+        if self.values.contains_key(name) {
+            self.assigned.contains(name)
+        } else {
+            self.source
+                .lookup(name, 0)
+                .is_some_and(|(_, section)| section != Some(SectionRef::Undefined))
+        }
+    }
+    fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
+        self.section_exists(name).then_some((0, 0))
+    }
+    fn section_exists(&self, name: &[u8]) -> bool {
+        self.outputs
+            .iter()
+            .any(|section| section.name.as_ref() == name)
+            || self.script.output(name).is_some()
+    }
+    fn section_identity(&self, name: &[u8]) -> SectionRef {
+        self.outputs
+            .iter()
+            .position(|section| section.script_name_primary && section.name.as_ref() == name)
+            .map_or_else(|| name.into(), |index| SectionRef::Output(index as u32))
+    }
+    fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
+        match section {
+            SectionRef::Output(index) => self.outputs.get(*index as usize).map(|_| (0, 0)),
+            SectionRef::Name(name) => self.section(name.as_bytes()),
+            SectionRef::Undefined => Some((0, 0)),
+        }
+    }
+    fn section_align(&self, name: &[u8]) -> Option<u64> {
+        self.outputs
+            .iter()
+            .find(|section| section.name.as_ref() == name)
+            .map(|section| section.align)
+    }
+    fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
+        let name = self.script.region_of(name);
+        self.regions
+            .iter()
+            .find(|region| region.name == name)
+            .map(|region| (region.origin, region.length))
+    }
+    fn headers_size(&self) -> u64 {
+        self.headers
+    }
+    fn max_page_size(&self) -> u64 {
+        self.page
+    }
+    fn common_page_size(&self) -> u64 {
+        self.script.common_page_size()
+    }
+    fn segment_start(&self, name: &str) -> Option<u64> {
+        self.script.overrides().segment(name)
+    }
+}
+
+struct Source<'a, 'link> {
+    input: &'a OwnerInputs<'a, 'link>,
+    resolution: &'a Resolution<'link>,
+    common_offsets: std::cell::OnceCell<FxHashMap<bald_input_types::GlobalId, u64>>,
+}
+
+impl Source<'_, '_> {
+    fn lookup(&self, name: &[u8], depth: usize) -> Option<(u64, Option<SectionRef>)> {
+        if depth > self.resolution.linker_aliases.len() {
+            return None;
+        }
+        let id = self.resolution.lookup_idx(name)?;
+        let symbol = &self.resolution.globals[id.index()];
+        Some(match symbol.def {
+            Definition::Absolute { value, .. } => (value, None),
+            Definition::Section(reference) => {
+                let file = self.input.files.get(reference.file.index())?;
+                let symbol = file.symbols.get(reference.sym.index())?;
+                if symbol.is_abs() {
+                    (symbol.st_value, None)
+                } else {
+                    let section = file.sym_real_section(reference.sym.index())?;
+                    let owner = self
+                        .input
+                        .placements
+                        .get(reference.file.index())?
+                        .get(section.index())?
+                        .out_sec
+                        .output_section();
+                    (
+                        symbol.st_value,
+                        Some(owner.map_or(SectionRef::Undefined, |section| {
+                            SectionRef::Output(section.get())
+                        })),
+                    )
+                }
+            }
+            Definition::Common { .. } => {
+                let section = if symbol.tls & bald_resolve_types::TLS_COMMON != 0 {
+                    self.input.tls_common
+                } else {
+                    self.input.common
+                };
+                let offset = self
+                    .common_offsets
+                    .get_or_init(|| self.input.commons.iter().copied().collect())
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(0);
+                (
+                    offset,
+                    section.map(|section| SectionRef::Output(section.get())),
+                )
+            }
+            Definition::LinkerDefined => {
+                if let Some(&(_, target)) = self
+                    .resolution
+                    .linker_aliases
+                    .iter()
+                    .find(|(alias, _)| *alias == name)
+                {
+                    return self.lookup(target, depth + 1);
+                }
+                let bound = bald_layout_script_bounds::bound(name, self.input.sections, 0)?;
+                (
+                    0,
+                    bound
+                        .section(self.input.sections)
+                        .map(|section| SectionRef::Output(section.get())),
+                )
+            }
+            Definition::Dynamic { .. } | Definition::DiscardedCommon { .. } => (0, None),
+            _ => return None,
+        })
+    }
+}

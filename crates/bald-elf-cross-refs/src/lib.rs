@@ -1,4 +1,5 @@
 //! Final typed target ownership for opt-in output-section cross references.
+mod early;
 use anyhow::{Result, bail};
 use bald_input_types::{FileRef, GlobalId, SymbolId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -134,7 +135,12 @@ fn owner(
     None
 }
 
-pub struct OwnerInputs<'a> {
+pub struct OwnerInputs<'a, 'link> {
+    pub files: &'a [FileRef<'link>],
+    pub placements: &'a [&'link mut [Placement]],
+    pub script: Option<&'a bald_script_sections::Sections>,
+    pub page: u64,
+    pub header_size: u64,
     pub symbols: Option<bald_layout_script_state::ScriptSymbols<'a>>,
     pub sections: &'a [OutputSection],
     pub commons: &'a [(GlobalId, u64)],
@@ -145,9 +151,18 @@ pub struct OwnerInputs<'a> {
 
 /// Only invoked for a requested check. Ordinary links neither allocate nor
 /// walk symbols for this diagnostic. Explicit absolutes block bound fallback.
-pub fn record(resolution: &mut Resolution<'_>, input: OwnerInputs<'_>) {
+pub fn record<'link>(
+    resolution: &mut Resolution<'link>,
+    input: OwnerInputs<'_, 'link>,
+) -> Result<()> {
     use bald_script_expr::{SectionRef, eval::SymbolSection};
     let mut owners = rustc_hash::FxHashMap::default();
+    let early = match (input.lld, input.script, input.symbols) {
+        (true, Some(script), Some(symbols)) => {
+            Some(early::sections(script, symbols, &input, resolution)?)
+        }
+        _ => None,
+    };
     if let Some(symbols) = input.symbols.filter(|symbols| !symbols.values.is_empty()) {
         let named: rustc_hash::FxHashMap<_, _> = input
             .sections
@@ -165,7 +180,11 @@ pub fn record(resolution: &mut Resolution<'_>, input: OwnerInputs<'_>) {
             ) {
                 continue;
             }
-            let reference = match symbols.sections.get(name) {
+            let reference = match early
+                .as_ref()
+                .and_then(|sections| sections.get(name))
+                .or_else(|| symbols.sections.get(name))
+            {
                 Some(SymbolSection::Section(section)) => Some(section),
                 Some(SymbolSection::DotIn(section)) if !input.lld => Some(section),
                 _ => None,
@@ -192,6 +211,14 @@ pub fn record(resolution: &mut Resolution<'_>, input: OwnerInputs<'_>) {
         }
     }
     resolution.cross_ref_sections = (!owners.is_empty()).then(|| Box::new(owners));
+    Ok(())
+}
+
+pub struct PartialPolicy<'a> {
+    pub script: Option<&'a bald_script_sections::Sections>,
+    pub lld: bool,
+    pub page: u64,
+    pub groups: &'a [(bool, Vec<Vec<u8>>)],
 }
 
 pub fn partial<'link>(
@@ -199,30 +226,34 @@ pub fn partial<'link>(
     resolution: &mut Resolution<'link>,
     bin: &bald_layout_bin_types::Bin<'link>,
     symbols: Option<bald_layout_script_state::ScriptSymbols<'_>>,
-    lld: bool,
-    groups: &[(bool, Vec<Vec<u8>>)],
+    policy: PartialPolicy<'_>,
 ) -> Result<()> {
-    if groups.is_empty() {
+    if policy.groups.is_empty() {
         return Ok(());
     }
     record(
         resolution,
         OwnerInputs {
+            files,
+            placements: &bin.placements,
+            script: policy.script,
+            page: policy.page,
+            header_size: 0,
             symbols,
             sections: &bin.outsecs.secs,
             commons: &bin.common_offsets,
             common: bin.common_sec,
             tls_common: bin.tls_common_sec,
-            lld,
+            lld: policy.lld,
         },
-    );
+    )?;
     check(
         files,
         resolution,
         &bin.placements,
         &bin.outsecs.secs,
         0,
-        groups,
+        policy.groups,
     )
 }
 

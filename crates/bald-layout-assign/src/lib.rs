@@ -116,6 +116,15 @@ pub fn assign_addresses<'link>(
         bald_elf_cross_refs::record(
             resolution,
             bald_elf_cross_refs::OwnerInputs {
+                files,
+                placements: &layout.sections.placements,
+                script: options.sections.script,
+                page: options.sections.page_size,
+                header_size: if options.sections.headerless {
+                    0
+                } else {
+                    bald_layout_placement::ehdr_size(options.sections.arch)
+                },
                 symbols: Some(bald_layout_script_state::ScriptSymbols {
                     values: &symbols.script_syms,
                     sections: &symbols.script_sym_sections,
@@ -126,7 +135,7 @@ pub fn assign_addresses<'link>(
                 tls_common: symbols.tls_common_sec,
                 lld: options.sections.lld,
             },
-        );
+        )?;
     }
     if let Some(session) = reuse {
         session.save();

@@ -96,15 +96,32 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
             SymbolSection::Section(SectionRef::Name("foo".into())),
         ),
         (b"absolute".to_vec(), SymbolSection::Absolute),
-        (b"dot".to_vec(), SymbolSection::DotIn(SectionRef::Output(1))),
+        (
+            b"dot".to_vec(),
+            SymbolSection::Section(SectionRef::Output(1)),
+        ),
         (b"__start_foo".to_vec(), SymbolSection::Absolute),
     ]
     .into_iter()
     .collect();
+    let script = bald_script_parse::parse_linking_for(
+        "SECTIONS { foo : { dot = .; BYTE(1); } }",
+        None,
+        false,
+        true,
+    )
+    .unwrap()
+    .sections
+    .unwrap();
     for lld in [false, true] {
         record(
             &mut resolution,
             OwnerInputs {
+                files: &[],
+                placements: &[],
+                script: Some(&script),
+                page: 0x1000,
+                header_size: 64,
                 symbols: Some(bald_layout_script_state::ScriptSymbols {
                     values: &values,
                     sections: &sections,
@@ -115,7 +132,8 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
                 tls_common: None,
                 lld,
             },
-        );
+        )
+        .unwrap();
         assert_eq!(
             owner(&[], &resolution, &[], &outsecs, 0, ids[0]),
             Some(OutputSectionId::from_u32(1))
@@ -147,6 +165,11 @@ fn allocated_common_and_linker_bounds_have_explicit_owners() {
     record(
         &mut resolution,
         OwnerInputs {
+            files: &[],
+            placements: &[],
+            script: None,
+            page: 0x1000,
+            header_size: 64,
             symbols: None,
             sections: &outsecs,
             commons: &[(GlobalId::from_u32(0), 0)],
@@ -154,11 +177,86 @@ fn allocated_common_and_linker_bounds_have_explicit_owners() {
             tls_common: None,
             lld: true,
         },
-    );
+    )
+    .unwrap();
     for id in [0, 1] {
         assert_eq!(
             owner(&[], &resolution, &[], &outsecs, 0, GlobalId::from_u32(id)),
             Some(OutputSectionId::from_u32(0))
+        );
+    }
+}
+
+#[test]
+fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let storage = bald_input_storage::LinkStorage::new();
+    let mut resolution = resolution(keys, Vec::new());
+    resolution.shards = (0..NSHARDS)
+        .map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage)))
+        .collect();
+    let names: [&[u8]; 9] = [
+        b"dot",
+        b"plus",
+        b"alias",
+        b"direct",
+        b"choose_dot",
+        b"choose_section",
+        b"forward",
+        b"later",
+        b"earlier",
+    ];
+    let ids: Vec<_> = names
+        .iter()
+        .map(|&name| {
+            let id = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, name);
+            resolution.globals[id.index()].def = Definition::LinkerDefined;
+            id
+        })
+        .collect();
+    let script = bald_script_parse::parse_linking_for(
+        "SECTIONS { foo : { dot = .; plus = . + 0; alias = plus; direct = ADDR(foo); choose_dot = . ? direct : dot; choose_section = . == 0 ? direct : ABSOLUTE(direct); forward = later; later = ADDR(foo); earlier = later; later = .; BYTE(1); } }",
+        None, false, true,
+    ).unwrap().sections.unwrap();
+    let values = names
+        .iter()
+        .map(|&name| (name.to_vec(), 0xdeadbeef))
+        .collect();
+    // Final evaluation gives all these test inputs real sections. Early
+    // diagnostic ownership must derive independently from the AST/order.
+    let sections = names
+        .iter()
+        .map(|&name| (name.to_vec(), SymbolSection::Section(SectionRef::Output(0))))
+        .collect();
+    let outputs = [section(b"foo", 2, 1, 16, 8, 0x500000)];
+    record(
+        &mut resolution,
+        OwnerInputs {
+            files: &[],
+            placements: &[],
+            script: Some(&script),
+            page: 0x1000,
+            header_size: 64,
+            symbols: Some(bald_layout_script_state::ScriptSymbols {
+                values: &values,
+                sections: &sections,
+            }),
+            sections: &outputs,
+            commons: &[],
+            common: None,
+            tls_common: None,
+            lld: true,
+        },
+    )
+    .unwrap();
+    for (index, id) in ids.into_iter().enumerate() {
+        let expected = matches!(index, 3 | 5 | 8).then_some(OutputSectionId::from_u32(0));
+        assert_eq!(
+            owner(&[], &resolution, &[], &outputs, 0, id),
+            expected,
+            "{}",
+            String::from_utf8_lossy(names[index])
         );
     }
 }

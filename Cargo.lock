@@ -1207,6 +1207,9 @@ dependencies = [
  "bald-layout-script-state",
  "bald-resolve-types",
  "bald-script-expr",
+ "bald-script-memory",
+ "bald-script-parse",
+ "bald-script-sections",
  "rustc-hash",
 ]
 
