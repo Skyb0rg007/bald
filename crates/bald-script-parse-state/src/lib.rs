@@ -55,12 +55,19 @@ impl State {
             if region.name == *name {
                 return;
             }
-        } else if self
-            .fill_aliases
-            .get(!index)
-            .is_some_and(|(alias, _)| alias == name)
-        {
-            return;
+        } else if let Some((alias, _)) = self.fill_aliases.get(!index) {
+            if alias == name {
+                return;
+            }
+            let next = (!index) + 1;
+            if self
+                .fill_aliases
+                .get(next)
+                .is_some_and(|(alias, _)| alias == name)
+            {
+                self.last_region_reference = !next;
+                return;
+            }
         }
         self.find_region_reference(name);
     }

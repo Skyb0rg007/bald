@@ -79,3 +79,23 @@ fn cached_reference_hints_keep_alias_and_region_names_distinct() {
     assert_eq!(sections.region_of(b"data"), b"second");
     assert_eq!(sections.regions()[2].name.as_bytes(), b"missing");
 }
+
+#[test]
+fn ordered_alias_hints_keep_each_binding_and_restore_the_first() {
+    let mut source = "MEMORY { ram : ORIGIN = 0x400000, LENGTH = 0x200000 } ".to_owned();
+    for index in 0..128 {
+        source.push_str(&format!("REGION_ALIAS(\"a{index}\", ram) "));
+    }
+    source.push_str("SECTIONS { ");
+    for index in 0..128 {
+        source.push_str(&format!(".s{index} : {{ BYTE(1) }} >a{index} "));
+    }
+    source.push_str(".back : { BYTE(1) } >a0 }");
+    let parsed = parse_linking_for(&source, None, false, false).unwrap();
+    assert!(parsed.warnings.is_empty());
+    let sections = parsed.sections.unwrap();
+    assert_eq!(sections.regions().len(), 1);
+    for index in 0..128 {
+        assert_eq!(sections.region_of(format!("a{index}").as_bytes()), b"ram");
+    }
+}
