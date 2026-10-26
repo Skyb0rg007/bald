@@ -5,6 +5,7 @@ Run after builds finish. Process timings are diagnostic; instruction counts,
 exact output hashes and native execution are the repeatable bounded controls.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -38,6 +39,7 @@ def main():
     parser.add_argument('--comparison-scope', default='Integrated comparison includes concurrent upstream changes; gains are not attributed solely to parser fixes.')
     parser.add_argument('--valgrind', type=Path, default=Path('/workspace/tooling/valgrind/usr/bin/valgrind'))
     parser.add_argument('--pairs', type=int, default=2)
+    parser.add_argument('--compress-profiles', action='store_true', help='Compress raw Callgrind traces after reading their counts')
     args = parser.parse_args()
     core_names = ('ordinary', 'gnu-memory', 'lld-memory', 'gnu-phdr', 'lld-phdr')
     available = core_names + (ALL_OPEN_NAMES if args.suite == 'all-open' else ())
@@ -56,6 +58,8 @@ def main():
     environment = {**os.environ, 'VALGRIND_LIB': '/workspace/tooling/valgrind/usr/libexec/valgrind',
                    'LD_PRELOAD': preload, 'BALD_BENCH_RNG_SEED': args.rng_seed}
     report = {'binary_sha256': {}, 'fixture_objects': {}, 'cases': [], 'notes': __doc__, 'provider_sha256': digest(Path(__file__).with_name('correctness_parser_controls.py')),
+              'binary_sources': {'baseline': str(args.baseline.resolve()), 'candidate': str(args.candidate.resolve())},
+              'compressed_profiles': args.compress_profiles,
               'production_source': {'baseline': args.baseline_source, 'candidate': args.candidate_source},
               'scope': args.comparison_scope,
               'instruction_increase_budget_percent': 0.1, 'pairs': args.pairs,
@@ -83,6 +87,12 @@ def main():
                                 capture_output=True, timeout=120)
         assert result.returncode == 0, (command, result.stderr)
         return (time.perf_counter_ns() - start) / 1e6, result.stderr.decode(errors='replace')
+
+    def compress_profile(path):
+        if args.compress_profiles:
+            with path.open('rb') as source, gzip.GzipFile(str(path) + '.gz', 'wb', mtime=0) as output:
+                shutil.copyfileobj(source, output)
+            path.unlink()
 
     memory = root / 'memory.ld'
     memory.write_text('MEMORY { rom (rx) : ORIGIN = 0x400000, LENGTH = 0x100000 }\n'
@@ -161,14 +171,17 @@ def main():
                         assert nulls[arm] == 3, (name, arm, nulls)
                     instrument = [args.valgrind, '--tool=callgrind', '--quiet']
                     if retained:
-                        run([*instrument, '--callgrind-out-file=' + str(cell / (arm + '-warm.callgrind')),
+                        warm_profile = cell / (arm + '-warm.callgrind')
+                        run([*instrument, '--callgrind-out-file=' + str(warm_profile),
                              *commands[arm]], environments[arm])
+                        compress_profile(warm_profile)
                 for pair in range(args.pairs):
                     for arm in (['baseline', 'candidate'] if pair % 2 == 0 else ['candidate', 'baseline']):
                         profile = cell / f'{arm}-{pair}.callgrind'
                         run([*instrument, '--callgrind-out-file=' + str(profile), *commands[arm]], environments[arm])
                         instructions[arm].append(int(next(line.split()[1] for line in profile.read_text().splitlines()
                                                            if line.startswith('summary:'))))
+                        compress_profile(profile)
                         assert digest(Path(commands[arm][-1])) == hashes[arm]
                         assert subprocess.run([Path(commands[arm][-1])], capture_output=True, timeout=5).returncode == 23
                 medians = {arm: statistics.median(values) for arm, values in instructions.items()}
