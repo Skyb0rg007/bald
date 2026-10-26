@@ -49,14 +49,15 @@ pub fn parse<'a>(
     }
     let mut members: Vec<OutputSection> = Vec::new();
     loop {
-        parser.skip_ws();
+        // A skipped GNU NAME prefix can precede the closing group token.
+        parser.script_name_is_quoted();
         if parser.eat("}") {
             break;
         }
         if parser.pos >= parser.src.len() {
             return Err("unterminated OVERLAY".into());
         }
-        let name = parser.word_bytes()?;
+        let name = parser.overlay_member_name()?;
         let mut sec = read_member(parser, name)?;
         sec.overlay = Some(group);
         // lang_enter_overlay: SUBALIGN applies to every member.
@@ -70,13 +71,16 @@ pub fn parse<'a>(
     if parser.st.lld {
         // LLD's OVERLAY accepts only one optional run-region trailer.
         if parser.eat(">") {
-            trailer.region = Some(parser.word_bytes()?);
+            trailer.region = Some(parser.script_name_bytes()?);
         }
     } else {
         read_trailer(parser, &mut trailer)?;
     }
     if parser.peek() == Some(b';') {
         return Err("unexpected semicolon after OVERLAY".into());
+    }
+    if at.is_some() && trailer.lma_region.is_some() {
+        return Err("section has both a load address and a load region".into());
     }
     if members.is_empty() {
         // GNU ignores an empty group; LLD applies its explicit run address.
@@ -97,8 +101,14 @@ pub fn parse<'a>(
     }
     members[0].addr = addr;
     members[0].at = at;
+    // GNU OVERLAY defaults its run region to the requested load region.
+    let run_region = if !parser.st.lld && trailer.region.is_none() {
+        &trailer.lma_region
+    } else {
+        &trailer.region
+    };
     for m in members.iter_mut() {
-        m.region.clone_from(&trailer.region);
+        m.region.clone_from(run_region);
         m.lma_region.clone_from(&trailer.lma_region);
         if m.phdrs.is_empty() {
             m.phdrs.clone_from(&trailer.phdrs);

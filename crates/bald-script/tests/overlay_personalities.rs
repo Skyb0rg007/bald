@@ -83,11 +83,13 @@ fn overlay_load_boundary_provides_are_gnu_only() {
             if lld {
                 vec![]
             } else {
+                // Emission follows member order; typed provenance separately
+                // selects the last generated sanitized-name collision.
                 vec![
-                    b"__load_start_two".as_slice(),
-                    b"__load_stop_two".as_slice(),
                     b"__load_start_one".as_slice(),
                     b"__load_stop_one".as_slice(),
+                    b"__load_start_two".as_slice(),
+                    b"__load_stop_two".as_slice(),
                 ]
             }
         );

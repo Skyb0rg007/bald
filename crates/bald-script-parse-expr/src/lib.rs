@@ -9,6 +9,10 @@ use bald_script_sections::{
 };
 /// Bound recursive parsing, folding and evaluation.
 pub const MAX_EXPR_DEPTH: u32 = 256;
+pub enum AssignmentOrName {
+    Assign(Assign),
+    Name(Name),
+}
 pub trait ExprParser {
     fn section_body_command(&mut self) -> Result<SecCommand>;
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()>;
@@ -17,6 +21,12 @@ pub trait ExprParser {
     fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()>;
     fn input_exclusions(&mut self) -> Result<Vec<FilePattern>>;
     fn assign_rest(&mut self, name: Name, provide: bool, hidden: bool) -> Result<Option<Assign>>;
+    fn assignment_or_name(
+        &mut self,
+        name: Name,
+        provide: bool,
+        hidden: bool,
+    ) -> Result<AssignmentOrName>;
     fn provide_call(&mut self, kind: &str) -> Result<Assign>;
     fn fill_value(&mut self) -> Result<Fill> {
         self.fill_value_for(false)
@@ -443,10 +453,22 @@ impl<'a> ExprParser for Parser<'a> {
     /// Parse the `= expr;` half of an assignment. Returns None (leaving the
     /// cursor where it was) when what follows is not an assignment operator,
     /// which is how an output section description is told from a symbol.
+    #[inline]
     fn assign_rest(&mut self, name: Name, provide: bool, hidden: bool) -> Result<Option<Assign>> {
+        Ok(match self.assignment_or_name(name, provide, hidden)? {
+            AssignmentOrName::Assign(assignment) => Some(assignment),
+            AssignmentOrName::Name(_) => None,
+        })
+    }
+    fn assignment_or_name(
+        &mut self,
+        name: Name,
+        provide: bool,
+        hidden: bool,
+    ) -> Result<AssignmentOrName> {
         self.skip_ws();
         let op = if self.src[self.pos..].starts_with(b"==") {
-            return Ok(None);
+            return Ok(AssignmentOrName::Name(name));
         } else if self.eat("+=") {
             Some(BinOp::Add)
         } else if self.eat("-=") {
@@ -468,7 +490,7 @@ impl<'a> ExprParser for Parser<'a> {
         } else if self.eat("=") {
             None
         } else {
-            return Ok(None);
+            return Ok(AssignmentOrName::Name(name));
         };
         let rhs = self.expr()?;
         let expr = match op {
@@ -493,7 +515,7 @@ impl<'a> ExprParser for Parser<'a> {
             hidden,
         };
         self.st.overlay_selection.user(&assignment);
-        Ok(Some(assignment))
+        Ok(AssignmentOrName::Assign(assignment))
     }
     fn provide_call(&mut self, kind: &str) -> Result<Assign> {
         self.expect("(")?;

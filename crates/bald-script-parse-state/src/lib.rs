@@ -734,14 +734,26 @@ impl<'a> Parser<'a> {
             self.gnu_name_bytes(true, false, gnu_name::AfterName::Script)
         }
     }
-    /// LLD SCRIPT tokens keep attached comment spellings; # bounds a token.
-    pub fn script_name_bytes(&mut self) -> Result<bald_script_name::Name> {
-        if !self.st.lld {
-            return self.section_bytes();
+    /// Borrow the command probe; the committed AST name is read once afterward.
+    pub fn command_bytes(&mut self) -> Result<&'a [u8]> {
+        if self.st.lld {
+            self.lld_script_token()
+        } else {
+            self.token_bytes(pattern_char, "a name")
         }
+    }
+    pub fn script_name_bytes(&mut self) -> Result<bald_script_name::Name> {
+        if self.st.lld {
+            self.lld_script_token().map(Into::into)
+        } else {
+            self.section_bytes()
+        }
+    }
+    /// LLD SCRIPT tokens keep attached comment spellings; # bounds a token.
+    fn lld_script_token(&mut self) -> Result<&'a [u8]> {
         self.peek().ok_or("expected a script name")?;
         if self.peek() == Some(b'"') {
-            return self.quoted_bytes().map(Into::into);
+            return self.quoted_bytes();
         }
         let start = self.pos;
         let assignment = gnu_name::lld_assignment_len(&self.src[start..]);
@@ -759,7 +771,7 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
             }
         }
-        Ok(self.src[start..self.pos].into())
+        Ok(&self.src[start..self.pos])
     }
     pub fn memory_name(&mut self) -> Result<bald_script_name::Name> {
         if self.st.lld {

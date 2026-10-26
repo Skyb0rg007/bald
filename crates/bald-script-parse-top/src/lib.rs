@@ -3,7 +3,7 @@ use bald_script_parse_directives::{
     parse_extern, parse_ld_feature, parse_no_cross_refs, parse_output_arch, parse_output_format,
     parse_phdrs, parse_target,
 };
-use bald_script_parse_expr::ExprParser;
+use bald_script_parse_expr::{AssignmentOrName, ExprParser};
 use bald_script_parse_state::{Acc, Parser, Result};
 use bald_script_sections::{Command, OutputSection, SecCommand};
 use bald_script_types::ScriptInput;
@@ -29,14 +29,17 @@ pub trait TopParser {
 impl<'a> TopParser for Parser<'a> {
     // --- Top level -------------------------------------------------------
     fn script_into(&mut self, acc: &mut Acc) -> Result<()> {
-        while !self.eof() {
+        loop {
+            let quoted = self.script_name_is_quoted();
+            if self.eof() {
+                break;
+            }
             if self.eat(";") {
                 continue;
             }
             let save = self.pos;
-            let quoted = self.peek() == Some(b'"');
-            let raw_command = self.word_bytes()?;
-            let command = std::str::from_utf8(&raw_command).unwrap_or("");
+            let raw_command = self.command_bytes()?;
+            let command = std::str::from_utf8(raw_command).unwrap_or("");
             match if quoted { "" } else { command } {
                 "SECTIONS" => {
                     self.expect("{")?;
@@ -287,7 +290,7 @@ impl<'a> TopParser for Parser<'a> {
     }
     fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<()> {
         loop {
-            self.skip_ws();
+            let quoted = self.script_name_is_quoted();
             if self.include_eof && self.pos >= self.src.len() {
                 return Ok(());
             }
@@ -301,12 +304,11 @@ impl<'a> TopParser for Parser<'a> {
                 return Err("unterminated SECTIONS block".into());
             }
             let save = self.pos;
-            let quoted = self.peek() == Some(b'"');
-            let raw_word = self.word_bytes()?;
+            let raw_word = self.command_bytes()?;
             let w = if quoted {
                 ""
             } else {
-                std::str::from_utf8(&raw_word).unwrap_or("")
+                std::str::from_utf8(raw_word).unwrap_or("")
             };
             match w {
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
@@ -326,29 +328,7 @@ impl<'a> TopParser for Parser<'a> {
                     self.expect(")")?;
                     self.eat(";");
                 }
-                "/DISCARD/" => {
-                    self.expect(":")?;
-                    self.expect("{")?;
-                    let mut specs = Vec::new();
-                    loop {
-                        self.skip_ws();
-                        if self.eat("}") {
-                            break;
-                        }
-                        if self.eat(";") {
-                            continue;
-                        }
-                        match self.section_body_command()? {
-                            SecCommand::Input(s) => specs.push(s),
-                            _ => {
-                                return Err(
-                                    "/DISCARD/ takes input section patterns, nothing else".into()
-                                );
-                            }
-                        }
-                    }
-                    out.push(Command::Discard(specs));
-                }
+                "/DISCARD/" => out.push(Command::Discard(discard_section(self)?)),
                 "INCLUDE" => {
                     let path = self.file_word()?;
                     self.eat(";");
@@ -368,18 +348,17 @@ impl<'a> TopParser for Parser<'a> {
                     self.overlay_command(out)?;
                 }
                 _ => {
-                    // Either `symbol = expr;` or an output section.
+                    // SCRIPT NAME token boundaries apply before assignment probing.
                     self.pos = save;
-                    let name = self.optional_statement_name()?;
-                    if let Some(name) = name
-                        && let Some(a) = self.assign_rest(name, false, false)?
-                    {
-                        out.push(Command::Assign(a));
-                        continue;
+                    let name = self.output_name()?;
+                    match self.assignment_or_name(name, false, false)? {
+                        AssignmentOrName::Assign(assignment) => {
+                            out.push(Command::Assign(assignment))
+                        }
+                        AssignmentOrName::Name(name) => {
+                            out.push(Command::Output(Box::new(self.output_section(name)?)))
+                        }
                     }
-                    self.pos = save;
-                    let name = self.word_bytes()?;
-                    out.push(Command::Output(Box::new(self.output_section(name)?)));
                 }
             }
         }
@@ -570,8 +549,43 @@ impl<'a> TopParser for Parser<'a> {
     }
 }
 
-/// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`,
-/// `=fill`.
+/// Discard input patterns while validating optional section layout clauses.
+fn discard_section(p: &mut Parser<'_>) -> Result<Vec<bald_script_sections::InputSpec>> {
+    let only_input = |item| match item {
+        SecCommand::Input(spec) => Ok(spec),
+        _ => Err("/DISCARD/ takes input section patterns, nothing else".into()),
+    };
+    let start = p.pos;
+    // Preserve the direct input-spec path for ordinary discard descriptions.
+    if p.eat(":") && p.eat("{") {
+        let mut specs = Vec::new();
+        loop {
+            if p.eat("}") {
+                break;
+            }
+            if p.eat(";") {
+                continue;
+            }
+            specs.push(only_input(p.section_body_command()?)?);
+        }
+        p.skip_ws();
+        if matches!(p.peek(), Some(b'>' | b'=' | b':')) || p.src[p.pos..].starts_with(b"AT") {
+            section_trailer(p, &mut OutputSection::default())?;
+        }
+        p.eat(",");
+        return Ok(specs);
+    }
+    p.pos = start;
+    // Header/trailer grammar still applies; discarded layout fields have no
+    // allocation or late undefined-symbol effects after parsing/folding.
+    p.output_section("/DISCARD/".into())?
+        .body
+        .into_iter()
+        .map(only_input)
+        .collect()
+}
+
+/// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`, `=fill`.
 fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
     let mut stage = 0;
     loop {
@@ -603,6 +617,9 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
             }
         }
     }
+    if sec.at.is_some() && sec.lma_region.is_some() {
+        return Err("section has both a load address and a load region".into());
+    }
     // GNU ld's grammar ends an output section description with an optional
     // comma, and real scripts use it — the kernel's vDSO layout writes
     // `} :text =0x90909090,`.
@@ -612,11 +629,7 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
 }
 
 fn trailer_name(p: &mut Parser<'_>) -> Result<bald_script_name::Name> {
-    if p.st.lld {
-        p.word_bytes()
-    } else {
-        p.section_bytes()
-    }
+    p.script_name_bytes()
 }
 
 fn trailer_stage(stage: &mut u8, next: u8, repeated: bool) -> Result<()> {
@@ -859,9 +872,7 @@ fn parse_top_assignment(
 ) -> Result<()> {
     let command = &command[..command.floor_char_boundary(80.min(command.len()))];
     parser.pos = command_start;
-    let name = parser
-        .optional_statement_name()?
-        .ok_or_else(|| format!("unknown script command `{command}` {}", parser.here()))?;
+    let name = parser.output_name()?;
     match parser.assign_rest(name, false, false)? {
         Some(assignment) => {
             acc.commands.push(Command::Assign(assignment));
