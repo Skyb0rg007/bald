@@ -136,6 +136,7 @@ impl Acc {
                 self.phdrs,
             );
             sections.lld = st.lld;
+            sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
             if self.sane_expr {
                 sections.set_sane_expr();
             }
@@ -316,6 +317,8 @@ pub struct State {
     pub default_max_page_size: u64,
     pub fill_regions: Vec<MemoryRegion>,
     pub fill_aliases: Vec<(String, String)>,
+    /// An arithmetic operator needs the reference pre-placement diagnostic pass.
+    pub check_assignment_arithmetic: bool,
     pub lld: bool,
     /// Deferred scanner error, checked even when a caller reaches EOF.
     pub lex_error: Option<bald_error::Diagnostic>,

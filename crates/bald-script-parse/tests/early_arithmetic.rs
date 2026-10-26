@@ -1,0 +1,164 @@
+use bald_script_parse::parse_linking_for;
+
+fn script(expression: &str, inside: bool) -> String {
+    let assignment = format!("chosen = {expression};");
+    format!(
+        "absolute = 0x400000; defined = 3; SECTIONS {{ . = 0x400000; .text : {{ start = .; *(.text) {} }} {} forward = 3; }}",
+        if inside { &assignment } else { "" },
+        if inside { "" } else { &assignment }
+    )
+}
+
+#[test]
+fn assignments_check_arithmetic_before_final_placement() {
+    for lld in [false, true] {
+        for inside in [false, true] {
+            for expression in [
+                "1 / .",
+                "1 % .",
+                "3 / ABSOLUTE(.)",
+                "3 / (. - start)",
+                "1 / start",
+            ] {
+                let error =
+                    parse_linking_for(&script(expression, inside), None, false, lld).unwrap_err();
+                assert!(
+                    error.to_string().contains("by zero"),
+                    "{expression}: {error}"
+                );
+            }
+            for expression in [
+                "1 / (. + 1)",
+                "1 % (. + 1)",
+                ". / 2",
+                "3 / 2",
+                "1 / absolute",
+                "1 / defined",
+                "0 ? 1 / . : 3",
+                "1 ? 3 : 1 / .",
+                "1 / object_from_input",
+                "1 / ALIGNOF(.text)",
+                "1 / CONSTANT(MAXPAGESIZE)",
+            ] {
+                parse_linking_for(&script(expression, inside), None, false, lld).unwrap();
+            }
+            for expression in [
+                "1 / forward",
+                "0 && (1 / .)",
+                "1 || (1 / .)",
+                "1 / SIZEOF(.text)",
+                "1 / SIZEOF_HEADERS",
+            ] {
+                let accepted = match expression {
+                    "1 / forward" | "1 / SIZEOF(.text)" | "1 / SIZEOF_HEADERS" => !lld,
+                    _ => lld,
+                };
+                assert_eq!(
+                    parse_linking_for(&script(expression, inside), None, false, lld).is_ok(),
+                    accepted,
+                    "lld={lld} {expression}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unused_provide_arithmetic_remains_deferred() {
+    for lld in [false, true] {
+        parse_linking_for(
+            "SECTIONS { .text : { *(.text) } PROVIDE(unused = 1 / .); }",
+            None,
+            false,
+            lld,
+        )
+        .unwrap();
+    }
+}
+
+struct LinkInputs(bool);
+impl bald_script_early::Inputs for LinkInputs {
+    fn symbol(&self, name: &str, body: bool) -> Option<u64> {
+        match name {
+            "absolute_input" | "defsym_input" => Some(3),
+            "section_input" if body || self.0 => Some(0),
+            _ => None,
+        }
+    }
+    fn defined(&self, name: &str) -> bool {
+        matches!(name, "absolute_input" | "defsym_input" | "section_input")
+    }
+    fn max_page_size(&self) -> u64 {
+        4096
+    }
+    fn common_page_size(&self) -> u64 {
+        4096
+    }
+}
+
+#[test]
+fn link_values_and_required_provides_complete_the_early_pass() {
+    for lld in [false, true] {
+        let parsed = parse_linking_for(
+            "SECTIONS { .text : { *(.text) } PROVIDE(chosen = 1 / .); }",
+            None,
+            false,
+            lld,
+        )
+        .unwrap();
+        let sections = parsed.sections.unwrap();
+        assert!(sections.check_assignment_arithmetic);
+        assert!(
+            bald_script_early::check(&sections, lld, &|_| true, Some(&LinkInputs(lld))).is_err()
+        );
+        assert!(
+            bald_script_early::check(&sections, lld, &|a| !a.provide, Some(&LinkInputs(lld)))
+                .is_ok()
+        );
+        for expression in [
+            "1 / absolute_input",
+            "1 / defsym_input",
+            "DEFINED(absolute_input) ? 3 : 1 / .",
+            "1 / CONSTANT(MAXPAGESIZE)",
+        ] {
+            let parsed = parse_linking_for(&script(expression, false), None, false, lld).unwrap();
+            assert!(
+                bald_script_early::check(
+                    parsed.sections.as_ref().unwrap(),
+                    lld,
+                    &|_| true,
+                    Some(&LinkInputs(lld))
+                )
+                .is_ok()
+            );
+        }
+        for inside in [false, true] {
+            let parsed =
+                parse_linking_for(&script("1 / section_input", inside), None, false, lld).unwrap();
+            assert_eq!(
+                bald_script_early::check(
+                    parsed.sections.as_ref().unwrap(),
+                    lld,
+                    &|_| true,
+                    Some(&LinkInputs(lld))
+                )
+                .is_err(),
+                inside || lld
+            );
+        }
+    }
+}
+
+#[test]
+fn lld_checks_unplaced_script_values_before_resolving_their_offsets() {
+    for expr in ["1 / early", "1 / (early - 1)"] {
+        let source = format!("early = . + 1; chosen = {expr};");
+        assert!(parse_linking_for(&source, None, false, true).is_err());
+    }
+    for source in [
+        "early = 1 ? 3 : .; chosen = 1 / early;",
+        "a = 3; b = a; chosen = 1 / b;",
+    ] {
+        parse_linking_for(source, None, false, true).unwrap();
+    }
+}

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-early = { path = "../bald-layout-script-early" }
 bald-layout-script-regions = { path = "../bald-layout-script-regions" }
 bald-layout-script-body-index = { path = "../bald-layout-script-body-index" }
 bald-script-eval-reuse = { path = "../bald-script-eval-reuse" }

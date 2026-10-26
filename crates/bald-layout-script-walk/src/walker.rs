@@ -54,6 +54,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         inputs: &'pass PassInputs<'script>,
     ) -> Result<Self> {
         bald_layout_script_state::validate(outsecs, placements, inputs)?;
+        bald_layout_script_early::check(inputs)?;
         let sections = inputs.layout.sections;
         let body_assignments =
             bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;

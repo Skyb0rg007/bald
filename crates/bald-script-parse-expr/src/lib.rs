@@ -485,6 +485,7 @@ impl<'a> ExprParser for Parser<'a> {
             if prec < min_prec {
                 break;
             }
+            self.st.check_assignment_arithmetic |= matches!(op, BinOp::Div | BinOp::Mod);
             self.pos += len;
             let rhs = self.binary(prec + 1)?;
             rest.push((op, rhs));
@@ -900,4 +901,3 @@ fn unescape(text: &[u8]) -> Vec<u8> {
     }
     out
 }
-

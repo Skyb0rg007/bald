@@ -4212,6 +4212,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-script-early"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-layout-script-state",
+ "bald-script-early",
+]
+
+[[package]]
 name = "bald-layout-script-flags"
 version = "1.0.0"
 dependencies = [
@@ -4439,6 +4448,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-body-index",
+ "bald-layout-script-early",
  "bald-layout-script-order",
  "bald-layout-script-output",
  "bald-layout-script-regions",
@@ -11411,6 +11421,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-early"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-script-expr",
+ "bald-script-operators",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-script-eval-reuse"
 version = "1.0.0"
 dependencies = [
@@ -11502,6 +11522,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-input-origin",
+ "bald-script-early",
  "bald-script-expr",
  "bald-script-fill-eval",
  "bald-script-parse-expr",

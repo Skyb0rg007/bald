@@ -356,6 +356,7 @@ fn command_bloom(cmd: &Command) -> u64 {
 /// The `SECTIONS` command.
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
+    pub check_assignment_arithmetic: bool,
     pub lld: bool,
     pub has_deferred_types: bool,
     pub commands: Vec<Command>,
@@ -378,7 +379,6 @@ pub struct Sections {
     file_sensitive: bool,
     /// `-Ttext=`, `-Ttext-segment=` and the like.
     overrides: AddressOverrides,
-    // Boxing rare decisions preserves the parser container size.
     #[expect(clippy::box_collection)]
     dropped: std::sync::OnceLock<Box<Vec<bool>>>,
     linker_file: std::sync::OnceLock<Box<(String, Origin)>>,
@@ -463,6 +463,7 @@ impl Sections {
         Self {
             has_deferred_types,
             commands,
+            check_assignment_arithmetic: false,
             spec_flags,
             inserts,
             regions,

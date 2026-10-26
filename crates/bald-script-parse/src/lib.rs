@@ -118,7 +118,14 @@ fn parse_with_inner(
             return Err(error.at_if_missing(parser.pos));
         }
     }
-    acc.finish(state)
+    let check_arithmetic = state.check_assignment_arithmetic;
+    let script = acc.finish(state)?;
+    if check_arithmetic {
+        if let Some(sections) = &script.sections {
+            bald_script_early::check(sections, lld, &|a| !a.provide, None)?;
+        }
+    }
+    Ok(script)
 }
 
 #[cfg(test)]
