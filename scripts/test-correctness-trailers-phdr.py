@@ -79,6 +79,8 @@ def main():
 
         def run(command, cache='off'):
             command = list(map(str, command))
+            if Path(command[0]).name == 'rust-lld':
+                command[1:1] = ['-flavor', 'gnu']
             p = subprocess.run(command, cwd=work, capture_output=True, timeout=60,
                                env={**os.environ, 'BALD_CACHE': cache})
             return {'command': command, 'status': p.returncode,
