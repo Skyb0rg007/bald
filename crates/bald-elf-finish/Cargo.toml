@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-partial-policy = { path = "../bald-elf-partial-policy" }
 bald-script-page-types = { path = "../bald-script-page-types" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }

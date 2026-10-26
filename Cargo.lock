@@ -1192,18 +1192,15 @@ dependencies = [
  "bald-elf-reports",
  "bald-elf-types",
  "bald-input-types",
- "bald-layout-bin-types",
  "bald-layout-dyn-common",
  "bald-layout-merge-types",
  "bald-layout-placement",
- "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-io",
  "bald-rayon",
  "bald-reloc",
  "bald-resolve-types",
- "bald-script-expr",
  "rustc-hash",
 ]
 
@@ -1333,6 +1330,7 @@ dependencies = [
  "bald-elf-finish-resolution",
  "bald-elf-link-options",
  "bald-elf-memory",
+ "bald-elf-partial-policy",
  "bald-elf-post",
  "bald-elf-replan",
  "bald-elf-reports",
@@ -1701,6 +1699,24 @@ dependencies = [
  "bald-script-text",
  "rustc-hash",
  "tempfile",
+]
+
+[[package]]
+name = "bald-elf-partial-policy"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-bin-types",
+ "bald-layout-script-state",
+ "bald-reloc",
+ "bald-resolve-types",
+ "bald-script-expr",
+ "bald-script-sections",
+ "bald-symbol-pattern",
+ "rustc-hash",
 ]
 
 [[package]]

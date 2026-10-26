@@ -440,10 +440,11 @@ pub fn finish_link_expanded<'link>(
             )?),
             None => None,
         };
-        bald_elf_diagnostics::partial_cross_references(
+        bald_elf_partial_policy::cross_references(
             &files,
             &mut resolution,
             &bin,
+            script,
             script_symbols
                 .as_ref()
                 .map(bald_layout_script_relocatable::Symbols::view),
@@ -457,29 +458,12 @@ pub fn finish_link_expanded<'link>(
             }
         }
         timer.phase("layout");
-        // Compression as GNU ld and lld apply it to -r output too: the `.debug*` sections, then `--compress-sections` rules in order.
-        let rules: Vec<_> = (args.elf.layout.compress_rules.iter())
-            .map(|(glob, scheme)| (bald_symbol_pattern::Pattern::parse(glob), *scheme))
-            .collect();
-        let debug = args.elf.layout.compress_debug;
-        let scheme = |name: &[u8]| {
-            let mut scheme = if name.starts_with(b".debug") {
-                debug
-            } else {
-                bald_args_elf::DebugCompress::None
-            };
-            for (pattern, rule) in &rules {
-                if pattern.matches(name) {
-                    scheme = *rule;
-                }
-            }
-            match scheme {
-                bald_args_elf::DebugCompress::None => None,
-                bald_args_elf::DebugCompress::Zlib => Some(bald_elf_types::ELFCOMPRESS_ZLIB),
-                bald_args_elf::DebugCompress::Zstd => Some(bald_elf_types::ELFCOMPRESS_ZSTD),
-            }
-        };
-        let compress = debug != bald_args_elf::DebugCompress::None || !rules.is_empty();
+        let scheme = bald_elf_partial_policy::compression(
+            args.elf.layout.compress_debug,
+            &args.elf.layout.compress_rules,
+        );
+        let compress = args.elf.layout.compress_debug != bald_args_elf::DebugCompress::None
+            || !args.elf.layout.compress_rules.is_empty();
         bald_output_rel::write(
             input_context.storage(),
             bald_output_rel::RelocatableOutput {
