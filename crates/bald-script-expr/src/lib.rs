@@ -17,21 +17,14 @@ pub enum Expr {
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `ALIGN(align)` (against `.`) or `ALIGN(value, align)`.
     Align(Option<Box<Expr>>, Box<Expr>),
-    /// `ADDR(section)`.
     Addr(bald_script_name::Name),
-    /// `LOADADDR(section)`: the load address.
     LoadAddr(bald_script_name::Name),
-    /// `ORIGIN(region)` / `LENGTH(region)`.
     Origin(bald_script_name::Name),
     Length(bald_script_name::Name),
-    /// `SIZEOF(section)`.
     SizeOf(bald_script_name::Name),
-    /// `ALIGNOF(section)`.
     AlignOf(bald_script_name::Name),
     SizeOfHeaders,
-    /// `DEFINED(symbol)`.
     Defined(bald_script_name::Name),
-    /// `CONSTANT(MAXPAGESIZE | COMMONPAGESIZE)`.
     Constant(ConstantKind),
     Max(Box<Expr>, Box<Expr>),
     Min(Box<Expr>, Box<Expr>),
@@ -128,11 +121,9 @@ pub trait Env {
     fn section_exists(&self, _name: &[u8]) -> bool {
         true
     }
-    /// An output section's load address, if it has been placed.
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.section(name).map(|(addr, _)| addr)
     }
-    /// A memory region's origin and length.
     fn region(&self, _name: &[u8]) -> Option<(u64, u64)> {
         None
     }

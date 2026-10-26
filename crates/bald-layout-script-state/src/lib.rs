@@ -331,7 +331,7 @@ impl Env for LayoutEnv<'_> {
     }
     fn symbol_section(&self, name: &[u8]) -> Option<bald_script_expr::SectionRef> {
         let relative = |section: &SymbolSection| match section {
-            SymbolSection::Section(name) => Some(name.clone()),
+            SymbolSection::Section(name) | SymbolSection::BodyDot(name) => Some(name.clone()),
             SymbolSection::Absolute | SymbolSection::Dot | SymbolSection::DotIn(_) => None,
         };
         if let Some((_, section)) = self.body.get(name) {
@@ -851,7 +851,9 @@ impl PassInputs<'_> {
         outsecs: &[OutputSection],
     ) -> Option<usize> {
         let reference = match section {
-            SymbolSection::Section(reference) | SymbolSection::DotIn(reference) => reference,
+            SymbolSection::Section(reference)
+            | SymbolSection::BodyDot(reference)
+            | SymbolSection::DotIn(reference) => reference,
             _ => return None,
         };
         let index = match reference {

@@ -323,7 +323,11 @@ pub fn assign_addresses<'link>(
                 .filter_map(|(name, section)| {
                     let section = match section {
                         SymbolSection::Section(section) => section,
-                        SymbolSection::DotIn(section) if include_dot => section,
+                        SymbolSection::BodyDot(section) | SymbolSection::DotIn(section)
+                            if include_dot =>
+                        {
+                            section
+                        }
                         SymbolSection::Absolute => {
                             let global = resolution.lookup_idx(name)?;
                             return matches!(
@@ -720,6 +724,7 @@ fn moved_from_removed_sections(
     use bald_script_expr::eval::SymbolSection;
     for (name, section) in &mut symbols.script_sym_sections {
         let (SymbolSection::Section(SectionRef::Name(removed))
+        | SymbolSection::BodyDot(SectionRef::Name(removed))
         | SymbolSection::DotIn(SectionRef::Name(removed))) = section
         else {
             continue;
@@ -735,7 +740,10 @@ fn moved_from_removed_sections(
             removed.as_bytes(),
             value,
         ) {
-            *section = SymbolSection::Section(SectionRef::Output(kept.get()));
+            *section = match section {
+                SymbolSection::BodyDot(_) => SymbolSection::BodyDot(SectionRef::Output(kept.get())),
+                _ => SymbolSection::Section(SectionRef::Output(kept.get())),
+            };
         }
     }
 }
