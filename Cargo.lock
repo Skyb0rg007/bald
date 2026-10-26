@@ -3732,6 +3732,7 @@ dependencies = [
  "bald-script-dot",
  "bald-script-expr",
  "bald-script-linker-made",
+ "bald-script-parse",
  "bald-script-pattern-order",
  "bald-script-sections",
  "bald-script-sort-policy",

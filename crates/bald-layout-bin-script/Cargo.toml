@@ -29,3 +29,6 @@ bald-script-expr = { path = "../bald-script-expr" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }
