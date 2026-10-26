@@ -188,3 +188,29 @@ fn nested_input_boundaries_preserve_alias_history() {
         [b"x".as_slice(), b"a", b"x", b"b", b"x", b"c", b"x",]
     );
 }
+
+#[test]
+fn explicit_input_entries_split_the_command_line_script_history() {
+    let path = std::env::temp_dir().join(format!("bald-f334-nested-{}.ld", std::process::id()));
+    std::fs::write(
+        &path,
+        "x = 1; a = x; INPUT(first.o) b = x; INPUT(second.o) c = x;",
+    )
+    .unwrap();
+    let options = ["-T", path.to_str().unwrap(), "--defsym=x=0x5678", "a.o"];
+    let mut args = parsed("ld.lld", &options);
+    bald_args_script::apply_implicit_scripts(
+        &mut args.common,
+        &mut args.elf,
+        vec![script(0, b"x = 0x1234;"), script(1, b"x = 0x7777;")],
+    )
+    .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(
+        assignments(&args)
+            .iter()
+            .map(|(name, _)| name.as_slice())
+            .collect::<Vec<_>>(),
+        [b"x".as_slice(), b"a", b"x", b"b", b"x", b"c", b"x",]
+    );
+}
