@@ -94,6 +94,11 @@ fn exact_native_section_selector_loads_and_retargets_the_native_file() {
             .iter()
             .filter_map(|input| match &input.kind {
                 InputKind::NativeFile(path) => Some(path),
+                InputKind::ScriptFile(file) => {
+                    assert!(file.producer && file.literal);
+                    assert_eq!(file.registration.as_os_str().as_bytes(), b"native\xff.o");
+                    Some(&file.path)
+                }
                 _ => None,
             })
             .collect();
