@@ -218,17 +218,22 @@ impl<'a> ExprParser for Parser<'a> {
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
+            let mut quoted = self.peek() == Some(b'"');
             let mut w = self.wild_word()?;
-            while matches!(w.as_str(), "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
+            while !quoted && matches!(w.as_str(), "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
                 if w == "EXCLUDE_FILE" {
                     let exclude = self.input_exclusions()?;
                     spec.exclude.extend(exclude);
                 } else {
                     self.input_flags(&mut spec)?;
                 }
+                quoted = self.peek() == Some(b'"');
                 w = self.wild_word()?;
             }
-            if is_sort_keyword(&w) && self.peek() == Some(b'(') {
+            if !quoted && is_sort_keyword(&w) && self.peek() == Some(b'(') {
+                if self.st.lld {
+                    return Err("filename sorting wrappers are not supported by LLD".into());
+                }
                 // SORT_BY_NAME(file)(sections): the files are put in order,
                 // and the section order applies within each one.
                 let (chain, names) = sort_group(self, w)?;
@@ -300,10 +305,8 @@ impl<'a> ExprParser for Parser<'a> {
                     }
                 }
                 "COMMON" => spec.add_common(std::mem::take(&mut exclusions)),
-                // INPUT_SECTION_FLAGS(SHF_MERGE & !SHF_STRINGS): the
-                // patterns after it match only sections with those flags.
                 "INPUT_SECTION_FLAGS" => {
-                    self.input_flags(&mut spec)?;
+                    return Err("INPUT_SECTION_FLAGS must precede the file selector".into());
                 }
                 _ => spec.add_section(&w, std::mem::take(&mut exclusions)),
             }
