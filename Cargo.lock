@@ -2713,7 +2713,10 @@ dependencies = [
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-fingerprint",
+ "bald-macho-copy-shape",
  "libc",
+ "memmap2",
+ "tempfile",
  "twox-hash",
 ]
 
@@ -5265,6 +5268,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-copy-shape"
+version = "1.0.0"
+dependencies = [
+ "bald-ar",
+ "bald-macho-types",
+]
+
+[[package]]
 name = "bald-macho-core"
 version = "1.0.0"
 dependencies = [
@@ -5443,6 +5454,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-error",
+ "bald-input-copy-hash",
  "bald-input-load",
  "bald-input-storage",
  "bald-llvm-lto",
@@ -6175,6 +6187,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-error",
+ "bald-input-copy-hash",
  "bald-macho-dylib",
  "bald-macho-fat",
  "bald-macho-ids",
@@ -6253,6 +6266,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-input-copy-hash",
  "bald-macho-commands",
  "bald-macho-core",
  "bald-macho-ids",
