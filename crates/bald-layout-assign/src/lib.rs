@@ -389,15 +389,57 @@ pub fn assign_addresses<'link>(
             {
                 continue;
             }
-            let name = global
-                .name
-                .strip_prefix(b"__start_")
-                .or_else(|| global.name.strip_prefix(b"__stop_"));
+            let name = match global.name {
+                b"__init_array_start" | b"__init_array_end" => Some(b".init_array".as_slice()),
+                b"__fini_array_start" | b"__fini_array_end" => Some(b".fini_array".as_slice()),
+                b"__preinit_array_start" | b"__preinit_array_end" => {
+                    Some(b".preinit_array".as_slice())
+                }
+                b"_DYNAMIC" => Some(b".dynamic".as_slice()),
+                _ => global
+                    .name
+                    .strip_prefix(b"__start_")
+                    .or_else(|| global.name.strip_prefix(b"__stop_")),
+            };
             let section = match global.name {
                 b"_end" | b"end" => prep.crossref_bounds[0],
                 b"_edata" | b"edata" => prep.crossref_bounds[1],
                 b"__bss_start" => prep.crossref_bounds[2],
                 b"etext" | b"_etext" | b"__etext" => prep.crossref_bounds[3],
+                b"__ehdr_start" | b"__executable_start" => layout
+                    .sections
+                    .order
+                    .iter()
+                    .find(|s| {
+                        layout.sections.outsecs[s.index()].flags & bald_elf_types::SHF_ALLOC != 0
+                    })
+                    .copied(),
+                b"__dso_handle" if options.sections.lld => layout
+                    .sections
+                    .order
+                    .iter()
+                    .find(|s| {
+                        layout.sections.outsecs[s.index()].flags & bald_elf_types::SHF_ALLOC != 0
+                    })
+                    .copied(),
+                b"_GLOBAL_OFFSET_TABLE_" => layout
+                    .synthetic
+                    .dyn_info
+                    .as_ref()
+                    .and_then(|d| {
+                        d.layout
+                            .plt
+                            .entries()
+                            .map(|p| p.got)
+                            .or(d.layout.plt.reserved())
+                    })
+                    .filter(|_| {
+                        matches!(
+                            options.sections.arch,
+                            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+                        )
+                    })
+                    .or(layout.synthetic.got_sec),
                 _ => name.and_then(|name| symbols.by_name.get(name)).copied(),
             };
             if let Some(section) = section {
