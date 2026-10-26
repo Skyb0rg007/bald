@@ -5,11 +5,13 @@
 use anyhow::{Context, Result};
 use bald_binary_read::endian::Endian;
 use bald_dwarf_read::Reader;
+use bald_input_storage::LinkStorage;
+use bald_output_gdb_index::Index;
 use bald_output_gdb_inputs::{InputPubs, PubUnit};
 use bald_output_gdb_units::{DebugSections, Unit};
 
-pub(super) enum Supplement {
-    Complete(Vec<u8>),
+pub(super) enum Supplement<'a> {
+    Complete(Box<Index<'a>>),
     Declined(String),
 }
 
@@ -33,13 +35,14 @@ fn output_units(section: &[u8], endian: Endian) -> Result<Vec<PubUnit<'_>>> {
         .collect()
 }
 
-pub(super) fn supplement(
-    sections: &DebugSections<'_>,
+pub(super) fn supplement<'a>(
+    sections: &DebugSections<'a>,
     missing: &[Unit],
     image: &[u8],
-    input: Option<&InputPubs<'_>>,
+    input: Option<&InputPubs<'a>>,
     hint: &(dyn Fn(usize) + Sync),
-) -> Result<Supplement> {
+    storage: &'a LinkStorage,
+) -> Result<Supplement<'a>> {
     let strings = super::debug_section(image, b".debug_str")?.unwrap_or_default();
     let offsets = super::debug_section(image, b".debug_str_offsets")?.unwrap_or_default();
     let line_strings = super::debug_section(image, b".debug_line_str")?.unwrap_or_default();
@@ -60,6 +63,9 @@ pub(super) fn supplement(
             return Ok(Supplement::Declined(reason));
         }
     };
+    // The link owner keeps these names alive through direct serialization to
+    // the output mapping. No self-reference or leaked allocation is needed.
+    let extra = storage.retain(extra);
     let mut pubs = match input {
         Some(input) => InputPubs {
             names: input.names.clone(),
@@ -70,7 +76,7 @@ pub(super) fn supplement(
             types: output_units(sections.pubtypes, sections.endian)?,
         },
     };
-    for unit in &extra {
+    for unit in extra {
         pubs.names.push(PubUnit {
             bytes: &unit.names,
             unit_offset: unit.unit_offset,
@@ -83,5 +89,5 @@ pub(super) fn supplement(
     // No retained plan can omit these additional string-section dependencies.
     let index = bald_output_gdb_index::prepare(sections, Some(&pubs), hint)?
         .context("Rust supplement has no compilation units")?;
-    Ok(Supplement::Complete(index.into_vec()))
+    Ok(Supplement::Complete(Box::new(index)))
 }

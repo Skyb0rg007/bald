@@ -3,6 +3,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::endian::Endian;
 use bald_elf_section_table::format::Format;
 use bald_elf_types::SHF_COMPRESSED;
+use bald_input_storage::LinkStorage;
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_inputs::InputPubs;
 use bald_output_gdb_units::DebugSections;
@@ -84,6 +85,7 @@ fn build_gdb_index<'a>(
     size_hint: &(dyn Fn(usize) + Sync),
     reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
     image: &[u8],
+    storage: &'a LinkStorage,
 ) -> Result<Option<bald_output_gdb_reuse::Payload<'a>>> {
     let [
         info,
@@ -120,9 +122,9 @@ fn build_gdb_index<'a>(
     let missing = bald_output_gdb_index::coverage::missing(&sections, input_pubs)?;
     let mut declined = String::new();
     if !missing.is_empty() {
-        match rust::supplement(&sections, &missing, image, input_pubs, size_hint)? {
-            rust::Supplement::Complete(bytes) => {
-                return Ok(Some(bald_output_gdb_reuse::Payload::Owned(bytes)));
+        match rust::supplement(&sections, &missing, image, input_pubs, size_hint, storage)? {
+            rust::Supplement::Complete(index) => {
+                return Ok(Some(bald_output_gdb_reuse::Payload::Fresh(*index)));
             }
             rust::Supplement::Declined(reason) => {
                 declined = format!("; name discovery declined: {reason}")
@@ -186,6 +188,7 @@ fn add_gdb_index_in_place(
     input_pubs: Option<&InputPubs<'_>>,
     build_id: Option<RetainedBuildId>,
     reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
+    storage: &LinkStorage,
 ) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -224,6 +227,7 @@ fn add_gdb_index_in_place(
         &size_hint,
         reuse,
         &image,
+        storage,
     );
     // The prepared pages stay in the page cache; the index is written to
     // them through the tail mapping below.
@@ -381,7 +385,7 @@ pub fn post_process_debug(
     output_transaction: &bald_output_io::OutputTransaction,
     input_pubs: Option<&InputPubs<'_>>,
     build_id: Option<RetainedBuildId>,
-    (cache, stats): (bald_input_cache_state::CacheRead<'_>, bool),
+    (cache, stats, storage): (bald_input_cache_state::CacheRead<'_>, bool, &LinkStorage),
 ) -> Result<()> {
     let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-debug-index")
         .map(|session| (session, stats));
@@ -390,7 +394,7 @@ pub fn post_process_debug(
     // The output is still at its working file until the link publishes it.
     let output = &*output_transaction.resolve(output);
     if add_gdb_index && !args.diagnostics.debug_names && separate_debug_file.is_none() {
-        return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id, reuse);
+        return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id, reuse, storage);
     }
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
@@ -413,6 +417,7 @@ pub fn post_process_debug(
             &|_| {},
             reuse,
             &image,
+            storage,
         )?
         .map(bald_output_gdb_reuse::Payload::into_vec)
     {

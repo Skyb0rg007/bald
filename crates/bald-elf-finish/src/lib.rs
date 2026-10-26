@@ -535,7 +535,11 @@ pub fn finish_link_expanded<'link>(
                 output_transaction,
                 None,
                 None,
-                (input_context.cache_read(), args.common.stats),
+                (
+                    input_context.cache_read(),
+                    args.common.stats,
+                    input_context.storage(),
+                ),
             )?;
             timer.phase("debug-split");
         }
@@ -850,7 +854,11 @@ pub fn finish_link_expanded<'link>(
             output_transaction,
             input_pubs.as_ref(),
             retained_build_id.into_inner(),
-            (input_context.cache_read(), args.common.stats),
+            (
+                input_context.cache_read(),
+                args.common.stats,
+                input_context.storage(),
+            ),
         )?;
         timer.phase("debug-split");
     }
