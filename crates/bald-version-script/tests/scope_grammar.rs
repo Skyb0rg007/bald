@@ -39,3 +39,13 @@ fn scope_contents_order_and_separators_follow_the_frontend() {
         }
     }
 }
+
+#[test]
+fn lld_extern_semicolon_is_a_required_literal_symbol_pattern() {
+    for body in [";", "\"foo()\";;"] {
+        let text = format!("V1 {{ global: extern \"C++\" {{ {body} }}; }};");
+        let script = VersionScript::parse_with(&text, true).unwrap();
+        assert!(script.exact_globals().any(|(name, _, _)| name == b";"));
+        assert!(VersionScript::parse_with(&text, false).is_err());
+    }
+}
