@@ -83,7 +83,6 @@ pub fn replay_all(
     }
     Ok(all)
 }
-
 pub fn splitmix64(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -130,7 +129,6 @@ impl ScriptBuckets {
             orphan_count,
         })
     }
-
     /// `contribution` must be one of the set the buckets were built from.
     #[inline]
     fn bucket(&self, contribution: &Contrib<'_>) -> usize {
@@ -334,11 +332,13 @@ pub fn apply_script_order(
                     files.get(a.section.file().index()).copied(),
                     a.name,
                     a.align,
+                    source_key(a),
                 ),
                 (
                     files.get(b.section.file().index()).copied(),
                     b.name,
                     b.align,
+                    source_key(b),
                 ),
             )
         };

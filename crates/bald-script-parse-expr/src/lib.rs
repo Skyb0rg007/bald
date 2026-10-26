@@ -270,7 +270,7 @@ impl<'a> ExprParser for Parser<'a> {
                 "EXCLUDE_FILE" => exclusions.extend(self.input_exclusions()?),
                 keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
                     let (chain, names) = sort_group(self, w.clone())?;
-                    let kind = section_sort_of(&chain)?;
+                    let kind = section_sort_of(&chain, self.st.lld)?;
                     spec.sort_none |= chain[0] == "SORT_NONE";
                     if kind != SortKind::None {
                         spec.sort = kind;
@@ -293,10 +293,12 @@ impl<'a> ExprParser for Parser<'a> {
                     }
                 }
                 "COMMON" => spec.add_common(std::mem::take(&mut exclusions)),
-                // INPUT_SECTION_FLAGS(SHF_MERGE & !SHF_STRINGS): the
-                // patterns after it match only sections with those flags.
                 "INPUT_SECTION_FLAGS" => {
-                    self.input_flags(&mut spec)?;
+                    return Err(format!(
+                        "INPUT_SECTION_FLAGS must precede the file selector {}",
+                        self.here()
+                    )
+                    .into());
                 }
                 _ => spec.add_section(&w, std::mem::take(&mut exclusions)),
             }
@@ -865,10 +867,34 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
 
 type SortGroup = (Vec<String>, Vec<(Name, Vec<FilePattern>)>);
 
-/// The section order a chain of sort keywords asks for, with GNU ld's
-/// grammar: two levels at most, and REVERSE only around a name or
-/// constructor-priority sort.
-fn section_sort_of(chain: &[String]) -> Result<SortKind> {
+/// GNU folds supported name/alignment/REVERSE chains. LLD applies an
+/// inner stable operation followed by an outer operation, at most two deep.
+fn section_sort_of(chain: &[String], lld: bool) -> Result<SortKind> {
+    use bald_script_sections::SectionOrder;
+    if lld && chain.len() <= 2 {
+        if let [word] = chain {
+            match word.as_str() {
+                "SORT" | "SORT_BY_NAME" => return Ok(SortKind::ByName),
+                "SORT_BY_ALIGNMENT" => return Ok(SortKind::ByAlignment),
+                "SORT_NONE" => return Ok(SortKind::None),
+                _ => {}
+            }
+        }
+        let order = |word: &str| match word {
+            "SORT" | "SORT_BY_NAME" => SectionOrder::Name,
+            "SORT_BY_ALIGNMENT" => SectionOrder::Alignment,
+            "SORT_BY_INIT_PRIORITY" => SectionOrder::Priority,
+            "REVERSE" => SectionOrder::Reverse,
+            _ => SectionOrder::None,
+        };
+        return Ok(SortKind::Lld {
+            outer: order(&chain[0]),
+            inner: chain.get(1).map(|s| order(s)),
+        });
+    }
+    if lld {
+        return Err("section sorts nest at most twice in LLD".into());
+    }
     let key = |word: &str| match word {
         "SORT" | "SORT_BY_NAME" => "name",
         "SORT_BY_ALIGNMENT" => "align",
@@ -878,7 +904,7 @@ fn section_sort_of(chain: &[String]) -> Result<SortKind> {
     };
     let keys: Vec<&str> = chain.iter().map(|w| key(w)).collect();
     Ok(match keys.as_slice() {
-        ["none", ..] => SortKind::None,
+        ["none"] => SortKind::None,
         ["name"] | ["name", "name"] => SortKind::ByName,
         ["align"] | ["align", "align"] => SortKind::ByAlignment,
         ["init"] => SortKind::ByInitPriority,
@@ -888,6 +914,10 @@ fn section_sort_of(chain: &[String]) -> Result<SortKind> {
         ["reverse", "init"] | ["init", "reverse"] => SortKind::ByInitPriorityReverse,
         // ld accepts this and sorts by alignment alone.
         ["align", "reverse"] => SortKind::ByAlignment,
+        ["name", "name", "reverse"] => SortKind::ByNameReverse,
+        ["name", "align", "reverse"] => SortKind::ByNameReverseThenAlignment,
+        ["align", "name", "reverse"] => SortKind::ByAlignmentThenNameReverse,
+        ["align", "align", "reverse"] => SortKind::ByAlignment,
         _ => return Err(format!("`{}(...)` is not a sort ld accepts", chain.join("(")).into()),
     })
 }
