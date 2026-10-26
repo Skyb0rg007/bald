@@ -239,17 +239,17 @@ impl<'a, 'input> Pages<'a, 'input> {
             }
         };
         set_uuid(&mut self.pages, &zero);
-        let changed: Vec<usize> = (self.pages.iter())
+        let changed: Vec<(usize, &[u8])> = (self.pages.iter())
             .filter(|(index, (before, after))| {
                 !self.unchanged(**index, before, after) || uuid_pages.contains(index)
             })
-            .map(|(&index, _)| index)
+            .map(|(&index, (_, bytes))| (index, bytes.as_ref()))
             .collect();
         let hash_pages = || {
             use rayon::prelude::*;
             changed
                 .par_iter()
-                .map(|&index| bald_sha256::sha256(&self.pages[&index].1))
+                .map(|&(index, bytes)| (index, bald_sha256::sha256(bytes)))
                 .collect::<Vec<_>>()
         };
         let fresh = if changed.len() * PAGE >= 1 << 20 {
@@ -264,29 +264,42 @@ impl<'a, 'input> Pages<'a, 'input> {
         } else {
             changed
                 .iter()
-                .map(|&index| bald_sha256::sha256(&self.pages[&index].1))
+                .map(|&(index, bytes)| (index, bald_sha256::sha256(bytes)))
                 .collect()
         };
-        for (&index, hash) in changed.iter().zip(fresh) {
+        for &(index, hash) in &fresh {
             hashes[index] = hash;
         }
         let uuid = bald_macho_finish_emit::uuid_from_page_hashes(&hashes);
         set_uuid(&mut self.pages, &uuid);
         let mut writes = Vec::new();
-        for index in changed {
+        for (index, _) in fresh {
             let (before, after) = self.pages.remove(&index)?;
             // Only the UUID pages changed since the hashes above were taken.
-            let hash = if uuid_pages.contains(&index) {
-                bald_sha256::sha256(&after)
-            } else {
-                hashes[index]
-            };
+            if uuid_pages.contains(&index) {
+                hashes[index] = bald_sha256::sha256(&after);
+            }
             if !self.unchanged(index, &before, &after) {
                 writes.push((index * PAGE, after));
             }
-            if hash != original[index] {
-                writes.push((image.slots_at + index * 32, Cow::Owned(hash.to_vec())));
+        }
+        // Adjacent slots share one allocation and write. A dense edit can
+        // change thousands of hashes; their 32-byte entries are one run.
+        let mut start = 0;
+        while start < hashes.len() {
+            if hashes[start] == original[start] {
+                start += 1;
+                continue;
             }
+            let mut end = start + 1;
+            while end < hashes.len() && hashes[end] != original[end] {
+                end += 1;
+            }
+            writes.push((
+                image.slots_at + start * 32,
+                Cow::Owned(hashes[start..end].as_flattened().to_vec()),
+            ));
+            start = end;
         }
         Some((writes, uuid))
     }
