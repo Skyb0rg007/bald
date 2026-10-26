@@ -1,6 +1,6 @@
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_binary_write::{write_u32_le as put_u32, write_u64_le as put_u64};
-use bald_input_cache_check::{blob_check, fields_check, table_check};
+use bald_input_cache_check::{blob_check, fields_check, key_check, table_check_seed};
 #[cfg(windows)]
 use bald_input_name::file_identity;
 #[cfg(unix)]
@@ -561,15 +561,15 @@ impl CacheEntryRecord {
 
     /// Checksum entry `index`'s regions of `data`, a whole cache image with
     /// its keys and every region written, into the entry's check fields.
-    pub fn seal_at(data: &mut [u8], index: usize) -> Option<()> {
+    pub fn seal_at(data: &mut [u8], index: usize, key_seed: Option<u32>) -> Option<()> {
         let DecodedCacheEntry {
             wire_offset,
             record,
         } = Self::decode_at(data, index)?;
         let region = |offset: usize, len: usize| data.get(offset..offset.checked_add(len)?);
         let keys = data.get(HEADER_LEN..ENTRIES_OFFSET)?;
-        let tables = table_check(
-            keys,
+        let tables = table_check_seed(
+            key_seed.unwrap_or_else(|| blob_check(keys)),
             [
                 region(
                     record.metadata_offset,
@@ -665,8 +665,8 @@ pub struct Loaded<'link> {
     pub generation: [u8; 16],
     pub code_root: [u8; 16],
     pub index: FxHashMap<&'link [u8], EntryView<'link>>,
-    /// The NH key material: cached confirm hashes are functions of it.
-    pub keys: &'link [u8],
+    /// Check of the copied keys installed in this link's name-hash context.
+    pub key_check: u32,
     /// Null-link header state from the previous link (see module docs).
     pub args_hash: u64,
     pub rename_args_hash: u64,
@@ -719,11 +719,11 @@ impl Loaded<'_> {
 
 impl EntryView<'_> {
     /// Whether the entry's derived tables are as written.
-    pub fn tables_intact(&self, keys: &[u8]) -> bool {
+    pub fn tables_intact(&self, key_seed: u32) -> bool {
         let as_bytes = bytemuck::cast_slice::<GsymMeta, u8>;
         self.table_check
-            == table_check(
-                keys,
+            == table_check_seed(
+                key_seed,
                 [
                     as_bytes(self.meta),
                     as_bytes(self.sig),
@@ -892,7 +892,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
         code_root: header.code_root,
         file: identity,
         index,
-        keys: data.get(HEADER_LEN..ENTRIES_OFFSET)?,
+        key_check: key_check(&keys),
         args_hash: header.args_hash,
         rename_args_hash: header.rename_args_hash,
         out_size: header.output.size,
