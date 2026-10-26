@@ -2,7 +2,7 @@
 //! provenance to every assignment or changing the ordinary input records.
 use crate::{CliScriptOrder, ImplicitScript, PositionalDefault, PositionalProvide, ProvidePhase};
 use anyhow::{Result, ensure};
-use bald_script_expr::{Assign, AssignId};
+use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 
 #[derive(Default)]
@@ -97,11 +97,19 @@ impl Capture {
             previous.map_or(0, |s| s.commands.len())
         };
         opening(
-            layout.value_refs().into_iter().map(<[u8]>::to_vec).chain(
-                assignments(layout)
-                    .filter(|a| a.provide)
-                    .map(|a| a.name.as_bytes().to_vec()),
-            ),
+            layout
+                .refs(|expr, found| {
+                    if !matches!(expr, Expr::Num(_) | Expr::Dot) {
+                        expr.value_refs(found);
+                    }
+                })
+                .into_iter()
+                .map(<[u8]>::to_vec)
+                .chain(
+                    assignments(layout)
+                        .filter(|a| a.provide)
+                        .map(|a| a.name.as_bytes().to_vec()),
+                ),
             command,
             ProvidePhase::AfterDefault,
             &mut self.defaults,
@@ -126,13 +134,15 @@ impl Capture {
         let pending = &source.assignments;
         if pending
             .iter()
-            .all(|assign| !assign.provide && matches!(assign.expr, bald_script_expr::Expr::Num(_)))
+            .all(|assign| !assign.provide && matches!(assign.expr, Expr::Num(_) | Expr::Dot))
         {
             return;
         }
         let mut refs = Vec::new();
         for assign in pending {
-            assign.expr.value_refs(&mut refs);
+            if !matches!(assign.expr, Expr::Num(_) | Expr::Dot) {
+                assign.expr.value_refs(&mut refs);
+            }
         }
         opening(
             refs.into_iter().map(<[u8]>::to_vec).chain(
