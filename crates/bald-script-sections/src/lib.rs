@@ -28,7 +28,6 @@ pub enum SortKind {
     /// `SORT_BY_INIT_PRIORITY(REVERSE(...))`: highest priority number first.
     ByInitPriorityReverse,
 }
-
 /// `SORT(*)(...)` and `REVERSE(*)(...)` order files before ordering their sections.
 /// Without one, sections sort across every file at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

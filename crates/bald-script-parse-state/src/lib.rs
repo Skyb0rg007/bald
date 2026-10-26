@@ -472,18 +472,18 @@ impl<'a> Parser<'a> {
         self.token(pattern_char, "a name")
     }
 
-    /// A word of an input section description, where GNU ld's lexer keeps
-    /// `:` in the name: `libm.a:mm.o(.text)` names an archive member.
     pub fn wild_word(&mut self) -> Result<String> {
         self.token(|b| pattern_char(b) || b == b':', "a name")
     }
 
+    pub fn wild_bytes(&mut self) -> Result<bald_script_name::Name> {
+        self.token_bytes(|b| pattern_char(b) || b == b':', "a name").map(Into::into)
+    }
     /// An expression-mode identifier (or the location counter, `.`).
     pub fn ident(&mut self) -> Result<String> {
         self.token(ident_char, "a symbol name")
     }
 
-    /// Probe assignment/trailer syntax without formatting errors for patterns.
     pub fn symbol_name(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(ident_char, "a symbol name")
             .map(Into::into)
