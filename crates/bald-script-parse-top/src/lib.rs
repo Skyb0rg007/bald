@@ -840,9 +840,12 @@ fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     acc.include_implicit_regions(parser.st);
     parser.expect("(")?;
-    let alias = parser.word_bytes()?;
+    if !parser.st.lld && parser.peek() != Some(b'"') {
+        return Err("GNU REGION_ALIAS requires a quoted alias name".into());
+    }
+    let alias = parser.script_name_bytes()?;
     parser.expect(",")?;
-    let target = parser.word_bytes()?;
+    let target = parser.script_name_bytes()?;
     parser.expect(")")?;
     parser.eat(";");
     acc.region_alias(alias.clone(), target)?;

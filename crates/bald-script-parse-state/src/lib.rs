@@ -657,6 +657,9 @@ impl<'a> Parser<'a> {
     }
 
     pub fn section_bytes(&mut self) -> Result<bald_script_name::Name> {
+        if !self.st.lld && matches!(self.peek(), Some(b',' | b':' | b'=')) {
+            return Err("expected a GNU script name before punctuation".into());
+        }
         self.token_bytes(
             |b| pattern_char(b) || matches!(b, b',' | b'=' | b':'),
             "a section name",
@@ -670,6 +673,20 @@ impl<'a> Parser<'a> {
     pub fn word_bytes(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(pattern_char, "a name").map(Into::into)
     }
+    /// LLD keeps colon/equals in names, but comma is a separate token.
+    pub fn script_name_bytes(&mut self) -> Result<bald_script_name::Name> {
+        if !self.st.lld {
+            return self.section_bytes();
+        }
+        if self.eat(",") {
+            return Ok(",".into());
+        }
+        self.token_bytes(
+            |byte| pattern_char(byte) || matches!(byte, b':' | b'='),
+            "a script name",
+        )
+        .map(Into::into)
+    }
     /// GNU unquotes declarations; LLD keeps the declaration token's quotes.
     pub fn declaration_name(&mut self) -> Result<bald_script_name::Name> {
         if !self.st.lld {
@@ -678,13 +695,12 @@ impl<'a> Parser<'a> {
         self.skip_ws();
         let start = self.pos;
         let quoted = self.src.get(start) == Some(&b'"');
-        let name = self.token_bytes(pattern_char, "a declaration name")?;
+        let name = self.script_name_bytes()?;
         Ok(if self.st.lld && quoted {
-            &self.src[start..self.pos]
+            self.src[start..self.pos].into()
         } else {
             name
-        }
-        .into())
+        })
     }
     /// Probe an unquoted keyword without allocating a temporary name.
     pub fn unquoted_word_is(&mut self, word: &str) -> bool {
