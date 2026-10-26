@@ -410,7 +410,7 @@ pub(super) fn run<'a>(
     let compare_metadata = request.mode.reused
         && request.mode.compare_reused
         && request.inputs.reuse.is_none()
-        && output_len >= 1 << 30
+        && (output_len >= 1 << 30 || rayon::current_num_threads() == 16)
         && matches!(rayon::current_num_threads(), 8 | 16);
     let merge = MergeWriter {
         groups: request.inputs.layout.merge_writes.groups(),
