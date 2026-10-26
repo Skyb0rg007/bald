@@ -230,6 +230,8 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                     .find_map(|candidate| probe(input_context, candidate).ok())
                     .unwrap_or(pending.path);
                 let mode = pending.mode;
+                input_context
+                    .check_not_output(&pending.registration.to_string_lossy(), &resolved)?;
                 expand_path(
                     ExpansionPath {
                         path: retain_file_path(input_context.storage(), resolved),
