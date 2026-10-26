@@ -509,7 +509,7 @@ impl<'a> TopParser for Parser<'a> {
             }
             if self.peek() == Some(b':') {
                 self.pos += 1;
-                sec.phdrs.push(self.word()?);
+                sec.phdrs.push(self.word_bytes()?);
                 continue;
             }
             break;
@@ -641,7 +641,7 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
         } else if p.eat("=") {
             sec.fill = Some(p.fill_value_for(true)?);
         } else if p.eat(":") {
-            sec.phdrs.push(p.word()?);
+            sec.phdrs.push(p.word_bytes()?);
         } else {
             let save = p.pos;
             match p.optional_ident()? {

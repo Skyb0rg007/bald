@@ -76,7 +76,7 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
         if parser.eat(";") {
             continue;
         }
-        let name = parser.word()?;
+        let name = parser.declaration_name()?;
         let p_type = if parser.st.lld {
             let name = parser.word()?;
             phdr_type(&name).ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?
