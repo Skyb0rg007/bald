@@ -16,9 +16,13 @@ ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--bald', required=True, type=Path)
 ap.add_argument('--output', type=Path)
 ap.add_argument('--elf32', action='store_true', help='Decode symbols instead of executing IA32 outputs')
+ap.add_argument('--partial', action='store_true')
+ap.add_argument('--shared', action='store_true')
+ap.add_argument('--positional', action='store_true')
 a = ap.parse_args()
 report = []
-link_flags = ['-m', 'elf_i386'] if a.elf32 else []
+link_flags = (['-m', 'elf_i386'] if a.elf32 else []) + (['-r'] if a.partial else []) + (['-shared'] if a.shared else [])
+script_flags = ['layout.ld'] if a.positional else ['-T', 'layout.ld']
 compile_flags = ['-target', 'i386-linux-gnu'] if a.elf32 else []
 
 def assembly_for_target(text):
@@ -28,7 +32,7 @@ def assembly_for_target(text):
     return text
 
 def execution(path, cwd):
-    return None if a.elf32 else run([path], cwd).returncode
+    return None if a.elf32 or a.partial or a.shared else run([path], cwd).returncode
 
 def run(argv, cwd, cache='off'):
     return subprocess.run(list(map(str, argv)), cwd=cwd, capture_output=True, timeout=30,
@@ -87,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                 for side, linker in [('reference', reference), ('candidate', work / ('ld' if dialect == 'gnu' else 'ld.lld'))]:
                     out = work / side
                     out.unlink(missing_ok=True)
-                    p = run([linker, *link_flags, '-T', 'layout.ld', 'entry.o', '-o', out], work)
+                    p = run([linker, *link_flags, *script_flags, 'entry.o', '-o', out], work)
                     record = {'ok': p.returncode == 0}
                     if p.returncode == 0:
                         record.update(exit=execution(out, work), symbols=symbols(out), sections=sections(out))
@@ -108,10 +112,10 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                 out = work / mode
                 if mode == 'fresh':
                     out.unlink(missing_ok=True)
-                p = run([linker, *link_flags, '--incremental', '-T', 'layout.ld', 'entry.o', '-o', out], work,
+                p = run([linker, *link_flags, '--incremental', *script_flags, 'entry.o', '-o', out], work,
                         work / 'cache' if mode == 'warm' else 'off')
                 assert p.returncode == 0, (dialect, mode, p.stderr)
-                assert execution(out, work) == (None if a.elf32 else 7)
+                assert execution(out, work) == (None if a.elf32 or a.partial or a.shared else 7)
             assert (work / 'warm').read_bytes() == (work / 'fresh').read_bytes(), (dialect, overlay)
 print(f'{len(report)} reference/native pairs and 8 retained/fresh edits passed')
 if a.output:
