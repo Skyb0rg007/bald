@@ -116,19 +116,45 @@ pub fn copy(source: &File, path: &Path, executable: bool) -> io::Result<Option<R
     }
 }
 
+fn fresh(path: &Path, executable: bool) -> io::Result<Ready> {
+    let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
+    let mut options = File::options();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(bald_output_stage::output_mode(executable));
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
+    let file = options.open(path)?;
+    bald_output_stage::cleanup::remember(path);
+    let ready = Ready {
+        file: Some(file),
+        path: path.to_owned(),
+        _staging: None,
+    };
+    drop(change);
+    Ok(ready)
+}
+
 pub struct Pending(Option<std::sync::mpsc::Receiver<io::Result<Option<Ready>>>>);
 
 impl Pending {
     pub fn start(
-        source: &File,
+        source: Option<&File>,
         path: PathBuf,
         executable: bool,
         staging: bald_output_stage::staging::Staging,
     ) -> io::Result<Self> {
-        let source = source.try_clone()?;
+        let source = source.map(File::try_clone).transpose()?;
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         rayon::spawn(move || {
-            let result = copy(&source, &path, executable).map(|ready| {
+            let result = match source {
+                Some(source) => copy(&source, &path, executable),
+                None => fresh(&path, executable).map(Some),
+            }
+            .map(|ready| {
                 ready.map(|mut ready| {
                     // Keep the working name claimed until this copy is adopted or
                     // deleted, even when the original transaction drops first.
