@@ -13,5 +13,8 @@ bald-script-early = { path = "../bald-script-early" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-error = { path = "../bald-error" }
 
+[dev-dependencies]
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+
 [lints]
 workspace = true
