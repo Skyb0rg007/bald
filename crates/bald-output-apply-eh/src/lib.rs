@@ -416,6 +416,8 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
     // A section's records are consecutive: sort its relocations (rarely
     // needed) once for all of them.
     let mut section_relas: Option<(InputSectionId, SectionRelocations<'_>)> = None;
+    let mut next_rela = 0;
+    let mut previous_rela_end = None;
     for frag in frags {
         let obj = &files[frag.section.file().index()];
         if section_relas
@@ -429,6 +431,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
                 SectionRelocations::Borrowed(obj.relas_for(shndx)?)
             };
             section_relas = Some((frag.section, relas));
+            previous_rela_end = None;
         }
         let relas = section_relas
             .as_ref()
@@ -447,7 +450,25 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
         let out = &mut *run;
 
         let values = &layout.values[frag.section.file().index()];
-        let fragment_relas = bald_eh_frame::relas_for_frag(&relas, frag);
+        let start = u64::from(frag.in_off);
+        let end = start + u64::from(frag.len);
+        if previous_rela_end != Some(start) {
+            // A run can begin midway through a section, or skip discarded
+            // FDEs. Search the suffix for forward gaps; a backward record or
+            // new section starts over, preserving arbitrary record order.
+            let from = if previous_rela_end.is_some_and(|previous| previous < start) {
+                next_rela
+            } else {
+                0
+            };
+            next_rela = from + relas.slice(from..).partition_point(|r| r.r_offset < start);
+        }
+        let first_rela = next_rela;
+        while next_rela < relas.len() && relas.at(next_rela).r_offset < end {
+            next_rela += 1;
+        }
+        previous_rela_end = Some(end);
+        let fragment_relas = relas.slice(first_rela..next_rela);
         for rela in fragment_relas {
             // A relocatable link neutralizes references from discarded
             // COMDAT copies with type zero, NONE on every supported ELF
