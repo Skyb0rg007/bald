@@ -1321,6 +1321,7 @@ dependencies = [
  "bald-resolve-extract",
  "bald-resolve-types",
  "bald-script-name",
+ "bald-script-targets",
  "bytemuck",
  "rustc-hash",
 ]
@@ -2838,9 +2839,13 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-ar",
+ "bald-args-common",
+ "bald-elf-types",
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-storage",
+ "bald-script-targets",
+ "bald-script-types",
  "rustc-hash",
  "tempfile",
 ]
@@ -2863,6 +2868,7 @@ dependencies = [
  "bald-memory-advice",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-script-targets",
  "bald-script-text",
  "bald-special-output",
  "libc",

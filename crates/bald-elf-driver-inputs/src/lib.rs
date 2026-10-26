@@ -512,6 +512,20 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     args: &bald_args_elf::LinkArgs<'_, 'arg>,
     known_lengths: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
+    input_context.script_format.configure(
+        args.elf
+            .script
+            .script_targets
+            .first()
+            .map(String::as_str)
+            .or_else(|| {
+                args.elf
+                    .optimization
+                    .emulation
+                    .map(bald_script_targets::canonical_format)
+            }),
+        args.elf.optimization.big_endian,
+    );
     let (inputs, lib_dirs) = (&args.common.inputs, &args.common.lib_dirs);
     // LLD's -static is positional, just like -Bstatic. Keep the leading
     // switch separately for plugin policy and GNU's static-output selection.

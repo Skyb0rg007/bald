@@ -1,6 +1,46 @@
 //! Complete script target identities; no substring-based machine recognition.
 use bald_elf_types::Arch;
 
+/// Per-link settings used only when GNU searches a format-bearing input script.
+#[derive(Default)]
+pub struct InputFormatPolicy(std::sync::OnceLock<(Option<String>, Option<bool>)>);
+impl InputFormatPolicy {
+    pub fn configure(&self, format: Option<&str>, big_endian: Option<bool>) {
+        let _ = self.0.set((format.map(str::to_owned), big_endian));
+    }
+    pub fn get(&self) -> (Option<&str>, Option<bool>) {
+        self.0
+            .get()
+            .map_or((None, None), |(format, big)| (format.as_deref(), *big))
+    }
+}
+
+/// Canonical BFD spelling used by GNU's searched input-script compatibility test.
+pub fn canonical_format(arch: Arch) -> &'static str {
+    match arch {
+        Arch::X86_64 => "elf64-x86-64",
+        Arch::X86 => "elf32-i386",
+        Arch::Aarch64 => "elf64-littleaarch64",
+        Arch::Aarch64Be => "elf64-bigaarch64",
+        Arch::Arm => "elf32-littlearm",
+        Arch::ArmBe => "elf32-bigarm",
+        Arch::Riscv64 => "elf64-littleriscv",
+        Arch::Riscv64Be => "elf64-bigriscv",
+        Arch::Riscv32 => "elf32-littleriscv",
+        Arch::Riscv32Be => "elf32-bigriscv",
+        Arch::LoongArch64 => "elf64-loongarch",
+        Arch::LoongArch32 => "elf32-loongarch",
+        Arch::Ppc64 => "elf64-powerpcle",
+        Arch::Ppc64V1 | Arch::Ppc64Be => "elf64-powerpc",
+        Arch::Ppc32 => "elf32-powerpc",
+        Arch::S390x => "elf64-s390",
+        Arch::Sparc64 => "elf64-sparc",
+        Arch::M68k => "elf32-m68k",
+        Arch::Sh4 => "elf32-shl",
+        Arch::Sh4Be => "elf32-shbig-linux",
+    }
+}
+
 /// Three-name OUTPUT_FORMAT uses the default unless -EB/-EL was supplied.
 /// Input endianness alone does not select an alternate.
 pub fn select_format(want: &str, big_endian: Option<bool>) -> &str {

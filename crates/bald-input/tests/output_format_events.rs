@@ -25,6 +25,10 @@ fn targets(program: &str, options: &[String]) -> anyhow::Result<Vec<String>> {
     args.elf.linking.ld_lld = lld;
     let storage = LinkStorage::new();
     let context = InputContext::new(&storage, Default::default(), false, false, None).with_lld(lld);
+    context.script_format.configure(
+        args.elf.script.script_targets.first().map(String::as_str),
+        args.elf.optimization.big_endian,
+    );
     let mut expanded = if lld {
         expand_inputs_with_format_events(
             &context,
@@ -166,4 +170,49 @@ fn ignored_later_formats_preserve_byte_names_and_selected_endian_alternatives() 
             ["elf64-little"]
         );
     }
+}
+
+#[test]
+fn gnu_input_script_formats_are_compatibility_constraints() {
+    let dir = tempfile::tempdir().unwrap();
+    let inner = dir.path().join("inner.ld");
+    let outer = dir.path().join("outer.ld");
+    std::fs::write(&outer, format!("INPUT(\"{}\")", inner.display())).unwrap();
+    for body in [
+        "OUTPUT_FORMAT(garbage)",
+        "OUTPUT_FORMAT(elf64-x86-64) OUTPUT_FORMAT(garbage)",
+        "OUTPUT_FORMAT(elf32-i386)",
+        "OUTPUT_FORMAT(elf64-little)",
+    ] {
+        std::fs::write(&inner, body).unwrap();
+        for explicit in [false, true] {
+            let mut options = Vec::new();
+            if explicit {
+                options.push("-T".to_owned());
+            }
+            options.push(outer.to_str().unwrap().to_owned());
+            assert!(
+                targets("ld", &options).is_err(),
+                "{body} explicit={explicit}"
+            );
+        }
+        assert!(targets("ld", &[inner.to_str().unwrap().to_owned()]).is_ok());
+    }
+}
+
+#[test]
+fn searched_format_alternatives_use_final_endian_flags_and_explicit_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let inner = dir.path().join("inner.ld");
+    let outer = dir.path().join("outer.ld");
+    let input = format!("INPUT(\"{}\")", inner.display());
+    std::fs::write(&outer, &input).unwrap();
+    std::fs::write(&inner, "OUTPUT_FORMAT(garbage , garbage , elf64-x86-64)").unwrap();
+    let path = outer.to_str().unwrap().to_owned();
+    assert!(targets("ld", &["-T".to_owned(), path.clone()]).is_err());
+    assert!(targets("ld", &["-EL".to_owned(), "-T".to_owned(), path.clone()]).is_ok());
+    assert!(targets("ld", &["-EB".to_owned(), "-T".to_owned(), path.clone()]).is_err());
+    std::fs::write(&outer, format!("OUTPUT_FORMAT(elf64-little) {input}")).unwrap();
+    std::fs::write(&inner, "OUTPUT_FORMAT(elf64-little)").unwrap();
+    assert!(targets("ld", &["-T".to_owned(), path]).is_ok());
 }

@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use bald_input_libsearch::{LibrarySearch, Target, probe};
+use bald_input_libsearch::{LibrarySearch, library_target, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::{MemberScan, is_bitcode, scan_member_retained};
@@ -174,6 +174,8 @@ struct ExpansionContext<'work, 'link> {
     libraries: &'work LibrarySearch<'work>,
     static_mode: bool,
     prefer_known_len: bool,
+    source_inputs: &'work [Input<'link>],
+    format_fallback: &'work std::sync::OnceLock<String>,
     dependency_group: (usize, usize),
 }
 
@@ -190,7 +192,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     let mut ranks = bald_input_rank::scan_ranks(inputs, after.unwrap_or(0));
 
     let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
+    let format_fallback = std::sync::OnceLock::new();
     let context = ExpansionContext {
+        source_inputs: inputs,
+        format_fallback: &format_fallback,
         input: input_context,
         libraries: &libraries,
         static_mode,
@@ -329,25 +334,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         units: out,
         object_bytes: object_bytes.saturating_sub(removed),
         scripts,
-    })
-}
-/// The target `-l` libraries must suit: the first directly named ELF
-/// file's. Searches without one take whatever they find.
-fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Option<Target> {
-    if !inputs
-        .iter()
-        .any(|input| matches!(input.kind, InputKind::Lib(_)))
-    {
-        return None;
-    }
-    inputs.iter().find_map(|input| {
-        let InputKind::File(path) = &input.kind else {
-            return None;
-        };
-        let mut head = [0u8; 20];
-        let mut file = std::fs::File::open(input_context.resolve(Path::new(&**path))).ok()?;
-        std::io::Read::read_exact(&mut file, &mut head).ok()?;
-        Target::of(&head)
     })
 }
 /// Result of expanding one path: almost always a single unit (an object), so
@@ -731,6 +717,15 @@ fn expand_input_script<'link>(
     else {
         bail!("{}: unrecognized file type", path.as_path().display());
     };
+    if !input.script_applied && (depth != 0 || checks_entries || input.dso_name.is_some()) {
+        bald_input_libsearch::check_input_format(
+            &script,
+            context.input,
+            context.source_inputs,
+            context.format_fallback,
+        )
+        .with_context(|| format!("{}: incompatible input script", path.as_path().display()))?;
+    }
     // LLD walks INPUT scripts before later OUTPUT directives. Keep this
     // directive separate from the script's already-applied layout options.
     let mut output = context.input.lld().then(|| script.output.take()).flatten();

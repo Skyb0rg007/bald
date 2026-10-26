@@ -37,6 +37,7 @@ fn load_shard(key: &impl std::hash::Hash) -> usize {
 pub struct InputContext<'a> {
     lld: bool,
     script_pages: Option<Box<(Option<u64>, Option<u64>)>>,
+    pub script_format: bald_script_targets::InputFormatPolicy,
     storage: &'a LinkStorage,
     cache: cache::CacheRecorder<'a>,
     dependencies: bald_input_cache_notes::dependencies::Ledger,
@@ -78,6 +79,7 @@ impl<'a> InputContext<'a> {
         Self {
             lld: false,
             script_pages: None,
+            script_format: bald_script_targets::InputFormatPolicy::default(),
             storage,
             cache,
             dependencies: bald_input_cache_notes::dependencies::Ledger::new(record_dependencies),
@@ -184,10 +186,7 @@ impl<'a> InputContext<'a> {
         self
     }
     pub fn script_pages(&self) -> (Option<u64>, Option<u64>) {
-        self.script_pages
-            .as_deref()
-            .copied()
-            .unwrap_or((None, None))
+        self.script_pages.as_deref().map_or((None, None), |p| *p)
     }
     pub fn lld(&self) -> bool {
         self.lld

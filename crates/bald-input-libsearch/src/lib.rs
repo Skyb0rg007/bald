@@ -13,6 +13,7 @@
 //! is read.
 
 use anyhow::{Result, bail};
+use bald_args_common::{Input, InputKind};
 use bald_input_cache_state as cache;
 use bald_input_load::InputContext;
 use rustc_hash::FxHashSet;
@@ -225,6 +226,87 @@ impl<'a> LibrarySearch<'a> {
             if self.dirs.len() == 1 { "y" } else { "ies" }
         );
     }
+}
+
+/// The target `-l` libraries must suit: the first directly named ELF
+/// file's. Searches without one take whatever they find.
+pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Option<Target> {
+    if !inputs
+        .iter()
+        .any(|input| matches!(input.kind, InputKind::Lib(_)))
+    {
+        return None;
+    }
+    inputs.iter().find_map(|input| {
+        let InputKind::File(path) = &input.kind else {
+            return None;
+        };
+        let mut head = [0u8; 20];
+        let mut file = std::fs::File::open(input_context.resolve(Path::new(&**path))).ok()?;
+        std::io::Read::read_exact(&mut file, &mut head).ok()?;
+        Target::of(&head)
+    })
+}
+
+/// A searched GNU input script must name the current target in every format
+/// declaration. Top-level positional files retain their separate no-op policy.
+pub fn check_input_format(
+    script: &bald_script_types::Script,
+    context: &bald_input_load::InputContext<'_>,
+    inputs: &[bald_args_common::Input<'_>],
+    inferred: &std::sync::OnceLock<String>,
+) -> Result<()> {
+    if context.lld() || script.output_formats.is_empty() {
+        return Ok(());
+    }
+    let (explicit, big) = context.script_format.get();
+    let target = explicit.unwrap_or_else(|| inferred.get_or_init(|| infer_format(context, inputs)));
+    for event in &script.output_formats {
+        let name = event
+            .format
+            .selected_text(big)
+            .map_err(|error| error.into_anyhow())?;
+        anyhow::ensure!(
+            name == target,
+            "OUTPUT_FORMAT {name:?} is incompatible with input target {target:?}"
+        );
+    }
+    Ok(())
+}
+
+#[cold]
+fn infer_format(
+    context: &bald_input_load::InputContext<'_>,
+    inputs: &[bald_args_common::Input<'_>],
+) -> String {
+    use bald_args_common::InputKind;
+    use std::io::Read;
+    let arch = inputs
+        .iter()
+        .find_map(|input| {
+            let path = match &input.kind {
+                InputKind::File(path) => std::path::Path::new(&**path),
+                InputKind::NativeFile(path) => path,
+                _ => return None,
+            };
+            let mut head = [0u8; 20];
+            std::fs::File::open(context.resolve(path))
+                .ok()?
+                .read_exact(&mut head)
+                .ok()?;
+            if !head.starts_with(b"\x7fELF") {
+                return None;
+            }
+            let big = head[5] == 2;
+            let machine = if big {
+                u16::from_be_bytes([head[18], head[19]])
+            } else {
+                u16::from_le_bytes([head[18], head[19]])
+            };
+            bald_elf_types::Arch::from_ident(machine, head[4] == 1, big)
+        })
+        .unwrap_or(bald_elf_types::Arch::X86_64);
+    bald_script_targets::canonical_format(arch).to_owned()
 }
 
 #[cfg(test)]
