@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bench_host import assert_no_compilers, assert_output_space
+from bench_host import assert_no_compilers, assert_output_space, assert_quiet_host
 from bench_env import controlled_environment
 from bench_exec import run
 from bench_stats import balanced_pair_orders, paired_ratio
@@ -88,6 +88,7 @@ def main():
     configuration = vars(a) | {
         "runtime_library_dir": [str(path) for path in a.runtime_library_dir],
         "gc_sections_default": False,
+        "quiet_host": {"max_busy_cores": 1.0, "timeout_seconds": 30.0, "on_timeout": "abort"},
     }
     report = {
         "purpose": "development diagnostic; not scorecard or rival qualification",
@@ -214,12 +215,14 @@ def main():
                             if fs == "ext4":
                                 pending = max(output_bytes.values(), default=0) if mode == "fresh" else 0
                                 assert_output_space(root, pending_bytes=pending)
+                            busy_before = assert_quiet_host()
                             assert_no_compilers()
                             ms, code, drained, err = run(
                                 commands[arm], cwd=cwd, environment=env, timeout=300
                             )
                             samples.append({"arm": arm, "round": idx - 1, "ms": ms,
-                                            "output_existed_before": existed})
+                                            "output_existed_before": existed,
+                                            "busy_cores_before": busy_before})
                             observed = (out.stat().st_dev, out.stat().st_ino) if out.exists() else None
                             report["incomplete_cell"] = {
                                 "key": key, "samples": samples, "orders": orders,
