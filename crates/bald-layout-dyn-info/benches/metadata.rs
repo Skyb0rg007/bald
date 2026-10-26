@@ -28,6 +28,7 @@ fn build(
         dso_name_globals: &[],
         outsecs: &mut OutSecs::default(),
         options: DynInfoOptions {
+            script: None,
             arch: Arch::X86_64,
             lld: false,
             shared: false,

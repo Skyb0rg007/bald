@@ -3884,6 +3884,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -4436,6 +4437,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-relink-reuse",
  "bald-resolve-types",
+ "bald-script-decls",
  "bald-script-early",
  "bald-script-expr",
  "bald-script-memory",

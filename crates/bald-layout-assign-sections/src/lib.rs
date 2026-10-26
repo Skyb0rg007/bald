@@ -30,7 +30,6 @@ use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 use rustc_hash::{FxHashMap, FxHashSet};
-/// Section address policy.
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
@@ -552,7 +551,6 @@ pub fn prepare<'link>(
         eh_hdr_sec,
         got_sec,
     } = shape;
-    // Plan relocation sections before ordering assigns their file offsets.
     let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
         opts.emit_relocs,
         arch,
@@ -650,11 +648,16 @@ pub fn prepare<'link>(
         .spare_program_headers
         .checked_add(fixed_extra_phdrs)
         .context("program-header count overflows")?;
-    // Replacing scripts need this count before the final LOAD count is known.
     validate_elf_program_header_count(extra_phdrs)?;
-    // Capture references as (section, offset), so their values follow each layout.
     let mut script_objsyms =
         bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
+    if let Some(dynamic) = &dyn_info {
+        for name in &dynamic.metadata.script_dso_definitions {
+            script_objsyms
+                .entry(name.clone())
+                .or_insert(ObjSym::DefinedOnly);
+        }
+    }
     if opts.script.is_some() && (got_sec.is_some() || dyn_info.is_some()) {
         let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
             dyn_info
@@ -773,8 +776,7 @@ pub fn prepare<'link>(
         opts.spare_program_headers + ordered.as_ref().map_or(0, |o| o.unused_phdrs)
     };
     validate_elf_program_header_count(phnum)?;
-    // --- Assign addresses. The ELF and program headers live at the start of
-    // the first segment so the kernel maps them along with the first page.
+    // Map the ELF and program headers in the first segment with its first page.
     let headers_size = match &script_plan {
         Some(p) => p.headers_size,
         None => ehdr_size(arch) + phnum * phdr_size(arch),
@@ -852,9 +854,7 @@ pub fn prepare<'link>(
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
     }
-    // Diagnose overlapping allocated sections here, before the writer would
-    // report an internal overlap without section names. As in GNU ld,
-    // --no-check-sections disables this validation.
+    // Diagnose named section overlaps before writing, unless --no-check-sections.
     validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
     validate_tls_adjacent(&outsecs, &order)?;
     let got_addr = got_sec

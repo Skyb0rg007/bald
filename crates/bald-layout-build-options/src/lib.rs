@@ -168,6 +168,7 @@ where
             lld: opts.dynamic.lld_exports,
         },
         info: bald_layout_dyn_info::DynInfoOptions {
+            script: opts.script.sections,
             arch: opts.target.arch,
             lld: opts.dynamic.lld_exports,
             shared: opts.image.shared,
