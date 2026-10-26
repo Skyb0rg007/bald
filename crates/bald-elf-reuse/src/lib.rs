@@ -122,7 +122,7 @@ impl Reuse {
         // These architectures consume section-local bytes and explicit symbol,
         // GOT, TLS and dynamic bindings. Merge fragments and instruction-deletion
         // streams use the scoped section and placement proof below.
-        let scope = scope::Scope::new(layout, resolution, job)?;
+        let mut scope = scope::Scope::new(layout, resolution, job)?;
         let simple = matches!(layout.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be)
             && scope
                 .sections
@@ -146,6 +146,7 @@ impl Reuse {
             });
         key.word(u64::from(simple));
         if !simple {
+            scope.complete(layout, resolution, job)?;
             key.bytes(&state::key(layout, resolution, &scope));
             return Some(key.finish());
         }
