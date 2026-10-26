@@ -19,6 +19,9 @@ impl Env for Context {
     fn symbol(&self, _: &[u8]) -> Option<u64> {
         Some(self.base)
     }
+    fn symbol_from_dot(&self, name: &[u8]) -> bool {
+        name == b"dot_alias"
+    }
     fn symbol_section(&self, _: &[u8]) -> Option<SectionRef> {
         Some(".text".into())
     }
@@ -154,6 +157,27 @@ fn lld_dot_origin_survives_arithmetic_alignment_and_selected_branches() {
         assert_eq!(
             eval_in(&expression, &env, Some(".text")).unwrap(),
             (0x400000, SymbolSection::Section(".text".into()))
+        );
+    }
+}
+
+#[test]
+fn lld_aliases_preserve_dot_origin_without_changing_their_address_or_section() {
+    let env = Context {
+        lld: true,
+        base: 0x400000,
+    };
+    for expression in [
+        Expr::Sym("dot_alias".into()),
+        Expr::Bin(
+            BinOp::Add,
+            Box::new(Expr::Sym("dot_alias".into())),
+            Box::new(Expr::Num(0)),
+        ),
+    ] {
+        assert_eq!(
+            eval_in(&expression, &env, Some(".text")).unwrap(),
+            (0x400000, SymbolSection::BodyDot(".text".into()))
         );
     }
 }

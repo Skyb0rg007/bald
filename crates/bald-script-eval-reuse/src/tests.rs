@@ -19,6 +19,9 @@ impl Env for Environment {
     fn dot(&self) -> u64 {
         0
     }
+    fn symbol_from_dot(&self, _: &[u8]) -> bool {
+        self.version.get() & 1 != 0
+    }
     fn dot_section(&self) -> Option<SectionRef> {
         Some(SectionRef::Output(self.version.get() as u32))
     }
@@ -436,4 +439,29 @@ fn independent_region_fields_are_forwarded_and_validated_separately() {
             }
         }
     }
+}
+
+#[test]
+fn alias_origin_is_a_retained_dependency_even_at_the_same_address() {
+    let env = Environment {
+        lld: Cell::new(true),
+        page: Cell::new(4096),
+        relro: Cell::new(None),
+        version: Cell::new(0),
+    };
+    let trace = Trace {
+        env: &env,
+        reads: RefCell::default(),
+        effects: RefCell::default(),
+        reusable: Cell::new(true),
+    };
+    assert!(!trace.symbol_from_dot(b"alias"));
+    let record = Record {
+        reads: trace.reads.into_inner(),
+        effects: trace.effects.into_inner(),
+        result: (0, SymbolSection::Absolute),
+    };
+    assert!(validate(&record, &env));
+    env.version.set(1);
+    assert!(!validate(&record, &env));
 }

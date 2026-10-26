@@ -41,6 +41,9 @@ obj: .long 7
         # Relative provenance remains .data even outside that section; the
         # absolute value inside .data remains unrestricted.
         'target = obj + 0x1000;', 'target = ABSOLUTE(ADDR(.data));',
+        'target = . + 0;', 'target = 0 + .;', 'target = ALIGN(., 1);',
+        'target = 1 ? . : obj;', 'target = 0 ? . : obj;',
+        'dot_alias = .; target = dot_alias;',
     ]
     for mode in ['gnu', 'lld']:
         for route in ['direct', 'include', 'positional']:

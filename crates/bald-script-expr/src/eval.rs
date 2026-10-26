@@ -240,7 +240,11 @@ impl<'a> Evaluator<'a> {
                         } else {
                             value.wrapping_sub(self.vma(&section))
                         },
-                        base: Base::Section(section),
+                        base: if self.lld && env.symbol_from_dot(name) {
+                            Base::DotSection(section)
+                        } else {
+                            Base::Section(section)
+                        },
                     },
                     None => self.number(value),
                 },
