@@ -661,9 +661,10 @@ fn expand_input_script<'link>(
             .chain(context.libraries.dirs().iter().map(|dir| dir.join(name)))
             .find_map(|candidate| probe(context.input, candidate).ok())
             .unwrap_or_else(|| PathBuf::from(name));
-        included
-            .borrow_mut()
-            .insert(name.to_path_buf(), found.clone());
+        included.borrow_mut().insert(
+            name.to_path_buf(),
+            std::sync::Arc::<Path>::from(found.as_path()),
+        );
         let text = mmap_input(context.input, &found)
             .map(|data| data.to_vec())
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
@@ -770,7 +771,7 @@ fn expand_input_script<'link>(
                     .include
                     .as_ref()
                     .filter(|_| context.input.lld())
-                    .and_then(|name| included.borrow().get(name).cloned());
+                    .and_then(|name| included.borrow().get(name.as_ref()).cloned());
                 let parent = if let Some(included) = &included {
                     included.parent().unwrap_or(Path::new(""))
                 } else if registered.get(index) == Some(&true) {

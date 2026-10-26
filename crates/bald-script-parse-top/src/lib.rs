@@ -202,9 +202,10 @@ impl<'a> TopParser for Parser<'a> {
                     .at_if_missing(sub.pos)
                     .context(format_args!("in {}", path.display()))
             });
+        let source = std::sync::Arc::<std::path::Path>::from(path);
         for input in &mut acc.script.inputs[first..] {
             if input.include.is_none() {
-                input.include = Some(path.to_path_buf());
+                input.include = Some(source.clone());
             }
         }
         self.st.include_depth -= 1;

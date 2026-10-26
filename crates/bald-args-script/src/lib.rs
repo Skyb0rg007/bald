@@ -162,7 +162,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let replay = std::cell::RefCell::new(Vec::<Vec<u8>>::new().into_iter());
     let texts = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
     let included_files =
-        std::cell::RefCell::new(std::collections::BTreeMap::<PathBuf, PathBuf>::new());
+        std::cell::RefCell::new(std::collections::BTreeMap::<PathBuf, std::sync::Arc<Path>>::new());
     let include_hash = std::cell::Cell::new(*state.aux_hash);
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         if let Some(text) = replay.borrow_mut().next() {
@@ -179,7 +179,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         };
         included_files
             .borrow_mut()
-            .insert(name.to_path_buf(), found.clone());
+            .insert(name.to_path_buf(), std::sync::Arc::from(found.as_path()));
         let bytes = std::fs::read(chroot(root, &found))
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
@@ -209,9 +209,12 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
-    state
-        .aux_files
-        .extend(included_files.borrow().values().cloned());
+    state.aux_files.extend(
+        included_files
+            .borrow()
+            .values()
+            .map(|path| path.to_path_buf()),
+    );
     *state.aux_hash = include_hash.get();
     let inserting = |sections: &bald_script_sections::Sections| {
         sections
@@ -301,7 +304,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         (true, false) => {
             for input in &mut script.inputs {
                 if let Some(name) = &input.include {
-                    input.include = included_files.borrow().get(name).cloned();
+                    input.include = included_files.borrow().get(name.as_ref()).cloned();
                 }
             }
             ScriptInputs::Entries(script.inputs, path.to_owned())
