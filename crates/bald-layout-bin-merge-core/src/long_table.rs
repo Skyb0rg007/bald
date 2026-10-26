@@ -2,13 +2,12 @@
 use std::marker::PhantomData;
 
 /// One distinct fragment. Equal 128-bit hashes and lengths identify equal
-/// bytes, so a probe reads only this slot, never either fragment's bytes:
-/// on giant debug links those cold reads bounded the pass. A cache-line
-/// aligned 32-byte slot never straddles two lines.
+/// bytes, so a probe never reads either fragment's bytes. Occupancy lives in
+/// a separate bitmap: retaining the fragment pointer only as an empty-slot
+/// marker cost eight bytes per slot without contributing to its identity.
 #[derive(Clone, Copy)]
-#[repr(C, align(32))]
+#[repr(C)]
 struct Slot {
-    pointer: *const u8,
     hash: u64,
     hash2: u64,
     len: u32,
@@ -16,15 +15,17 @@ struct Slot {
 }
 
 const EMPTY: Slot = Slot {
-    pointer: std::ptr::null(),
     hash: 0,
     hash2: 0,
     len: 0,
     out: 0,
 };
 
+const _: [(); 24] = [(); std::mem::size_of::<Slot>()];
+
 pub struct Table<'link> {
     slots: Vec<Slot>,
+    occupied: Vec<u64>,
     used: usize,
     lifetime: PhantomData<&'link [u8]>,
 }
@@ -34,6 +35,7 @@ impl<'link> Table<'link> {
         let buckets = entries.saturating_mul(2).max(16).next_power_of_two();
         Self {
             slots: vec![EMPTY; buckets],
+            occupied: vec![0; buckets.div_ceil(64)],
             used: 0,
             lifetime: PhantomData,
         }
@@ -69,8 +71,7 @@ impl<'link> Table<'link> {
     ) -> (u64, bool) {
         let mut index = hash as usize & (self.slots.len() - 1);
         loop {
-            let slot = &self.slots[index];
-            if slot.pointer.is_null() {
+            if self.occupied[index / 64] & (1 << (index % 64)) == 0 {
                 if self.used >= self.slots.len() * 2 / 3 {
                     self.grow();
                     index = hash as usize & (self.slots.len() - 1);
@@ -79,15 +80,16 @@ impl<'link> Table<'link> {
                 let out = bald_arithmetic::align_up_pow2(*local, align);
                 *local = out + fragment.len() as u64;
                 self.slots[index] = Slot {
-                    pointer: fragment.as_ptr(),
                     hash,
                     hash2,
                     len: fragment.len() as u32,
                     out: out as u32,
                 };
+                self.occupied[index / 64] |= 1 << (index % 64);
                 self.used += 1;
                 return (out, true);
             }
+            let slot = &self.slots[index];
             if slot.hash == hash
                 && slot.hash2 == hash2
                 && slot.len as usize == fragment.len()
@@ -108,20 +110,47 @@ impl<'link> Table<'link> {
                 .checked_mul(2)
                 .expect("merge table too large")
         ];
-        for slot in self.slots.iter().filter(|slot| !slot.pointer.is_null()) {
+        let mut occupied = vec![0u64; slots.len().div_ceil(64)];
+        for (old, slot) in self.slots.iter().enumerate() {
+            if self.occupied[old / 64] & (1 << (old % 64)) == 0 {
+                continue;
+            }
             let mut index = slot.hash as usize & (slots.len() - 1);
-            while !slots[index].pointer.is_null() {
+            while occupied[index / 64] & (1 << (index % 64)) != 0 {
                 index = (index + 1) & (slots.len() - 1);
             }
             slots[index] = *slot;
+            occupied[index / 64] |= 1 << (index % 64);
         }
         self.slots = slots;
+        self.occupied = occupied;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Table;
+    #[test]
+    fn occupancy_does_not_reserve_hash_length_or_offset_values() {
+        let mut table = Table::with_capacity(0);
+        let mut end = u64::from(u32::MAX);
+        assert_eq!(
+            table.get_or_insert::<false>((0, 0), &[], 1, &mut end),
+            (end, true)
+        );
+        assert_eq!(
+            table.get_or_insert::<false>((0, 0), &[], 1, &mut end),
+            (end, false)
+        );
+        for n in 1..100 {
+            table.get_or_insert::<false>((0, n), b"x", 1, &mut 0);
+        }
+        assert_eq!(
+            table.get_or_insert::<false>((0, 0), &[], 1, &mut end),
+            (end, false)
+        );
+    }
+
     fn hashes(bytes: &[u8]) -> (u64, u64) {
         use std::hash::Hasher;
         let mut h = rustc_hash::FxHasher::default();
