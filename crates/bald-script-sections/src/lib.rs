@@ -368,6 +368,7 @@ pub struct Sections {
     pub has_deferred_types: bool,
     /// GNU positional sections follow the built-in descriptions.
     pub default_precedes: bool,
+    pub has_output_addresses: bool,
     pub commands: Vec<Command>,
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
@@ -413,7 +414,9 @@ impl Sections {
         let has_deferred_types = commands
             .iter()
             .any(|c| matches!(c, Command::Output(output) if output.type_expression.is_some()));
+        let has_output_addresses = commands.iter().any(|command| matches!(command, Command::Output(output) if output.has_fixed_addr() || output.region.is_some() || output.lma_region.is_some() || output.at.is_some()));
         Self {
+            has_output_addresses,
             has_deferred_types,
             default_precedes: false,
             commands,
@@ -882,6 +885,23 @@ impl Sections {
     /// The `MEMORY` regions the script declares.
     pub fn regions(&self) -> &[MemoryRegion] {
         &self.regions
+    }
+
+    /// Replacing scripts and positional MEMORY own the ordinary address pass.
+    pub fn owns_addresses(&self) -> bool {
+        self.inserts.is_empty() || self.default_precedes && !self.regions.is_empty()
+    }
+    pub fn starting_dot(&self, assign: bool, base: u64, headers: u64) -> Option<u64> {
+        bald_script_linker_made::starting_dot(
+            assign,
+            base,
+            headers,
+            self.default_precedes,
+            self.regions.is_empty(),
+        )
+    }
+    pub fn command_owns_address(&self, command: usize) -> bool {
+        matches!(self.commands.get(command), Some(Command::Output(output)) if output.has_fixed_addr() || output.region.is_some() || output.lma_region.is_some() || output.at.is_some())
     }
 
     pub fn aliases(&self) -> &[(String, String)] {

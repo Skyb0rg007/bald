@@ -62,3 +62,20 @@ pub fn default_input(name: &[u8]) -> bool {
         .iter()
         .any(|prefix| name.starts_with(prefix))
 }
+
+/// Initial location counter for explicit or default-augmenting script walks.
+pub fn starting_dot(
+    assign: bool,
+    base: u64,
+    headers: u64,
+    default_precedes: bool,
+    no_regions: bool,
+) -> Option<u64> {
+    if !assign {
+        Some(base)
+    } else if default_precedes {
+        base.checked_add(if no_regions { headers } else { 0 })
+    } else {
+        Some(0)
+    }
+}

@@ -441,7 +441,7 @@ pub fn apply_script_order(
                 .by_name
                 .get(os.name.as_bytes())
                 .copied()
-                .filter(|index| outsecs.secs[index.index()].script_command.is_none())
+                .filter(|index| !sc.default_precedes && outsecs.secs[index.index()].script_command.is_none())
         }) {
             Some(i) => i,
             // Data commands create output even without inputs.
