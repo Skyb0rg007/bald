@@ -73,12 +73,19 @@ def main():
     p.add_argument('--lld', type=Path, required=True)
     p.add_argument('--qemu-i386', type=Path, required=True)
     p.add_argument('--source', required=True)
+    p.add_argument('--modes', nargs='+', choices=['gnu', 'lld'], default=['gnu', 'lld'])
+    p.add_argument('--info-tail', action='store_true')
     p.add_argument('--out', type=Path, required=True)
     args = p.parse_args()
+    if args.info_tail:
+        NAMES.extend(['info_begin', 'info_end', 'info_abs'])
+        EXPRS.extend(['info_begin', 'info_end', 'info_abs', 'ADDR(.info)', 'LOADADDR(.info)'])
+        BASE['consume'].__globals__['BASES']['.info'] = 0xa00000
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=True)
     rows = []
     for mode, tool in [('gnu', Path('/usr/bin/ld')), ('lld', args.lld.absolute())]:
+        if mode not in args.modes: continue
         driver = root / ('ld' if mode == 'gnu' else 'ld.lld')
         if args.bald:
             driver.unlink(missing_ok=True)
@@ -93,7 +100,8 @@ def main():
                 assert BASE['run'](['as', '--' + str(bits), 'entry.s', '-o', 'entry.o'], work)['status'] == 0
                 (work / 'empty.ld').write_text('SECTIONS {}')
                 for edit, (cursor, delta, huge) in enumerate([(0x300123, 0, 0x100000001), (0x509123, 4096, 0x200000003), (0x300123, 0, 0x100000001)]):
-                    script = f'prefix = . + {delta}; absolute_prefix = ABSOLUTE(prefix); SECTIONS {{ .text 0x400000 : {{ *(.text) }} .data 0x400100 : {{ *(.data) }} .query 0x401000 : AT(0x700000) {{ query = .; begin = .; ' + ''.join('QUAD(' + e + ');' for e in EXPRS) + f' }} .ptrs 0x402000 : {{ *(.ptrs) }} . = {cursor}; }} end_cursor = .; alias = end_cursor; PROVIDE(provided = end_cursor); HIDDEN(hidden = end_cursor); below = begin - 1; huge = ABSOLUTE({huge}); negative = ABSOLUTE(-2); lma_snapshot = LOADADDR(.query);'
+                    info = '.info 0x880123 (INFO) : { info_begin = .; info_abs = ABSOLUTE(.); BYTE(7); info_end = .; }' if args.info_tail else ''
+                    script = f'prefix = . + {delta}; absolute_prefix = ABSOLUTE(prefix); SECTIONS {{ .text 0x400000 : {{ *(.text) }} .data 0x400100 : {{ *(.data) }} .query 0x401000 : AT(0x700000) {{ query = .; begin = .; ' + ''.join('QUAD(' + e + ');' for e in EXPRS) + f' }} .ptrs 0x402000 : {{ *(.ptrs) }} . = {cursor}; {info} }} end_cursor = .; alias = end_cursor; PROVIDE(provided = end_cursor); HIDDEN(hidden = end_cursor); below = begin - 1; huge = ABSOLUTE({huge}); negative = ABSOLUTE(-2); lma_snapshot = LOADADDR(.query);'
                     (work / 'body.ld').write_text(script)
                     (work / 'layout.ld').write_text('INCLUDE body.ld' if route == 'include' else script)
                     flags = ['-T', 'empty.ld', 'layout.ld'] if route == 'positional' else ['-T', 'layout.ld']
@@ -124,7 +132,7 @@ def main():
                             row[label]['failure'] = str(error)[-6000:]
                             print('FAILED', mode, bits, route, edit, label, flush=True)
     failures = sum('failure' in arm for r in rows for arm in r.values() if isinstance(arm, dict))
-    report = {'source': args.source, 'candidate_sha256': hashlib.sha256(args.bald.read_bytes()).hexdigest() if args.bald else None, 'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'expected_rows': 36, 'rows': rows, 'failures': failures, 'passed': failures == 0 and len(rows) == 36, 'reference_only': not args.bald}
+    report = {'source': args.source, 'candidate_sha256': hashlib.sha256(args.bald.read_bytes()).hexdigest() if args.bald else None, 'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'expected_rows': len(args.modes) * 18, 'info_tail': args.info_tail, 'rows': rows, 'failures': failures, 'passed': failures == 0 and len(rows) == len(args.modes) * 18, 'reference_only': not args.bald}
     with gzip.open(root / 'results.json.gz', 'wt') as output: json.dump(report, output, indent=2)
     print({'rows': len(rows), 'failures': failures}, flush=True)
     raise SystemExit(not report['passed'])
