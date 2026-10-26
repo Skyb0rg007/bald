@@ -41,11 +41,13 @@ fn racy_hash_budget_preserves_boundary_digests_and_untrusted_keys() {
                 assert_eq!(note.size, len as u64);
                 assert_eq!(
                     note.content_hash,
-                    Some(if limit.is_some_and(|n| len as u64 > n) {
-                        UNKNOWN_CONTENT_HASH
+                    if limit.is_some_and(|n| len as u64 > n) {
+                        Some(UNKNOWN_CONTENT_HASH)
+                    } else if note.stable {
+                        None
                     } else {
-                        probe_hash(&bytes)
-                    })
+                        Some(probe_hash(&bytes))
+                    }
                 );
                 checked = true;
                 break;
