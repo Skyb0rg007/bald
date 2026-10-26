@@ -702,6 +702,7 @@ fn expand_input_script<'link>(
         }
     };
     let mut registrations = (!context.input.lld()).then(|| bald_input_script::registration::Plan {
+        explicit: input.script_applied,
         inputs: Vec::with_capacity(script.inputs.len()),
         dirs: if literals.is_empty() {
             Vec::new().into()

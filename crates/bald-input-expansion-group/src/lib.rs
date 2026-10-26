@@ -114,6 +114,7 @@ impl<'link> RawGroup<'link> {
         rank: u32,
     ) -> Self {
         let plan = bald_input_script::registration::Plan {
+            explicit: true,
             inputs: Vec::new(),
             literals: vec![file.registration.clone()],
             opened: Some(file.path.clone()),

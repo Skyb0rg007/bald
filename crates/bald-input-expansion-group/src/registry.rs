@@ -44,6 +44,19 @@ impl Registry {
         }
         for group in groups.iter_mut().flatten() {
             registry.collect(group);
+            if let RawGroup::Script(_, _, scripts, _) = group {
+                for script in scripts {
+                    if let Some(plan) = &script.registration
+                        && plan.explicit
+                    {
+                        known.extend(
+                            plan.inputs
+                                .iter()
+                                .map(|input| input.path.as_os_str().as_encoded_bytes().to_vec()),
+                        );
+                    }
+                }
+            }
         }
         for (input, group) in argv.iter().zip(groups.iter_mut()) {
             let Ok(group) = group else {
