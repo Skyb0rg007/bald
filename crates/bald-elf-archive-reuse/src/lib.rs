@@ -27,6 +27,12 @@ impl Plan {
         units: &[impl ExtractionInput<'link>],
         policy: &[u8],
     ) -> Option<Self> {
+        if units.iter().all(|unit| {
+            unit.archive_name_len() == 0
+                && matches!(unit.extraction_view(), ExtractionView::Object(_))
+        }) {
+            return None;
+        }
         let session = Session::open_derived(cache, "elf-archives")?;
         let mut key = Key::default();
         key.bytes(b"elf-archive-closure-v5");

@@ -37,5 +37,5 @@ pub struct Note<'link> {
     pub stable: bool,
     /// Original/transcoded digest, or a foreground proof for unproven racy reads.
     /// Stable bytes can defer their digest until persistence.
-    pub content_hash: Option<u64>,
+    pub content_hash: bald_input_copy_hash::Digest<'link>,
 }

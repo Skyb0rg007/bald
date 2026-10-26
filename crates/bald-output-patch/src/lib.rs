@@ -530,6 +530,10 @@ pub fn patch_output_mode(
     // which ranges are executable.
     let (arch, exec_ranges) = patched_exec_ranges(&map)?;
     let validated = validate_patch_plan(&map, plan)?;
+    let (operations, build_id_range) = validated.into_parts();
+    if operations.is_empty() && build_id_range.is_none() {
+        return Ok(Vec::new());
+    }
     // Validation failure falls back to a full link without touching the old
     // output. Stage it only once this path is committed to mutation.
     bald_output_io::stage_for_patch(path, &file, output_transaction, mode)?;
@@ -543,7 +547,6 @@ pub fn patch_output_mode(
             map[from..to].fill(0);
         }
     };
-    let (operations, build_id_range) = validated.into_parts();
     let mut dirty = Vec::with_capacity(operations.len() * 2 + 1);
     for operation in &operations {
         match operation {
