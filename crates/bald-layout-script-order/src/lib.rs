@@ -559,3 +559,36 @@ pub fn report_orphans(
     }
     Ok(())
 }
+
+/// A positional cursor assignment must place the sections it adds, even when
+/// their address is ALIGN(.) rather than a fixed address. Built-in sections
+/// retain the snapshot addresses; only the appended descriptions use this dot.
+pub fn owns_addresses(script: &Sections, outputs: &[OutputSection]) -> bool {
+    if script.owns_addresses() {
+        return true;
+    }
+    if !script.default_precedes {
+        return false;
+    }
+    let cursor = script
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Assign(assignment) if assignment.is_dot()));
+    let address = |command: usize| {
+        script.command_owns_address(command)
+            || matches!(&script.commands[command], Command::Output(output) if output.addr.is_some())
+    };
+    (cursor
+        || script.has_output_addresses
+        || script
+            .commands
+            .iter()
+            .enumerate()
+            .any(|(command, _)| address(command)))
+        && outputs.iter().any(|output| {
+            output.flags & SHF_ALLOC != 0
+                && output
+                    .script_index()
+                    .is_some_and(|command| cursor || address(command))
+        })
+}

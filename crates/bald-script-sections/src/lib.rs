@@ -776,6 +776,10 @@ impl Sections {
             unreachable!("assignment belongs to this script")
         })
     }
+    /// A built-in unconditional assignment follows the user's assignment.
+    pub fn default_overrides(&self, name: &[u8]) -> bool {
+        !self.lld && self.default_precedes && bald_script_linker_made::unconditional_bound(name)
+    }
     /// Explicit ABSOLUTE() and expressions independent of places yield SHN_ABS.
     pub fn absolute_symbols(&self) -> Vec<&[u8]> {
         self.effective_assignments()

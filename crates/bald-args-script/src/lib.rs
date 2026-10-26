@@ -684,6 +684,8 @@ pub fn apply_implicit_scripts(
     append_assignments(&mut sections, aliases);
     if let Some(layout) = sections.as_mut() {
         layout.lld = elf.linking.ld_lld;
+        // Assignments-only positional scripts precede the built-in definitions.
+        layout.default_precedes |= elf.script.defsyms_only && !layout.lld;
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     Ok(())

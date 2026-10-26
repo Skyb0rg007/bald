@@ -575,17 +575,9 @@ pub fn prepare<'link>(
     let has_tls = outsecs
         .iter()
         .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
-    let replacing_script = opts.script.filter(|sc| {
-        sc.owns_addresses()
-            || sc.default_precedes
-                && sc.has_output_addresses
-                && outsecs.iter().any(|output| {
-                    output.flags & SHF_ALLOC != 0
-                        && output
-                            .script_index()
-                            .is_some_and(|ci| sc.command_owns_address(ci))
-                })
-    });
+    let replacing_script = opts
+        .script
+        .filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
     let relro_enabled = relro
         && match replacing_script {
             Some(sc) if !sc.default_precedes => sc.marks_relro_end(),
