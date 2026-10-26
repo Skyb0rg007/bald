@@ -488,6 +488,7 @@ pub fn plan<'link>(
                         matches!(
                             s,
                             SymbolSection::Section(bald_script_expr::SectionRef::Undefined)
+                                | SymbolSection::BodyDot(bald_script_expr::SectionRef::Undefined)
                         )
                     });
                 let binding = resolution

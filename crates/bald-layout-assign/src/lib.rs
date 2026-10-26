@@ -173,6 +173,8 @@ pub fn assign_addresses<'link>(
                     section,
                     bald_script_expr::eval::SymbolSection::Section(
                         bald_script_expr::SectionRef::Undefined
+                    ) | bald_script_expr::eval::SymbolSection::BodyDot(
+                        bald_script_expr::SectionRef::Undefined
                     )
                 )
                 .then(|| resolution.lookup_idx(name))
