@@ -16,7 +16,9 @@ use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{BASE_ADDR, Deletions, Placement, Segment, ehdr_size, phdr_size};
 use bald_layout_script_order::rank::{builtin_tie_rank, section_rank};
-use bald_layout_script_order::{Plan, anchors, fed_sections, insert_order, order_keys, orphans};
+use bald_layout_script_order::{
+    Plan, anchors, fed_sections, insert_order, order_keys, report_orphans,
+};
 use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs, ScriptSymbols};
@@ -111,7 +113,6 @@ fn order_sections(
             }
         }
     }
-    // The TLS template must honor both .tdata and .tbss alignment.
     let tls_align = outsecs
         .iter()
         .filter(|s| s.flags & SHF_TLS != 0)
@@ -126,39 +127,6 @@ fn order_sections(
         osec.align = osec.align.max(align);
     }
     Ok((order, script_anchors))
-}
-fn report_orphans(
-    diagnostics: &Diagnostics,
-    sc: &Sections,
-    outsecs: &[OutputSection],
-    fed: &[bool],
-    orphan_handling: OrphanHandling,
-) -> Result<()> {
-    if matches!(
-        orphan_handling,
-        OrphanHandling::Place | OrphanHandling::Discard
-    ) {
-        return Ok(());
-    }
-    let orphans = orphans(sc, outsecs, fed);
-    let fatal = orphan_handling == OrphanHandling::Error;
-    for name in &orphans {
-        let name = String::from_utf8_lossy(name);
-        if fatal {
-            eprintln!("bald: error: orphan section `{name}' is not named by the script");
-        } else {
-            diagnostics.warn(format_args!(
-                "orphan section `{name}' is not named by the script"
-            ));
-        }
-    }
-    if fatal && !orphans.is_empty() {
-        return Err(bald_error::invalid_invocation(format!(
-            "{} orphan section(s) the script does not name (--orphan-handling=error)",
-            orphans.len()
-        )));
-    }
-    Ok(())
 }
 struct AddressInputs<'a, 'opts, 'link> {
     reuse: Option<&'a bald_relink_reuse::Session>,
@@ -611,7 +579,17 @@ pub fn prepare<'link>(
         .iter()
         .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
     // RELRO is page-granular padding the linker inserts. A replacing script owns the addresses, so none is padded into existence: `DATA_SEGMENT_RELRO_END` says where one ends.
-    let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
+    let replacing_script = opts.script.filter(|sc| {
+        sc.owns_addresses()
+            || sc.default_precedes
+                && sc.has_output_addresses
+                && outsecs.iter().any(|output| {
+                    output.flags & SHF_ALLOC != 0
+                        && output
+                            .script_index()
+                            .is_some_and(|ci| sc.command_owns_address(ci))
+                })
+    });
     // Raw images use script RELRO; static ELF images protect it too.
     let relro_enabled = relro
         && match replacing_script {
@@ -692,9 +670,31 @@ pub fn prepare<'link>(
         &common_offsets,
         &mut script_objsyms,
     );
-    // A SECTIONS command owns the allocated image: which sections exist, in what order, at what address, in which segments, and what the symbols it assigns are worth.
     let (script_plan, script_objsyms) = match replacing_script {
         Some(sc) => {
+            if sc.default_precedes && sc.regions().is_empty() {
+                bald_layout_builtin_reuse::positional_snapshot(
+                    diagnostics,
+                    &mut outsecs,
+                    &order,
+                    bald_layout_builtin_reuse::SnapshotOptions {
+                        arch,
+                        base,
+                        page,
+                        extra_phdrs,
+                        relro_phdr,
+                        control: opts.control,
+                        section_start: opts.section_start,
+                        magic: opts.magic,
+                        rosegment: opts.rosegment,
+                        execute_only: opts.execute_only,
+                        now: opts.now,
+                        headerless: opts.headerless,
+                        relro: opts.relro,
+                        dynamic: dyn_info.is_some(),
+                    },
+                )?;
+            }
             let assigned = script::assign(
                 script::AssignInputs {
                     early_defined,

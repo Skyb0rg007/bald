@@ -3674,8 +3674,15 @@ name = "bald-layout-builtin-reuse"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-arithmetic",
+ "bald-elf-types",
  "bald-layout-builtin-segments",
+ "bald-layout-control",
+ "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-segments",
  "bald-relink-reuse",
  "serde_json",
 ]
@@ -4290,8 +4297,11 @@ name = "bald-layout-script-order"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-layout-insert-contract",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -4379,8 +4389,11 @@ name = "bald-layout-script-regions"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-elf-types",
  "bald-error",
+ "bald-layout-merge-types",
  "bald-layout-script-state",
+ "bald-script-sections",
 ]
 
 [[package]]

@@ -523,3 +523,39 @@ pub mod events;
 use bald_layout_script_orphans as orphan;
 pub mod rank;
 use rank::section_rank;
+
+/// Report orphan descriptions under the selected diagnostic policy.
+pub fn report_orphans(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    fed: &[bool],
+    orphan_handling: bald_args_elf::OrphanHandling,
+) -> anyhow::Result<()> {
+    use bald_args_elf::OrphanHandling;
+    if matches!(
+        orphan_handling,
+        OrphanHandling::Place | OrphanHandling::Discard
+    ) {
+        return Ok(());
+    }
+    let orphans = orphans(sc, outsecs, fed);
+    let fatal = orphan_handling == OrphanHandling::Error;
+    for name in &orphans {
+        let name = String::from_utf8_lossy(name);
+        if fatal {
+            eprintln!("bald: error: orphan section `{name}' is not named by the script");
+        } else {
+            diagnostics.warn(format_args!(
+                "orphan section `{name}' is not named by the script"
+            ));
+        }
+    }
+    if fatal && !orphans.is_empty() {
+        return Err(bald_error::invalid_invocation(format!(
+            "{} orphan section(s) the script does not name (--orphan-handling=error)",
+            orphans.len()
+        )));
+    }
+    Ok(())
+}
