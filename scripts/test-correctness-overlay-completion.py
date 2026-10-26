@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reference/native/fresh-retained qualification for F318-R3/F322/F327."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -120,4 +121,8 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
 print(f'{len(report)} reference/native pairs and 8 retained/fresh edits passed')
 if a.output:
     a.output.parent.mkdir(parents=True, exist_ok=True)
-    a.output.write_text(json.dumps(report, indent=2) + '\n')
+    a.output.write_text(json.dumps(dict(
+        binary=str(a.bald.resolve()), binary_sha256=hashlib.sha256(a.bald.read_bytes()).hexdigest(),
+        source=run(['git', 'rev-parse', 'HEAD'], Path(__file__).resolve().parent.parent).stdout.decode().strip(),
+        link_flags=link_flags, script_flags=script_flags, rows=report, retained_pairs=8,
+    ), indent=2) + '\n')
