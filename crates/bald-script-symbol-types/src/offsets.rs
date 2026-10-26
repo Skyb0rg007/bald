@@ -61,6 +61,8 @@ impl Lookup<'_> {
 
 #[derive(Default)]
 pub struct DotSections {
+    /// LLD retains this output even when a nonalloc/TLS command restores dot.
+    pub lld_current: Option<usize>,
     pub previous: Option<usize>,
     pub prefer_next: bool,
     pub found_end: bool,
@@ -70,6 +72,13 @@ pub fn dot_in(section: usize) -> SymbolSection {
     SymbolSection::DotIn(SectionRef::Output(section as u32))
 }
 impl DotSections {
+    pub fn owner(&self, lld: bool, next: Option<usize>) -> Option<usize> {
+        if lld {
+            self.lld_current.or(next)
+        } else {
+            self.previous.or(next)
+        }
+    }
     pub fn bind(
         &mut self,
         name: &[u8],
