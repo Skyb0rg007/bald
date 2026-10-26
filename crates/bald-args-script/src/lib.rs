@@ -124,8 +124,8 @@ pub fn apply_linker_script(
 ) -> Result<()> {
     match load_linker_script(path, &mut state)? {
         ScriptInputs::None => {}
-        ScriptInputs::WholeScript => state.inputs.push(Input {
-            kind: InputKind::File(path.to_owned().into()),
+        ScriptInputs::WholeScript(source) => state.inputs.push(Input {
+            kind: InputKind::File(source.into()),
             direct: false,
             script_applied: true,
             as_needed: mode.as_needed,
@@ -146,7 +146,7 @@ pub fn apply_linker_script(
 /// What a `-T` script asks of the input list.
 enum ScriptInputs {
     None,
-    WholeScript,
+    WholeScript(String),
     /// Files from a script whose non-input directives were already applied.
     Entries(Vec<bald_script_types::ScriptInput>, String),
 }
@@ -289,6 +289,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             state.inputs.len(),
             state.sections.as_ref(),
             &script.input_command_ends,
+            script.output.is_some(),
         );
     }
     if let Some(e) = script.entry {
@@ -321,11 +322,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         bald_args_startup::declare(state.startup, file)?;
     }
     if state.lld && script.output.is_some() {
-        return Ok(ScriptInputs::WholeScript);
+        return Ok(ScriptInputs::WholeScript(path.to_string()));
     }
     Ok(match (has_sections, script.inputs.is_empty()) {
         (_, true) => ScriptInputs::None,
-        (false, false) => ScriptInputs::WholeScript,
+        (false, false) => ScriptInputs::WholeScript(path.to_string()),
         (true, false) => {
             for input in &mut script.inputs {
                 if let Some(name) = &input.include {

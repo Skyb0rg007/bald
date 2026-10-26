@@ -21,6 +21,7 @@ pub struct ImplicitScript {
     pub input_command_ends: Vec<usize>,
     /// A lexical command slice around recursively opened INPUT entries.
     pub command_fragment: Option<(usize, Vec<Command>)>,
+    pub applied_fragment: bool,
     pub output: Option<std::path::PathBuf>,
     pub target_constraints: Vec<String>,
     pub startup: Option<std::path::PathBuf>,
@@ -123,6 +124,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
         position: 0,
         input_command_ends: std::mem::take(&mut script.input_command_ends),
         command_fragment: None,
+        applied_fragment: false,
         output: script.output.take(),
         target_constraints: std::mem::take(&mut script.target_constraints),
         startup: script.startup.take(),
@@ -232,6 +234,8 @@ pub enum CliScriptEvent {
     Defsym(String),
     /// End of the commands accumulated by an explicit script.
     Script(usize),
+    /// Commands replayed around INPUTs when the explicit script stays one input.
+    DeferredScript(usize),
 }
 
 impl CliScriptOrder {
@@ -248,6 +252,7 @@ pub struct CommandOrder {
     ends: Vec<usize>,
     path: String,
     position: usize,
+    applied: bool,
 }
 
 impl CommandOrder {
@@ -256,17 +261,23 @@ impl CommandOrder {
         if first.input_command_ends.is_empty() {
             return None;
         }
-        let commands = first.sections.as_ref().map_or_else(
-            || {
-                first
-                    .assignments
-                    .iter()
-                    .cloned()
-                    .map(Command::Assign)
-                    .collect()
-            },
-            |s| s.commands.clone(),
-        );
+        let commands = first
+            .command_fragment
+            .as_ref()
+            .map(|(_, commands)| commands.clone())
+            .unwrap_or_else(|| {
+                first.sections.as_ref().map_or_else(
+                    || {
+                        first
+                            .assignments
+                            .iter()
+                            .cloned()
+                            .map(Command::Assign)
+                            .collect()
+                    },
+                    |s| s.commands.clone(),
+                )
+            });
         if commands.is_empty() {
             return None;
         }
@@ -275,6 +286,7 @@ impl CommandOrder {
             ends: std::mem::take(&mut first.input_command_ends),
             path: first.path.clone(),
             position: first.position,
+            applied: first.applied_fragment,
         };
         first.command_fragment = Some((0, order.commands[..order.ends[0]].to_vec()));
         Some(order)
@@ -292,6 +304,7 @@ impl CommandOrder {
             scripts.push(ImplicitScript {
                 path: order.path.clone(),
                 position: order.position,
+                applied_fragment: order.applied,
                 command_fragment: Some((start, order.commands[start..end].to_vec())),
                 ..Default::default()
             });
@@ -306,6 +319,7 @@ pub fn record_explicit(
     position: usize,
     sections: Option<&Sections>,
     boundaries: &[usize],
+    deferred: bool,
 ) {
     let order = slot.get_or_insert_default();
     let start = order
@@ -313,10 +327,17 @@ pub fn record_explicit(
         .iter()
         .rev()
         .find_map(|(_, event)| match event {
-            CliScriptEvent::Script(end) => Some(*end),
+            CliScriptEvent::Script(end) | CliScriptEvent::DeferredScript(end) => Some(*end),
             CliScriptEvent::Defsym(_) => None,
         })
         .unwrap_or(0);
+    if deferred && !boundaries.is_empty() {
+        let end = sections.map_or(start, |s| s.commands.len());
+        order
+            .events
+            .push((position, CliScriptEvent::DeferredScript(end)));
+        return;
+    }
     for (input, &end) in boundaries.iter().enumerate() {
         order
             .events
@@ -338,5 +359,65 @@ mod order_tests {
         let mut scripts = vec![super::directives("libc.so", &mut parsed).unwrap()];
         assert!(super::CommandOrder::new(&mut scripts).is_none());
         assert!(!scripts[0].has_directives());
+    }
+}
+
+/// Ordering-only fragments of an explicit script replayed as one input for its
+/// OUTPUT directives. Its real layout and options were already applied.
+pub fn applied_order(path: &str, script: &Script, position: usize) -> Vec<ImplicitScript> {
+    let Some(sections) = script
+        .sections
+        .as_ref()
+        .filter(|_| !script.input_command_ends.is_empty())
+    else {
+        return Vec::new();
+    };
+    if sections.commands.is_empty() {
+        return Vec::new();
+    }
+    vec![ImplicitScript {
+        position,
+        path: path.to_string(),
+        input_command_ends: script.input_command_ends.clone(),
+        command_fragment: Some((0, sections.commands.clone())),
+        applied_fragment: true,
+        ..Default::default()
+    }]
+}
+
+/// Build cold script directives and their nested command history together.
+pub fn ordered_directives(
+    path: &str,
+    script: &mut Script,
+    applied: bool,
+    lld: bool,
+    position: usize,
+) -> Result<(Vec<ImplicitScript>, Option<CommandOrder>)> {
+    let mut scripts = if applied {
+        if lld {
+            applied_order(path, script, position)
+        } else {
+            Vec::new()
+        }
+    } else {
+        vec![directives(path, script)?]
+    };
+    for script in &mut scripts {
+        script.position = position;
+    }
+    let order = CommandOrder::new(&mut scripts);
+    Ok((scripts, order))
+}
+
+/// OUTPUT is replayed after the INPUT entries that preceded it.
+pub fn push_output_directive(
+    scripts: &mut Vec<ImplicitScript>,
+    output: &mut Option<std::path::PathBuf>,
+) {
+    if let Some(output) = output.take() {
+        scripts.push(ImplicitScript {
+            output: Some(output),
+            ..Default::default()
+        });
     }
 }

@@ -721,18 +721,13 @@ fn expand_input_script<'link>(
     // directive separate from the script's already-applied layout options.
     let mut output = context.input.lld().then(|| script.output.take()).flatten();
     let output_after = script.output_after_inputs;
-    let mut scripts = if input.script_applied {
-        Vec::new()
-    } else {
-        vec![bald_input_script::directives(
-            path.name(context.input.storage()),
-            &mut script,
-        )?]
-    };
-    for script in &mut scripts {
-        script.position = context.dependency_group.1;
-    }
-    let command_order = bald_input_script::CommandOrder::new(&mut scripts);
+    let (mut scripts, command_order) = bald_input_script::ordered_directives(
+        path.name(context.input.storage()),
+        &mut script,
+        input.script_applied,
+        context.input.lld(),
+        context.dependency_group.1,
+    )?;
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
     // SEARCH_DIR adds to the end of the path, for this script's libraries
@@ -757,7 +752,7 @@ fn expand_input_script<'link>(
     let mut last = 0;
     for (index, entry) in script.inputs.into_iter().enumerate() {
         if index == output_after {
-            push_output_directive(&mut scripts, &mut output);
+            bald_input_script::push_output_directive(&mut scripts, &mut output);
         }
         let previous = std::mem::replace(&mut last, entry.group);
         if !grouped && (entry.group == 0 || entry.group != previous) {
@@ -845,20 +840,8 @@ fn expand_input_script<'link>(
         group.push_into(&mut units, &mut scripts);
         bald_input_script::CommandOrder::push_after(&command_order, index, &mut scripts);
     }
-    push_output_directive(&mut scripts, &mut output);
+    bald_input_script::push_output_directive(&mut scripts, &mut output);
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
-}
-
-fn push_output_directive(
-    scripts: &mut Vec<bald_input_script::ImplicitScript>,
-    output: &mut Option<PathBuf>,
-) {
-    if let Some(output) = output.take() {
-        scripts.push(bald_input_script::ImplicitScript {
-            output: Some(output),
-            ..Default::default()
-        });
-    }
 }
 
 fn expand_path<'link>(

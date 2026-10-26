@@ -53,7 +53,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     };
     if !scripts
         .iter()
-        .any(|s| !s.assignments.is_empty() || s.sections.is_some())
+        .any(|s| !s.assignments.is_empty() || s.sections.is_some() || s.command_fragment.is_some())
     {
         return Ok(None);
     }
@@ -86,6 +86,18 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         commands: Vec::new(),
         boundaries: vec![0; source_len + 1],
     };
+    let mut deferred = rustc_hash::FxHashMap::default();
+    let mut command_start = 0;
+    for (position, event) in &order.events {
+        match event {
+            CliScriptEvent::Script(end) => command_start = *end,
+            CliScriptEvent::DeferredScript(end) => {
+                deferred.insert(*position, command_start..*end);
+                command_start = *end;
+            }
+            CliScriptEvent::Defsym(_) => {}
+        }
+    }
     let mut events = order.events.into_iter().peekable();
     let original = order
         .original_sections
@@ -102,6 +114,16 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
             ordered.event(event, original, &mut start, source.is_none())?;
         }
         if let Some((start, commands)) = &script.command_fragment {
+            if script.applied_fragment {
+                let range = &deferred[&script.position];
+                let start = range.start + start;
+                ordered.extend(
+                    &original[start..start + commands.len()],
+                    source.is_none(),
+                    start,
+                );
+                continue;
+            }
             ordered.extend(commands, source_path == Some(script.path.as_str()), *start);
         } else if let Some(layout) = &script.sections {
             ordered.extend(&layout.commands, source == Some(index), 0);
@@ -143,6 +165,7 @@ impl OrderedCommands {
                 self.extend(&original[*start..end], source, *start);
                 *start = end;
             }
+            CliScriptEvent::DeferredScript(end) => *start = end,
             CliScriptEvent::Defsym(text) => {
                 let (name, rhs) = bald_args_values::parse_defsym(&text, true)?;
                 let expr = match rhs {

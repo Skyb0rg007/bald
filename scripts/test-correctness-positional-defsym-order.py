@@ -148,13 +148,17 @@ def main():
             flags = [*first_flags, '--defsym=x=0x5678', *second_flags, '--defsym=x=0x9999']
             link('multiple-script-history', 'lld', path, edit, flags)
 
-    for route in ['positional', 'include', 'library', 'group', 'direct']:
+    for route in ['positional', 'include', 'library', 'group', 'direct', 'direct-deferred-output', 'direct-deferred-lookup', 'positional-after-input', 'direct-after-input']:
         path = directory(f'nested-{route}')
         parent, first, second = path / 'parent.ld', path / 'first.ld', path / 'second.ld'
         for edit, value in enumerate([0x1234, 0x2468, 0x1234]):
             first.write_text(f'x = {value};\n')
             second.write_text('x = 0x7777;\n')
             parent.write_text(f'x = 1; a = x; INPUT({first}) b = x; INPUT({second}) c = x;\n')
+            if route.endswith('after-input'):
+                parent.write_text(f'INPUT({first}) a = x; b = a; c = b;\n')
+            if route.startswith('direct-deferred'):
+                parent.write_text(parent.read_text() + f'OUTPUT({path / "ignored"})\n')
             flags = [parent]
             if route == 'include':
                 wrapper = path / 'wrapper.ld'
@@ -166,8 +170,10 @@ def main():
                 flags = ['-L', path, '-lorder']
             elif route == 'group':
                 flags = ['--start-group', parent, '--end-group']
-            elif route == 'direct':
+            elif route.startswith('direct'):
                 flags = ['-T', parent]
+                if route == 'direct-deferred-lookup':
+                    flags = ['-L', path, '-T', parent.name]
             link('nested-input-history', 'lld', path, edit, [*flags, '--defsym=x=0x5678'])
 
     # Layout commands and assignment commands share one ordered program.
