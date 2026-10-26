@@ -90,7 +90,6 @@ fn order_sections(
         .collect();
     let mut script_anchors = Vec::new();
     match script {
-        // Slot orphans into script order by their ordinary rank.
         Some(sc) if sc.insert().is_none() => {
             let fed = fed_sections(outsecs, placements);
             report_orphans(diagnostics, sc, outsecs, &fed, orphan_handling)?;
@@ -648,6 +647,7 @@ pub fn prepare<'link>(
                         .map(|plt| plt.got)
                         .or(dynamic.layout.plt.reserved())
                 })
+                .or_else(|| by_name.get(b".got.plt".as_slice()).copied())
                 .or(got_sec)
         } else {
             got_sec
@@ -861,7 +861,6 @@ pub fn prepare<'link>(
     let got_addr = got_sec
         .map(|section| outsecs[section.index()].addr)
         .unwrap_or(0);
-    // `_GLOBAL_OFFSET_TABLE_` names i386's `.got.plt` when present, else `.got`.
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
         dyn_info
             .as_ref()
@@ -872,6 +871,7 @@ pub fn prepare<'link>(
                     .map(|plt| plt.got)
                     .or(d.layout.plt.reserved())
             })
+            .or_else(|| by_name.get(b".got.plt".as_slice()).copied())
             .map(|section| outsecs[section.index()].addr)
             .unwrap_or(got_addr)
     } else {

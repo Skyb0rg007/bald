@@ -406,7 +406,7 @@ pub fn assign_addresses<'link>(
                 b"_edata" | b"edata" => prep.crossref_bounds[1],
                 b"__bss_start" => prep.crossref_bounds[2],
                 b"etext" | b"_etext" | b"__etext" => prep.crossref_bounds[3],
-                b"__ehdr_start" | b"__executable_start" => layout
+                b"__ehdr_start" | b"__executable_start" if !options.sections.lld => layout
                     .sections
                     .order
                     .iter()
@@ -414,12 +414,12 @@ pub fn assign_addresses<'link>(
                         layout.sections.outsecs[s.index()].flags & bald_elf_types::SHF_ALLOC != 0
                     })
                     .copied(),
-                b"__dso_handle" if options.sections.lld => layout
+                b"_TLS_MODULE_BASE_" if !options.sections.lld => layout
                     .sections
                     .order
                     .iter()
                     .find(|s| {
-                        layout.sections.outsecs[s.index()].flags & bald_elf_types::SHF_ALLOC != 0
+                        layout.sections.outsecs[s.index()].flags & bald_elf_types::SHF_TLS != 0
                     })
                     .copied(),
                 b"_GLOBAL_OFFSET_TABLE_" => layout
@@ -438,6 +438,14 @@ pub fn assign_addresses<'link>(
                             options.sections.arch,
                             bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
                         )
+                    })
+                    .or_else(|| {
+                        matches!(
+                            options.sections.arch,
+                            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+                        )
+                        .then(|| symbols.by_name.get(b".got.plt".as_slice()).copied())
+                        .flatten()
                     })
                     .or(layout.synthetic.got_sec),
                 _ => name.and_then(|name| symbols.by_name.get(name)).copied(),
