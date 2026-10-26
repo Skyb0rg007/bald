@@ -8,7 +8,7 @@ fn file_directives_and_include_preserve_every_native_byte() {
     for lld in [false, true] {
         let load = |name: &Path| {
             assert_eq!(name.as_os_str().as_bytes(), b"sub\xff.ld");
-            Ok(b"GROUP(\"first\xc3.o\" AS_NEEDED(\"second\xff.o\")) SEARCH_DIR(\"dir\xff\", \"unicode\xc3\xa9\")".to_vec())
+            Ok(b"GROUP(\"first\xc3.o\" AS_NEEDED(\"second\xff.o\")) SEARCH_DIR(\"dir\xff\") SEARCH_DIR(\"unicode\xc3\xa9\")".to_vec())
         };
         let text = b"/*\xff ignored*/ INPUT(plain.o \"literal\xff.o\") INCLUDE \"sub\xff.ld\"";
         let script = parse_linking_bytes_for(text, Some(&load), false, lld).unwrap();

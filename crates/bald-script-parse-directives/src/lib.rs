@@ -76,7 +76,7 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
         if parser.eat(";") {
             continue;
         }
-        let name = parser.word()?;
+        let name = parser.declaration_name()?;
         let p_type = if parser.st.lld {
             let name = parser.word()?;
             phdr_type(&name).ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?
@@ -275,4 +275,23 @@ fn known_elf_target(name: &str) -> bool {
             | "elf32-little"
             | "elf32-big"
     )
+}
+
+/// EXTERN uses GNU's symbol-list grammar; LLD also accepts empty/comma slots.
+pub fn parse_extern(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
+    parser.expect("(")?;
+    if parser.st.lld {
+        while !parser.eat(")") {
+            if !parser.eat(",") {
+                acc.script.externs.push(parser.word_bytes()?);
+            }
+        }
+    } else {
+        acc.script.externs.push(parser.word_bytes()?);
+        while !parser.eat(")") {
+            parser.eat(",");
+            acc.script.externs.push(parser.word_bytes()?);
+        }
+    }
+    Ok(())
 }

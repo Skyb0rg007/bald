@@ -125,7 +125,7 @@ pub struct Insert {
 /// output sections can be assigned to it.
 #[derive(Debug, Clone)]
 pub struct PhdrDecl {
-    pub name: String,
+    pub name: bald_script_name::Name,
     pub p_type: u32,
     /// `FILEHDR` / `PHDRS`: the segment covers the ELF header and the
     /// program header table, which is how a PT_LOAD comes to start at the

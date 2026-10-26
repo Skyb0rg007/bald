@@ -2,7 +2,7 @@ use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_operators::BinOp;
 use bald_script_parse_directives::{
-    parse_ld_feature, parse_output_format, parse_phdrs, parse_target,
+    parse_extern, parse_ld_feature, parse_output_format, parse_phdrs, parse_target,
 };
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result};
@@ -35,8 +35,13 @@ impl<'a> TopParser for Parser<'a> {
                 continue;
             }
             let save = self.pos;
+            let quoted = self.peek() == Some(b'"');
             let raw_command = self.word_bytes()?;
-            let command = std::str::from_utf8(&raw_command).unwrap_or("");
+            let command = if quoted {
+                ""
+            } else {
+                std::str::from_utf8(&raw_command).unwrap_or("")
+            };
             match command {
                 "SECTIONS" => {
                     self.expect("{")?;
@@ -73,8 +78,11 @@ impl<'a> TopParser for Parser<'a> {
                         .iter_mut()
                         .for_each(|input| input.group = group + 1);
                 }
-                "AS_NEEDED" => self.file_group(&mut acc.script.inputs, true)?,
-                "SEARCH_DIR" => acc.script.search_dirs.extend(self.file_words()?),
+                "SEARCH_DIR" => {
+                    self.expect("(")?;
+                    acc.script.search_dirs.push(self.search_dir_word()?);
+                    self.expect(")")?;
+                }
                 "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
                 "OUTPUT" => {
                     self.expect("(")?;
@@ -92,14 +100,7 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.startup = Some(self.file_word()?);
                     self.expect(")")?;
                 }
-                "EXTERN" => {
-                    self.expect("(")?;
-                    while !self.eat(")") {
-                        if !self.eat(",") {
-                            acc.script.externs.push(self.word_bytes()?);
-                        }
-                    }
-                }
+                "EXTERN" => parse_extern(self, acc)?,
                 // Allocate common symbols even in a relocatable link.
                 "FORCE_COMMON_ALLOCATION" if !self.st.lld => {
                     acc.script.force_common = true;
@@ -250,13 +251,14 @@ impl<'a> TopParser for Parser<'a> {
             let rooted = self.eat("=");
             // A file name may hold a colon: `-l:libfoo.a` names the archive
             // exactly, as on the command line.
+            let quoted = self.peek() == Some(b'"');
             let mut w = self.file_word()?;
             if rooted {
                 let mut name = std::ffi::OsString::from("=");
                 name.push(w);
                 w = name.into();
             }
-            if w.as_os_str() == std::ffi::OsStr::new("AS_NEEDED") {
+            if !quoted && !rooted && w.as_os_str() == std::ffi::OsStr::new("AS_NEEDED") {
                 self.file_group(out, true)?;
                 continue;
             }
@@ -294,8 +296,13 @@ impl<'a> TopParser for Parser<'a> {
                 return Err("unterminated SECTIONS block".into());
             }
             let save = self.pos;
+            let quoted = self.peek() == Some(b'"');
             let raw_word = self.word_bytes()?;
-            let w = std::str::from_utf8(&raw_word).unwrap_or("");
+            let w = if quoted {
+                ""
+            } else {
+                std::str::from_utf8(&raw_word).unwrap_or("")
+            };
             match w {
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
                     out.push(Command::Assign(self.provide_call(w)?));
@@ -509,7 +516,7 @@ impl<'a> TopParser for Parser<'a> {
             }
             if self.peek() == Some(b':') {
                 self.pos += 1;
-                sec.phdrs.push(self.word()?);
+                sec.phdrs.push(self.word_bytes()?);
                 continue;
             }
             break;
@@ -641,7 +648,7 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
         } else if p.eat("=") {
             sec.fill = Some(p.fill_value_for(true)?);
         } else if p.eat(":") {
-            sec.phdrs.push(p.word()?);
+            sec.phdrs.push(p.word_bytes()?);
         } else {
             let save = p.pos;
             match p.optional_ident()? {
@@ -684,7 +691,8 @@ fn section_items(
             return Err(format!("unterminated body of section {name}").into());
         }
         let save = p.pos;
-        if p.word().is_ok_and(|word| word == "INCLUDE") {
+        let quoted = p.peek() == Some(b'"');
+        if !quoted && p.word().is_ok_and(|word| word == "INCLUDE") {
             let path = p.file_word()?;
             p.eat(";");
             p.include(

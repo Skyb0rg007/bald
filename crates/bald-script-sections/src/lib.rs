@@ -249,7 +249,7 @@ pub struct OutputSection {
     pub fill: Option<Fill>,
     /// `:name`: the declared segments this section belongs to. Empty means
     /// "the same ones as the section before it", which is ld's rule.
-    pub phdrs: Vec<String>,
+    pub phdrs: Vec<bald_script_name::Name>,
     /// `ONLY_IF_RO` / `ONLY_IF_RW`: the description accepts only read-only
     /// (false) or only writable (true) input sections. ld's own script
     /// declares `.eh_frame` twice this way, once in each segment.

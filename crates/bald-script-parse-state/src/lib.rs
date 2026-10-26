@@ -604,6 +604,34 @@ impl<'a> Parser<'a> {
         Ok(&self.src[start..self.pos])
     }
 
+    /// SEARCH_DIR takes one filename; GNU keeps internal commas/equals in it.
+    pub fn search_dir_word(&mut self) -> Result<std::path::PathBuf> {
+        self.skip_file_noise();
+        let first = self.peek();
+        if !self.st.lld
+            && matches!(
+                first,
+                Some(b',' | b'=' | b':' | b';' | b'{' | b'}' | b'[' | b']')
+            )
+        {
+            return Err(self.expected("a directory name"));
+        }
+        if self.st.lld && matches!(first, Some(b',' | b';' | b'{' | b'}')) {
+            self.pos += 1;
+            return bald_script_text::native_path(&self.src[self.pos - 1..self.pos])
+                .map_err(Into::into);
+        }
+        if self.st.lld && first.is_some_and(|byte| !byte.is_ascii()) {
+            return self.file_word();
+        }
+        let lld = self.st.lld;
+        let bytes = self.token_bytes(
+            |b| b.is_ascii() && (pattern_char(b) || matches!(b, b':' | b'=') || !lld && b == b','),
+            "a directory name",
+        )?;
+        bald_script_text::native_path(bytes).map_err(Into::into)
+    }
+
     pub fn file_words(&mut self) -> Result<Vec<std::path::PathBuf>> {
         self.expect("(")?;
         let mut paths = Vec::new();

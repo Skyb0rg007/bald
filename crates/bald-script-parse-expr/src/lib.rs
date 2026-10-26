@@ -37,8 +37,13 @@ pub trait ExprParser {
 impl<'a> ExprParser for Parser<'a> {
     fn section_body_command(&mut self) -> Result<SecCommand> {
         let save = self.pos;
+        let quoted = self.peek() == Some(b'"');
         let raw = self.wild_bytes()?;
-        let w = std::str::from_utf8(&raw).unwrap_or("");
+        let w = if quoted {
+            ""
+        } else {
+            std::str::from_utf8(&raw).unwrap_or("")
+        };
         match w {
             "KEEP" => {
                 self.expect("(")?;
@@ -116,7 +121,13 @@ impl<'a> ExprParser for Parser<'a> {
     }
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
         let save = self.pos;
-        match std::str::from_utf8(&self.wild_bytes()?).unwrap_or("") {
+        let quoted = self.peek() == Some(b'"');
+        let raw = self.wild_bytes()?;
+        match if quoted {
+            ""
+        } else {
+            std::str::from_utf8(&raw).unwrap_or("")
+        } {
             // ELF ignores these commands; they must not replace an active FILL.
             "CONSTRUCTORS" | "CREATE_OBJECT_SYMBOLS" => {
                 self.eat(";");
