@@ -41,6 +41,20 @@ def symbols(path):
             if (m := re.match(r'\s*\d+:\s+([0-9a-f]+)\s+.*\s(\S+)$', line))
             and (m[2].startswith('__load_') or m[2] in ('marker', 'check', 'after'))}
 
+def sections(path):
+    p = run(['readelf', '-SW', path], path.parent)
+    assert p.returncode == 0, p.stderr
+    result = {}
+    data = path.read_bytes()
+    for line in p.stdout.decode().splitlines():
+        words = line.split()
+        for name in ('.one', '.two', '.o.ne', '.after'):
+            if name in words:
+                at = words.index(name)
+                address, offset, size = [int(words[at + n], 16) for n in (2, 3, 4)]
+                result[name] = [address, size, data[offset:offset + size].hex()]
+    return result
+
 with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory:
     work = Path(directory)
     for name in ('ld', 'ld.lld'):
@@ -76,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                     p = run([linker, *link_flags, '-T', 'layout.ld', 'entry.o', '-o', out], work)
                     record = {'ok': p.returncode == 0}
                     if p.returncode == 0:
-                        record.update(exit=execution(out, work), symbols=symbols(out))
+                        record.update(exit=execution(out, work), symbols=symbols(out), sections=sections(out))
                     else:
                         assert not out.exists(), (label, dialect, side, p.stderr)
                     records.append(record)
