@@ -684,15 +684,14 @@ fn expand_input_script<'link>(
         && literals.is_empty()
         && !script.inputs.is_empty()
         && scripts.iter().any(|script| script.sections.is_some())
-    {
-        if let Some(floor) = *context.deferred_floor.get_or_init(|| {
+        && let Some(floor) = *context.deferred_floor.get_or_init(|| {
             bald_input_expansion_group::path::trailing_object_floor(context.input, context.trailing)
-        }) && rank.checked_add(2).is_some_and(|rank| rank < floor)
-        {
-            rank_bias = floor - rank;
-            rank = floor;
-            *cursor = floor;
-        }
+        })
+        && rank.checked_add(2).is_some_and(|rank| rank < floor)
+    {
+        rank_bias = floor - rank;
+        rank = floor;
+        *cursor = floor;
     }
     let mut groups = bald_input_script::opening::Groups::default();
     let mut units = Vec::new();
