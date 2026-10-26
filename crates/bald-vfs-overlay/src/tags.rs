@@ -1,5 +1,5 @@
 //! Preserve raw URI spelling and LLVM's lazy root-sequence failure boundary.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::borrow::Cow;
 use yaml_rust2::scanner::{Marker, Scanner, Token, TokenType};
 
@@ -79,6 +79,11 @@ fn prepare_inner(text: &str, retry_indent: bool) -> Result<Cow<'_, str>> {
                 key = false;
             }
             TokenType::Value if stack.len() == 1 => roots_value = roots_key,
+            TokenType::Scalar(..) | TokenType::Alias(_) if roots_depth == Some(stack.len()) => {
+                // A previously published scalar/alias root is already a schema
+                // error; a later malformed tag must not erase it from the prefix.
+                bail!("Invalid vfs overlay: expected root mapping");
+            }
             TokenType::FlowSequenceEnd | TokenType::FlowMappingEnd | TokenType::BlockEnd => {
                 if roots_depth == Some(stack.len().saturating_sub(1)) {
                     root_end =
