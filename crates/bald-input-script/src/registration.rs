@@ -8,14 +8,11 @@ use std::collections::BTreeSet;
 /// eventually open. Keep those raw names distinct: `a.o` and `./a.o` can
 /// deliberately contribute the same object's bytes twice.
 pub fn prepare(script: &mut Script, argv: &[Input<'_>]) -> anyhow::Result<Vec<bool>> {
-    let named: BTreeSet<Vec<u8>> = script
+    let named = script
         .sections
         .as_ref()
         .map(|sections| sections.named_files_bytes())
-        .unwrap_or_default()
-        .into_iter()
-        .map(<[u8]>::to_vec)
-        .collect();
+        .unwrap_or_default();
     if named.is_empty() {
         return Ok(Vec::new());
     }
@@ -29,11 +26,7 @@ pub fn prepare(script: &mut Script, argv: &[Input<'_>]) -> anyhow::Result<Vec<bo
         InputKind::NativeFile(path) => Some(path.as_os_str().as_encoded_bytes()),
         _ => None,
     }));
-    let missing: Vec<_> = script
-        .sections
-        .as_ref()
-        .into_iter()
-        .flat_map(|sections| sections.named_files_bytes())
+    let missing: Vec<_> = named.into_iter()
         .filter(|name| existing.insert(name))
         .map(|name| bald_script_text::native_path(name).map_err(anyhow::Error::msg))
         .collect::<anyhow::Result<_>>()?;
@@ -44,6 +37,7 @@ pub fn prepare(script: &mut Script, argv: &[Input<'_>]) -> anyhow::Result<Vec<bo
             as_needed: false,
             group: 0,
             binary: false,
+            include: None,
         });
         registered.push(true);
     }
