@@ -38,6 +38,8 @@ def main():
          ['--bald', binary, '--source', a.source, '--out', root / 'positional-lma']),
         ('positional-partial', 'test-correctness-positional-partial.py',
          ['--bald', binary, '--source', a.source, '--output', root / 'positional-partial.json']),
+        ('common-partial-consumers', 'test-correctness-common-partial-consumers.py',
+         ['--bald', binary, '--source', a.source, '--output', root / 'common-partial-consumers.json']),
         ('positional-controls', 'test-correctness-positional-layout-controls.py',
          [binary, '--baseline', baseline, '--evidence', root / 'positional-controls.json']),
     ]
@@ -71,6 +73,7 @@ def main():
                              positional_LMA_pairs=24, exact_raw_images=24,
                              positional_retained_edits=72, custom_mixed_controls=4,
                              partial_final_consumer_pairs=108, static_PIE_controls=10)
+    report['coverage']['common_partial_independent_consumer_pairs'] = 72
     (root / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
 
 
