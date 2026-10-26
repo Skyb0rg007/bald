@@ -27,12 +27,12 @@ pub fn cached_fast_relink(cache: CacheRead<'_>, inputs: &[Input<'_>]) -> FastVer
 pub fn cached_foreign_relink(
     cache: CacheRead<'_>,
     inputs: &[Input<'_>],
-    fixed_macho_objects: bool,
+    fixed_macho_inputs: Option<&dyn bald_fast_relink_plan::ResizeProof>,
 ) -> ForeignVerdict {
     foreign_relink(
         cache,
         &|| direct_input_paths(inputs).collect(),
-        fixed_macho_objects,
+        fixed_macho_inputs,
     )
 }
 

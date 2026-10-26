@@ -1,6 +1,7 @@
 //! The existing output: where its UUID, symbol table and signature are,
 //! and the pages a patch changes, re-signed as a full link signs them.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::unix::fs::FileExt as _;
@@ -8,8 +9,8 @@ use std::os::unix::fs::FileExt as _;
 const PAGE: usize = 1 << bald_macho_types::CS_PAGE_SIZE_LOG2;
 
 /// File writes, by offset.
-pub(crate) type Writes = Vec<(usize, Vec<u8>)>;
-type Page = (Option<Vec<u8>>, Vec<u8>);
+pub(crate) type Writes<'input> = Vec<(usize, Cow<'input, [u8]>)>;
+type Page<'input> = (Option<Vec<u8>>, Cow<'input, [u8]>);
 
 pub(crate) struct OutputImage {
     /// File offset of the 16 `LC_UUID` bytes.
@@ -99,18 +100,20 @@ impl OutputImage {
 }
 
 /// The signed pages a patch touches, as they were and as they become.
-pub(crate) struct Pages<'a> {
+pub(crate) struct Pages<'a, 'input> {
     file: &'a File,
     limit: usize,
     mapped: Option<memmap2::Mmap>,
-    pages: BTreeMap<usize, Page>,
+    borrow_inputs: bool,
+    pages: BTreeMap<usize, Page<'input>>,
 }
 
-impl<'a> Pages<'a> {
-    pub(crate) fn new(file: &'a File, image: &OutputImage) -> Self {
+impl<'a, 'input> Pages<'a, 'input> {
+    pub(crate) fn new(file: &'a File, image: &OutputImage, borrow_inputs: bool) -> Self {
         Self {
             file,
             limit: image.code_limit,
+            borrow_inputs,
             // SAFETY: a read-only view of the validated source inode, held
             // until publication, as for the linker's mapped inputs.
             mapped: (image.code_limit >= 1 << 20)
@@ -131,9 +134,11 @@ impl<'a> Pages<'a> {
                 self.file.read_exact_at(&mut bytes, start as u64).ok()?;
             }
             let before = self.mapped.is_none().then(|| bytes.clone());
-            self.pages.insert(index, (before, bytes));
+            self.pages.insert(index, (before, Cow::Owned(bytes)));
         }
-        self.pages.get_mut(&index).map(|(_, current)| current)
+        self.pages
+            .get_mut(&index)
+            .map(|(_, current)| current.to_mut())
     }
 
     fn unchanged(&self, index: usize, before: &Option<Vec<u8>>, after: &[u8]) -> bool {
@@ -146,6 +151,16 @@ impl<'a> Pages<'a> {
 
     /// Put `bytes` at file offset `at`, which must lie in the signed prefix.
     pub(crate) fn write(&mut self, at: usize, bytes: &[u8]) -> Option<()> {
+        self.write_inner(at, bytes, None)
+    }
+
+    /// Whole plain pages can borrow the inspected input until publication.
+    /// Partial writes and any later mutation use an owned overlay instead.
+    pub(crate) fn write_input(&mut self, at: usize, bytes: &'input [u8]) -> Option<()> {
+        self.write_inner(at, bytes, self.borrow_inputs.then_some(bytes))
+    }
+
+    fn write_inner(&mut self, at: usize, bytes: &[u8], input: Option<&'input [u8]>) -> Option<()> {
         if at.checked_add(bytes.len())? > self.limit {
             return None;
         }
@@ -171,8 +186,11 @@ impl<'a> Pages<'a> {
                 && self.mapped.is_some()
                 && !self.pages.contains_key(&(offset / PAGE))
             {
-                self.pages
-                    .insert(offset / PAGE, (None, bytes[done..done + count].to_vec()));
+                let after = input.map_or_else(
+                    || Cow::Owned(bytes[done..done + count].to_vec()),
+                    |input| Cow::Borrowed(&input[done..done + count]),
+                );
+                self.pages.insert(offset / PAGE, (None, after));
             } else {
                 let page = self.page(offset / PAGE)?;
                 page[within..within + count].copy_from_slice(&bytes[done..done + count]);
@@ -198,7 +216,7 @@ impl<'a> Pages<'a> {
     /// Derive the new UUID as a full link would, from page hashes taken
     /// with the UUID zero, then re-sign. Returns every file write, page and
     /// hash slot, and the UUID.
-    pub(crate) fn sign(mut self, image: &OutputImage) -> Option<(Writes, [u8; 16])> {
+    pub(crate) fn sign(mut self, image: &OutputImage) -> Option<(Writes<'input>, [u8; 16])> {
         let uuid_pages = image.uuid_field / PAGE..=(image.uuid_field + 15) / PAGE;
         for index in uuid_pages.clone() {
             self.page(index)?;
@@ -213,10 +231,10 @@ impl<'a> Pages<'a> {
             return None;
         }
         let zero = [0u8; 16];
-        let set_uuid = |pages: &mut BTreeMap<usize, Page>, uuid: &[u8; 16]| {
+        let set_uuid = |pages: &mut BTreeMap<usize, Page<'_>>, uuid: &[u8; 16]| {
             for (offset, &byte) in (image.uuid_field..).zip(uuid) {
                 if let Some((_, page)) = pages.get_mut(&(offset / PAGE)) {
-                    page[offset % PAGE] = byte;
+                    page.to_mut()[offset % PAGE] = byte;
                 }
             }
         };
@@ -267,7 +285,7 @@ impl<'a> Pages<'a> {
                 writes.push((index * PAGE, after));
             }
             if hash != original[index] {
-                writes.push((image.slots_at + index * 32, hash.to_vec()));
+                writes.push((image.slots_at + index * 32, Cow::Owned(hash.to_vec())));
             }
         }
         Some((writes, uuid))

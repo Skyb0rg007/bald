@@ -36,11 +36,20 @@ Without `--incremental`, a relink can still patch edits that keep every
 section's size, symbols and relocations (see `bald-macho-patch`): those
 copy new bytes in place and are byte-identical to a full link.
 
+For ordinary links, a bounded preflight can refuse a resized archive before
+hashing its contents when a selected member's known structure changed. It is
+limited to small snapshots and a few large members. Unselected members, unknown
+geometry, and member transformations retain the authoritative normal proof;
+this preflight never accepts a patch or vetoes incremental growth.
+
 Large byte-only edits with `--incremental` first try the same read-only proof.
 When names, section shapes, symbols, relocation windows and loading metadata
 remain unchanged, only affected output pages and signature hashes are written.
 The incremental state retains every layout table and receives the new image UUID
-and checksum; output retention follows the patched image. This avoids charging
+and checksum; output retention follows the patched image. Whole plain pages can
+borrow inspected input storage until publication. A final input-identity check
+discards the staged patch if those inputs moved; recently changed inputs on
+coarse timestamp clocks keep owned page copies. This avoids charging
 a one-byte edit for replacing an entire large object. A failed proof continues
 to the general incremental placer before anything is written.
 

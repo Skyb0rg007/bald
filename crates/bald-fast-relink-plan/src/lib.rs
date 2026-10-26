@@ -163,6 +163,12 @@ pub struct ForeignChanges {
     pub files: Vec<ChangedInput>,
 }
 
+/// A format-specific early refusal before hashing a resized candidate.
+/// Returning true only permits the normal proof; it never accepts a patch.
+pub trait ResizeProof: Sync {
+    fn permits(&self, path: &str, data: &[u8]) -> bool;
+}
+
 /// An input whose bytes changed since the cached link.
 pub struct ChangedInput {
     /// Where the input is now.
@@ -175,6 +181,8 @@ pub struct ChangedInput {
     pub content_hash: u64,
     /// Present when a stable file-handle read proved the timestamp.
     pub verified_time: Option<bald_input_name::NoteTime>,
+    /// Raw file-handle identity for a later borrowed-byte publication check.
+    pub read_time: Option<bald_input_name::NoteTime>,
     pub note_size_off: usize,
     pub note_mtime_off: usize,
     pub note_chash_off: usize,

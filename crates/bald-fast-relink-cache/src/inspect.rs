@@ -2,7 +2,6 @@ use crate::manifest::FileCheck;
 use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
-use bald_input_cache_io::read_stable_patch_candidate;
 use bald_input_cache_patch::{PatchFile, rejects_ordinary_resize};
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, probe_hash};
 use bald_input_name::{MetadataIdentity, NoteTime};
@@ -20,11 +19,11 @@ pub(crate) type Build<'a, P> =
 
 /// Bounded changed-input reads, mapped rather than copied when `map`.
 #[derive(Clone, Copy)]
-pub(crate) struct Reads {
+pub(crate) struct Reads<'proof> {
     pub limit: u64,
     pub map: bool,
     pub requires_patch_entry: bool,
-    pub fixed_macho_objects: bool,
+    pub fixed_macho_inputs: Option<&'proof dyn bald_fast_relink_plan::ResizeProof>,
     /// The most changed files the proof takes.
     pub max_files: usize,
 }
@@ -54,25 +53,9 @@ impl<P> Inspection<P> {
 fn read_candidate(
     check: &FileCheck<'_>,
     observed: Option<MetadataIdentity>,
-    reads: Reads,
+    reads: Reads<'_>,
 ) -> Option<(InputBytes, Option<NoteTime>)> {
-    let (data, time) = if reads.map {
-        InputBytes::map(&check.disk_path, observed, reads.limit)?
-    } else {
-        let observed = match observed {
-            Some(observed) => observed,
-            None => {
-                bald_input_cache_io::stat_path(std::path::Path::new(check.disk_path.as_ref()))?.1
-            }
-        };
-        if observed.size > 4 << 20 {
-            InputBytes::map(&check.disk_path, Some(observed), reads.limit)?
-        } else {
-            let (data, time) =
-                read_stable_patch_candidate(&check.disk_path, observed, reads.limit)?;
-            (InputBytes::Read(data), Some(time))
-        }
-    };
+    let (data, time) = InputBytes::read(&check.disk_path, observed, reads.limit, reads.map)?;
     // Equal thin-archive bytes in another directory can name different
     // member files. The old manifest only proves the old member paths.
     if check.renamed
@@ -83,6 +66,13 @@ fn read_candidate(
         return None;
     }
     Some((data, time))
+}
+
+fn resize_fits(candidate: &Candidate<'_, '_>, data: &[u8], reads: Reads<'_>) -> bool {
+    candidate.kind != CandidateKind::SizeChanged
+        || reads
+            .fixed_macho_inputs
+            .is_none_or(|proof| proof.permits(candidate.check.cache_path, data))
 }
 
 fn inspection_bytes(candidates: &[Candidate<'_, '_>]) -> u64 {
@@ -97,7 +87,7 @@ pub(crate) fn inspect<P: Send>(
     candidates: &[Candidate<'_, '_>],
     file_count: usize,
     positional_rename: bool,
-    limit: Reads,
+    limit: Reads<'_>,
     build: &Build<'_, P>,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
     if candidates.is_empty() {
@@ -113,7 +103,7 @@ pub(crate) fn inspect<P: Send>(
     // Ordinary Mach-O snapshots include the complete section geometry: a
     // resized loose object cannot patch or repair timestamps. Archives may
     // resize unselected members, so keep their existing inspection path.
-    if limit.fixed_macho_objects
+    if limit.fixed_macho_inputs.is_some()
         && candidates.iter().any(|candidate| {
             if candidate.kind != CandidateKind::SizeChanged {
                 return false;
@@ -140,7 +130,7 @@ fn inspect_candidate<P>(
     can_patch: bool,
     candidate_count: usize,
     observed: Option<MetadataIdentity>,
-    limit: Reads,
+    limit: Reads<'_>,
     build: &Build<'_, P>,
 ) -> Result<Inspected<P>, FastRelinkMiss> {
     let check = candidate.check;
@@ -163,6 +153,9 @@ fn inspect_candidate<P>(
     }
     let (data, verified_time) =
         read_candidate(check, observed, limit).ok_or(FastRelinkMiss::InputProofFailed)?;
+    if !resize_fits(candidate, &data, limit) {
+        return Err(FastRelinkMiss::PatchProofFailed);
+    }
     if limit.requires_patch_entry
         && candidate.kind == CandidateKind::SizeChanged
         && rejects_ordinary_resize(loaded, check.cache_path, &data)
@@ -196,7 +189,7 @@ fn inspect_candidate<P>(
 fn inspect_serial<P>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
-    limit: Reads,
+    limit: Reads<'_>,
     build: &Build<'_, P>,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
     let mut result = Inspection::empty();
@@ -225,7 +218,7 @@ fn inspect_serial<P>(
 fn inspect_parallel<P: Send>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
-    limit: Reads,
+    limit: Reads<'_>,
     build: &Build<'_, P>,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
     // Indexed collection preserves command-line order in the combined patch
@@ -256,7 +249,7 @@ fn inspect_parallel<P: Send>(
 fn inspect_bulk_rename<P: Send>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
-    limit: Reads,
+    limit: Reads<'_>,
     build: &Build<'_, P>,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
     // Rust-style path churn is the inverse of a bulk edit: hundreds of
@@ -274,6 +267,9 @@ fn inspect_bulk_rename<P: Send>(
         .map(|(index, candidate)| {
             let check = candidate.check;
             let (data, verified_time) = read_candidate(check, candidate.observed, limit)?;
+            if !resize_fits(candidate, &data, limit) {
+                return None;
+            }
             let content_hash = probe_hash(&data);
             if candidate.kind == CandidateKind::SameSize
                 && data.len() as u64 == check.size
@@ -404,13 +400,16 @@ mod tests {
                     limit: 8 << 20,
                     map,
                     requires_patch_entry: false,
-                    fixed_macho_objects: false,
+                    fixed_macho_inputs: None,
                     max_files: 1,
                 };
                 let (data, time) = read_candidate(&check, None, reads).unwrap();
                 assert_eq!(&*data, &bytes, "map={map}, size={size}");
                 assert_eq!(time, Some(read_time), "map={map}, size={size}");
-                assert_eq!(matches!(data, InputBytes::Mapped(_)), map || size > 4 << 20);
+                assert_eq!(
+                    matches!(data, InputBytes::Mapped(..)),
+                    map || size > 4 << 20
+                );
                 assert!(read_candidate(&check, None, Reads { limit: 3, ..reads }).is_none());
             }
         }
@@ -424,7 +423,7 @@ mod tests {
                 limit: 8 << 20,
                 map,
                 requires_patch_entry: false,
-                fixed_macho_objects: false,
+                fixed_macho_inputs: None,
                 max_files: 1,
             };
             assert!(read_candidate(&check, Some(before), reads).is_none());

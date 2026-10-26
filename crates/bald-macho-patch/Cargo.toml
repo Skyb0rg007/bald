@@ -29,3 +29,6 @@ bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -90,6 +90,12 @@ fn large_loose_and_archived_patches_preserve_relocations_and_signatures() {
         let input = stage(4, false, true);
         let log = link(false, &input);
         assert!(!log.contains("patch-link:"), "{log}");
+        if archive {
+            assert!(
+                log.contains("changed inputs are not safely patchable"),
+                "{log}"
+            );
+        }
         let replanned = std::fs::read(t.path("out")).unwrap();
         link(true, &input);
         assert_eq!(replanned, std::fs::read(t.path("out")).unwrap());
@@ -155,8 +161,8 @@ fn ordinary_patches_keep_archives_with_resized_unselected_members() {
         assert_success(&result, "link archive with unselected member");
         String::from_utf8_lossy(&result.stderr).into_owned()
     };
-    link(&stage(16), false);
-    let archive = stage(8192);
+    link(&stage(2 << 20), false);
+    let archive = stage(3 << 20);
     let log = link(&archive, false);
     assert!(log.contains("patch-link:"), "{log}");
     let patched = std::fs::read(t.path("out")).unwrap();

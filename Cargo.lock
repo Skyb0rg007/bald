@@ -5126,6 +5126,7 @@ dependencies = [
  "bald-macho-patch",
  "bald-macho-patch-proof",
  "bald-macho-rel",
+ "bald-macho-relink-probe",
  "bald-macho-types",
  "bald-output-io",
  "bald-output-retain",
@@ -6160,6 +6161,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-retain",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -6184,6 +6186,7 @@ dependencies = [
  "bald-sha256",
  "memmap2",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -6297,6 +6300,21 @@ dependencies = [
  "bald-macho-types",
  "bald-ragged-table",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-relink-probe"
+version = "1.0.0"
+dependencies = [
+ "bald-ar",
+ "bald-args-common",
+ "bald-fast-relink-plan",
+ "bald-fast-relink-probe",
+ "bald-input-cache-state",
+ "bald-macho-input",
+ "bald-macho-patch-snapshot",
+ "bald-macho-types",
+ "bald-output-retain",
 ]
 
 [[package]]

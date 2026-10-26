@@ -150,7 +150,7 @@ def workload_matrix() -> list[Workload]:
         Workload("w1", "trained", BENCH / "w1", w1, ("exit", 17), True),
         Workload("w5", "trained", BENCH / "cpp-dbg", w5, ("exit", 26), True),
         Workload("w6-nogc", "trained", W6_DIR,
-                 (f"@{BENCH / 'llvm-link.rsp'}",), ("version", None)),
+                 (f"@{BENCH / 'llvm-link.rsp'}", "--no-gc-sections"), ("version", None)),
         Workload("w8-gc", "trained", W6_DIR,
                  (f"@{BENCH / 'llvm-gc-link.rsp'}",), ("version", None)),
         Workload("w10-rust-dbg", "trained", BENCH,

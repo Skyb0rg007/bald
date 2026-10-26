@@ -29,3 +29,6 @@ bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
