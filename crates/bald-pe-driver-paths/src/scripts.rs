@@ -114,7 +114,7 @@ impl<'a> Expansion<'_, 'a> {
             path.display()
         );
         self.dirs
-            .extend(script.search_dirs.into_iter().map(PathBuf::from));
+            .extend(script.search_dirs);
         self.stack.push(path.clone());
         for input in script.inputs {
             ensure!(
