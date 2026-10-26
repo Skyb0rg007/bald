@@ -740,7 +740,8 @@ mod tests {
         assert_eq!(b.at, None);
         assert_eq!(a.region.as_deref(), Some(b"ram".as_slice()));
         assert_eq!(b.region.as_deref(), Some(b"ram".as_slice()));
-        // And the symbols ld provides for copying one into place.
+        // Generated assignments retain member order; provenance resolves any
+        // sanitized-name collision in favor of the last generated member.
         let syms: Vec<_> = sec
             .symbols()
             .iter()
@@ -749,10 +750,10 @@ mod tests {
         assert_eq!(
             syms,
             [
-                "__load_start_over1",
-                "__load_stop_over1",
                 "__load_start_over0",
-                "__load_stop_over0"
+                "__load_stop_over0",
+                "__load_start_over1",
+                "__load_stop_over1"
             ]
         );
         assert!(sec.symbols().iter().all(|s| s.1), "they are PROVIDEd");
