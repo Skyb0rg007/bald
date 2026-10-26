@@ -56,13 +56,13 @@ pub(super) fn validate(files: &[FileRef<'_>], args: &LinkArgs<'_, '_>) -> Result
         .dynamic
         .defsyms
         .iter()
-        .map(|(name, _)| name.as_str())
+        .map(|(name, _)| name.as_bytes())
         .chain(
             args.elf
                 .dynamic
                 .defsym_aliases
                 .iter()
-                .map(|(name, _)| name.as_str()),
+                .map(|(name, _)| name.as_bytes()),
         )
         .chain(
             args.elf
@@ -74,8 +74,11 @@ pub(super) fn validate(files: &[FileRef<'_>], args: &LinkArgs<'_, '_>) -> Result
                 .map(|(name, ..)| name),
         );
     for name in defined {
-        if registered(name.as_bytes()) {
-            bail!("SPARC register {name} also has an ordinary linker definition");
+        if registered(name) {
+            bail!(
+                "SPARC register {} also has an ordinary linker definition",
+                String::from_utf8_lossy(name)
+            );
         }
     }
     Ok(())

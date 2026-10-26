@@ -41,7 +41,8 @@ pub struct MemberRecord {
     pub name: String,
     /// A hash of all its bytes, which spares a patch parsing members of a
     /// changed archive that did not change themselves. Zero is unknown:
-    /// the ordinary patcher proved its bytes against the output instead.
+    /// inspection identifies changed loose files, or the ordinary patcher
+    /// compares member bytes against the output instead.
     pub content: u64,
     pub loading: loading::Loading,
     /// Sorted definition hashes for an unselected member. They are only a
@@ -65,6 +66,7 @@ pub struct ObjectRecord {
 }
 
 pub struct SectionRecord {
+    /// Zero is unknown: placed plain bytes are compared with the output.
     pub content: u64,
     pub windows: u64,
     /// Whether new contents may be copied over this section's atoms.

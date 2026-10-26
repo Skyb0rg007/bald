@@ -1,0 +1,76 @@
+use anyhow::{Context, Result};
+use bald_args_values::{fnv1a, parse_remap_bytes};
+use std::path::{Path, PathBuf};
+
+/// ld.lld's reading of `--retain-symbols-file`: a version script exporting
+/// the listed names and localizing every other symbol.
+pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
+    let quoted = names
+        .iter()
+        .map(|n| format!("\"{}\";", String::from_utf8_lossy(n)));
+    format!("{{ global: {} local: *; }};", quoted.collect::<String>())
+}
+
+/// Read LLD line-based symbol/section lists, or GNU retain-file tokens.
+pub fn read_symbol_list(
+    aux_files: &mut Vec<PathBuf>,
+    root: Option<&Path>,
+    path: &str,
+    aux_hash: &mut u64,
+    gnu_tokens: bool,
+) -> Result<Vec<Vec<u8>>> {
+    aux_files.push(path.into());
+    let text = std::fs::read(bald_chroot::resolve(root, Path::new(path)))
+        .with_context(|| format!("reading symbol list {path}"))?;
+    // The null-link fast path must relink when the content changes.
+    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&text);
+    let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
+    if gnu_tokens {
+        return Ok(text
+            .split(space)
+            .filter(|name| !name.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect());
+    }
+    Ok(text
+        .split(|&b| b == b'\n')
+        .map(|line| {
+            line.iter()
+                .position(|b| !space(b))
+                .map_or(&line[..0], |start| {
+                    let end = line.iter().rposition(|b| !space(b)).unwrap();
+                    &line[start..=end]
+                })
+        })
+        .filter(|name| !name.is_empty() && !name.starts_with(b"#"))
+        .map(<[u8]>::to_vec)
+        .collect())
+}
+
+pub fn read_remap_file(
+    aux_files: &mut Vec<PathBuf>,
+    root: Option<&Path>,
+    path: &str,
+    rules: &mut Vec<(Vec<u8>, PathBuf)>,
+    aux_hash: &mut u64,
+) -> Result<()> {
+    aux_files.push(path.into());
+    let text = std::fs::read(bald_chroot::resolve(root, Path::new(path)))
+        .with_context(|| format!("cannot read {path}"))?;
+    *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(&text);
+    for line in text.split(|b| *b == b'\n') {
+        // LLD trims ASCII separators and recognizes only whole-line comments.
+        // Hashes and Unicode whitespace within a rule are filename bytes.
+        let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
+        let start = line.iter().position(|b| !space(b)).unwrap_or(line.len());
+        let end = line
+            .iter()
+            .rposition(|b| !space(b))
+            .map_or(start, |i| i + 1);
+        let line = &line[start..end];
+        if !line.is_empty() && !line.starts_with(b"#") {
+            rules.push(parse_remap_bytes(line)?);
+        }
+    }
+    Ok(())
+}

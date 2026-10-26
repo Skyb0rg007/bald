@@ -30,7 +30,7 @@ pub fn why_live(
     files: &[FileRef],
     resolution: &Resolution,
     discarded: &[Option<Vec<bool>>],
-    entry: &str,
+    entry: &[u8],
     patterns: &[String],
 ) -> Result<Vec<LiveChain>> {
     let live = |section: InputSectionId| -> bool {
@@ -81,14 +81,12 @@ pub fn why_live(
         }
     }
 
-    let entry_section = resolution
-        .lookup(entry.as_bytes())
-        .and_then(|g| match g.def {
-            Definition::Section(r) => files[r.file.index()]
-                .sym_real_section(r.sym.index())
-                .map(|s| InputSectionId::new(r.file, s)),
-            _ => None,
-        });
+    let entry_section = resolution.lookup(entry).and_then(|g| match g.def {
+        Definition::Section(r) => files[r.file.index()]
+            .sym_real_section(r.sym.index())
+            .map(|s| InputSectionId::new(r.file, s)),
+        _ => None,
+    });
     let patterns: Vec<Pattern> = patterns.iter().map(|p| Pattern::parse(p)).collect();
     let mut out = Vec::new();
     for global in &resolution.globals {

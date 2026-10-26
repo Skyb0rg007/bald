@@ -263,7 +263,7 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
     }
     if context
         .retain
-        .is_some_and(|retain| !retain.contains(name_tail))
+        .is_some_and(|retain| !retain.contains(object.sym_name(symbol)))
     {
         return None;
     }

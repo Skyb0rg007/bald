@@ -7,7 +7,7 @@ pub enum Expr {
     Num(u64),
     /// `.`, the location counter.
     Dot,
-    Sym(String),
+    Sym(bald_script_name::Name),
     Neg(Box<Expr>),
     Not(Box<Expr>),
     LogicalNot(Box<Expr>),
@@ -18,19 +18,19 @@ pub enum Expr {
     /// `ALIGN(align)` (against `.`) or `ALIGN(value, align)`.
     Align(Option<Box<Expr>>, Box<Expr>),
     /// `ADDR(section)`.
-    Addr(String),
+    Addr(bald_script_name::Name),
     /// `LOADADDR(section)`: the load address.
-    LoadAddr(String),
+    LoadAddr(bald_script_name::Name),
     /// `ORIGIN(region)` / `LENGTH(region)`.
     Origin(String),
     Length(String),
     /// `SIZEOF(section)`.
-    SizeOf(String),
+    SizeOf(bald_script_name::Name),
     /// `ALIGNOF(section)`.
-    AlignOf(String),
+    AlignOf(bald_script_name::Name),
     SizeOfHeaders,
     /// `DEFINED(symbol)`.
-    Defined(String),
+    Defined(bald_script_name::Name),
     /// `CONSTANT(MAXPAGESIZE | COMMONPAGESIZE)`.
     Constant(ConstantKind),
     Max(Box<Expr>, Box<Expr>),
@@ -56,17 +56,22 @@ pub enum Expr {
 pub enum SectionRef {
     /// Rejected output descriptions have the undefined section as their base.
     Undefined,
-    Name(String),
+    Name(bald_script_name::Name),
     Output(u32),
 }
 impl From<&str> for SectionRef {
     fn from(name: &str) -> Self {
-        Self::Name(name.to_owned())
+        Self::Name(name.into())
+    }
+}
+impl From<&[u8]> for SectionRef {
+    fn from(name: &[u8]) -> Self {
+        Self::Name(name.into())
     }
 }
 impl From<String> for SectionRef {
     fn from(name: String) -> Self {
-        Self::Name(name)
+        Self::Name(name.into())
     }
 }
 
@@ -88,11 +93,11 @@ pub trait Env {
         None
     }
     /// A symbol's value, if it has one yet.
-    fn symbol(&self, name: &str) -> Option<u64>;
+    fn symbol(&self, name: &[u8]) -> Option<u64>;
     /// The output section a symbol's value is an offset into, or None for an
     /// absolute symbol. What a name means in an expression depends on it:
     /// inside a section, an absolute symbol reads as a plain number.
-    fn symbol_section(&self, _name: &str) -> Option<SectionRef> {
+    fn symbol_section(&self, _name: &[u8]) -> Option<SectionRef> {
         None
     }
     /// `LD_FEATURE("SANE_EXPR")`: numbers outside sections are plain numbers
@@ -101,13 +106,13 @@ pub trait Env {
         false
     }
     /// `DEFINED(name)`: whether the name is defined at this point in the pass.
-    fn defined(&self, name: &str) -> bool {
+    fn defined(&self, name: &[u8]) -> bool {
         self.symbol(name).is_some()
     }
     /// An output section's address and size, if it has been placed.
-    fn section(&self, name: &str) -> Option<(u64, u64)>;
+    fn section(&self, name: &[u8]) -> Option<(u64, u64)>;
     /// Resolve a script name to the section whose relocation base it denotes.
-    fn section_identity(&self, name: &str) -> SectionRef {
+    fn section_identity(&self, name: &[u8]) -> SectionRef {
         name.into()
     }
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
@@ -120,11 +125,11 @@ pub trait Env {
     /// Distinguish a missing section from a forward reference answered by the
     /// previous pass. Only evaluated operands require existence; untaken branches
     /// and unused PROVIDEs may name anything.
-    fn section_exists(&self, _name: &str) -> bool {
+    fn section_exists(&self, _name: &[u8]) -> bool {
         true
     }
     /// An output section's load address, if it has been placed.
-    fn section_lma(&self, name: &str) -> Option<u64> {
+    fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.section(name).map(|(addr, _)| addr)
     }
     /// A memory region's origin and length.
@@ -160,7 +165,7 @@ pub trait Env {
     }
     /// A forward script assignment may read as zero before the layout
     /// fixpoint settles it. Misspelled names must remain errors.
-    fn defers(&self, _name: &str) -> bool {
+    fn defers(&self, _name: &[u8]) -> bool {
         false
     }
     /// `SIZEOF_HEADERS`.
@@ -173,7 +178,7 @@ pub trait Env {
         None
     }
     /// An output section's alignment, if it has been placed.
-    fn section_align(&self, name: &str) -> Option<u64> {
+    fn section_align(&self, name: &[u8]) -> Option<u64> {
         self.section(name).map(|_| 1)
     }
 }
@@ -293,7 +298,7 @@ impl Expr {
         pred(self) || self.children().any(|e| e.any(pred))
     }
 
-    pub fn section_address_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
+    pub fn section_address_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         if let Expr::Addr(name) | Expr::LoadAddr(name) = self {
             out.push(name);
         }
@@ -361,12 +366,12 @@ impl Expr {
     }
 
     /// Whether the expression reads a symbol value, including guarded branches.
-    pub fn reads_value(&self, name: &str) -> bool {
+    pub fn reads_value(&self, name: &[u8]) -> bool {
         self.any(&|e| matches!(e, Expr::Sym(n) if n == name))
     }
 
     /// Symbol names this expression reads.
-    pub fn symbol_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
+    pub fn symbol_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         self.collect_refs(out);
     }
 
@@ -374,19 +379,19 @@ impl Expr {
     /// without the names only `DEFINED()` asks about, which ld does not
     /// count as a reference that takes up a `PROVIDE`. Nor does the read in
     /// `DEFINED(p) ? p : 0`: that branch runs only once `p` is defined.
-    pub fn value_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
+    pub fn value_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         self.guarded_refs(out, &mut Vec::new());
     }
 
-    fn guarded_refs<'a>(&'a self, out: &mut Vec<&'a str>, defined: &mut Vec<&'a str>) {
+    fn guarded_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>, defined: &mut Vec<&'a [u8]>) {
         match self {
-            Expr::Sym(n) if !defined.contains(&n.as_str()) => out.push(n),
+            Expr::Sym(n) if !defined.contains(&n.as_bytes()) => out.push(n),
             Expr::Cond(c, a, b) => {
                 c.guarded_refs(out, defined);
                 let (guard, then, other) = match &**c {
-                    Expr::Defined(n) => (Some(n.as_str()), a, b),
+                    Expr::Defined(n) => (Some(n.as_bytes()), a, b),
                     Expr::LogicalNot(e) => match &**e {
-                        Expr::Defined(n) => (Some(n.as_str()), b, a),
+                        Expr::Defined(n) => (Some(n.as_bytes()), b, a),
                         _ => (None, a, b),
                     },
                     _ => (None, a, b),
@@ -407,7 +412,7 @@ impl Expr {
     }
 
     /// Walk both branches and retain reference order, including duplicates.
-    fn collect_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
+    fn collect_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         match self {
             Expr::Sym(n) | Expr::Defined(n) => out.push(n),
             _ => {
@@ -437,7 +442,7 @@ pub struct Assign {
     /// output section body, keyed by this; layout reads it back.
     pub id: AssignId,
     /// The assigned name; `.` means the location counter.
-    pub name: String,
+    pub name: bald_script_name::Name,
     pub expr: Expr,
     /// `PROVIDE`: define the symbol only if something referenced it and
     /// nothing defined it.
@@ -486,10 +491,10 @@ impl Env for ConstEnv {
     fn dot(&self) -> u64 {
         0
     }
-    fn symbol(&self, _: &str) -> Option<u64> {
+    fn symbol(&self, _: &[u8]) -> Option<u64> {
         None
     }
-    fn section(&self, _: &str) -> Option<(u64, u64)> {
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         None
     }
     fn headers_size(&self) -> u64 {

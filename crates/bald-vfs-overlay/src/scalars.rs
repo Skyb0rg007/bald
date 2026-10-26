@@ -9,19 +9,11 @@ struct Scalars {
     loader: YamlLoader,
     documents: usize,
     aliases: bool,
-    verbatim_tags: bool,
 }
 
 impl MarkedEventReceiver for Scalars {
     #[inline(always)]
     fn on_event(&mut self, mut event: Event, mark: Marker) {
-        let tag = match &event {
-            Event::Scalar(_, _, _, tag)
-            | Event::SequenceStart(_, tag)
-            | Event::MappingStart(_, tag) => tag.as_ref(),
-            _ => None,
-        };
-        self.verbatim_tags |= tag.is_some_and(|tag| tag.handle.is_empty() && tag.suffix != "!");
         match &mut event {
             Event::Scalar(_, style, _, _) if *style == TScalarStyle::Plain => {
                 *style = TScalarStyle::DoubleQuoted;
@@ -35,6 +27,7 @@ impl MarkedEventReceiver for Scalars {
 }
 
 pub(super) fn load(text: &str) -> Result<YamlLoader> {
+    let text = super::tags::prepare(text)?;
     let mut receiver = Scalars::default();
     // Iterate parser events: Parser::load recursively traverses containers.
     let mut parser = Parser::new(text.chars());
@@ -59,10 +52,6 @@ pub(super) fn load(text: &str) -> Result<YamlLoader> {
             break;
         }
     }
-    ensure!(
-        !receiver.verbatim_tags,
-        "Invalid vfs overlay: verbatim YAML tags are unsupported"
-    );
     ensure!(
         !receiver.aliases,
         "Invalid vfs overlay: aliases are unsupported"

@@ -181,11 +181,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--pack-dyn-relocs=") => {
             pack_dyn_relocs(state.elf_link, &s["--pack-dyn-relocs=".len()..])?
         }
-        "-u" | "--undefined" => state.elf_dynamic.undefined.push(next(arg)?.to_string()),
+        "-u" | "--undefined" => state.elf_dynamic.undefined.push(next(arg)?.into()),
         "--require-defined" => {
             let name = next(arg)?.to_string();
             state.elf_dynamic.require_defined.push(name.clone());
-            state.elf_dynamic.undefined.push(name);
+            state.elf_dynamic.undefined.push(name.into());
         }
         "--exclude-libs" => {
             let v = next(arg)?;

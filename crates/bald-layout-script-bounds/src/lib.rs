@@ -99,36 +99,36 @@ fn named(outsecs: &[OutputSection], name: &[u8]) -> Option<OutputSectionId> {
 
 /// The bound `name` names, if the linker defines it: `base` is the image
 /// base. `__start_SEC`/`__stop_SEC` need an allocated output section `SEC`.
-pub fn bound(name: &str, outsecs: &[OutputSection], base: u64) -> Option<Bound> {
-    let array = |section: &str, end: bool| {
-        Some(match named(outsecs, section.as_bytes()) {
+pub fn bound(name: &[u8], outsecs: &[OutputSection], base: u64) -> Option<Bound> {
+    let array = |section: &[u8], end: bool| {
+        Some(match named(outsecs, section) {
             Some(section) if end => Bound::Stop(section),
             Some(section) => Bound::Start(section),
             None => Bound::Base(base),
         })
     };
     match name {
-        "__ehdr_start" | "__executable_start" => Some(Bound::Base(base)),
-        "_TLS_MODULE_BASE_" => allocated(outsecs)
+        b"__ehdr_start" | b"__executable_start" => Some(Bound::Base(base)),
+        b"_TLS_MODULE_BASE_" => allocated(outsecs)
             .filter(|(_, s)| s.flags & SHF_TLS != 0)
             .min_by_key(|(_, s)| s.addr)
             .map(|(i, _)| Bound::Start(OutputSectionId::from_usize_unchecked(i))),
-        "_edata" | "edata" => Some(Bound::FileBackedEnd),
-        "__bss_start" => Some(Bound::BssStart),
-        "_etext" | "etext" | "__etext" => Some(Bound::ExecEnd),
-        "_end" | "end" => Some(Bound::ImageEnd),
-        "__init_array_start" => array(".init_array", false),
-        "__init_array_end" => array(".init_array", true),
-        "__fini_array_start" => array(".fini_array", false),
-        "__fini_array_end" => array(".fini_array", true),
-        "__preinit_array_start" => array(".preinit_array", false),
-        "__preinit_array_end" => array(".preinit_array", true),
+        b"_edata" | b"edata" => Some(Bound::FileBackedEnd),
+        b"__bss_start" => Some(Bound::BssStart),
+        b"_etext" | b"etext" | b"__etext" => Some(Bound::ExecEnd),
+        b"_end" | b"end" => Some(Bound::ImageEnd),
+        b"__init_array_start" => array(b".init_array", false),
+        b"__init_array_end" => array(b".init_array", true),
+        b"__fini_array_start" => array(b".fini_array", false),
+        b"__fini_array_end" => array(b".fini_array", true),
+        b"__preinit_array_start" => array(b".preinit_array", false),
+        b"__preinit_array_end" => array(b".preinit_array", true),
         _ => {
-            if let Some(section) = name.strip_prefix("__start_") {
-                named(outsecs, section.as_bytes()).map(Bound::Start)
+            if let Some(section) = name.strip_prefix(b"__start_") {
+                named(outsecs, section).map(Bound::Start)
             } else {
-                let section = name.strip_prefix("__stop_")?;
-                named(outsecs, section.as_bytes()).map(Bound::Stop)
+                let section = name.strip_prefix(b"__stop_")?;
+                named(outsecs, section).map(Bound::Stop)
             }
         }
     }

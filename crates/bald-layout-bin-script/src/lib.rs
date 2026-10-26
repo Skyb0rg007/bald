@@ -479,7 +479,7 @@ pub fn apply_script_order(
             {
                 outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, empty_output_type(os.name.as_bytes()), ci)
             }
-            None if relocatable && addressed.contains(os.name.as_str()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, empty_output_type(os.name.as_bytes()), ci),
+            None if relocatable && addressed.contains(os.name.as_bytes()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, empty_output_type(os.name.as_bytes()), ci),
             None if relocatable && !os.body.iter().any(|command| matches!(command, SecCommand::Input(spec) if linker_made.iter().any(|(name, rank)| *rank == spec.rank && notes.contains(name)))) => continue,
             // One whose patterns claim sections the linker makes holds
             // them, whether or not an input section came along.

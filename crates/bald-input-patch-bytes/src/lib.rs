@@ -1,9 +1,17 @@
 //! Owned or mapped input storage for proved linker patches.
+use std::ops::Range;
+use std::sync::Arc;
+
+pub struct View {
+    owner: Arc<InputBytes>,
+    range: Range<usize>,
+}
 
 /// A changed input's bytes: read into memory, or mapped.
 pub enum InputBytes {
     Read(Vec<u8>),
     Mapped(memmap2::Mmap, Option<bald_input_name::NoteTime>),
+    View(View),
 }
 
 impl std::ops::Deref for InputBytes {
@@ -12,11 +20,17 @@ impl std::ops::Deref for InputBytes {
         match self {
             Self::Read(bytes) => bytes,
             Self::Mapped(map, _) => map,
+            Self::View(view) => &view.owner[view.range.clone()],
         }
     }
 }
 
 impl InputBytes {
+    /// Keep a checked member range alive without copying its archive.
+    pub fn view(owner: Arc<Self>, range: Range<usize>) -> Option<Self> {
+        owner.get(range.clone())?;
+        Some(Self::View(View { owner, range }))
+    }
     /// Map a candidate as a full link maps its inputs. Its identity must be the
     /// same (and the observed one, if any) before and after mapping, which
     /// proves its timestamp as a stable read does: a later rewrite moves it.
@@ -89,6 +103,7 @@ impl InputBytes {
         match self {
             Self::Read(_) => None,
             Self::Mapped(_, time) => *time,
+            Self::View(view) => view.owner.read_time(),
         }
     }
 
@@ -97,6 +112,7 @@ impl InputBytes {
         match self {
             Self::Read(bytes) => bytes.leak(),
             Self::Mapped(map, _) => Box::leak(Box::new(map)),
+            view @ Self::View(_) => Box::leak(Box::new(view)),
         }
     }
 }
@@ -104,5 +120,26 @@ impl InputBytes {
 impl From<Vec<u8>> for InputBytes {
     fn from(bytes: Vec<u8>) -> Self {
         Self::Read(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::InputBytes;
+    use std::sync::Arc;
+    #[test]
+    fn checked_views_keep_the_source_allocation_alive_without_copying() {
+        let original = Arc::new(InputBytes::from(vec![1, 2, 3, 4, 5, 6]));
+        let pointer = original.as_ptr().wrapping_add(2);
+        assert!(InputBytes::view(original.clone(), 7..8).is_none());
+        let reverse = std::ops::Range { start: 4, end: 1 };
+        assert!(InputBytes::view(original.clone(), reverse).is_none());
+        let view = InputBytes::view(original.clone(), 2..5).unwrap();
+        drop(original);
+        assert_eq!(view.as_ptr(), pointer);
+        assert_eq!(&*view, &[3, 4, 5]);
+        assert!(view.read_time().is_none());
+        let nested = InputBytes::view(Arc::new(view), 1..3).unwrap();
+        assert_eq!(nested.leak(), &[4, 5]);
     }
 }

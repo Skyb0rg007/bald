@@ -14,7 +14,7 @@ fn identity(input: &RawInput<'_>) -> Identity {
 
 pub(super) fn capture(
     inputs: &[RawInput<'_>],
-    definitions: &[(String, usize, bool)],
+    definitions: &[(Vec<u8>, usize, bool)],
 ) -> Option<Vec<Identity>> {
     (!definitions.is_empty() && inputs.iter().any(|input| matches!(input, RawInput::Lto(_))))
         .then(|| inputs.iter().map(identity).collect())
@@ -23,7 +23,7 @@ pub(super) fn capture(
 pub(super) fn remap(
     original: &[Identity],
     inputs: &[RawInput<'_>],
-    definitions: &mut [(String, usize, bool)],
+    definitions: &mut [(Vec<u8>, usize, bool)],
     generated: (usize, usize),
 ) {
     let indices: HashMap<_, _> = inputs

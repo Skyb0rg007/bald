@@ -160,7 +160,7 @@ pub fn name_flags(name: &[u8], lld: bool, x86_64: bool) -> u64 {
 }
 
 #[cold]
-pub fn addressed_outputs(script: &Sections) -> Vec<&str> {
+pub fn addressed_outputs(script: &Sections) -> Vec<&[u8]> {
     let mut names = Vec::new();
     for command in &script.commands {
         match command {

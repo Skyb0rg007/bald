@@ -1,5 +1,6 @@
 use bald_script_decls::PhdrDecl;
 use bald_script_expr::{ConstEnv, Expr};
+use bald_script_operators::BinOp;
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result, phdr_type};
 
@@ -37,17 +38,29 @@ pub fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()>
     if names.len() != 3 || names.iter().all(|name| *name == names[0]) {
         names.truncate(1);
     }
-    acc.script.target_constraints.push(names.join(","));
+    if let Some(name) = names.iter().find(|name| name.contains(',')) {
+        acc.script
+            .invalid_output_format
+            .get_or_insert_with(|| name.clone());
+    } else {
+        acc.script.target_constraints.push(names.join(","));
+    }
     Ok(())
 }
 
 // GNU's script-mode lexer retains commas inside unquoted names. Only a
 // separate comma token can delimit the three-name production.
 fn format_name(parser: &mut Parser<'_>) -> Result<String> {
-    let quoted = parser.peek() == Some(b'"');
-    let name = parser.word()?;
-    if !parser.st.lld && !quoted && parser.src.get(parser.pos) == Some(&b',') {
-        return Err("OUTPUT_FORMAT: comma in unquoted format name".into());
+    if parser.peek() == Some(b',') {
+        return Err("OUTPUT_FORMAT: expected format name".into());
+    }
+    let name = if parser.st.lld {
+        parser.word()?
+    } else {
+        parser.section_name()?
+    };
+    if parser.st.lld && name.contains(',') {
+        return Err("OUTPUT_FORMAT: unknown output format name".into());
     }
     Ok(name)
 }
@@ -69,16 +82,21 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
             phdr_type(&name).ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?
         } else {
             match parser.expr()? {
-                Expr::Sym(name) => phdr_type(&name)
+                Expr::Sym(name) => std::str::from_utf8(name.as_bytes())
+                    .ok()
+                    .and_then(phdr_type)
                     .ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?,
-                expression => bald_script_expr::eval(
-                    &expression,
-                    &ConstEnv {
-                        lld: false,
-                        max_page_size: 0,
-                        common_page_size: 0,
-                    },
-                )? as u32,
+                mut expression => {
+                    phdr_constant(&mut expression, parser.st.pages)?;
+                    bald_script_expr::eval(
+                        &expression,
+                        &ConstEnv {
+                            lld: false,
+                            max_page_size: parser.st.pages.0.unwrap_or(0),
+                            common_page_size: parser.st.pages.1.unwrap_or(0),
+                        },
+                    )? as u32
+                }
             }
         };
         let mut decl = PhdrDecl {
@@ -92,6 +110,80 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
         parse_phdr_options(parser, &mut decl)?;
         acc.phdrs.push(decl);
     }
+}
+
+// Layout-dependent leaves are unavailable at PHDRS parsing time. Represent
+// their failure as an unresolved value so eval keeps GNU short-circuiting.
+fn phdr_value(expression: &Expr, pages: (Option<u64>, Option<u64>)) -> Result<u64> {
+    bald_script_expr::eval(
+        expression,
+        &ConstEnv {
+            lld: false,
+            max_page_size: pages.0.unwrap_or(0),
+            common_page_size: pages.1.unwrap_or(0),
+        },
+    )
+    .map_err(Into::into)
+}
+fn phdr_constant(expression: &mut Expr, pages: (Option<u64>, Option<u64>)) -> Result<()> {
+    match expression {
+        Expr::Dot
+        | Expr::SizeOfHeaders
+        | Expr::Align(None, _)
+        | Expr::Addr(_)
+        | Expr::LoadAddr(_)
+        | Expr::SizeOf(_)
+        | Expr::AlignOf(_)
+        | Expr::Origin(_)
+        | Expr::Length(_)
+        | Expr::DataSegmentAlign(_, _)
+        | Expr::DataSegmentRelroEnd(_, _)
+        | Expr::DataSegmentEnd(_) => *expression = Expr::Sym("nonconstant PHDR type".into()),
+        Expr::Neg(a)
+        | Expr::Not(a)
+        | Expr::LogicalNot(a)
+        | Expr::Absolute(a)
+        | Expr::Log2Ceil(a)
+        | Expr::SegmentStart(_, a)
+        | Expr::Assert(a, _) => phdr_constant(a, pages)?,
+        Expr::Bin(op @ (BinOp::AndAnd | BinOp::OrOr), a, b) => {
+            phdr_constant(a, pages)?;
+            let x = phdr_value(a, pages)?;
+            let skip = matches!(op, BinOp::AndAnd) && x == 0 || matches!(op, BinOp::OrOr) && x != 0;
+            let y = if skip {
+                0
+            } else {
+                phdr_constant(b, pages)?;
+                phdr_value(b, pages)?
+            };
+            *expression = Expr::Num(bald_script_operators::eval(*op, x, y, false)?);
+        }
+        Expr::Bin(_, a, b) | Expr::Max(a, b) | Expr::Min(a, b) | Expr::Align(Some(a), b) => {
+            phdr_constant(a, pages)?;
+            phdr_constant(b, pages)?;
+        }
+        Expr::Cond(c, a, b) => {
+            phdr_constant(c, pages)?;
+            phdr_constant(if phdr_value(c, pages)? != 0 { a } else { b }, pages)?;
+        }
+        Expr::Chain(first, rest) => {
+            phdr_constant(first, pages)?;
+            let mut x = phdr_value(first, pages)?;
+            for (op, value) in rest {
+                let skip = *op == BinOp::AndAnd && x == 0 || *op == BinOp::OrOr && x != 0;
+                let y = if skip {
+                    0
+                } else {
+                    phdr_constant(value, pages)?;
+                    phdr_value(value, pages)?
+                };
+                x = bald_script_operators::eval(*op, x, y, false)?;
+            }
+            *expression = Expr::Num(x);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()> {
@@ -119,14 +211,29 @@ pub fn parse_target(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
     let name = parser.word()?;
     parser.expect(")")?;
+    acc.script.invalid_target = None;
+    parser.st.unsupported_target = false;
     parser.st.binary_inputs = match name.as_str() {
         "binary" => true,
         "default" if !parser.st.lld => false,
-        name if name.starts_with("elf") => {
-            if !parser.st.lld && !known_elf_target(name) {
-                acc.script
-                    .invalid_target
-                    .get_or_insert_with(|| name.to_owned());
+        name if name.starts_with("elf") || !parser.st.lld => {
+            if !parser.st.lld
+                && !known_elf_target(name)
+                && !matches!(
+                    name,
+                    "pe-x86-64"
+                        | "pe-i386"
+                        | "pe-bigobj-x86-64"
+                        | "pe-bigobj-i386"
+                        | "ihex"
+                        | "srec"
+                        | "symbolsrec"
+                        | "tekhex"
+                        | "verilog"
+                )
+            {
+                acc.script.invalid_target = Some(name.to_owned());
+                parser.st.unsupported_target = true;
             }
             false
         }

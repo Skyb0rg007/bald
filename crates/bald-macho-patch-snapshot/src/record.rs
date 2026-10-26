@@ -1,6 +1,8 @@
 //! Build a [`Snapshot`] from a finished link.
 
-use crate::fingerprint::{content, plain, structure, supported, window_bytes};
+use crate::fingerprint::{
+    can_omit_member_hash, content, plain, structure, supported, window_bytes,
+};
 use crate::providers::Providers;
 use crate::{
     AtomRecord, FileRecord, MemberKind, MemberRecord, ObjectRecord, SectionRecord, Snapshot,
@@ -104,7 +106,7 @@ pub fn record(
     let folded: FxHashSet<AtomId> = (linked.folds.iter())
         .flat_map(|(&atom, &representative)| [atom, representative])
         .collect();
-    let member = |name: &str, member: String, data: &[u8]| -> MemberRecord {
+    let member = |name: &str, member: String, data: &[u8], archive: bool| -> MemberRecord {
         let mut providers = Providers::default();
         let kind = match by_name.get(name) {
             Some(&Some(index)) => MemberKind::Linked(object_record(index, linked, &folded)),
@@ -120,7 +122,15 @@ pub fn record(
         };
         MemberRecord {
             name: member,
-            content: probe_hash(data),
+            // Inspection already identifies changed loose files. Only the
+            // general archive placer needs a member-level equality shortcut.
+            content: if !archive
+                || (linked.incremental.is_none() && can_omit_member_hash(&kind, data))
+            {
+                0
+            } else {
+                probe_hash(data)
+            },
             loading: crate::loading::Loading::of(data).unwrap_or(crate::loading::Loading::UNKNOWN),
             providers,
             kind,
@@ -131,13 +141,13 @@ pub fn record(
             None => FileRecord {
                 path: file.path.clone(),
                 archive: false,
-                members: vec![member(&file.path, String::new(), file.data)],
+                members: vec![member(&file.path, String::new(), file.data, false)],
             },
             Some(members) => FileRecord {
                 path: file.path.clone(),
                 archive: true,
                 members: (members.par_iter())
-                    .map(|&(name, data)| member(name, member_name(&file.path, name), data))
+                    .map(|&(name, data)| member(name, member_name(&file.path, name), data, true))
                     .collect(),
             },
         })
@@ -223,7 +233,7 @@ fn object_record(
     }
     let mut sections: Vec<SectionRecord> = (original.sections.iter())
         .map(|section| SectionRecord {
-            content: content(&original, section),
+            content: 0,
             windows: window_bytes(&original, section),
             patchable: plain(section),
             atoms: Vec::new(),
@@ -256,6 +266,14 @@ fn object_record(
             size: atom.size,
             output: base + placement.offset,
         });
+    }
+    // Placed plain bytes are proved against the output by the patcher.
+    // Keep hashes for derived and unplaced sections, where bytes alone do
+    // not describe what the linker generated or discarded.
+    for (section, recorded) in original.sections.iter().zip(&mut sections) {
+        if !recorded.patchable || recorded.atoms.is_empty() {
+            recorded.content = content(&original, section);
+        }
     }
     ObjectRecord {
         structure: structure(&original),

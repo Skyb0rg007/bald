@@ -1,0 +1,19 @@
+[package]
+name = "bald-script-page-types"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-elf = { path = "../bald-args-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-script-fill-eval = { path = "../bald-script-fill-eval" }
+
+[lints]
+workspace = true

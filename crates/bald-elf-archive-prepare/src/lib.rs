@@ -29,12 +29,12 @@ pub struct PipelineOptions {
 
 #[derive(Clone, Copy)]
 pub struct Roots<'a> {
-    pub undefined: &'a [String],
-    pub definitions: &'a [(String, usize, bool)],
+    pub undefined: &'a [bald_script_name::Name],
+    pub definitions: &'a [(Vec<u8>, usize, bool)],
     pub undefined_glob: &'a [String],
     /// Names that extract members like `-u` but are not `-u` symbols: the
     /// entry and what `--defsym` and script expressions read.
-    pub extract_only: &'a [String],
+    pub extract_only: &'a [bald_script_name::Name],
     pub wrap: &'a [String],
     pub lto: resolve::LtoObjects<'a>,
     /// The ld.lld driver, which picks providers as lld does.
@@ -266,7 +266,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.undefined_glob,
         population.units().iter().filter_map(P::lazy_symbols),
     );
-    let roots: Vec<String> = (undefined.iter())
+    let roots: Vec<_> = (undefined.iter())
         .chain(options.roots.extract_only)
         .cloned()
         .collect();

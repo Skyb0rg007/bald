@@ -2,6 +2,7 @@
 //! fingerprints. The archive index is deliberately irrelevant: ELF expands
 //! all members and resolves them itself. Thin archives remain separate files.
 
+pub mod resize;
 mod thin;
 
 use bald_input_cache_check::{blob_check, rewritten_blob_check};
@@ -12,6 +13,7 @@ use bald_input_fingerprint::probe_hash;
 use bald_input_name::NoteTime;
 use bald_input_patch_bytes::InputBytes;
 use rustc_hash::FxHashSet;
+use std::sync::Arc;
 
 struct Member<'a> {
     name: &'a str,
@@ -262,8 +264,16 @@ pub fn build(
     {
         return None;
     }
-    let members = members(&data)?;
-    let mut source = data.to_vec();
+    // Large native members can retain the original mapping. Small archives
+    // keep their existing owned route; conversions append lazily to a copy.
+    let (owned, shared) = if data.len() > 4 << 20 {
+        (None, Some(Arc::new(data)))
+    } else {
+        (Some(data), None)
+    };
+    let data = shared.as_deref().or(owned.as_ref())?;
+    let members = members(data)?;
+    let mut source = shared.is_none().then(|| data.to_vec());
     let mut member_drifts = Vec::new();
     let mut files = Vec::new();
     for member in members {
@@ -275,12 +285,19 @@ pub fn build(
             loaded,
             output,
             c,
-            member.data.to_vec().into(),
+            match &shared {
+                Some(owner) => InputBytes::view(
+                    owner.clone(),
+                    member.offset..member.offset.checked_add(member.data.len())?,
+                )?,
+                None => member.data.to_vec().into(),
+            },
             hash,
             time,
             &key,
         )?;
         let base = if bald_input_elf32::needs_transcoding(member.data) {
+            let source = source.get_or_insert_with(|| data.to_vec());
             let base = source.len();
             source.extend_from_slice(&file.data);
             base
@@ -322,7 +339,10 @@ pub fn build(
     combined.entry_mtime_off = CacheEntryRecord::mtime_field_offset(archive.entry_off)?;
     combined.new_patch_check = blob_check(archive.patch);
     combined.input_size = data.len() as u64;
-    combined.data = source.into();
+    combined.data = match source {
+        Some(bytes) => bytes.into(),
+        None => InputBytes::view(shared?, 0..combined.input_size as usize)?,
+    };
     Some(combined)
 }
 

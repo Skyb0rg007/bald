@@ -39,8 +39,8 @@ pub fn script_symbols(
         })
         .map(|a| a.id)
         .collect();
-    let mut assigned: Vec<(&str, &Expr)> = Vec::new();
-    let mut last: FxHashMap<&str, usize> = FxHashMap::default();
+    let mut assigned: Vec<(&[u8], &Expr)> = Vec::new();
+    let mut last: FxHashMap<&[u8], usize> = FxHashMap::default();
     for assign in script.commands.iter().flat_map(|command| {
         let (top, body): (Option<_>, &[SecCommand]) = match command {
             Command::Assign(a) => (Some(a), &[]),
@@ -61,7 +61,7 @@ pub fn script_symbols(
     let types = assignment_types(&assigned, &last, files, resolution, ld_lld);
     let mut symbols = Vec::new();
     for (index, &(name, expr)) in assigned.iter().enumerate() {
-        let Some(global) = resolution.lookup_idx(name.as_bytes()) else {
+        let Some(global) = resolution.lookup_idx(name) else {
             continue;
         };
         if !matches!(
@@ -89,9 +89,7 @@ pub fn script_symbols(
             // GNU ld copies the rest of a bare symbol's st_other too
             // (ppc64's local entry); ld.lld does not.
             let alias = match expr {
-                Expr::Sym(target) if !ld_lld && target != name => {
-                    resolution.lookup_idx(target.as_bytes())
-                }
+                Expr::Sym(target) if !ld_lld && target != name => resolution.lookup_idx(target),
                 _ => None,
             };
             symbols.push(ScriptSymbol {
@@ -110,7 +108,7 @@ pub fn script_symbols(
         let scripted: rustc_hash::FxHashSet<_> = script
             .symbols()
             .into_iter()
-            .map(|(name, ..)| name.as_bytes())
+            .map(|(name, ..)| name)
             .collect();
         let mut inherited: FxHashMap<_, _> = symbols
             .iter()
@@ -150,8 +148,8 @@ enum TypeSource {
 /// Each node copies one type or supplies a constant. Resolve that graph once,
 /// iteratively, so long chains take linear work and no recursive stack.
 fn assignment_types(
-    assigned: &[(&str, &Expr)],
-    last: &FxHashMap<&str, usize>,
+    assigned: &[(&[u8], &Expr)],
+    last: &FxHashMap<&[u8], usize>,
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,
     ld_lld: bool,
@@ -161,8 +159,8 @@ fn assignment_types(
     let mut nondefault_history = false;
     let mut sources = Vec::with_capacity(assigned.len());
     for (index, &(name, expr)) in assigned.iter().enumerate() {
-        let source = |name: &str| {
-            let global = resolution.lookup(name.as_bytes())?;
+        let source = |name: &[u8]| {
+            let global = resolution.lookup(name)?;
             Some(match global.def {
                 Definition::Section(r) => TypeSource::Value((
                     files[r.file.index()].symbols[r.sym.index()].sym_type(),
@@ -187,18 +185,18 @@ fn assignment_types(
                 _ => return None,
             })
         };
-        let defined = |name: &str| {
+        let defined = |name: &[u8]| {
             if let Some(&last) = last.get(name) {
                 return previous.as_ref().is_some_and(|p| p.contains_key(name)) || last < index;
             }
-            resolution.lookup(name.as_bytes()).is_some_and(|global| {
+            resolution.lookup(name).is_some_and(|global| {
                 !matches!(
                     global.def,
                     Definition::WeakUndef | Definition::DeferredUndef
                 )
             })
         };
-        let value = |name: &str| {
+        let value = |name: &[u8]| {
             condition_values
                 .get_or_init(|| condition::Assignments::new(assigned, files, resolution, ld_lld))
                 .value(name, index)
@@ -286,7 +284,7 @@ fn assignment_types(
 fn lld_value_symbol<'e>(
     expr: &'e Expr,
     condition: &dyn Fn(&Expr) -> Option<u64>,
-) -> Option<&'e str> {
+) -> Option<&'e [u8]> {
     match expr {
         Expr::Sym(name) => Some(name),
         Expr::Absolute(inner) | Expr::Align(Some(inner), _) => lld_value_symbol(inner, condition),
@@ -301,7 +299,7 @@ fn lld_value_symbol<'e>(
 /// Every symbol an expression names, each time it names it.
 fn symbols_named<'e>(
     expr: &'e Expr,
-    out: &mut Vec<&'e str>,
+    out: &mut Vec<&'e [u8]>,
     condition: &dyn Fn(&Expr) -> Option<u64>,
 ) {
     match expr {
@@ -358,7 +356,7 @@ enum Base {
 
 fn lld_base(
     expr: &Expr,
-    assigned: &str,
+    assigned: &[u8],
     resolution: &Resolution<'_>,
     files: &[FileRef<'_>],
 ) -> Base {
@@ -377,7 +375,7 @@ fn lld_base(
     match expr {
         Expr::Num(_) => Base::Absolute,
         Expr::Sym(name) if name != assigned => {
-            let Some(global) = resolution.lookup_idx(name.as_bytes()) else {
+            let Some(global) = resolution.lookup_idx(name) else {
                 return Base::Unknown;
             };
             match resolution.globals[global.index()].def {

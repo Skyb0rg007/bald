@@ -583,6 +583,10 @@ fn run(
             input_remap,
         )
         .with_lld(parsed.elf.linking.ld_lld)
+        .with_script_pages((
+            parsed.elf.layout.max_page_size,
+            parsed.elf.linking.z_flags.common_page_size,
+        ))
         .with_sysroot(parsed.elf.linking.sysroot.as_deref())
         .with_chroot(parsed.common.chroot.as_deref())
         .with_output(existing_output)

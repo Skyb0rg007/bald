@@ -2,6 +2,7 @@
 //! bytes. A patch may change only the bytes of plain sections, outside the
 //! fields the linker rewrites; everything else must hash the same.
 
+use crate::MemberKind;
 use bald_input_fingerprint::probe_hash;
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::{
@@ -141,4 +142,14 @@ fn mix(hash: u64, value: u64) -> u64 {
     (hash ^ value)
         .wrapping_mul(0x0000_0100_0000_01B3)
         .rotate_left(29)
+}
+
+/// Large selected raw members whose bytes the plain patch can compare with
+/// placed output pages. Other members retain their unchanged-byte shortcut.
+pub fn can_omit_member_hash(kind: &MemberKind, data: &[u8]) -> bool {
+    data.len() >= 1 << 20
+        && data.starts_with(&bald_macho_types::MH_MAGIC_64.to_le_bytes())
+        && matches!(kind, MemberKind::Linked(object)
+            if object.structure != 0 && object.sections.iter()
+                .all(|section| section.patchable || section.atoms.is_empty()))
 }

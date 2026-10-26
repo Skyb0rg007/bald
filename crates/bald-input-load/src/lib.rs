@@ -36,6 +36,7 @@ fn load_shard(key: &impl std::hash::Hash) -> usize {
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
     lld: bool,
+    script_pages: Option<Box<(Option<u64>, Option<u64>)>>,
     storage: &'a LinkStorage,
     cache: cache::CacheRecorder<'a>,
     dependencies: bald_input_cache_notes::dependencies::Ledger,
@@ -76,6 +77,7 @@ impl<'a> InputContext<'a> {
     ) -> Self {
         Self {
             lld: false,
+            script_pages: None,
             storage,
             cache,
             dependencies: bald_input_cache_notes::dependencies::Ledger::new(record_dependencies),
@@ -98,7 +100,6 @@ impl<'a> InputContext<'a> {
             deferred: Mutex::new(Vec::new()),
         }
     }
-
     pub fn native_sources(&self) -> &bald_input_cache_notes::native_paths::Registry {
         &self.native_sources
     }
@@ -107,7 +108,6 @@ impl<'a> InputContext<'a> {
         let mut noted = self.search_dirs.lock_ignoring_poison();
         noted.extend(dirs.iter().map(|dir| (rank, dir.clone())));
     }
-
     /// The `SEARCH_DIR`s of the scripts read as inputs, in command-line
     /// order.
     pub fn search_dirs(&self) -> Vec<PathBuf> {
@@ -115,7 +115,6 @@ impl<'a> InputContext<'a> {
         noted.sort_by_key(|&(rank, _)| rank);
         noted.into_iter().map(|(_, dir)| dir).collect()
     }
-
     /// Run `job` once the link has completed and its waiter was released,
     /// after the relink cache is persisted. Jobs are best-effort: one that
     /// never runs (a failed link, an early exit) must lose nothing but speed.
@@ -124,14 +123,12 @@ impl<'a> InputContext<'a> {
             .lock_ignoring_poison()
             .push((false, Box::new(job)));
     }
-
     /// Deferred proofs that need the original input ledger before persistence.
     pub fn defer_before_cache(&self, job: impl FnOnce(&InputContext<'a>) + Send + 'a) {
         self.deferred
             .lock_ignoring_poison()
             .push((true, Box::new(job)));
     }
-
     pub fn run_before_cache(&self) {
         let jobs: Vec<_> = self
             .deferred
@@ -142,7 +139,6 @@ impl<'a> InputContext<'a> {
             job(self);
         }
     }
-
     /// Run every job [`InputContext::defer`] queued, in order.
     pub fn run_deferred(&self) {
         let jobs = std::mem::take(&mut *self.deferred.lock_ignoring_poison());
@@ -150,7 +146,6 @@ impl<'a> InputContext<'a> {
             job(self);
         }
     }
-
     /// Size the read-versus-map cutoff from the link's total input size and
     /// worker-pool width.
     pub fn with_read_cutoff(
@@ -162,7 +157,6 @@ impl<'a> InputContext<'a> {
             bald_performance_policy::input::PRODUCTION.read_cutoff(total_input_bytes, workers);
         self
     }
-
     /// Avoid computing racy digests above a consumer's inspection budget.
     /// The consumer must reject these inputs before using content proofs;
     /// their ledger stamps and parse keys remain explicitly untrusted.
@@ -172,12 +166,10 @@ impl<'a> InputContext<'a> {
             Ordering::Relaxed,
         );
     }
-
     #[inline]
     pub fn cache_read(&self) -> cache::CacheRead<'a> {
         self.cache.read()
     }
-
     #[inline]
     pub fn cache_recorder(&self) -> cache::CacheRecorder<'a> {
         self.cache
@@ -186,6 +178,16 @@ impl<'a> InputContext<'a> {
     pub fn with_lld(mut self, lld: bool) -> Self {
         self.lld = lld;
         self
+    }
+    pub fn with_script_pages(mut self, pages: (Option<u64>, Option<u64>)) -> Self {
+        self.script_pages = (pages != (None, None)).then(|| Box::new(pages));
+        self
+    }
+    pub fn script_pages(&self) -> (Option<u64>, Option<u64>) {
+        self.script_pages
+            .as_deref()
+            .copied()
+            .unwrap_or((None, None))
     }
     pub fn lld(&self) -> bool {
         self.lld

@@ -1,0 +1,16 @@
+[package]
+name = "bald-layout-script-early"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-script-early = { path = "../bald-script-early" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-error = { path = "../bald-error" }
+
+[lints]
+workspace = true

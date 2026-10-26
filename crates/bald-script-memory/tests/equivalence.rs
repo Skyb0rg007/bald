@@ -6,6 +6,7 @@ use bald_script_sections::{Command, Sections};
 use std::cell::RefCell;
 fn region(name: &str, origin: Expr, length: Expr) -> MemoryRegion {
     MemoryRegion {
+        command_index: usize::MAX,
         name: name.into(),
         attributes: None,
         origin,
@@ -34,12 +35,12 @@ fn check(regions: Vec<MemoryRegion>, aliases: Vec<(String, String)>, commands: V
         let b = RefCell::new(Vec::new());
         let actual = bald_script_memory::evaluate(&sections, 4096, &|name| {
             a.borrow_mut().push(name.to_owned());
-            (name == "external").then(|| 8192 + a.borrow().len() as u64)
+            (name == b"external").then(|| 8192 + a.borrow().len() as u64)
         })
         .map_err(|e| format!("{e:#}"));
         let expected = reference::evaluate(&sections, 4096, &|name| {
             b.borrow_mut().push(name.to_owned());
-            (name == "external").then(|| 8192 + b.borrow().len() as u64)
+            (name == b"external").then(|| 8192 + b.borrow().len() as u64)
         })
         .map_err(|e| format!("{e:#}"));
         assert_eq!(actual, expected, "lld={lld}: {sections:?}");
@@ -187,9 +188,9 @@ fn literals_preserve_cached_values_and_dependency_depth_boundary() {
                 .map(|i| {
                     Command::Assign(Assign {
                         id: AssignId::from_u32(i),
-                        name: format!("s{i}"),
+                        name: format!("s{i}").into(),
                         expr: if i + 1 < count {
-                            Expr::Sym(format!("s{}", i + 1))
+                            Expr::Sym(format!("s{}", i + 1).into())
                         } else if cached {
                             Expr::Origin("r".into())
                         } else {

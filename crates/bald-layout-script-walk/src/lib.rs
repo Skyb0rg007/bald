@@ -1,4 +1,3 @@
-//! One fixed-point walk over a linker's `SECTIONS` script.
 mod walker;
 use bald_layout_script_state::{PassInputs, PassResult};
 pub fn one_pass(

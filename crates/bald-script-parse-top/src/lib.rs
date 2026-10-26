@@ -23,21 +23,21 @@ pub trait TopParser {
     fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<()>;
     fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<()>;
     fn section_contents(&mut self, sec: &mut OutputSection) -> Result<()>;
-    fn output_section_body(&mut self, name: String) -> Result<OutputSection>;
-    fn output_section(&mut self, name: String) -> Result<OutputSection>;
+    fn output_section_body(&mut self, name: bald_script_name::Name) -> Result<OutputSection>;
+    fn output_section(&mut self, name: bald_script_name::Name) -> Result<OutputSection>;
 }
 
 impl<'a> TopParser for Parser<'a> {
     // --- Top level -------------------------------------------------------
-
     fn script_into(&mut self, acc: &mut Acc) -> Result<()> {
         while !self.eof() {
             if self.eat(";") {
                 continue;
             }
             let save = self.pos;
-            let command = self.word()?;
-            match command.as_str() {
+            let raw_command = self.word_bytes()?;
+            let command = std::str::from_utf8(&raw_command).unwrap_or("");
+            match command {
                 "SECTIONS" => {
                     self.expect("{")?;
                     acc.saw_sections = true;
@@ -60,7 +60,7 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 "ENTRY" => {
                     self.expect("(")?;
-                    self.st.entry = Some(self.ident()?);
+                    self.st.entry = Some(self.symbol_name()?);
                     self.expect(")")?;
                 }
                 "INPUT" => self.file_group(&mut acc.script.inputs, false)?,
@@ -78,7 +78,7 @@ impl<'a> TopParser for Parser<'a> {
                 "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
                 "OUTPUT" => {
                     self.expect("(")?;
-                    acc.script.output.get_or_insert(self.file_word()?);
+                    acc.script.set_output(self.file_word()?);
                     self.expect(")")?;
                 }
                 "STARTUP" => {
@@ -92,7 +92,14 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.startup = Some(self.file_word()?);
                     self.expect(")")?;
                 }
-                "EXTERN" => acc.script.externs.extend(parenthesized_words(self)?),
+                "EXTERN" => {
+                    self.expect("(")?;
+                    while !self.eat(")") {
+                        if !self.eat(",") {
+                            acc.script.externs.push(self.word_bytes()?);
+                        }
+                    }
+                }
                 // Allocate common symbols even in a relocatable link.
                 "FORCE_COMMON_ALLOCATION" if !self.st.lld => {
                     acc.script.force_common = true;
@@ -153,7 +160,6 @@ impl<'a> TopParser for Parser<'a> {
         }
         Ok(())
     }
-
     /// Read an INCLUDEd file and parse it with `parse` — sharing this
     /// parser's counters, so input specs and assignments keep one document
     /// order across the whole script.
@@ -200,7 +206,6 @@ impl<'a> TopParser for Parser<'a> {
         self.st.include_depth -= 1;
         result
     }
-
     /// The text between a matching pair of braces, brace-counted, for the
     /// commands whose bodies another parser reads.
     fn braced_text(&mut self) -> Result<String> {
@@ -231,7 +236,6 @@ impl<'a> TopParser for Parser<'a> {
         bald_script_text::decode(self.src[start..self.pos - 1].to_vec())
             .map_err(|_| "non-UTF-8 identity in VERSION block".into())
     }
-
     fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<()> {
         self.expect("(")?;
         loop {
@@ -261,6 +265,7 @@ impl<'a> TopParser for Parser<'a> {
                 self.pos = save;
                 return Err(format!("unexpected `(` in a file list {}", self.here()).into());
             }
+            self.st.unsupported_target_used |= self.st.unsupported_target;
             out.push(ScriptInput {
                 path: w,
                 as_needed,
@@ -269,16 +274,10 @@ impl<'a> TopParser for Parser<'a> {
             });
         }
     }
-
-    // --- SECTIONS --------------------------------------------------------
-
-    /// The body of an INCLUDEd file used inside SECTIONS: the same commands,
-    /// ending at the end of the file rather than at a `}`.
     fn sections_body_until_eof(&mut self, out: &mut Vec<Command>) -> Result<()> {
         self.include_eof = true;
         self.sections_body(out)
     }
-
     fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<()> {
         loop {
             self.skip_ws();
@@ -295,8 +294,9 @@ impl<'a> TopParser for Parser<'a> {
                 return Err("unterminated SECTIONS block".into());
             }
             let save = self.pos;
-            let w = self.word()?;
-            match w.as_str() {
+            let raw_word = self.word_bytes()?;
+            let w = std::str::from_utf8(&raw_word).unwrap_or("");
+            match w {
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
                     out.push(Command::Assign(self.provide_call(&w)?));
                     self.eat(";");
@@ -310,7 +310,7 @@ impl<'a> TopParser for Parser<'a> {
                 // statement that may stand inside SECTIONS.
                 "ENTRY" => {
                     self.expect("(")?;
-                    self.st.entry = Some(self.ident()?);
+                    self.st.entry = Some(self.symbol_name()?);
                     self.expect(")")?;
                     self.eat(";");
                 }
@@ -358,19 +358,20 @@ impl<'a> TopParser for Parser<'a> {
                 _ => {
                     // Either `symbol = expr;` or an output section.
                     self.pos = save;
-                    let name = self.optional_statement_name()?.unwrap_or_else(|| w.clone());
-                    if let Some(a) = self.assign_rest(name, false, false)? {
-                        out.push(Command::Assign(a));
-                        continue;
+                    let name = self.optional_statement_name()?;
+                    if let Some(name) = name {
+                        if let Some(a) = self.assign_rest(name, false, false)? {
+                            out.push(Command::Assign(a));
+                            continue;
+                        }
                     }
                     self.pos = save;
-                    let name = self.word()?;
+                    let name = self.word_bytes()?;
                     out.push(Command::Output(Box::new(self.output_section(name)?)));
                 }
             }
         }
     }
-
     /// `OVERLAY`: several sections that run at one address and are stored
     /// at consecutive ones.
     fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<()> {
@@ -410,7 +411,7 @@ impl<'a> TopParser for Parser<'a> {
             if self.pos >= self.src.len() {
                 return Err("unterminated OVERLAY".into());
             }
-            let name = self.word()?;
+            let name = self.word_bytes()?;
             let mut sec = self.output_section_body(name)?;
             sec.overlay = Some(group);
             // lang_enter_overlay: SUBALIGN applies to every member.
@@ -439,7 +440,7 @@ impl<'a> TopParser for Parser<'a> {
                 m.fill.clone_from(&trailer.fill);
             }
         }
-        let names: Vec<String> = members.iter().map(|m| m.name.clone()).collect();
+        let names: Vec<bald_script_name::Name> = members.iter().map(|m| m.name.clone()).collect();
         // `OVERLAY : NOCROSSREFS` says what an overlay always means: only
         // one member is resident, so none may reference another.
         if nocrossrefs {
@@ -456,7 +457,9 @@ impl<'a> TopParser for Parser<'a> {
             // ld's lang_leave_overlay_section keeps only the name's
             // alphanumerics and underscores: `.ov.a` gives `__load_start_ova`.
             let ident: String = name
-                .chars()
+                .iter()
+                .copied()
+                .map(char::from)
                 .filter(|&c| c.is_ascii_alphanumeric() || c == '_')
                 .collect();
             for (prefix, expr) in [
@@ -474,7 +477,7 @@ impl<'a> TopParser for Parser<'a> {
                 self.st.next_assign_id += 1;
                 out.push(Command::Assign(Assign {
                     id: AssignId::from_u32(id),
-                    name: format!("{prefix}{ident}"),
+                    name: format!("{prefix}{ident}").into(),
                     expr,
                     provide: true,
                     hidden: false,
@@ -491,7 +494,7 @@ impl<'a> TopParser for Parser<'a> {
 
     /// One member of an `OVERLAY`: `name { contents } [:phdr] [=fill]` —
     /// no address and no colon, since the group decides both.
-    fn output_section_body(&mut self, name: String) -> Result<OutputSection> {
+    fn output_section_body(&mut self, name: bald_script_name::Name) -> Result<OutputSection> {
         let mut sec = OutputSection {
             name,
             ..OutputSection::default()
@@ -517,7 +520,7 @@ impl<'a> TopParser for Parser<'a> {
         Ok(sec)
     }
 
-    fn output_section(&mut self, name: String) -> Result<OutputSection> {
+    fn output_section(&mut self, name: bald_script_name::Name) -> Result<OutputSection> {
         let mut sec = OutputSection {
             name,
             ..OutputSection::default()
@@ -554,15 +557,14 @@ impl<'a> TopParser for Parser<'a> {
                     } else {
                         self.pos = type_start;
                         let expression = self.expr()?;
-                        let value = bald_script_expr::eval(
+                        let (value, deferred) = bald_script_fill_eval::type_preview(
                             &expression,
-                            &bald_script_expr::ConstEnv {
-                                lld: self.st.lld,
-                                max_page_size: 0x1000,
-                                common_page_size: 0x1000,
-                            },
+                            self.st.lld,
+                            self.st.pages,
+                            self.st.default_max_page_size,
                         )?;
-                        u32::try_from(value).map_err(|_| "section TYPE exceeds u32")?
+                        sec.type_expression = deferred.then(|| Box::new(expression));
+                        value
                     };
                     sec.sh_type = Some(value);
                     self.expect(")")?;
@@ -663,7 +665,7 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
 /// INCLUDEs (which GNU ld allows there), the end of that file.
 fn section_items(
     p: &mut Parser<'_>,
-    name: &str,
+    name: &bald_script_name::Name,
     body: &mut Vec<SecCommand>,
     included: bool,
 ) -> Result<()> {
@@ -697,18 +699,6 @@ fn section_items(
     }
 }
 
-fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>> {
-    parser.expect("(")?;
-    let mut words = Vec::new();
-    while !parser.eat(")") {
-        if parser.eat(",") {
-            continue;
-        }
-        words.push(parser.word()?);
-    }
-    Ok(words)
-}
-
 fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
     parser.skip_ws();
@@ -734,7 +724,13 @@ fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 // NOCROSSREFS_TO(.to .from...): none of the `from` sections may reference
 // `.to`.
 fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool) -> Result<()> {
-    let sections = parenthesized_words(parser)?;
+    parser.expect("(")?;
+    let mut sections = Vec::new();
+    while !parser.eat(")") {
+        if !parser.eat(",") {
+            sections.push(parser.word_bytes()?);
+        }
+    }
     parser.eat(";");
     acc.script
         .no_cross_refs
@@ -754,7 +750,7 @@ fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     // Each INSERT moves the commands since the previous one.
     acc.inserts.push(Insert {
         after,
-        section: parser.word()?,
+        section: parser.word_bytes()?,
         end: acc.commands.len(),
     });
     parser.eat(";");
@@ -794,7 +790,8 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
             None
         };
         parser.expect(":")?;
-        let region = parse_memory_region(parser, name, attributes)?;
+        let mut region = parse_memory_region(parser, name, attributes)?;
+        region.command_index = acc.commands.len();
         // GNU ld warns and takes the new ORIGIN and LENGTH, with the
         // attributes of both, for the region where it was first declared,
         // also when the new declaration names it through a REGION_ALIAS.
@@ -802,6 +799,9 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
             .aliases
             .get(region.name.as_str())
             .map_or(region.name.as_str(), |target| target.as_ref());
+        let mut snapshot = region.clone();
+        snapshot.name = target.to_owned();
+        parser.st.fill_regions.push(snapshot);
         match acc.regions.iter_mut().find(|r| r.name == target) {
             Some(earlier) => {
                 (acc.script.warnings)
@@ -810,6 +810,7 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
                     (Some(old), Some(new)) => Some(old.union(new)),
                     (old, new) => old.or(new),
                 };
+                earlier.command_index = region.command_index;
                 earlier.origin = region.origin;
                 earlier.length = region.length;
             }
@@ -860,6 +861,7 @@ fn parse_memory_region(
         return Err(format!("memory region `{name}` needs both ORIGIN and LENGTH").into());
     };
     Ok(MemoryRegion {
+        command_index: 0,
         name,
         attributes,
         origin,
@@ -883,7 +885,10 @@ fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     let target = parser.word()?;
     parser.expect(")")?;
     parser.eat(";");
-    acc.region_alias(alias, target)
+    acc.region_alias(alias.clone(), target)?;
+    let target = acc.aliases.get(alias.as_str()).unwrap().to_string();
+    parser.st.fill_aliases.push((alias, target));
+    Ok(())
 }
 
 fn parse_top_assignment(

@@ -502,14 +502,16 @@ pub fn load<'link>(
     // GNU `-u` pulls a library member defining the name, as
     // `/INCLUDEOPTIONAL` does; a name nothing defines stays unreported, as
     // in GNU ld and lld's MinGW driver.
-    let optional: Vec<String> = pe_args
+    let optional_start = command_directives.len();
+    let imported_directives = whole_directives.len();
+    let optional: Vec<&[u8]> = pe_args
         .include_optional
         .iter()
-        .chain(undefined)
-        .cloned()
+        .map(String::as_bytes)
+        .chain(undefined.iter().map(|name| name.as_bytes()))
         .collect();
     for name in inputs::optional_includes(&optional, &pe_args.include_glob, &datas)? {
-        command_directives.push(format!("/include:{name}"));
+        whole_directives.push([b"/include:".as_slice(), name.as_slice()].concat());
     }
     // `--require-defined` is lld's MinGW `/include`: undefined is an error.
     for name in require_defined {
@@ -544,10 +546,24 @@ pub fn load<'link>(
         if !command_directives.is_empty() || !whole_directives.is_empty() {
             let data = directives::object_bytes(
                 machine,
-                command_directives
+                command_directives[..optional_start]
                     .iter()
                     .map(String::as_bytes)
-                    .chain(whole_directives.iter().map(Vec::as_slice)),
+                    .chain(
+                        whole_directives[imported_directives..]
+                            .iter()
+                            .map(Vec::as_slice),
+                    )
+                    .chain(
+                        command_directives[optional_start..]
+                            .iter()
+                            .map(String::as_bytes),
+                    )
+                    .chain(
+                        whole_directives[..imported_directives]
+                            .iter()
+                            .map(Vec::as_slice),
+                    ),
             )?;
             paths.insert(0, "<command line>".into());
             datas.insert(0, input_context.storage().retain(data).as_slice());

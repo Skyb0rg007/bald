@@ -23,7 +23,7 @@ impl<'link> GroupTracking<'link> {
         &mut self,
         files: &[T],
         lazy: &LazyTable,
-        roots: &[String],
+        roots: &[bald_script_name::Name],
         keys: &'link NameHashKeys,
         rename: &R,
     ) {

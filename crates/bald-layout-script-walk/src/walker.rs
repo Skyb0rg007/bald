@@ -54,6 +54,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         inputs: &'pass PassInputs<'script>,
     ) -> Result<Self> {
         bald_layout_script_state::validate(outsecs, placements, inputs)?;
+        bald_layout_script_early::check(inputs)?;
         let sections = inputs.layout.sections;
         let body_assignments =
             bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;
@@ -226,7 +227,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if self.inputs.unused_provide(assignment) {
                     return Ok(());
                 }
-                if !assignment.is_dot() && assignment.name.trim_start_matches('_') == "end" {
+                if !assignment.is_dot() && assignment.name.strip_leading(b'_') == b"end" {
                     self.dot_sections.found_end = true;
                 }
                 let result = self
@@ -274,9 +275,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
                 if let Some(at) = &output.at {
                     let load = self.eval(at, body_dot)?;
-                    self.empty
-                        .load_addresses
-                        .insert(output.name.as_bytes().to_vec(), load);
+                    self.empty.load_addresses.insert(output.name.to_vec(), load);
                 }
                 let has_assignments = assigns.clone().next().is_some();
                 let section = SectionRef::Name(output.name.clone());
@@ -807,12 +806,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
     fn eval_in(
         &self,
-        (expression, assignment): (&Expr, Option<&str>),
+        (expression, assignment): (&Expr, Option<&[u8]>),
         dot: u64,
         section: Option<&SectionRef>,
     ) -> Result<(u64, SymbolSection)> {
         let environment = LayoutEnv {
-            assignment: assignment.map(str::as_bytes),
+            assignment,
             dot_section: self.dot_sections.previous.or(self.empty.next_section),
             sc: self.inputs.layout.sections,
             dot,
@@ -838,7 +837,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
     fn define(
         &mut self,
-        name: &str,
+        name: &[u8],
         (value, section): (u64, SymbolSection),
         context: Option<&SectionRef>,
     ) {
@@ -850,11 +849,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (None, SymbolSection::Dot) => self.dot_section(name, context),
             (None, section) => section,
         };
-        self.symbols.insert(name.as_bytes().to_vec(), value);
-        self.symbol_sections
-            .insert(name.as_bytes().to_vec(), section);
+        self.symbols.insert(name.to_vec(), value);
+        self.symbol_sections.insert(name.to_vec(), section);
     }
-    fn dot_section(&mut self, name: &str, context: Option<&SectionRef>) -> SymbolSection {
+    fn dot_section(&mut self, name: &[u8], context: Option<&SectionRef>) -> SymbolSection {
         if let Some(section) = context.and_then(|context| {
             if let SectionRef::Output(index) = context {
                 return (self.outsecs[*index as usize].flags & (SHF_ALLOC | SHF_TLS) == SHF_ALLOC)
@@ -878,14 +876,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             {
                 return self.dot_in(previous);
             }
-            self.dot_sections.pending.push(name.to_string());
+            self.dot_sections.pending.push(name.to_vec());
             return SymbolSection::Dot;
         }
         let dots = &mut self.dot_sections;
         match dots.previous {
             Some(previous) if !dots.prefer_next || dots.found_end => self.dot_in(previous),
             _ => {
-                dots.pending.push(name.to_string());
+                dots.pending.push(name.to_vec());
                 SymbolSection::Dot
             }
         }
@@ -901,8 +899,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         let owner = self.dot_in(section);
         for name in std::mem::take(&mut self.dot_sections.pending) {
-            self.symbol_sections
-                .insert(name.into_bytes(), owner.clone());
+            self.symbol_sections.insert(name, owner.clone());
         }
         self.dot_sections.previous = Some(section);
         self.dot_sections.prefer_next = false;
@@ -912,8 +909,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if let Some(previous) = self.dot_sections.previous {
             let owner = self.dot_in(previous);
             for name in std::mem::take(&mut self.dot_sections.pending) {
-                self.symbol_sections
-                    .insert(name.into_bytes(), owner.clone());
+                self.symbol_sections.insert(name, owner.clone());
             }
         }
         let absorbed = std::mem::take(&mut self.absorbed);

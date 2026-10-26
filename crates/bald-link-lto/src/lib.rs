@@ -38,11 +38,11 @@ pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
     pub trace_symbols: &'a [String],
-    pub entry: &'a str,
+    pub entry: &'a [u8],
     /// `-init` and `-fini`: DT_INIT and DT_FINI read them after codegen.
     pub init_fini: [Option<&'a str>; 2],
     /// Extraction roots: -u, expanded globs, entry and linker-expression reads.
-    pub undefined: &'a [String],
+    pub undefined: &'a [bald_script_name::Name],
     pub undefined_globs: &'a [String],
     pub wrap: &'a [String],
     pub defsyms: &'a [(String, u64)],
@@ -289,7 +289,7 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut kept_positions = Vec::with_capacity(raw_count - lto_count);
     let mut native = NativeSymbols::default();
     native.lld = symbol_options.extraction.ld_lld;
-    native.references.insert(symbol_options.entry.as_bytes());
+    native.references.insert(symbol_options.entry);
     for name in symbol_options.init_fini.into_iter().flatten() {
         native.references.insert(name.as_bytes());
     }
@@ -308,7 +308,7 @@ fn claim_inputs<'link: 'names, 'names>(
         native.references.insert(target.as_bytes());
     }
     for name in (symbol_options.script.iter()).flat_map(|script| script.symbol_refs()) {
-        native.references.insert(name.as_bytes());
+        native.references.insert(name);
     }
     // Explicit linker definitions preempt IR in both GNU ld and ld.lld.
     {
@@ -324,9 +324,7 @@ fn claim_inputs<'link: 'names, 'names>(
             .extend(aliases.map(|(alias, _)| alias.as_bytes()));
         let assigned = (symbol_options.script.iter()).flat_map(|script| script.symbols());
         let assigned = assigned.filter(|&(_, provide, _)| !provide);
-        native
-            .redefined
-            .extend(assigned.map(|(name, ..)| name.as_bytes()));
+        native.redefined.extend(assigned.map(|(name, ..)| name));
     }
     for dso in symbol_options.needed {
         native.dynamic.extend(dso.defs.keys().copied());
@@ -482,7 +480,7 @@ pub struct GeneratedObjects {
     /// The names the claimed IR referenced strongly.
     pub references: Vec<String>,
     /// Those of them no claimed IR defines.
-    pub undefined: Vec<String>,
+    pub undefined: Vec<bald_script_name::Name>,
 }
 
 fn text(name: &[u8]) -> String {
@@ -763,7 +761,7 @@ pub fn run<'link: 'options, 'options>(
             start: generated_at,
             count: generated_count + held,
             references: lto_references.into_iter().map(text).collect(),
-            undefined: lto_undefined.into_iter().map(text).collect(),
+            undefined: lto_undefined.into_iter().map(Into::into).collect(),
         },
     })
 }

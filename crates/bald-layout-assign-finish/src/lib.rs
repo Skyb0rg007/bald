@@ -24,7 +24,7 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct FinishOptions<'a> {
     pub arch: Arch,
-    pub entry: &'a str,
+    pub entry: &'a [u8],
     pub entry_warning: bool,
     pub thumb_entry: bool,
     pub pie: bool,
@@ -196,16 +196,17 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         })
         .collect::<Result<_>>()?;
 
-    let defined = resolution
-        .lookup(entry.as_bytes())
-        .and_then(|g| g.value.get());
+    let defined = resolution.lookup(entry).and_then(|g| g.value.get());
     let entry_addr = match defined {
         Some(addr) if thumb_entry => addr | 1,
         Some(addr) => addr,
         // ld.lld never falls back to `.text`.
         None => missing_entry(entry, shared || opts.lld, &outsecs, |what| {
             if entry_warning {
-                diagnostics.warn(format_args!("cannot find entry symbol {entry}; {what}"));
+                diagnostics.warn(format_args!(
+                    "cannot find entry symbol {}; {what}",
+                    String::from_utf8_lossy(entry)
+                ));
             }
         }),
     };
@@ -372,12 +373,12 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
 /// address itself; otherwise an executable starts at `.text`, and anything
 /// else has no entry. `warn` hears what was chosen, in ld's words.
 fn missing_entry(
-    entry: &str,
+    entry: &[u8],
     shared: bool,
     outsecs: &[bald_layout_merge_types::OutputSection],
     warn: impl FnOnce(std::fmt::Arguments<'_>),
 ) -> u64 {
-    if let Some(addr) = scan_vma(entry) {
+    if let Some(addr) = std::str::from_utf8(entry).ok().and_then(scan_vma) {
         return addr;
     }
     match outsecs.iter().find(|o| o.name.as_ref() == b".text") {

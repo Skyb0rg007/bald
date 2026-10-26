@@ -9,9 +9,9 @@ use rustc_hash::FxHashMap;
 /// reverse-edge list avoids one allocation per alias; each visibility can
 /// strengthen at most three times, including through forward edges and cycles.
 pub(super) fn inherit<'a>(
-    assigned: &[(&'a str, &Expr)],
+    assigned: &[(&'a [u8], &Expr)],
     sources: &[TypeSource],
-    previous: &mut FxHashMap<&'a str, usize>,
+    previous: &mut FxHashMap<&'a [u8], usize>,
 ) -> Vec<u8> {
     let mut visibility = Vec::with_capacity(sources.len());
     let mut heads = vec![usize::MAX; sources.len()];

@@ -6,7 +6,7 @@ use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
 use bald_input_load::InputContext;
 use bald_macho_input::MachoObject;
 use bald_macho_patch_snapshot::fingerprint::{
-    content, raw_bytes, structure, supported, window_bytes, windows,
+    can_omit_member_hash, content, raw_bytes, structure, supported, window_bytes, windows,
 };
 use bald_macho_patch_snapshot::record::{member_name, selection_symbols};
 use bald_macho_patch_snapshot::{
@@ -187,12 +187,7 @@ fn patch_file<'link>(
         // output instead of hashing a large member a second time. Keep the
         // digest for the general incremental placer, which uses it to skip
         // unchanged members even when a different member changes shape.
-        let content = if !retain_member_hashes
-            && member.data.len() >= 1 << 20
-            && member.data.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
-            && matches!(&recorded.kind, MemberKind::Linked(object)
-                if object.structure != 0 && object.sections.iter()
-                    .all(|section| section.patchable || section.atoms.is_empty()))
+        let content = if !retain_member_hashes && can_omit_member_hash(&recorded.kind, member.data)
         {
             bald_input_fingerprint::UNKNOWN_CONTENT_HASH
         } else {

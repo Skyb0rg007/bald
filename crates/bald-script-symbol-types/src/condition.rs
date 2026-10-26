@@ -11,8 +11,8 @@ pub(super) fn value(
     expr: &Expr,
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,
-    defined: &dyn Fn(&str) -> bool,
-    assigned: &dyn Fn(&str) -> Option<Option<u64>>,
+    defined: &dyn Fn(&[u8]) -> bool,
+    assigned: &dyn Fn(&[u8]) -> Option<Option<u64>>,
     lld: bool,
 ) -> Option<u64> {
     let env = Condition {
@@ -32,13 +32,13 @@ pub(super) fn value(
 /// iteratively, so forward chains and long reassignment histories do not grow
 /// the call stack. Layout-dependent or cyclic values remain unknown.
 pub(super) struct Assignments<'a> {
-    history: FxHashMap<&'a str, Vec<usize>>,
+    history: FxHashMap<&'a [u8], Vec<usize>>,
     values: Vec<Option<u64>>,
 }
 
 impl<'a> Assignments<'a> {
     pub(super) fn new(
-        assigned: &[(&'a str, &Expr)],
+        assigned: &[(&'a [u8], &Expr)],
         files: &[FileRef<'_>],
         resolution: &Resolution<'_>,
         lld: bool,
@@ -71,10 +71,10 @@ impl<'a> Assignments<'a> {
             stack.push((start, false));
             while let Some((index, finish)) = stack.pop() {
                 if finish {
-                    let defined = |name: &str| {
+                    let defined = |name: &[u8]| {
                         result.history.get(name).map_or_else(
                             || {
-                                resolution.lookup(name.as_bytes()).is_some_and(|global| {
+                                resolution.lookup(name).is_some_and(|global| {
                                     !matches!(
                                         global.def,
                                         Definition::WeakUndef | Definition::DeferredUndef
@@ -84,7 +84,7 @@ impl<'a> Assignments<'a> {
                             |history| history[0] < index,
                         )
                     };
-                    let lookup = |name: &str| result.value(name, index);
+                    let lookup = |name: &[u8]| result.value(name, index);
                     result.values[index] =
                         value(assigned[index].1, files, resolution, &defined, &lookup, lld);
                     state[index] = 2;
@@ -98,7 +98,7 @@ impl<'a> Assignments<'a> {
         result
     }
 
-    fn target(&self, name: &str, index: usize) -> Option<usize> {
+    fn target(&self, name: &[u8], index: usize) -> Option<usize> {
         let history = self.history.get(name)?;
         let before = history.partition_point(|&prior| prior < index);
         Some(
@@ -110,7 +110,7 @@ impl<'a> Assignments<'a> {
         )
     }
 
-    pub(super) fn value(&self, name: &str, index: usize) -> Option<Option<u64>> {
+    pub(super) fn value(&self, name: &[u8], index: usize) -> Option<Option<u64>> {
         self.target(name, index).map(|target| self.values[target])
     }
 }
@@ -119,8 +119,8 @@ struct Condition<'a, 'link> {
     lld: bool,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
-    defined: &'a dyn Fn(&str) -> bool,
-    assigned: &'a dyn Fn(&str) -> Option<Option<u64>>,
+    defined: &'a dyn Fn(&[u8]) -> bool,
+    assigned: &'a dyn Fn(&[u8]) -> Option<Option<u64>>,
     known: Cell<bool>,
 }
 impl Condition<'_, '_> {
@@ -136,11 +136,11 @@ impl Env for Condition<'_, '_> {
     fn dot(&self) -> u64 {
         self.unknown()
     }
-    fn symbol(&self, name: &str) -> Option<u64> {
+    fn symbol(&self, name: &[u8]) -> Option<u64> {
         if let Some(value) = (self.assigned)(name) {
             return value;
         }
-        match self.resolution.lookup(name.as_bytes())?.def {
+        match self.resolution.lookup(name)?.def {
             Definition::Absolute { value, .. } => Some(value),
             Definition::Section(r) => {
                 let symbol = &self.files[r.file.index()].symbols[r.sym.index()];
@@ -149,10 +149,10 @@ impl Env for Condition<'_, '_> {
             _ => None,
         }
     }
-    fn defined(&self, name: &str) -> bool {
+    fn defined(&self, name: &[u8]) -> bool {
         (self.defined)(name)
     }
-    fn section(&self, _: &str) -> Option<(u64, u64)> {
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         self.unknown();
         None
     }

@@ -1,6 +1,5 @@
 //! Command-line argument parsing.
 //! Accept implemented GNU ld options and invariants; reject unsupported behavior.
-
 use bald_args_pe_options::slash;
 
 use anyhow::{Context, Result, bail};
@@ -100,7 +99,6 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     let mut state = ParseState::default();
     state.common.chroot = chroot;
     state.set_lld(lld, argv.lld_library_dirs());
-
     let mut empty_input = false;
     while let Some(arg) = argv.next() {
         if arg.is_empty() {
@@ -320,7 +318,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     }
     bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
     if let (Some(size), Some(sections)) = (
-        state.elf_link.z.common_page_size,
+        state.elf_link.z.flags.common_page_size,
         state.script.script_sections.as_mut(),
     ) {
         sections.set_common_page_size(size);
@@ -482,6 +480,7 @@ fn build_common_args<'arg>(
         entry_explicit,
         thumb_entry,
         entry_from_script,
+        entry_native,
         relocatable,
         chroot,
         print_version: _,
@@ -499,6 +498,7 @@ fn build_common_args<'arg>(
         entry_explicit,
         thumb_entry,
         entry_from_script,
+        entry_native,
         strip_all: strip_all || no_section_headers,
         strip_debug,
         strip_debug_gdb,

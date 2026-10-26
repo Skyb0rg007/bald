@@ -36,7 +36,11 @@ pub fn apply(
     for group in std::mem::take(&mut script.no_cross_refs) {
         elf.linking.no_cross_refs.push((
             group.to_only,
-            group.sections.into_iter().map(String::into_bytes).collect(),
+            group
+                .sections
+                .into_iter()
+                .map(|name| name.into_bytes())
+                .collect(),
         ));
     }
     if !script.version.is_empty() {

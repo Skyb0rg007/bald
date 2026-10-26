@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-name = { path = "../bald-script-name" }
 bald-script-relro-types = { path = "../bald-script-relro-types" }
 bald-script-operators = { path = "../bald-script-operators" }
 serde = { version = "1", features = ["derive"] }

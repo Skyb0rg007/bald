@@ -18,11 +18,11 @@ pub struct Selection {
 #[derive(Clone, Copy, Default)]
 pub struct Roots<'a> {
     /// `-u` and the other command-line roots.
-    pub undefined: &'a [String],
+    pub undefined: &'a [bald_script_name::Name],
     /// GNU assignments: name, expanded input position and PROVIDE flag.
-    pub definitions: &'a [(String, usize, bool)],
+    pub definitions: &'a [(Vec<u8>, usize, bool)],
     /// Explicit -u names, read before the inputs in LLD mode.
-    pub forced: &'a [String],
+    pub forced: &'a [bald_script_name::Name],
     pub wrap: &'a [String],
     pub lto: LtoObjects<'a>,
     /// The ld.lld driver: choose among several archives' providers of a
@@ -48,7 +48,7 @@ pub struct LtoObjects<'a> {
     pub references: &'a [String],
     /// Those of them the IR referenced strongly and did not define: they
     /// extract from the first object as if it still referenced them.
-    pub undefined: &'a [String],
+    pub undefined: &'a [bald_script_name::Name],
 }
 
 /// Select archive members before the linker plugin is loaded. IR without a

@@ -29,3 +29,6 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-codecs = { path = "../bald-test-support-codecs" }

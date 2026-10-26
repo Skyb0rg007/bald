@@ -17,7 +17,7 @@ pub struct NoCrossRefs {
     /// `NOCROSSREFS_TO`: only references *to* the first section are an
     /// error, and only from the rest.
     pub to_only: bool,
-    pub sections: Vec<String>,
+    pub sections: Vec<bald_script_name::Name>,
 }
 
 /// Callback used to load a file named by an `INCLUDE` command.
@@ -27,7 +27,7 @@ pub type IncludeLoader<'a> = dyn Fn(&std::path::Path) -> bald_error::Result<Vec<
 #[derive(Debug, Default)]
 pub struct Script {
     /// `ENTRY(symbol)`.
-    pub entry: Option<String>,
+    pub entry: Option<bald_script_name::Name>,
     /// `OUTPUT_FORMAT(...)` and `OUTPUT_ARCH(...)`: target constraints the
     /// eventual input architecture must satisfy. Keep every declaration — a
     /// later included script cannot silently weaken an earlier constraint.
@@ -36,12 +36,18 @@ pub struct Script {
     pub target_constraints: Vec<String>,
     /// Unknown GNU TARGET name, diagnosed only for explicitly applied scripts.
     pub invalid_target: Option<String>,
+    /// GNU format names containing commas cannot use the encoded triple.
+    pub invalid_output_format: Option<String>,
+    /// INPUT/GROUP consumed an unsupported GNU TARGET before a later reset.
+    pub invalid_input_target: bool,
     /// `OUTPUT("name")`: where to write, when `-o` did not say.
     pub output: Option<std::path::PathBuf>,
+    /// Number of preceding INPUT/GROUP entries when the first OUTPUT appeared.
+    pub output_after_inputs: usize,
     /// `STARTUP(file)`: an input file, placed before every other.
     pub startup: Option<std::path::PathBuf>,
     /// `EXTERN(sym ...)`: undefined references the link must satisfy.
-    pub externs: Vec<String>,
+    pub externs: Vec<bald_script_name::Name>,
     /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.
     pub force_common: bool,
     /// `FORCE_GROUP_ALLOCATION`: under -r, merge section groups' members
@@ -62,4 +68,28 @@ pub struct Script {
     /// What the script does that GNU ld warns about, for the caller to
     /// report.
     pub warnings: Vec<String>,
+}
+
+impl Script {
+    /// An explicit script can apply its destination without another parse when
+    /// no earlier input could supply a preceding LLD OUTPUT directive.
+    pub fn take_initial_output(
+        &mut self,
+        lld: bool,
+        pending_inputs: bool,
+    ) -> Option<std::path::PathBuf> {
+        if !lld || self.output_after_inputs == 0 && !pending_inputs {
+            self.output.take()
+        } else {
+            None
+        }
+    }
+
+    /// Preserve the first destination and its encounter order among input files.
+    pub fn set_output(&mut self, output: std::path::PathBuf) {
+        if self.output.is_none() {
+            self.output = Some(output);
+            self.output_after_inputs = self.inputs.len();
+        }
+    }
 }

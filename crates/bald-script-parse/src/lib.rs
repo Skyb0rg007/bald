@@ -36,9 +36,26 @@ pub fn parse_linking_bytes_for(
     linker_version: bool,
     lld: bool,
 ) -> bald_error::Result<Script> {
-    parse_with_inner(text, load, linker_version, lld).map_err(|diagnostic| {
-        bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
-    })
+    parse_linking_bytes_with_pages(text, load, linker_version, lld, (None, None), 0x1000)
+}
+
+pub fn parse_linking_bytes_with_pages(
+    text: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+    lld: bool,
+    pages: (Option<u64>, Option<u64>),
+    default_max_page_size: u64,
+) -> bald_error::Result<Script> {
+    parse_with_inner(
+        text,
+        load,
+        linker_version,
+        lld,
+        pages,
+        default_max_page_size,
+    )
+    .map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic))
 }
 
 /// One expression with nothing after it: the value of a `--defsym
@@ -77,8 +94,12 @@ fn parse_with_inner(
     load: Option<&IncludeLoader<'_>>,
     linker_version: bool,
     lld: bool,
+    pages: (Option<u64>, Option<u64>),
+    default_max_page_size: u64,
 ) -> std::result::Result<Script, bald_error::Diagnostic> {
     let mut state = State {
+        pages,
+        default_max_page_size,
         linker_version,
         lld,
         ..State::default()
@@ -97,7 +118,14 @@ fn parse_with_inner(
             return Err(error.at_if_missing(parser.pos));
         }
     }
-    acc.finish(state)
+    let check_arithmetic = state.check_assignment_arithmetic;
+    let script = acc.finish(state)?;
+    if check_arithmetic {
+        if let Some(sections) = &script.sections {
+            bald_script_early::check(sections, lld, &|a| !a.provide, None)?;
+        }
+    }
+    Ok(script)
 }
 
 #[cfg(test)]
