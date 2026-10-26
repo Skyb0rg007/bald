@@ -1681,6 +1681,7 @@ dependencies = [
  "bald-args-elf",
  "bald-binary-read",
  "bald-debug-compress",
+ "bald-dwarf-read",
  "bald-elf-section-table",
  "bald-elf-types",
  "bald-input-cache-state",
@@ -1690,6 +1691,7 @@ dependencies = [
  "bald-output-gdb-index",
  "bald-output-gdb-inputs",
  "bald-output-gdb-reuse",
+ "bald-output-gdb-rust",
  "bald-output-gdb-units",
  "bald-output-io",
  "bald-output-patch",
@@ -7478,6 +7480,18 @@ dependencies = [
  "bald-output-gdb-inputs",
  "bald-output-gdb-units",
  "bald-relink-reuse",
+]
+
+[[package]]
+name = "bald-output-gdb-rust"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-output-gdb-symbols",
+ "bald-output-gdb-units",
+ "gimli",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -13442,6 +13456,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gimli"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
+dependencies = [
+ "stable_deref_trait",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13690,6 +13713,12 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "stable_deref_trait"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "syn"
