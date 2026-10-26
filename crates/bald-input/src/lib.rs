@@ -674,6 +674,32 @@ fn expand_input_script<'link>(
     else {
         bail!("{}: unrecognized file type", path.as_path().display());
     };
+    // GNU registers literal file selectors before opening INPUT entries.
+    // A shared registration keeps its literal spelling rather than adding
+    // the implicit script's directory prefix a second time.
+    let mut named = if !input.script_applied && !context.input.lld() {
+        script
+            .sections
+            .as_ref()
+            .map(|s| s.named_files_bytes())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    named.sort_unstable();
+    let registered: Vec<bool> = if named.is_empty() {
+        Vec::new()
+    } else {
+        script
+            .inputs
+            .iter()
+            .map(|entry| {
+                named
+                    .binary_search(&entry.path.as_os_str().as_encoded_bytes())
+                    .is_ok()
+            })
+            .collect()
+    };
     // LLD walks INPUT scripts before later OUTPUT directives. Keep this
     // directive separate from the script's already-applied layout options.
     let mut output = context.input.lld().then(|| script.output.take()).flatten();
@@ -734,7 +760,12 @@ fn expand_input_script<'link>(
             let resolved = if direct.is_absolute() {
                 probe(context.input, direct).unwrap_or_else(|path| path)
             } else {
-                probe(context.input, input_parent.join(&entry.path))
+                let parent = if registered.get(index) == Some(&true) {
+                    Path::new("")
+                } else {
+                    input_parent
+                };
+                probe(context.input, parent.join(&entry.path))
                     .or_else(|_| probe(context.input, direct.clone()))
                     .unwrap_or_else(|_| {
                         context
