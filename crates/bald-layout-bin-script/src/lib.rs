@@ -316,25 +316,34 @@ pub fn apply_script_order(
             continue;
         }
         let range = ends[rank] as usize..ends[rank + 1] as usize;
+        if !mixed && file_sort == FileSort::None && !commons {
+            match kind {
+                SortKind::ByName => {
+                    sorted[range]
+                        .sort_by(|a, b| a.name.cmp(b.name).then_with(|| a.section.cmp(&b.section)));
+                    continue;
+                }
+                SortKind::ByAlignment | SortKind::ByAlignmentWithReverse => {
+                    sorted[range].sort_by(|a, b| {
+                        b.align
+                            .cmp(&a.align)
+                            .then_with(|| a.section.cmp(&b.section))
+                    });
+                    continue;
+                }
+                _ => {}
+            }
+        }
         // Sorted files come first; the section order applies within each.
+        let file = |c: &Contrib<'_>| files.get(c.section.file().index()).copied();
         let order = |a: &Contrib<'_>, b: &Contrib<'_>| {
             bald_layout_script_input_order::compare_contributions(
                 mixed.then(|| specs[rank].unwrap()),
                 file_sort,
                 pattern_order,
                 kind,
-                (
-                    files.get(a.section.file().index()).copied(),
-                    a.name,
-                    a.align,
-                    source_key(a),
-                ),
-                (
-                    files.get(b.section.file().index()).copied(),
-                    b.name,
-                    b.align,
-                    source_key(b),
-                ),
+                (file(a), a.name, a.align, source_key(a)),
+                (file(b), b.name, b.align, source_key(b)),
             )
         };
         let bucket = &mut sorted[range];
@@ -800,7 +809,6 @@ fn fill_item(bytes: &[u8]) -> ScriptItem {
         pattern: bytes.to_vec(),
     }
 }
-
 pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
     let mut candidates = Vec::with_capacity(bald_script_linker_made::LINKER_MADE.len());
     candidates.extend(
@@ -833,7 +841,6 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
         })
         .collect()
 }
-
 /// Apply profile ranks only inside an unsorted input specification. Other
 /// commands and explicit SORT rules are barriers, as are fixed input sections.
 pub fn order_profile_inputs(
@@ -862,7 +869,6 @@ pub fn order_profile_inputs(
     }
     order_link_order_items(files, link_order_inputs, plans)
 }
-
 #[cold]
 pub fn apply_backend_inputs(
     plan: &ScriptSecPlan,
@@ -970,7 +976,6 @@ pub fn apply_backend_inputs(
         );
     }
 }
-
 /// GNU rounds output alignment; LLD rejects non-power-of-two values.
 pub fn output_alignment(value: u64, lld: bool) -> Result<u64> {
     if lld && value != 0 && !value.is_power_of_two() {
@@ -978,11 +983,9 @@ pub fn output_alignment(value: u64, lld: bool) -> Result<u64> {
     }
     Ok(power_of_two(value))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn contribution_rank_reserves_orphan_without_panicking_at_capacity() {
         assert_eq!(ContribRank::ORPHAN.spec(), None);
