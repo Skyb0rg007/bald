@@ -31,7 +31,7 @@ fn assert_stderr_has(out: &Output, needle: &str) {
 }
 
 /// `--package-metadata` writes the note a distribution's crash handler reads,
-/// byte for byte as ld writes it, and refuses a payload that is not JSON.
+/// byte for byte as ld writes it, and warns/ignores malformed GNU payloads.
 #[test]
 fn package_metadata_note_matches_gnu_ld() {
     if !x86_64_host() {
@@ -73,13 +73,14 @@ fn package_metadata_note_matches_gnu_ld() {
     }
     assert_eq!(built[0], built[1], "the note differs from ld's");
 
-    // A payload that is not JSON is refused rather than shipped: the reader
-    // on the other end is a parser.
+    // GNU warns and ignores malformed metadata; fatal warnings reject it.
     let mut t2 = TestDir::new();
     t2.compile("q.c", "int main(void){return 0;}\n", &[]);
     let (_, out) = t2.link(&["--package-metadata={\"type\":"]);
-    assert!(!out.status.success());
+    assert_success(&out);
     assert_stderr_has(&out, "not valid JSON");
+    let (_, fatal) = t2.link(&["--fatal-warnings", "--package-metadata={\"type\":"]);
+    assert!(!fatal.status.success());
 }
 
 /// `--retain-symbols-file` keeps the listed names and nothing else, matching

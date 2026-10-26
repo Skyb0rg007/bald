@@ -89,7 +89,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub strip_all: bool,
     /// GNU `-u`/`--undefined` roots, `--wrap` symbols, and `--defsym`
     /// absolute values and aliases.
-    pub undefined: &'view [String],
+    pub undefined: &'view [bald_script_name::Name],
     /// GNU `--require-defined`: the subset of `undefined` that must be
     /// defined by the end of the link.
     pub require_defined: &'view [String],

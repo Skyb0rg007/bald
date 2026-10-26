@@ -7,15 +7,15 @@ use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Node<'a> {
-    Symbol(&'a str),
+    Symbol(&'a [u8]),
     Origin(usize),
     Length(usize),
 }
 struct MemoryEnv<'a> {
     sections: &'a Sections,
     constants: ConstEnv,
-    symbols: &'a dyn Fn(&str) -> Option<u64>,
-    assignments: FxHashMap<&'a str, (usize, &'a Expr)>,
+    symbols: &'a dyn Fn(&[u8]) -> Option<u64>,
+    assignments: FxHashMap<&'a [u8], (usize, &'a Expr)>,
     values: RefCell<FxHashMap<Node<'a>, u64>>,
     active: RefCell<FxHashSet<Node<'a>>>,
     failure: RefCell<Option<String>>,
@@ -71,14 +71,24 @@ impl<'a> MemoryEnv<'a> {
             .position(|region| region.name == name)?;
         // GNU reads an as-yet undeclared region's initial defaults. LLD
         // requires it to have been declared before a MEMORY query.
-        if index > self.current.get() {
+        if index > self.current.get() || (self.sections.lld && index == self.current.get()) {
             return (!self.sections.lld).then_some(if origin { 0 } else { u64::MAX });
         }
-        self.query(if origin {
+        let node = if origin {
             Node::Origin(index)
         } else {
             Node::Length(index)
-        })
+        };
+        if index == self.current.get() {
+            return Some(
+                self.values
+                    .borrow()
+                    .get(&node)
+                    .copied()
+                    .unwrap_or(if origin { 0 } else { u64::MAX }),
+            );
+        }
+        self.query(node)
     }
 }
 impl Env for MemoryEnv<'_> {
@@ -91,7 +101,7 @@ impl Env for MemoryEnv<'_> {
     fn dot(&self) -> u64 {
         self.constants.dot()
     }
-    fn symbol(&self, name: &str) -> Option<u64> {
+    fn symbol(&self, name: &[u8]) -> Option<u64> {
         (self.symbols)(name).or_else(|| {
             let (&name, &(index, _)) = self.assignments.get_key_value(name)?;
             if !self.sections.lld && self.symbol_position.get().is_some_and(|at| index > at) {
@@ -100,7 +110,7 @@ impl Env for MemoryEnv<'_> {
             self.query(Node::Symbol(name))
         })
     }
-    fn section(&self, name: &str) -> Option<(u64, u64)> {
+    fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.constants.section(name)
     }
     fn region_origin(&self, name: &str) -> Option<u64> {
@@ -121,7 +131,7 @@ impl Env for MemoryEnv<'_> {
 pub fn evaluate(
     sections: &Sections,
     page: u64,
-    symbols: &dyn Fn(&str) -> Option<u64>,
+    symbols: &dyn Fn(&[u8]) -> Option<u64>,
 ) -> Result<Vec<(u64, u64)>> {
     if sections.regions().is_empty() {
         return Ok(Vec::new());
@@ -146,14 +156,14 @@ pub fn evaluate(
     for (index, command) in sections.commands.iter().enumerate() {
         match command {
             Command::Assign(assign) if !assign.is_dot() => {
-                assignments.insert(assign.name.as_str(), (index, &assign.expr));
+                assignments.insert(assign.name.as_bytes(), (index, &assign.expr));
             }
             Command::Output(output) => {
                 for command in &output.body {
                     if let SecCommand::Assign(assign) = command
                         && !assign.is_dot()
                     {
-                        assignments.insert(assign.name.as_str(), (index, &assign.expr));
+                        assignments.insert(assign.name.as_bytes(), (index, &assign.expr));
                     }
                 }
             }

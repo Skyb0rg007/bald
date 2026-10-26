@@ -13,7 +13,7 @@ pub fn section_overrides(script: &Sections, starts: &[(String, u64)]) -> Vec<(St
         .filter(|(name, _)| {
             !matches!(name.as_str(), ".text" | ".data" | ".bss") || script.refs(|expr, found| {
             if expr.any(&|e| matches!(e, Expr::SegmentStart(segment, _) if segment == &name[1..])) {
-                found.push("");
+                found.push(b"".as_slice());
             }
         }).is_empty()
         })
@@ -44,15 +44,15 @@ pub fn implicit_assignments(
     // One alias cannot have an intermediate dependency. Move its strings into
     // the assignment instead of building traversal tables and cloning them.
     if let [(name, target)] = aliases.as_slice() {
-        if !assigned.contains(name.as_str())
-            && assigned.contains(target.as_str())
-            && reads.contains(&name.as_str())
+        if !assigned.contains(name.as_bytes())
+            && assigned.contains(target.as_bytes())
+            && reads.contains(&name.as_bytes())
         {
             let (name, target) = aliases.pop().unwrap();
             return vec![Assign {
                 id: AssignId::from_u32(0),
-                name,
-                expr: Expr::Sym(target),
+                name: name.into(),
+                expr: Expr::Sym(target.into()),
                 provide: false,
                 hidden: false,
             }];
@@ -62,7 +62,7 @@ pub fn implicit_assignments(
     let by_name: rustc_hash::FxHashMap<_, _> = aliases
         .iter()
         .enumerate()
-        .map(|(i, (name, _))| (name.as_str(), i))
+        .map(|(i, (name, _))| (name.as_bytes(), i))
         .collect();
     let mut roots = reads
         .into_iter()
@@ -87,7 +87,7 @@ pub fn implicit_assignments(
             }
             states[index] = 1;
             path.push(index);
-            let target = aliases[index].1.as_str();
+            let target = aliases[index].1.as_bytes();
             if assigned.contains(target) {
                 break true;
             }
@@ -102,8 +102,8 @@ pub fn implicit_assignments(
                 let (name, target) = &aliases[index];
                 assigns.push(Assign {
                     id: AssignId::from_u32(0),
-                    name: name.clone(),
-                    expr: Expr::Sym(target.clone()),
+                    name: name.clone().into(),
+                    expr: Expr::Sym(target.clone().into()),
                     provide: false,
                     hidden: false,
                 });

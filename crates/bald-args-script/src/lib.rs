@@ -1,12 +1,11 @@
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind, NamedFilePosition};
 use bald_args_defsym_order::append_assignments;
-use bald_args_values::{fnv1a, parse_remap_bytes};
+use bald_args_values::fnv1a;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use std::path::{Path, PathBuf};
-
 /// Resolve absolute files under `--chroot`, retaining logical names for records.
 fn chroot<'p, P: AsRef<Path> + ?Sized>(
     root: Option<&Path>,
@@ -14,7 +13,6 @@ fn chroot<'p, P: AsRef<Path> + ?Sized>(
 ) -> std::borrow::Cow<'p, Path> {
     bald_chroot::resolve(root, path.as_ref())
 }
-
 /// Where ld reads a script, version script or dynamic list named on the
 /// command line: the name as given, else the first `-L` directory (of those
 /// before it) holding it. The choice folds into `aux_hash`: creating the
@@ -36,7 +34,6 @@ fn find_command_file(
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(found.as_bytes());
     found
 }
-
 /// Whether `-R PATH` names a `--just-symbols` file: ld's rule is one stat,
 /// an existing file is, anything else is an rpath. The answer folds into
 /// `aux_hash`, so creating or removing the file must not reuse a relink
@@ -46,17 +43,11 @@ pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) ->
     *aux_hash = aux_hash.rotate_left(13) ^ fnv1a(path.as_bytes()) ^ u64::from(file);
     file
 }
-
 /// ld.lld's reading of `--retain-symbols-file`: a version script exporting
 /// the listed names and localizing every other symbol.
 pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
-    let quoted = names
-        .iter()
-        .map(|n| format!("\"{}\";", String::from_utf8_lossy(n)));
-    format!("{{ global: {} local: *; }};", quoted.collect::<String>())
+    bald_args_script_files::retain_symbols_version_script(names)
 }
-
-/// Read LLD line-based symbol/section lists, or GNU retain-file tokens.
 pub fn read_symbol_list(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,
@@ -64,34 +55,8 @@ pub fn read_symbol_list(
     aux_hash: &mut u64,
     gnu_tokens: bool,
 ) -> Result<Vec<Vec<u8>>> {
-    aux_files.push(path.into());
-    let text =
-        std::fs::read(chroot(root, path)).with_context(|| format!("reading symbol list {path}"))?;
-    // The null-link fast path must relink when the content changes.
-    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&text);
-    let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
-    if gnu_tokens {
-        return Ok(text
-            .split(space)
-            .filter(|name| !name.is_empty())
-            .map(<[u8]>::to_vec)
-            .collect());
-    }
-    Ok(text
-        .split(|&b| b == b'\n')
-        .map(|line| {
-            line.iter()
-                .position(|b| !space(b))
-                .map_or(&line[..0], |start| {
-                    let end = line.iter().rposition(|b| !space(b)).unwrap();
-                    &line[start..=end]
-                })
-        })
-        .filter(|name| !name.is_empty() && !name.starts_with(b"#"))
-        .map(<[u8]>::to_vec)
-        .collect())
+    bald_args_script_files::read_symbol_list(aux_files, root, path, aux_hash, gnu_tokens)
 }
-
 pub fn read_remap_file(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,
@@ -99,32 +64,17 @@ pub fn read_remap_file(
     rules: &mut Vec<(Vec<u8>, PathBuf)>,
     aux_hash: &mut u64,
 ) -> Result<()> {
-    aux_files.push(path.into());
-    let text = std::fs::read(chroot(root, path)).with_context(|| format!("cannot read {path}"))?;
-    *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(&text);
-    for line in text.split(|b| *b == b'\n') {
-        // LLD trims ASCII separators and recognizes only whole-line comments.
-        // Hashes and Unicode whitespace within a rule are filename bytes.
-        let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
-        let start = line.iter().position(|b| !space(b)).unwrap_or(line.len());
-        let end = line
-            .iter()
-            .rposition(|b| !space(b))
-            .map_or(start, |i| i + 1);
-        let line = &line[start..end];
-        if !line.is_empty() && !line.starts_with(b"#") {
-            rules.push(parse_remap_bytes(line)?);
-        }
-    }
-    Ok(())
+    bald_args_script_files::read_remap_file(aux_files, root, path, rules, aux_hash)
 }
 
 pub struct LinkerScriptState<'a, 'arg> {
+    pub pages: (Option<u64>, Option<u64>),
+    pub default_max_page_size: u64,
     pub lld: bool,
     pub sections: &'a mut Option<bald_script_sections::Sections>,
     /// The INSERT scripts `sections` came from, which another joins.
     pub insert_text: &'a mut bald_args_state::InsertScripts,
-    pub entry: &'a mut Option<String>,
+    pub entry: &'a mut Option<bald_script_name::Name>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
     /// The scripts' `SEARCH_DIR`s, which GNU ld searches for DT_NEEDED
     /// entries too, and whether a script took the default script's place
@@ -135,7 +85,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub targets: &'a mut Vec<String>,
     pub output: &'a mut Option<PathBuf>,
     pub startup: &'a mut Option<PathBuf>,
-    pub externs: &'a mut Vec<String>,
+    pub externs: &'a mut Vec<bald_script_name::Name>,
     pub force_common: &'a mut bool,
     pub force_group_allocation: &'a mut bool,
     /// `--enable-linker-version` came before the script.
@@ -175,7 +125,6 @@ pub fn apply_linker_script(
 ) -> Result<()> {
     match load_linker_script(path, &mut state)? {
         ScriptInputs::None => {}
-        // Input expansion resolves list-only scripts and scopes AS_NEEDED.
         ScriptInputs::WholeScript => state.inputs.push(Input {
             kind: InputKind::File(path.to_owned().into()),
             direct: false,
@@ -198,17 +147,13 @@ pub fn apply_linker_script(
 
 /// What a `-T` script asks of the input list.
 enum ScriptInputs {
-    /// Nothing: no INPUT/GROUP entries.
     None,
-    /// A file list and nothing else.
     WholeScript,
-    /// A file list alongside a SECTIONS command. The script cannot be an
-    /// input of its own then — reading it as one would reject it for the
-    /// SECTIONS it carries — so its entries join the list directly.
+    /// Files from a script whose non-input directives were already applied.
     Entries(Vec<bald_script_types::ScriptInput>),
 }
 
-/// Apply explicit scripts: SECTIONS, ENTRY, SEARCH_DIR and other directives.
+/// Read `-T`, applying its layout, entry and search-path directives.
 fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Result<ScriptInputs> {
     let root = state.root;
     let found = find_command_file(root, path, state.lib_dirs, state.aux_hash);
@@ -218,7 +163,6 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         .with_context(|| format!("cannot read linker script {path}"))?;
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     let text = bytes;
-    // INCLUDE searches the script directory then -L; hash content to notice edits.
     let dir = Path::new(path)
         .parent()
         .unwrap_or(Path::new("."))
@@ -251,11 +195,24 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         texts.borrow_mut().push(text.clone());
         Ok(text)
     };
-    let mut script =
-        bald_script::parse_linking_bytes_for(&text, Some(&load), state.linker_version, state.lld)
-            .with_context(|| format!("failed to parse linker script {path}"))?;
-    if let Some(name) = &script.invalid_target {
-        bail!("{path}: TARGET({name}): unsupported input format");
+    let mut script = bald_script::parse_linking_bytes_with_pages(
+        &text,
+        Some(&load),
+        state.linker_version,
+        state.lld,
+        state.pages,
+        state.default_max_page_size,
+    )
+    .with_context(|| format!("failed to parse linker script {path}"))?;
+    if script.invalid_input_target {
+        bail!("{path}: INPUT uses an unsupported TARGET");
+    }
+    if let Some(name) = script
+        .invalid_target
+        .as_ref()
+        .or(script.invalid_output_format.as_ref())
+    {
+        bail!("{path}: unsupported script target `{name}`");
     }
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
@@ -283,11 +240,13 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         text = [earlier.text, vec![b'\n'], text].concat();
         includes = [earlier.includes, includes].concat();
         *replay.borrow_mut() = includes.clone().into_iter();
-        let joined = bald_script::parse_linking_bytes_for(
+        let joined = bald_script::parse_linking_bytes_with_pages(
             &text,
             Some(&load),
             state.linker_version,
             state.lld,
+            state.pages,
+            state.default_max_page_size,
         )
         .with_context(|| format!("failed to parse linker script {path}"))?;
         script.sections = joined.sections;
@@ -296,6 +255,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         }
         *state.sections = None;
     }
+    let initial_output = script.take_initial_output(state.lld, !state.inputs.is_empty());
     let has_sections = script.sections.is_some();
     if let Some(new) = script.sections {
         if state.sections.is_some() {
@@ -312,7 +272,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.search_dirs.0.push(dir);
     }
     state.targets.extend(script.target_constraints);
-    if let Some(o) = script.output {
+    if let Some(o) = initial_output {
         state.output.get_or_insert(o);
     }
     state.externs.extend(script.externs);
@@ -333,6 +293,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     if let Some(file) = script.startup {
         bald_args_startup::declare(state.startup, file)?;
+    }
+    if state.lld && script.output.is_some() {
+        return Ok(ScriptInputs::WholeScript);
     }
     Ok(match (has_sections, script.inputs.is_empty()) {
         (_, true) => ScriptInputs::None,
@@ -527,7 +490,7 @@ pub fn ordered_defsym_assignments(
             }
             DefsymKind::Alias => {
                 let (name, target) = &state.defsym_aliases[index];
-                (name, Expr::Sym(target.clone()))
+                (name, Expr::Sym(target.clone().into()))
             }
             DefsymKind::Expression => {
                 let (name, text) = &state.defsym_exprs[index];
@@ -548,7 +511,7 @@ pub fn ordered_defsym_assignments(
         };
         assigns.push(Assign {
             id: AssignId::from_u32(0),
-            name: name.clone(),
+            name: name.clone().into(),
             expr,
             provide: false,
             hidden: false,
@@ -603,20 +566,22 @@ pub fn add_defsym_assignments(
             assigns.push((name.clone(), expr));
         }
     }
-    let mut assigned: Vec<String> = (sections.iter())
+    let mut assigned: Vec<Vec<u8>> = (sections.iter())
         .flat_map(|sections| sections.symbols())
-        .map(|(name, _, _)| name.to_string())
-        .chain(assigns.iter().map(|(name, _)| name.clone()))
+        .map(|(name, _, _)| name.to_vec())
+        .chain(assigns.iter().map(|(name, _)| name.as_bytes().to_vec()))
         .collect();
-    while let Some(at) = (aliases.iter()).position(|(_, target)| assigned.contains(target)) {
+    while let Some(at) = (aliases.iter())
+        .position(|(_, target)| assigned.iter().any(|name| name == target.as_bytes()))
+    {
         let (name, target) = aliases.remove(at);
-        assigned.push(name.clone());
-        assigns.push((name, Expr::Sym(target)));
+        assigned.push(name.as_bytes().to_vec());
+        assigns.push((name, Expr::Sym(target.into())));
     }
     let assigns = (assigns.into_iter())
         .map(|(name, expr)| Assign {
             id: AssignId::from_u32(0),
-            name,
+            name: name.into(),
             expr,
             provide: false,
             hidden: false,
@@ -662,22 +627,28 @@ pub fn apply_implicit_scripts(
         if let Some(entry) = script.entry
             && !common.entry_explicit
         {
-            common.entry = entry;
-            common.entry_from_script = true;
+            common.set_script_entry(entry.into_bytes());
         }
         elf.dynamic.undefined.extend(script.externs);
         if !common.relocatable {
             assigns.extend(script.assignments);
             continue;
         }
-        for assign in script.assignments {
+        for mut assign in script.assignments {
             let path = &script.path;
-            let folded = bald_script_fold::fold_constants_for(assign.expr, elf.linking.ld_lld)
-                .map_err(bald_error::Error::into_anyhow)?;
+            let folded = bald_script_fold::fold_constants_for(
+                std::mem::replace(&mut assign.expr, Expr::Num(0)),
+                elf.linking.ld_lld,
+            )
+            .map_err(bald_error::Error::into_anyhow)?;
             match folded {
                 Expr::Num(value) if !assign.provide && !assign.hidden => {
-                    elf.dynamic.defsyms.retain(|(name, _)| *name != assign.name);
-                    elf.dynamic.defsyms.push((assign.name, value));
+                    bald_args_defsym_order::implicit_constant(
+                        assign,
+                        value,
+                        &mut elf.dynamic.defsyms,
+                        &mut assigns,
+                    );
                 }
                 _ => bail!(
                     "{path}: `{}`: a -r link takes only constant assignments from \
@@ -749,7 +720,7 @@ fn replace_layout(
     if layout.inserts.is_empty() && only_adds_sections(&layout) {
         layout.inserts.push(bald_script_decls::Insert {
             after: true,
-            section: String::new(),
+            section: Default::default(),
             end: layout.commands.len(),
         });
     }

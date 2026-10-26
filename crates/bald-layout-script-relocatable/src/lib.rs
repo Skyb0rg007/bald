@@ -269,7 +269,7 @@ fn hide_absent_property_plans(
     for index in absent {
         let plan = &mut plans[index];
         let output = &mut outsecs[plan.out_sec.index()];
-        if !std::str::from_utf8(&output.name).is_ok_and(|name| addressed.contains(name)) {
+        if !addressed.contains(output.name.as_ref()) {
             plan.input_policy |= 4;
             output.align = 0;
             hidden.insert(plan.out_sec);

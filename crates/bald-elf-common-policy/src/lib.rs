@@ -68,8 +68,8 @@ pub fn hide_excluded(
 }
 
 pub struct Roots<'a> {
-    pub entry: &'a str,
-    pub undefined: &'a [String],
+    pub entry: &'a [u8],
+    pub undefined: &'a [bald_script_name::Name],
     pub header_roots: &'a [&'a str],
     pub keep_exported: bool,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
@@ -114,10 +114,10 @@ pub fn collect(
         }
     }
     for name in std::iter::once(roots.entry)
-        .chain(roots.undefined.iter().map(String::as_str))
-        .chain(roots.header_roots.iter().copied())
+        .chain(roots.undefined.iter().map(|name| name.as_bytes()))
+        .chain(roots.header_roots.iter().map(|name| name.as_bytes()))
     {
-        if let Some(id) = resolution.lookup_idx(name.as_bytes())
+        if let Some(id) = resolution.lookup_idx(name)
             && let Some(owner) = owners.get(&id)
         {
             live[owner.file.index()] = true;

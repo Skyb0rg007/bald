@@ -255,6 +255,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-elf-types",
  "bald-layout-control",
+ "bald-script-name",
  "bald-script-sections",
  "bald-symbol-pattern",
  "bald-version-script",
@@ -451,6 +452,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-implicit-directives",
  "bald-args-script-aliases",
+ "bald-args-script-files",
  "bald-args-startup",
  "bald-args-state",
  "bald-args-values",
@@ -462,6 +464,7 @@ dependencies = [
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-fold",
+ "bald-script-name",
  "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-text",
@@ -478,6 +481,15 @@ dependencies = [
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-args-script-files"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-values",
+ "bald-chroot",
 ]
 
 [[package]]
@@ -508,6 +520,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-elf-types",
  "bald-layout-control",
+ "bald-script-name",
  "bald-script-sections",
  "bald-version-script",
 ]
@@ -1085,6 +1098,7 @@ dependencies = [
  "bald-resolve-extract",
  "bald-resolve-extract-types",
  "bald-resolve-scan-order",
+ "bald-script-name",
  "bald-timing",
  "rustc-hash",
 ]
@@ -1148,6 +1162,7 @@ dependencies = [
  "bald-layout-common-storage",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-name",
  "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
@@ -1262,6 +1277,7 @@ dependencies = [
  "bald-resolve-defsym",
  "bald-resolve-extract",
  "bald-resolve-types",
+ "bald-script-name",
  "bytemuck",
  "rustc-hash",
 ]
@@ -1280,6 +1296,7 @@ dependencies = [
  "bald-lto",
  "bald-output-prepopulate",
  "bald-pool-policy",
+ "bald-script-name",
 ]
 
 [[package]]
@@ -1354,6 +1371,7 @@ dependencies = [
  "bald-resolve-comdat",
  "bald-resolve-shards",
  "bald-resolve-types",
+ "bald-script-page-types",
  "bald-script-sections",
  "bald-symbol-pattern",
  "bald-timing",
@@ -1403,6 +1421,7 @@ dependencies = [
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-expr",
+ "bald-script-name",
  "bald-script-rejected",
  "bald-script-sections",
  "bald-script-symbol-types",
@@ -1758,6 +1777,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-resolve-extract",
  "bald-resolve-extract-demand",
+ "bald-script-name",
  "bald-timing",
 ]
 
@@ -2082,6 +2102,7 @@ dependencies = [
  "bald-relink-reuse",
  "bald-resolve-shards",
  "bald-resolve-types",
+ "bald-script-name",
  "bald-script-sections",
  "bald-version-script",
  "bytemuck",
@@ -2930,6 +2951,7 @@ dependencies = [
  "bald-memory-advice",
  "bald-script",
  "bald-script-expr",
+ "bald-script-name",
  "bald-script-sections",
  "bald-script-text",
  "bald-script-types",
@@ -4202,6 +4224,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-script-early"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-layout-script-state",
+ "bald-script-early",
+]
+
+[[package]]
 name = "bald-layout-script-flags"
 version = "1.0.0"
 dependencies = [
@@ -4429,6 +4460,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-body-index",
+ "bald-layout-script-early",
  "bald-layout-script-order",
  "bald-layout-script-output",
  "bald-layout-script-regions",
@@ -4664,6 +4696,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-extract",
  "bald-resolve-extract-demand",
+ "bald-script-name",
  "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
@@ -5503,6 +5536,7 @@ dependencies = [
  "bald-native-runtime",
  "bald-native-types",
  "bald-pool",
+ "bald-script-name",
 ]
 
 [[package]]
@@ -8564,6 +8598,7 @@ dependencies = [
  "bald-rayon",
  "bald-script-text",
  "bald-symbol-pattern",
+ "bald-test-support-codecs",
  "bald-vfs-overlay",
  "bstr",
  "rustc-hash",
@@ -8649,6 +8684,7 @@ dependencies = [
  "bald-pe-export-request",
  "bald-pe-write-plan",
  "bald-pool-policy",
+ "bald-script-name",
  "bald-version-script",
 ]
 
@@ -11020,6 +11056,7 @@ dependencies = [
  "bald-resolve-lazy-table",
  "bald-resolve-queries",
  "bald-resolve-types",
+ "bald-script-name",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -11161,6 +11198,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
+ "bald-script-name",
 ]
 
 [[package]]
@@ -11176,6 +11214,7 @@ dependencies = [
  "bald-resolve-group-queries",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
+ "bald-script-name",
  "hashbrown 0.15.5",
  "rustc-hash",
 ]
@@ -11239,6 +11278,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-extract-types",
+ "bald-script-name",
 ]
 
 [[package]]
@@ -11264,6 +11304,7 @@ dependencies = [
  "bald-resolve-symver",
  "bald-resolve-tls",
  "bald-resolve-types",
+ "bald-script-name",
  "bald-script-sections",
  "bald-undefined-references",
  "bald-version-script",
@@ -11429,6 +11470,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-script-expr",
+ "bald-script-name",
 ]
 
 [[package]]
@@ -11440,12 +11482,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-early"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-script-expr",
+ "bald-script-operators",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-script-eval-reuse"
 version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-relink-reuse",
  "bald-script-expr",
+ "bald-script-name",
  "bald-script-operators",
  "bald-script-relro-types",
  "serde",
@@ -11459,6 +11512,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-error",
  "bald-id",
+ "bald-script-name",
  "bald-script-operators",
  "bald-script-relro-types",
  "serde",
@@ -11470,6 +11524,18 @@ version = "1.0.0"
 dependencies = [
  "bald-input-origin",
  "bald-symbol-pattern",
+]
+
+[[package]]
+name = "bald-script-fill-eval"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-script-decls",
+ "bald-script-expr",
+ "bald-script-operators",
+ "bald-script-parse-state",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -11494,6 +11560,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-name"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-script-number"
 version = "1.0.0"
 
@@ -11505,12 +11579,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-page-types"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-script-fill-eval",
+]
+
+[[package]]
 name = "bald-script-parse"
 version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-input-origin",
+ "bald-script-early",
  "bald-script-expr",
+ "bald-script-fill-eval",
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-parse-top",
@@ -11524,6 +11612,7 @@ version = "1.0.0"
 dependencies = [
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-operators",
  "bald-script-parse-expr",
  "bald-script-parse-state",
 ]
@@ -11534,11 +11623,14 @@ version = "1.0.0"
 dependencies = [
  "bald-script-expr",
  "bald-script-file-match",
+ "bald-script-fill-eval",
  "bald-script-fold",
+ "bald-script-name",
  "bald-script-number",
  "bald-script-operators",
  "bald-script-parse-state",
  "bald-script-sections",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -11547,6 +11639,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-script-decls",
+ "bald-script-name",
  "bald-script-sections",
  "bald-script-text",
  "bald-script-types",
@@ -11562,6 +11655,8 @@ dependencies = [
  "bald-error",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-fill-eval",
+ "bald-script-name",
  "bald-script-operators",
  "bald-script-parse-directives",
  "bald-script-parse-expr",
@@ -11611,6 +11706,7 @@ dependencies = [
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-file-match",
+ "bald-script-name",
  "bald-script-spec-index",
  "bald-symbol-pattern",
  "rustc-hash",
@@ -11655,6 +11751,7 @@ name = "bald-script-types"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-script-name",
  "bald-script-sections",
 ]
 
@@ -11665,6 +11762,7 @@ dependencies = [
  "bald-input-script",
  "bald-script",
  "bald-script-expr",
+ "bald-script-name",
  "bald-script-sections",
  "rustc-hash",
 ]

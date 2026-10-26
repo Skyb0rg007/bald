@@ -98,11 +98,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--undefined=") => state
             .elf_dynamic
             .undefined
-            .push(s["--undefined=".len()..].to_string()),
+            .push(s["--undefined=".len()..].into()),
         s if s.starts_with("--require-defined=") => {
             let name = s["--require-defined=".len()..].to_string();
             state.elf_dynamic.require_defined.push(name.clone());
-            state.elf_dynamic.undefined.push(name);
+            state.elf_dynamic.undefined.push(name.into());
         }
         s if s.starts_with("--exclude-libs=") => {
             state.elf_dynamic.exclude_libs.extend(
@@ -229,9 +229,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-f") && s.len() > 2 && !state.common.lld => {
             state.elf_dynamic.auxiliary.push(s[2..].to_string())
         }
-        s if s.starts_with("-u") && s.len() > 2 => {
-            state.elf_dynamic.undefined.push(s[2..].to_string())
-        }
+        s if s.starts_with("-u") && s.len() > 2 => state.elf_dynamic.undefined.push(s[2..].into()),
         s if s.starts_with("-R") && s.len() > 2 => {
             // As for `-R PATH`: an existing file is --just-symbols (not
             // for ld.lld).
@@ -269,6 +267,11 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
     apply_linker_script(
         path,
         LinkerScriptState {
+            pages: (
+                state.elf_link.z.max_page_size,
+                state.elf_link.z.flags.common_page_size,
+            ),
+            default_max_page_size: 0x1000,
             lld: state.common.lld,
             sections: &mut state.script.script_sections,
             insert_text: &mut state.script.insert_text,
@@ -311,7 +314,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             script
                 .symbols()
                 .into_iter()
-                .map(|(name, provide, _)| (name.to_string(), position, provide)),
+                .map(|(name, provide, _)| (name.to_vec(), position, provide)),
         );
     }
     if !default && state.script.script_position.is_none() && state.script.script_sections.is_some()

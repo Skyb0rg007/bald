@@ -15,7 +15,7 @@ pub fn resolve(state: &mut bald_args_state::ParseState<'_>, file: PathBuf) -> In
         .unwrap_or(file);
     state.common.aux_hash =
         state.common.aux_hash.rotate_left(11) ^ fnv1a(found.as_os_str().as_encoded_bytes());
-    InputKind::NativeFile(found.into())
+    InputKind::NativeFile(found)
 }
 
 /// Declarations remain unique across separately parsed explicit scripts.

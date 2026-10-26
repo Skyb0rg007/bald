@@ -23,7 +23,7 @@ impl<'link> GroupPasses<'link> {
         &mut self,
         files: &[T],
         order: &ScanOrder,
-        roots: &[String],
+        roots: &[bald_script_name::Name],
         rename: &R,
     ) {
         self.seen.extend(

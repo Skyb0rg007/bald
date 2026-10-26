@@ -85,13 +85,25 @@ fn rename(wrapped: &FxHashSet<&str>, name: &mut String) {
     }
 }
 
+fn rename_name(wrapped: &FxHashSet<&str>, name: &mut bald_script_name::Name) {
+    let Ok(text) = std::str::from_utf8(name) else {
+        return;
+    };
+    if wrapped.contains(text) {
+        *name = format!("__wrap_{text}").into();
+    } else if let Some(original) = text.strip_prefix("__real_")
+        && wrapped.contains(original)
+    {
+        *name = original.into();
+    }
+}
 fn rename_expr(wrapped: &FxHashSet<&str>, expr: &mut Expr) {
     // An explicit stack: a script's long flat sums nest nowhere, but a
     // deeply parenthesized one must not exhaust the call stack.
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
         match expr {
-            Expr::Sym(name) | Expr::Defined(name) => rename(wrapped, name),
+            Expr::Sym(name) | Expr::Defined(name) => rename_name(wrapped, name),
             Expr::Neg(a)
             | Expr::Not(a)
             | Expr::LogicalNot(a)

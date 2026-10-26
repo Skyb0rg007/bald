@@ -506,7 +506,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         },
     };
     let image = ImageOptions {
-        entry: &args.common.entry,
+        entry: args.common.entry_name(),
         thumb_entry: args.common.thumb_entry,
         // ld warns about the entry it was told to use; a shared library is
         // told only by `-e`, and a replacing script displaces the default

@@ -18,7 +18,7 @@ pub struct TwoStagePlan {
 pub struct PreparedLink<'link> {
     /// `-u` names, with `--undefined-glob` patterns already expanded against
     /// the archive summaries.
-    pub undefined: Vec<String>,
+    pub undefined: Vec<bald_script_name::Name>,
     /// `(archive, members, extracted)` — kept only for
     /// `--print-symbol-counts`, which needs it after resolution.
     pub archive_counts: Vec<(String, usize, usize)>,

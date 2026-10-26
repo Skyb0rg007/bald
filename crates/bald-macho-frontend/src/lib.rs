@@ -27,6 +27,7 @@ impl NativeBackend for Backend {
             cache_commit,
             ..
         } = request;
+        let undefined = string_roots(&args.elf.dynamic.undefined)?;
         let request = bald_macho_driver::LinkRequest {
             inputs: &args.common.inputs,
             lib_dirs: &args.common.lib_dirs,
@@ -53,7 +54,7 @@ impl NativeBackend for Backend {
             why_load: args.macho.why_load,
             llvm_options: &args.common.llvm_options,
             options: &args.macho,
-            undefined: &args.elf.dynamic.undefined,
+            undefined: &undefined,
             static_executable: args.macho.static_executable,
             widen_pool: pool::allows_automatic_route(
                 execution.runtime.workers,
@@ -74,5 +75,45 @@ impl NativeBackend for Backend {
         } else {
             run()
         }
+    }
+}
+
+// Mach-O's driver and retained-state contract still use UTF-8 option names.
+#[inline]
+fn string_roots(names: &[bald_script_name::Name]) -> bald_error::Result<Vec<String>> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    convert_roots(names)
+}
+#[cold]
+#[inline(never)]
+fn convert_roots(names: &[bald_script_name::Name]) -> bald_error::Result<Vec<String>> {
+    names
+        .iter()
+        .map(|name| {
+            std::str::from_utf8(name.as_bytes())
+                .map(str::to_owned)
+                .map_err(|_| {
+                    bald_error::message(
+                        ErrorKind::UnsupportedFeature,
+                        "non-UTF-8 undefined symbol root is unsupported in Mach-O",
+                    )
+                })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::string_roots;
+    #[test]
+    fn native_root_adapter_preserves_utf8_and_rejects_byte_loss() {
+        assert!(string_roots(&[]).unwrap().is_empty());
+        assert_eq!(
+            string_roots(&["_main".into(), "_λ".into()]).unwrap(),
+            ["_main", "_λ"]
+        );
+        assert!(string_roots(&[b"_root\xff".as_slice().into()]).is_err());
     }
 }

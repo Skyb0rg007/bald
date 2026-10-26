@@ -164,7 +164,7 @@ pub fn add_common_symbols(
         .symbol_refs()
         .into_iter()
         .filter_map(|name| {
-            let id = resolution.lookup_idx(name.as_bytes())?;
+            let id = resolution.lookup_idx(name)?;
             matches!(
                 resolution.globals[id.index()].def,
                 Definition::Common { .. }
@@ -178,10 +178,7 @@ pub fn add_common_symbols(
     let offsets: FxHashMap<_, _> = offsets.iter().copied().collect();
     for (name, id) in referenced {
         if let Some(&val) = offsets.get(&id) {
-            symbols.insert(
-                name.as_bytes().to_vec(),
-                ObjSym::Common { sec, off: val, val },
-            );
+            symbols.insert(name.to_vec(), ObjSym::Common { sec, off: val, val });
         }
     }
 }
@@ -238,11 +235,19 @@ pub fn evaluate_memory_regions(
     page: u64,
     symbols: &FxHashMap<Vec<u8>, ObjSym>,
 ) -> Result<Vec<Region>> {
-    let values =
-        bald_script_memory::evaluate(sections, page, &|name| match symbols.get(name.as_bytes()) {
+    let values = bald_script_memory::evaluate_defined(
+        sections,
+        page,
+        &|name| match symbols.get(name) {
             Some(ObjSym::Abs(value)) => Some(*value),
             _ => None,
-        })?;
+        },
+        &|name| {
+            symbols
+                .get(name)
+                .is_some_and(|symbol| !matches!(symbol, ObjSym::Undefined(_)))
+        },
+    )?;
     Ok(sections
         .regions()
         .iter()
@@ -256,11 +261,11 @@ pub fn evaluate_memory_regions(
         .collect())
 }
 impl LayoutEnv<'_> {
-    fn placed_section(&self, name: &str) -> Option<&OutputSection> {
+    fn placed_section(&self, name: &[u8]) -> Option<&OutputSection> {
         self.outsecs
             .iter()
             .zip(self.placed)
-            .find(|(o, p)| **p && o.script_name_primary && o.name.as_ref() == name.as_bytes())
+            .find(|(o, p)| **p && o.script_name_primary && o.name.as_ref() == name)
             .map(|(o, _)| o)
     }
 }
@@ -285,7 +290,7 @@ impl Env for LayoutEnv<'_> {
     fn segment_start(&self, name: &str) -> Option<u64> {
         self.sc.overrides().segment(name)
     }
-    fn defers(&self, name: &str) -> bool {
+    fn defers(&self, name: &[u8]) -> bool {
         // Forward script reads defer during convergence. Once addresses settle,
         // a name still without a value is undefined and must fail.
         self.asserts.is_some() && self.sc.symbols().iter().any(|(n, _, _)| *n == name)
@@ -299,49 +304,44 @@ impl Env for LayoutEnv<'_> {
             None => true,
         }
     }
-    fn symbol(&self, name: &str) -> Option<u64> {
+    fn symbol(&self, name: &[u8]) -> Option<u64> {
         // A script assignment outranks an object's definition, as in ld.
-        if let Some((v, _)) = self.body.get(name.as_bytes()) {
+        if let Some((v, _)) = self.body.get(name) {
             return Some(*v);
         }
         self.syms
-            .get(name.as_bytes())
+            .get(name)
             .copied()
             .or_else(|| {
-                (self.assignment != Some(name.as_bytes()))
-                    .then(|| self.previous?.values.get(name.as_bytes()).copied())
+                (self.assignment != Some(name))
+                    .then(|| self.previous?.values.get(name).copied())
                     .flatten()
             })
-            .or_else(|| {
-                self.objsyms
-                    .get(name.as_bytes())
-                    .map(|s| s.value(self.outsecs))
-            })
-            .or_else(|| self.previous?.values.get(name.as_bytes()).copied())
+            .or_else(|| self.objsyms.get(name).map(|s| s.value(self.outsecs)))
+            .or_else(|| self.previous?.values.get(name).copied())
     }
-    fn defined(&self, name: &str) -> bool {
-        let name = name.as_bytes();
+    fn defined(&self, name: &[u8]) -> bool {
         self.body.contains_key(name)
             || self.syms.contains_key(name)
             || self.objsyms.contains_key(name)
     }
-    fn symbol_section(&self, name: &str) -> Option<bald_script_expr::SectionRef> {
+    fn symbol_section(&self, name: &[u8]) -> Option<bald_script_expr::SectionRef> {
         let relative = |section: &SymbolSection| match section {
             SymbolSection::Section(name) => Some(name.clone()),
             SymbolSection::Absolute | SymbolSection::Dot | SymbolSection::DotIn(_) => None,
         };
-        if let Some((_, section)) = self.body.get(name.as_bytes()) {
+        if let Some((_, section)) = self.body.get(name) {
             return relative(section);
         }
-        if self.syms.contains_key(name.as_bytes()) {
-            return self.sym_sections.get(name.as_bytes()).and_then(relative);
+        if self.syms.contains_key(name) {
+            return self.sym_sections.get(name).and_then(relative);
         }
-        if self.assignment != Some(name.as_bytes())
-            && let Some(section) = self.previous.and_then(|p| p.sections.get(name.as_bytes()))
+        if self.assignment != Some(name)
+            && let Some(section) = self.previous.and_then(|p| p.sections.get(name))
         {
             return relative(section);
         }
-        if let Some(object) = self.objsyms.get(name.as_bytes()) {
+        if let Some(object) = self.objsyms.get(name) {
             return match object {
                 ObjSym::Abs(_) => None,
                 ObjSym::Bound(bound) => (bound.section(self.outsecs))
@@ -352,10 +352,7 @@ impl Env for LayoutEnv<'_> {
                 }
             };
         }
-        self.previous?
-            .sections
-            .get(name.as_bytes())
-            .and_then(relative)
+        self.previous?.sections.get(name).and_then(relative)
     }
     fn sane_expr(&self) -> bool {
         self.sc.sane_expr()
@@ -363,12 +360,10 @@ impl Env for LayoutEnv<'_> {
     fn relro_enabled(&self) -> bool {
         !self.sc.norelro
     }
-    fn section_identity(&self, name: &str) -> bald_script_expr::SectionRef {
+    fn section_identity(&self, name: &[u8]) -> bald_script_expr::SectionRef {
         self.outsecs
             .iter()
-            .position(|output| {
-                output.script_name_primary && output.name.as_ref() == name.as_bytes()
-            })
+            .position(|output| output.script_name_primary && output.name.as_ref() == name)
             .map_or_else(
                 || name.into(),
                 |index| bald_script_expr::SectionRef::Output(index as u32),
@@ -391,45 +386,41 @@ impl Env for LayoutEnv<'_> {
             }
         }
     }
-    fn section(&self, name: &str) -> Option<(u64, u64)> {
+    fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.placed_section(name)
-            .map(|o| match self.empty.made_align(name.as_bytes()) {
+            .map(|o| match self.empty.made_align(name) {
                 Some(align) if o.size == 0 => (o.addr.next_multiple_of(align), 0),
                 _ => (o.addr, o.size),
             })
-            .or_else(|| self.empty.listed.get(name.as_bytes()).map(|&(a, _)| (a, 0)))
+            .or_else(|| self.empty.listed.get(name).map(|&(a, _)| (a, 0)))
             .or_else(|| {
                 self.prev
-                    .get(name.as_bytes())
+                    .get(name)
                     .map(|section| (section.address, section.size))
             })
             // A forward reference on the first pass: zero now, the real
             // address on the next one. `section_exists` checked the name.
             .or(Some((0, 0)))
     }
-    fn section_exists(&self, name: &str) -> bool {
+    fn section_exists(&self, name: &[u8]) -> bool {
         // `ALIGNOF(NEXT_SECTION)` names whatever section comes next.
-        name == "NEXT_SECTION"
-            || self.prev.contains_key(name.as_bytes())
+        name == b"NEXT_SECTION"
+            || self.prev.contains_key(name)
             || self
                 .outsecs
                 .iter()
-                .any(|o| o.name.as_ref() == name.as_bytes())
-            || self.sc.names().any(|n| n == name.as_bytes())
+                .any(|o| o.name.as_ref() == name)
+            || self.sc.names().any(|n| n == name)
             // The sections GNU ld's backend makes whether the link needs
             // them or not are there to measure; the others it makes only
             // when needed (`.dynamic`, `.plt`, ...) are not.
-            || self.empty.made_align(name.as_bytes()).is_some()
+            || self.empty.made_align(name).is_some()
     }
-    fn section_lma(&self, name: &str) -> Option<u64> {
+    fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.placed_section(name)
             .map(|o| o.lma)
-            .or_else(|| self.empty.load_addresses.get(name.as_bytes()).copied())
-            .or_else(|| {
-                self.prev
-                    .get(name.as_bytes())
-                    .map(|section| section.load_address)
-            })
+            .or_else(|| self.empty.load_addresses.get(name).copied())
+            .or_else(|| self.prev.get(name).map(|section| section.load_address))
             .or(Some(0))
     }
     fn note_relro_end(&self, raw: u64, rounded: u64, prefix_end: u64) {
@@ -451,25 +442,25 @@ impl Env for LayoutEnv<'_> {
             .find(|r| r.name == name)
             .map(|r| (r.origin, r.length))
     }
-    fn section_align(&self, name: &str) -> Option<u64> {
-        if name == "NEXT_SECTION" {
+    fn section_align(&self, name: &[u8]) -> Option<u64> {
+        if name == b"NEXT_SECTION" {
             return self
                 .empty
                 .next_section
                 .map(|index| self.outsecs[index].align);
         }
-        let made = self.empty.made_align(name.as_bytes());
+        let made = self.empty.made_align(name);
         self.outsecs
             .iter()
-            .find(|o| o.name.as_ref() == name.as_bytes())
+            .find(|o| o.name.as_ref() == name)
             .map(|o| match made {
                 Some(align) if o.size == 0 => align.max(o.align),
                 _ => o.align,
             })
-            .or_else(|| self.empty.listed.get(name.as_bytes()).map(|&(_, a)| a))
+            .or_else(|| self.empty.listed.get(name).map(|&(_, a)| a))
             .or(made)
             // Listed but not reached yet: the next pass has it.
-            .or_else(|| self.sc.names().any(|n| n == name.as_bytes()).then_some(1))
+            .or_else(|| self.sc.names().any(|n| n == name).then_some(1))
     }
     fn headers_size(&self) -> u64 {
         self.headers_size
@@ -712,7 +703,6 @@ pub fn validate(
     }
     Ok(())
 }
-
 pub fn object_symbols(
     sc: Option<&Sections>,
     resolution: &Resolution,
@@ -725,9 +715,9 @@ pub fn object_symbols(
     sc.symbol_refs()
         .into_iter()
         .filter_map(|name| {
-            let g = resolution.lookup(name.as_bytes())?;
+            let g = resolution.lookup(name)?;
             let definition = resolution
-                .lookup_idx(name.as_bytes())
+                .lookup_idx(name)
                 .and_then(|id| {
                     resolution
                         .original_script_defs
@@ -754,9 +744,8 @@ pub fn object_symbols(
                         let section = object.sym_real_section(reference.sym.index())?;
                         let placement = placements[reference.file.index()].get(section.index())?;
                         let Some(sec) = placement.out_sec.output_section() else {
-                            return matches!(g.def, Definition::LinkerDefined).then(|| {
-                                (name.as_bytes().to_vec(), ObjSym::Undefined(symbol.st_value))
-                            });
+                            return matches!(g.def, Definition::LinkerDefined)
+                                .then(|| (name.to_vec(), ObjSym::Undefined(symbol.st_value)));
                         };
                         ObjSym::Sec {
                             sec,
@@ -768,11 +757,10 @@ pub fn object_symbols(
                 }
                 _ => return None,
             };
-            Some((name.as_bytes().to_vec(), value))
+            Some((name.to_vec(), value))
         })
         .collect()
 }
-
 pub fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Result<usize> {
     let resolved = sections.region_of(name);
     regions
@@ -780,7 +768,6 @@ pub fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Resu
         .position(|region| region.name == resolved)
         .ok_or_else(|| anyhow::anyhow!("linker script: no memory region `{name}`"))
 }
-
 /// The region a description names, as ld's parser records it: its `>`
 /// region or, with neither that nor an address, its `AT>` region, which then
 /// holds its run-time address too. An attribute-picked region is not one.
@@ -797,7 +784,6 @@ pub fn declared_region(
     name.map(|name| region_index(sections, regions, name))
         .transpose()
 }
-
 /// Where ld puts a symbol taken from `.` outside every section (its
 /// `section_for_dot`): in the previous allocated section, or — after an
 /// assignment to `.`, which sets up the next section's address — in the next
@@ -808,9 +794,8 @@ pub struct DotSections {
     pub prefer_next: bool,
     pub found_end: bool,
     /// Symbols waiting for the next allocated section.
-    pub pending: Vec<String>,
+    pub pending: Vec<Vec<u8>>,
 }
-
 #[derive(Default)]
 pub struct Overlay {
     pub group: Option<u32>,
@@ -818,7 +803,6 @@ pub struct Overlay {
     pub lma: u64,
     pub end: u64,
 }
-
 /// Backend symbols follow their storage while a script's addresses converge.
 #[cold]
 pub fn add_backend_symbols(
@@ -840,7 +824,6 @@ pub fn add_backend_symbols(
         }
     }
 }
-
 impl PassInputs<'_> {
     #[inline]
     pub fn resumes_counter(&self, index: usize, outputs: &[OutputSection]) -> bool {
@@ -982,7 +965,6 @@ impl PassInputs<'_> {
         })
     }
 }
-
 /// `.tbss` occupies no address space in the image, so it does not advance `.`.
 pub fn is_tbss(section: &OutputSection) -> bool {
     section.flags & bald_elf_types::SHF_TLS != 0 && section.sh_type == bald_elf_types::SHT_NOBITS

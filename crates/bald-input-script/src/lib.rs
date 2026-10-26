@@ -23,9 +23,9 @@ pub struct ImplicitScript {
     pub force_group_allocation: bool,
     pub path: String,
     /// `ENTRY(symbol)`: the entry point, unless `-e` named one.
-    pub entry: Option<String>,
+    pub entry: Option<bald_script_name::Name>,
     /// `EXTERN(symbol ...)`: undefined references, as `-u` makes.
-    pub externs: Vec<String>,
+    pub externs: Vec<bald_script_name::Name>,
     /// Assignments outside SECTIONS (`PROVIDE` and `HIDDEN` too), which
     /// join the link's top-level script assignments as `--defsym`'s do.
     pub assignments: Vec<Assign>,
@@ -65,13 +65,25 @@ pub fn parse_for(
     load: Option<&IncludeLoader<'_>>,
     lld: bool,
 ) -> Result<Option<Script>> {
+    parse_with_pages(data, load, lld, (None, None))
+}
+
+pub fn parse_with_pages(
+    data: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    lld: bool,
+    pages: (Option<u64>, Option<u64>),
+) -> Result<Option<Script>> {
     // File size does not distinguish a script from binary data: generated
     // command lists and comments can legitimately exceed a megabyte.
     if data.contains(&0) || data.starts_with(b"\x7fELF") {
         return Ok(None);
     }
-    let script = bald_script::parse_linking_bytes_for(data, load, false, lld)
+    let script = bald_script::parse_linking_bytes_with_pages(data, load, false, lld, pages, 0x1000)
         .map_err(bald_error::Error::into_anyhow)?;
+    if script.invalid_input_target {
+        anyhow::bail!("INPUT uses an unsupported TARGET");
+    }
     // A script can expose large inputs outside the initial file-size estimate.
     bald_memory_advice::process_heap::advise();
     Ok(Some(script))

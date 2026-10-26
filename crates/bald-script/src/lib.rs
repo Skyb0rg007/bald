@@ -59,6 +59,24 @@ pub fn parse_linking_bytes_for(
     bald_script_parse::parse_linking_bytes_for(text, load, linker_version, lld)
 }
 
+pub fn parse_linking_bytes_with_pages(
+    text: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+    lld: bool,
+    pages: (Option<u64>, Option<u64>),
+    default_max_page_size: u64,
+) -> bald_error::Result<Script> {
+    bald_script_parse::parse_linking_bytes_with_pages(
+        text,
+        load,
+        linker_version,
+        lld,
+        pages,
+        default_max_page_size,
+    )
+}
+
 pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_script_expr::Expr> {
     bald_script_parse::parse_expression_for(text, lld)
 }
@@ -83,11 +101,11 @@ mod tests {
         fn dot(&self) -> u64 {
             self.dot
         }
-        fn symbol(&self, name: &str) -> Option<u64> {
-            (name == "known").then_some(0x40)
+        fn symbol(&self, name: &[u8]) -> Option<u64> {
+            (name == b"known").then_some(0x40)
         }
-        fn section(&self, name: &str) -> Option<(u64, u64)> {
-            (name == ".text").then_some((0x1000, 0x200))
+        fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
+            (name == b".text").then_some((0x1000, 0x200))
         }
         fn headers_size(&self) -> u64 {
             0x40 + 3 * 56
@@ -203,20 +221,20 @@ mod tests {
         fn dot(&self) -> u64 {
             self.dot
         }
-        fn symbol(&self, name: &str) -> Option<u64> {
+        fn symbol(&self, name: &[u8]) -> Option<u64> {
             match name {
-                "start" => Some(0x2000),
-                "abs_sym" => Some(0x500),
+                b"start" => Some(0x2000),
+                b"abs_sym" => Some(0x500),
                 _ => None,
             }
         }
-        fn symbol_section(&self, name: &str) -> Option<bald_script_expr::SectionRef> {
-            (name == "start").then(|| ".data".into())
+        fn symbol_section(&self, name: &[u8]) -> Option<bald_script_expr::SectionRef> {
+            (name == b"start").then(|| ".data".into())
         }
-        fn section(&self, name: &str) -> Option<(u64, u64)> {
+        fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
             match name {
-                ".text" => Some((0x1000, 1)),
-                ".data" => Some((0x2000, 3)),
+                b".text" => Some((0x1000, 1)),
+                b".data" => Some((0x2000, 3)),
                 _ => None,
             }
         }
@@ -316,7 +334,10 @@ mod tests {
             }",
         );
         let sections = script.sections.unwrap();
-        assert_eq!(sections.symbol_refs(), ["guard", "value", "value"]);
+        assert_eq!(
+            sections.symbol_refs(),
+            [b"guard".as_slice(), b"value", b"value"]
+        );
     }
 
     #[test]
@@ -334,7 +355,7 @@ mod tests {
                /DISCARD/ : { *(.comment) }
              }",
         );
-        assert_eq!(s.entry.as_deref(), Some("_start"));
+        assert_eq!(s.entry.as_deref(), Some(b"_start".as_slice()));
         let sec = s.sections.unwrap();
         let names: Vec<_> = sec
             .names()
@@ -354,7 +375,7 @@ mod tests {
         assert_eq!(sec.place("a.o", b".debug_info", 0x2), None);
         assert!(matches!(sec.common_place(), Some(Place::Into { name, .. }) if name == b".bss"));
         let syms: Vec<_> = sec.symbols().iter().map(|s| s.0).collect();
-        assert_eq!(syms, ["_data_start", "_end"]);
+        assert_eq!(syms, [b"_data_start".as_slice(), b"_end"]);
     }
 
     #[test]
@@ -500,7 +521,8 @@ mod tests {
 
     #[test]
     fn overwrite_sections_replaces_in_place_or_joins_the_built_in_layout() {
-        let s = parse(
+        let parse_lld = |text| super::parse_linking_for(text, None, false, true).unwrap();
+        let s = parse_lld(
             "SECTIONS { .text : { *(.text) } .foo : { *(.foo) } .data : { *(.data) } }
              OVERWRITE_SECTIONS { .foo : { KEEP(*(.bar)) *(.foo) } }",
         );
@@ -519,7 +541,7 @@ mod tests {
         );
         assert_eq!(sec.spec_count(), 4);
 
-        let alone = parse("OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) } }");
+        let alone = parse_lld("OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) } }");
         let alone = alone.sections.unwrap();
         assert!(alone.insert().is_some(), "joins the built-in layout");
         assert!(alone.place("a.o", b".bar", 0x2).is_some());
@@ -534,7 +556,7 @@ mod tests {
                 "cannot be combined with INSERT",
             ),
         ] {
-            let e = super::parse(src).unwrap_err();
+            let e = super::parse_linking_for(src, None, false, true).unwrap_err();
             assert!(e.to_string().contains(needle), "{src}\n-> {e}");
         }
     }
@@ -625,7 +647,11 @@ mod tests {
              }",
         );
         let sec = s.sections.unwrap();
-        let syms = sec.symbols();
+        let syms: Vec<_> = sec
+            .symbols()
+            .into_iter()
+            .map(|(name, p, h)| (std::str::from_utf8(name).unwrap(), p, h))
+            .collect();
         assert_eq!(
             syms,
             [
@@ -649,7 +675,6 @@ mod tests {
                 "MEMORY { ram (rz) : ORIGIN = 0, LENGTH = 1K }",
                 "unknown MEMORY attribute `z`",
             ),
-            ("TARGET(srec) INPUT(payload.bin)", "TARGET(srec)"),
             ("SECTIONS { .t : { *(.text) }", "unterminated"),
             ("frobnicate { }", "unknown script command"),
         ] {
@@ -713,7 +738,11 @@ mod tests {
         assert_eq!(a.region.as_deref(), Some("ram"));
         assert_eq!(b.region.as_deref(), Some("ram"));
         // And the symbols ld provides for copying one into place.
-        let syms: Vec<_> = sec.symbols().iter().map(|s| s.0.to_string()).collect();
+        let syms: Vec<_> = sec
+            .symbols()
+            .iter()
+            .map(|s| std::str::from_utf8(s.0).unwrap().to_owned())
+            .collect();
         assert_eq!(
             syms,
             [

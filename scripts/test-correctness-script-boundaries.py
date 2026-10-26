@@ -98,20 +98,22 @@ with tempfile.TemporaryDirectory(prefix='bald-script-boundaries-') as tmp:
         candidate = [binary, *(['-flavor', 'gnu'] if lld else []),
                      '--no-fork', '--threads=1', '--incremental']
         for explicit in [False, True]:
-            for kind in ['multiple', 'input-before', 'input-after',
+            for kind in ['multiple', 'preceding', 'input-before', 'input-after',
                          'include-before', 'include-after']:
                 for override in [False, True]:
-                    # A separately recorded LLD followup: INPUT(inner.ld)
-                    # before this script's OUTPUT has source-order precedence.
-                    # Do not present that known mismatch as a passing repair.
-                    if lld and kind == 'input-before' and not override:
-                        continue
+                    if kind == 'preceding' and not lld:
+                        continue  # GNU rejects this nested INPUT script grammar.
                     cache = str(root/f'cache-{lld}-{explicit}-{kind}-{override}')
                     for reverse in [False, True, False]:
                         first, second = (names[1], names[0]) if reverse else names[:2]
                         outer_output = b'OUTPUT("'+first+b'")\n'
                         inner_output = b'OUTPUT("'+second+b'")\n'
-                        if kind == 'multiple':
+                        if kind == 'preceding':
+                            scripts = {'first.ld': b'INPUT(inner.ld)\n',
+                                       'inner.ld': inner_output+b'INPUT(entry.o)\n'+layout,
+                                       'later.ld': outer_output}
+                            route = (['-T', 'first.ld'] if explicit else ['first.ld']) + ['-T', 'later.ld']
+                        elif kind == 'multiple':
                             scripts = {'first.ld': outer_output,
                                        'inner.ld': inner_output+b'INPUT(entry.o)\n'+layout}
                             route = ['-T', 'first.ld', '-T', 'inner.ld'] if explicit else ['first.ld', 'inner.ld']

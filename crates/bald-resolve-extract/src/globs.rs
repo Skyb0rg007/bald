@@ -8,10 +8,10 @@
 /// works in hashes: it has no names to match against, and giving it some
 /// would cost every link that never asked.
 pub fn expand<'link>(
-    undefined: &[String],
+    undefined: &[bald_script_name::Name],
     undefined_globs: &[String],
     lazy_symbols: impl Iterator<Item = &'link [bald_input_types::LazySym<'link>]>,
-) -> Vec<String> {
+) -> Vec<bald_script_name::Name> {
     let mut out = undefined.to_vec();
     if undefined_globs.is_empty() {
         return out;
@@ -30,7 +30,7 @@ pub fn expand<'link>(
                 _ => continue,
             };
             if patterns.iter().any(|p| p.matches(name)) && seen.insert(name) {
-                out.push(String::from_utf8_lossy(name).into_owned());
+                out.push(name.into());
             }
         }
     }

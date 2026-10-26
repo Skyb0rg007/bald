@@ -179,10 +179,10 @@ fn import_helper(bytes: &[u8]) -> bool {
 /// library members and eager objects `/INCLUDEGLOB` matches: the roots
 /// lld-link adds for them, as `/INCLUDE` directives.
 pub fn optional_includes(
-    optional: &[String],
+    optional: &[&[u8]],
     globs: &[String],
     datas: &[&[u8]],
-) -> Result<Vec<String>> {
+) -> Result<Vec<Vec<u8>>> {
     if optional.is_empty() && globs.is_empty() {
         return Ok(Vec::new());
     }
@@ -193,9 +193,9 @@ pub fn optional_includes(
     let mut library = rustc_hash::FxHashSet::default();
     let mut matched = Vec::new();
     let mut seen = rustc_hash::FxHashSet::default();
-    let mut consider = |name: &[u8], matched: &mut Vec<String>| {
+    let mut consider = |name: &[u8], matched: &mut Vec<Vec<u8>>| {
         if patterns.iter().any(|pattern| pattern.matches(name)) && seen.insert(name.to_vec()) {
-            matched.push(String::from_utf8_lossy(name).into_owned());
+            matched.push(name.to_vec());
         }
     };
     for data in datas {
@@ -217,10 +217,11 @@ pub fn optional_includes(
             }
         }
     }
-    let mut includes: Vec<String> = optional
+    let mut includes: Vec<Vec<u8>> = optional
         .iter()
-        .filter(|name| library.contains(name.as_bytes()))
-        .cloned()
+        .copied()
+        .filter(|name| library.contains(*name))
+        .map(<[u8]>::to_vec)
         .collect();
     includes.extend(matched);
     Ok(includes)

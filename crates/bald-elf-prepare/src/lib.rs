@@ -145,7 +145,7 @@ pub fn prepare_link_expanded<'link>(
                     },
                     symbols: lto::SymbolOptions {
                         trace_symbols: &args.elf.diagnostics.trace_symbols,
-                        entry: &args.common.entry,
+                        entry: args.common.entry_name(),
                         init_fini: [
                             args.common.init.as_deref(),
                             args.elf.linking.fini.as_deref(),
@@ -292,7 +292,7 @@ pub fn prepare_link_expanded<'link>(
             map: args.common.map_file.is_some() || args.elf.diagnostics.print_map,
             trace: args.common.trace,
             lld: args.elf.linking.ld_lld,
-            entry: entry_root.then_some(args.common.entry.as_str()),
+            entry: entry_root.then_some(args.common.entry_name()),
             backrefs: diagnostics.backrefs_exclude().map(|_| diagnostics),
         },
     };
@@ -467,7 +467,7 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
 /// script assigns itself, and those only `DEFINED()` tests, are not roots;
 /// nor is the default entry of a shared library or under a replacing `-T`
 /// script, which GNU ld leaves alone.
-fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<String>, bool) {
+fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bool) {
     let mut roots = Vec::new();
     if args.elf.output_kind.is_relocatable() {
         return (roots, false);
@@ -479,17 +479,17 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<String>, bool) {
     let entry_root = common.entry_explicit
         || common.entry_from_script
         || (default_script && !args.elf.output_kind.is_shared());
-    if entry_root && !common.entry.is_empty() {
-        roots.push(common.entry.clone());
+    if entry_root && !common.entry_name().is_empty() {
+        roots.push(common.entry_name().into());
     }
     let aliases = args.elf.dynamic.defsym_aliases.iter();
-    roots.extend(aliases.map(|(_, target)| target.clone()));
+    roots.extend(aliases.map(|(_, target)| target.as_str().into()));
     if let Some(script) = script {
         let reads = script.value_refs();
         if reads.is_empty() {
             return (roots, entry_root);
         }
-        let assigned: std::collections::HashSet<&str> = script
+        let assigned: std::collections::HashSet<&[u8]> = script
             .symbols()
             .into_iter()
             .map(|(name, ..)| name)
@@ -498,7 +498,7 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<String>, bool) {
         roots.extend(
             reads
                 .filter(|name| !assigned.contains(name))
-                .map(str::to_string),
+                .map(Into::into),
         );
     }
     (roots, entry_root)

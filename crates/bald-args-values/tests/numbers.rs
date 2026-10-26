@@ -23,7 +23,7 @@ fn z_values_read_a_leading_zero_as_octal() {
     assert_eq!(z(&["stack-size=10"]).flags.stack_size, Some(10));
     assert_eq!(z(&["max-page-size=0200000"]).max_page_size, Some(0x1_0000));
     assert_eq!(
-        z(&["common-page-size=010000"]).common_page_size,
+        z(&["common-page-size=010000"]).flags.common_page_size,
         Some(0x1000)
     );
     let diagnostics = Diagnostics::default();

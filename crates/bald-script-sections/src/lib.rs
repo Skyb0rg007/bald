@@ -4,12 +4,10 @@ use bald_script_expr::{Assign, Expr};
 use bald_script_file_match::FilePattern;
 use bald_script_spec_index::{SpecAt, SpecIndex, name_bit, pattern_bits};
 use bald_symbol_pattern::Pattern;
-
 bald_id::define_u32_id! {
     /// Document-order identity of an input-section specification.
     pub struct InputSpecId;
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKind {
     /// Input order (command line, then section index).
@@ -30,7 +28,6 @@ pub enum SortKind {
     /// `SORT_BY_INIT_PRIORITY(REVERSE(...))`: highest priority number first.
     ByInitPriorityReverse,
 }
-
 /// `SORT(*)(...)` and `REVERSE(*)(...)` order files before ordering their sections.
 /// Without one, sections sort across every file at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -108,6 +105,9 @@ impl InputSpec {
 
     pub fn add_section(&mut self, name: &str, exclusions: Vec<FilePattern>) {
         let pattern = Pattern::parse(name);
+        self.add_pattern(pattern, exclusions);
+    }
+    pub fn add_pattern(&mut self, pattern: Pattern, exclusions: Vec<FilePattern>) {
         if pattern.matches(b"COMMON") {
             self.add_common(exclusions.clone());
         }
@@ -217,15 +217,12 @@ pub struct Fill {
     pub bytes: Vec<u8>,
 }
 
-/// `.name ADDR : ALIGN(n) { ... }`
 #[derive(Clone, Debug, Default)]
 pub struct OutputSection {
-    pub name: String,
-    /// An unmatched OVERWRITE_SECTIONS description, placed as an orphan.
+    pub name: bald_script_name::Name,
     pub overwrite_orphan: bool,
     /// This description takes input-selection precedence over SECTIONS.
     pub overwrite: bool,
-    /// Explicit start address (`.text 0x1000 : { ... }`).
     pub addr: Option<Expr>,
     /// `: ALIGN(n)` — the section's alignment, overriding the inputs' max.
     pub align: Option<Expr>,
@@ -235,8 +232,8 @@ pub struct OutputSection {
     pub noload: bool,
     /// `(READONLY)`: clear SHF_WRITE even for writable inputs.
     pub readonly: bool,
-    /// `(TYPE = ...)`: requested ELF output section type.
     pub sh_type: Option<u32>,
+    pub type_expression: Option<Box<Expr>>,
     /// INFO, COPY, DSECT and OVERLAY output sections are not allocated.
     pub nonalloc: bool,
     /// `> region`: the memory region the section's addresses come from.
@@ -357,21 +354,19 @@ fn command_bloom(cmd: &Command) -> u64 {
 /// The `SECTIONS` command.
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
+    pub check_assignment_arithmetic: bool,
     pub lld: bool,
+    pub has_deferred_types: bool,
     pub commands: Vec<Command>,
-    /// Per-spec flags: KEEP, section order and file order.
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
     pub inserts: Vec<Insert>,
     regions: Vec<MemoryRegion>,
     /// REGION_ALIAS names share the same MEMORY cursor.
     aliases: Vec<(String, String)>,
-    /// Declared program headers, in script order.
     phdrs: Vec<PhdrDecl>,
-    /// `--orphan-handling=discard`.
     discard_orphans: bool,
     sane_expr: bool,
-    /// `-z common-page-size` for constants and data-segment expressions.
     common_page_size: u64,
     /// GNU ld's `-z norelro`: the DATA_SEGMENT commands make no RELRO region.
     pub norelro: bool,
@@ -382,7 +377,6 @@ pub struct Sections {
     file_sensitive: bool,
     /// `-Ttext=`, `-Ttext-segment=` and the like.
     overrides: AddressOverrides,
-    // Boxing rare decisions preserves the parser container size.
     #[expect(clippy::box_collection)]
     dropped: std::sync::OnceLock<Box<Vec<bool>>>,
     linker_file: std::sync::OnceLock<Box<(String, Origin)>>,
@@ -461,8 +455,13 @@ impl Sections {
         let constrained = commands
             .iter()
             .any(|c| matches!(c, Command::Output(os) if os.only_if_write.is_some()));
+        let has_deferred_types = commands
+            .iter()
+            .any(|c| matches!(c, Command::Output(output) if output.type_expression.is_some()));
         Self {
+            has_deferred_types,
             commands,
+            check_assignment_arithmetic: false,
             spec_flags,
             inserts,
             regions,
@@ -803,7 +802,7 @@ impl Sections {
             // Advance only for PROVIDEs. Scripts without them allocate no
             // name table, and even many PROVIDEs visit each predecessor once.
             for prior in preceding.by_ref() {
-                let first = seen.insert(prior.name.as_str());
+                let first = seen.insert(prior.name.as_bytes());
                 if prior.id == a.id {
                     return first;
                 }
@@ -813,17 +812,17 @@ impl Sections {
     }
 
     /// Explicit ABSOLUTE() and expressions independent of places yield SHN_ABS.
-    pub fn absolute_symbols(&self) -> Vec<&str> {
+    pub fn absolute_symbols(&self) -> Vec<&[u8]> {
         self.effective_assignments()
             .filter(|a| a.expr.has_absolute() || !a.expr.is_place_relative())
-            .map(|a| a.name.as_str())
+            .map(|a| a.name.as_bytes())
             .collect()
     }
 
     /// Assigned names and PROVIDE/HIDDEN flags, before their values exist.
-    pub fn symbols(&self) -> Vec<(&str, bool, bool)> {
+    pub fn symbols(&self) -> Vec<(&[u8], bool, bool)> {
         self.effective_assignments()
-            .map(|a| (a.name.as_str(), a.provide, a.hidden))
+            .map(|a| (a.name.as_bytes(), a.provide, a.hidden))
             .collect()
     }
 
@@ -844,22 +843,23 @@ impl Sections {
 
     /// SIZEOF_HEADERS causes ld to load the headers.
     pub fn reads_headers_size(&self) -> bool {
-        let reads =
-            |e: &Expr, out: &mut Vec<&str>| out.extend(e.reads_headers_size().then_some(""));
+        let reads = |e: &Expr, out: &mut Vec<&[u8]>| {
+            out.extend(e.reads_headers_size().then_some(b"".as_slice()))
+        };
         !self.refs(reads).is_empty()
     }
 
     /// Symbol names read by expressions, including input definitions.
-    pub fn symbol_refs(&self) -> Vec<&str> {
+    pub fn symbol_refs(&self) -> Vec<&[u8]> {
         self.refs(Expr::symbol_refs)
     }
 
     /// [`Self::symbol_refs`] excluding DEFINED-only reads ([`Expr::value_refs`]).
-    pub fn value_refs(&self) -> Vec<&str> {
+    pub fn value_refs(&self) -> Vec<&[u8]> {
         self.refs(Expr::value_refs)
     }
 
-    pub fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a str>) + Copy) -> Vec<&'a str> {
+    pub fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a [u8]>) + Copy) -> Vec<&'a [u8]> {
         let mut out = Vec::new();
         for region in &self.regions {
             f(&region.origin, &mut out);

@@ -74,7 +74,7 @@ fn include_budget_is_restored_between_sibling_includes() {
     let script = "INCLUDE leaf.ld\n".repeat(256);
     assert_eq!(
         parse_with(&script, Some(&load)).unwrap().entry.as_deref(),
-        Some("main")
+        Some(b"main".as_slice())
     );
     assert_eq!(calls.get(), 256);
 }

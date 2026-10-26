@@ -89,12 +89,10 @@ fn linker_bounds(
     let assigned = sc.symbols();
     sc.symbol_refs()
         .into_iter()
-        .filter(|name| {
-            !objsyms.contains_key(name.as_bytes()) && !assigned.iter().any(|(n, ..)| n == name)
-        })
+        .filter(|name| !objsyms.contains_key(*name) && !assigned.iter().any(|(n, ..)| n == name))
         .filter_map(|name| {
             let bound = bald_layout_script_bounds::bound(name, outsecs, base)?;
-            Some((name.as_bytes().to_vec(), ObjSym::Bound(bound)))
+            Some((name.to_vec(), ObjSym::Bound(bound)))
         })
         .collect()
 }

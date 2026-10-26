@@ -468,7 +468,7 @@ pub fn prepare<'link>(
         && opts.script.is_some_and(|s| {
             s.symbols()
                 .iter()
-                .any(|(name, provide, _)| !provide && *name == ".TOC.")
+                .any(|(name, provide, _)| !provide && *name == b".TOC.")
         })
     {
         anyhow::bail!(".TOC. cannot be redefined by a linker script in ld.lld mode");

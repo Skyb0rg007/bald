@@ -217,6 +217,7 @@ pub struct CommonState {
     pub output: PathBuf,
     pub output_explicit: bool,
     pub entry: String,
+    pub entry_native: Option<Vec<u8>>,
     pub strip_all: bool,
     pub strip_debug: bool,
     pub strip_debug_gdb: bool,
@@ -532,7 +533,7 @@ pub struct ElfDynamicState {
     pub wrap: Vec<String>,
     pub defsyms: Vec<(String, u64)>,
     pub defsym_aliases: Vec<(String, String)>,
-    pub extraction_definitions: Vec<(String, usize, bool)>,
+    pub extraction_definitions: Vec<(Vec<u8>, usize, bool)>,
     /// `--defsym name=expr` with any other expression: (name, expr text),
     /// assignments the link's script evaluates.
     pub defsym_exprs: Vec<(String, String)>,
@@ -544,7 +545,7 @@ pub struct ElfDynamicState {
     /// the rest, as GNU ld and lld assign them in command-line order.
     pub defsyms_before_script: Option<[usize; 3]>,
     pub bsymbolic: Bsymbolic,
-    pub undefined: Vec<String>,
+    pub undefined: Vec<bald_script_name::Name>,
     pub require_defined: Vec<String>,
     pub exclude_libs: Vec<String>,
     pub undefined_glob: Vec<String>,
@@ -582,7 +583,7 @@ pub struct ScriptState {
     pub script_targets: Vec<String>,
     pub startup_file: Option<PathBuf>,
     pub output_from_script: Option<PathBuf>,
-    pub script_entry: Option<String>,
+    pub script_entry: Option<bald_script_name::Name>,
     /// `--enable-linker-version`, as of the current argument: ld applies it
     /// only to scripts that come after it.
     pub linker_version: bool,
@@ -612,7 +613,16 @@ impl ParseState<'_> {
             return;
         }
         if let Some(entry) = self.script.script_entry.take() {
-            self.common.entry = entry;
+            match String::from_utf8(entry.into_bytes()) {
+                Ok(text) => {
+                    self.common.entry = text;
+                    self.common.entry_native = None;
+                }
+                Err(error) => {
+                    self.common.entry.clear();
+                    self.common.entry_native = Some(error.into_bytes());
+                }
+            }
             self.common.entry_from_script = true;
         } else if !self.common.lld
             && (self.script.script_sections.as_ref()).is_some_and(|sc| sc.insert().is_none())
@@ -735,6 +745,7 @@ impl Default for CommonState {
             entry_explicit: false,
             thumb_entry: false,
             entry_from_script: false,
+            entry_native: None,
             relocatable: false,
             relocatable_seen: false,
             chroot: None,
@@ -929,7 +940,6 @@ pub struct ZOptions {
     pub no_undefined: bool,
     pub allow_multiple_def: bool,
     pub max_page_size: Option<u64>,
-    pub common_page_size: Option<u64>,
     pub no_section_headers: bool,
     /// `-z relro`/`-z norelro` was given: `--section-order` turns RELRO
     /// off only when neither was.
@@ -951,7 +961,6 @@ impl Default for ZOptions {
             no_undefined: false,
             allow_multiple_def: false,
             max_page_size: None,
-            common_page_size: None,
             no_section_headers: false,
             relro_explicit: false,
             keep_text_section_prefix: false,

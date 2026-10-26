@@ -7,7 +7,14 @@ fn parse_for(text: &str, lld: bool) -> bald_script_types::Script {
 #[test]
 fn output_format_requires_one_or_three_comma_separated_names() {
     for lld in [false, true] {
-        for args in ["", "\"elf64-x86-64\",", "a,b", "a b", "a,,b", "a,b,c,d"] {
+        for args in [
+            "",
+            "\"elf64-x86-64\",",
+            "\"a\",\"b\"",
+            "a b",
+            "\"a\",,\"b\"",
+            "\"a\",\"b\",\"c\",\"d\"",
+        ] {
             assert!(
                 parse_linking_for(&format!("OUTPUT_FORMAT({args})"), None, false, lld).is_err(),
                 "{args}"
@@ -76,6 +83,10 @@ fn gnu_phdr_types_accept_expressions_with_script_mode_radix() {
         ("(010 + 0)", 8),
         ("08", 0),
         ("010K", 8192),
+        ("(0 ? . : 1)", 1),
+        ("(1 || .)", 1),
+        ("(0 && .)", 0),
+        ("ALIGN(1,1)", 1),
         ("0x100000001", 1),
         ("-1", u32::MAX),
     ] {
@@ -89,7 +100,18 @@ fn gnu_phdr_types_accept_expressions_with_script_mode_radix() {
             "{expression}"
         );
     }
-    for expression in ["foo", "(foo)", "(1 +)", "(PT_LOAD + 0)", "1 + PT_LOAD"] {
+    for expression in [
+        "foo",
+        "(foo)",
+        "(1 +)",
+        "(PT_LOAD + 0)",
+        "1 + PT_LOAD",
+        ".",
+        "(.)",
+        "SIZEOF_HEADERS",
+        "ALIGN(1)",
+        "ALIGNOF(.absent)",
+    ] {
         assert!(
             parse(&format!("foo = 1; PHDRS {{ text {expression}; }}")).is_err(),
             "{expression}"
@@ -103,7 +125,12 @@ fn gnu_phdr_types_accept_expressions_with_script_mode_radix() {
 
 #[test]
 fn output_format_unquoted_commas_follow_frontend_lexing() {
-    assert!(parse("OUTPUT_FORMAT(elf64-x86-64,elf64-x86-64,elf64-x86-64)").is_err());
+    for source in [
+        "OUTPUT_FORMAT(\"elf64-x86-64,elf64-x86-64,elf64-x86-64\")",
+        "OUTPUT_FORMAT(elf64-x86-64,elf64-x86-64,elf64-x86-64)",
+    ] {
+        assert!(parse(source).unwrap().invalid_output_format.is_some());
+    }
     assert!(parse("OUTPUT_FORMAT(elf64-x86-64, elf64-x86-64, elf64-x86-64)").is_err());
     assert!(
         parse_linking_for(
@@ -115,4 +142,30 @@ fn output_format_unquoted_commas_follow_frontend_lexing() {
         .is_ok()
     );
     assert!(parse("OUTPUT_FORMAT(elf64-x86-64 , elf64-x86-64 , elf64-x86-64)").is_ok());
+}
+
+#[test]
+fn output_format_skips_noise_before_quoted_names() {
+    assert!(parse("OUTPUT_FORMAT( /* first */ \"elf64-x86-64\", /* second */ \"elf64-x86-64\", \"elf64-x86-64\")").is_ok());
+}
+
+#[test]
+fn gnu_unknown_non_elf_targets_defer_validation_to_explicit_application() {
+    assert_eq!(
+        parse_for("TARGET(garbage)", false)
+            .invalid_target
+            .as_deref(),
+        Some("garbage")
+    );
+    assert!(parse_linking_for("TARGET(garbage)", None, false, true).is_err());
+}
+
+#[test]
+fn target_state_tracks_use_and_resets() {
+    let script = parse_for("TARGET(garbage) TARGET(default) INPUT(entry.o)", false);
+    assert!(script.invalid_target.is_none());
+    assert!(!script.invalid_input_target);
+    let script = parse_for("TARGET(garbage) INPUT(entry.o) TARGET(default)", false);
+    assert!(script.invalid_target.is_none());
+    assert!(script.invalid_input_target);
 }

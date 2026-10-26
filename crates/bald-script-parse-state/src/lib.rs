@@ -63,6 +63,7 @@ impl Acc {
     }
 
     pub fn finish(mut self, mut st: State) -> Result<Script> {
+        self.script.invalid_input_target = st.unsupported_target_used;
         if let Some(error) = st.lex_error.take() {
             return Err(error);
         }
@@ -120,7 +121,7 @@ impl Acc {
             } else {
                 vec![Insert {
                     after: true,
-                    section: String::new(),
+                    section: Default::default(),
                     end: self.commands.len(),
                 }]
             };
@@ -136,6 +137,7 @@ impl Acc {
                 self.phdrs,
             );
             sections.lld = st.lld;
+            sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
             if self.sane_expr {
                 sections.set_sane_expr();
             }
@@ -191,7 +193,7 @@ impl Acc {
     /// once for each PLT ABI, and ld drops the pair the link does not use.
     /// bald links the secure PLT, whose pair comes first.
     fn keep_secure_plt_descriptions(&mut self, spec_flags: &mut Vec<(bool, SortKind, FileSort)>) {
-        let mut seen: Vec<String> = Vec::new();
+        let mut seen: Vec<bald_script_name::Name> = Vec::new();
         let before = self.commands.len();
         self.commands.retain(|command| match command {
             Command::Output(output) if output.special => {
@@ -310,7 +312,17 @@ pub struct Parser<'a> {
 
 #[derive(Default)]
 pub struct State {
+    /// Page options in force when the script is read; unset fill constants are zero.
+    pub pages: (Option<u64>, Option<u64>),
+    /// Effective target default used by section TYPE, which evaluates after options.
+    pub default_max_page_size: u64,
+    pub fill_regions: Vec<MemoryRegion>,
+    pub fill_aliases: Vec<(String, String)>,
+    /// An arithmetic operator needs the reference pre-placement diagnostic pass.
+    pub check_assignment_arithmetic: bool,
     pub lld: bool,
+    pub unsupported_target: bool,
+    pub unsupported_target_used: bool,
     /// Deferred scanner error, checked even when a caller reaches EOF.
     pub lex_error: Option<bald_error::Diagnostic>,
     pub lex_warnings: Vec<String>,
@@ -321,7 +333,7 @@ pub struct State {
     pub binary_inputs: bool,
     /// The last `ENTRY(symbol)`, at top level or inside SECTIONS, where GNU
     /// ld takes it too.
-    pub entry: Option<String>,
+    pub entry: Option<bald_script_name::Name>,
     /// `NOCROSSREFS` groups an OVERLAY asked for, collected where the
     /// overlay is parsed and merged into the script at the end.
     pub no_cross_refs: Vec<NoCrossRefs>,
@@ -460,18 +472,23 @@ impl<'a> Parser<'a> {
         self.token(pattern_char, "a name")
     }
 
-    /// A word of an input section description, where GNU ld's lexer keeps
-    /// `:` in the name: `libm.a:mm.o(.text)` names an archive member.
     pub fn wild_word(&mut self) -> Result<String> {
         self.token(|b| pattern_char(b) || b == b':', "a name")
     }
 
+    pub fn wild_bytes(&mut self) -> Result<bald_script_name::Name> {
+        self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
+            .map(Into::into)
+    }
     /// An expression-mode identifier (or the location counter, `.`).
     pub fn ident(&mut self) -> Result<String> {
         self.token(ident_char, "a symbol name")
     }
 
-    /// Probe assignment/trailer syntax without formatting errors for patterns.
+    pub fn symbol_name(&mut self) -> Result<bald_script_name::Name> {
+        self.token_bytes(ident_char, "a symbol name")
+            .map(Into::into)
+    }
     pub fn optional_ident(&mut self) -> Result<Option<String>> {
         self.skip_ws();
         if self
@@ -489,10 +506,10 @@ impl<'a> Parser<'a> {
     /// assignment there gives: GNU ld's lexer keeps `-` in it (`a-b = 1`
     /// assigns `a-b`); only in an expression is `-` an operator. A `-` just
     /// before `=` is the `-=` operator.
-    pub fn optional_statement_name(&mut self) -> Result<Option<String>> {
+    pub fn optional_statement_name(&mut self) -> Result<Option<bald_script_name::Name>> {
         self.skip_ws();
         if self.peek() == Some(b'"') {
-            return self.string().map(Some);
+            return self.quoted_bytes().map(|name| Some(name.into()));
         }
         let start = self.pos;
         let mut end = start;
@@ -506,9 +523,7 @@ impl<'a> Parser<'a> {
             return Ok(None);
         }
         self.pos = end;
-        Ok(Some(
-            String::from_utf8_lossy(&self.src[start..end]).into_owned(),
-        ))
+        Ok(Some(self.src[start..end].into()))
     }
 
     /// The section or region name `SIZEOF(...)` and its kin take. GNU ld
@@ -521,6 +536,16 @@ impl<'a> Parser<'a> {
         )
     }
 
+    pub fn section_bytes(&mut self) -> Result<bald_script_name::Name> {
+        self.token_bytes(
+            |b| pattern_char(b) || matches!(b, b',' | b'=' | b':'),
+            "a section name",
+        )
+        .map(Into::into)
+    }
+    pub fn word_bytes(&mut self) -> Result<bald_script_name::Name> {
+        self.token_bytes(pattern_char, "a name").map(Into::into)
+    }
     /// A quoted string, or a run of bytes `accept` allows.
     fn token(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<String> {
         self.token_bytes(accept, what).and_then(|bytes| {

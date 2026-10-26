@@ -17,6 +17,7 @@ fn global_section_symbols_still_remap_merge_addends() {
          fail: mov $1,%edi\ndone: mov $60,%eax\nsyscall\n\
          .section .rodata.str1.1,\"aMS\",@progbits,1\n\
          .globl global_section\nglobal_section:\n.asciz \"prefix\"\n.asciz \"target\"\n\
+         .section .debug_merge_bounds,\"\",@progbits\n.quad global_section+7\n\
          .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
@@ -72,6 +73,25 @@ fn global_section_symbols_still_remap_merge_addends() {
                     "merge section-symbol link",
                 );
                 assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+                let bytes = std::fs::read(&image).unwrap();
+                let view = Elf64View::parse(&bytes).unwrap();
+                let debug = view
+                    .sections()
+                    .find(|section| view.section_name(*section) == Some(b".debug_merge_bounds"))
+                    .unwrap();
+                let value = u64::from_le_bytes(
+                    bytes[debug.file_range(bytes.len()).unwrap()]
+                        .try_into()
+                        .unwrap(),
+                );
+                let text = view
+                    .sections()
+                    .find(|section| view.section_name(*section) == Some(b".text"))
+                    .unwrap();
+                let code = &bytes[text.file_range(bytes.len()).unwrap()];
+                assert!(code.starts_with(&[0x48, 0xb8])); // _start's movabs.
+                let target = u64::from_le_bytes(code[2..10].try_into().unwrap());
+                assert_eq!(value, target);
             }
         }
     }

@@ -37,7 +37,10 @@ pub fn literal_prefix(pattern: &Pattern) -> &[u8] {
     if matches!(pattern, Pattern::Any | Pattern::Suffix(_)) {
         return &[];
     }
-    let text = pattern.text().as_bytes();
+    let text = match pattern {
+        Pattern::Raw(raw) => raw.bytes.as_slice(),
+        _ => pattern.text().as_bytes(),
+    };
     let literal = text
         .iter()
         .position(|b| matches!(b, b'*' | b'?' | b'[' | b'\\'))
