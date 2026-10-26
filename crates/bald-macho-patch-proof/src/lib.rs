@@ -1,4 +1,4 @@
-//! Read-only proof and signing of plain Mach-O section edits.
+//! Proof and signing of plain edits, preserving the original Mach-O output.
 #![cfg(unix)]
 mod image;
 use crate::image::{OutputImage, Pages};
@@ -15,7 +15,11 @@ use bald_macho_patch_snapshot::{
 use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
-/// A complete read-only proof. Publication is a separate operation.
+/// Optional private-body writer. A true result records all supplied pages as
+/// written; the final UUID pages and signature still follow after hashing.
+pub type EarlyBody<'a> = dyn Fn(&std::fs::File, &[(usize, &[u8])]) -> bool + Sync + 'a;
+
+/// A complete proof. Private body writes are unpublished until signature completion.
 pub struct Plan<'input> {
     pub source: std::fs::File,
     pub snapshot: Snapshot,
@@ -23,6 +27,8 @@ pub struct Plan<'input> {
     pub uuid: [u8; 16],
     pub code_limit: usize,
     pub zeros: Vec<(u64, u64)>,
+    /// UUID page offsets excluded from a completed private body write.
+    pub prewritten: Option<(usize, usize)>,
     /// Incremental state also records names; byte-only callers cannot refresh those.
     pub renamed: bool,
 }
@@ -35,6 +41,7 @@ pub fn prove<'link>(
     output: &Path,
     changes: &ForeignChanges,
     retain_member_hashes: bool,
+    early: Option<&EarlyBody<'_>>,
 ) -> Result<Plan<'link>, String> {
     let snapshot_path = path_beside(cache_path);
     let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
@@ -121,8 +128,9 @@ pub fn prove<'link>(
         writes,
         uuid,
         zeros,
+        prewritten,
     } = pages
-        .sign(&image)
+        .sign(&image, early)
         .ok_or_else(|| String::from("the output's signature cannot be updated"))?;
     Ok(Plan {
         source: file,
@@ -131,6 +139,7 @@ pub fn prove<'link>(
         uuid,
         code_limit: image.code_limit,
         zeros,
+        prewritten,
         renamed: !renamed.is_empty() || !member_renames.is_empty(),
     })
 }

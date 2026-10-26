@@ -146,7 +146,7 @@ pub fn patch(
     let prepared = if maybe_dense {
         None
     } else {
-        bald_output_io::prepare_signed_patch(request.output, &file, request.transaction)
+        bald_output_io::prepare_signed_patch(request.output, Some(&file), request.transaction)
             .map_err(|error| format!("the output clone cannot be prepared: {error}"))?
     };
     let mut costed_objects = changed.len();

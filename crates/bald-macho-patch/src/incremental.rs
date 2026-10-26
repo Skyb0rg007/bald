@@ -18,8 +18,9 @@ pub fn patch(
         return None;
     }
     let cache = request.cache.cache_path()?;
-    let plan = bald_macho_patch_proof::prove(request.context, cache, request.output, changes, true)
-        .ok()?;
+    let plan =
+        bald_macho_patch_proof::prove(request.context, cache, request.output, changes, true, None)
+            .ok()?;
     // Names and atom coordinates in the state stay identical only when the
     // ordinary proof preserved the complete input and output structure.
     if plan.renamed || plan.snapshot.uuid != state.uuid {
