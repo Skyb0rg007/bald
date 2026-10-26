@@ -47,7 +47,7 @@ pub(super) fn body(data: &[u8]) -> Option<Range<usize>> {
     } else {
         object_body(data)?
     };
-    (body.len() > 4 << 20
+    (body.len() > crate::MIN_COPY_BYTES
         && body.start + data.len() - body.end <= 64 << 10
         && data.len() - body.end >= 64)
         .then_some(body)
@@ -67,7 +67,7 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
         if section.section_type() == SHT_PROGBITS
             && section.flags() == (SHF_ALLOC | SHF_WRITE)
             && (name == b".data" || name.starts_with(b".data."))
-            && section.size() >= 4 << 20
+            && section.size() >= crate::MIN_COPY_BYTES as u64
         {
             if found.is_some() {
                 return None;

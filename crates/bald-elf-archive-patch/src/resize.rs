@@ -2,6 +2,25 @@
 use super::Member;
 use bald_input_cache_format::Loaded;
 
+/// A small ordinary manifest can prove an inevitable full link before output
+/// restoration or validation. Accepted links retain their normal final sweep.
+pub fn rejects_before_output<'a>(
+    loaded: &Loaded<'_>,
+    renamed: bool,
+    mut paths: impl ExactSizeIterator<Item = (&'a str, &'a str, u64)>,
+) -> bool {
+    if loaded.incremental || renamed || paths.len() > 4 {
+        return false;
+    }
+    paths.any(|(path, disk, size)| {
+        std::fs::metadata(disk).is_ok_and(|metadata| {
+            metadata.is_file()
+                && metadata.len() != size
+                && rejects_small_resize(loaded, path, disk, metadata.len())
+        })
+    })
+}
+
 /// A bounded refusal lets the stat sweep stop before scanning the remaining
 /// inputs. Torn reads can only force a correct full link.
 pub fn rejects_small_resize(loaded: &Loaded<'_>, path: &str, disk: &str, size: u64) -> bool {

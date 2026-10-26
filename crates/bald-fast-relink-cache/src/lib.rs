@@ -166,6 +166,27 @@ fn prove<'arg, P: Send>(
     if loaded.notes.is_empty() {
         return Err(FastRelinkMiss::ManifestMissing);
     }
+    let manifest = manifest::decode(
+        loaded,
+        cache.chroot(),
+        args_hash,
+        rename_args_hash,
+        rename_args_match,
+        current_direct_inputs,
+    )
+    .ok_or(FastRelinkMiss::ManifestRejected)?;
+    if reads.requires_patch_entry
+        && bald_elf_archive_patch::resize::rejects_before_output(
+            loaded,
+            manifest.rename.is_some(),
+            manifest
+                .files
+                .iter()
+                .map(|f| (f.cache_path, f.disk_path.as_ref(), f.size)),
+        )
+    {
+        return Err(FastRelinkMiss::InputProofFailed);
+    }
     // rustc deletes its output before each link: the copy kept beside the
     // cache, if it is the cached output, takes its place.
     let output_restored = cache.cache_path().is_some_and(|cache_path| {
@@ -180,15 +201,6 @@ fn prove<'arg, P: Send>(
     if !bald_input_cache_io::output_digest::matches(loaded.output(), output, digests) {
         return Err(FastRelinkMiss::OutputChanged);
     }
-    let manifest = manifest::decode(
-        loaded,
-        cache.chroot(),
-        args_hash,
-        rename_args_hash,
-        rename_args_match,
-        current_direct_inputs,
-    )
-    .ok_or(FastRelinkMiss::ManifestRejected)?;
     let candidates = stat_sweep::sweep(
         &manifest,
         reads.fixed_macho_inputs.is_some_and(|p| p.fixed_objects()),
