@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='startup-repair-') as temporary:
                 with open(os.fsencode(w/'lib')+b'/'+raw, 'wb') as f:
                     f.write(payload)
                 reused = run([link, '--no-fork', '--incremental', *flags, *route, 'ordinary.o', '-o', 'candidate'], w, str(w/'cache'))
-                fresh = run([link, '--no-fork', *flags, *route, 'ordinary.o', '-o', 'fresh'], w)
+                fresh = run([link, '--no-fork', '--incremental', *flags, *route, 'ordinary.o', '-o', 'fresh'], w)
                 assert reused['status'] == fresh['status'] == 0, (name, reused, fresh)
                 assert (w/'candidate').read_bytes() == (w/'fresh').read_bytes(), name
                 expected = 13 if edited and name.startswith('explicit') else candidate['exit']

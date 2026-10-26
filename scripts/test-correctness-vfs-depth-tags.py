@@ -73,6 +73,8 @@ def main():
             variants.append(('partial-ignores-later-setting', 'case-sensitive: true\n' + truncated + '\ncase-sensitive: false', root / 'VIRTUAL.OBJ', False))
             variants.append(('partial-preserves-earlier-setting', 'case-sensitive: false\n' + truncated, root / 'VIRTUAL.OBJ', True))
             variants.append(('partial-empty-first-root', 'version: 0\nroots: [' + unused + ', ' + json.dumps(mapping) + ']', root / 'virtual.obj', False))
+            variants.append(('partial-retains-scalar-root-error', 'version: 0\nroots: [' + json.dumps(mapping) + ', scalar, ' + unused + ']', root / 'virtual.obj', False))
+            variants.append(('partial-retains-alias-root-error', 'version: 0\nroots: [&saved ' + json.dumps(mapping) + ', *saved, ' + unused + ']', root / 'virtual.obj', False))
             archive = root / (arch + '.lib')
             assert run(['llvm-ar', 'rcs', archive, obj])['rc'] == 0
             node = dict(type='file', name='entry.lib', **{'external-contents': str(archive)})

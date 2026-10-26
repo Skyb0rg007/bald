@@ -6,7 +6,7 @@ fn lists_preserve_bytes_and_hash_exact_snapshots() {
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("names");
     let original = b" \t_foo\xc2\xa0 \t#comment\r\n\xff_bar\n\n#empty\n";
-    let expected = vec![b"_foo\xc2\xa0".to_vec(), b"\xff_bar".to_vec()];
+    let expected = [b"_foo\xc2\xa0".to_vec(), b"\xff_bar".to_vec()];
     for option in [
         "-exported_symbols_list",
         "-unexported_symbols_list",

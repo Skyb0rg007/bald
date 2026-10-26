@@ -24,7 +24,7 @@ def main():
     parser.add_argument('--bald', type=Path, required=True)
     parser.add_argument('--lld', type=Path, required=True)
     parser.add_argument('--build-source', required=True)
-    parser.add_argument('--suite', choices=['format', 'arch'], required=True)
+    parser.add_argument('--suite', choices=['format', 'arch', 'directives'], required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     candidate = args.bald.resolve()
@@ -40,7 +40,7 @@ def main():
             ('invalid-quoted', 'OUTPUT_FORMAT("typo-x86_64")'),
             ('invalid-control', 'OUTPUT_FORMAT(no_such_format)'),
         ]
-    else:
+    elif args.suite == 'arch':
         cases = [
             ('valid', 'OUTPUT_ARCH(i386:x86-64)'),
             ('valid-quoted', 'OUTPUT_ARCH("i386:x86-64")'),
@@ -55,6 +55,21 @@ def main():
             ('block-open-paren-control', 'OUTPUT_ARCH(i386:x86-64 /* ( */)'),
             ('line-open-paren-control', 'OUTPUT_ARCH(i386:x86-64 # (\n)'),
             ('comment-decoy', 'OUTPUT_ARCH(aarch64 /* x86-64 */)'),
+        ]
+    else:
+        cases = [
+            ('search-empty', 'SEARCH_DIR()'),
+            ('search-space-list', 'SEARCH_DIR("a" "b")'),
+            ('search-comma-list', 'SEARCH_DIR("a", "b")'),
+            ('search-valid', 'SEARCH_DIR("a")'),
+            ('search-empty-name', 'SEARCH_DIR("")'),
+            ('extern-empty', 'EXTERN()'),
+            ('extern-comma-only', 'EXTERN(,)'),
+            ('extern-leading-comma', 'EXTERN(, _start)'),
+            ('extern-trailing-comma', 'EXTERN(_start,)'),
+            ('extern-valid', 'EXTERN(_start)'),
+            ('extern-valid-list', 'EXTERN(_start, _start)'),
+            ('absent', ''),
         ]
     assembly = '.globl _start\n.text\n_start: mov $7,%edi; mov $60,%eax; syscall\n'
     rows = []

@@ -54,7 +54,7 @@ fn main() {
     let sections = Sections::from_parsed(vec![], vec![], vec![], regions, vec![], vec![]);
     let run = || {
         evaluate(black_box(&sections), 4096, &|name| {
-            (name == "external").then_some(8192)
+            (name == b"external").then_some(8192)
         })
         .unwrap()
     };

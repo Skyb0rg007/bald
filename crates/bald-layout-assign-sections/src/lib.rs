@@ -27,12 +27,13 @@ use bald_layout_segments::{
 };
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::{Definition, Resolution};
+use bald_script_early::with_dso_definitions;
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 use rustc_hash::{FxHashMap, FxHashSet};
-/// Section address policy.
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
+    pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub arch: Arch,
     pub lld: bool,
     pub pie: bool,
@@ -162,6 +163,7 @@ fn report_orphans(
 struct AddressInputs<'a, 'opts, 'link> {
     reuse: Option<&'a bald_relink_reuse::Session>,
     script: Option<&'opts Sections>,
+    early_defined: Option<&'opts Vec<bald_script_early::Defined>>,
     section_start: &'opts [(String, u64)],
     control: &'opts LayoutControl,
     magic: Magic,
@@ -207,6 +209,7 @@ fn assign_addresses(
     let AddressInputs {
         reuse,
         script,
+        early_defined,
         section_start,
         control,
         magic,
@@ -293,6 +296,7 @@ fn assign_addresses(
                     arch,
                     ScriptLayoutInputs {
                         sections: sc,
+                        early_defined,
                         order,
                         script_dots,
                         object_symbols: script_objsyms,
@@ -530,8 +534,7 @@ pub fn prepare<'link>(
         mut by_name,
         by_command: _,
     } = outsecs;
-    // `--start-stop` markers spelled differently from their section find
-    // it under their own suffix too.
+    // `--start-stop` markers spelled differently from their section find it under their own suffix too.
     for &(suffix, section) in &resolution.start_stop_renamed {
         if let Some(&id) = by_name.get(section) {
             by_name.entry(suffix.into()).or_insert(id);
@@ -549,7 +552,6 @@ pub fn prepare<'link>(
         eh_hdr_sec,
         got_sec,
     } = shape;
-    // Plan relocation sections before ordering assigns their file offsets.
     let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
         opts.emit_relocs,
         arch,
@@ -565,8 +567,7 @@ pub fn prepare<'link>(
         !opts.section_start.is_empty(),
         opts.magic != Magic::Normal,
     )?;
-    // `--section-align` replaces the alignment the inputs gave the section,
-    // lower as well as higher, as Mold does: the user is asking for it.
+    // `--section-align` replaces the alignment the inputs gave the section, lower as well as higher, as Mold does: the user is asking for it.
     if !opts.control.section_align.is_empty() {
         for osec in &mut outsecs {
             if let Some(align) = opts.control.section_align(&osec.name) {
@@ -609,8 +610,7 @@ pub fn prepare<'link>(
     let has_tls = outsecs
         .iter()
         .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
-    // RELRO is page-granular padding the linker inserts. A replacing script owns the addresses,
-    // so none is padded into existence: `DATA_SEGMENT_RELRO_END` says where one ends.
+    // RELRO is page-granular padding the linker inserts. A replacing script owns the addresses, so none is padded into existence: `DATA_SEGMENT_RELRO_END` says where one ends.
     let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
     // Raw images use script RELRO; static ELF images protect it too.
     let relro_enabled = relro
@@ -619,7 +619,6 @@ pub fn prepare<'link>(
             None => dyn_info.is_some() || !opts.headerless,
         };
     let note_groups = note_groups(&outsecs, &order);
-    // Only reserve built-in RELRO if a nonempty section belongs to it.
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
@@ -649,11 +648,20 @@ pub fn prepare<'link>(
         .spare_program_headers
         .checked_add(fixed_extra_phdrs)
         .context("program-header count overflows")?;
-    // Replacing scripts need this count before the final LOAD count is known.
     validate_elf_program_header_count(extra_phdrs)?;
-    // Capture references as (section, offset), so their values follow each layout.
     let mut script_objsyms =
         bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
+    if let Some(dynamic) = &dyn_info {
+        for (name, _) in &dynamic.metadata.script_dso_definitions {
+            script_objsyms
+                .entry(name.clone())
+                .or_insert(ObjSym::DefinedOnly);
+        }
+    }
+    let completed = dyn_info.as_ref().and_then(|info| {
+        with_dso_definitions(opts.early_defined, &info.metadata.script_dso_definitions)
+    });
+    let early_defined = completed.as_ref().or(opts.early_defined);
     if opts.script.is_some() && (got_sec.is_some() || dyn_info.is_some()) {
         let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
             dyn_info
@@ -684,13 +692,12 @@ pub fn prepare<'link>(
         &common_offsets,
         &mut script_objsyms,
     );
-    // A SECTIONS command owns the allocated image: which sections exist, in
-    // what order, at what address, in which segments, and what the symbols
-    // it assigns are worth.
+    // A SECTIONS command owns the allocated image: which sections exist, in what order, at what address, in which segments, and what the symbols it assigns are worth.
     let (script_plan, script_objsyms) = match replacing_script {
         Some(sc) => {
             let assigned = script::assign(
                 script::AssignInputs {
+                    early_defined,
                     reuse,
                     lld: opts.lld,
                     sections: sc,
@@ -721,7 +728,6 @@ pub fn prepare<'link>(
         }
         None => (None, script_objsyms),
     };
-    // `--section-order` places the allocated image, segments and all.
     let ordered = if opts.control.section_order.is_empty() {
         None
     } else {
@@ -766,16 +772,13 @@ pub fn prepare<'link>(
         (None, Some(o)) => o.phnum,
         (None, None) => segments.len() as u64 + extra_phdrs + u64::from(headers_apart),
     };
-    // A PHDRS script owns the complete table. The ordinary synthesized table
-    // reserves requested PT_NULL slots after its real entries.
+    // A PHDRS script owns the complete table. The ordinary synthesized table reserves requested PT_NULL slots after its real entries.
     let spare_program_headers = if let Some(plan) = &script_plan {
         plan.spare_phdrs(extra_phdrs - opts.spare_program_headers)
     } else {
         opts.spare_program_headers + ordered.as_ref().map_or(0, |o| o.unused_phdrs)
     };
     validate_elf_program_header_count(phnum)?;
-    // --- Assign addresses. The ELF and program headers live at the start of
-    // the first segment so the kernel maps them along with the first page.
     let headers_size = match &script_plan {
         Some(p) => p.headers_size,
         None => ehdr_size(arch) + phnum * phdr_size(arch),
@@ -799,6 +802,7 @@ pub fn prepare<'link>(
             AddressInputs {
                 reuse,
                 script: opts.script,
+                early_defined,
                 section_start: opts.section_start,
                 control: opts.control,
                 magic: opts.magic,
@@ -852,9 +856,6 @@ pub fn prepare<'link>(
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
     }
-    // Diagnose overlapping allocated sections here, before the writer would
-    // report an internal overlap without section names. As in GNU ld,
-    // --no-check-sections disables this validation.
     validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
     validate_tls_adjacent(&outsecs, &order)?;
     let got_addr = got_sec
@@ -891,7 +892,6 @@ pub fn prepare<'link>(
         .unwrap_or((0, 0));
     let (tls, tp_addr) = tls_layout(&outsecs, arch, page);
     let tls = tls.filter(|_| has_tls);
-    // Dropping empty sections shifts the note runs' positions.
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last, align)| (order[first], order[last], align))
         .collect();

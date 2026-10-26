@@ -31,6 +31,7 @@ pub fn finish_link_expanded<'link>(
     prepared: PreparedLink<'link>,
 ) -> Result<()> {
     let PreparedLink {
+        early_defined,
         undefined,
         archive_counts,
         archive_members,
@@ -137,12 +138,9 @@ pub fn finish_link_expanded<'link>(
         .then(|| discarded.clone());
     let phase1 = phase1?;
     let gc_work = gc_work?;
-    // With neither section GC nor ICF, COMDAT dedup above is the last pass that can discard ordinary input sections. Price that exact live set now
-    // and start the sparse mapping while resolve and layout are still ahead. Other links retain the post-GC route below.
+    // With neither section GC nor ICF, COMDAT dedup above is the last pass that can discard ordinary input sections. Price that exact live set now and start the sparse mapping while resolve and layout are still ahead. Other links retain the post-GC route below.
     //
-    // Settle any prepared output here, not after resolution: on Linux 6.17 preparation runs at about 6.5 GB/s, and libmergedlo debug reached
-    // 1.3 GB of its 802 MB image by the later settle, 850 MB by this one. Truncating the excess held its write. A held reservation (Godot's debug
-    // archives, small archive links) also stops waiting here.
+    // Settle any prepared output here, not after resolution: on Linux 6.17 preparation runs at about 6.5 GB/s, and libmergedlo debug reached 1.3 GB of its 802 MB image by the later settle, 850 MB by this one. Truncating the excess held its write. A held reservation (Godot's debug archives, small archive links) also stops waiting here.
     let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
         && !args.elf.linking.incremental
@@ -182,6 +180,7 @@ pub fn finish_link_expanded<'link>(
         };
     let rpath_joined = bald_elf_link_options::output_rpath(args);
     let opts = build_link_options(LinkOptionsInputs {
+        early_defined: early_defined.as_deref(),
         tuning: layout_tuning,
         args,
         files: &files,
@@ -383,6 +382,7 @@ pub fn finish_link_expanded<'link>(
             file_indices.push(file_indices[owner]);
         }
         build_link_options(LinkOptionsInputs {
+            early_defined: early_defined.as_deref(),
             tuning: layout_tuning,
             args,
             files: &files,
@@ -436,6 +436,7 @@ pub fn finish_link_expanded<'link>(
                 &files,
                 arch,
                 script_reuse.as_deref(),
+                early_defined.as_deref(),
             )?),
             None => None,
         };
@@ -552,8 +553,7 @@ pub fn finish_link_expanded<'link>(
         }
         return Ok(());
     }
-    // GC has fixed the live input: prepare as far as the copied bytes
-    // predict, and no further. A held reservation continues; one priced from
+    // GC has fixed the live input: prepare as far as the copied bytes predict, and no further. A held reservation continues; one priced from
     // all input stops early (libmergedlo reserves 768 MiB for a 190 MiB
     // image, and truncating the excess ran alone for 17 ms).
     if let Some(prepared) = &layout_prepopulate {

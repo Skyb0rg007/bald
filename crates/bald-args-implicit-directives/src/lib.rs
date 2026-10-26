@@ -13,7 +13,7 @@ pub fn apply(
         && elf.linking.ld_lld
         && !common.output_explicit
     {
-        common.output_name = output.into();
+        common.output_name = output;
         common.output = common.output_name.clone();
         common.output_explicit = true;
     }

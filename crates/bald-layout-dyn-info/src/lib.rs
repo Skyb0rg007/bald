@@ -20,6 +20,8 @@ use bald_resolve_types::Resolution;
 /// becoming an implicit dependency of symbol selection.
 #[derive(Clone, Copy)]
 pub struct DynInfoOptions<'a> {
+    pub script: Option<&'a bald_script_sections::Sections>,
+    pub dso_positions: &'a [usize],
     pub arch: bald_elf_types::Arch,
     pub lld: bool,
     pub shared: bool,
@@ -84,6 +86,31 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         participating_naked,
         effective_dynamic,
     } = selection;
+    let script_dso_definitions = options
+        .script
+        .filter(|_| !options.lld && !retained_dsos.is_empty())
+        .map_or_else(Vec::new, |script| {
+            let mut names = script.symbol_refs();
+            names.sort_unstable();
+            names.dedup();
+            names
+                .into_iter()
+                .filter_map(|name| {
+                    retained_dsos
+                        .iter()
+                        .filter(|id| dsos[id.index()].defs.contains_key(name))
+                        .map(|id| {
+                            options
+                                .dso_positions
+                                .get(id.index())
+                                .copied()
+                                .unwrap_or(usize::MAX)
+                        })
+                        .min()
+                        .map(|position| (name.to_vec(), position))
+                })
+                .collect()
+        });
     let dynsym_undef_overrides = base::undef_overrides(resolution, &effective_dynamic);
     let mut imports = bald_layout_dyn_imports::classify(
         files,
@@ -248,6 +275,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             .resize(requirements.symbols.len().max(index.index() + 1), 1);
     }
     Ok(DynamicMetadata {
+        script_dso_definitions,
         lld: options.lld,
         arch: options.arch,
         shared: options.shared,

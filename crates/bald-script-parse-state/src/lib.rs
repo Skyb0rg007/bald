@@ -290,7 +290,7 @@ fn pattern_char(b: u8) -> bool {
 
 /// Characters an *expression* identifier may contain. `-` and `*` are
 /// operators here, which is the whole reason the scanner has two modes.
-fn ident_char(b: u8) -> bool {
+pub fn ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'\\')
 }
 
@@ -491,6 +491,17 @@ impl<'a> Parser<'a> {
     }
     pub fn optional_ident(&mut self) -> Result<Option<String>> {
         self.skip_ws();
+        if self.src.get(self.pos) == Some(&b'"') {
+            let save = self.pos;
+            let bytes = self.quoted_bytes()?;
+            return match std::str::from_utf8(bytes) {
+                Ok(text) => Ok(Some(text.to_owned())),
+                Err(_) => {
+                    self.pos = save;
+                    Ok(None)
+                }
+            };
+        }
         if self
             .src
             .get(self.pos)
@@ -659,4 +670,33 @@ pub fn section_type(name: &str) -> Option<u32> {
         "SHT_RELR" => 19,
         _ => return None,
     })
+}
+
+/// `/DISCARD/ :` starts an output description after a trailer expression.
+#[inline]
+pub fn discard_trailer(source: &[u8]) -> bool {
+    let Some(mut tail) = source.strip_prefix(b"/DISCARD/") else {
+        return false;
+    };
+    loop {
+        while tail
+            .first()
+            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
+        {
+            tail = &tail[1..];
+        }
+        if let Some(comment) = tail.strip_prefix(b"/*") {
+            let Some(end) = comment_end(comment) else {
+                return false;
+            };
+            tail = &comment[end + 2..];
+        } else if tail.starts_with(b"#") {
+            let Some(end) = tail.iter().position(|byte| *byte == b'\n') else {
+                return false;
+            };
+            tail = &tail[end + 1..];
+        } else {
+            return tail.first() == Some(&b':');
+        }
+    }
 }

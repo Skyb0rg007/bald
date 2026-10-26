@@ -45,7 +45,7 @@ def main():
         (work / 'blob.bin').write_bytes(b'raw\0data')
         (work / 'empty.s').write_text('.section .data\n.byte 1\n')
         assert run(['clang', '-c', 'empty.s', '-o', 'empty.o'], work)['status'] == 0
-        layout = 'SECTIONS { . = 0x400000; .text : { *(.text) } }'
+        layout = 'SECTIONS { . = 0x400000; .text : { *(.text) } .data : ALIGN(0x1000) { *(.data) } }'
         directives = ['OUTPUT_FORMAT("elf64-x86-64")',
                       'OUTPUT_FORMAT("elf64-x86-64","elf64-x86-64","elf64-x86-64")',
                       'OUTPUT_FORMAT("elf64-x86-64","elf64-x86-64")',

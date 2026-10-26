@@ -40,9 +40,10 @@ fn main() {
             .push(Command::Assert(Expr::Sym("external".into()), String::new()));
     } else if shape != "unread" {
         for i in 0..count {
-            script
-                .commands
-                .push(Command::Assert(Expr::Sym(format!("a{i}")), String::new()));
+            script.commands.push(Command::Assert(
+                Expr::Sym(format!("a{i}").into()),
+                String::new(),
+            ));
         }
     }
     let mut elapsed = Duration::ZERO;
@@ -58,7 +59,15 @@ fn main() {
             let Expr::Sym(target) = &a.expr else {
                 panic!("expected alias")
             };
-            for b in a.name.bytes().chain([0]).chain(target.bytes()).chain([0]) {
+            for b in a
+                .name
+                .as_bytes()
+                .iter()
+                .copied()
+                .chain([0])
+                .chain(target.as_bytes().iter().copied())
+                .chain([0])
+            {
                 fingerprint = fingerprint.wrapping_mul(31).wrapping_add(u64::from(b));
             }
         }
