@@ -296,6 +296,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 .map(|section| segment.offset + (section.lma - segment.paddr))
                 .min();
             file_end = segment.offset + segment.filesz;
+            // Placement has already folded this LOAD in physical-address order.
+            // Script order may move backwards (notably a positional prefix).
+            lma_end = u128::from(segment.paddr) + u128::from(segment.memsz);
         }
         let mut vaddr = vaddr.unwrap_or(0);
         let mut paddr = paddr.unwrap_or(0);
@@ -332,7 +335,17 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 congruent(headers_end, vaddr, page.max(align).max(1))
             }
             None if d.p_type == PT_LOAD && !secs.is_empty() => vaddr % page.max(align).max(1),
-            None if !lld && d.p_type == PT_LOAD && !d.filehdr && !d.phdrs => headers_size,
+            None if !lld && d.p_type == PT_LOAD && !d.filehdr && !d.phdrs => {
+                if d.at.is_some() {
+                    load_segments
+                        .iter()
+                        .map(|segment| segment.offset + segment.filesz)
+                        .max()
+                        .unwrap_or(headers_size)
+                } else {
+                    headers_size
+                }
+            }
             None => 0,
         };
         // FILEHDR/PHDRS extend the segment back over the headers, which sit
@@ -407,7 +420,13 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             },
             p_align: match d.p_type {
                 PT_LOAD => page.max(align),
-                _ if align == 0 => 8,
+                _ if align == 0 => {
+                    if lld {
+                        0
+                    } else {
+                        arch.word_size()
+                    }
+                }
                 _ => align,
             },
         });
@@ -444,10 +463,28 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         } else {
             ehdr_size(arch)
         };
-        let load = out
-            .iter()
-            .find(|p| p.p_type == PT_LOAD && p.p_offset <= start && end <= p.p_offset + p.p_filesz);
-        let (vaddr, paddr) = load.map_or((0, 0), |load| {
+        let load = out.iter().enumerate().find_map(|(other, header)| {
+            (!members[other].is_empty()
+                && header.p_type == PT_LOAD
+                && header.p_offset <= start
+                && end <= header.p_offset + header.p_filesz)
+                .then_some(header)
+        });
+        let fallback = if lld && d.p_type == PT_LOAD {
+            out.iter()
+                .enumerate()
+                .filter(|(other, header)| !members[*other].is_empty() && header.p_type == PT_LOAD)
+                .min_by_key(|(_, header)| header.p_vaddr)
+                .map_or((0, 0), |(_, header)| {
+                    (
+                        header.p_vaddr.saturating_sub(header.p_offset) + start,
+                        header.p_paddr.saturating_sub(header.p_offset) + start,
+                    )
+                })
+        } else {
+            (0, 0)
+        };
+        let (vaddr, paddr) = load.map_or(fallback, |load| {
             (
                 load.p_vaddr + (start - load.p_offset),
                 load.p_paddr + (start - load.p_offset),

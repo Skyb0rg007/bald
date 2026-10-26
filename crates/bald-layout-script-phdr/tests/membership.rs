@@ -248,3 +248,86 @@ fn default_prefix_joins_later_load_tags_only_when_they_are_referenced() {
         );
     }
 }
+
+fn headers_for(
+    sections: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    loads: &[Segment],
+) -> Vec<bald_elf_abi::Phdr> {
+    declared_phdrs(&DeclaredPhdrInputs {
+        sections,
+        output_sections: outputs,
+        order,
+        load_segments: loads,
+        symbols: ScriptSymbols {
+            values: &Default::default(),
+            sections: &Default::default(),
+        },
+        object_symbols: &Default::default(),
+        headers_size: 176,
+        page_size: 4096,
+        arch: bald_elf_types::Arch::X86_64,
+        lld: sections.lld,
+        relro: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn unused_gnu_at_load_retains_the_payload_end_offset() {
+    let sections = script(
+        "text PT_LOAD FLAGS(5); unused PT_LOAD AT(0x800000) FLAGS(7);",
+        ":text",
+        false,
+    );
+    let headers = headers_for(&sections, &[output(4096)], &ORDER, &[load(4096)]);
+    assert_eq!((headers[1].p_offset, headers[1].p_paddr), (4108, 0x800000));
+}
+
+#[test]
+fn unused_lld_nonload_header_has_zero_alignment() {
+    let sections = script(
+        "text PT_LOAD FLAGS(5); text PT_NOTE FLAGS(4);",
+        ":text",
+        true,
+    );
+    let headers = headers_for(&sections, &[output(4096)], &ORDER, &[load(4096)]);
+    assert_eq!((headers[1].p_align, headers[1].p_filesz), (0, 0));
+}
+
+#[test]
+fn lld_header_only_load_uses_the_page_before_the_first_payload() {
+    let sections = script(
+        "text PT_LOAD FLAGS(5); unused PT_LOAD FILEHDR PHDRS FLAGS(4);",
+        ":text",
+        true,
+    );
+    let headers = headers_for(&sections, &[output(4096)], &ORDER, &[load(4096)]);
+    assert_eq!(
+        (headers[1].p_vaddr, headers[1].p_paddr, headers[1].p_filesz),
+        (0x3ff000, 0x3ff000, 176)
+    );
+}
+
+#[test]
+fn load_memory_extent_follows_physical_group_order() {
+    let sections = bald_script_parse::parse("PHDRS { text PT_LOAD FLAGS(5); } SECTIONS { .text : { BYTE(1) } :text .extra : { BYTE(31) } :text }").unwrap().sections.unwrap();
+    let mut high = output(8192);
+    high.addr = 0x401000;
+    high.lma = high.addr;
+    let mut low = output(4096);
+    low.name = b".extra".to_vec().into_boxed_slice();
+    low.size = 1;
+    low.script_command = std::num::NonZeroU32::new(2);
+    let mut segment = load(4096);
+    segment.filesz = 4108;
+    segment.memsz = 4108;
+    let headers = headers_for(
+        &sections,
+        &[high, low],
+        &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)],
+        &[segment],
+    );
+    assert_eq!(headers[0].p_memsz, 4108);
+}
