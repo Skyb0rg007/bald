@@ -21,6 +21,9 @@ pub struct ImplicitScript {
     pub position: usize,
     /// Expanded raw-unit boundary at script opening, relative until flattened.
     pub load_position: usize,
+    pub opening_phase: ProvidePhase,
+    pub group_end: Option<usize>,
+    pub provide_positions: Vec<(bald_script_expr::AssignId, usize)>,
     pub input_command_ends: Vec<usize>,
     /// A lexical command slice around recursively opened INPUT entries.
     pub command_fragment: Option<(usize, Vec<Command>)>,
@@ -129,6 +132,9 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
     Ok(ImplicitScript {
         position: 0,
         load_position: 0,
+        opening_phase: ProvidePhase::BeforeDefault,
+        group_end: None,
+        provide_positions: Vec::new(),
         input_command_ends: std::mem::take(&mut script.input_command_ends),
         command_fragment: None,
         applied_fragment: false,
@@ -237,6 +243,7 @@ pub struct CliScriptOrder {
     pub events: Vec<(usize, CliScriptEvent)>,
     pub original_sections: Option<Sections>,
     pub gnu_provides: Vec<PositionalProvide>,
+    pub gnu_defaults: Vec<PositionalDefault>,
 }
 
 #[derive(Clone)]
@@ -441,8 +448,16 @@ pub struct PositionalProvide {
     pub phase: ProvidePhase,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone)]
+pub struct PositionalDefault {
+    pub name: Vec<u8>,
+    pub command: usize,
+    pub phase: ProvidePhase,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProvidePhase {
+    #[default]
     BeforeDefault,
     AfterDefault,
 }
