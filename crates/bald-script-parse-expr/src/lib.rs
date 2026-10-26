@@ -475,7 +475,7 @@ impl<'a> ExprParser for Parser<'a> {
         if !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
             return Err("ASSERT expects a message, found a number".into());
         }
-        let msg = self.word_bytes()?.into();
+        let msg = self.word_bytes()?;
         self.expect(")")?;
         Ok((e, msg))
     }
