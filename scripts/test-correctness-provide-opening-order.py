@@ -75,32 +75,36 @@ def main():
     kinds = ['strong-reloc', 'weak-reloc', 'hidden-reloc', 'strong-declaration',
              'weak-declaration', 'hidden-declaration']
 
-    def case(family, mode, route, order, reference_kind, name, output='exec'):
-        path = gate.directory(f'{family}-{mode}-{route}-{order}-{reference_kind}-{name}-{output}',
+    def case(family, mode, route, order, reference_kind, name, output='exec', namespace=''):
+        path = gate.directory(f'{family}-{mode}-{route}-{order}-{reference_kind}-{name}-{output}-{namespace}',
                               b'.section .note.GNU-stack,"",@progbits\n')
-        declaration = f'.weak {name}\n' if reference_kind.startswith('weak') else f'.globl {name}\n'
+        raw_name = '__real__end' if namespace == 'back' else name
+        expression = '__real__end' if namespace else name
+        declaration = f'.weak {raw_name}\n' if reference_kind.startswith('weak') else f'.globl {raw_name}\n'
         if reference_kind.startswith('hidden'):
-            declaration += f'.hidden {name}\n'
+            declaration += f'.hidden {raw_name}\n'
+        if namespace:
+            declaration += '.globl __wrap__end\n.set __wrap__end,0x7777\n'
         code = ('mov pointer_table(%rip),%rcx\npush %rcx\nmov %rsp,%rsi\nmov $1,%eax\nmov $1,%edi\nmov $8,%edx\nsyscall\nmov pointer_table(%rip),%edi\nmov $60,%eax\nsyscall' if not args.elf32
                 else 'mov pointer_table,%ebx\nmov $1,%eax\nint $0x80')
         assembly = (f'{declaration}.text\n.globl _start\n_start: {code}\n'
                     f'.data\npointer_table: {pointer} alias\n.long 7\n.bss\n.space 8\n'
                     f'.section .probe,""\n{pointer} alias\n')
         if reference_kind.endswith('reloc'):
-            assembly += f'{pointer} {name}\n'
+            assembly += f'{pointer} {raw_name}\n'
         assembly += '.section .note.GNU-stack,"",@progbits\n'
         (path / 'reference.s').write_text(assembly)
         helper.checked([gate.assembler, *(['-m32'] if args.elf32 else []), '-c',
                         path / 'reference.s', '-o', path / 'reference.o'])
         if args.elf32:
             helper.checked([gate.assembler, '-m32', '-c', path / 'input.s', '-o', path / 'input.o'])
-        facts = input_facts(path / 'reference.o', [name, 'alias'])
-        declaration_fact = next(symbol for symbol in facts['symbols'] if symbol['name'] == name)
+        facts = input_facts(path / 'reference.o', [name, raw_name, 'alias', '__wrap__end'])
+        declaration_fact = next(symbol for symbol in facts['symbols'] if symbol['name'] == raw_name)
         assert declaration_fact['section_index'] == 0 and declaration_fact['binding'] in (1, 2), facts
-        assert any(r['symbol'] == name for r in facts['relocations']) == reference_kind.endswith('reloc'), facts
+        assert any(r['symbol'] == raw_name for r in facts['relocations']) == reference_kind.endswith('reloc'), facts
         for edit, value in enumerate([0x1234, 0x5678, 0x1234]):
             script, wrapper = path / 'script.ld', path / 'wrapper.ld'
-            assignment = f'PROVIDE({name} = {value}); alias = {name};\n'
+            assignment = f'PROVIDE({name} = {value}); alias = {expression};\n'
             script.write_text(assignment)
             object_flags, script_flags = [path / 'reference.o'], [script]
             if route == 'input-script':
@@ -123,6 +127,17 @@ def main():
                     script.write_text('SECTIONS { .extra : { ' + assignment + ' } }\n')
                 wrapper.write_text(f'INCLUDE {script}\n')
                 script_flags = ['-T', wrapper] if route == 'explicit-include' else [wrapper]
+            elif route == 'deferred-parent':
+                wrapper.write_text(f'SECTIONS {{ .extra : {{ }} }} INPUT({script})\n')
+                script_flags = [wrapper]
+            elif route.startswith('entry-'):
+                delta = 4 if edit == 1 else 0
+                texts = {
+                    'entry-addr': f'SECTIONS {{ .marker _end + {delta} : {{ alias = .; }} }}',
+                    'entry-at': f'SECTIONS {{ .marker : AT(_end + {delta}) {{ alias = LOADADDR(.marker); }} }}',
+                    'entry-assert': f'SECTIONS {{ .marker : {{ }} }} ASSERT(_end == ADDR(.bss) + SIZEOF(.bss), "final"); alias = _end + {delta};',
+                }
+                script.write_text(texts[route])
             elif route == 'sections-top':
                 script.write_text('SECTIONS { .extra : { } }\n' + assignment)
             elif route == 'direct':
@@ -130,7 +145,7 @@ def main():
             flags = object_flags + script_flags if order == 'object-first' else script_flags + object_flags
             if route == 'group':
                 flags = ['--start-group', *flags, '--end-group']
-            flags = [*defaults, *flags]
+            flags = [*(['--wrap=_end'] if namespace else []), *defaults, *flags]
             if args.elf32:
                 flags = ['-m', 'elf_i386', *flags]
             if output != 'exec':
@@ -177,6 +192,49 @@ def main():
         case('lld-opening-control', 'lld', 'positional', order, 'weak-declaration', '_end')
         for output in ['shared', 'pie']:
             case('output-opening-control', 'gnu', 'positional', order, 'weak-declaration', '_end', output)
+    for order in ['script-first', 'object-first']:
+        case('deferred-child-phase', 'gnu', 'deferred-parent', order, 'weak-declaration', '_end')
+        for route in ['entry-addr', 'entry-at', 'entry-assert']:
+            case('entry-expression-phase', 'gnu', route, order, 'weak-declaration', '_end')
+    for namespace in ['away', 'back']:
+        for kind in ['weak-declaration', 'weak-reloc']:
+            case('wrapped-opening-control', 'gnu', 'positional', 'object-first', kind, '_end', namespace=namespace)
+
+    for sources in [('pure', 'layout'), ('layout', 'pure')]:
+        for object_position in range(3):
+            path = gate.directory('mixed-' + '-'.join(sources) + '-' + str(object_position),
+                                  b'.section .note.GNU-stack,"",@progbits\n')
+            wanted = ['_end', 'pure_alias', 'layout_alias']
+            code = ('mov $1,%eax\nmov $1,%edi\nlea pointer_table(%rip),%rsi\nmov $24,%edx\nsyscall\nmov $7,%edi\nmov $60,%eax\nsyscall'
+                    if not args.elf32 else 'mov $7,%ebx\nmov $1,%eax\nint $0x80')
+            assembly = (f'.text\n.globl _start\n_start: {code}\n.data\npointer_table: {pointer} pure_alias,layout_alias,_end\n'
+                        f'.bss\n.space 8\n.section .probe,""\n{pointer} pure_alias,layout_alias,_end\n.section .note.GNU-stack,"",@progbits\n')
+            (path / 'reference.s').write_text(assembly)
+            helper.checked([gate.assembler, *(['-m32'] if args.elf32 else []), '-c', path / 'reference.s', '-o', path / 'reference.o'])
+            if args.elf32:
+                helper.checked([gate.assembler, '-m32', '-c', path / 'input.s', '-o', path / 'input.o'])
+            facts = input_facts(path / 'reference.o', wanted)
+            for edit, value in enumerate([0x1234, 0x5678, 0x1234]):
+                (path / 'pure.ld').write_text(f'PROVIDE(_end = {value}); pure_alias = _end;\n')
+                (path / 'layout.ld').write_text('SECTIONS { .extra : { } } PROVIDE(_end = 0x7777); layout_alias = _end;\n')
+                flags = [path / (source + '.ld') for source in sources]
+                flags.insert(object_position, path / 'reference.o')
+                if args.elf32:
+                    flags = ['-m', 'elf_i386', *flags]
+                expected = []
+
+                def execute_mixed(image):
+                    if image.name.endswith('-reference'):
+                        expected.append(bytes.fromhex(inspect(image, wanted)['pointer_bytes']))
+                    result = helper.run([image])
+                    assert result.returncode == 7 and result.stdout == expected[0], (image, result.returncode, result.stdout.hex(), expected[0].hex())
+
+                gate.link('mixed-source-phase', 'gnu', path, edit, flags,
+                          lambda image: inspect(image, wanted), execute_mixed if not args.elf32 else None)
+                gate.rows[-1]['reference_assembly_hex'] = assembly.encode().hex()
+                gate.rows[-1]['raw_reference_input'] = facts
+                gate.rows[-1]['execution_boundary'] = 'native full-width both-alias pointer stdout and exit7' if not args.elf32 else 'ELF32 decoded symbol/provenance/pointer comparison'
+
     gate.finish()
     report_path = gate.root / 'results.json'
     report = json.loads(report_path.read_text())
