@@ -6,12 +6,6 @@ pub fn one_pass(
     inputs: &PassInputs<'_>,
     arch: bald_elf_types::Arch,
 ) -> anyhow::Result<PassResult> {
-    let layout = &inputs.layout;
-    let cursor = bald_layout_script_defaults::positional(
-        layout.sections,
-        outsecs,
-        layout.order,
-        (arch, layout.page, layout.separate_code),
-    );
+    let cursor = bald_layout_script_defaults::for_pass(inputs, outsecs, arch);
     walker::Walker::new(outsecs, placements, inputs, cursor)?.run()
 }

@@ -240,9 +240,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if !assignment.is_dot() && assignment.name.strip_leading(b'_') == b"end" {
                     self.dot_sections.found_end = true;
                 }
-                let result = self
-                    .eval_in((&assignment.expr, Some(&assignment.name)), self.dot, None)
-                    .with_context(|| format!("the assignment to `{}`", assignment.name))?;
+                let result = match self
+                    .default_cursor
+                    .as_ref()
+                    .and_then(|c| c.provided(assignment, script))
+                {
+                    Some(value) => value,
+                    None => self
+                        .eval_in((&assignment.expr, Some(&assignment.name)), self.dot, None)
+                        .with_context(|| format!("the assignment to `{}`", assignment.name))?,
+                };
                 if assignment.is_dot() {
                     self.dot_sections.prefer_next = result.0 != self.dot;
                     self.dot = result.0;

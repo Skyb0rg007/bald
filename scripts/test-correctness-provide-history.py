@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""F332 positional conditional definitions: exact binding values, owners and pointers."""
+import argparse
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location('positional', Path(__file__).with_name('test-correctness-positional-augmentation.py'))
+positional = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(positional)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bald', type=Path, required=True)
+    parser.add_argument('--lld', type=Path)
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--build-source', required=True)
+    parser.add_argument('--keep-going', action='store_true')
+    parser.add_argument('--elf32', action='store_true')
+    args = parser.parse_args()
+    gate = positional.module.Gate(args)
+    pointer = '.long ' if args.elf32 else '.quad '
+    exit_code = 'mov $7,%ebx\nmov $1,%eax\nint $0x80' if args.elf32 else 'mov $7,%edi\nmov $60,%eax\nsyscall'
+    layout = 'ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) *(COMMON) } }\n'
+
+    def case(family, mode, route, name, definitions, *, flags=(), object_definition='', storage='.long 7', bss='.space 8'):
+        path = gate.directory(f'{family}-{mode}-{route}-{name}-' + '-'.join(str(f).replace('/', '_') for f in flags),
+                              f'.text\n.globl _start\n_start: {exit_code}\n{pointer}{name},alias\n.data\n.globl obj\nobj: {storage}\n.bss\n{bss}\n.data\n{object_definition}\n'.encode())
+        if args.elf32:
+            positional.module.checked([gate.assembler, '-m32', '-c', path / 'input.s', '-o', path / 'input.o'])
+        for edit, definition in enumerate(definitions):
+            script = path / 'script.ld'
+            script.write_text(definition)
+            script_flags = positional.route_flags(route, script, path, layout)
+            if mode == 'lld' and route == 'positional':
+                control = path / 'layout.ld'
+                control.write_text(layout)
+                script_flags = ['-T', control, *script_flags]
+            width = ['-m', 'elf_i386'] if args.elf32 else []
+            gate.link(family, mode, path, edit, [*width, *flags, *script_flags],
+                      lambda image: positional.metadata(image, [name, 'alias', 'obj'], ['.text', '.data']),
+                      None if args.elf32 else positional.native(7))
+
+    names = ['_end', 'end', '_edata', 'edata', '__bss_start', '_etext', 'etext', '__etext']
+    for mode in ['gnu', 'lld']:
+        for route in ['positional', 'direct', 'include']:
+            for name in names:
+                case('conditional-expression', mode, route, name,
+                     [f'PROVIDE({name} = {expression}); alias = {name};' for expression in
+                      ['ABSOLUTE(0x1234)', 'obj', '.', 'ABSOLUTE(0x5678)', 'ABSOLUTE(0x1234)']])
+    for name in names:
+        case('conditional-history', 'gnu', 'positional', name, [
+            f'PROVIDE({name} = 0x1234); alias = {name};',
+            f'{name} = 0x5678; PROVIDE({name} = 0x1234); alias = {name};',
+            f'PROVIDE({name} = 0x1234); alias = {name}; {name} = 0x5678;',
+            f'PROVIDE({name} = 0x1234); alias = {name};'])
+        case('conditional-page', 'gnu', 'positional', name,
+             [f'PROVIDE({name} = 0x1234); alias = {name};',
+              f'PROVIDE({name} = obj); alias = {name};'], flags=['-z', 'max-page-size=8192'])
+        for label, storage, bss in [('absent', '', ''), ('empty-data', '', '.space 9'), ('unaligned', '.space 3', '.space 11')]:
+            case(f'conditional-storage-{label}', 'gnu', 'positional', name,
+                 [f'PROVIDE({name} = 0x1234); alias = {name};',
+                  f'PROVIDE({name} = obj); alias = {name};'], storage=storage, bss=bss)
+        for label, definition in [('absolute', f'.globl {name}\n.set {name},0x7654'),
+                                  ('section', f'.globl {name}\n{name}: .long 3'),
+                                  ('common', f'.comm {name},16,8')]:
+            case(f'conditional-object-{label}', 'gnu', 'positional', name,
+                 [f'PROVIDE({name} = 0x1234); alias = {name};'], object_definition=definition)
+    gate.finish()
+    report_path = gate.root / 'results.json'
+    report = json.loads(report_path.read_text())
+    report['runner_sha256'] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    report['elf32'] = args.elf32
+    report['scope'] = 'GNU executable conditional default-bound histories; explicit GNU/LLD script and object-definition controls'
+    report_path.write_text(json.dumps(report, indent=2) + '\n')
+    assert report['passed'], report['summary']
+
+
+if __name__ == '__main__':
+    main()

@@ -1,4 +1,5 @@
-//! Final unconditional symbol assignments from GNU's built-in ELF script.
+//! GNU built-in ELF script cursors and symbol bindings.
+mod provide;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::PassResult;
 use bald_script_expr::eval::SymbolSection;
@@ -12,6 +13,7 @@ pub struct Binding {
 }
 /// Values observed before appended positional commands and after relaxation.
 pub struct DefaultCursor {
+    pub exec: Binding,
     pub file: Binding,
     pub bss: Binding,
     pub image: Binding,
@@ -35,6 +37,20 @@ impl DefaultCursor {
         dots.previous = self.tail.owner.map(OutputSectionId::index);
         self.tail.value
     }
+}
+/// Compute a pass's built-in cursor without extending the shared pass state.
+pub fn for_pass(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &[OutputSection],
+    arch: bald_elf_types::Arch,
+) -> Option<DefaultCursor> {
+    let layout = &inputs.layout;
+    positional(
+        layout.sections,
+        outputs,
+        layout.order,
+        (arch, layout.page, layout.separate_code),
+    )
 }
 /// Only GNU implicit scripts run after the built-in script.
 pub fn positional(
@@ -117,7 +133,15 @@ pub fn cursor(
             tail = bald_arithmetic::align_up_pow2(tail, page).wrapping_add(tail & (page - 1));
         }
     }
+    let exec = builtins.iter().copied().rfind(|id| {
+        outputs[id.index()].flags & bald_elf_types::SHF_EXECINSTR != 0
+            && outputs[id.index()].size != 0
+    });
     DefaultCursor {
+        exec: Binding {
+            value: exec.map_or(0, end),
+            owner: exec,
+        },
         file: Binding {
             value: file_value,
             owner: file_owner,
@@ -152,20 +176,30 @@ pub fn apply(
     (arch, page, separate_code): (bald_elf_types::Arch, u64, bool),
     pass: &mut PassResult,
 ) {
-    if !script.default_overrides(b"_end")
-        || ![b"_end".as_slice(), b"_edata", b"__bss_start"]
-            .iter()
-            .any(|name| pass.symbols.contains_key(*name))
-    {
+    if !script.default_overrides(b"_end") {
         return;
     }
     let cursor = cursor(outputs, order, (arch, page, separate_code));
-    for (name, Binding { value, owner }) in [
-        (b"_end".as_slice(), cursor.image),
-        (b"_edata".as_slice(), cursor.file),
-        (b"__bss_start".as_slice(), cursor.bss),
+    for name in [
+        b"_end".as_slice(),
+        b"_edata",
+        b"__bss_start",
+        b"end",
+        b"edata",
+        b"_etext",
+        b"etext",
+        b"__etext",
     ] {
+        let conditional = script
+            .effective_assignments()
+            .filter(|a| a.name.as_bytes() == name)
+            .last()
+            .is_some_and(|a| a.provide);
+        if !script.default_overrides(name) && !conditional {
+            continue;
+        }
         if let Some(slot) = pass.symbols.get_mut(name) {
+            let Binding { value, owner } = cursor.binding(name, false).expect("default bound");
             *slot = value;
             let section = owner.map_or(SymbolSection::Absolute, |id| {
                 SymbolSection::Section(bald_script_expr::SectionRef::Output(id.index() as u32))
