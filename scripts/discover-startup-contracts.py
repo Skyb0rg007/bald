@@ -16,7 +16,7 @@ def sha(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('family', choices=['bytes', 'repeat'])
+    parser.add_argument('family', choices=['bytes', 'repeat', 'implicit'])
     parser.add_argument('--bald', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
@@ -31,6 +31,8 @@ def main():
         sources = {'entry': '.text\n.globl _start\n_start: mov answer(%rip),%edi; mov $60,%eax; syscall\n',
                    'helper': '.data\n.globl answer\nanswer: .long 7\n',
                    'other': '.data\n.globl second\nsecond: .long 11\n'}
+        if args.family == 'implicit':
+            sources['entry'] += '.data\n.weak answer\nanswer: .long 3\n'
         for name, source in sources.items():
             (root / (name + '.s')).write_text(source)
             subprocess.run(['as', name + '.s', '-o', name + '.o'], cwd=root, check=True)
@@ -44,15 +46,23 @@ def main():
                     for quoted in ([False, True] if name == b'plain.o' else [True]):
                         token = b'"' + name + b'"' if quoted else name
                         cases.append((name.hex() + '-' + route + '-' + str(quoted),
-                                      b'STARTUP(' + token + b')\n', route, name))
-        else:
+                                      b'STARTUP(' + token + b')\n', route, name, True))
+        elif args.family == 'repeat':
             for route in ['direct', 'include', 'separate']:
                 for second in [None, b'helper.o', b'other.o', b'missing.o']:
                     directives = b'STARTUP(helper.o)\n'
                     if second is not None:
                         directives += b'STARTUP(' + second + b')\n'
-                    cases.append((route + '-' + str(second), directives, route, b'helper.o'))
-        for label, directives, route, name in cases:
+                    cases.append((route + '-' + str(second), directives, route, b'helper.o', True))
+        else:
+            for command in [b'STARTUP', b'INPUT']:
+                for route in ['direct', 'include']:
+                    for absolute in [False, True]:
+                        name = os.fsencode(root / 'helper.o') if absolute else b'helper.o'
+                        for explicit in [False, True]:
+                            cases.append((f'{command.decode()}-{route}-{absolute}-{explicit}',
+                                          command + b'("' + name + b'")\n', route, name, explicit))
+        for label, directives, route, name, explicit in cases:
             script = directives + layout
             extra = []
             if route == 'include':
@@ -64,13 +74,13 @@ def main():
                 (root / 'second.ld').write_bytes(b''.join(parts[1:]))
                 extra = ['-T', 'second.ld']
             (root / 'case.ld').write_bytes(script)
-            row = dict(label=label, input_hex=name.hex(), route=route,
+            row = dict(label=label, input_hex=name.hex(), route=route, explicit=explicit,
                        script_hex=script.hex(), directives_hex=directives.hex())
             for who, binary in [('reference', gnu), ('bald', bald)]:
                 out = root / 'out'
                 out.unlink(missing_ok=True)
                 cmd = [str(binary)] + (['--no-fork'] if who == 'bald' else [])
-                cmd += ['-T', 'case.ld', *extra, 'entry.o', '-o', 'out']
+                cmd += (['-T'] if explicit else []) + ['case.ld', *extra, 'entry.o', '-o', 'out']
                 result = subprocess.run(cmd, cwd=root, capture_output=True, timeout=30,
                                         env=dict(os.environ, BALD_CACHE='0'))
                 record = dict(argv=cmd, status=result.returncode,
@@ -81,7 +91,7 @@ def main():
                     record['output_sha256'] = sha(out)
                     record['symbols'] = subprocess.check_output(['nm', 'out'], cwd=root, text=True)
                     record['native_exit'] = subprocess.run([str(out)], cwd=root, timeout=10).returncode
-                    assert record['native_exit'] == 7, record
+                    assert record['native_exit'] in ([3, 7] if args.family == 'implicit' else [7]), record
                 row[who] = record
             row['mismatch'] = ((row['reference']['status'] == 0) != (row['bald']['status'] == 0)
                                or row['reference'].get('native_exit') != row['bald'].get('native_exit'))
