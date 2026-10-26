@@ -6,10 +6,11 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_order::events::events;
+use bald_layout_script_output::is_tbss;
 use bald_layout_script_regions::RegionChecks;
 use bald_layout_script_state::{
     DotSections, EmptySections, Event, LayoutEnv, Overlay, PassInputs, PassResult, Region,
-    RelroBounds, Replayed, declared_region, is_tbss, layout_regions, region_index,
+    RelroBounds, Replayed, declared_region, layout_regions, region_index,
 };
 use bald_layout_script_types::{
     LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, ScriptSecPlan, region_slot,

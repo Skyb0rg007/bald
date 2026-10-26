@@ -427,7 +427,13 @@ impl Env for LayoutEnv<'_> {
             return self.section(name).map(|(address, _)| address);
         }
         self.placed_section(name)
-            .map(|o| o.lma)
+            .map(|o| {
+                if self.relocatable && self.sc.default_precedes && o.script_index().is_none() {
+                    0
+                } else {
+                    o.lma
+                }
+            })
             .or_else(|| self.empty.load_addresses.get(name).copied())
             .or_else(|| self.prev.get(name).map(|section| section.load_address))
             .or(Some(0))
@@ -983,11 +989,6 @@ impl PassInputs<'_> {
         })
     }
 }
-/// `.tbss` occupies no address space in the image, so it does not advance `.`.
-pub fn is_tbss(section: &OutputSection) -> bool {
-    section.flags & bald_elf_types::SHF_TLS != 0 && section.sh_type == bald_elf_types::SHT_NOBITS
-}
-
 impl PassInputs<'_> {
     pub fn gnu_relro_adjusted(&self) -> bool {
         !self.lld

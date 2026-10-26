@@ -42,6 +42,16 @@ pub(super) fn apply(
             .lma
             .saturating_sub(lowest.addr.saturating_sub(header.p_vaddr));
         let padding = base.saturating_sub(header.p_paddr);
+        if sc.default_precedes && lowest.script_index().is_none() && header.p_paddr > base {
+            bald_layout_script_output::map_prefix_at(
+                sections,
+                &members[index],
+                headers,
+                index,
+                file_end,
+            )?;
+            continue;
+        }
         if padding == 0 {
             continue;
         }

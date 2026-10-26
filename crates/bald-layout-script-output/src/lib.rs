@@ -14,6 +14,72 @@ use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
 use bald_script_expr::DataCommandId;
 use bald_script_sections::{Command, DataCommand, SecCommand, Sections};
 
+/// PHDR AT rebases the physical default-owned prefix without changing LOADADDR.
+pub fn map_prefix_at(
+    sections: &mut [OutputSection],
+    members: &[usize],
+    headers: &mut [bald_elf_abi::Phdr],
+    index: usize,
+    file_end: &mut u64,
+) -> Result<()> {
+    let header = headers[index];
+    let old_end = header
+        .p_offset
+        .checked_add(header.p_filesz)
+        .context("PHDRS file extent overflows")?;
+    let mut order = members.to_vec();
+    order.sort_by_key(|&s| sections[s].lma);
+    let mut physical_end = header.p_paddr;
+    let mut loaded_end = header.p_offset;
+    for index in order {
+        let section = &mut sections[index];
+        let proposed = if section.script_index().is_none() {
+            header
+                .p_paddr
+                .checked_add(section.addr.saturating_sub(header.p_vaddr))
+                .context("PHDRS prefix load address overflows")?
+                .max(section.lma)
+        } else {
+            section.lma
+        };
+        let physical = proposed.max(physical_end);
+        section.offset = header
+            .p_offset
+            .checked_add(physical - header.p_paddr)
+            .context("PHDRS prefix file offset overflows")?;
+        if section.flags & bald_elf_types::SHF_TLS == 0 || !section.is_nobits() {
+            physical_end = physical
+                .checked_add(section.size)
+                .context("PHDRS prefix extent overflows")?;
+        }
+        if !section.is_nobits() {
+            loaded_end = loaded_end.max(
+                section
+                    .offset
+                    .checked_add(section.size)
+                    .context("PHDRS prefix loaded extent overflows")?,
+            );
+        }
+    }
+    let removed = old_end
+        .checked_sub(loaded_end)
+        .context("PHDRS prefix unexpectedly grows file range")?;
+    for section in sections.iter_mut().filter(|s| s.offset >= old_end) {
+        section.offset -= removed;
+    }
+    for (other, segment) in headers.iter_mut().enumerate() {
+        if other != index && segment.p_offset >= old_end {
+            segment.p_offset -= removed;
+        }
+    }
+    headers[index].p_filesz = loaded_end - header.p_offset;
+    headers[index].p_memsz = physical_end - header.p_paddr;
+    *file_end = file_end
+        .checked_sub(removed)
+        .context("PHDRS prefix output size underflows")?;
+    Ok(())
+}
+
 /// Evaluate the script's data commands where binning put them: the bytes a
 /// `LONG(_start)` contributes cannot be known until `_start` has an address.
 #[inline]
@@ -262,4 +328,9 @@ pub fn advance_dot(
             }
         }
     }
+}
+
+/// `.tbss` occupies no address space in the image, so it does not advance `.`.
+pub fn is_tbss(section: &OutputSection) -> bool {
+    section.flags & bald_elf_types::SHF_TLS != 0 && section.sh_type == bald_elf_types::SHT_NOBITS
 }

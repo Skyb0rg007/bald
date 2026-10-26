@@ -33,9 +33,10 @@ fn only_lld_partial_loadaddr_reads_vma_across_expression_phases() {
     let mut empty = EmptySections::default();
     empty.listed.insert(b".empty".to_vec(), (0x400000, 1));
     empty.load_addresses.insert(b".empty".to_vec(), 0x700000);
-    for lld in [false, true] {
+    for (lld, default_precedes) in [(false, false), (true, false), (false, true)] {
         let mut sc = Sections::default();
         sc.lld = lld;
+        sc.default_precedes = default_precedes;
         for relocatable in [false, true] {
             for placed in [false, true] {
                 let env = LayoutEnv {
@@ -65,7 +66,13 @@ fn only_lld_partial_loadaddr_reads_vma_across_expression_phases() {
                 let lma = if placed { 0x800000 } else { 0x900000 };
                 assert_eq!(
                     env.section_lma(b".data"),
-                    Some(if lld && relocatable { vma } else { lma })
+                    Some(if !lld && relocatable && default_precedes && placed {
+                        0
+                    } else if lld && relocatable {
+                        vma
+                    } else {
+                        lma
+                    })
                 );
                 assert_eq!(
                     env.section_lma(b".empty"),
