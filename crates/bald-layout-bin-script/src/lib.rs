@@ -418,9 +418,7 @@ pub fn apply_script_order(
         if sc.dropped(ci) {
             continue;
         }
-        // ld keeps the section in its own name's description even when that
-        // body's patterns all miss it (`*(.rela.text*)` in `.rela.dyn`). Not
-        // a body with data: an absent table must not type or fill it.
+        // Keep an own-name orphan unless data commands would create an absent table.
         let own_orphan = (own_orphans.iter())
             .position(|(name, _)| *name == os.name.as_bytes())
             .map(|at| own_orphans.swap_remove(at))
@@ -446,8 +444,7 @@ pub fn apply_script_order(
                 .filter(|index| outsecs.secs[index.index()].script_command.is_none())
         }) {
             Some(i) => i,
-            // A section whose body is nothing but data commands has no input
-            // section to have created it, and still exists.
+            // Data commands create output even without inputs.
             None if writes_bytes => outsecs.get_script_sec(
                 os.name.as_bytes(),
                 flags,
@@ -469,8 +466,7 @@ pub fn apply_script_order(
             {
                 outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, ci)
             }
-            // Partial links retain descriptions initialized by assignments or
-            // FILL, even without inputs or storage; their symbols stay relative.
+            // Partial links retain assignment/FILL descriptions and relative symbols.
             None if (relocatable || lld && own_orphan.is_none())
                 && os
                     .body
@@ -481,8 +477,7 @@ pub fn apply_script_order(
             }
             None if relocatable && addressed.contains(os.name.as_bytes()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, empty_output_type(os.name.as_bytes()), ci),
             None if relocatable && !os.body.iter().any(|command| matches!(command, SecCommand::Input(spec) if linker_made.iter().any(|(name, rank)| *rank == spec.rank && notes.contains(name)))) => continue,
-            // One whose patterns claim sections the linker makes holds
-            // them, whether or not an input section came along.
+            // Patterns may claim generated sections without ordinary inputs.
             None => {
                 let claims = os.body.iter().filter_map(|c| match c {
                     SecCommand::Input(spec) => Some(spec.rank),
@@ -507,7 +502,9 @@ pub fn apply_script_order(
         outsecs.secs[idx.index()].script_command = NonZeroU32::new(ci as u32 + 1);
         outsecs.by_command.insert(ci, idx);
         let memory_eligible = outsecs.secs[idx.index()].flags & SHF_ALLOC != 0;
-        bald_layout_script_flags::apply(&mut outsecs.secs[idx.index()], os, writes_bytes);
+        bald_layout_script_flags::validate_type(&outsecs.secs[idx.index()], os, lld)
+            .map_err(anyhow::Error::msg)?;
+        bald_layout_script_flags::apply(&mut outsecs.secs[idx.index()], os, writes_bytes, lld);
         let output = &outsecs.secs[idx.index()];
         if fed.get(idx.index()) == Some(&true)
             || output.backend_metadata != 0
@@ -534,7 +531,9 @@ pub fn apply_script_order(
             .iter()
             .chain(os.alignments().filter(|_| insert_mode));
         for e in declared {
-            if let Ok(a) = bald_script_expr::eval(e, &cenv) {
+            if let Ok(a) = bald_script_expr::eval(e, &cenv)
+                && (lld || subalign.is_none())
+            {
                 sec_align = sec_align.max(output_alignment(a, lld)?);
             }
         }
@@ -970,6 +969,7 @@ pub fn apply_backend_inputs(
             plan.items
                 .iter()
                 .any(|item| matches!(item, ScriptItem::Data { .. })),
+            lld,
         );
     }
 }

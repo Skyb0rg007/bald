@@ -423,7 +423,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     output_alignment(self.eval(expression, self.dot)?, self.inputs.lld)?;
             }
             align = align.max(declared_align);
-            self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
+            if self.inputs.lld || output.subalign.is_none() {
+                self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
+            }
         } else if let Some(start) = start {
             self.dot = start;
             vma_region = None;

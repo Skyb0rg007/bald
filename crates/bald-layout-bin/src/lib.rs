@@ -334,7 +334,12 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         if let Some(description) = opts.script.and_then(|script| {
             bald_layout_script_types::output_description(script, &outsecs.secs[bss.index()])
         }) {
-            bald_layout_script_flags::apply(&mut outsecs.secs[bss.index()], description, false);
+            bald_layout_script_flags::apply(
+                &mut outsecs.secs[bss.index()],
+                description,
+                false,
+                opts.lld,
+            );
         }
         common_sec = Some(bss);
         // In a script-planned section the commons are a block the replay reserves: their offsets are relative to it, and rebased once the
