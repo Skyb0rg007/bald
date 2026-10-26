@@ -525,12 +525,12 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         (racy && source_size > context.racy_hash_limit.load(Ordering::Relaxed) as u64)
             .then_some(bald_input_fingerprint::UNKNOWN_CONTENT_HASH)
     });
-    // Record the actual path/identity that the next null-link will re-check.
+    let private = stable && cfg!(any(target_os = "linux", target_os = "macos"));
     cache::note_input_with_size(
         context.cache_recorder(),
         // String-only ledgers cannot prove byte paths; force a fresh link.
         path.to_str().unwrap_or("\0non-UTF8 input"),
-        bald_input_note::Bytes::new(data, stable && cfg!(target_os = "macos")),
+        bald_input_note::Bytes::new(data, private),
         source_size,
         time,
         racy,

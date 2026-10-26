@@ -39,15 +39,22 @@ fn racy_hash_budget_preserves_boundary_digests_and_untrusted_keys() {
                 let note = handles.recorder().read().recorded_inputs().pop().unwrap();
                 assert!(note.racy);
                 assert_eq!(note.size, len as u64);
-                assert_eq!(
-                    note.content_hash
-                        .unwrap_or_else(|| panic!("missing racy digest")),
-                    if limit.is_some_and(|n| len as u64 > n) {
-                        UNKNOWN_CONTENT_HASH
-                    } else {
-                        probe_hash(&bytes)
-                    }
-                );
+                if note.stable && !limit.is_some_and(|n| len as u64 > n) {
+                    assert!(
+                        note.content_hash.is_none(),
+                        "private reads may hash at persistence"
+                    );
+                } else {
+                    assert_eq!(
+                        note.content_hash
+                            .unwrap_or_else(|| panic!("missing racy digest")),
+                        if limit.is_some_and(|n| len as u64 > n) {
+                            UNKNOWN_CONTENT_HASH
+                        } else {
+                            probe_hash(&bytes)
+                        }
+                    );
+                }
                 checked = true;
                 break;
             }
