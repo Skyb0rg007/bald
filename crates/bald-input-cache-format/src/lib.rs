@@ -755,7 +755,7 @@ pub struct MergeScanSec<'link> {
 /// Identity of the running bald binary, including ctime: an in-place upgrade
 /// can preserve its inode, size and mtime. 0 when unavailable, which never
 /// matches a stored id.
-fn exe_identity() -> u64 {
+pub fn exe_identity() -> u64 {
     static ID: OnceLock<u64> = OnceLock::new();
     *ID.get_or_init(|| {
         // `current_exe`, not /proc/self/exe, which macOS lacks.

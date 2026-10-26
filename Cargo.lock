@@ -5239,6 +5239,7 @@ dependencies = [
  "bald-macho-dylib-merge",
  "bald-macho-input",
  "bald-macho-load-types",
+ "bald-macho-tbd-cache",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
  "bald-name-table",
@@ -6504,6 +6505,21 @@ dependencies = [
  "bald-relink-reuse",
  "rustc-hash",
  "serde_json",
+]
+
+[[package]]
+name = "bald-macho-tbd-cache"
+version = "1.0.0"
+dependencies = [
+ "bald-atomic-write",
+ "bald-cache-codec",
+ "bald-error",
+ "bald-input-cache-format",
+ "bald-input-load",
+ "bald-macho-dylib",
+ "bald-output-retain",
+ "bald-sha256",
+ "tempfile",
 ]
 
 [[package]]

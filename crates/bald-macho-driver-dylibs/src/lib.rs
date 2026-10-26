@@ -217,11 +217,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         .map(|(path, kind, _, data)| -> anyhow::Result<_> {
             let parse_bytes = |path: &Path, data: &[u8]| {
                 if bald_macho_dylib::is_tbd(data) {
-                    if metadata_only {
-                        bald_macho_dylib::parse_tbd_metadata_bytes(path, data, arch_name)
-                    } else {
-                        bald_macho_dylib::parse_tbd_bytes(path, data, arch_name, &|_| true)
-                    }
+                    bald_macho_tbd_cache::parse(input_context, path, data, arch_name, metadata_only)
                 } else {
                     bald_macho_dylib::parse_dylib_bytes(
                         &path.display().to_string(),
