@@ -39,6 +39,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     region_checks: RegionChecks,
     assertion_failures: RefCell<Vec<Vec<u8>>>,
     dot: u64,
+    reset_dot: bool,
     section_resume: Option<u64>,
     ignored_dot: Option<u64>,
     rejected_resume: Option<u64>,
@@ -70,6 +71,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             symbols: FxHashMap::default(),
             symbol_sections: FxHashMap::default(),
             dot_sections: DotSections::default(),
+            reset_dot: bald_layout_script_order::resets_positional_dot(sections),
             section_resume: None,
             ignored_dot: None,
             rejected_resume: None,
@@ -81,9 +83,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             data_segment: Cell::new(None),
             placed: vec![false; outsecs.len()],
             assertion_failures: RefCell::new(Vec::new()),
-            dot: inputs
-                .layout
-                .sections
+            dot: sections
                 .starting_dot(
                     inputs.assign_addresses,
                     inputs.layout.base,
@@ -127,16 +127,19 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.finish()
     }
     fn handle_event(&mut self, event: Event) -> Result<()> {
+        let script = self.inputs.layout.sections;
+        if self.reset_dot && matches!(event, Event::Command(0) | Event::Section(_, Some(0))) {
+            self.dot = 0;
+            self.reset_dot = false;
+        }
         match event {
             Event::Command(index) => {
-                if self.inputs.layout.sections.insert_trailing().start == index {
+                let command = &script.commands[index];
+                if script.insert_trailing().start == index {
                     self.dot = 0;
                 }
                 if let Some(dot) = self.ignored_dot
-                    && matches!(
-                        &self.inputs.layout.sections.commands[index],
-                        Command::Assign(_) | Command::Assert(..)
-                    )
+                    && matches!(command, Command::Assign(_) | Command::Assert(..))
                 {
                     self.section_resume = None;
                     let sizing = self.dot;
@@ -151,10 +154,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     return Ok(());
                 }
                 if let Some(dot) = self.rejected_resume
-                    && (matches!(
-                        &self.inputs.layout.sections.commands[index],
-                        Command::Output(_)
-                    ) || matches!(&self.inputs.layout.sections.commands[index], Command::Assign(a) if a.is_dot()))
+                    && (matches!(command, Command::Output(_))
+                        || matches!(command, Command::Assign(a) if a.is_dot()))
                 {
                     self.dot = dot;
                     self.rejected_resume = None;
@@ -520,7 +521,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let body_assignments = &self.body_assignments;
         let symbols = &self.symbols;
         let symbol_sections = &self.symbol_sections;
-        let section_name = SectionRef::Output(section as u32);
         let assertion_failures = &self.assertion_failures;
         let outsecs = &*self.outsecs;
         let placed = &self.placed;
@@ -556,7 +556,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let result = match eval_in_section(
                     expression,
                     &environment,
-                    Some(&section_name),
+                    Some(&SectionRef::Output(section as u32)),
                     inputs.reuse,
                 )
                 .or_else(|error| bald_layout_script_early::defer(expression, &environment, error))

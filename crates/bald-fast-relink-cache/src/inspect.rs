@@ -1,6 +1,5 @@
-use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_elf_archive_patch::resize::rejects_ordinary_resize;
-use bald_fast_relink_plan::input::FileCheck;
+use bald_fast_relink_plan::input::{Candidate, CandidateKind, FileCheck};
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_patch::PatchFile;
@@ -101,6 +100,19 @@ pub(crate) fn inspect<P: Send>(
         return Err(FastRelinkMiss::InspectionBytePolicy {
             bytes,
             limit: limit.limit,
+        });
+    }
+    // A resized input cannot be a timestamp-only repair. If these alone
+    // exceed the patch ceiling, skip content reads and rebuild immediately.
+    if limit.requires_patch_entry
+        && candidates
+            .iter()
+            .filter(|c| c.kind == CandidateKind::SizeChanged)
+            .count()
+            > limit.max_files
+    {
+        return Err(FastRelinkMiss::ResizeCountPolicy {
+            limit: limit.max_files,
         });
     }
     match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len()) {

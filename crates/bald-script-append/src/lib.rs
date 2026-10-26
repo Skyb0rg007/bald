@@ -65,6 +65,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
     combined.check_assignment_arithmetic =
         before.check_assignment_arithmetic || after.check_assignment_arithmetic;
     combined.lld = before.lld;
+    combined.default_bounds_provided = before.default_bounds_provided;
     combined.norelro = before.norelro;
     combined.set_common_page_size(before.common_page_size());
     combined.set_overrides(before.overrides().clone());

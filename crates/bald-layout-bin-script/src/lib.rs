@@ -238,7 +238,7 @@ pub fn apply_script_order(
     };
     let property_input_policy =
         (u8::from(notes.contains(b".note.gnu.property")) << 3) | (u8::from(notes.any()) << 4);
-    let insert_mode = sc.insert().is_some();
+    let insert_mode = sc.insert().is_some() && !sc.default_precedes;
     let x86_64 = files.first().map(|file| file.e_machine) == Some(bald_elf_types::EM_X86_64);
     let allocated_common = files
         .last()
