@@ -26,7 +26,8 @@ pub fn prepare(script: &mut Script, argv: &[Input<'_>]) -> anyhow::Result<Vec<bo
         InputKind::NativeFile(path) => Some(path.as_os_str().as_encoded_bytes()),
         _ => None,
     }));
-    let missing: Vec<_> = named.into_iter()
+    let missing: Vec<_> = named
+        .into_iter()
         .filter(|name| existing.insert(name))
         .map(|name| bald_script_text::native_path(name).map_err(anyhow::Error::msg))
         .collect::<anyhow::Result<_>>()?;

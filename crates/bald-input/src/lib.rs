@@ -159,10 +159,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         argv: inputs,
     };
     let resolve = |(input, &rank): (&Input<'arg>, &u32)| -> Result<ExpansionPath<'link>> {
-        // A -l resolves static-only under the global -static or a positional
-        // -Bstatic region; a directly-named file is taken as given
-        // (borrowed — no clone, no revalidation). Resolved library paths
-        // (a handful per link) are retained by this link's storage.
+        // Direct files stay borrowed; resolved -l paths use link storage.
         let (p, dso_name): (FilePath<'link>, Option<&'link str>) = match &input.kind {
             InputKind::File(Cow::Borrowed(p)) => (FilePath::Text(p), None),
             InputKind::NativeFile(path) => (
@@ -189,9 +186,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             copy_needed: input.copy_needed,
             whole_archive: input.whole_archive,
             binary: input.binary,
-            // --whole-archive takes an archive's members, not objects
-            // between --start-lib and --end-lib, which stay lazy as in
-            // ld.lld and gold.
+            // --whole-archive leaves --start-lib objects lazy, as in lld.
             lazy: input.lazy,
             link_static: input.link_static,
             rank,
@@ -212,8 +207,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 .collect(),
         )
     });
-    // Indexed Vec<Result<_>> writes each slot once; Result<Vec<_>> instead
-    // uses Rayon thread buffers and tree merges. Flatten errors in input order.
+    // Indexed results avoid Rayon merge buffers; report errors in input order.
     let groups: Vec<Result<RawGroup<'link>>> = inputs
         .par_iter()
         .zip(&ranks)
@@ -247,17 +241,33 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     let storage = input_context.storage();
     // Move later inputs past any ranks consumed by a script's entries.
     let mut renumber = bald_input_rank::Renumber::default();
-    for (g, slot) in groups.into_iter().zip(&mut ranks) {
-        let rank = *slot;
-        *slot = u32::try_from(out.len()).context("too many expanded inputs")?;
+    let mut deferred = Vec::new();
+    for (index, g) in groups.into_iter().enumerate() {
         let g = g?;
-        let g = match renumber.place(rank, g.last_rank()) {
-            Some(0) => Some(g),
-            Some(shift) => g.shifted(storage, shift),
-            None => None,
-        };
-        g.context("too many inputs to order")?
-            .push_into(&mut out, &mut scripts);
+        if !input_context.lld()
+            && !inputs[index].script_applied
+            && matches!(g, RawGroup::Script(..))
+        {
+            deferred.push((index, g));
+            continue;
+        }
+        g.place(
+            storage,
+            &mut ranks[index],
+            &mut renumber,
+            &mut out,
+            &mut scripts,
+        )?;
+    }
+    // GNU finishes the argv walk before opening implicit scripts' new inputs.
+    for (index, g) in deferred {
+        g.place(
+            storage,
+            &mut ranks[index],
+            &mut renumber,
+            &mut out,
+            &mut scripts,
+        )?;
     }
     let removed = bald_input_dedup::repeated_members_positioned(&mut out, object_bytes, &mut ranks);
     Ok(ExpandedInputs {
@@ -286,10 +296,7 @@ fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Opt
         Target::of(&head)
     })
 }
-/// Result of expanding one path: almost always a single unit (an object), so
-/// the common case carries it inline instead of heap-allocating a Vec per
-/// input file. Archives return the general form, and linker scripts that
-/// with what they ask of the link besides their files.
+/// Common single-object results stay inline; archives and scripts use vectors.
 enum RawGroup<'link> {
     One(RawInput<'link>, u64),
     Many(Vec<RawInput<'link>>, u64),
@@ -299,6 +306,26 @@ enum RawGroup<'link> {
 }
 
 impl<'link> RawGroup<'link> {
+    fn place(
+        self,
+        storage: &'link LinkStorage,
+        slot: &mut u32,
+        renumber: &mut bald_input_rank::Renumber,
+        out: &mut Vec<RawInput<'link>>,
+        scripts: &mut Vec<ImplicitScript>,
+    ) -> Result<()> {
+        let rank = *slot;
+        *slot = u32::try_from(out.len()).context("too many expanded inputs")?;
+        let group = match renumber.place(rank, self.last_rank()) {
+            Some(0) => Some(self),
+            Some(shift) => self.shifted(storage, shift),
+            None => None,
+        };
+        group
+            .context("too many inputs to order")?
+            .push_into(out, scripts);
+        Ok(())
+    }
     fn len(&self) -> usize {
         match self {
             RawGroup::One(_, _) => 1,
