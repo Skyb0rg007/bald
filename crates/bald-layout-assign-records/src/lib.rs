@@ -105,20 +105,6 @@ pub fn script_symbol_records(
     }
 }
 
-/// Final default-script metadata can follow a relocation's earlier binding.
-/// Preserve the resolved relocation value while replacing only the ELF record.
-pub fn default_bound_records(
-    records: &mut GlobalRecords<'_>,
-    bindings: impl IntoIterator<Item = (usize, u64, (u16, u32))>,
-) {
-    for (index, value, section) in bindings {
-        if let Some(record) = record_mut(records, index) {
-            record.st_value = value;
-            (record.st_shndx, record.st_name) = section;
-        }
-    }
-}
-
 /// Define in `.symtab` the imports a large COPY table placed, which the
 /// resolver left undefined (see `assign_bulk_copies`), as their copies are
 /// in `.dynsym`.
