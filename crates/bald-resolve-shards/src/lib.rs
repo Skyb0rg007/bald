@@ -321,9 +321,6 @@ impl ResolveMid<'_> {
 
 /// Occurrences ahead of the resolving walk whose symbol records are fetched.
 const SYMBOL_AHEAD: usize = 16;
-/// Occurrences ahead whose COMDAT discard flags are fetched; their symbol
-/// records are already cached by then.
-const SECTION_AHEAD: usize = 6;
 /// Files ahead whose occurrence-offset row is fetched; the first occurrence
 /// and the symbol-table header are fetched half as far ahead.
 const FILE_AHEAD: usize = 8;
@@ -389,51 +386,26 @@ impl<'a, 'link> Cursor<'a, 'link> {
 
 struct Lookahead<'a, 'link> {
     symbols: Cursor<'a, 'link>,
-    sections: Cursor<'a, 'link>,
-    discarded: &'a [Option<Vec<bool>>],
 }
 
 impl<'a, 'link> Lookahead<'a, 'link> {
     fn new(
         files: &'a [FileRef<'link>],
         per_file: &'a [FileOccurrences<'link>],
-        discarded: &'a [Option<Vec<bool>>],
         shard: usize,
     ) -> Self {
         let mut ahead = Self {
             symbols: Cursor::new(files, per_file, shard),
-            sections: Cursor::new(files, per_file, shard),
-            discarded,
         };
-        for _ in 0..SYMBOL_AHEAD - SECTION_AHEAD {
-            ahead.step_symbols();
-        }
-        for _ in 0..SECTION_AHEAD {
+        for _ in 0..SYMBOL_AHEAD {
             ahead.step();
         }
         ahead
     }
 
-    /// Moves both cursors one occurrence ahead.
+    /// Move the symbol cursor one occurrence ahead.
     #[inline(always)]
     fn step(&mut self) {
-        self.step_symbols();
-        let cursor = &mut self.sections;
-        if let Some((file, occ)) = cursor.next() {
-            let object = cursor.files[file];
-            let sym = occ.sym as usize;
-            if let Some(Some(mask)) = self.discarded.get(file)
-                && sym < object.symbols.len()
-                && let Some(section) = object.sym_real_section(sym)
-                && let Some(flag) = mask.get(section.index())
-            {
-                prefetch_read(flag);
-            }
-        }
-    }
-
-    #[inline(always)]
-    fn step_symbols(&mut self) {
         let cursor = &mut self.symbols;
         let before = cursor.file;
         if let Some((file, occ)) = cursor.next() {
@@ -576,8 +548,7 @@ pub fn resolve_mid<'link>(
             let mut saw_common = false;
             let mut positional_history = Vec::new();
             let mut tls_touched = Vec::new();
-            let mut ahead =
-                prefetch_ahead().then(|| Lookahead::new(files, &per_file, discarded, s));
+            let mut ahead = prefetch_ahead().then(|| Lookahead::new(files, &per_file, s));
 
             for (file_idx, obj) in files.iter().enumerate() {
                 let comdat_mask = discarded[file_idx].as_deref();
