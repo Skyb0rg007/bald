@@ -137,7 +137,9 @@ pub fn apply_linker_script(
             lazy: mode.lazy,
             group: mode.group,
         }),
-        ScriptInputs::Entries(entries) => push_script_inputs(entries, path, &mut state, mode),
+        ScriptInputs::Entries(entries, script) => {
+            push_script_inputs(entries, &script, &mut state, mode)
+        }
     }
     Ok(())
 }
