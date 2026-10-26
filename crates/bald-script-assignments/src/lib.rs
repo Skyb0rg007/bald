@@ -19,14 +19,27 @@ where
         if assignment.overlay_boundary {
             let selected = overlays.get_or_insert_with(|| {
                 let mut selected = FxHashMap::default();
-                for item in all.clone() {
-                    let entry = selected
-                        .entry(item.name.as_bytes())
-                        .or_insert(Some(item.id));
-                    if !item.overlay_boundary {
+                let mut prefix: Option<&[u8]> = None;
+                for item in all.clone().filter(|item| item.overlay_boundary) {
+                    let name = item.name.as_bytes();
+                    selected.insert(name, Some(item.id));
+                    prefix = Some(match prefix {
+                        None => name,
+                        Some(prior) => {
+                            &prior[..prior.iter().zip(name).take_while(|(a, b)| a == b).count()]
+                        }
+                    });
+                }
+                let prefix = prefix.unwrap_or_default();
+                // Only generated names can collide. Ordinary assignments outside
+                // their common prefix need no hashing or lookups at all.
+                for item in all.clone().filter(|item| !item.overlay_boundary) {
+                    let name = item.name.as_bytes();
+                    if (prefix.is_empty()
+                        || name.first() == prefix.first() && name.starts_with(prefix))
+                        && let Some(entry) = selected.get_mut(name)
+                    {
                         *entry = None;
-                    } else if entry.is_some() {
-                        *entry = Some(item.id);
                     }
                 }
                 selected
