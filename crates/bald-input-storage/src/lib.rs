@@ -40,6 +40,9 @@ impl LinkStorage {
             parse: self.parse,
         }
     }
+    /// Whether parsing this link's inputs records section GC's name facts
+    /// (`SectionClass::with_gc_name`). Set before the inputs are parsed: only
+    /// `--gc-sections` reads them, and the name checks cost every other link.
     pub fn classify_gc_names(&self, enabled: bool) {
         self.parse.gc_names.store(enabled, Ordering::Relaxed);
     }
@@ -65,6 +68,8 @@ impl std::ops::Deref for LinkStorage {
 const COMPACT_ARENA_BLOCK: usize = 256 * 1024;
 const COMPACT_ARENA_REGION: usize = 64 * 1024 * 1024;
 /// Owned first blocks that a worker pool can install from its start handler.
+/// Each slot is claimed once, so even repeated or concurrent index requests
+/// cannot expose the same storage to two thread-local arenas.
 pub struct CompactArenaSeed {
     storage: LinkStorage,
     base: usize,
@@ -75,6 +80,8 @@ impl CompactArenaSeed {
     pub fn reserve(storage: LinkStorage, workers: usize) -> Option<Self> {
         Self::reserve_with_block(storage, workers, COMPACT_ARENA_BLOCK)
     }
+    /// Seed workers with the same configurable first-block size supported by
+    /// `CompactArena::install_current_pool_with_block`.
     pub fn reserve_with_block(
         storage: LinkStorage,
         workers: usize,
@@ -95,13 +102,11 @@ impl CompactArenaSeed {
             slots,
         })
     }
-
     /// The retained anonymous range, for nondestructive OS page advice.
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     pub fn mapping_range(&self) -> (*mut u8, usize) {
         (self.base as *mut u8, self.slots.len() * self.block_bytes)
     }
-
     pub fn install_worker(&self, index: usize) {
         let Some((claimed, head)) = self.slots.get(index) else {
             return;
@@ -124,7 +129,6 @@ impl CompactArenaSeed {
         });
     }
 }
-
 /// Link-owned reservation for a wide expansion pool's compact first blocks.
 pub struct CompactArena<'link> {
     base: usize,
@@ -133,14 +137,12 @@ pub struct CompactArena<'link> {
     drop_heads: &'link [DropHead],
     _storage: &'link LinkStorage,
 }
-
 impl<'link> CompactArena<'link> {
     /// Reserve the compact region and seed every worker in the current Rayon
     /// pool with one disjoint, zero-filled first block.
     pub fn install_current_pool(storage: &'link LinkStorage) -> Option<Self> {
         Self::install_current_pool_with_block(storage, COMPACT_ARENA_BLOCK)
     }
-
     /// As [`Self::install_current_pool`], with a caller-selected block size.
     /// The block must be nonzero, eight-byte aligned, and no larger than the
     /// compact reservation limit.
@@ -174,7 +176,6 @@ impl<'link> CompactArena<'link> {
         });
         Some(arena)
     }
-
     fn block(&self, worker: usize) -> Option<&'link mut [u8]> {
         let offset = worker.checked_mul(self.block_bytes)?;
         offset
@@ -191,7 +192,6 @@ impl<'link> CompactArena<'link> {
         }
     }
 }
-
 fn compact_arena_size(workers: usize, block_bytes: usize) -> Option<(usize, usize)> {
     if block_bytes == 0 || !block_bytes.is_multiple_of(8) || block_bytes > COMPACT_ARENA_REGION {
         return None;
@@ -199,7 +199,6 @@ fn compact_arena_size(workers: usize, block_bytes: usize) -> Option<(usize, usiz
     let workers = workers.min(COMPACT_ARENA_REGION / block_bytes);
     (workers != 0).then(|| (workers, workers * block_bytes))
 }
-
 #[cfg(unix)]
 fn map_compact_arena(
     storage: &LinkStorage,
