@@ -66,6 +66,7 @@ def main():
         report_path = root / "equal/test.json"
         report = json.loads(report_path.read_text())
         assert report["complete"]
+        assert report["configuration"]["gc_sections_default"] is False
         cell = report["cells"][0]
         assert len(cell["samples"]) == 8  # Two warmups and three pairs.
         validation = cell["validation"]
@@ -94,6 +95,7 @@ def main():
         assert cell["reference_validation"]["required_exports"]["count"] == len(required)
         assert all(not value["missing_required_exports"] for value in cell["validation"].values())
         assert cell["validation"]["base"]["exports"] != cell["validation"]["candidate"]["exports"]
+        exercise(root / "wild-policy", names, reference_names=required, control_linker="wild")
         calls_before = len(calls)
         try:
             exercise(root / "reference-missing", required[:-1], reference_names=required)
@@ -199,7 +201,8 @@ def main():
         assert failed["incomplete_cell"]["samples"] == [
             {"arm": "base", "round": -1, "ms": 7.0, "output_existed_before": False}]
         assert failed["incomplete_cell"]["last_link"]["exit_code"] == 1
-    print("bench-article: exact export checks and compact reports OK")
+        assert all(command[1:3] == ["--no-gc-sections", "@rsp"] for command in calls)
+    print("bench-article: matched GC defaults, exact exports and compact reports OK")
 
 
 if __name__ == "__main__":
