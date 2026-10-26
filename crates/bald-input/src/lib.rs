@@ -308,7 +308,8 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             &mut scripts,
         )?;
     }
-    let removed = bald_input_dedup::repeated_members_positioned(&mut out, object_bytes, &mut ranks);
+    let removed =
+        bald_input_expansion_group::deduplicate(&mut out, object_bytes, &mut ranks, &mut scripts);
     if let Some(bindings) = literal_bindings {
         scripts.push(ImplicitScript {
             bindings: Some(bindings),

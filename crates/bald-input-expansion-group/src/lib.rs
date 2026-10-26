@@ -184,6 +184,7 @@ impl<'link> RawGroup<'link> {
 
 fn shift_plans(scripts: &mut [ImplicitScript], offset: usize) {
     for script in scripts {
+        script.load_position += offset;
         if let Some(plan) = &mut script.registration {
             for input in &mut plan.inputs {
                 input.units.start += offset;
@@ -192,4 +193,23 @@ fn shift_plans(scripts: &mut [ImplicitScript], offset: usize) {
             plan.at += offset;
         }
     }
+}
+
+/// Lazy-member removal also remaps cold script-opening boundaries. Ordinary
+/// links retain the original dedup path and allocate no additional positions.
+pub fn deduplicate(
+    units: &mut Vec<RawInput<'_>>,
+    bytes: u64,
+    positions: &mut Vec<u32>,
+    scripts: &mut [ImplicitScript],
+) -> u64 {
+    let original = positions.len();
+    positions.extend(scripts.iter().map(|script| {
+        u32::try_from(script.load_position).expect("script position fits expanded input count")
+    }));
+    let removed = bald_input_dedup::repeated_members_positioned(units, bytes, positions);
+    for (script, position) in scripts.iter_mut().zip(positions.drain(original..)) {
+        script.load_position = position as usize;
+    }
+    removed
 }
