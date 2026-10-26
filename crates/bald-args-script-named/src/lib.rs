@@ -72,13 +72,10 @@ pub fn load(
             inputs.insert(
                 next,
                 Input {
-                    kind: match bald_input_file_name::path(&path)
-                        .into_owned()
-                        .into_os_string()
-                        .into_string()
-                    {
-                        Ok(path) => InputKind::File(path.into()),
-                        Err(path) => InputKind::NativeFile(path.into()),
+                    kind: if path.starts_with('\0') {
+                        InputKind::NativeFile(bald_input_file_name::path(&path).into_owned())
+                    } else {
+                        InputKind::File(path.into())
                     },
                     direct: false,
                     script_applied: false,

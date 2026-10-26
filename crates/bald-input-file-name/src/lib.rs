@@ -5,7 +5,9 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 pub fn encode(bytes: &[u8]) -> Cow<'_, str> {
-    if let Ok(text) = std::str::from_utf8(bytes) {
+    if let Ok(text) = std::str::from_utf8(bytes)
+        && bytes.first() != Some(&0)
+    {
         return text.into();
     }
     let mut text = String::with_capacity(1 + bytes.len() * 2);
@@ -75,6 +77,7 @@ mod tests {
             b"x\xc3.o",
             b"x\xef\xbf\xbd.o",
             br"x\xff.o",
+            b"\0ff",
         ] {
             assert_eq!(decode(&encode(bytes)).as_ref(), bytes);
         }

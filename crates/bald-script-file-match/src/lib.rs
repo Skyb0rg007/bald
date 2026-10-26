@@ -30,6 +30,9 @@ impl FilePattern {
 
     pub fn named_identity(&self) -> Option<std::borrow::Cow<'_, str>> {
         match self {
+            Self::Name(Pattern::Exact(name)) if !name.starts_with('\0') => {
+                Some(name.as_str().into())
+            }
             Self::Name(pattern) => pattern.exact_name().map(bald_input_file_name::encode),
             Self::Scoped(scoped) => scoped.0.named_identity(),
             _ => None,
