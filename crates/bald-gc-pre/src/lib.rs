@@ -883,15 +883,12 @@ pub fn precompute_pipelined<'link>(
     pipeline: GcPipeline<'link>,
 ) -> Result<GcPre<'link>> {
     debug_assert_eq!(files.len(), file_indices.len());
-    let mut slots: Vec<Option<GcPre<'link>>> = pipeline
-        .slots
-        .into_iter()
-        .map(std::sync::OnceLock::into_inner)
-        .map(Option::flatten)
-        .collect();
+    // Only selected input slots are needed. Taking directly avoids converting
+    // the entire expanded population, including unselected archive members.
+    let mut slots = pipeline.slots;
     let mut pieces = Vec::with_capacity(files.len());
     for (&obj, &loaded_idx) in files.iter().zip(file_indices) {
-        pieces.push(match slots[loaded_idx].take() {
+        pieces.push(match slots[loaded_idx].take().flatten() {
             Some(pre) => pre,
             // Members below the parse-pipeline byte threshold, and any
             // speculative analysis that hit malformed data, retain the
