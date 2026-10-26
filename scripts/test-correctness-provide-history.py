@@ -77,7 +77,7 @@ def main():
                 case('conditional-shared-guard', mode, route, name,
                      [f'{name} = ABSOLUTE(0x1234); PROVIDE({name} = obj); alias = {name};',
                       f'{name} = ABSOLUTE(0x5678); PROVIDE({name} = 0x1234); alias = {name};'],
-                     flags=['-shared'])
+                     flags=['-shared', '-Bsymbolic'])
     gate.finish()
     report_path = gate.root / 'results.json'
     report = json.loads(report_path.read_text())
