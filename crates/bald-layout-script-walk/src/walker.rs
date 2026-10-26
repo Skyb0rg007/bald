@@ -305,16 +305,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
                 let has_assignments = assigns.clone().next().is_some();
                 let section = SectionRef::Name(output.name.clone());
-                let owner = has_assignments
-                    .then(|| {
-                        bald_layout_script_defaults::empty_owner(
-                            output.name.as_bytes(),
-                            inputs,
-                            self.outsecs,
-                            self.dot_sections.previous,
-                        )
-                    })
-                    .flatten();
+                let owner = self
+                    .default_cursor
+                    .as_ref()
+                    .and_then(|cursor| cursor.empty_owner(index, self.dot_sections.previous))
+                    .or(self.dot_sections.previous);
                 for assignment in assigns {
                     let result = self.eval_in(
                         (&assignment.expr, Some(&assignment.name)),

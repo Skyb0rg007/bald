@@ -1,4 +1,5 @@
 //! GNU built-in ELF script cursors and symbol bindings.
+mod owners;
 pub mod provide;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::PassResult;
@@ -24,6 +25,7 @@ pub struct DefaultCursor {
 struct EntryPlan {
     has_output: bool,
     commands: Vec<EntryCommand>,
+    owners: Option<owners::BodyOwners>,
 }
 #[derive(Clone, Copy)]
 enum EntryCommand {
@@ -61,6 +63,13 @@ impl DefaultCursor {
                 }
             })
             .collect();
+    }
+    /// Resolve an empty body's owner without scanning descriptions or outputs.
+    pub fn empty_owner(&self, command: usize, previous: Option<usize>) -> Option<usize> {
+        self.entry
+            .owners
+            .as_ref()
+            .map_or(previous, |owners| owners.owner(command, previous))
     }
     /// Enter appended commands using a plan prepared once for the whole pass.
     pub fn enter(
@@ -106,12 +115,16 @@ pub fn for_pass(
         return None;
     }
     let layout = &inputs.layout;
-    positional(
+    let mut cursor = positional(
         layout.sections,
         outputs,
         layout.order,
         (arch, layout.page, layout.separate_code),
-    )
+    );
+    if let Some(cursor) = cursor.as_mut() {
+        cursor.entry.owners = owners::BodyOwners::prepare(inputs, outputs);
+    }
+    cursor
 }
 /// Only GNU implicit scripts run after the built-in script.
 pub fn positional(
@@ -275,41 +288,6 @@ pub fn cursor(
             owner: image_owner,
         },
     }
-}
-
-/// Resolve an empty body's section identity from the surrounding output order.
-/// A differently typed predecessor cannot own the body; a following orphan
-/// with the body's attributes can, including a nonallocated one.
-pub fn empty_owner(
-    name: &[u8],
-    inputs: &bald_layout_script_state::PassInputs<'_>,
-    outputs: &[OutputSection],
-    previous: Option<usize>,
-) -> Option<usize> {
-    use bald_elf_types::{SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
-    if !inputs.layout.sections.default_precedes || inputs.lld {
-        return previous;
-    }
-    let mask = SHF_WRITE | SHF_EXECINSTR;
-    let flags = outputs
-        .iter()
-        .find(|o| o.script_name_primary && o.name.as_ref() == name)
-        .map_or(0, |o| o.flags & mask);
-    let compatible = |index: usize| outputs[index].flags & mask == flags;
-    if previous.is_some_and(compatible) {
-        return previous;
-    }
-    let order = inputs.layout.order;
-    let start = previous
-        .and_then(|index| order.iter().position(|id| id.index() == index))
-        .map_or(0, |at| at + 1);
-    order[start..]
-        .iter()
-        .map(|id| id.index())
-        .find(|&index| {
-            outputs[index].size != 0 && outputs[index].flags & SHF_TLS == 0 && compatible(index)
-        })
-        .or(previous)
 }
 
 /// An unmaterialized duplicate description uses its measured body base, while
