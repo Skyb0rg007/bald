@@ -7,7 +7,14 @@ fn parse_for(text: &str, lld: bool) -> bald_script_types::Script {
 #[test]
 fn output_format_requires_one_or_three_comma_separated_names() {
     for lld in [false, true] {
-        for args in ["", "\"elf64-x86-64\",", "a,b", "a b", "a,,b", "a,b,c,d"] {
+        for args in [
+            "",
+            "\"elf64-x86-64\",",
+            "\"a\",\"b\"",
+            "a b",
+            "\"a\",,\"b\"",
+            "\"a\",\"b\",\"c\",\"d\"",
+        ] {
             assert!(
                 parse_linking_for(&format!("OUTPUT_FORMAT({args})"), None, false, lld).is_err(),
                 "{args}"
@@ -118,8 +125,12 @@ fn gnu_phdr_types_accept_expressions_with_script_mode_radix() {
 
 #[test]
 fn output_format_unquoted_commas_follow_frontend_lexing() {
-    assert!(parse("OUTPUT_FORMAT(\"elf64-x86-64,elf64-x86-64,elf64-x86-64\")").is_err());
-    assert!(parse("OUTPUT_FORMAT(elf64-x86-64,elf64-x86-64,elf64-x86-64)").is_err());
+    for source in [
+        "OUTPUT_FORMAT(\"elf64-x86-64,elf64-x86-64,elf64-x86-64\")",
+        "OUTPUT_FORMAT(elf64-x86-64,elf64-x86-64,elf64-x86-64)",
+    ] {
+        assert!(parse(source).unwrap().invalid_output_format.is_some());
+    }
     assert!(parse("OUTPUT_FORMAT(elf64-x86-64, elf64-x86-64, elf64-x86-64)").is_err());
     assert!(
         parse_linking_for(

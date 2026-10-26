@@ -95,6 +95,26 @@ def main():
                 assert run([work / 'retained'], work)['status'] == 7
                 rows.append({'retained_mode': mode, 'step': index, 'retained': retained, 'fresh': fresh})
         driver = work / 'ld'
+        for expression in ['foo', '(foo)', '(1 +)', '(PT_LOAD + 0)', '1 + PT_LOAD',
+                           '.', '(.)', 'SIZEOF_HEADERS', 'ALIGN(1)', 'ALIGNOF(.absent)',
+                           '(0 ? . : 1)', '(1 || .)', '(0 && .)', 'ALIGN(1,1)']:
+            (work / 'layout.ld').write_text(f'foo = 1; PHDRS {{ text {expression} FLAGS(5); }} SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} :text }}')
+            row = {'phdr_phase': expression}
+            for name, linker in [('reference', '/usr/bin/ld'), ('candidate', driver)]:
+                image = work / name
+                image.unlink(missing_ok=True)
+                record = run([linker, '-T', 'layout.ld', 'entry.o', '-o', image], work)
+                record['published'] = image.exists()
+                if record['status'] == 0:
+                    record['types'] = types(image)
+                    if record['types'] == [1]:
+                        assert run([image], work)['status'] == 7
+                else:
+                    assert not image.exists()
+                row[name] = record
+            assert (row['reference']['status'] == 0) == (row['candidate']['status'] == 0), row
+            assert row['reference'].get('types') == row['candidate'].get('types'), row
+            rows.append(row)
         for expression, expected in [('PT_LOAD', 1), ('(1 + 0)', 1), ('010', 8),
                                      ('(010 + 1)', 9), ('010K', 8192), ('0x100000001', 1),
                                      ('-1', 0xffffffff), ('PT_LOAD', 1)]:

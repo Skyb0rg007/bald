@@ -167,7 +167,6 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         .with_context(|| format!("cannot read linker script {path}"))?;
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     let text = bytes;
-    // INCLUDE searches the script directory then -L; hash content to notice edits.
     let dir = Path::new(path)
         .parent()
         .unwrap_or(Path::new("."))
@@ -209,8 +208,8 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.default_max_page_size,
     )
     .with_context(|| format!("failed to parse linker script {path}"))?;
-    if let Some(name) = &script.invalid_target {
-        bail!("{path}: TARGET({name}): unsupported input format");
+    if let Some(name) = script.invalid_target.as_ref().or(script.invalid_output_format.as_ref()) {
+        bail!("{path}: unsupported script target `{name}`");
     }
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));

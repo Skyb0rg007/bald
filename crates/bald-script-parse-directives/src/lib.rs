@@ -38,18 +38,29 @@ pub fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()>
     if names.len() != 3 || names.iter().all(|name| *name == names[0]) {
         names.truncate(1);
     }
-    acc.script.target_constraints.push(names.join(","));
+    if let Some(name) = names.iter().find(|name| name.contains(',')) {
+        acc.script
+            .invalid_output_format
+            .get_or_insert_with(|| name.clone());
+    } else {
+        acc.script.target_constraints.push(names.join(","));
+    }
     Ok(())
 }
 
 // GNU's script-mode lexer retains commas inside unquoted names. Only a
 // separate comma token can delimit the three-name production.
 fn format_name(parser: &mut Parser<'_>) -> Result<String> {
-    let quoted = parser.peek() == Some(b'"');
-    let name = parser.word()?;
-    if name.contains(',') || !parser.st.lld && !quoted && parser.src.get(parser.pos) == Some(&b',')
-    {
-        return Err("OUTPUT_FORMAT: comma in unquoted format name".into());
+    if parser.peek() == Some(b',') {
+        return Err("OUTPUT_FORMAT: expected format name".into());
+    }
+    let name = if parser.st.lld {
+        parser.word()?
+    } else {
+        parser.section_name()?
+    };
+    if parser.st.lld && name.contains(',') {
+        return Err("OUTPUT_FORMAT: unknown output format name".into());
     }
     Ok(name)
 }
