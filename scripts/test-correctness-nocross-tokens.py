@@ -34,7 +34,7 @@ def main():
                     lists=[first+' '+second, first+','+second,first+', '+second,first+' , '+second,'"'+first+'" "'+second+'"',','+first+' '+second,', '+first+' '+second,first+' , , '+second,first+' '+second+',',first+' '+second+' ,','.missing .unrelated','']
                     for names in lists:
                         restriction=command+'('+names+')'
-                        layout='SECTIONS { . = '+('0' if a.partial else '0x400000')+'; "'+caller+'" : { *(.text) } "'+callee+'" '+('0' if a.partial else '0x401000')+' : { *(.target) } /DISCARD/ : { *(.data .bss) } }'
+                        layout='SECTIONS { . = '+('0' if a.partial else '0x400000')+'; "'+caller+'" : { *(.text) } "'+callee+'" '+('0' if a.partial else '0x402000')+' : { *(.target) } /DISCARD/ : { *(.data .bss) } }'
                         script='ENTRY(_start) '+restriction+' '+layout
                         (work/'fragment.ld').write_text(script)
                         for route in a.routes:
@@ -60,8 +60,7 @@ def main():
                                     for label in ['reference','candidate']:
                                         image=row[label]['facts'];sym=image['symbols'].get('target');assert sym is not None,row
                                         row[label]['target_value']=sym['value']
-                                    if route!='positional':
-                                        assert row['reference']['target_value']==row['candidate']['target_value'],row
+                                    assert row['reference']['target_value']==row['candidate']['target_value'],row
                                 if a.retained:
                                     fresh=(work/'candidate').read_bytes() if valid['candidate'] else None
                                     result=run([links[mode],'--no-fork','--threads=1',*(['--incremental'] if not a.partial else []),*common,'candidate'],str(work/'cache'))
