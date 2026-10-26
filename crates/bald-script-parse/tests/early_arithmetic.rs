@@ -198,8 +198,8 @@ fn lld_initial_section_address_phases_preserve_arithmetic_diagnostics() {
 }
 struct PartialInputs;
 impl bald_script_early::Inputs for PartialInputs {
-    fn symbol(&self, _: &[u8], _: bool) -> Option<u64> {
-        None
+    fn symbol(&self, name: &[u8], _: bool) -> Option<u64> {
+        (name == b"section_input").then_some(0)
     }
     fn defined(&self, _: &[u8]) -> bool {
         false
@@ -230,4 +230,19 @@ fn gnu_partial_body_size_queries_have_an_early_zero_value() {
             inside
         );
     }
+}
+
+#[test]
+fn gnu_partial_input_offsets_are_checked_even_outside_section_bodies() {
+    let parsed =
+        parse_linking_for(&script("1 / section_input", false), None, false, false).unwrap();
+    assert!(
+        bald_script_early::check(
+            parsed.sections.as_ref().unwrap(),
+            false,
+            &|_| true,
+            Some(&PartialInputs)
+        )
+        .is_err()
+    );
 }

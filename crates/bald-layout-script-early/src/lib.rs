@@ -6,11 +6,13 @@ impl bald_script_early::Inputs for Inputs<'_> {
         match *self.0.layout.object_symbols.get(name)? {
             ObjSym::Abs(value) | ObjSym::Undefined(value) => Some(value),
             ObjSym::Sec { val, .. } | ObjSym::Common { val, .. }
-                if self.0.layout.sections.lld || body =>
+                if self.0.layout.sections.lld || body || self.0.relocatable =>
             {
                 Some(val)
             }
-            ObjSym::Output(_) if self.0.layout.sections.lld || body => Some(0),
+            ObjSym::Output(_) if self.0.layout.sections.lld || body || self.0.relocatable => {
+                Some(0)
+            }
             _ => None,
         }
     }
