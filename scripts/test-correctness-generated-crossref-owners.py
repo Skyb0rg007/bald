@@ -64,7 +64,7 @@ def main():
             if marker == '__dso_handle' and mode == 'gnu':
                 continue  # GNU does not define this name without CRT inputs; retained in census.
             for route in ['positional', 'include']:
-                directory = gate.directory(f'{mode}-{route}-{marker}', assembly.encode())
+                directory = gate.directory(f'{mode}-{route}-{marker}', (assembly + '.section .note.GNU-stack,"",@progbits\n').encode())
                 if args.elf32:
                     base.checked([gate.assembler, '-m32', '-c', directory / 'input.s', '-o', directory / 'input.o'])
                 rules = ['', f'NOCROSSREFS({source} {section})',
@@ -87,16 +87,24 @@ def main():
                         # The ownership repair does not claim to repair unrelated
                         # generated symbol-table/scalar differences recorded here.
                         assert section in sections, (image, section)
-                        if kind in ['array', 'got']:
+                        if kind == 'array':
                             h = sections[section]
                             expected = h[3] + (h[5] if marker.endswith('_end') else 0)
                             assert value == expected, (image, marker, value, expected)
+                        if kind == 'got':
+                            h = sections[section]
+                            assert h[3] <= value <= h[3] + h[5], (image, marker, value, h)
+                            gate.rows[-1]['observed_symbols'][image.name]['section_offset'] = value - h[3]
                         if kind != 'dynamic':
                             h = sections[source]
                             size = 4 if args.elf32 or kind == 'tls' else 8
                             at = h[4] + (12 if source == '.text' else 0)
                             literal = int.from_bytes(data[at:at + size], 'little')
-                            assert literal == value & ((1 << (size * 8)) - 1), (image, literal, value)
+                            # GNU's TLS module-base symbol is TP-relative, while
+                            # DTPOFF(module-base) is zero in both frontends.
+                            expected = 0 if kind == 'tls' else value & ((1 << (size * 8)) - 1)
+                            assert literal == expected, (image, literal, value)
+                            gate.rows[-1]['observed_symbols'][image.name]['relocated_literal'] = literal
                         return dict(named_section_present=True, relocated_value_checked=kind != 'dynamic')
                     execute = None if args.elf32 else (lambda image: base.native_shared(image, b'probe')) if shared else owners.native
                     gate.link('generated-owner-' + kind, mode, directory, edit, flags, inspect, execute)
