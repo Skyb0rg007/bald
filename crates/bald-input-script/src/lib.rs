@@ -267,6 +267,9 @@ impl CommandOrder {
             },
             |s| s.commands.clone(),
         );
+        if commands.is_empty() {
+            return None;
+        }
         let order = Self {
             commands,
             ends: std::mem::take(&mut first.input_command_ends),
@@ -323,4 +326,17 @@ pub fn record_explicit(
     order
         .events
         .push((position + boundaries.len(), CliScriptEvent::Script(end)));
+}
+
+#[cfg(test)]
+mod order_tests {
+    #[test]
+    fn ordinary_group_scripts_keep_the_no_directives_fast_path() {
+        let mut parsed = super::parse_for(b"GROUP(libx.so liby.so)", None, true)
+            .unwrap()
+            .unwrap();
+        let mut scripts = vec![super::directives("libc.so", &mut parsed).unwrap()];
+        assert!(super::CommandOrder::new(&mut scripts).is_none());
+        assert!(!scripts[0].has_directives());
+    }
 }
