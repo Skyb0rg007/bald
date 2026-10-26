@@ -79,7 +79,7 @@ fn all_full_identities_and_original_seed_literals_survive_storage() {
     assert!(records[5].is_wide());
     assert!(!records[6].is_wide()); // Valid unmapped section has a direct ordinal.
     assert!(records[7].is_wide()); // Arbitrary old invalid static identity is preserved.
-    assert_eq!(std::mem::size_of::<CompactTarget>(), 24);
+    assert_eq!(std::mem::size_of::<CompactTarget>(), 16);
     assert!(!std::mem::needs_drop::<CompactTarget>());
     let mut builder = TargetBuilder::with_capacity(2, &context);
     builder.reserve(cases.len());
@@ -98,7 +98,7 @@ fn separate_wide_indices_and_concurrent_inserts_use_full_identity() {
     let view = Target::Merge(u64::MAX, u64::MAX - 1, u64::MAX - 2);
     let first = CompactTarget::from_view(view, &context);
     let second = CompactTarget::from_view(view, &context);
-    assert_ne!(first.first, second.first);
+    assert_ne!(first.head, second.head);
     assert!(first.same_static(second, &context));
     let different = CompactTarget::from_view(
         Target::Merge(u64::MAX, u64::MAX - 2, u64::MAX - 1),
@@ -146,7 +146,7 @@ fn original_fields_rebind_to_new_section_ordinals_and_pool_indices() {
     );
     let before = CompactTarget::from_view(view, &old);
     let after = CompactTarget::from_view(before.identity(&old), &new);
-    assert_ne!(before.aux, after.aux);
+    assert_ne!(before.head, after.head);
     assert!(after.identity(&new) == view);
     assert_eq!(after.seed(&new), before.seed(&old));
     for i in 0..7 {
@@ -155,7 +155,7 @@ fn original_fields_rebind_to_new_section_ordinals_and_pool_indices() {
     let wide = Target::Merge(u64::MAX, u64::MAX, u64::MAX);
     let before = CompactTarget::from_view(wide, &old);
     let after = CompactTarget::from_view(before.identity(&old), &new);
-    assert_ne!(before.first, after.first);
+    assert_ne!(before.head, after.head);
     assert!(after.identity(&new) == wide);
     assert_eq!(after.seed(&new), before.seed(&old));
 }
@@ -175,4 +175,107 @@ fn section_ordinal_inverse_respects_empty_files_and_u32_bound() {
     assert_eq!(bound.ordinal(last), Some(u32::MAX - 1));
     assert_eq!(bound.section(u32::MAX - 1), last);
     assert!(TargetContext::new([u32::MAX as usize, 1]).is_none());
+}
+
+#[test]
+fn inline_boundaries_and_pool_fallback_keep_every_original_bit() {
+    let context = TargetContext::new([0, 2, 0, 3, 0]).unwrap();
+    let mut views = Vec::new();
+    for file in [0, (1 << 28) - 1, 1 << 28, u32::MAX] {
+        for item in [0, u32::MAX] {
+            let section = InputSectionId::from_u32(file, item);
+            views.push(Target::Section(section, u64::MAX));
+            views.push(Target::Indirect(
+                InputSymbolId::from_usize_unchecked(file as usize, item as usize),
+                u64::MAX,
+            ));
+        }
+    }
+    for extra in [
+        i64::MIN,
+        -(1i64 << 27) - 1,
+        -(1 << 27),
+        -1,
+        0,
+        (1 << 27) - 1,
+        1 << 27,
+        i64::MAX,
+    ] {
+        for namespace in [0, u64::from(u32::MAX), u64::from(u32::MAX) + 1, u64::MAX] {
+            views.push(Target::Merge(namespace, u64::MAX, extra as u64));
+        }
+        views.push(Target::UnmappedMerge(
+            InputSectionId::from_u32(3, 2),
+            u64::MAX,
+            extra as u64,
+        ));
+    }
+    for addend in [
+        i64::MIN,
+        -(1i64 << 59) - 1,
+        -(1 << 59),
+        -1,
+        0,
+        (1 << 59) - 1,
+        1 << 59,
+        i64::MAX,
+    ] {
+        let view = Target::Absolute(u64::MAX, addend as u64);
+        let record = CompactTarget::from_view(view, &context);
+        assert_eq!(
+            record.is_wide(),
+            !(-(1i64 << 59)..(1i64 << 59)).contains(&addend)
+        );
+        views.push(view);
+    }
+    views.push(Target::Cand(
+        CandidateId::from_usize_unchecked(u32::MAX as usize),
+        u64::MAX,
+    ));
+    for view in views {
+        let record = CompactTarget::from_view(view, &context);
+        assert!(record.identity(&context) == view);
+        assert_eq!(record.seed(&context), super::static_seed(view));
+        match view {
+            Target::Cand(id, offset) => assert_eq!(record.candidate(), Some((id, offset))),
+            _ => {
+                let pooled = context.store(view);
+                assert!(record.same_static(pooled, &context));
+                assert!(record.candidate().is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn full_width_generated_targets_match_the_original_enum() {
+    let context = TargetContext::new([3, 0, 7]).unwrap();
+    let mut state = 0xc1f5_280a_d39e_714bu64;
+    for i in 0..100_000 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let a = state;
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let b = state;
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let c = state;
+        let section = InputSectionId::from_u32(a as u32, (a >> 32) as u32);
+        let view = match i % 8 {
+            0 => Target::Cand(CandidateId::from_usize_unchecked(a as u32 as usize), b),
+            1 => Target::Absolute(a, b),
+            2 => Target::Global(a as u32, b),
+            3 => Target::Section(section, b),
+            4 => Target::Merge(a, b, c),
+            5 => Target::UnmappedMerge(section, b, c),
+            6 => Target::Indirect(
+                InputSymbolId::from_usize_unchecked(a as u32 as usize, (a >> 32) as u32 as usize),
+                b,
+            ),
+            _ => Target::Lsda(a),
+        };
+        let record = CompactTarget::from_view(view, &context);
+        let second = CompactTarget::from_view(view, &context);
+        assert!(record.identity(&context) == view);
+        assert!(record.same_static(second, &context));
+        assert_eq!(record.seed(&context), super::static_seed(view));
+    }
 }
