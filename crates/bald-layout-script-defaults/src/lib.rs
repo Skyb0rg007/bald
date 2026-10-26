@@ -71,6 +71,9 @@ pub fn for_pass(
     outputs: &[OutputSection],
     arch: bald_elf_types::Arch,
 ) -> Option<DefaultCursor> {
+    if inputs.relocatable {
+        return None;
+    }
     let layout = &inputs.layout;
     positional(
         layout.sections,

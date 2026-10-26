@@ -41,7 +41,7 @@ def main():
             width = ['-m', 'elf_i386'] if args.elf32 else []
             gate.link(family, mode, path, edit, [*width, *flags, *script_flags],
                       lambda image: positional.metadata(image, [name, 'alias', 'obj'], ['.text', '.data']),
-                      None if args.elf32 or '-shared' in flags or '-pie' in flags else positional.native(7))
+                      None if args.elf32 or '-shared' in flags or '-pie' in flags or '-r' in flags else positional.native(7))
 
     names = ['_end', 'end', '_edata', 'edata', '__bss_start', '_etext', 'etext', '__etext']
     for mode in ['gnu', 'lld']:
@@ -71,6 +71,12 @@ def main():
                                   ('common', f'.comm {name},16,8')]:
             case(f'conditional-object-{label}', 'gnu', 'positional', name,
                  [f'PROVIDE({name} = 0x1234); alias = {name};'], object_definition=definition)
+    for mode in ['gnu', 'lld']:
+        for route in ['positional', 'direct', 'include']:
+            for name in names:
+                case('conditional-partial', mode, route, name,
+                     [f'PROVIDE({name} = 0x1234); alias = {name};',
+                      f'PROVIDE({name} = 0x5678); alias = {name};'], flags=['-r'])
     for mode in ['gnu', 'lld']:
         for route in ['positional', 'direct', 'include']:
             for name in names:
