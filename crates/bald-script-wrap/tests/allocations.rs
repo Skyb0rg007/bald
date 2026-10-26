@@ -62,6 +62,7 @@ fn main() {
                 id: AssignId::from_u32(i),
                 name: format!("out{i}").into(),
                 expr,
+                overlay_boundary: false,
                 provide: false,
                 hidden: false,
             }));

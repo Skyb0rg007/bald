@@ -57,6 +57,7 @@ mod tests {
             id: AssignId::from_u32(0),
             name: ".".into(),
             expr,
+            overlay_boundary: false,
             provide: false,
             hidden: false,
         };

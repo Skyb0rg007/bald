@@ -447,14 +447,15 @@ pub struct Assign {
     /// `PROVIDE`: define the symbol only if something referenced it and
     /// nothing defined it.
     pub provide: bool,
+    /// A generated GNU OVERLAY boundary, subordinate to user definitions.
+    pub overlay_boundary: bool,
     /// `HIDDEN`/`PROVIDE_HIDDEN`: STV_HIDDEN, not exported.
     pub hidden: bool,
 }
 
 impl Assign {
-    /// Explicit empty section markers retained by GNU ld. Like ld's
-    /// `exp_fold_tree_1`, `. = 0` and `. = ALIGN(. != 0 ? x : 1)` (the
-    /// default scripts' `.ldata`/`.lbss` tails) keep nothing.
+    /// GNU empty-section markers `. = 0` and `. = ALIGN(. != 0 ? x : 1)`
+    /// (the default scripts' `.ldata`/`.lbss` tails) keep nothing.
     pub fn is_dot_marker(&self) -> bool {
         self.is_dot()
             && !match &self.expr {

@@ -156,6 +156,7 @@ fn generated_region_graphs_match_values_callbacks_and_errors() {
             id: AssignId::from_u32(0),
             name: "assigned".into(),
             expr: pair(names[next() % 6]),
+            overlay_boundary: false,
             provide: false,
             hidden: false,
         })];
@@ -211,6 +212,7 @@ fn check_dependency_depth_boundary() {
                         } else {
                             Expr::Length("r".into())
                         },
+                        overlay_boundary: false,
                         provide: false,
                         hidden: false,
                     })

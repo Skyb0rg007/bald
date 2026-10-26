@@ -88,6 +88,7 @@ pub fn parse<'a>(
                 id: AssignId::from_u32(id),
                 name: ".".into(),
                 expr,
+                overlay_boundary: false,
                 provide: false,
                 hidden: false,
             }));
@@ -148,6 +149,7 @@ pub fn parse<'a>(
                 id: AssignId::from_u32(id),
                 name: format!("{prefix}{ident}").into(),
                 expr,
+                overlay_boundary: true,
                 provide: true,
                 hidden: false,
             }));

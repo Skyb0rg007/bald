@@ -31,6 +31,7 @@ fn main() {
         id: AssignId::from_u32(0),
         name: "root".into(),
         expr: Expr::Num(42),
+        overlay_boundary: false,
         provide: false,
         hidden: false,
     }));

@@ -77,6 +77,7 @@ impl<'a> ExprParser for Parser<'a> {
                             Box::new(Expr::Assert(Box::new(e), msg)),
                         )),
                     ),
+                    overlay_boundary: false,
                     provide: false,
                     hidden: false,
                 }));
@@ -490,6 +491,7 @@ impl<'a> ExprParser for Parser<'a> {
             id: AssignId::from_u32(id),
             name,
             expr,
+            overlay_boundary: false,
             provide,
             hidden,
         }))

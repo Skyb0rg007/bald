@@ -53,6 +53,7 @@ pub fn implicit_assignments(
                 id: AssignId::from_u32(0),
                 name: name.into(),
                 expr: Expr::Sym(target.into()),
+                overlay_boundary: false,
                 provide: false,
                 hidden: false,
             }];
@@ -104,6 +105,7 @@ pub fn implicit_assignments(
                     id: AssignId::from_u32(0),
                     name: name.clone().into(),
                     expr: Expr::Sym(target.clone().into()),
+                    overlay_boundary: false,
                     provide: false,
                     hidden: false,
                 });

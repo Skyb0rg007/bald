@@ -8,6 +8,7 @@ fn script(assigned: &[&str], reads: &[&str]) -> Sections {
             id: AssignId::from_u32(i as u32),
             name: (*name).into(),
             expr: Expr::Num(42),
+            overlay_boundary: false,
             provide: false,
             hidden: false,
         }));

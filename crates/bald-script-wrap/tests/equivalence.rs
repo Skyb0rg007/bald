@@ -8,6 +8,7 @@ fn assignment(i: usize, expr: Expr) -> Assign {
         id: AssignId::from_u32(i as u32),
         name: format!("unchanged{i}").into(),
         expr,
+        overlay_boundary: false,
         provide: i.is_multiple_of(2),
         hidden: i.is_multiple_of(3),
     }

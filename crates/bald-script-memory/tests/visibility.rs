@@ -25,6 +25,7 @@ fn assignment(provide: bool) -> Command {
         id: AssignId::from_u32(0),
         name: "foo".into(),
         expr: Expr::Addr(".text".into()),
+        overlay_boundary: false,
         provide,
         hidden: false,
     })

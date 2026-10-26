@@ -11656,6 +11656,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-assignments"
+version = "1.0.0"
+dependencies = [
+ "bald-script-expr",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-script-decls"
 version = "1.0.0"
 dependencies = [
@@ -11796,6 +11804,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-input-origin",
+ "bald-script-append",
  "bald-script-early",
  "bald-script-expr",
  "bald-script-fill-eval",
@@ -11930,6 +11939,7 @@ version = "1.0.0"
 dependencies = [
  "bald-id",
  "bald-input-origin",
+ "bald-script-assignments",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-file-match",

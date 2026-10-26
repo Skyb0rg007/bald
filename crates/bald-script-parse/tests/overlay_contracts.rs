@@ -176,3 +176,61 @@ fn overlay_trailers_and_member_boundaries_keep_frontend_support() {
         }
     }
 }
+
+#[test]
+fn generated_overlay_collisions_defer_to_last_group_and_user_provides() {
+    let first = "OVERLAY 0x500000 : AT(0x800000) { .one.a { BYTE(1) } }";
+    let last = "OVERLAY 0x600000 : AT(0x900000) { .onea { BYTE(2) } }";
+    let parsed = parse_linking_for(
+        &format!("SECTIONS {{ {first} {last} }}"),
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    let sections = parsed.sections.unwrap();
+    let boundary = sections
+        .effective_assignments()
+        .find(|a| a.name == "__load_start_onea")
+        .unwrap();
+    assert!(matches!(&boundary.expr,bald_script_expr::Expr::LoadAddr(name) if name==".onea"));
+    for (before, between, after) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let provide = "PROVIDE(__load_start_onea = 0x1234);";
+        let parsed = parse_linking_for(
+            &format!(
+                "SECTIONS {{ {} {first} {} {last} {} }}",
+                if before { provide } else { "" },
+                if between { provide } else { "" },
+                if after { provide } else { "" }
+            ),
+            None,
+            false,
+            false,
+        )
+        .unwrap();
+        let sections = parsed.sections.unwrap();
+        let boundary = sections
+            .effective_assignments()
+            .find(|a| a.name == "__load_start_onea")
+            .unwrap();
+        assert!(matches!(boundary.expr, bald_script_expr::Expr::Num(0x1234)));
+    }
+    let first = parse_linking_for(&format!("SECTIONS {{ {first} }}"), None, false, false)
+        .unwrap()
+        .sections
+        .unwrap();
+    let last = parse_linking_for(&format!("SECTIONS {{ {last} }}"), None, false, false)
+        .unwrap()
+        .sections
+        .unwrap();
+    let combined = bald_script_append::append(first, last);
+    let boundary = combined
+        .effective_assignments()
+        .find(|a| a.name == "__load_start_onea")
+        .unwrap();
+    assert!(matches!(&boundary.expr,bald_script_expr::Expr::LoadAddr(name) if name==".onea"));
+}

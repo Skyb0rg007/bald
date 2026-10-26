@@ -744,7 +744,7 @@ impl Sections {
     }
 
     /// Nondot assignments at every level in document order.
-    fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> {
+    fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> + Clone {
         self.commands
             .iter()
             .flat_map(|cmd| {
@@ -765,22 +765,7 @@ impl Sections {
     /// the same name. Input-definition and reference checks still belong to
     /// resolution. Assignment identities let layout skip exactly these nodes.
     pub fn effective_assignments(&self) -> impl Iterator<Item = &Assign> {
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut preceding = self.symbol_assignments();
-        self.symbol_assignments().filter(move |a| {
-            if !a.provide {
-                return true;
-            }
-            // Advance only for PROVIDEs. Scripts without them allocate no
-            // name table, and even many PROVIDEs visit each predecessor once.
-            for prior in preceding.by_ref() {
-                let first = seen.insert(prior.name.as_bytes());
-                if prior.id == a.id {
-                    return first;
-                }
-            }
-            unreachable!("assignment belongs to this script")
-        })
+        bald_script_assignments::effective(self.symbol_assignments())
     }
 
     /// Explicit ABSOLUTE() and expressions independent of places yield SHN_ABS.

@@ -76,6 +76,7 @@ pub fn order_against_script(
             id: AssignId::from_u32(0),
             name: name.clone().into(),
             expr,
+            overlay_boundary: false,
             provide: false,
             hidden: false,
         };
@@ -222,6 +223,7 @@ pub fn implicit_constant(
             id: assign.id,
             name: error.into_bytes().into(),
             expr: Expr::Num(value),
+            overlay_boundary: false,
             provide: false,
             hidden: false,
         }),
@@ -313,6 +315,7 @@ mod tests {
             id: bald_script_expr::AssignId::from_u32(0),
             name: "x".into(),
             expr: Expr::Num(1),
+            overlay_boundary: false,
             provide: false,
             hidden: false,
         };
