@@ -86,7 +86,7 @@ impl Env for Phase<'_> {
             .section_align(name)
             .map(|align| if self.lld() && self.flags { 1 } else { align })
     }
-    fn region(&self, name: &str) -> Option<(u64, u64)> {
+    fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.layout.region(name)
     }
     fn headers_size(&self) -> u64 {
@@ -127,8 +127,8 @@ mod tests {
         fn section_align(&self, name: &[u8]) -> Option<u64> {
             (name == b".text").then_some(4)
         }
-        fn region(&self, name: &str) -> Option<(u64, u64)> {
-            (name == "FLASH").then_some((0x800000, 0x10000))
+        fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
+            (name == b"FLASH").then_some((0x800000, 0x10000))
         }
         fn headers_size(&self) -> u64 {
             176
