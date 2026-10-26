@@ -1240,6 +1240,8 @@ fn merge_gc_preserves_named_roots_and_deduplicates_dense_and_sparse_strings() {
         let live = "A".repeat(length);
         let dead = "D".repeat(length);
         let named = "N".repeat(length);
+        let second = "Q".repeat(length);
+        let local = "L".repeat(length);
         t.compile(
             "roots.s",
             &format!(
@@ -1266,6 +1268,11 @@ _start:
 .Lduplicate: .asciz "{live}"
 .globl named_merge_root
 named_merge_root: .asciz "{named}"
+.Lspacer: .asciz "UNREFERENCED_SPACER_MUST_DIE"
+.globl another_merge_root
+another_merge_root: .asciz "{second}"
+.local local_merge_root
+local_merge_root: .asciz "{local}"
 .section .debug_str,"MS",@progbits,1
     .asciz "UNREFERENCED_DEBUG_MUST_SURVIVE"
 "#
@@ -1280,6 +1287,9 @@ named_merge_root: .asciz "{named}"
         assert_eq!(occurrences(live.as_bytes()), 1);
         assert_eq!(occurrences(dead.as_bytes()), 0);
         assert_eq!(occurrences(named.as_bytes()), 1);
+        assert_eq!(occurrences(second.as_bytes()), 1);
+        assert_eq!(occurrences(local.as_bytes()), 1);
+        assert_eq!(occurrences(b"UNREFERENCED_SPACER_MUST_DIE"), 0);
         assert_eq!(occurrences(b"UNREFERENCED_DEBUG_MUST_SURVIVE"), 1);
 
         // A prior no-GC parse must not hide named roots when the same cache
@@ -1315,6 +1325,8 @@ named_merge_root: .asciz "{named}"
             output_ok(&mut command, "cached merge GC transition");
             let current = std::fs::read(&exe).unwrap();
             assert!(contains(&current, named.as_bytes()));
+            assert!(contains(&current, second.as_bytes()));
+            assert!(contains(&current, local.as_bytes()));
             assert_eq!(run(&exe).status.code(), Some(b'A' as i32));
             if gc {
                 assert_eq!(current, fresh_gc);
