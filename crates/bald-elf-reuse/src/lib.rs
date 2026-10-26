@@ -7,6 +7,7 @@ use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
 use std::sync::Arc;
 mod branches;
+mod cheap;
 mod needs;
 mod scope;
 mod state;
@@ -31,17 +32,6 @@ impl Reuse {
         layout: RelocationLayout<'_, '_>,
         relocated: bool,
     ) -> bool {
-        if let Some(ranges) = bald_elf_reuse_sparse::ranges(job, layout) {
-            let object = &layout.files[job.section.file().index()];
-            let Ok(source) = object.section_bytes(job.section.section().index()) else {
-                return false;
-            };
-            let hit =
-                bald_elf_reuse_sparse::replay(&self.session, key, source, destination, &ranges);
-            self.session
-                .account_plans("elf-relocations", usize::from(hit), usize::from(!hit));
-            return hit;
-        }
         let hit = self.session.reuse(key, destination, relocated);
         if relocated {
             let header =
@@ -58,12 +48,14 @@ impl Reuse {
         }
         hit
     }
-    pub fn record(&self, job: &Job, key: [u8; 16], bytes: &[u8], layout: RelocationLayout<'_, '_>) {
-        if let Some(ranges) = bald_elf_reuse_sparse::ranges(job, layout) {
-            self.session.record_ranges(key, bytes, &ranges);
-        } else {
-            self.session.record(key, bytes);
-        }
+    pub fn record(
+        &self,
+        _job: &Job,
+        key: [u8; 16],
+        bytes: &[u8],
+        _layout: RelocationLayout<'_, '_>,
+    ) {
+        self.session.record(key, bytes);
     }
     pub fn key(
         &self,
@@ -86,21 +78,15 @@ impl Reuse {
         if relas.is_empty() && !matches!(output_name, b".init_array" | b".fini_array") {
             return None;
         }
+        // Copying the current source and applying a few absolute words costs
+        // less than proving, looking up and publishing their cached values.
+        if cheap::absolute_data(job, layout) {
+            return None;
+        }
         let mut key = Key::default();
         key.bytes(b"elf-section-transform-v6");
         key.word(layout.arch as u64);
-        if let Some(ranges) = bald_elf_reuse_sparse::ranges(job, layout) {
-            // Replay copies all other bytes from this invocation's source.
-            // Only these input words can affect the cached transformation.
-            key.bytes(b"sparse-absolute-words-v2");
-            key.word(source.len() as u64);
-            key.word(relaxed.len() as u64);
-            for range in ranges {
-                key.byte_pair(source.get(range.clone())?, relaxed.get(range)?);
-            }
-        } else {
-            key.byte_pair(source, relaxed);
-        }
+        key.byte_pair(source, relaxed);
         key.word(job.output.len() as u64);
         key.bytes(object.section_name(header));
         key.bytes(output_name);
