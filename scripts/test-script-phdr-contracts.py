@@ -94,10 +94,11 @@ def cases():
     result = []
     for expr in flags:
         result.append({'family': 'flags', 'label': expr,
-                       'declarations': f'text PT_LOAD FLAGS({expr});'.encode(), 'tags': b':text'})
+                       'declarations': f'text PT_LOAD FLAGS({expr});'.encode(), 'tags': b':text', 'with_memory': expr == '5'})
     for expr in at:
         result.append({'family': 'at', 'label': expr,
-                       'declarations': f'text PT_LOAD FLAGS(5); meta PT_NULL AT({expr}) FLAGS(4);'.encode(), 'tags': b':text :meta'})
+                       'declarations': f'text PT_LOAD FLAGS(5); meta PT_NULL AT({expr}) FLAGS(4);'.encode(), 'tags': b':text :meta',
+                       'with_memory': expr == '0 ? missing : 0x800000'})
     for expr in ['0', '.', 'ADDR(.text)', '0x800000', 'ORIGIN(alias)']:
         result.append({'family': 'load-at', 'label': expr,
                        'declarations': f'text PT_LOAD AT({expr}) FLAGS(5);'.encode(), 'tags': b':text'})
@@ -110,6 +111,7 @@ def cases():
     ]:
         entry = {'family': 'membership', 'label': declarations.decode() + tags.decode(),
                  'declarations': declarations, 'tags': tags}
+        entry['positional_control'] = tags == b':text' and declarations.count(b'text PT_LOAD') <= 2
         if declarations.count(b'text PT_LOAD') == 2:
             entry['edit_declarations'] = declarations + b' text PT_LOAD FLAGS(5);'
         if b'other PT_LOAD' in declarations and tags == b':text':
@@ -117,8 +119,8 @@ def cases():
         result.append(entry)
     for name in [b'text', b'text_\xff', b'text_\xfe', b'text_\xc3', 'text_é'.encode(), 'text_�'.encode()]:
         for quoted_decl, quoted_ref in [(False, False), (False, True), (True, False), (True, True)]:
-            # Raw-byte evidence is for quoted GNU names, the backlog's contract.
-            if any(byte >= 128 for byte in name) and name in [b'text_\xff', b'text_\xfe', b'text_\xc3'] and not (quoted_decl and quoted_ref):
+            # Non-ASCII identities use the backlog's quoted-name contract.
+            if any(byte >= 128 for byte in name) and not (quoted_decl and quoted_ref):
                 continue
             declaration = b'"' + name + b'"' if quoted_decl else name
             reference = b'"' + name + b'"' if quoted_ref else name
@@ -133,9 +135,14 @@ def cases():
     return result
 
 
-def execute(linker, image, script, obj, bits, cache=True):
-    command = [linker, '-m', 'elf_x86_64' if bits == 64 else 'elf_i386',
-               '--build-id=none', '-T', script, obj, '-o', image]
+def execute(linker, image, script, obj, bits, cache=True, route="direct", frontend="gnu", candidate=False):
+    command = [linker, '-m', 'elf_x86_64' if bits == 64 else 'elf_i386', '--build-id=none']
+    if candidate:
+        command += ['--no-fork', '--threads=1']
+    elif frontend == 'lld':
+        command += ['--threads=1']
+    command += [script, obj] if route == 'positional' else ['-T', script, obj]
+    command += ['-o', image]
     record = run(command, cache=cache)
     record['output_exists'] = image.exists()
     if record['status'] == 0:
@@ -154,6 +161,10 @@ def execute(linker, image, script, obj, bits, cache=True):
 
 
 def comparison(reference, candidate):
+    if reference['status'] is None or candidate['status'] is None:
+        return False
+    if reference['status'] < 0 or candidate['status'] < 0:
+        return False
     if (reference['status'] == 0) != (candidate['status'] == 0):
         return False
     if reference['status'] != 0:
@@ -176,6 +187,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
+    (out / 'reproducer.py').write_bytes(Path(__file__).read_bytes())
     binary = args.bald.resolve()
     references = {'gnu': Path('/usr/bin/ld'), 'lld': Path(reference_lld('ld.lld'))}
     candidates = {}
@@ -204,19 +216,22 @@ def main():
         assert compiled['status'] == 0, compiled
         metadata[f'input{bits}'] = {'assembly': assembly, 'compile': compiled, 'object_sha256': digest(obj)}
         for frontend in references:
-            for route in ['direct', 'include']:
-                for order in ['before', 'after']:
+            for route in ['direct', 'include', 'positional']:
+                for order in (['before'] if route == 'positional' else ['before', 'after']):
                     for case in selected:
+                        if route == 'positional' and not case.get('positional_control'):
+                            continue
                         directory = out / f'case-{len(rows):04d}'
                         directory.mkdir(exist_ok=True)
                         script, included = directory / 'layout.ld', directory / 'phdrs.ld'
                         phdrs = b'PHDRS { ' + case['declarations'] + b' }\n'
                         included.write_bytes(phdrs)
-                        directive = phdrs if route == 'direct' else b'INCLUDE "' + os.fsencode(included) + b'"\n'
-                        prefix = (b'ENTRY(_start) chosen = 5;\n'
-                                  b'MEMORY { ROM : ORIGIN = 0x400000, LENGTH = 0x400000\n'
-                                  b'FLASH : ORIGIN = 0x800000, LENGTH = 0x10000 }\n'
-                                  b'REGION_ALIAS("alias", FLASH)\n')
+                        directive = phdrs if route != 'include' else b'INCLUDE "' + os.fsencode(included) + b'"\n'
+                        prefix = b'ENTRY(_start) chosen = 5;\n'
+                        if case.get('with_memory') or b'ORIGIN(' in phdrs or b'LENGTH(' in phdrs:
+                            prefix += (b'MEMORY { ROM (rwx) : ORIGIN = 0x400000, LENGTH = 0x400000\n'
+                                       b'FLASH : ORIGIN = 0x800000, LENGTH = 0x10000 }\n'
+                                       b'REGION_ALIAS("alias", FLASH)\n')
                         row = {'class': bits, 'frontend': frontend, 'route': route, 'order': order,
                                'family': case['family'], 'label': case['label'], 'included_hex': phdrs.hex(), 'states': []}
                         image = directory / 'candidate'
@@ -225,7 +240,7 @@ def main():
                             declarations = case.get('edit_declarations', case['declarations']) if state == 'edit' else case['declarations']
                             phdrs = b'PHDRS { ' + declarations + b' }\n'
                             included.write_bytes(phdrs)
-                            directive = phdrs if route == 'direct' else b'INCLUDE "' + os.fsencode(included) + b'"\n'
+                            directive = phdrs if route != 'include' else b'INCLUDE "' + os.fsencode(included) + b'"\n'
                             extra = (b'.extra ' + hex(vma + 0x1000).encode() + b' : { BYTE(31) } :other'
                                      if state == 'edit' and case.get('extra_on_edit') else b'')
                             layout = b'SECTIONS { .text ' + hex(vma).encode() + b' : { *(.text) } ' + tags + b' ' + extra + b' }\n'
@@ -233,29 +248,37 @@ def main():
                             script.write_bytes(text)
                             reference = directory / 'reference'
                             reference.unlink(missing_ok=True)
-                            ref = execute(references[frontend], reference, script, obj, bits)
+                            ref = execute(references[frontend], reference, script, obj, bits, route=route, frontend=frontend)
                             candidate_tool = references[frontend] if args.self_reference else candidates[frontend]
-                            candidate = execute(candidate_tool, image, script, obj, bits)
+                            candidate = execute(candidate_tool, image, script, obj, bits, route=route, frontend=frontend, candidate=not args.self_reference)
                             fresh = directory / 'fresh'
                             fresh.unlink(missing_ok=True)
                             cache = Path(str(fresh) + '.bald-cache')
                             if cache.exists():
                                 if cache.is_dir(): shutil.rmtree(cache)
                                 else: cache.unlink()
-                            fresh_record = execute(candidate_tool, fresh, script, obj, bits, cache=False)
-                            fresh_matches = ((fresh_record['status'] == 0) == (candidate['status'] == 0) and
+                            fresh_record = execute(candidate_tool, fresh, script, obj, bits, cache=False, route=route, frontend=frontend, candidate=not args.self_reference)
+                            fresh_matches = (fresh_record['status'] is not None and fresh_record['status'] >= 0 and candidate['status'] is not None and
+                                             (fresh_record['status'] == 0) == (candidate['status'] == 0) and
                                              fresh_record.get('sha256') == candidate.get('sha256') and
                                              fresh_record['output_exists'] == candidate['output_exists'])
-                            matches = comparison(ref, candidate) and fresh_matches
+                            positive_control = (case['family'] in ['membership', 'quoted-collision'] or
+                                                (case['family'] == 'names' and (frontend == 'gnu' or '-declFalse' in case['label'])) or
+                                                (case['family'] == 'decoy' and frontend == 'gnu') or
+                                                (case['family'] in ['flags', 'at', 'load-at'] and case['label'] in ['0', '4', '5', '0x800000']))
+                            reference_control_valid = not positive_control or ref['status'] == 0
+                            matches = comparison(ref, candidate) and fresh_matches and reference_control_valid
                             row['states'].append({'state': state, 'script_hex': text.hex(), 'included_hex': phdrs.hex(), 'reference': ref,
                                                   'candidate': candidate, 'fresh': fresh_record,
                                                   'retained_cache_exists': Path(str(image) + '.bald-cache').exists(),
-                                                  'fresh_matches': fresh_matches, 'matches': matches})
+                                                  'fresh_matches': fresh_matches, 'reference_control_valid': reference_control_valid, 'matches': matches})
                         row['matches'] = all(state['matches'] for state in row['states'])
                         rows.append(row)
                         if not row['matches']:
                             print('MISMATCH', len(rows) - 1, bits, frontend, route, order, case['family'], case['label'], flush=True)
-    metadata.update(cases=rows, case_count=len(rows), state_pairs=3 * len(rows), mismatches=sum(not row['matches'] for row in rows))
+    metadata.update(cases=rows, case_count=len(rows), state_pairs=3 * len(rows), mismatches=sum(not row['matches'] for row in rows),
+                    strict_mismatches=sum(not row['matches'] for row in rows if row['route'] != 'positional'),
+                    positional_mismatches=sum(not row['matches'] for row in rows if row['route'] == 'positional'))
     (out / 'results.json').write_text(json.dumps(metadata, indent=2) + '\n')
     print(f"{len(rows)} cases, {3 * len(rows)} reference/candidate state pairs, {metadata['mismatches']} mismatches")
     raise SystemExit(bool(metadata['mismatches']))
