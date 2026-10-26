@@ -157,3 +157,53 @@ fn early_tail_walks_empty_large_descriptions_without_changing_owner() {
     assert_eq!(cursors.tail.value, 0x405010);
     assert_eq!(cursors.tail.owner, Some(large));
 }
+
+#[test]
+fn positional_entry_distinguishes_early_tail_and_leading_command_phases() {
+    use bald_layout_script_state::{DotSections, Event};
+    let binding = super::Binding {
+        value: 0x402008,
+        owner: None,
+    };
+    let cursor = super::DefaultCursor {
+        exec: binding,
+        file: binding,
+        bss: binding,
+        image: binding,
+        tail: super::Binding {
+            value: 0x404008,
+            ..binding
+        },
+    };
+    for (body, expected) in [
+        (".data : { target = .; }", vec![Some(0x404008)]),
+        (
+            "before = .; .data : { target = .; } after = .;",
+            vec![Some(0x402008), Some(0), None],
+        ),
+        (
+            "before = .; .data ALIGN(0x1000) : { target = .; }",
+            vec![Some(0x402008), Some(0)],
+        ),
+        (
+            "before = .; . = 0x500000; .data : { target = .; }",
+            vec![Some(0x402008), Some(0), None],
+        ),
+        (
+            ".data : { target = .; } . = 0x500000;",
+            vec![Some(0x404008), None],
+        ),
+        ("target = .;", vec![Some(0)]),
+    ] {
+        let script = bald_script_parse::parse(&format!("SECTIONS {{ {body} }}"))
+            .unwrap()
+            .sections
+            .unwrap();
+        let mut pending = true;
+        let mut dots = DotSections::default();
+        let actual: Vec<_> = (0..script.commands.len())
+            .map(|index| cursor.enter(Event::Command(index), &script, &mut dots, &mut pending))
+            .collect();
+        assert_eq!(actual, expected, "{body}");
+    }
+}

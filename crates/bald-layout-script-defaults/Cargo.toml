@@ -17,6 +17,7 @@ bald-script-expr = { path = "../bald-script-expr" }
 bald-script-sections = { path = "../bald-script-sections" }
 
 [dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 
 [lints]

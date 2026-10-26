@@ -37,25 +37,32 @@ impl DefaultCursor {
             | bald_layout_script_state::Event::Section(_, Some(index)) => index,
             _ => return None,
         };
-        let explicit = script.commands.iter().any(|command| match command {
-            Command::Assign(assignment) => assignment.is_dot(),
-            Command::Output(output) => output.addr.is_some(),
-            _ => false,
-        });
-        let first = script
+        let has_output = script
             .commands
             .iter()
-            .position(|c| matches!(c, Command::Output(_)));
-        if explicit || first.is_none() {
+            .any(|c| matches!(c, Command::Output(_)));
+        if !has_output {
             *pending = false;
             return Some(0);
         }
         dots.previous = self.tail.owner.map(OutputSectionId::index);
-        if first.is_some_and(|first| index < first) {
+        let first = script
+            .commands
+            .iter()
+            .position(|command| match command {
+                Command::Assign(a) => a.is_dot(),
+                Command::Output(_) => true,
+                _ => false,
+            })
+            .unwrap();
+        if index < first {
             return Some(self.image.value);
         }
         *pending = false;
-        Some(if first == Some(0) { self.tail.value } else { 0 })
+        Some(match &script.commands[first] {
+            Command::Output(output) if first == 0 && output.addr.is_none() => self.tail.value,
+            _ => 0,
+        })
     }
 }
 /// Compute a pass's built-in cursor without extending the shared pass state.
