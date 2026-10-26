@@ -1,5 +1,6 @@
 use bald_script_decls::PhdrDecl;
 use bald_script_expr::{ConstEnv, Expr};
+use bald_script_operators::BinOp;
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result, phdr_type};
 
@@ -71,14 +72,17 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
             match parser.expr()? {
                 Expr::Sym(name) => phdr_type(&name)
                     .ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?,
-                expression => bald_script_expr::eval(
-                    &expression,
-                    &ConstEnv {
-                        lld: false,
-                        max_page_size: 0,
-                        common_page_size: 0,
-                    },
-                )? as u32,
+                mut expression => {
+                    phdr_constant(&mut expression)?;
+                    bald_script_expr::eval(
+                        &expression,
+                        &ConstEnv {
+                            lld: false,
+                            max_page_size: 0,
+                            common_page_size: 0,
+                        },
+                    )? as u32
+                }
             }
         };
         let mut decl = PhdrDecl {
@@ -92,6 +96,80 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
         parse_phdr_options(parser, &mut decl)?;
         acc.phdrs.push(decl);
     }
+}
+
+// Layout-dependent leaves are unavailable at PHDRS parsing time. Represent
+// their failure as an unresolved value so eval keeps GNU short-circuiting.
+fn phdr_value(expression: &Expr) -> Result<u64> {
+    bald_script_expr::eval(
+        expression,
+        &ConstEnv {
+            lld: false,
+            max_page_size: 0,
+            common_page_size: 0,
+        },
+    )
+    .map_err(Into::into)
+}
+fn phdr_constant(expression: &mut Expr) -> Result<()> {
+    match expression {
+        Expr::Dot
+        | Expr::SizeOfHeaders
+        | Expr::Align(None, _)
+        | Expr::Addr(_)
+        | Expr::LoadAddr(_)
+        | Expr::SizeOf(_)
+        | Expr::AlignOf(_)
+        | Expr::Origin(_)
+        | Expr::Length(_)
+        | Expr::DataSegmentAlign(_, _)
+        | Expr::DataSegmentRelroEnd(_, _)
+        | Expr::DataSegmentEnd(_) => *expression = Expr::Sym("nonconstant PHDR type".into()),
+        Expr::Neg(a)
+        | Expr::Not(a)
+        | Expr::LogicalNot(a)
+        | Expr::Absolute(a)
+        | Expr::Log2Ceil(a)
+        | Expr::SegmentStart(_, a)
+        | Expr::Assert(a, _) => phdr_constant(a)?,
+        Expr::Bin(op @ (BinOp::AndAnd | BinOp::OrOr), a, b) => {
+            phdr_constant(a)?;
+            let x = phdr_value(a)?;
+            let skip = matches!(op, BinOp::AndAnd) && x == 0 || matches!(op, BinOp::OrOr) && x != 0;
+            let y = if skip {
+                0
+            } else {
+                phdr_constant(b)?;
+                phdr_value(b)?
+            };
+            *expression = Expr::Num(bald_script_operators::eval(*op, x, y, false)?);
+        }
+        Expr::Bin(_, a, b) | Expr::Max(a, b) | Expr::Min(a, b) | Expr::Align(Some(a), b) => {
+            phdr_constant(a)?;
+            phdr_constant(b)?;
+        }
+        Expr::Cond(c, a, b) => {
+            phdr_constant(c)?;
+            phdr_constant(if phdr_value(c)? != 0 { a } else { b })?;
+        }
+        Expr::Chain(first, rest) => {
+            phdr_constant(first)?;
+            let mut x = phdr_value(first)?;
+            for (op, value) in rest {
+                let skip = *op == BinOp::AndAnd && x == 0 || *op == BinOp::OrOr && x != 0;
+                let y = if skip {
+                    0
+                } else {
+                    phdr_constant(value)?;
+                    phdr_value(value)?
+                };
+                x = bald_script_operators::eval(*op, x, y, false)?;
+            }
+            *expression = Expr::Num(x);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()> {

@@ -76,6 +76,10 @@ fn gnu_phdr_types_accept_expressions_with_script_mode_radix() {
         ("(010 + 0)", 8),
         ("08", 0),
         ("010K", 8192),
+        ("(0 ? . : 1)", 1),
+        ("(1 || .)", 1),
+        ("(0 && .)", 0),
+        ("ALIGN(1,1)", 1),
         ("0x100000001", 1),
         ("-1", u32::MAX),
     ] {
@@ -89,7 +93,18 @@ fn gnu_phdr_types_accept_expressions_with_script_mode_radix() {
             "{expression}"
         );
     }
-    for expression in ["foo", "(foo)", "(1 +)", "(PT_LOAD + 0)", "1 + PT_LOAD"] {
+    for expression in [
+        "foo",
+        "(foo)",
+        "(1 +)",
+        "(PT_LOAD + 0)",
+        "1 + PT_LOAD",
+        ".",
+        "(.)",
+        "SIZEOF_HEADERS",
+        "ALIGN(1)",
+        "ALIGNOF(.absent)",
+    ] {
         assert!(
             parse(&format!("foo = 1; PHDRS {{ text {expression}; }}")).is_err(),
             "{expression}"
@@ -115,4 +130,9 @@ fn output_format_unquoted_commas_follow_frontend_lexing() {
         .is_ok()
     );
     assert!(parse("OUTPUT_FORMAT(elf64-x86-64 , elf64-x86-64 , elf64-x86-64)").is_ok());
+}
+
+#[test]
+fn output_format_skips_noise_before_quoted_names() {
+    assert!(parse("OUTPUT_FORMAT( /* first */ \"elf64-x86-64\", /* second */ \"elf64-x86-64\", \"elf64-x86-64\")").is_ok());
 }
