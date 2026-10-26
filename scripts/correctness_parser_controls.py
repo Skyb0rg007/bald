@@ -1,5 +1,7 @@
 """Valid extra parser controls for the all-open correctness performance suite."""
 import shutil
+import importlib
+from pathlib import Path
 
 
 ALL_OPEN_NAMES = (
@@ -10,6 +12,9 @@ ALL_OPEN_NAMES = (
     'gnu-sort-nested', 'lld-sort-nested',
     'gnu-script-vocabulary', 'lld-script-vocabulary',
     'gnu-nocrossrefs-alias', 'lld-nocrossrefs-alias',
+    'gnu-memory-dense128', 'lld-memory-dense128',
+    'gnu-memory-alias-repeated128', 'lld-memory-alias-repeated128',
+    'gnu-memory-alias-distinct128', 'lld-memory-alias-distinct128',
 )
 
 
@@ -95,4 +100,16 @@ def all_open_controls(root, count, obj, assemble, selected):
         for mode in ['gnu', 'lld']:
             add(f'{mode}-nocrossrefs-alias', mode, script,
                 inputs=[obj, refs_obj], sources=[source])
+    for shape in ['dense128', 'alias-repeated128', 'alias-distinct128']:
+        names = {f'{mode}-memory-{shape}' for mode in ['gnu', 'lld']}
+        if not selected & names:
+            continue
+        provider = importlib.import_module('prepare-memory-performance-shapes')
+        assembly, text = provider.fixture(shape, count, success_exit=23)
+        source, memory_obj = directory / f'{shape}.s', directory / f'{shape}.o'
+        source.write_text(assembly)
+        assemble(source, memory_obj)
+        for mode in ['gnu', 'lld']:
+            add(f'{mode}-memory-{shape}', mode, text, inputs=[memory_obj],
+                sources=[source, Path(provider.__file__)])
     return controls
