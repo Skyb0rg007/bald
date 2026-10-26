@@ -2,6 +2,7 @@
 //! fingerprints. The archive index is deliberately irrelevant: ELF expands
 //! all members and resolves them itself. Thin archives remain separate files.
 
+pub mod resize;
 mod thin;
 
 use bald_input_cache_check::{blob_check, rewritten_blob_check};

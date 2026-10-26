@@ -61,5 +61,16 @@ fn shifted_large_member_views_preserve_native_and_converted_patches() {
         assert!(link(false).contains("null-link"));
         link(true);
         assert_eq!(patched, std::fs::read(dir.join("out")).unwrap());
+        link(false);
+        // Raw member growth without section growth must also remain patchable.
+        let mut padded = std::fs::read(dir.join("selected.o")).unwrap();
+        padded.extend_from_slice(&[0xa5; 17]);
+        std::fs::write(dir.join("selected.o"), padded).unwrap();
+        stage(3 << 20);
+        let log = link(false);
+        assert!(log.contains("patch-link"), "{triple}: {log}");
+        let padded_output = std::fs::read(dir.join("out")).unwrap();
+        link(true);
+        assert_eq!(padded_output, std::fs::read(dir.join("out")).unwrap());
     }
 }
