@@ -335,7 +335,7 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
             && input
                 .unexported
                 .is_none_or(|patterns| !matches_compiled_pattern(bytes, patterns))
-            && (input.mode.is_dylib_like() || input.dylib_weak_exports.contains(bytes.as_ref()))
+            && (input.mode.is_dylib_like() || input.dylib_weak_exports.contains(bytes))
     };
     weak.retain(export_kept);
     weak
