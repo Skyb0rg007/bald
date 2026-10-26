@@ -185,9 +185,7 @@ pub fn plan<'link>(
             .context("relocation refers to a hidden output section")
     };
 
-    // --- Symbol table. Order: null, one STT_SECTION per output section,
-    // named locals, then globals (sh_info = first global).
-    // Keep growth headroom for named symbols after the section-symbol prefix.
+    // Symbol order: null, section symbols, named locals, then globals (sh_info).
     let symbol_capacity = (n_headers + 1)
         .checked_next_power_of_two()
         .context("relocatable section-symbol capacity exceeds usize")?;
@@ -321,9 +319,7 @@ pub fn plan<'link>(
     }
     let mut first_global = symbol_index(syms.len())?;
 
-    // Globals: one entry per merged global. Undefined stays undefined;
-    // Commons stay SHN_COMMON unless -d allocated them in this partial link;
-    // linker-magic names (__start_X, __tls_get_addr) stay undefined too.
+    // Merged globals: keep undefineds and magic names; allocate COMMON only for -d.
     let mut global_map: Vec<u32> = Vec::with_capacity(resolution.globals.len());
     let tls_bytes = if bin.tls_common_sec.is_some() {
         bin.common_offsets
@@ -463,8 +459,7 @@ pub fn plan<'link>(
                     0,
                 )
             }
-            // A symbol the linker script assigned, defined as ld defines
-            // it: an offset into its output section, or absolute.
+            // Script assignment: section offset or absolute.
             Definition::LinkerDefined
                 if let Some(value) =
                     script_symbols.and_then(|symbols| symbols.values.get(g.name).copied()) =>
@@ -503,8 +498,7 @@ pub fn plan<'link>(
                             g.strong_reference().is_some() || !undefined,
                         )
                     });
-                // GNU partial links localize evaluated hidden script definitions,
-                // including PROVIDE_HIDDEN; input hidden globals stay global.
+                // GNU localizes hidden script definitions; input globals stay global.
                 let binding = if !options.lld && g.visibility() == 2 && !undefined {
                     script_locals = true;
                     bald_elf_types::STB_LOCAL
