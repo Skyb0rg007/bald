@@ -11836,6 +11836,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-parse-overlay"
+version = "1.0.0"
+dependencies = [
+ "bald-script-expr",
+ "bald-script-name",
+ "bald-script-operators",
+ "bald-script-parse-expr",
+ "bald-script-parse-state",
+ "bald-script-sections",
+ "bald-script-types",
+]
+
+[[package]]
 name = "bald-script-parse-state"
 version = "1.0.0"
 dependencies = [
@@ -11862,6 +11875,7 @@ dependencies = [
  "bald-script-operators",
  "bald-script-parse-directives",
  "bald-script-parse-expr",
+ "bald-script-parse-overlay",
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-script-text",

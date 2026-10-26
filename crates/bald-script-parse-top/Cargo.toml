@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-parse-overlay = { path = "../bald-script-parse-overlay" }
 bald-script-fill-eval = { path = "../bald-script-fill-eval" }
 bald-script-parse-directives = { path = "../bald-script-parse-directives" }
 bald-script-name = { path = "../bald-script-name" }
