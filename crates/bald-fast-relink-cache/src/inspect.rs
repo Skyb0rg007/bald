@@ -56,9 +56,11 @@ fn read_candidate(
     observed: Option<MetadataIdentity>,
     reads: Reads<'_>,
 ) -> Option<(InputBytes, Option<NoteTime>)> {
-    let (data, time) = InputBytes::read(&check.disk_path, observed, reads.limit, reads.map)?;
-    // Equal thin-archive bytes in another directory can name different
-    // member files. The old manifest only proves the old member paths.
+    // Small private reads avoid mmap and late borrowed-source checks on Darwin.
+    let small = cfg!(target_os = "macos") && observed.map_or(check.size, |id| id.size) <= 16 << 10;
+    let (data, time) =
+        InputBytes::read(&check.disk_path, observed, reads.limit, reads.map && !small)?;
+    // A thin archive moved to another directory names different member paths.
     if check.renamed
         && data.starts_with(b"!<thin>\n")
         && std::path::Path::new(check.path).parent()
@@ -120,15 +122,12 @@ fn inspect_candidate<P>(
     let check = candidate.check;
     let cannot_repair =
         candidate.kind == CandidateKind::SizeChanged || check.chash == UNKNOWN_CONTENT_HASH;
-    // Neither size changes nor unknown digests can prove timestamp repairs.
-    // Once the quota is exhausted, their bytes cannot change the verdict.
     if !can_patch && cannot_repair {
         return Err(FastRelinkMiss::InspectionFilePolicy {
             candidates: candidate_count,
             limit: limit.max_files,
         });
     }
-    // No entry means no ELF patch; an unknown digest cannot prove a repair.
     if limit.requires_patch_entry
         && cannot_repair
         && !loaded.index.contains_key(check.cache_path.as_bytes())
@@ -191,7 +190,9 @@ fn inspect_serial<P>(
             candidate,
             can_patch,
             candidates.len(),
-            None,
+            cfg!(target_os = "macos")
+                .then_some(candidate.observed)
+                .flatten(),
             limit,
             build,
         )?);
@@ -350,7 +351,6 @@ mod tests {
     use super::{FileCheck, InputBytes, Reads, read_candidate};
     use bald_input_name::note_time;
 
-    /// Record each read's own timestamps, which may differ from a later commit.
     #[test]
     fn candidate_reads_prove_their_times() {
         let path = std::env::temp_dir().join(format!(
@@ -392,7 +392,7 @@ mod tests {
                 assert_eq!(time, Some(read_time), "map={map}, size={size}");
                 assert_eq!(
                     matches!(data, InputBytes::Mapped(..)),
-                    map || size > 4 << 20
+                    (map && (!cfg!(target_os = "macos") || size > 16 << 10)) || size > 4 << 20
                 );
                 assert!(read_candidate(&check, None, Reads { limit: 3, ..reads }).is_none());
             }
