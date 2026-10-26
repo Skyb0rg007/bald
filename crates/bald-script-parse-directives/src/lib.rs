@@ -304,7 +304,7 @@ pub fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
     if parser.st.lld {
         while !parser.eat(")") {
-            parser.section_name()?;
+            parser.section_bytes()?;
         }
     } else {
         let name = parser.section_name()?;
