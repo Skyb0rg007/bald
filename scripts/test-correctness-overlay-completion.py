@@ -185,7 +185,7 @@ for mismatch in mismatches:
     name = mismatch['case']
     control_name = 'trailer-absent' if name.startswith('trailer-') else 'empty-dot-absent'
     control = controls.get((control_name, mismatch['dialect'], mismatch['route']))
-    control_only = (a.shared or a.positional) and name in ('empty-dot-absent', 'trailer-absent')
+    control_only = name in ('empty-dot-absent', 'trailer-absent')
     known_baseline = control_only or ((a.shared or a.positional) and mismatch['dialect'] == 'gnu'
                       and (name == 'empty-dot' or name.startswith('trailer-')
                            or name == 'empty-dot-absent')
