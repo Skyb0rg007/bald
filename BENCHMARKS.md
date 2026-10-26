@@ -83,6 +83,11 @@ templates. In particular, their 512-pair controls are not a recommended default.
 
 The article runner uses the canonical suite's captured driver selection
 (`--bald-flavor auto`), and records the selected flavor in each cell.
+It supplies `--no-gc-sections` before the captured response file for every
+arm and reference: captured GC options override that GNU/LLD default.
+Older article rows without an explicit GC option compared Wild's enabled
+default against Bald/Mold's disabled default; keep those policy observations
+separate from matched comparisons.
 For a rival control, set `--control-linker mold` or `--control-linker wild`;
 Wild then receives its `--thread-count` option. Use `--allow-layout-change`
 for rival output layouts, retaining runtime, export, and determinism checks.

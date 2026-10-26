@@ -86,6 +86,7 @@ def main():
     }
     configuration = vars(a) | {
         "runtime_library_dir": [str(path) for path in a.runtime_library_dir],
+        "gc_sections_default": False,
     }
     report = {
         "purpose": "development diagnostic; not scorecard or rival qualification",
@@ -139,7 +140,7 @@ def main():
                         if fs == "ext4":
                             assert_output_space(root)
                         assert_no_compilers()
-                        subprocess.run([str(a.reference.absolute()), "@rsp", "-o", str(reference_output)],
+                        subprocess.run([str(a.reference.absolute()), "--no-gc-sections", "@rsp", "-o", str(reference_output)],
                                        cwd=cwd, env=env, check=True, capture_output=True, timeout=300)
                         assert_no_compilers()
                         exceptions = optional_reference_exports(workload)
@@ -166,8 +167,10 @@ def main():
                             executable = directory / flavor
                             executable.symlink_to(binary)
                             executables[arm] = str(executable)
+                    # Match GNU/LLD's default before replaying captured options.
+                    # An explicit GC option in the response file overrides it.
                     commands = {
-                        k: [v, "@rsp", "-o", str(root / (k + ".out"))]
+                        k: [v, "--no-gc-sections", "@rsp", "-o", str(root / (k + ".out"))]
                         + ([] if a.fork else ["--no-fork"])
                         + ([f"--{'thread-count' if k == 'base' and a.control_linker == 'wild' else 'threads'}={widths[k]}"]
                            if widths[k] else [])
