@@ -1,0 +1,26 @@
+[package]
+name = "bald-elf-partial-policy"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-args-elf = { path = "../bald-args-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-bin-types = { path = "../bald-layout-bin-types" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-reloc = { path = "../bald-reloc" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-sections = { path = "../bald-script-sections" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+
+[lints]
+workspace = true

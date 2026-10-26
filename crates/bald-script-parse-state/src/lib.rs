@@ -72,6 +72,7 @@ impl Acc {
             return Err(error);
         }
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
+        self.script.has_invalid_characters = !st.lex_warnings.is_empty();
         self.script.warnings.append(&mut st.lex_warnings);
         if let Some(entry) = st.entry.take() {
             self.script.entry = Some(entry);
@@ -485,6 +486,10 @@ impl<'a> Parser<'a> {
         self.token(|b| pattern_char(b) || b == b':', "a name")
     }
 
+    /// Borrow the existing filename token; compiled patterns own their storage.
+    pub fn wild_slice(&mut self) -> Result<&'a [u8]> {
+        self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
+    }
     pub fn wild_bytes(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
             .map(Into::into)

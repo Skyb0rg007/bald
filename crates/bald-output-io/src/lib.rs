@@ -40,6 +40,14 @@ struct TransactionState {
     after_publish: Vec<Box<dyn FnOnce() + Send>>,
 }
 
+impl TransactionState {
+    fn require_open(&self) -> Result<()> {
+        if self.status != TransactionStatus::Open {
+            return Err(bald_error::internal("output transaction has ended"));
+        }
+        Ok(())
+    }
+}
 /// Exact output files owned by one link invocation.
 ///
 /// On Unix each output is written at its working file and `publish` renames it into place
@@ -69,18 +77,15 @@ impl OutputTransaction {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
-
     /// This link's staged outputs (see `bald_output_stage::staging`).
     pub fn staging(&self) -> &Staging {
         &self.staging
     }
-
     /// The file to open for the output `path` now: its working file while
     /// this link stages it.
     pub fn resolve<'p>(&self, path: &'p Path) -> std::borrow::Cow<'p, Path> {
         self.staging.resolve(path)
     }
-
     /// See `Staging::reuse_in_place_only_when_unused`.
     pub fn reuse_in_place_only_when_unused(&self) {
         self.staging.reuse_in_place_only_when_unused();
@@ -97,9 +102,12 @@ impl OutputTransaction {
     }
 
     fn ensure_path_untracked(&self, path: &Path) -> Result<()> {
-        if self.state().touched.is_empty() {
+        let state = self.state();
+        state.require_open()?;
+        if state.touched.is_empty() {
             return Ok(());
         }
+        drop(state);
         let key = self.path_key(path)?;
         let state = self.state();
         if state.touched.iter().any(|output| output.key == key) {
@@ -110,12 +118,10 @@ impl OutputTransaction {
         }
         Ok(())
     }
-
     /// Record the exact inode before any output bytes are changed.
     pub fn track_opened(&self, path: &Path, file: &std::fs::File) -> Result<()> {
         self.track(path, None, file)
     }
-
     /// `track_opened` for an output written at `working` until published
     /// (see `bald_output_stage`).
     pub fn track_staged(&self, path: &Path, working: &Path, file: &std::fs::File) -> Result<()> {
@@ -130,11 +136,7 @@ impl OutputTransaction {
             .with_context(|| format!("cannot identify opened output file {}", path.display()))?;
         let key = self.path_key(path)?;
         let mut state = self.state();
-        if state.status != TransactionStatus::Open {
-            return Err(bald_error::internal(
-                "internal error: output opened after its transaction ended",
-            ));
-        }
+        state.require_open()?;
         if let Some(existing) = state.touched.iter().find(|output| output.key == key) {
             if existing.identity != identity {
                 return Err(bald_error::internal(
@@ -151,7 +153,6 @@ impl OutputTransaction {
         });
         Ok(())
     }
-
     /// Drop `path` after a patch that staged it failed: its working file may
     /// be torn, so it is removed, and a full link may then open the path
     /// afresh in this transaction.
@@ -166,12 +167,12 @@ impl OutputTransaction {
         };
         remove_tracked_output(&self.staging, &output)
     }
-
     /// Rename every staged output into place (see `bald_output_stage`). The
     /// previous outputs are kept until commit, as superseded files, so a
     /// rollback can still put them back.
     pub fn publish(&self) -> Result<()> {
         let mut state = self.state();
+        state.require_open()?;
         let TransactionState {
             touched,
             displaced,
@@ -205,14 +206,16 @@ impl OutputTransaction {
         }
         Ok(())
     }
-
     /// Run `record` once every output is in place at its path, after the
     /// next successful `publish`: what it reads (a ctime the rename moves)
-    /// is then what a later link will see. It does not run on rollback.
-    pub fn after_publish(&self, record: impl FnOnce() + Send + 'static) {
-        self.state().after_publish.push(Box::new(record));
+    /// is then what a later link will see. Rollback drops the callback;
+    /// registering or publishing after commit/rollback returns an error.
+    pub fn after_publish(&self, record: impl FnOnce() + Send + 'static) -> Result<()> {
+        let mut state = self.state();
+        state.require_open()?;
+        state.after_publish.push(Box::new(record));
+        Ok(())
     }
-
     /// Publish every tracked output and make it durable from the
     /// transaction's perspective. Superseded inodes remain available for
     /// deferred deletion.
@@ -224,7 +227,6 @@ impl OutputTransaction {
         state.touched.clear();
         Ok(())
     }
-
     /// Remove outputs this link touched and restore any predecessor which was
     /// renamed aside. Identity checks prevent deleting an unrelated file that
     /// replaced the output path concurrently.
@@ -241,6 +243,7 @@ impl OutputTransaction {
                 TransactionStatus::Open => {}
             }
             state.status = TransactionStatus::RolledBack;
+            state.after_publish.clear();
             (
                 std::mem::take(&mut state.touched),
                 std::mem::take(&mut state.displaced),
@@ -288,7 +291,6 @@ impl OutputTransaction {
             bail!("{}", failures.join("; "))
         }
     }
-
     /// The final paths of the outputs this transaction tracks.
     pub fn paths(&self) -> Vec<PathBuf> {
         self.state()
@@ -360,7 +362,6 @@ pub enum OutputMode {
     Regular,
     Executable,
 }
-
 /// Write a fully assembled output through the same ownership protocol as the
 /// mmap writer.
 ///
@@ -377,7 +378,6 @@ pub fn write_file(
 ) -> Result<()> {
     write_file_mode(path, bytes, transaction, mode, true)
 }
-
 /// Write independently of any previous inode, which may still back an input
 /// mapping. Required when image output overlaps readers in PDB generation.
 /// The transaction restores the predecessor if either parallel job fails.
@@ -398,6 +398,7 @@ fn write_file_mode(
     reuse: bool,
 ) -> Result<()> {
     if let Some(mut file) = open_special(path)? {
+        transaction.state().require_open()?;
         return file
             .write_all(bytes)
             .with_context(|| format!("cannot write {}", path.display()));
@@ -433,7 +434,6 @@ fn write_file_mode(
     }
     Ok(())
 }
-
 /// Create a side artifact on a fresh inode owned by this transaction.
 ///
 /// Side outputs are not on the ordinary link's hot path, so preserving their
@@ -442,9 +442,11 @@ pub fn create_artifact(path: &Path, transaction: &OutputTransaction) -> Result<s
     // `-Map=-`, `--why-extract=-` and the like: standard output, as lld
     // (and GNU ld's -Map) read the name.
     if path.as_os_str() == "-" {
+        transaction.state().require_open()?;
         return standard_output();
     }
     if let Some(file) = open_special(path)? {
+        transaction.state().require_open()?;
         return Ok(file);
     }
     let (file, _) = open_output_mode(path, transaction, OutputMode::Regular, false)?;
@@ -497,6 +499,7 @@ pub fn adopt_prepared_artifact(
     ready: bald_output_clone::Ready,
     transaction: &OutputTransaction,
 ) -> Result<std::fs::File> {
+    transaction.state().require_open()?;
     let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
     bald_output_stage::cleanup::forget(ready.path());
     transaction.staging.stage(path, ready.path());

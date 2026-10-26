@@ -2,8 +2,8 @@ use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_operators::BinOp;
 use bald_script_parse_directives::{
-    parse_extern, parse_ld_feature, parse_output_arch, parse_output_format, parse_phdrs,
-    parse_target,
+    parse_extern, parse_ld_feature, parse_no_cross_refs, parse_output_arch, parse_output_format,
+    parse_phdrs, parse_target,
 };
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result};
@@ -386,8 +386,7 @@ impl<'a> TopParser for Parser<'a> {
             }
         }
     }
-    /// `OVERLAY`: several sections that run at one address and are stored
-    /// at consecutive ones.
+    /// `OVERLAY`: one run address, consecutive load addresses.
     fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<()> {
         let group = self.st.next_overlay_id;
         self.st.next_overlay_id += 1;
@@ -407,9 +406,15 @@ impl<'a> TopParser for Parser<'a> {
             }
             let w = self.ident()?;
             match w.as_str() {
-                "AT" => at = Some(self.paren_expr()?),
-                "SUBALIGN" => subalign = Some(self.paren_expr()?),
-                "NOCROSSREFS" => nocrossrefs = true,
+                "AT" if at.is_none() && subalign.is_none() => {
+                    at = Some(self.paren_expr()?);
+                }
+                "SUBALIGN" if !self.st.lld && subalign.is_none() => {
+                    subalign = Some(self.paren_expr()?);
+                }
+                "NOCROSSREFS" if !nocrossrefs && at.is_none() && subalign.is_none() => {
+                    nocrossrefs = true;
+                }
                 other => return Err(format!("OVERLAY: unexpected `{other}`").into()),
             }
         }
@@ -419,31 +424,44 @@ impl<'a> TopParser for Parser<'a> {
             if self.eat("}") {
                 break;
             }
-            if self.eat(";") {
-                continue;
-            }
             if self.pos >= self.src.len() {
                 return Err("unterminated OVERLAY".into());
             }
             let name = self.word_bytes()?;
             let mut sec = self.output_section_body(name)?;
             sec.overlay = Some(group);
-            // lang_enter_overlay: SUBALIGN applies to every member.
             sec.subalign.clone_from(&subalign);
             members.push(sec);
         }
-        if members.is_empty() {
-            return Err("an OVERLAY with no sections in it".into());
+        // Empty GNU groups ignore addresses; LLD still advances dot.
+        if members.is_empty()
+            && self.st.lld
+            && let Some(expr) = addr.clone()
+        {
+            let id = self.st.next_assign_id;
+            self.st.next_assign_id += 1;
+            out.push(Command::Assign(Assign {
+                id: AssignId::from_u32(id),
+                name: ".".into(),
+                expr,
+                provide: false,
+                hidden: false,
+            }));
         }
-        // The group's address and load address belong to its first section;
-        // the rest follow it.
-        members[0].addr = addr;
-        members[0].at = at;
-        // The trailer, `>region AT>region :phdr... =fill`, applies to every
-        // member, as ld's lang_leave_overlay does: the regions to all, the
-        // segments and fill to those that name none of their own.
+        let header_at = at.is_some();
+        if let Some(first) = members.first_mut() {
+            first.addr = addr;
+            first.at = at;
+        }
+        // Group trailers apply to all members, without overriding local PHDRs/fills.
         let mut trailer = OutputSection::default();
         section_trailer(self, &mut trailer)?;
+        if (trailer.lma_region.is_some() && (header_at || self.st.lld))
+            || (self.st.lld && (!trailer.phdrs.is_empty() || trailer.fill.is_some()))
+        {
+            return Err("invalid OVERLAY trailer for this frontend or load address".into());
+        }
+        trailer.region = trailer.region.or_else(|| trailer.lma_region.clone());
         for m in members.iter_mut() {
             m.region.clone_from(&trailer.region);
             m.lma_region.clone_from(&trailer.lma_region);
@@ -455,8 +473,6 @@ impl<'a> TopParser for Parser<'a> {
             }
         }
         let names: Vec<bald_script_name::Name> = members.iter().map(|m| m.name.clone()).collect();
-        // `OVERLAY : NOCROSSREFS` says what an overlay always means: only
-        // one member is resident, so none may reference another.
         if nocrossrefs {
             self.st.no_cross_refs.push(NoCrossRefs {
                 to_only: false,
@@ -466,10 +482,7 @@ impl<'a> TopParser for Parser<'a> {
         for m in members {
             out.push(Command::Output(Box::new(m)));
         }
-        // The symbols ld provides for copying an overlay into place.
-        for name in names {
-            // ld's lang_leave_overlay_section keeps only the name's
-            // alphanumerics and underscores: `.ov.a` gives `__load_start_ova`.
+        for name in names.into_iter().rev().filter(|_| !self.st.lld) {
             let ident: String = name
                 .iter()
                 .copied()
@@ -506,8 +519,7 @@ impl<'a> TopParser for Parser<'a> {
         section_items(self, &sec.name, &mut sec.body, false)
     }
 
-    /// One member of an `OVERLAY`: `name { contents } [:phdr] [=fill]` —
-    /// no address and no colon, since the group decides both.
+    /// One `OVERLAY` member: `name { contents } [:phdr] [=fill]`.
     fn output_section_body(&mut self, name: bald_script_name::Name) -> Result<OutputSection> {
         let mut sec = OutputSection {
             name,
@@ -518,6 +530,9 @@ impl<'a> TopParser for Parser<'a> {
         loop {
             self.skip_ws();
             if self.eat("=") {
+                if self.st.lld {
+                    return Err("LLD OVERLAY members do not accept fill clauses".into());
+                }
                 sec.fill = Some(self.fill_value_for(true)?);
                 continue;
             }
@@ -528,9 +543,10 @@ impl<'a> TopParser for Parser<'a> {
             }
             break;
         }
-        // An OVERLAY member ends the same way an ordinary description does.
         self.skip_ws();
-        self.eat(",");
+        if self.eat(",") && self.st.lld {
+            return Err("LLD OVERLAY members do not accept comma separators".into());
+        }
         Ok(sec)
     }
 
@@ -669,18 +685,38 @@ impl<'a> TopParser for Parser<'a> {
 /// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`,
 /// `=fill`.
 fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
+    // Clauses advance through run region, load region, PHDR list, then fill.
+    let mut phase = 0;
     loop {
         p.skip_ws();
         if p.eat(">") {
+            if phase >= 1 {
+                return Err("duplicate or misplaced output region".into());
+            }
+            phase = 1;
             sec.region = Some(p.word_bytes()?);
         } else if p.eat("=") {
+            if phase >= 4 {
+                return Err("duplicate output fill".into());
+            }
+            phase = 4;
             sec.fill = Some(p.fill_value_for(true)?);
         } else if p.eat(":") {
+            if phase > 3 {
+                return Err("program header after output fill".into());
+            }
+            phase = 3;
             sec.phdrs.push(p.word_bytes()?);
         } else {
             let save = p.pos;
             match p.optional_ident()? {
-                Some(w) if w == "AT" && p.eat(">") => sec.lma_region = Some(p.word_bytes()?),
+                Some(w) if w == "AT" && p.eat(">") => {
+                    if phase >= 2 {
+                        return Err("duplicate or misplaced load region".into());
+                    }
+                    phase = 2;
+                    sec.lma_region = Some(p.word_bytes()?);
+                }
                 _ => {
                     p.pos = save;
                     break;
@@ -732,24 +768,6 @@ fn section_items(
         p.pos = save;
         p.section_body_commands(body)?;
     }
-}
-
-// NOCROSSREFS(.a .b): none of these output sections may reference another.
-// NOCROSSREFS_TO(.to .from...): none of the `from` sections may reference
-// `.to`.
-fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool) -> Result<()> {
-    parser.expect("(")?;
-    let mut sections = Vec::new();
-    while !parser.eat(")") {
-        if !parser.eat(",") {
-            sections.push(parser.word_bytes()?);
-        }
-    }
-    parser.eat(";");
-    acc.script
-        .no_cross_refs
-        .push(NoCrossRefs { to_only, sections });
-    Ok(())
 }
 
 // `INSERT AFTER .data;` / `INSERT BEFORE .text;` adds script sections to the

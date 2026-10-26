@@ -9,6 +9,14 @@ bald_id::define_u32_id! {
     /// Document-order identity of an input-section specification.
     pub struct InputSpecId;
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionOrder {
+    None,
+    Name,
+    Alignment,
+    Priority,
+    Reverse,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKind {
     /// Input order (command line, then section index).
@@ -18,6 +26,7 @@ pub enum SortKind {
     ByName,
     /// `SORT_BY_ALIGNMENT`: strictest alignment first.
     ByAlignment,
+    ByAlignmentWithReverse,
     /// `SORT_BY_INIT_PRIORITY`: by the numeric `.init_array.NNN` priority.
     ByInitPriority,
     /// `SORT_BY_NAME(SORT_BY_ALIGNMENT(...))`: by name, then descending alignment.
@@ -28,6 +37,12 @@ pub enum SortKind {
     ByNameReverse,
     /// `SORT_BY_INIT_PRIORITY(REVERSE(...))`: highest priority number first.
     ByInitPriorityReverse,
+    ByNameReverseThenAlignment,
+    ByAlignmentThenNameReverse,
+    Lld {
+        outer: SectionOrder,
+        inner: Option<SectionOrder>,
+    },
 }
 /// `SORT(*)(...)` and `REVERSE(*)(...)` order files before ordering their sections.
 /// Without one, sections sort across every file at once.
@@ -122,7 +137,6 @@ impl InputSpec {
         }
         self.common = true;
     }
-
     #[inline]
     pub fn matches_common_file(&self, file: Source<'_>) -> bool {
         self.matches_file(file)
@@ -132,16 +146,13 @@ impl InputSpec {
                 .is_none_or(|scope| scope.common_matches(file))
     }
 }
-
 const _: () = assert!(
     std::mem::size_of::<InputSpec>()
         == std::mem::size_of::<FilePattern>() + 3 * std::mem::size_of::<Vec<Pattern>>() + 32
 );
-
 fn file_sensitive_spec(spec: &InputSpec) -> bool {
     !spec.file.is_any() || !spec.exclude.is_empty() || spec.file.scopes().is_some()
 }
-
 fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
     let mut idx = SpecIndex::default();
     let mut sensitive = false;
@@ -181,7 +192,6 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
     idx.finish();
     (idx, sensitive)
 }
-
 /// A command inside an output section's body.
 #[derive(Clone, Debug)]
 pub enum SecCommand {
@@ -194,7 +204,6 @@ pub enum SecCommand {
     /// `FILL(e)`: the pattern padding takes from here on.
     Fill(Fill),
 }
-
 /// One `BYTE`/`SHORT`/`LONG`/`QUAD` command.
 #[derive(Clone, Debug)]
 pub struct DataCommand {
@@ -204,7 +213,6 @@ pub struct DataCommand {
     pub size: u8,
     pub expr: Expr,
 }
-
 /// A fill pattern: the bytes padding is made of. GNU ld takes the width from
 /// how the value was written — `=0x90` is one byte, `=0x90909090` four — and
 /// repeats it, most significant byte first.
@@ -212,7 +220,6 @@ pub struct DataCommand {
 pub struct Fill {
     pub bytes: Vec<u8>,
 }
-
 #[derive(Clone, Debug, Default)]
 pub struct OutputSection {
     pub name: bald_script_name::Name,
@@ -258,7 +265,6 @@ pub struct OutputSection {
     pub special: bool,
     pub body: Vec<SecCommand>,
 }
-
 impl OutputSection {
     /// `.name ALIGN(n) :` only rounds `.` up, so it is an alignment
     /// rather than a placement, and a layout that does not own addresses can
@@ -270,18 +276,15 @@ impl OutputSection {
             _ => None,
         }
     }
-
     /// Does the section ask to start at a particular address?
     pub fn has_fixed_addr(&self) -> bool {
         self.addr.is_some() && self.addr_align().is_none()
     }
-
     /// Both `: ALIGN(n)` and `.name ALIGN(n) :` alignments.
     pub fn alignments(&self) -> impl Iterator<Item = &Expr> {
         self.align.iter().chain(self.addr_align())
     }
 }
-
 #[derive(Clone, Debug)]
 pub enum Command {
     Assign(Assign),
@@ -291,7 +294,6 @@ pub enum Command {
     /// `ASSERT(cond, "message");` between output sections.
     Assert(Expr, bald_script_name::Name),
 }
-
 /// Where the script says an input section goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place<'a> {
@@ -305,7 +307,6 @@ pub enum Place<'a> {
         keep: bool,
     },
 }
-
 impl Sections {
     /// The symbol assignments, when they are all this holds: no output
     /// section, `MEMORY`, `PHDRS` or `.` assignment. GNU ld adds such an
@@ -322,10 +323,19 @@ impl Sections {
             })
             .collect()
     }
-
     /// The files input specs name literally (`crt0.o(.text)`), in script
     /// order. ld loads each when its statement walk reaches the spec, so
     /// one named by a script ahead of it on the command line loads first.
+    pub fn named_files_bytes(&self) -> Vec<&[u8]> {
+        if !self.file_sensitive {
+            return Vec::new();
+        }
+        self.commands
+            .iter()
+            .flat_map(Command::input_specs)
+            .filter_map(|spec| spec.file.named_file_bytes())
+            .collect()
+    }
     pub fn named_files(&self) -> Vec<&str> {
         if !self.file_sensitive {
             return Vec::new();
@@ -336,7 +346,6 @@ impl Sections {
             .collect()
     }
 }
-
 impl Command {
     /// The input descriptions of a `/DISCARD/` or output section, in order.
     pub fn input_specs(&self) -> impl Iterator<Item = &InputSpec> {
@@ -353,14 +362,12 @@ impl Command {
             }))
     }
 }
-
 /// The filter for one command: what its input specs can match.
 fn command_bloom(cmd: &Command) -> u64 {
     (cmd.input_specs())
         .flat_map(|spec| spec.sections.iter())
         .fold(0, |bits, pattern| bits | pattern_bits(pattern))
 }
-
 /// The `SECTIONS` command.
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
@@ -394,9 +401,7 @@ pub struct Sections {
     dropped: std::sync::OnceLock<Box<Vec<bool>>>,
     linker_file: std::sync::OnceLock<Box<(String, Origin)>>,
 }
-
 const SHF_WRITE: u64 = 0x1;
-
 impl Sections {
     #[doc(hidden)]
     pub fn from_parsed(
@@ -441,14 +446,20 @@ impl Sections {
             linker_file: std::sync::OnceLock::new(),
         }
     }
-
-    /// The same commands reordered, as INSERT moves them into a script.
+    /// Reorder commands during argument preparation, before deciding input
+    /// constraints. Existing input selectors must stay unchanged.
+    ///
+    /// Panics after `decide_constraints`: those facts use command indices and
+    /// cannot be interpreted after a reorder without recollecting input facts.
     pub fn replace_commands(&mut self, commands: Vec<Command>) {
+        assert!(
+            self.dropped.get().is_none(),
+            "cannot reorder script commands after deciding constraints"
+        );
         // Reordered, not changed: the bloom and file sensitivity still hold.
         self.index = spec_index(&commands).0;
         self.commands = commands;
     }
-
     /// Which output section an input section belongs to, or None when the
     /// script names nothing that matches it (an orphan, placed by the
     /// linker's own rules).
@@ -466,11 +477,9 @@ impl Sections {
         };
         claimed.or_else(|| self.unclaimed())
     }
-
     pub fn file_sensitive(&self) -> bool {
         self.file_sensitive
     }
-
     pub fn set_linker_file(&self, file: Source<'_>) {
         let _ = self
             .linker_file
@@ -497,7 +506,6 @@ impl Sections {
             place => Some(place),
         }
     }
-
     /// The description whose pattern claims a section, if any.
     #[inline]
     fn claim(&self, file: Source<'_>, section: &[u8], flags: u64) -> Option<Place<'_>> {
@@ -559,7 +567,6 @@ impl Sections {
         }
         None
     }
-
     /// The input spec a candidate names, and its output section description
     /// (None for `/DISCARD/`).
     fn spec_at(&self, at: SpecAt) -> Option<(&InputSpec, Option<&OutputSection>)> {
@@ -572,7 +579,6 @@ impl Sections {
             _ => None,
         }
     }
-
     /// The `ONLY_IF_RO`/`ONLY_IF_RW` descriptions an input section meets,
     /// in document order, before the description that claims it whatever
     /// its flags; None for a section that meets none. Feed every input's
@@ -610,7 +616,6 @@ impl Sections {
         }
         (!met.is_empty()).then_some(met)
     }
-
     /// Keep or drop each `ONLY_IF_RO`/`ONLY_IF_RW` description as ld does,
     /// for the description as a whole: one writable input among those it
     /// would take drops an `ONLY_IF_RO`, and none drops an `ONLY_IF_RW`.
@@ -641,14 +646,12 @@ impl Sections {
         }
         let _ = self.dropped.set(Box::new(dropped));
     }
-
     /// Whether the link dropped this command, an `ONLY_IF_RO`/`ONLY_IF_RW`
     /// description whose inputs did not qualify: ld then acts as though
     /// the script never had it.
     pub fn dropped(&self, command: usize) -> bool {
         self.dropped.get().is_some_and(|dropped| dropped[command])
     }
-
     /// The addresses the command line imposes on the layout.
     pub fn overrides(&self) -> &AddressOverrides {
         &self.overrides
@@ -657,14 +660,12 @@ impl Sections {
     pub fn set_overrides(&mut self, overrides: AddressOverrides) {
         self.overrides = overrides;
     }
-
     /// What happens to a section no description named: nothing, or — under
     /// `--orphan-handling=discard` — the same as `/DISCARD/`.
     #[inline]
     fn unclaimed(&self) -> Option<Place<'_>> {
         self.discard_orphans.then_some(Place::Discard)
     }
-
     /// `LD_FEATURE("SANE_EXPR")`: numbers outside sections are plain
     /// numbers rather than absolute addresses.
     pub fn sane_expr(&self) -> bool {
@@ -682,17 +683,14 @@ impl Sections {
     pub fn set_common_page_size(&mut self, size: u64) {
         self.common_page_size = size;
     }
-
     /// `--orphan-handling=discard`: drop what no description claims.
     pub fn set_discard_orphans(&mut self) {
         self.discard_orphans = true;
     }
-
     /// Default COMMON destination, including unmatched file-selected storage.
     pub fn common_place(&self) -> Option<Place<'_>> {
         self.common_place_for(None)
     }
-
     /// Output filters see zero flags; discard filters are ignored.
     pub fn common_place_for(&self, file: Option<Source<'_>>) -> Option<Place<'_>> {
         if self.default_precedes {
@@ -740,7 +738,6 @@ impl Sections {
             .get()
             .is_some_and(|commands| commands.iter().any(|&dropped| dropped))
     }
-
     /// Nondot assignments at every level in document order.
     fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> {
         self.commands
@@ -758,7 +755,6 @@ impl Sections {
             })
             .filter(|a| !a.is_dot())
     }
-
     /// Script assignments in order, excluding PROVIDEs after a definition of
     /// the same name. Input-definition and reference checks still belong to
     /// resolution. Assignment identities let layout skip exactly these nodes.
@@ -780,7 +776,6 @@ impl Sections {
             unreachable!("assignment belongs to this script")
         })
     }
-
     /// Explicit ABSOLUTE() and expressions independent of places yield SHN_ABS.
     pub fn absolute_symbols(&self) -> Vec<&[u8]> {
         self.effective_assignments()
@@ -788,7 +783,6 @@ impl Sections {
             .map(|a| a.name.as_bytes())
             .collect()
     }
-
     /// Assigned names and PROVIDE/HIDDEN flags, before their values exist.
     pub fn symbols(&self) -> Vec<(&[u8], bool, bool)> {
         self.effective_assignments()

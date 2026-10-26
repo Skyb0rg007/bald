@@ -3,6 +3,7 @@
 import gzip
 import json
 import os
+import shlex
 import stat
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -46,6 +47,18 @@ def captured_flavor(rsp):
         if argument == option or (option.endswith(("=", "-")) and argument.startswith(option))
     })
     return ("ld.lld", evidence) if evidence else ("ld", [])
+
+
+def captured_requires_icf(response):
+    """Follow the capture's effective ICF policy, including later overrides."""
+    mode = None
+    arguments = iter(shlex.split(Path(response).read_text()))
+    for argument in arguments:
+        if argument.startswith("--icf="):
+            mode = argument.partition("=")[2]
+        elif argument == "--icf":
+            mode = next(arguments, None)
+    return mode == "all"
 
 
 def manifest_path(suite):

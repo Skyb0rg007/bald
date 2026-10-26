@@ -1,5 +1,8 @@
 use anyhow::{Context, Result};
 use bald_input_cache_state as cache;
+#[cfg(windows)]
+use bald_input_io::chunks::{READ_CHUNK, read_in_chunks};
+use bald_input_io::read_full;
 use bald_input_name::{NoteTime, changed_recently, note_time};
 use bald_input_storage::LinkStorage;
 #[cfg(target_os = "linux")]
@@ -492,6 +495,42 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         Cow::Borrowed(path)
     };
     let path = &*mapped;
+    if let Some(name) = path.to_str()
+        && let Some(hit) = context
+            .cache_read()
+            .input_snapshots()
+            .and_then(|p| p.read(name, &context.resolve(path)))
+    {
+        if named
+            && context
+                .output
+                .as_ref()
+                .is_some_and(|output| output.is_metadata(&context.resolve(path), &hit.metadata))
+        {
+            return Err(bald_special_output::OutputFile::error(name));
+        }
+        if context.record_dependencies {
+            context.dependencies.record(path);
+        }
+        if context.verbose {
+            eprintln!("bald: attempt to open {} succeeded", path.display());
+        }
+        let time = note_time(&hit.metadata);
+        // Preserve distinct source identities when equal raw values share storage.
+        let data = context
+            .storage()
+            .with_arena(|arena| arena.aligned_copy(hit.data));
+        cache::note_input_with_size(
+            context.cache_recorder(),
+            name,
+            bald_input_note::Bytes::Verified(data, hit.hash),
+            data.len() as u64,
+            time,
+            false,
+            None,
+        );
+        return Ok((data, InputTime { time, racy: false }));
+    }
     let file = File::open(context.resolve(path))
         .with_context(|| format!("cannot open {}", path.display()))?;
     // Reuse cache/large-file metadata; tiny uncached inputs stay stat-free.
@@ -632,41 +671,6 @@ fn transcode_staged<'link>(
         }
         Err(buf) => (buf, None),
     }
-}
-
-/// The piece of a big Windows input one worker reads.
-#[cfg(windows)]
-const READ_CHUNK: usize = 16 << 20;
-
-/// Read a big input in parallel pieces, each through its own handle:
-/// Windows serializes I/O on one synchronous handle, and one thread copies
-/// a few hundred MiB from the file cache far slower than the link's workers
-/// together. A large buffer comes zeroed from the OS for free.
-#[cfg(windows)]
-fn read_in_chunks(root: Option<&Path>, path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
-    use rayon::prelude::*;
-    use std::os::windows::fs::FileExt;
-    let resolved = bald_chroot::resolve(root, path);
-    let mut bytes = vec![0u8; len];
-    bytes.par_chunks_mut(READ_CHUNK).enumerate().try_for_each(
-        |(index, chunk)| -> std::io::Result<()> {
-            let file = File::open(&resolved)?;
-            let start = (index * READ_CHUNK) as u64;
-            let mut done = 0;
-            while done < chunk.len() {
-                match file.seek_read(&mut chunk[done..], start + done as u64)? {
-                    0 => return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
-                    n => done += n,
-                }
-            }
-            Ok(())
-        },
-    )?;
-    // A file that grew while it was read is not the input it was.
-    if File::open(&resolved)?.metadata()?.len() != len as u64 {
-        return Err(std::io::Error::other("input changed size while being read"));
-    }
-    Ok(bytes)
 }
 
 /// The final flag certifies that source-file writes cannot change these bytes.
@@ -822,29 +826,6 @@ fn map_large<'link>(
             .push(mmap);
     }
     Ok(mmap)
-}
-
-/// Read from the start of `file` via pread until `buf` is full or EOF,
-/// returning the byte count. Tolerates short reads.
-fn read_full(file: &File, buf: &mut [u8]) -> std::io::Result<usize> {
-    let mut done = 0usize;
-    while done < buf.len() {
-        #[cfg(unix)]
-        let n = {
-            use std::os::unix::fs::FileExt;
-            file.read_at(&mut buf[done..], done as u64)?
-        };
-        #[cfg(windows)]
-        let n = {
-            use std::os::windows::fs::FileExt;
-            file.seek_read(&mut buf[done..], done as u64)?
-        };
-        if n == 0 {
-            break;
-        }
-        done += n;
-    }
-    Ok(done)
 }
 
 #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]

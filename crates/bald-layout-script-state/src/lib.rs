@@ -9,7 +9,7 @@ use bald_layout_script_types::{
 };
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
-use bald_script_expr::{AssignId, Env};
+use bald_script_expr::{AssignId, Env, SectionRef};
 use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 /// One output section's addresses from the previous convergence pass.
@@ -30,15 +30,13 @@ impl SectionSnapshot {
     }
 }
 const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
-/// What a script measures of sections that hold nothing. GNU ld drops an empty
-/// output section without moving `.`; `ADDR` and `ALIGNOF` read where it was.
+/// GNU empty sections leave dot unchanged; ADDR/ALIGNOF retain their measured positions.
 #[derive(Default)]
 pub struct EmptySections {
     pub next_section: Option<usize>,
     /// Always-made backend sections and their alignments, listed or absent.
     pub made: &'static [(&'static [u8], u64)],
-    /// Listed sections with no output section of their own, by name:
-    /// (address, alignment) where the walk passed them.
+    /// Unemitted listed sections by name: measured (address, alignment).
     pub listed: FxHashMap<Vec<u8>, (u64, u64)>,
     pub load_addresses: FxHashMap<Vec<u8>, u64>,
 }
@@ -49,7 +47,6 @@ impl EmptySections {
             ..Self::default()
         }
     }
-
     /// The always-made sections of `arch` (GNU ld 2.42's x86 backends).
     pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
         match arch {
@@ -94,11 +91,9 @@ pub struct LayoutEnv<'a> {
     pub regions: &'a [Region],
     /// Previous-pass addresses for forward references such as LOADADDR(.data).
     pub prev: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
-    /// Input/linker symbols for expressions such as LONG(_start). Section-relative
-    /// values retain (output section, offset), reflecting each pass's address.
+    /// Script-read input/linker values retain (output section, offset) across passes.
     pub objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
-    /// Where `DATA_SEGMENT_RELRO_END` ended the RELRO region and where
-    /// `DATA_SEGMENT_ALIGN` started the data segment; the last pass's length.
+    /// RELRO end, data segment start, and preceding-pass RELRO length.
     pub relro_end: &'a std::cell::Cell<Option<(u64, u64, u64)>>,
     pub dataseg: &'a std::cell::Cell<Option<(u64, u64)>>,
     pub prev_relro_len: Option<bald_script_relro_types::RelroAdjustment>,
@@ -226,8 +221,7 @@ pub struct Region {
     pub name: bald_script_name::Name,
     pub origin: u64,
     pub length: u64,
-    /// Next free address; the section that does not fit is an error, not an
-    /// overlap discovered at run time.
+    /// Next free address; overflow is a placement error.
     pub cursor: u64,
 }
 /// Resolve a layout pass's MEMORY dependencies.
@@ -330,16 +324,23 @@ impl Env for LayoutEnv<'_> {
             || self.syms.contains_key(name)
             || self.objsyms.contains_key(name)
     }
-    fn symbol_section(&self, name: &[u8]) -> Option<bald_script_expr::SectionRef> {
+    fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
+        self.symbol_provenance(name).0
+    }
+    fn symbol_from_dot(&self, name: &[u8]) -> bool {
+        self.symbol_provenance(name).1
+    }
+    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, bool) {
         let relative = |section: &SymbolSection| match section {
-            SymbolSection::Section(name) => Some(name.clone()),
-            SymbolSection::Absolute | SymbolSection::Dot | SymbolSection::DotIn(_) => None,
+            SymbolSection::Section(name) => (Some(name.clone()), false),
+            SymbolSection::BodyDot(name) => (Some(name.clone()), true),
+            _ => (None, false),
         };
         if let Some((_, section)) = self.body.get(name) {
             return relative(section);
         }
         if self.syms.contains_key(name) {
-            return self.sym_sections.get(name).and_then(relative);
+            return self.sym_sections.get(name).map_or((None, false), relative);
         }
         if self.assignment != Some(name)
             && let Some(section) = self.previous.and_then(|p| p.sections.get(name))
@@ -347,17 +348,21 @@ impl Env for LayoutEnv<'_> {
             return relative(section);
         }
         if let Some(object) = self.objsyms.get(name) {
-            return match object {
+            let section = match object {
                 ObjSym::Abs(_) | ObjSym::DefinedOnly => None,
-                ObjSym::Bound(bound) => (bound.section(self.outsecs))
-                    .map(|sec| bald_script_expr::SectionRef::Output(sec.index() as u32)),
-                ObjSym::Undefined(_) => Some(bald_script_expr::SectionRef::Undefined),
+                ObjSym::Bound(bound) => bound
+                    .section(self.outsecs)
+                    .map(|sec| SectionRef::Output(sec.index() as u32)),
+                ObjSym::Undefined(_) => Some(SectionRef::Undefined),
                 ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } | ObjSym::Output(sec) => {
-                    Some(bald_script_expr::SectionRef::Output(sec.index() as u32))
+                    Some(SectionRef::Output(sec.index() as u32))
                 }
             };
+            return (section, false);
         }
-        self.previous?.sections.get(name).and_then(relative)
+        self.previous
+            .and_then(|p| p.sections.get(name))
+            .map_or((None, false), relative)
     }
     fn sane_expr(&self) -> bool {
         self.sc.sane_expr()
@@ -496,9 +501,7 @@ pub struct ScriptLayoutInputs<'a> {
     pub separate_code: bool,
     /// Raw output does not allocate NOLOAD storage, including MEMORY cursors.
     pub headerless: bool,
-    /// The image has an interpreter, so a PT_PHDR, or the script reads
-    /// SIZEOF_HEADERS: ld then loads the headers, lowering the first LOAD to
-    /// cover them when there is room.
+    /// Interpreter/PT_PHDR or SIZEOF_HEADERS requests loaded headers when they fit.
     pub load_headers: bool,
     /// [`EmptySections::made`] for the target.
     pub always_made: &'static [(&'static [u8], u64)],
@@ -523,10 +526,7 @@ pub struct PassResult {
     /// What replaying the script's section bodies produced this pass.
     pub replayed: Replayed,
     pub regions: Vec<MemoryRegionUsage>,
-    /// ASSERTs that were false this pass. Only the settled pass's verdict
-    /// counts: an earlier one is reading addresses the walk has not finished
-    /// deciding, and the kernel's SRSO alias check is false on every pass but
-    /// the last.
+    /// False ASSERTs; only the settled pass decides (e.g. kernel SRSO alias checks).
     pub assertion_failures: Vec<Vec<u8>>,
 }
 /// The bytes and marks a pass's replay of the script's sections produced.
@@ -840,7 +840,6 @@ impl PassInputs<'_> {
         outputs[index].flags & bald_elf_types::SHF_ALLOC == 0
             && !outputs[index].allocated_script_inputs()
     }
-
     #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
         assignment.provide
@@ -853,7 +852,9 @@ impl PassInputs<'_> {
         outsecs: &[OutputSection],
     ) -> Option<usize> {
         let reference = match section {
-            SymbolSection::Section(reference) | SymbolSection::DotIn(reference) => reference,
+            SymbolSection::Section(reference)
+            | SymbolSection::BodyDot(reference)
+            | SymbolSection::DotIn(reference) => reference,
             _ => return None,
         };
         let index = match reference {
@@ -865,7 +866,6 @@ impl PassInputs<'_> {
         };
         index.filter(|&index| self.stripped_empty_section(index, &outsecs[index]))
     }
-
     pub fn update_output_size(
         &self,
         plan: &ScriptSecPlan,
@@ -883,7 +883,6 @@ impl PassInputs<'_> {
             replay.synthetic_padding,
         );
     }
-
     pub fn empty_backend_orphan(&self, output: &OutputSection) -> bool {
         !self.lld
             && output.size == 0
@@ -895,7 +894,6 @@ impl PassInputs<'_> {
                 .iter()
                 .any(|&(name, _)| name == output.name.as_ref())
     }
-
     pub fn restore_empty_cursor(
         &self,
         section: usize,
@@ -917,7 +915,6 @@ impl PassInputs<'_> {
                             .all(|item| item.assignment_only_or_absent(self.linker_made))
                 })
     }
-
     pub fn empty_predecessor(
         &self,
         section: usize,
@@ -929,7 +926,12 @@ impl PassInputs<'_> {
         previous.filter(|&index| outsecs[index].flags & (SHF_WRITE | SHF_EXECINSTR) == flags)
     }
     pub fn stripped_output(&self, section: usize, output: &OutputSection) -> bool {
-        if self.relocatable {
+        if self.relocatable
+            || self.lld
+                && output.size == 0
+                && bald_layout_script_types::output_description(self.layout.sections, output)
+                    .is_some_and(|description| description.overlay.is_some())
+        {
             return false;
         }
         self.stripped_empty_section(section, output)
@@ -964,6 +966,9 @@ impl PassInputs<'_> {
         else {
             return false;
         };
+        if self.lld && description.overlay.is_some() {
+            return false;
+        }
         if description.body.iter().any(
             |item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot_marker() || self.lld && !a.provide),
         ) {
@@ -979,7 +984,6 @@ impl PassInputs<'_> {
 pub fn is_tbss(section: &OutputSection) -> bool {
     section.flags & bald_elf_types::SHF_TLS != 0 && section.sh_type == bald_elf_types::SHT_NOBITS
 }
-
 impl PassInputs<'_> {
     pub fn gnu_relro_adjusted(&self) -> bool {
         !self.lld

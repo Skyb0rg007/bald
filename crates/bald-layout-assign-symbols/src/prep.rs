@@ -8,6 +8,8 @@ use bald_layout_types::{DynInfo, IPLT_ENTRY_SIZE, IpltSlotId, TlsInfo};
 use bald_resolve_types::{Definition, Resolution};
 
 pub struct GlobalPrep {
+    /// Exact owners selected while synthesizing image/file/BSS/code bounds.
+    pub crossref_bounds: [Option<OutputSectionId>; 4],
     pub image_end: u64,
     pub file_backed_end: u64,
     pub bss_start: u64,
@@ -95,6 +97,7 @@ fn missing_tls_segment(file: &str) -> anyhow::Error {
 }
 
 pub struct GlobalPrepRequest<'a, 'link> {
+    pub crossrefs: bool,
     pub vaddr: u64,
     pub base: u64,
     pub outsecs: &'a [OutputSection],
@@ -121,6 +124,7 @@ pub struct GlobalPrepRequest<'a, 'link> {
 
 pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let GlobalPrepRequest {
+        crossrefs,
         vaddr,
         base,
         outsecs,
@@ -170,6 +174,34 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         .take_while(|s| is_exec(s))
         .last()
         .map_or(base, end_of);
+    let crossref_bounds = if crossrefs {
+        let owner = |section: Option<&&OutputSection>| {
+            section.and_then(|section| {
+                outsecs
+                    .iter()
+                    .position(|candidate| std::ptr::eq(*section, candidate))
+                    .map(OutputSectionId::from_usize_unchecked)
+            })
+        };
+        let file = image.iter().rfind(|s| !s.is_nobits());
+        [
+            owner(image.last()),
+            owner(file),
+            by_name
+                .get(b".bss".as_slice())
+                .copied()
+                .or_else(|| owner(file)),
+            owner(
+                image
+                    .iter()
+                    .skip_while(|s| !is_exec(s))
+                    .take_while(|s| is_exec(s))
+                    .last(),
+            ),
+        ]
+    } else {
+        [None; 4]
+    };
     // riscv64's GP anchor, shared by the two places that need it: the value
     // of `__global_pointer$` itself, and the relaxation pass, which may only
     // turn an absolute access into a gp-relative one when the link really
@@ -284,6 +316,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     };
     let tls_vaddr = tls.map(|t| t.vaddr).unwrap_or(0);
     GlobalPrep {
+        crossref_bounds,
         image_end,
         file_backed_end,
         bss_start,

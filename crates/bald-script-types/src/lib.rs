@@ -70,6 +70,9 @@ pub struct Script {
     /// What the script does that GNU ld warns about, for the caller to
     /// report.
     pub warnings: Vec<String>,
+    /// Invalid lexer characters are warnings in explicit GNU scripts, but
+    /// identify unrecognized input-file formats in assumed positional scripts.
+    pub has_invalid_characters: bool,
 }
 
 impl Script {

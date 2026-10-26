@@ -5,7 +5,7 @@
 //! `.init` and `.fini` are never sorted: each is one function split across
 //! the crt files.
 
-use bald_script_sections::{Command, SecCommand, Sections, SortKind};
+use bald_script_sections::{Command, SecCommand, SectionOrder, Sections, SortKind};
 use bald_symbol_pattern::Pattern;
 
 pub fn apply(sections: &mut Sections, by_alignment: bool) {
@@ -37,6 +37,17 @@ pub fn apply(sections: &mut Sections, by_alignment: bool) {
                 }
                 *kind = match (*kind, by) {
                     (SortKind::None, by) => by,
+                    (SortKind::Lld { outer, inner: None }, _) => SortKind::Lld {
+                        outer,
+                        inner: Some(if by_alignment {
+                            SectionOrder::Alignment
+                        } else {
+                            SectionOrder::Name
+                        }),
+                    },
+                    (SortKind::ByAlignmentWithReverse, SortKind::ByName) => {
+                        SortKind::ByAlignmentThenNameReverse
+                    }
                     (SortKind::ByName, SortKind::ByAlignment) => SortKind::ByNameThenAlignment,
                     (SortKind::ByAlignment, SortKind::ByName) => SortKind::ByAlignmentThenName,
                     (kind, _) => kind,

@@ -802,7 +802,7 @@ fn link_inner(
             output,
             map,
             output_transaction,
-        );
+        )?;
     }
     if let Some(source) = patch {
         let direct = bald_macho_patch::record::direct_positions(

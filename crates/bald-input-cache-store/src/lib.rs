@@ -470,7 +470,8 @@ fn try_persist(
     layout.take(paths_len)?;
     layout.align(align_of::<GsymMeta>())?;
     let archives = bald_elf_archive_patch::ArchiveInputs::new(&notes, &records);
-    let memo = bald_input_cache_types::note_hash::HashMemo::new(&notes, FOREGROUND_HASH_LIMIT);
+    // Large stable inputs can retain a digest; do not rehash them merely to share a stat.
+    let memo = bald_input_cache_types::note_hash::HashMemo::new(&notes, 64 << 10);
     let refresh = stored
         .filter(|_| !incremental && !has_dynsym)
         .and_then(|l| bald_input_cache_refresh::Refresh::new(l, eff_args, symtab_off));
@@ -765,7 +766,16 @@ fn try_persist(
         CacheEntryRecord::seal_at(&mut *buf, i, Some(key_seed))
             .ok_or_else(|| std::io::Error::other("cache entry regions out of bounds"))?;
     }
-    replace_cache_atomically(path, buf)
+    replace_cache_atomically(path, buf)?;
+    if notes.len() >= 64 && read.input_snapshots_enabled() {
+        let _ = bald_input_snapshots::store::publish(
+            path,
+            read.input_snapshots(),
+            &notes,
+            &note_hashes,
+        );
+    }
+    Ok(())
 }
 
 fn cache_temporary_path(path: &Path) -> PathBuf {

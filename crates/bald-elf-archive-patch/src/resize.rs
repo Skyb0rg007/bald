@@ -2,11 +2,18 @@
 use super::Member;
 use bald_input_cache_format::Loaded;
 
-/// A bounded small-object refusal lets the stat sweep stop before scanning
-/// the remaining inputs. Torn reads can only force a correct full link.
+/// A bounded refusal lets the stat sweep stop before scanning the remaining
+/// inputs. Torn reads can only force a correct full link.
 pub fn rejects_small_resize(loaded: &Loaded<'_>, path: &str, disk: &str, size: u64) -> bool {
-    if loaded.incremental || size > 64 << 10 {
+    if loaded.incremental || size > 64 << 20 {
         return false;
+    }
+    if size > 64 << 10 {
+        return bald_input_patch_bytes::InputBytes::map(disk, None, 64 << 20).is_some_and(
+            |(bytes, _)| {
+                bytes.len() as u64 == size && rejects_ordinary_resize(loaded, path, &bytes)
+            },
+        );
     }
     use std::io::Read;
     let mut bytes = Vec::new();
@@ -25,7 +32,7 @@ pub fn rejects_ordinary_resize(loaded: &Loaded<'_>, path: &str, data: &[u8]) -> 
         return bald_input_cache_patch::rejects_ordinary_resize(loaded, path, data);
     }
     if loaded.incremental
-        || data.len() <= 4 << 20
+        || data.len() <= bald_input_patch_bytes::MAP_ABOVE_BYTES
         || !loaded.index.get(path.as_bytes()).is_some_and(|entry| {
             entry.patch.len() <= 4096
                 && entry.patch.starts_with(b"BELFAR\0\x01")

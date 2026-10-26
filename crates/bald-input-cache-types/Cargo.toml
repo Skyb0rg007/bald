@@ -15,5 +15,8 @@ bald-input-note = { path = "../bald-input-note" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 
+[dev-dependencies]
+bald-input-copy-hash = { path = "../bald-input-copy-hash" }
+
 [lints]
 workspace = true

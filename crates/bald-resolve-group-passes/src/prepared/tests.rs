@@ -2,6 +2,7 @@ use crate::{GroupPasses, dense::DensePasses};
 use bald_input_name::NameHashContext;
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_group_growing::{EagerName, GrowingPasses};
 use bald_resolve_scan_order::ScanOrder;
 use std::borrow::Cow;
 
@@ -116,11 +117,7 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
     for root in [None, Some("a"), Some("b")] {
         for length in 0..=symbols.len() {
             let roots: Vec<_> = root.into_iter().map(bald_script_name::Name::from).collect();
-            let eager = vec![(
-                order.read(0),
-                crate::EagerName::hashed(context.keys(), b"c"),
-                2,
-            )];
+            let eager = vec![(order.read(0), EagerName::hashed(context.keys(), b"c"), 2)];
             let mut original = GroupPasses {
                 eager: eager.clone(),
                 ..Default::default()
@@ -170,21 +167,26 @@ fn wrapped_undefined_names_grow_dense_and_prepared_passes() {
     let rename = |name: &[u8]| (name == b"foo").then_some(b"__wrap_foo".as_slice());
     let names = bald_resolve_group_queries::collect(&files, &lazy, keys, &rename);
     let order = ScanOrder::new(&files);
-    let eager = vec![(order.read(0), crate::EagerName::hashed(keys, b"foo"), 2)];
+    let eager = vec![(order.read(0), EagerName::hashed(keys, b"foo"), 2)];
+    let mut growing = GrowingPasses::new(keys, eager.clone(), &[], &lazy);
+
     let mut dense = DensePasses::new(keys, names, eager, &[]);
     let mut prepared = DensePasses::new(
         keys,
         bald_resolve_group_queries::collect(&files, &lazy, keys, &rename),
-        vec![(order.read(0), crate::EagerName::hashed(keys, b"foo"), 2)],
+        vec![(order.read(0), EagerName::hashed(keys, b"foo"), 2)],
         &[],
     );
     prepared.prepare(&files, &rename);
     let visit = order.read(1);
     assert!(dense.allows(visit));
     assert!(prepared.allows(visit));
+    assert!(growing.allows(visit));
     dense.extracted(&lazy, visit, &symbols, &metadata, &[None], &rename);
+    growing.extracted(&lazy, visit, &symbols, &metadata, &[None], &rename);
     prepared.extracted_member(&lazy, (0, visit), &symbols, &metadata, &[None], &rename);
     let rescan = order.next_visit(0, visit);
     assert!(dense.allows(rescan));
     assert!(prepared.allows(rescan));
+    assert!(growing.allows(rescan));
 }

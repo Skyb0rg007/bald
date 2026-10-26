@@ -82,6 +82,30 @@ impl<'link> CacheRead<'link> {
         self.0.and_then(CacheSession::loaded)
     }
 
+    pub fn input_snapshots_enabled(self) -> bool {
+        cfg!(target_os = "linux")
+            && self
+                .0
+                .is_some_and(|s| s.status.copy_hash_enabled.load(Ordering::Relaxed))
+    }
+    pub fn input_snapshots(self) -> Option<&'link bald_input_snapshots::Snapshots<'link>> {
+        let s = self.0?;
+        if !self.input_snapshots_enabled() || s.loaded()?.index.len() < 64 {
+            return None;
+        }
+        s.recording
+            .small_inputs
+            .get_or_init(|| {
+                let loaded = s.loaded()?;
+                bald_input_snapshots::Snapshots::open(
+                    s.cache_path(),
+                    loaded.notes,
+                    loaded.notes_off,
+                )
+            })
+            .as_ref()
+    }
+
     #[inline]
     pub fn output_path(self) -> Option<&'link Path> {
         self.0.map(CacheSession::output_path)
@@ -254,6 +278,7 @@ struct CacheRecording<'link> {
     pending_records: Mutex<PendingRecords<'link>>,
     notes: Mutex<Vec<Note<'link>>>,
     copy_hashes: std::sync::OnceLock<bald_input_copy_hash::Plans<'link>>,
+    small_inputs: std::sync::OnceLock<Option<bald_input_snapshots::Snapshots<'link>>>,
     /// Library-search probes that found nothing. A file appearing at one of
     /// these paths re-routes `-l` resolution, so null relinks recheck them.
     misses: Mutex<Vec<String>>,
@@ -364,6 +389,7 @@ impl<'link> CacheSession<'link> {
                 pending_records: Mutex::new(PendingRecords::default()),
                 notes: Mutex::new(Vec::new()),
                 copy_hashes: std::sync::OnceLock::new(),
+                small_inputs: std::sync::OnceLock::new(),
                 misses: Mutex::new(Vec::new()),
                 output: OutputMetadata::default(),
                 invariant_error: Mutex::new(None),
@@ -459,6 +485,7 @@ pub fn note_input_with_size<'link>(
     content_hash: Option<u64>,
 ) {
     if let Some(session) = cache.0 {
+        let verified = source.verified_hash();
         let (data, stable) = source.parts();
         session.recording.notes.lock_ignoring_poison().push(Note {
             path: path.to_owned(),
@@ -467,12 +494,17 @@ pub fn note_input_with_size<'link>(
             racy,
             data,
             stable,
-            content_hash: bald_input_copy_hash::Digest::new(
-                data,
-                size,
-                racy && !stable,
-                content_hash,
-                session.status.copy_hash_enabled.load(Ordering::Relaxed),
+            content_hash: verified.map_or_else(
+                || {
+                    bald_input_copy_hash::Digest::new(
+                        data,
+                        size,
+                        racy && !stable,
+                        content_hash,
+                        session.status.copy_hash_enabled.load(Ordering::Relaxed),
+                    )
+                },
+                bald_input_copy_hash::Digest::VerifiedRaw,
             ),
         });
     }

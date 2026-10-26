@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-io = { path = "../bald-input-io" }
 bald-input-note = { path = "../bald-input-note" }
 bald-script-text = { path = "../bald-script-text" }
 bald-execution = { path = "../bald-execution" }
@@ -28,6 +29,7 @@ bald-input-be64 = { path = "../bald-input-be64" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 
 [dev-dependencies]
+bald-input-cache-store = { path = "../bald-input-cache-store" }
 bald-env = { path = "../bald-env" }
 
 tempfile.workspace = true

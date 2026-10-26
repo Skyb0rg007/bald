@@ -7,7 +7,6 @@
 //! the input section's placement — and undefined symbols stay undefined for
 //! the final link to resolve. COMDAT groups were already deduplicated, so
 //! the surviving copy is emitted without its SHT_GROUP wrapper.
-
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Ehdr, Ehdr32, Rela, Shdr, Shdr32, Sym32, put_reloc32};
 use bald_elf_types::{
@@ -27,7 +26,6 @@ use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
 use bald_script_sections::Sections;
 use std::path::Path;
-
 fn align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
     let alignment = alignment.max(1);
     if !alignment.is_power_of_two() {
@@ -36,24 +34,20 @@ fn align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
     bald_arithmetic::checked_align_up_pow2(value, alignment)
         .with_context(|| format!("{what} alignment overflows u64"))
 }
-
 fn byte_size(count: usize, width: u64, what: &str) -> Result<u64> {
     u64::try_from(count)
         .ok()
         .and_then(|count| count.checked_mul(width))
         .with_context(|| format!("{what} size overflows u64"))
 }
-
 fn copy_output(out: &mut Image, offset: u64, bytes: &[u8], what: &str) -> Result<()> {
     let range = output_range(out.len(), offset, bytes.len(), what)?;
     out.copy(range, bytes, true);
     Ok(())
 }
-
 fn name_offset(table: &[u8], what: &str) -> Result<u32> {
     u32::try_from(table.len()).with_context(|| format!("{what} offset exceeds u32"))
 }
-
 struct SectionNames {
     table: Vec<u8>,
     contents: Vec<u32>,
@@ -65,7 +59,6 @@ struct SectionNames {
     section_names: u32,
     extended_indices: u32,
 }
-
 struct TableOffsets {
     symbols: u64,
     symbol_size: u64,
@@ -76,7 +69,6 @@ struct TableOffsets {
     section_headers: u64,
     total: u64,
 }
-
 struct OutputLayout {
     names: SectionNames,
     sections: Vec<u64>,
@@ -503,6 +495,7 @@ fn group_flag(plan: &RelPlan) -> u64 {
 }
 
 fn primary_section_headers(
+    lld: bool,
     plan: &RelPlan,
     bin: &Bin<'_>,
     layout: &OutputLayout,
@@ -555,16 +548,17 @@ fn primary_section_headers(
             .sections
             .get(index)
             .context("payload layout is missing an output section")?;
+        let address = if lld { 0 } else { section.addr };
         headers.push(Shdr {
             sh_name: name,
             sh_type: section.sh_type,
             sh_flags: section.flags & group_flag(plan),
-            sh_addr: section.addr,
+            sh_addr: address,
             sh_offset: offset,
             sh_size: section.size,
             sh_link: 0,
             sh_info: 0,
-            sh_addralign: (section.align.max(1) | section.addr).isolate_lowest_one(),
+            sh_addralign: (section.align.max(1) | address).isolate_lowest_one(),
             sh_entsize: section.entsize,
         });
     }
@@ -701,9 +695,10 @@ fn write_section_headers(
     plan: &RelPlan,
     layout: &OutputLayout,
     arch: Arch,
+    lld: bool,
     out: &mut Image,
 ) -> Result<()> {
-    let mut headers = primary_section_headers(plan, bin, layout)?;
+    let mut headers = primary_section_headers(lld, plan, bin, layout)?;
     // SHF_LINK_ORDER (ARM's `.ARM.exidx`, `__patchable_function_entries`)
     // names the section it describes, which is now an output section.
     for (fi, obj) in files.iter().enumerate() {
@@ -887,7 +882,7 @@ pub fn write<'link>(
     bald_output_rel_metadata::write(bin, &layout.sections, note_offsets, arch, &mut output)?;
     write_payload_tables(&plan, &layout, &mut output)?;
     write_elf_header(files, &layout, arch, e_flags, &mut output)?;
-    write_section_headers(files, bin, &plan, &layout, arch, &mut output)?;
+    write_section_headers(files, bin, &plan, &layout, arch, options.lld, &mut output)?;
     if arch.big_endian() {
         swap_tables(bin, &plan, &layout, &mut output)?;
     }

@@ -37,8 +37,8 @@ pub trait ExprParser {
 impl<'a> ExprParser for Parser<'a> {
     fn section_body_command(&mut self) -> Result<SecCommand> {
         let save = self.pos;
-        let raw = self.wild_bytes()?;
-        let w = std::str::from_utf8(&raw).unwrap_or("");
+        let raw = self.wild_slice()?;
+        let w = std::str::from_utf8(raw).unwrap_or("");
         match w {
             "KEEP" if self.src[self.pos - 1] != b'"' => {
                 self.expect("(")?;
@@ -116,8 +116,8 @@ impl<'a> ExprParser for Parser<'a> {
     }
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
         let save = self.pos;
-        let raw = self.wild_bytes()?;
-        match std::str::from_utf8(&raw).unwrap_or("") {
+        let raw = self.wild_slice()?;
+        match std::str::from_utf8(raw).unwrap_or("") {
             // ELF ignores these commands; they must not replace an active FILL.
             "CONSTRUCTORS" | "CREATE_OBJECT_SYMBOLS" if self.src[self.pos - 1] != b'"' => {
                 self.eat(";");
@@ -211,20 +211,32 @@ impl<'a> ExprParser for Parser<'a> {
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
-            let mut w = self.wild_word()?;
-            while matches!(w.as_str(), "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
-                if w == "EXCLUDE_FILE" {
+            let mut quoted = self.peek() == Some(b'"');
+            let mut w = self.wild_slice()?;
+            while matches!(w, b"INPUT_SECTION_FLAGS" | b"EXCLUDE_FILE") {
+                if w == b"EXCLUDE_FILE" {
                     let exclude = self.input_exclusions()?;
-                    spec.exclude.extend(exclude);
+                    if !self.st.lld {
+                        spec.exclude.extend(exclude);
+                    }
                 } else {
                     self.input_flags(&mut spec)?;
                 }
-                w = self.wild_word()?;
+                self.skip_ws();
+                quoted = self.peek() == Some(b'"');
+                w = self.wild_slice()?;
             }
-            if is_sort_keyword(&w) && self.peek() == Some(b'(') {
+            if is_sort_keyword(w) && self.peek() == Some(b'(') {
                 // SORT_BY_NAME(file)(sections): the files are put in order,
                 // and the section order applies within each one.
-                let (chain, names) = sort_group(self, w)?;
+                if self.st.lld {
+                    return Err(format!(
+                        "filename sorting wrappers are unsupported in LLD mode {}",
+                        self.here()
+                    )
+                    .into());
+                }
+                let (chain, names) = sort_group(self, std::str::from_utf8(w).unwrap().to_owned())?;
                 let [(pattern, exclude)] = names.as_slice() else {
                     return Err(format!(
                         "{} around a file name takes exactly one pattern {}",
@@ -233,14 +245,12 @@ impl<'a> ExprParser for Parser<'a> {
                     )
                     .into());
                 };
-                spec.file = FilePattern::parse(
-                    std::str::from_utf8(pattern).map_err(|_| "non-UTF-8 file pattern")?,
-                );
+                spec.file = FilePattern::parse_bytes(pattern);
                 spec.exclude.extend(exclude.iter().cloned());
                 spec.file_sort = file_sort_of(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
             } else {
-                spec.file = FilePattern::parse(&w);
+                spec.file = FilePattern::parse_bytes_for(w, self.st.lld && quoted);
             }
         }
         if !self.eat("(") {
@@ -270,7 +280,7 @@ impl<'a> ExprParser for Parser<'a> {
                 "EXCLUDE_FILE" => exclusions.extend(self.input_exclusions()?),
                 keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
                     let (chain, names) = sort_group(self, w.clone())?;
-                    let kind = section_sort_of(&chain)?;
+                    let kind = section_sort_of(&chain, self.st.lld)?;
                     spec.sort_none |= chain[0] == "SORT_NONE";
                     if kind != SortKind::None {
                         spec.sort = kind;
@@ -293,10 +303,12 @@ impl<'a> ExprParser for Parser<'a> {
                     }
                 }
                 "COMMON" => spec.add_common(std::mem::take(&mut exclusions)),
-                // INPUT_SECTION_FLAGS(SHF_MERGE & !SHF_STRINGS): the
-                // patterns after it match only sections with those flags.
                 "INPUT_SECTION_FLAGS" => {
-                    self.input_flags(&mut spec)?;
+                    return Err(format!(
+                        "INPUT_SECTION_FLAGS must precede the file selector {}",
+                        self.here()
+                    )
+                    .into());
                 }
                 _ => spec.add_section(&w, std::mem::take(&mut exclusions)),
             }
@@ -316,7 +328,11 @@ impl<'a> ExprParser for Parser<'a> {
                 return Ok(exclude);
             }
             if !self.eat(",") {
-                exclude.push(FilePattern::parse(&self.wild_word()?));
+                let quoted = self.peek() == Some(b'"');
+                exclude.push(FilePattern::parse_bytes_for(
+                    self.wild_slice()?,
+                    self.st.lld && quoted,
+                ));
             }
         }
     }
@@ -807,15 +823,15 @@ impl<'a> ExprParser for Parser<'a> {
 }
 
 /// The keywords that wrap patterns to put what they match in order.
-fn is_sort_keyword(word: &str) -> bool {
+fn is_sort_keyword(word: impl AsRef<[u8]>) -> bool {
     matches!(
-        word,
-        "SORT"
-            | "SORT_BY_NAME"
-            | "SORT_BY_ALIGNMENT"
-            | "SORT_BY_INIT_PRIORITY"
-            | "SORT_NONE"
-            | "REVERSE"
+        word.as_ref(),
+        b"SORT"
+            | b"SORT_BY_NAME"
+            | b"SORT_BY_ALIGNMENT"
+            | b"SORT_BY_INIT_PRIORITY"
+            | b"SORT_NONE"
+            | b"REVERSE"
     )
 }
 
@@ -850,7 +866,7 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
             exclude.extend(p.input_exclusions()?);
             continue;
         }
-        if is_sort_keyword(std::str::from_utf8(&word).unwrap_or("")) && p.peek() == Some(b'(') {
+        if is_sort_keyword(&word) && p.peek() == Some(b'(') {
             if !names.is_empty() || !exclude.is_empty() {
                 return Err(format!("`{word}(` after a pattern {}", p.here()).into());
             }
@@ -865,10 +881,34 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
 
 type SortGroup = (Vec<String>, Vec<(Name, Vec<FilePattern>)>);
 
-/// The section order a chain of sort keywords asks for, with GNU ld's
-/// grammar: two levels at most, and REVERSE only around a name or
-/// constructor-priority sort.
-fn section_sort_of(chain: &[String]) -> Result<SortKind> {
+/// GNU folds supported name/alignment/REVERSE chains. LLD applies an
+/// inner stable operation followed by an outer operation, at most two deep.
+fn section_sort_of(chain: &[String], lld: bool) -> Result<SortKind> {
+    use bald_script_sections::SectionOrder;
+    if lld && chain.len() <= 2 {
+        if let [word] = chain {
+            match word.as_str() {
+                "SORT" | "SORT_BY_NAME" => return Ok(SortKind::ByName),
+                "SORT_BY_ALIGNMENT" => return Ok(SortKind::ByAlignment),
+                "SORT_NONE" => return Ok(SortKind::None),
+                _ => {}
+            }
+        }
+        let order = |word: &str| match word {
+            "SORT" | "SORT_BY_NAME" => SectionOrder::Name,
+            "SORT_BY_ALIGNMENT" => SectionOrder::Alignment,
+            "SORT_BY_INIT_PRIORITY" => SectionOrder::Priority,
+            "REVERSE" => SectionOrder::Reverse,
+            _ => SectionOrder::None,
+        };
+        return Ok(SortKind::Lld {
+            outer: order(&chain[0]),
+            inner: chain.get(1).map(|s| order(s)),
+        });
+    }
+    if lld {
+        return Err("section sorts nest at most twice in LLD".into());
+    }
     let key = |word: &str| match word {
         "SORT" | "SORT_BY_NAME" => "name",
         "SORT_BY_ALIGNMENT" => "align",
@@ -878,7 +918,7 @@ fn section_sort_of(chain: &[String]) -> Result<SortKind> {
     };
     let keys: Vec<&str> = chain.iter().map(|w| key(w)).collect();
     Ok(match keys.as_slice() {
-        ["none", ..] => SortKind::None,
+        ["none"] => SortKind::None,
         ["name"] | ["name", "name"] => SortKind::ByName,
         ["align"] | ["align", "align"] => SortKind::ByAlignment,
         ["init"] => SortKind::ByInitPriority,
@@ -887,7 +927,11 @@ fn section_sort_of(chain: &[String]) -> Result<SortKind> {
         ["reverse"] | ["reverse", "name"] | ["name", "reverse"] => SortKind::ByNameReverse,
         ["reverse", "init"] | ["init", "reverse"] => SortKind::ByInitPriorityReverse,
         // ld accepts this and sorts by alignment alone.
-        ["align", "reverse"] => SortKind::ByAlignment,
+        ["align", "reverse"] => SortKind::ByAlignmentWithReverse,
+        ["name", "name", "reverse"] => SortKind::ByNameReverse,
+        ["name", "align", "reverse"] => SortKind::ByNameReverseThenAlignment,
+        ["align", "name", "reverse"] => SortKind::ByAlignmentThenNameReverse,
+        ["align", "align", "reverse"] => SortKind::ByAlignmentWithReverse,
         _ => return Err(format!("`{}(...)` is not a sort ld accepts", chain.join("(")).into()),
     })
 }
