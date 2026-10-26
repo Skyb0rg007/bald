@@ -334,7 +334,13 @@ pub fn prepare_link_expanded<'link>(
             lto,
             layout_prepopulate,
         )?;
-        early::record(args, &mut prepared, &definitions, &provides);
+        early::record(
+            input_context.storage(),
+            args,
+            &mut prepared,
+            &definitions,
+            &provides,
+        );
         return secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
             .and_then(|prepared| resume_output_preparation(prepared, args));
     }
@@ -352,7 +358,13 @@ pub fn prepare_link_expanded<'link>(
         excluded_lto_symbols,
         layout_prepopulate,
     )?;
-    early::record(args, &mut prepared, &definitions, &provides);
+    early::record(
+        input_context.storage(),
+        args,
+        &mut prepared,
+        &definitions,
+        &provides,
+    );
     secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
         .and_then(|prepared| resume_output_preparation(prepared, args))
 }

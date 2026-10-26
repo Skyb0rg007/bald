@@ -324,7 +324,7 @@ pub fn apply(
     ] {
         if !script.default_overrides(name)
             && (provide::explicit(script, name)
-                || provide::user_provided(script, name)
+                || provide::user_provided(script, name, early_defined)
                 || bald_script_early::name_provided(early_defined, name))
         {
             continue;

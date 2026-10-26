@@ -848,7 +848,7 @@ impl PassInputs<'_> {
     #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
         assignment.provide
-            && (self.layout.provided_symbols.is_empty()
+            && (bald_script_early::default_provided(self.layout.early_defined, assignment.id)
                 || !self.layout.provided_symbols.contains(&assignment.id))
     }
     pub fn stripped_reference(

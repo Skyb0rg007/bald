@@ -132,6 +132,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.finish()
     }
     fn handle_event(&mut self, event: Event) -> Result<()> {
+        bald_layout_script_defaults::provide::enter(
+            self.default_cursor.as_ref(),
+            self.inputs,
+            event,
+            &mut self.symbols,
+            &mut self.symbol_sections,
+        );
         let script = self.inputs.layout.sections;
         if let Some(dot) = self
             .default_cursor

@@ -1,8 +1,8 @@
 //! Cold activation of GNU positional PROVIDEs by earlier selected inputs.
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
-use bald_input_script::PositionalProvide;
-use bald_script_early::{Defined, FactKind};
+use bald_input_script::{PositionalProvide, ProvidePhase};
+use bald_script_early::{DefaultPhase, Defined, FactKind};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 fn bound(name: &[u8]) -> bool {
@@ -19,6 +19,7 @@ fn bound(name: &[u8]) -> bool {
     )
 }
 pub(super) fn record(
+    storage: &bald_input_storage::LinkStorage,
     args: &LinkArgs<'_, '_>,
     prepared: &mut PreparedLink<'_>,
     positions: &[PositionalProvide],
@@ -32,11 +33,50 @@ pub(super) fn record(
     else {
         return;
     };
-    if !positions
+    let mut opened = Vec::new();
+    if let Some(order) = &args.elf.script.cli_script_order {
+        for opening in order
+            .gnu_defaults
+            .iter()
+            .filter(|opening| bound(&opening.name))
+        {
+            opened.push(Defined {
+                kind: FactKind::Default {
+                    command: opening.command,
+                    phase: phase(opening.phase),
+                },
+                assignment: None,
+                boundary: 0,
+                name: opening.name.clone(),
+                value: true,
+            });
+        }
+    }
+    for provider in positions
         .iter()
-        .any(|position| bound(&position.name) && position.position != 0)
+        .filter(|provider| bound(&provider.name) && provider.phase == ProvidePhase::AfterDefault)
     {
-        return;
+        let command = script.commands.iter().position(|command| match command {
+            bald_script_sections::Command::Assign(assign) => assign.id == provider.assignment,
+            bald_script_sections::Command::Output(output) => output.body.iter().any(|command| matches!(command, bald_script_sections::SecCommand::Assign(assign) if assign.id == provider.assignment)),
+            _ => false,
+        }).expect("provider has a final command");
+        opened.push(Defined {
+            kind: FactKind::Default {
+                command,
+                phase: DefaultPhase::After,
+            },
+            assignment: Some(provider.assignment),
+            boundary: provider.position,
+            name: provider.name.clone(),
+            value: true,
+        });
+    }
+    if !opened.is_empty() {
+        prepared
+            .early_defined
+            .get_or_insert_with(|| Box::new(Vec::new()))
+            .extend(opened);
     }
     let effective: FxHashSet<_> = script
         .effective_assignments()
@@ -44,20 +84,23 @@ pub(super) fn record(
         .map(|a| a.id)
         .collect();
     let candidates = || {
-        positions
-            .iter()
-            .filter(|position| effective.contains(&position.assignment))
+        positions.iter().filter(|position| {
+            position.phase == ProvidePhase::BeforeDefault
+                && effective.contains(&position.assignment)
+        })
     };
     let boundary = candidates()
         .map(|position| position.position)
         .max()
         .unwrap_or(0);
     if boundary == 0 {
+        sort(prepared);
         return;
     }
     let queries: FxHashSet<&[u8]> = candidates()
         .map(|position| position.name.as_slice())
         .collect();
+    let renames = bald_resolve_types::build_wrap_rename(storage, &args.elf.dynamic.wrap);
     let mut first: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     for (file, &at) in prepared
         .files
@@ -66,7 +109,8 @@ pub(super) fn record(
         .filter(|(_, at)| **at < boundary)
     {
         for (index, symbol) in file.symbols.iter().enumerate().skip(file.first_global) {
-            let name = file.sym_name(symbol);
+            let raw_name = file.sym_name(symbol);
+            let name = renames.get(raw_name).copied().unwrap_or(raw_name);
             if file.sym_shndx(index) == 0 && queries.contains(name) {
                 first
                     .entry(name.to_vec())
@@ -86,12 +130,21 @@ pub(super) fn record(
                 .push(Defined {
                     kind: FactKind::Provide,
                     boundary: position.position,
-                    assignment: position.assignment,
+                    assignment: Some(position.assignment),
                     name: position.name.clone(),
                     value: true,
                 });
         }
     }
+    sort(prepared);
+}
+fn phase(phase: ProvidePhase) -> DefaultPhase {
+    match phase {
+        ProvidePhase::BeforeDefault => DefaultPhase::Before,
+        ProvidePhase::AfterDefault => DefaultPhase::After,
+    }
+}
+fn sort(prepared: &mut PreparedLink<'_>) {
     if let Some(facts) = &mut prepared.early_defined {
         facts.sort_unstable_by(|a, b| {
             a.kind

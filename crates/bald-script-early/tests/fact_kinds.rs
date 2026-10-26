@@ -8,14 +8,14 @@ fn dso_definition_completion_does_not_activate_a_provide_observation() {
         Defined {
             kind: FactKind::Defined,
             boundary: 4,
-            assignment,
+            assignment: Some(assignment),
             name: b"chosen".to_vec(),
             value: false,
         },
         Defined {
             kind: FactKind::Provide,
             boundary: 4,
-            assignment,
+            assignment: Some(assignment),
             name: b"chosen".to_vec(),
             value: false,
         },

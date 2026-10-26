@@ -270,13 +270,19 @@ impl Env for Early<'_> {
 pub enum FactKind {
     Defined,
     Provide,
+    Default { command: usize, phase: DefaultPhase },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DefaultPhase {
+    Before,
+    After,
 }
 /// One typed input observation before an assignment is processed.
 #[derive(Clone, Debug)]
 pub struct Defined {
     pub kind: FactKind,
     pub boundary: usize,
-    pub assignment: bald_script_expr::AssignId,
+    pub assignment: Option<bald_script_expr::AssignId>,
     pub name: Vec<u8>,
     pub value: bool,
 }
@@ -340,7 +346,7 @@ pub fn observe_definitions(
             facts.push(Defined {
                 kind: FactKind::Defined,
                 boundary,
-                assignment: assignment.id,
+                assignment: Some(assignment.id),
                 name,
                 value,
             });
@@ -388,7 +394,7 @@ pub fn input_provided(
 ) -> bool {
     facts.is_some_and(|facts| {
         facts.iter().any(|fact| {
-            fact.kind == FactKind::Provide && fact.assignment == assignment && fact.value
+            fact.kind == FactKind::Provide && fact.assignment == Some(assignment) && fact.value
         })
     })
 }
@@ -398,5 +404,24 @@ pub fn name_provided(facts: Option<&Vec<Defined>>, name: &[u8]) -> bool {
         facts
             .iter()
             .any(|fact| fact.kind == FactKind::Provide && fact.name == name && fact.value)
+    })
+}
+
+/// A deferred script observes a default definition that has already run.
+pub fn default_provided(
+    facts: Option<&Vec<Defined>>,
+    assignment: bald_script_expr::AssignId,
+) -> bool {
+    facts.is_some_and(|facts| {
+        facts.iter().any(|fact| {
+            matches!(
+                fact.kind,
+                FactKind::Default {
+                    phase: DefaultPhase::After,
+                    ..
+                }
+            ) && fact.assignment == Some(assignment)
+                && fact.value
+        })
     })
 }
