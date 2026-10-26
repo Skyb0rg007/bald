@@ -271,6 +271,11 @@ def files(gate):
                 else: selector = style.encode() + b'(' + quoted + b')(.pick)'
                 body = b'.chosen 0x401000 : { ' + selector + b' } .rest : { *(.pick) }'
                 cases.append((style + ':' + pattern.hex(), body, []))
+        for name in names + [b'a?.o', b'a*.o']:
+            pattern = archive + b':' + name if archived else name
+            for style in ['unquoted', 'unquoted-inner-exclude']:
+                selector = pattern + b'(.pick)' if style == 'unquoted' else b'*(EXCLUDE_FILE(' + pattern + b') .pick)'
+                cases.append((style + ':' + pattern.hex(), b'.chosen 0x401000 : { ' + selector + b' } .rest : { *(.pick) }', []))
         for wrapper in ['SORT_BY_ALIGNMENT', 'SORT_BY_INIT_PRIORITY', 'SORT(SORT_BY_NAME', 'SORT_NONE(SORT_NONE']:
             selector = wrapper.encode() + b'("a*.o")' + (b')' if '(' in wrapper else b'') + b'(.pick)'
             cases.append((wrapper, b'.chosen 0x401000 : { ' + selector + b' } .rest : { *(.pick) }', []))
