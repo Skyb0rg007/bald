@@ -68,3 +68,46 @@ fn native_file_tokens_survive_exact_exclusion_and_gnu_file_sort_parsing() {
     };
     assert!(input.file.named_identity().is_some());
 }
+
+#[test]
+fn lld_contiguous_patterns_share_order_and_exclusion_scope() {
+    let get = |text: &str, lld| {
+        let script = parse_linking_for(
+            &format!("SECTIONS {{ .data : {{ {text} }} }}"),
+            None,
+            false,
+            lld,
+        )
+        .unwrap();
+        let Command::Output(mut output) = script.sections.unwrap().commands.remove(0) else {
+            panic!()
+        };
+        let SecCommand::Input(input) = output.body.remove(0) else {
+            panic!()
+        };
+        input
+    };
+    let spec = get(
+        "*(SORT_BY_NAME(.data.b .data.a) REVERSE(.data.c .data.d))",
+        true,
+    );
+    let scope = spec.file.scopes().unwrap();
+    assert_eq!(scope.group(0), 0);
+    assert_eq!(scope.group(1), 0);
+    assert_eq!(scope.group(2), 2);
+    assert_eq!(scope.group(3), 2);
+    for lld in [false, true] {
+        let spec = get("*(EXCLUDE_FILE(input.o) .data.b .data.a)", lld);
+        assert!(!spec.matches("input.o".into(), b".data.b", 3));
+        assert_eq!(spec.matches("input.o".into(), b".data.a", 3), !lld);
+        assert!(
+            parse_linking_for(
+                "SECTIONS { .data : { *(EXCLUDE_FILE(input.o) SORT_BY_NAME(.data.*)) } }",
+                None,
+                false,
+                lld
+            )
+            .is_err()
+        );
+    }
+}

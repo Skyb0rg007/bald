@@ -52,3 +52,49 @@ fn script_input_kinds_keep_utf8_on_the_existing_route() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn exact_native_section_selector_loads_and_retargets_the_native_file() {
+    let dir = std::env::temp_dir().join(format!("bald-selector-native-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let raw = dir.join(OsStr::from_bytes(b"native\xff.o"));
+    let decoy = dir.join("native\u{fffd}.o");
+    std::fs::write(&raw, []).unwrap();
+    std::fs::write(&decoy, []).unwrap();
+    let script = dir.join("selector.ld");
+    std::fs::write(&script, b"SECTIONS { .data : { \"native\xff.o\"(.data) } }").unwrap();
+    for program in ["ld", "ld.lld"] {
+        let options = [
+            "-L",
+            dir.to_str().unwrap(),
+            "-T",
+            script.to_str().unwrap(),
+            "entry.o",
+        ];
+        let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            options.into_iter(),
+            Some(OsStr::new(program)),
+        )
+        .unwrap() else {
+            panic!()
+        };
+        let natives: Vec<_> = args
+            .common
+            .inputs
+            .iter()
+            .filter_map(|input| match &input.kind {
+                InputKind::NativeFile(path) => Some(path),
+                _ => None,
+            })
+            .collect();
+        // GNU loads exact selector names; LLD only selects already-loaded files.
+        if program == "ld" {
+            assert_eq!(natives, [&raw]);
+        } else {
+            assert!(natives.is_empty());
+        }
+        assert!(!args.common.inputs.iter().any(|input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == decoy.to_str().unwrap())));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

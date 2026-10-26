@@ -11829,6 +11829,7 @@ dependencies = [
  "bald-script-name",
  "bald-script-number",
  "bald-script-operators",
+ "bald-script-parse-selectors",
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-script-sort-policy",
@@ -11846,6 +11847,16 @@ dependencies = [
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-script-types",
+]
+
+[[package]]
+name = "bald-script-parse-selectors"
+version = "1.0.0"
+dependencies = [
+ "bald-script-file-match",
+ "bald-script-name",
+ "bald-script-parse-state",
+ "bald-script-sections",
 ]
 
 [[package]]

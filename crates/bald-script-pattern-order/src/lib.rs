@@ -41,7 +41,7 @@ pub fn index(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> Option<usize>
                     .scopes()
                     .is_none_or(|scope| scope.section_matches(*index, source))
         })
-        .map(|(index, _)| index)
+        .map(|(index, _)| spec.file.scopes().map_or(index, |scope| scope.group(index)))
 }
 
 pub fn kind(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> SortKind {

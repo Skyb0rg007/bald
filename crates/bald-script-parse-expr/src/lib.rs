@@ -238,8 +238,15 @@ impl<'a> ExprParser for Parser<'a> {
                 }
                 // SORT_BY_NAME(file)(sections): the files are put in order,
                 // and the section order applies within each one.
-                let (chain, names) = sort_group(self, w.to_owned())?;
-                let [(pattern, exclude)] = names.as_slice() else {
+                let (chain, names) = bald_script_parse_selectors::sort_group(self, w.to_owned())?;
+                let [
+                    bald_script_parse_selectors::SortPattern {
+                        name: pattern,
+                        exclude,
+                        ..
+                    },
+                ] = names.as_slice()
+                else {
                     return Err(format!(
                         "{} around a file name takes exactly one pattern {}",
                         chain[0],
@@ -263,9 +270,15 @@ impl<'a> ExprParser for Parser<'a> {
         }
         // `EXCLUDE_FILE(...)` inside the list applies to the pattern after it.
         let mut exclusions = Vec::new();
+        let mut pending_exclusion = false;
+        let mut plain_start = 0;
         loop {
             self.skip_ws();
             if self.eat(")") {
+                if pending_exclusion {
+                    return Err("EXCLUDE_FILE requires a following section pattern".into());
+                }
+                bald_script_parse_selectors::record_group(&mut spec, &mut plain_start, self.st.lld);
                 break;
             }
             if self.eat(",") {
@@ -274,14 +287,38 @@ impl<'a> ExprParser for Parser<'a> {
             if self.peek() == Some(b'"') {
                 let bytes = self.quoted_bytes()?;
                 let pattern = bald_symbol_pattern::Pattern::parse_bytes(bytes, self.st.lld)?;
-                spec.add_pattern(pattern, std::mem::take(&mut exclusions));
+                spec.add_pattern(
+                    pattern,
+                    bald_script_parse_selectors::take_exclusions(&mut exclusions, self.st.lld),
+                );
+                pending_exclusion = false;
                 continue;
             }
             let w = self.wild_word()?;
             match w.as_str() {
-                "EXCLUDE_FILE" => exclusions.extend(self.input_exclusions()?),
+                "EXCLUDE_FILE" => {
+                    if pending_exclusion {
+                        return Err("EXCLUDE_FILE requires a following section pattern".into());
+                    }
+                    bald_script_parse_selectors::record_group(
+                        &mut spec,
+                        &mut plain_start,
+                        self.st.lld,
+                    );
+                    exclusions = self.input_exclusions()?;
+                    pending_exclusion = true;
+                }
                 keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
-                    let (chain, names) = sort_group(self, w.clone())?;
+                    if pending_exclusion {
+                        return Err("EXCLUDE_FILE must be inside the sorting wrapper".into());
+                    }
+                    bald_script_parse_selectors::record_group(
+                        &mut spec,
+                        &mut plain_start,
+                        self.st.lld,
+                    );
+                    exclusions.clear();
+                    let (chain, names) = bald_script_parse_selectors::sort_group(self, w.clone())?;
                     if !self.st.lld && names.len() != 1 {
                         return Err("GNU section sorting requires exactly one pattern".into());
                     }
@@ -292,7 +329,19 @@ impl<'a> ExprParser for Parser<'a> {
                         self.st.spec_flags[InputSpecId::from_u32(rank).index()].1 = kind;
                     }
                     let outer = std::mem::take(&mut exclusions);
-                    for (name, inner) in names {
+                    for bald_script_parse_selectors::SortPattern {
+                        name,
+                        exclude: inner,
+                        start,
+                    } in names
+                    {
+                        if start {
+                            bald_script_parse_selectors::record_group(
+                                &mut spec,
+                                &mut plain_start,
+                                self.st.lld,
+                            );
+                        }
                         let mut exclusions = outer.clone();
                         exclusions.extend(inner);
                         if name == "COMMON" {
@@ -306,12 +355,29 @@ impl<'a> ExprParser for Parser<'a> {
                                 (kind, chain[0] == "SORT_NONE");
                         }
                     }
+                    bald_script_parse_selectors::record_group(
+                        &mut spec,
+                        &mut plain_start,
+                        self.st.lld,
+                    );
                 }
-                "COMMON" => spec.add_common(std::mem::take(&mut exclusions)),
+                "COMMON" => {
+                    spec.add_common(bald_script_parse_selectors::take_exclusions(
+                        &mut exclusions,
+                        self.st.lld,
+                    ));
+                    pending_exclusion = false;
+                }
                 "INPUT_SECTION_FLAGS" => {
                     return Err("INPUT_SECTION_FLAGS must precede the file selector".into());
                 }
-                _ => spec.add_section(&w, std::mem::take(&mut exclusions)),
+                _ => {
+                    spec.add_section(
+                        &w,
+                        bald_script_parse_selectors::take_exclusions(&mut exclusions, self.st.lld),
+                    );
+                    pending_exclusion = false;
+                }
             }
         }
         spec.common |= spec
@@ -321,17 +387,7 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(spec)
     }
     fn input_exclusions(&mut self) -> Result<Vec<FilePattern>> {
-        self.expect("(")?;
-        let mut exclude = Vec::new();
-        loop {
-            self.skip_ws();
-            if self.eat(")") {
-                return Ok(exclude);
-            }
-            if !self.eat(",") {
-                exclude.push(FilePattern::parse_bytes(&self.wild_bytes()?));
-            }
-        }
+        bald_script_parse_selectors::exclusions(self)
     }
     fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()> {
         self.expect("(")?;
@@ -843,61 +899,6 @@ fn is_sort_keyword(word: &str) -> bool {
             | "REVERSE"
     )
 }
-
-/// `SORT_BY_NAME(REVERSE(a b))`, with the cursor on the `(` after `outer`:
-/// the wrapping keywords, outermost first, and the names inside them, each
-/// with the files an `EXCLUDE_FILE(...)` before it excludes.
-fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
-    let mut chain = vec![outer];
-    p.expect("(")?;
-    let mut depth = 1usize;
-    let mut names = Vec::new();
-    let mut exclude = Vec::new();
-    let mut closed_inner = false;
-    loop {
-        p.skip_ws();
-        if p.eat(")") {
-            depth -= 1;
-            if depth == 0 {
-                if !exclude.is_empty() {
-                    return Err(
-                        format!("EXCLUDE_FILE without a pattern after it {}", p.here()).into(),
-                    );
-                }
-                return Ok((chain, names));
-            }
-            closed_inner = true;
-            continue;
-        }
-        if closed_inner {
-            return Err("patterns after a nested sort are not permitted".into());
-        }
-        if p.eat(",") {
-            continue;
-        }
-        let quoted = p.peek() == Some(b'"');
-        let word = p.word_bytes()?;
-        if !quoted && word == "EXCLUDE_FILE" {
-            exclude.extend(p.input_exclusions()?);
-            continue;
-        }
-        if !quoted
-            && is_sort_keyword(std::str::from_utf8(&word).unwrap_or(""))
-            && p.peek() == Some(b'(')
-        {
-            if !names.is_empty() || !exclude.is_empty() {
-                return Err(format!("`{word}(` after a pattern {}", p.here()).into());
-            }
-            p.expect("(")?;
-            depth += 1;
-            chain.push(std::str::from_utf8(&word).unwrap().to_owned());
-            continue;
-        }
-        names.push((word, std::mem::take(&mut exclude)));
-    }
-}
-
-type SortGroup = (Vec<String>, Vec<(Name, Vec<FilePattern>)>);
 
 /// The bytes `ASCIZ` writes for a string: GNU ld understands `\n`, `\r`,
 /// `\t` and octal bytes (two digits when starting with 4–7); other escapes

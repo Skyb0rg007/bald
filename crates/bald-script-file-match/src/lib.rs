@@ -212,9 +212,20 @@ mod tests {
 pub struct ScopedExclusions {
     sections: Vec<(usize, Vec<FilePattern>)>,
     common: Option<Vec<Vec<FilePattern>>>,
+    groups: Vec<(usize, usize)>,
 }
 
 impl ScopedExclusions {
+    pub fn add_group(&mut self, start: usize, end: usize) {
+        self.groups.push((start, end));
+    }
+    pub fn group(&self, index: usize) -> usize {
+        self.groups
+            .iter()
+            .find(|&&(start, end)| (start..end).contains(&index))
+            .map_or(index, |&(start, _)| start)
+    }
+
     pub fn add_section(&mut self, index: usize, exclusions: Vec<FilePattern>) {
         if !exclusions.is_empty() {
             self.sections.push((index, exclusions));
