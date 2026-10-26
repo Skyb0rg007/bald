@@ -41,6 +41,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--bald', type=Path, required=True)
     ap.add_argument('--output', type=Path, required=True)
+    ap.add_argument('--script-inputs', action='store_true')
     ap.add_argument('--campaign', choices=['bytes', 'sort'], required=True)
     args = ap.parse_args()
     bald = args.bald.resolve()
@@ -71,7 +72,7 @@ def main():
                 else:
                     wrapper = 'SORT_BY_NAME' if form == 'sort' else form
                     selector = wrapper.encode() + b'(' + quoted + b')(.text)'
-                text = b'SECTIONS { . = 0x400000; .chosen : { '+selector+b' } .text : { *(.text) } }\n'
+                text = (b'INPUT(\"' + name + b'\")\n' if args.script_inputs else b'') + b'SECTIONS { . = 0x400000; .chosen : { '+selector+b' } .text : { *(.text) } }\n'
                 for route in ['direct', 'include']:
                     (work / 'body.ld').write_bytes(text)
                     script = text if route == 'direct' else b'INCLUDE body.ld\n'
@@ -83,7 +84,7 @@ def main():
                                               ('reference', ref)]:
                             out = work / 'out'
                             out.unlink(missing_ok=True)
-                            r = run([linker, '-T', 'layout.ld', name, '-e', '_start', '-o', 'out'], work)
+                            r = run([linker, '-T', 'layout.ld', *([] if args.script_inputs else [name]), '-e', '_start', '-o', 'out'], work)
                             r['published'] = out.exists()
                             if r['status'] == 0:
                                 data = out.read_bytes()
@@ -105,7 +106,7 @@ def main():
                   references={str(p): dict(sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest(),
                                            version=run([p, '--version'], Path.cwd()))
                               for p in ['/usr/bin/ld', lld]},
-                  assembly_hex=ASM.hex(), compile=compile_record, rows=rows)
+                  assembly_hex=ASM.hex(), compile=compile_record, input_route='script' if args.script_inputs else 'argv', rows=rows)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2)+'\n')
     print(json.dumps(dict(pairs=len(rows), mismatches=sum(r['acceptance_mismatch'] for r in rows),

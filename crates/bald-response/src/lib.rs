@@ -70,6 +70,7 @@ enum Program {
 #[derive(Default)]
 pub struct Arguments {
     program: Option<Program>,
+    native_argv: bool,
     buffers: Vec<String>,
     decoded: Vec<u8>,
     expanded: Vec<Span>,
@@ -252,7 +253,10 @@ impl Arguments {
     fn push_proc_cmdline(&mut self, data: Vec<u8>) -> Result<Vec<Span>> {
         // Validate the whole buffer once (one SIMD-friendly pass) rather than
         // once per argument. Splitting valid UTF-8 at ASCII NULs preserves it.
-        let text = String::from_utf8(data).map_err(|_| anyhow::anyhow!("non-UTF-8 argument"))?;
+        let text = match String::from_utf8(data) {
+            Ok(text) => text,
+            Err(_) => return self.push_environment_args(),
+        };
         let buffer = self.buffers.len();
         let mut spans = nul_separated_spans(buffer, text.as_bytes());
         if !spans.is_empty() {
@@ -265,13 +269,16 @@ impl Arguments {
     fn push_environment_args(&mut self) -> Result<Vec<Span>> {
         let mut arguments = std::env::args_os();
         self.program = arguments.next().map(Program::Environment);
-        let arguments = arguments
-            .map(|argument| {
-                argument
-                    .into_string()
-                    .map_err(|_| anyhow::anyhow!("non-UTF-8 argument"))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let native: Vec<_> = arguments.collect();
+        let arguments = if native.iter().all(|argument| argument.to_str().is_some()) {
+            native
+                .into_iter()
+                .map(|argument| argument.into_string().unwrap())
+                .collect()
+        } else {
+            self.native_argv = true;
+            bald_native_argv::transport(native).map_err(anyhow::Error::msg)?
+        };
         Ok(self.push_joined(&arguments))
     }
 
@@ -302,7 +309,14 @@ impl Arguments {
 
     /// Response expansion precedes option interpretation, including values and
     /// tokens after `--`. Unreadable `@` spellings remain ordinary arguments.
-    fn expand_all(&mut self, spans: Vec<Span>, response_depth: usize) -> Result<()> {
+    fn expand_all(&mut self, mut spans: Vec<Span>, response_depth: usize) -> Result<()> {
+        if self.native_argv && response_depth != 0 {
+            for span in &mut spans {
+                if let Some(text) = bald_native_argv::escape_response(self.text(*span)) {
+                    *span = self.push_joined(&[text])[0];
+                }
+            }
+        }
         // Copy ordinary runs together, with one capacity check and allocation
         // per run rather than repeated token-array growth on long commands.
         let mut remaining = spans.as_slice();

@@ -12,15 +12,44 @@ pub enum FilePattern {
 
 impl FilePattern {
     pub fn parse(text: &str) -> Self {
-        if text == "*" {
+        Self::parse_text_for(text, false)
+    }
+    pub fn parse_bytes(bytes: &[u8]) -> Self {
+        Self::parse_bytes_for(bytes, false)
+    }
+    /// LLD quoted file patterns remain literal, including wildcard bytes.
+    pub fn parse_bytes_for(bytes: &[u8], literal: bool) -> Self {
+        if !literal && bytes == b"*" {
             return Self::Name(Pattern::Any);
         }
-        match archive_separator(text) {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return Self::parse_text_for(text, literal);
+        }
+        Self::parse_raw(bytes, literal)
+    }
+    fn parse_text_for(text: &str, literal: bool) -> Self {
+        if !literal && text == "*" {
+            return Self::Name(Pattern::Any);
+        }
+        match archive_separator(text.as_bytes()) {
             Some(at) => Self::Archive(Box::new((
-                file_name_pattern(&text[..at]),
-                file_name_pattern(&text[at + 1..]),
+                file_name_pattern_text(&text[..at], literal),
+                file_name_pattern_text(&text[at + 1..], literal),
             ))),
-            None => Self::Name(file_name_pattern(text)),
+            None => Self::Name(file_name_pattern_text(text, literal)),
+        }
+    }
+    #[cold]
+    fn parse_raw(bytes: &[u8], literal: bool) -> Self {
+        if !literal && bytes == b"*" {
+            return Self::Name(Pattern::Any);
+        }
+        match archive_separator(bytes) {
+            Some(at) => Self::Archive(Box::new((
+                file_name_pattern(&bytes[..at], literal),
+                file_name_pattern(&bytes[at + 1..], literal),
+            ))),
+            None => Self::Name(file_name_pattern(bytes, literal)),
         }
     }
 
@@ -40,6 +69,22 @@ impl FilePattern {
         }
     }
 
+    pub fn named_file_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Name(pattern) => pattern.exact_name(),
+            Self::Scoped(scoped) => scoped.0.named_file_bytes(),
+            _ => None,
+        }
+    }
+    pub fn rename_named_file_bytes(&mut self, path: &[u8]) {
+        match self {
+            Self::Name(pattern) if pattern.exact_name().is_some() => {
+                *pattern = Pattern::exact_bytes(path)
+            }
+            Self::Scoped(scoped) => scoped.0.rename_named_file_bytes(path),
+            _ => {}
+        }
+    }
     /// Select the named file by the path its search opened it by.
     pub fn rename_named_file(&mut self, path: &str) {
         match self {
@@ -75,7 +120,13 @@ impl FilePattern {
         if let Self::Scoped(scoped) = self {
             return scoped.0.matches(file);
         }
-        let (archive, member) = file.origin.file_names(file.name);
+        let native = file.origin.native(file.name);
+        let (archive, member) = if let Some(native) = &native {
+            native.parts()
+        } else {
+            let (archive, member) = file.origin.file_names(file.name);
+            (archive.as_bytes(), member.map(str::as_bytes))
+        };
         match self {
             Self::Name(pattern) => {
                 matches_name(pattern, archive)
@@ -101,11 +152,10 @@ impl FilePattern {
 
 // Keep Bald's established filename character classes intact. Outside a class,
 // a backslash does not prevent GNU's archive:member qualification.
-fn archive_separator(text: &str) -> Option<usize> {
-    if !text.contains(':') {
+fn archive_separator(bytes: &[u8]) -> Option<usize> {
+    if !bytes.contains(&b':') {
         return None;
     }
-    let bytes = text.as_bytes();
     let mut at = 0;
     let mut classes = true;
     while at < bytes.len() {
@@ -129,11 +179,14 @@ fn archive_separator(text: &str) -> Option<usize> {
 // Non-wildcard file components use literal spelling; only wildcard components
 // interpret backslash escapes, as GNU's literal loading and selector matching do.
 // An escaped wildcard (`file\?.o`) stays a glob: GNU matches it, never loads it.
-fn file_name_pattern(text: &str) -> Pattern {
+fn file_name_pattern_text(text: &str, literal: bool) -> Pattern {
+    if literal {
+        return Pattern::Exact(text.to_owned());
+    }
     if !text.contains('\\') {
         return Pattern::parse(text);
     }
-    if !text.bytes().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
+    if !text.bytes().any(|b| matches!(b, b'*' | b'?' | b'[')) {
         return Pattern::Exact(text.to_owned());
     }
     match Pattern::parse(text) {
@@ -142,13 +195,36 @@ fn file_name_pattern(text: &str) -> Pattern {
     }
 }
 
+fn file_name_pattern(bytes: &[u8], literal: bool) -> Pattern {
+    if !literal && !bytes.contains(&b'\\') {
+        return Pattern::parse_bytes(bytes, false).expect("GNU file glob accepts byte patterns");
+    }
+    if literal || !bytes.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
+        return Pattern::exact_bytes(bytes);
+    }
+    let pattern = Pattern::parse_bytes(bytes, false).expect("GNU file glob accepts byte patterns");
+    // An escaped wildcard stays a glob, rather than becoming a named input.
+    if pattern.exact_name().is_some() {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => Pattern::Glob(text.to_owned()),
+            Err(_) => Pattern::Raw(Box::new(bald_symbol_pattern::raw::RawPattern {
+                bytes: bytes.to_vec(),
+                exact: false,
+                display: String::from_utf8_lossy(bytes).into_owned(),
+            })),
+        }
+    } else {
+        pattern
+    }
+}
+
 fn is_empty(pattern: &Pattern) -> bool {
-    matches!(pattern, Pattern::Exact(text) if text.is_empty())
+    pattern.exact_name() == Some(b"".as_slice())
 }
 
 #[inline]
-fn matches_name(pattern: &Pattern, name: &str) -> bool {
-    pattern.matches(name.as_bytes())
+fn matches_name(pattern: &Pattern, name: &[u8]) -> bool {
+    pattern.matches(name)
 }
 
 const _: () = assert!(std::mem::size_of::<FilePattern>() == std::mem::size_of::<Pattern>());

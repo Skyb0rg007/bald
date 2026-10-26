@@ -824,6 +824,13 @@ fn expand_path<'link>(
     )?;
     let file_path = path;
     let path = path.name(context.input.storage());
+    if file_path.native() {
+        context.input.storage().note_native_name(
+            path,
+            file_path.as_path().as_os_str().as_encoded_bytes().to_vec(),
+            0,
+        );
+    }
     match detect_kind(data) {
         Kind::Object | Kind::Bitcode if lazy => {
             lazy_object(context.input.storage(), path, data, rank)

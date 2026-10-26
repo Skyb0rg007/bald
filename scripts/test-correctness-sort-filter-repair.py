@@ -45,8 +45,10 @@ def main():
     discovered = work / 'original-sort-matrix'
     command = [sys.executable, Path(__file__).resolve().parent / 'results/correctness-nested-sort-2026-10-26/reproduce.py',
                '--bald', binary, '--lld', lld, '--work', discovered]
-    result = run(command)
-    assert result['status'] == 0, result
+    replay = subprocess.run(list(map(str, command)), cwd=Path(__file__).resolve().parent.parent,
+                            capture_output=True, timeout=180)
+    (work / 'original-sort.log').write_bytes(replay.stdout + replay.stderr)
+    assert replay.returncode == 0, replay.stderr.decode(errors='backslashreplace')
     with gzip.open(discovered / 'matrix.json.gz', 'rt') as stream:
         matrix = json.load(stream)
     assert all(row['classification'] == 'match' for row in matrix['rows']), [
@@ -69,6 +71,10 @@ _start: movzbl head(%rip), %edi; mov $60, %eax; syscall
 .section .data.b,"aw"
 .balign 4
 .byte 4
+.section .data.0,"aw"
+.byte 8
+.section .data.70000,"aw"
+.byte 9
 .section .note.GNU-stack,"",@progbits
 ''')
     for name in ['start', 'more']:
@@ -76,13 +82,19 @@ _start: movzbl head(%rip), %edi; mov $60, %eax; syscall
         assert result['status'] == 0, result
 
     expressions = ['.data.*', 'REVERSE(.data.*)', 'SORT_BY_NAME(.data.*)',
+                   'SORT_BY_INIT_PRIORITY(.data.*)',
+                   'REVERSE(SORT_BY_INIT_PRIORITY(.data.*))',
+                   'SORT_BY_INIT_PRIORITY(REVERSE(.data.*))',
                    'SORT_BY_NAME(REVERSE(.data.*))', 'REVERSE(SORT_BY_NAME(.data.*))',
                    'REVERSE(SORT_BY_ALIGNMENT(.data.*))',
                    'SORT_BY_ALIGNMENT(REVERSE(.data.*))',
                    'SORT_BY_NAME(SORT_BY_INIT_PRIORITY(.data.*))',
                    'SORT_BY_INIT_PRIORITY(SORT_BY_NAME(.data.*))',
                    'SORT_NONE(SORT_BY_NAME(.data.*))',
-                   'SORT_BY_NAME(SORT_BY_ALIGNMENT(REVERSE(.data.*)))']
+                   'SORT_BY_NAME(SORT_BY_ALIGNMENT(REVERSE(.data.*)))',
+                   'SORT_BY_ALIGNMENT(SORT_BY_ALIGNMENT(REVERSE(.data.*)))',
+                   'SORT_BY_NAME(SORT_BY_NAME(REVERSE(.data.*)))',
+                   'SORT_BY_ALIGNMENT(SORT_BY_NAME(REVERSE(.data.*)))']
     base = 'ENTRY(_start) SECTIONS { .text 0x400000 : { *(.text) } .data 0x401000 : { head = .; %s } .rest : { *(.data.*) } }'
 
     for frontend, reference in [('gnu', ['/usr/bin/ld']), ('lld', [str(lld), '-flavor', 'gnu'])]:

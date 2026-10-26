@@ -1,11 +1,9 @@
 use bald_script_operators::{BinOp, ConstantKind};
 use bald_script_relro_types::RelroAdjustment;
 
-/// An expression in a script — addresses, sizes, symbol values.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Num(u64),
-    /// `.`, the location counter.
     Dot,
     Sym(bald_script_name::Name),
     Neg(Box<Expr>),
@@ -17,21 +15,14 @@ pub enum Expr {
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `ALIGN(align)` (against `.`) or `ALIGN(value, align)`.
     Align(Option<Box<Expr>>, Box<Expr>),
-    /// `ADDR(section)`.
     Addr(bald_script_name::Name),
-    /// `LOADADDR(section)`: the load address.
     LoadAddr(bald_script_name::Name),
-    /// `ORIGIN(region)` / `LENGTH(region)`.
     Origin(bald_script_name::Name),
     Length(bald_script_name::Name),
-    /// `SIZEOF(section)`.
     SizeOf(bald_script_name::Name),
-    /// `ALIGNOF(section)`.
     AlignOf(bald_script_name::Name),
     SizeOfHeaders,
-    /// `DEFINED(symbol)`.
     Defined(bald_script_name::Name),
-    /// `CONSTANT(MAXPAGESIZE | COMMONPAGESIZE)`.
     Constant(ConstantKind),
     Max(Box<Expr>, Box<Expr>),
     Min(Box<Expr>, Box<Expr>),
@@ -75,7 +66,6 @@ impl From<String> for SectionRef {
     }
 }
 
-/// What an evaluator needs to answer about the link in progress.
 pub trait Env {
     fn lld(&self) -> bool {
         false
@@ -86,13 +76,11 @@ pub trait Env {
         None
     }
 
-    /// The location counter's current value.
     fn dot(&self) -> u64;
     /// Relocation base of the location counter, if one has been established.
     fn dot_section(&self) -> Option<SectionRef> {
         None
     }
-    /// A symbol's value, if it has one yet.
     fn symbol(&self, name: &[u8]) -> Option<u64>;
     /// The output section a symbol's value is an offset into, or None for an
     /// absolute symbol. What a name means in an expression depends on it:
@@ -100,8 +88,11 @@ pub trait Env {
     fn symbol_section(&self, _name: &[u8]) -> Option<SectionRef> {
         None
     }
-    /// `LD_FEATURE("SANE_EXPR")`: numbers outside sections are plain numbers
-    /// too, not absolute addresses.
+    /// Preserve dot origin through aliases for frontend-specific restrictions.
+    fn symbol_from_dot(&self, _name: &[u8]) -> bool {
+        false
+    }
+    /// LD_FEATURE(SANE_EXPR) treats outside-section numbers as plain numbers.
     fn sane_expr(&self) -> bool {
         false
     }
@@ -109,7 +100,6 @@ pub trait Env {
     fn defined(&self, name: &[u8]) -> bool {
         self.symbol(name).is_some()
     }
-    /// An output section's address and size, if it has been placed.
     fn section(&self, name: &[u8]) -> Option<(u64, u64)>;
     /// Resolve a script name to the section whose relocation base it denotes.
     fn section_identity(&self, name: &[u8]) -> SectionRef {
@@ -128,11 +118,9 @@ pub trait Env {
     fn section_exists(&self, _name: &[u8]) -> bool {
         true
     }
-    /// An output section's load address, if it has been placed.
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.section(name).map(|(addr, _)| addr)
     }
-    /// A memory region's origin and length.
     fn region(&self, _name: &[u8]) -> Option<(u64, u64)> {
         None
     }
@@ -168,7 +156,6 @@ pub trait Env {
     fn defers(&self, _name: &[u8]) -> bool {
         false
     }
-    /// `SIZEOF_HEADERS`.
     fn headers_size(&self) -> u64;
     fn max_page_size(&self) -> u64;
     fn common_page_size(&self) -> u64;
@@ -177,7 +164,6 @@ pub trait Env {
     fn segment_start(&self, _name: &str) -> Option<u64> {
         None
     }
-    /// An output section's alignment, if it has been placed.
     fn section_align(&self, name: &[u8]) -> Option<u64> {
         self.section(name).map(|_| 1)
     }

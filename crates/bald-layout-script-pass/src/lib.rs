@@ -130,6 +130,7 @@ fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
 }
 
 pub struct Assigned {
+    pub warnings: Vec<String>,
     pub plan: Plan,
     pub object_symbols: FxHashMap<Vec<u8>, ObjSym>,
 }
@@ -364,8 +365,9 @@ pub fn assign(
             // (the alternative is moving addresses the script chose). The
             // warning itself is the general RWX-segment one, raised where
             // every path's segments are final.
+            let mut warnings = Vec::new();
             let mut phdrs = if declared.is_some() {
-                Some(declared_phdrs(&DeclaredPhdrInputs {
+                let (headers, messages) = declared_phdrs(&DeclaredPhdrInputs {
                     sections: sc,
                     output_sections: outsecs,
                     order,
@@ -380,7 +382,9 @@ pub fn assign(
                     arch,
                     lld,
                     relro: live_relro.map(|bounds| (bounds.start, bounds.region_end)),
-                })?)
+                })?;
+                warnings = messages;
+                Some(headers)
             } else {
                 None
             };
@@ -412,6 +416,7 @@ pub fn assign(
                     .for_each(|v| *v &= u64::from(u32::MAX));
             }
             return Ok(Assigned {
+                warnings,
                 plan: Plan {
                     segments: pass.segments,
                     phnum,

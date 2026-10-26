@@ -441,7 +441,10 @@ mod tests {
                 "*(SORT_BY_ALIGNMENT(SORT_BY_NAME(.t.*)))",
                 SortKind::ByAlignmentThenName,
             ),
-            ("*(SORT_BY_ALIGNMENT(REVERSE(.t.*)))", SortKind::ByAlignment),
+            (
+                "*(SORT_BY_ALIGNMENT(REVERSE(.t.*)))",
+                SortKind::ByAlignmentWithReverse,
+            ),
         ] {
             assert_eq!(sort(body), (kind, FileSort::None), "{body}");
         }
@@ -745,10 +748,10 @@ mod tests {
         assert_eq!(
             syms,
             [
-                "__load_start_over0",
-                "__load_stop_over0",
                 "__load_start_over1",
-                "__load_stop_over1"
+                "__load_stop_over1",
+                "__load_start_over0",
+                "__load_stop_over0"
             ]
         );
         assert!(sec.symbols().iter().all(|s| s.1), "they are PROVIDEd");

@@ -357,14 +357,20 @@ pub fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 pub fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool) -> Result<()> {
     parser.expect("(")?;
     let mut sections = Vec::new();
-    while !parser.eat(")") {
+    loop {
+        if !parser.st.lld {
+            gnu_crossref_noise(parser);
+        }
+        if parser.eat(")") {
+            break;
+        }
         if parser.st.lld {
             // LLD retains punctuation tokens as names. In particular a leading
             // comma is NOCROSSREFS_TO's destination, not a discarded separator.
             sections.push(if parser.eat(",") {
                 ",".into()
             } else {
-                parser.word_bytes()?
+                lld_crossref_name(parser)?
             });
         } else {
             // GNU's script lexer keeps attached commas in names, but a comma
@@ -372,7 +378,8 @@ pub fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool
             if parser.peek() == Some(b',') {
                 return Err("expected a section name in NOCROSSREFS".into());
             }
-            sections.push(parser.section_bytes()?);
+            sections.push(gnu_crossref_name(parser)?);
+            gnu_crossref_noise(parser);
             if parser.eat(",") && parser.eat(")") {
                 break;
             }
@@ -383,4 +390,82 @@ pub fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool
         .no_cross_refs
         .push(NoCrossRefs { to_only, sections });
     Ok(())
+}
+
+fn gnu_crossref_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'/' | b'.' | b'\\' | b'$' | b'~')
+}
+fn gnu_crossref_name(parser: &mut Parser<'_>) -> Result<bald_script_name::Name> {
+    if parser.peek() == Some(b'"') {
+        return parser.word_bytes();
+    }
+    let start = parser.pos;
+    if !parser
+        .src
+        .get(start)
+        .is_some_and(|&byte| gnu_crossref_start(byte))
+    {
+        return Err("expected a section name in NOCROSSREFS".into());
+    }
+    parser.pos += 1;
+    // SCRIPT-mode NAME takes an attached slash before a star. Thus .text/*
+    // ends the name at .text/; only a comment beginning a token is skipped.
+    while parser.src.get(parser.pos).is_some_and(|&byte| {
+        gnu_crossref_start(byte)
+            || byte.is_ascii_digit()
+            || matches!(byte, b'-' | b'+' | b':' | b'[' | b']' | b',' | b'=')
+    }) {
+        parser.pos += 1;
+    }
+    Ok(parser.src[start..parser.pos].into())
+}
+fn gnu_crossref_noise(parser: &mut Parser<'_>) {
+    while let Some(byte) = parser.peek() {
+        if gnu_crossref_start(byte)
+            || byte.is_ascii_digit()
+            || matches!(
+                byte,
+                b'"' | b','
+                    | b')'
+                    | b'('
+                    | b'{'
+                    | b'}'
+                    | b';'
+                    | b'='
+                    | b':'
+                    | b'+'
+                    | b'-'
+                    | b'!'
+                    | b'>'
+            )
+            || parser.src.get(parser.pos + 1) == Some(&b'=')
+        {
+            break;
+        }
+        parser.st.lex_warnings.push(format!(
+            "ignoring invalid character `{}` in script",
+            char::from(byte)
+        ));
+        parser.pos += 1;
+    }
+}
+
+fn lld_crossref_name(parser: &mut Parser<'_>) -> Result<bald_script_name::Name> {
+    if parser.peek() == Some(b'"') {
+        return parser.word_bytes();
+    }
+    let start = parser.pos;
+    while parser.src.get(parser.pos).is_some_and(|&byte| {
+        !byte.is_ascii_whitespace()
+            && !matches!(
+                byte,
+                b'(' | b')' | b'{' | b'}' | b';' | b',' | b'=' | b':' | b'"'
+            )
+    }) {
+        parser.pos += 1;
+    }
+    if parser.pos == start {
+        return Err("expected a section name in NOCROSSREFS".into());
+    }
+    Ok(parser.src[start..parser.pos].into())
 }

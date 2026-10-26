@@ -128,6 +128,7 @@ pub fn assign_addresses<'link>(
         &mut sections.merge_writes,
     )?;
     let prep = prepare_globals(GlobalPrepRequest {
+        crossrefs: options.sections.no_cross_refs,
         vaddr: symbols.vaddr,
         base: layout.image.base,
         outsecs: &layout.sections.outsecs,
@@ -171,6 +172,8 @@ pub fn assign_addresses<'link>(
                 matches!(
                     section,
                     bald_script_expr::eval::SymbolSection::Section(
+                        bald_script_expr::SectionRef::Undefined
+                    ) | bald_script_expr::eval::SymbolSection::BodyDot(
                         bald_script_expr::SectionRef::Undefined
                     )
                 )
@@ -306,6 +309,7 @@ pub fn assign_addresses<'link>(
         bulk_copy_records(&mut global_records, resolution, &resolve_context, copies);
     }
     drop(resolve_context);
+    resolution.crossref_sections = None;
     // Cross-reference ownership and dynamic symbol ownership share evaluator
     // provenance. LLD deliberately exempts dot-derived assignments from
     // NOCROSSREFS, even though their emitted symbols are section-relative.
@@ -321,7 +325,11 @@ pub fn assign_addresses<'link>(
                 .filter_map(|(name, section)| {
                     let section = match section {
                         SymbolSection::Section(section) => section,
-                        SymbolSection::DotIn(section) if include_dot => section,
+                        SymbolSection::BodyDot(section) | SymbolSection::DotIn(section)
+                            if include_dot =>
+                        {
+                            section
+                        }
                         SymbolSection::Absolute => {
                             let global = resolution.lookup_idx(name)?;
                             return matches!(
@@ -355,6 +363,115 @@ pub fn assign_addresses<'link>(
         let exported = layout.synthetic.dyn_info.is_some().then(|| indices(true));
         resolution.crossref_sections = crossrefs.filter(|map| !map.is_empty()).map(Box::new);
         resolution.script_sections = exported.filter(|map| !map.is_empty()).map(Box::new);
+    }
+
+    if options.sections.no_cross_refs {
+        let mut owners = resolution.crossref_sections.take().unwrap_or_default();
+        // COMMON has a real allocation owner, including TLS COMMON. A boundary
+        // marker belongs to the output section whose exact name requested it.
+        for &(global, _) in &symbols.common_offsets {
+            let symbol = &resolution.globals[global.index()];
+            if !matches!(symbol.def, Definition::Common { .. }) {
+                continue;
+            }
+            let section = if symbol.tls & bald_resolve_types::TLS_COMMON != 0 {
+                symbols.tls_common_sec
+            } else {
+                symbols.common_sec
+            };
+            if let Some(section) = section {
+                owners.insert(global, section.index() as u32);
+            }
+        }
+        for (index, global) in resolution.globals.iter().enumerate() {
+            if !matches!(global.def, Definition::LinkerDefined)
+                || symbols.script_syms.contains_key(global.name)
+            {
+                continue;
+            }
+            let name = match global.name {
+                b"__init_array_start" | b"__init_array_end" => Some(b".init_array".as_slice()),
+                b"__fini_array_start" | b"__fini_array_end" => Some(b".fini_array".as_slice()),
+                b"__preinit_array_start" | b"__preinit_array_end" => {
+                    Some(b".preinit_array".as_slice())
+                }
+                b"_DYNAMIC" => Some(b".dynamic".as_slice()),
+                _ => global
+                    .name
+                    .strip_prefix(b"__start_")
+                    .or_else(|| global.name.strip_prefix(b"__stop_")),
+            };
+            let section = match global.name {
+                b"_end" | b"end" => prep.crossref_bounds[0],
+                b"_edata" | b"edata" => prep.crossref_bounds[1],
+                b"__bss_start" => prep.crossref_bounds[2],
+                b"etext" | b"_etext" | b"__etext" => prep.crossref_bounds[3],
+                b"__ehdr_start" | b"__executable_start" if !options.sections.lld => layout
+                    .sections
+                    .order
+                    .iter()
+                    .find(|s| {
+                        layout.sections.outsecs[s.index()].flags & bald_elf_types::SHF_ALLOC != 0
+                    })
+                    .copied(),
+                b"_TLS_MODULE_BASE_" if !options.sections.lld => layout
+                    .sections
+                    .order
+                    .iter()
+                    .find(|s| {
+                        layout.sections.outsecs[s.index()].flags & bald_elf_types::SHF_TLS != 0
+                    })
+                    .copied(),
+                b"_GLOBAL_OFFSET_TABLE_" => layout
+                    .synthetic
+                    .dyn_info
+                    .as_ref()
+                    .and_then(|d| {
+                        d.layout
+                            .plt
+                            .entries()
+                            .map(|p| p.got)
+                            .or(d.layout.plt.reserved())
+                    })
+                    .filter(|_| {
+                        matches!(
+                            options.sections.arch,
+                            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+                        )
+                    })
+                    .or_else(|| {
+                        matches!(
+                            options.sections.arch,
+                            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+                        )
+                        .then(|| symbols.by_name.get(b".got.plt".as_slice()).copied())
+                        .flatten()
+                    })
+                    .or(layout.synthetic.got_sec),
+                _ => name.and_then(|name| symbols.by_name.get(name)).copied(),
+            };
+            if let Some(section) = section {
+                owners.insert(
+                    bald_input_types::GlobalId::from_usize_unchecked(index),
+                    section.index() as u32,
+                );
+            }
+        }
+        // Command-line aliases are already ordered target before user.
+        for &(alias, target) in &resolution.linker_aliases {
+            if symbols.script_syms.contains_key(alias) {
+                continue;
+            }
+            if let Some(section) = resolution
+                .lookup_idx(target)
+                .and_then(|target| owners.get(&target))
+                .copied()
+                && let Some(alias) = resolution.lookup_idx(alias)
+            {
+                owners.insert(alias, section);
+            }
+        }
+        resolution.crossref_sections = (!owners.is_empty()).then_some(owners);
     }
 
     if let Some(copies) = bulk_copies {
@@ -659,6 +776,7 @@ fn moved_from_removed_sections(
     use bald_script_expr::eval::SymbolSection;
     for (name, section) in &mut symbols.script_sym_sections {
         let (SymbolSection::Section(SectionRef::Name(removed))
+        | SymbolSection::BodyDot(SectionRef::Name(removed))
         | SymbolSection::DotIn(SectionRef::Name(removed))) = section
         else {
             continue;
@@ -674,7 +792,10 @@ fn moved_from_removed_sections(
             removed.as_bytes(),
             value,
         ) {
-            *section = SymbolSection::Section(SectionRef::Output(kept.get()));
+            *section = match section {
+                SymbolSection::BodyDot(_) => SymbolSection::BodyDot(SectionRef::Output(kept.get())),
+                _ => SymbolSection::Section(SectionRef::Output(kept.get())),
+            };
         }
     }
 }

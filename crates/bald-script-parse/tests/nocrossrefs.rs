@@ -22,8 +22,8 @@ fn cross_reference_lists_preserve_frontend_token_identities() {
             ("\".a,.b\" .c", vec![".a,.b", ".c"], vec![".a,.b", ".c"]),
             (
                 ".a/* boundary */,.b",
-                vec![".a", ".b"],
-                vec![".a", ",", ".b"],
+                vec![".a/", "boundary", "/,.b"],
+                vec![".a/*", "boundary", "*/", ",", ".b"],
             ),
         ] {
             let text = format!("{command}({operands})");
@@ -81,4 +81,31 @@ fn lld_leading_comma_remains_the_directional_destination() {
             [b",".to_vec(), b".other".to_vec(), b".text".to_vec()]
         );
     }
+}
+
+#[test]
+fn comments_are_only_skipped_at_crossref_token_boundaries() {
+    for lld in [false, true] {
+        assert_eq!(
+            names(b"NOCROSSREFS(.a /* skipped */ .b)", lld),
+            [b".a".to_vec(), b".b".to_vec()]
+        );
+    }
+    assert_eq!(
+        names(b"NOCROSSREFS(.a/*joined*/ .b)", false),
+        [
+            b".a/".to_vec(),
+            b"joined".to_vec(),
+            b"/".to_vec(),
+            b".b".to_vec()
+        ]
+    );
+    assert_eq!(
+        names(b"NOCROSSREFS(.a/*joined*/ .b)", true),
+        [b".a/*joined*/".to_vec(), b".b".to_vec()]
+    );
+    let gnu = parse_linking_bytes_for(b"NOCROSSREFS(.a/*joined*/ .b)", None, false, false).unwrap();
+    assert_eq!(gnu.warnings.len(), 2);
+    assert!(parse_linking_bytes_for(b"NOCROSSREFS(123)", None, false, false).is_err());
+    assert_eq!(names(b"NOCROSSREFS(\"123\")", false), [b"123".to_vec()]);
 }

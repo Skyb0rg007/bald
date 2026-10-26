@@ -78,7 +78,8 @@ fn duplicate_gnu_names_hold_members_and_keep_separate_file_ranges() {
         lld: false,
         relro: None,
     })
-    .unwrap();
+    .unwrap()
+    .0;
     assert_eq!(
         phdrs
             .iter()
@@ -117,7 +118,8 @@ fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
             lld: true,
             relro: None,
         })
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(phdrs.len(), 1);
         assert_eq!((phdrs[0].p_offset, phdrs[0].p_flags), (4096, 5));
     }
@@ -153,7 +155,8 @@ fn backwards_gnu_at_retains_physical_extent_and_moves_file_payload() {
         lld: false,
         relro: None,
     })
-    .unwrap();
+    .unwrap()
+    .0;
     let mut end = 4108;
     bald_layout_script_phdr::apply_at_padding(
         &sections,
@@ -201,7 +204,8 @@ fn unused_gnu_load_starts_after_the_program_header_table() {
         lld: false,
         relro: None,
     })
-    .unwrap();
+    .unwrap()
+    .0;
     assert_eq!(
         (headers[1].p_offset, headers[1].p_filesz, headers[1].p_memsz),
         (176, 0, 0)
@@ -300,7 +304,44 @@ fn load_memory_extent_uses_placed_lmas_instead_of_output_order() {
         lld: false,
         relro: None,
     })
-    .unwrap();
+    .unwrap()
+    .0;
     assert_eq!(headers[1].p_filesz, length);
     assert_eq!(headers[1].p_memsz, length);
+}
+
+#[test]
+fn missing_gnu_regions_return_warnings_for_the_callers_diagnostic_policy() {
+    let sections = script("text PT_LOAD FLAGS(5 + ORIGIN(missing));", ":text", false);
+    let outputs = [output(4096)];
+    let symbols = ScriptSymbols {
+        values: &Default::default(),
+        sections: &Default::default(),
+    };
+    let (headers, warnings) = declared_phdrs(&DeclaredPhdrInputs {
+        sections: &sections,
+        output_sections: &outputs,
+        order: &ORDER,
+        load_segments: &[load(4096)],
+        symbols,
+        object_symbols: &Default::default(),
+        headers_size: 120,
+        page_size: 4096,
+        arch: bald_elf_types::Arch::X86_64,
+        lld: false,
+        relro: None,
+    })
+    .unwrap();
+    assert_eq!(headers[0].p_flags, 5);
+    assert_eq!(warnings, ["memory region `missing` not declared"]);
+    let partial = bald_layout_script_phdr::validate_relocatable_flags(
+        &sections,
+        &outputs,
+        symbols,
+        &Default::default(),
+        4096,
+        bald_elf_types::Arch::X86_64,
+    )
+    .unwrap();
+    assert_eq!(partial, warnings);
 }

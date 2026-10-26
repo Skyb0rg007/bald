@@ -19,6 +19,9 @@ impl Env for Context {
     fn symbol(&self, _: &[u8]) -> Option<u64> {
         Some(self.base)
     }
+    fn symbol_from_dot(&self, name: &[u8]) -> bool {
+        name == b"dot_alias"
+    }
     fn symbol_section(&self, _: &[u8]) -> Option<SectionRef> {
         Some(".text".into())
     }
@@ -88,7 +91,7 @@ fn lld_dot_arithmetic_and_two_section_validation() {
         lld: true,
         base: 0x400000,
     };
-    let section = SymbolSection::Section(".text".into());
+    let section = SymbolSection::BodyDot(".text".into());
     assert_eq!(
         eval_in(&sub(Expr::Dot, Expr::Num(2)), &env, None).unwrap(),
         (0x40000e, section)
@@ -117,4 +120,64 @@ fn gnu_data_segment_end_evaluates_operand_before_returning_body_zero() {
     );
     let invalid = Expr::Bin(BinOp::Div, Box::new(Expr::Num(1)), Box::new(Expr::Num(0)));
     assert!(eval_in(&end(invalid), &env, Some(".text")).is_err());
+}
+
+#[test]
+fn lld_dot_origin_survives_arithmetic_alignment_and_selected_branches() {
+    let env = Context {
+        lld: true,
+        base: 0x400000,
+    };
+    let add = |a, b| Expr::Bin(BinOp::Add, Box::new(a), Box::new(b));
+    for expression in [
+        Expr::Dot,
+        add(Expr::Dot, Expr::Num(0)),
+        add(Expr::Num(0), Expr::Dot),
+        Expr::Align(Some(Box::new(Expr::Dot)), Box::new(Expr::Num(16))),
+        Expr::Cond(
+            Box::new(Expr::Num(1)),
+            Box::new(Expr::Dot),
+            Box::new(Expr::Sym("start".into())),
+        ),
+    ] {
+        assert_eq!(
+            eval_in(&expression, &env, Some(".text")).unwrap(),
+            (0x400010, SymbolSection::BodyDot(".text".into()))
+        );
+    }
+    for expression in [
+        Expr::Sym("start".into()),
+        Expr::Addr(".text".into()),
+        Expr::Cond(
+            Box::new(Expr::Num(0)),
+            Box::new(Expr::Dot),
+            Box::new(Expr::Sym("start".into())),
+        ),
+    ] {
+        assert_eq!(
+            eval_in(&expression, &env, Some(".text")).unwrap(),
+            (0x400000, SymbolSection::Section(".text".into()))
+        );
+    }
+}
+
+#[test]
+fn lld_aliases_preserve_dot_origin_without_changing_their_address_or_section() {
+    let env = Context {
+        lld: true,
+        base: 0x400000,
+    };
+    for expression in [
+        Expr::Sym("dot_alias".into()),
+        Expr::Bin(
+            BinOp::Add,
+            Box::new(Expr::Sym("dot_alias".into())),
+            Box::new(Expr::Num(0)),
+        ),
+    ] {
+        assert_eq!(
+            eval_in(&expression, &env, Some(".text")).unwrap(),
+            (0x400000, SymbolSection::BodyDot(".text".into()))
+        );
+    }
 }

@@ -31,7 +31,8 @@ pub fn link<'link>(
             &side_outputs,
             &maps,
             output,
-        );
+        )
+        .with_kind(ErrorKind::InternalInvariant)?;
     }
     timer.phase("pe-cleanup");
     result.map(|_| ())
