@@ -1873,7 +1873,6 @@ version = "1.0.0"
 dependencies = [
  "bald-comdat-twins",
  "bald-elf-ppc64",
- "bald-elf-reuse-sparse",
  "bald-elf-types",
  "bald-got-types",
  "bald-input-cache-state",
@@ -1888,15 +1887,6 @@ dependencies = [
  "bald-reloc-records",
  "bald-resolve-types",
  "bytemuck",
-]
-
-[[package]]
-name = "bald-elf-reuse-sparse"
-version = "1.0.0"
-dependencies = [
- "bald-elf-types",
- "bald-output-apply-types",
- "bald-relink-reuse",
 ]
 
 [[package]]
