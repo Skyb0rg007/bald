@@ -162,3 +162,23 @@ fn lld_checks_unplaced_script_values_before_resolving_their_offsets() {
         parse_linking_for(source, None, false, true).unwrap();
     }
 }
+
+#[test]
+fn gnu_section_queries_defer_when_their_absolute_address_is_needed() {
+    for inside in [false, true] {
+        for expression in [
+            "1 / ADDR(.text)",
+            "1 / ABSOLUTE(ADDR(.text))",
+            "1 / (ABSOLUTE(ADDR(.text)) - 1)",
+            "1 / SIZEOF(.text)",
+            "1 / ALIGNOF(.text)",
+        ] {
+            let rejected = inside && expression == "1 / ADDR(.text)";
+            assert_eq!(
+                parse_linking_for(&script(expression, inside), None, false, false).is_err(),
+                rejected,
+                "inside={inside} {expression}"
+            );
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! The references diagnose assignment arithmetic before final placement.
 //! This pass leaves unknown object/region values deferred and only propagates
 //! arithmetic diagnostics. It runs only for scripts containing division.
-use bald_script_expr::{Assign, Env, Expr, eval};
+use bald_script_expr::{Assign, Env, Expr, SectionRef, eval::eval_in_section};
 use bald_script_operators::BinOp;
 use bald_script_sections::{Command, SecCommand};
 use std::cell::{Cell, RefCell};
@@ -63,6 +63,7 @@ pub fn check(
             let env = Early {
                 zero_symbols,
                 saw_place: Cell::new(false),
+                unknown_sections: Cell::new(0),
                 assignments: &assignments,
                 cursor: Cell::new(cursor),
                 lld,
@@ -70,9 +71,10 @@ pub fn check(
                 stack: RefCell::new(Vec::new()),
                 unavailable: Cell::new(false),
             };
-            if let Err(error) = eval(&assignment.expr, &env) {
+            if let Err(error) = env.evaluate(&assignment.expr) {
                 let diagnostic = error.to_string();
                 if !env.unavailable.get()
+                    && env.unknown_sections.get() == 0
                     && (diagnostic.contains("division by zero")
                         || diagnostic.contains("modulo by zero"))
                 {
@@ -91,8 +93,15 @@ struct Early<'a> {
     inputs: Option<&'a dyn Inputs>,
     zero_symbols: bool,
     saw_place: Cell<bool>,
+    unknown_sections: Cell<u32>,
     stack: RefCell<Vec<usize>>,
     unavailable: Cell<bool>,
+}
+impl Early<'_> {
+    fn evaluate(&self, expr: &Expr) -> bald_error::Result<u64> {
+        let body = self.assignments[self.cursor.get()].1;
+        eval_in_section(expr, self, body.then_some(&SectionRef::Undefined)).map(|value| value.0)
+    }
 }
 impl Env for Early<'_> {
     fn lld(&self) -> bool {
@@ -125,7 +134,7 @@ impl Env for Early<'_> {
         self.stack.borrow_mut().push(index);
         let cursor = self.cursor.replace(index);
         let outer_place = self.saw_place.replace(false);
-        let value = eval(&self.assignments[index].0.expr, self).ok();
+        let value = self.evaluate(&self.assignments[index].0.expr).ok();
         let dependent = self.saw_place.replace(outer_place);
         self.saw_place.set(outer_place || dependent);
         let value = if self.zero_symbols && dependent {
@@ -139,13 +148,32 @@ impl Env for Early<'_> {
     }
     fn section(&self, _name: &[u8]) -> Option<(u64, u64)> {
         self.saw_place.set(true);
-        self.lld.then_some((0, 0))
+        if !self.lld {
+            self.unknown_sections.set(self.unknown_sections.get() + 1);
+        }
+        Some((0, 0))
+    }
+    fn section_identity(&self, name: &[u8]) -> SectionRef {
+        if !self.lld {
+            self.unknown_sections
+                .set(self.unknown_sections.get().saturating_sub(1));
+        }
+        name.into()
+    }
+    fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
+        if !self.lld && !matches!(section, SectionRef::Undefined) {
+            self.unavailable.set(true);
+        }
+        Some((0, 0))
     }
     fn section_exists(&self, _name: &[u8]) -> bool {
-        self.lld
+        true
     }
     fn section_align(&self, _name: &[u8]) -> Option<u64> {
-        self.lld.then_some(1)
+        if !self.lld {
+            self.unavailable.set(true);
+        }
+        Some(1)
     }
     fn headers_size(&self) -> u64 {
         if !self.lld {
