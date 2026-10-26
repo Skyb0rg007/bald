@@ -14,6 +14,8 @@ pub enum Digest<'a> {
     #[default]
     Missing,
     Known(u64),
+    /// A complete immutable raw view already checked against its recorded digest.
+    VerifiedRaw(u64),
     Copy(Arc<Plan<'a>>),
 }
 impl<'a> Digest<'a> {
@@ -38,13 +40,20 @@ impl<'a> Digest<'a> {
         matches!(self, Self::Missing)
             || matches!(self, Self::Copy(p) if !p.required && p.digest.get().is_none())
     }
+    pub fn verified_raw(&self) -> Option<u64> {
+        if let Self::VerifiedRaw(hash) = self {
+            Some(*hash)
+        } else {
+            None
+        }
+    }
     pub fn is_some(&self) -> bool {
         !self.is_none()
     }
     pub fn unwrap_or_else(&self, fallback: impl FnOnce() -> u64) -> u64 {
         match self {
             Self::Missing => fallback(),
-            Self::Known(hash) => *hash,
+            Self::Known(hash) | Self::VerifiedRaw(hash) => *hash,
             Self::Copy(plan) => match plan.digest.get() {
                 Some(&hash) => hash,
                 None if plan.required => UNKNOWN_CONTENT_HASH,
@@ -54,7 +63,7 @@ impl<'a> Digest<'a> {
     }
     pub fn plan(&self) -> Option<Arc<Plan<'a>>> {
         match self {
-            Self::Missing | Self::Known(_) => None,
+            Self::Missing | Self::Known(_) | Self::VerifiedRaw(_) => None,
             Self::Copy(plan) => Some(plan.clone()),
         }
     }

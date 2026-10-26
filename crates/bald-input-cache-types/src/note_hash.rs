@@ -39,15 +39,16 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
     ) -> Option<(usize, u64)> {
         let &i = self.index.get(path)?;
         let note = &self.notes[i];
+        let verified = note.content_hash.verified_raw().filter(|_| note.stable);
         ((note.stable || !note.racy)
-            && note.content_hash.is_none()
+            && (note.content_hash.is_none() || verified.is_some())
             && note.size == size
             && note.size == data.len() as u64
             && note.time.mtime_ns == time.0
             && (note.time.stamp == time.1 || (note.stable && note.time.stamp == !time.1))
             && data.len() <= self.limit
             && std::ptr::eq(note.data, data))
-        .then(|| (i, probe_hash(data)))
+        .then(|| (i, verified.unwrap_or_else(|| probe_hash(data))))
     }
     pub fn stable(&self, pending: Option<(usize, u64)>) -> bool {
         pending.is_some_and(|(i, _)| self.notes[i].stable)
@@ -93,6 +94,47 @@ mod tests {
     use super::HashMemo;
     use bald_input_name::NoteTime;
     use bald_input_note::Note;
+    #[test]
+    fn verified_raw_digests_require_a_private_exact_source_view() {
+        use bald_input_copy_hash::Digest;
+        let bytes = b"raw snapshot";
+        let note = Note {
+            path: "input.o".into(),
+            size: bytes.len() as u64,
+            time: NoteTime {
+                mtime_ns: 2,
+                stamp: 3,
+            },
+            racy: false,
+            stable: true,
+            data: bytes,
+            content_hash: Digest::VerifiedRaw(bald_input_fingerprint::probe_hash(bytes)),
+        };
+        let notes = [note.clone()];
+        let memo = HashMemo::new(&notes, 64);
+        assert!(
+            memo.prepare("input.o", bytes, bytes.len() as u64, (2, 3))
+                .is_some()
+        );
+        let notes = [Note {
+            stable: false,
+            ..note.clone()
+        }];
+        assert!(
+            HashMemo::new(&notes, 64)
+                .prepare("input.o", bytes, bytes.len() as u64, (2, 3))
+                .is_none()
+        );
+        let notes = [Note {
+            content_hash: Digest::Known(1),
+            ..note
+        }];
+        assert!(
+            HashMemo::new(&notes, 64)
+                .prepare("input.o", bytes, bytes.len() as u64, (2, 3))
+                .is_none()
+        );
+    }
     #[test]
     fn immutable_raw_views_keep_the_linked_generation_without_path_checks() {
         let bytes = b"private generation";

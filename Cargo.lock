@@ -2636,8 +2636,10 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-note",
+ "bald-input-snapshots",
  "bald-input-storage",
  "bald-input-types",
+ "tempfile",
 ]
 
 [[package]]
@@ -2662,6 +2664,7 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-note",
+ "bald-input-snapshots",
  "bald-input-storage",
  "bald-input-types",
  "bytemuck",
@@ -2674,6 +2677,7 @@ version = "1.0.0"
 dependencies = [
  "bald-binary-read",
  "bald-elf-types",
+ "bald-input-copy-hash",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-note",
@@ -2776,6 +2780,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-io"
+version = "1.0.0"
+dependencies = [
+ "bald-chroot",
+ "bald-rayon",
+]
+
+[[package]]
 name = "bald-input-libsearch"
 version = "1.0.0"
 dependencies = [
@@ -2799,7 +2811,9 @@ dependencies = [
  "bald-input-be64",
  "bald-input-cache-notes",
  "bald-input-cache-state",
+ "bald-input-cache-store",
  "bald-input-fingerprint",
+ "bald-input-io",
  "bald-input-name",
  "bald-input-note",
  "bald-input-storage",
@@ -2890,6 +2904,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-name",
  "memmap2",
+ "tempfile",
 ]
 
 [[package]]
@@ -3004,6 +3019,20 @@ dependencies = [
  "bald-script-sections",
  "bald-script-text",
  "bald-script-types",
+]
+
+[[package]]
+name = "bald-input-snapshots"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-notes",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-input-note",
+ "bytemuck",
+ "libc",
+ "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -7838,6 +7867,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-cache-patch",
+ "bald-input-patch-bytes",
  "bald-input-patch-relocs",
  "bald-input-patch-spans",
  "bald-layout-merge-types",
