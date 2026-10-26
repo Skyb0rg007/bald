@@ -259,12 +259,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         let mut offset: Option<u64> = None;
         let mut file_end = 0u64;
         let mut mem_end = 0u64;
-        // A LOAD's memory size runs by load address, as its file layout
-        // does (ld's p_memsz): OVERLAY members at one address take a share
-        // each. A member whose load address falls inside the ones before it
-        // starts after them instead, as BFD moves it ("lma adjusted"): a
-        // NOBITS one never advances its LMA region, so one after another
-        // shares its load address.
+        // Layout has resolved OVERLAY/NOBITS LMA overlaps in physical
+        // order. Summarize those placed extents; script/output order may
+        // visit a lower-LMA section after the one with the highest end.
         let mut lma_end = 0u128;
         // Flags and alignment come from the sections that land in the
         // segment; an empty one carries neither, as ld's does.
@@ -279,7 +276,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             let tbss = o.flags & SHF_TLS != 0 && o.is_nobits();
             if !tbss || d.p_type == PT_TLS {
                 mem_end = mem_end.max(o.addr + o.size);
-                lma_end = u128::from(o.lma).max(lma_end) + u128::from(o.size);
+                lma_end = lma_end.max(u128::from(o.lma) + u128::from(o.size));
             }
             if !o.is_nobits() {
                 offset = Some(offset.map_or(o.offset, |current| current.min(o.offset)));
