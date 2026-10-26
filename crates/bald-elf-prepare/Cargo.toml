@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
+bald-script-early = { path = "../bald-script-early" }
 bald-script-name = { path = "../bald-script-name" }
 bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }
 bald-error = { path = "../bald-error" }

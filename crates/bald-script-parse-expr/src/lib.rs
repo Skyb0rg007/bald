@@ -3,7 +3,7 @@ use bald_script_file_match::FilePattern;
 use bald_script_fold::fold_constants_for;
 use bald_script_name::Name;
 use bald_script_operators::{BinOp, ConstantKind};
-use bald_script_parse_state::{Parser, Result, section_flag};
+use bald_script_parse_state::{Parser, Result, ident_char, section_flag};
 use bald_script_sections::{
     DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
 };
@@ -18,7 +18,10 @@ pub trait ExprParser {
     fn input_exclusions(&mut self) -> Result<Vec<FilePattern>>;
     fn assign_rest(&mut self, name: Name, provide: bool, hidden: bool) -> Result<Option<Assign>>;
     fn provide_call(&mut self, kind: &str) -> Result<Assign>;
-    fn fill_value(&mut self) -> Result<Fill>;
+    fn fill_value(&mut self) -> Result<Fill> {
+        self.fill_value_for(false)
+    }
+    fn fill_value_for(&mut self, trailer: bool) -> Result<Fill>;
     fn assert_call(&mut self) -> Result<(Expr, String)>;
     fn expr(&mut self) -> Result<Expr>;
     fn paren_expr(&mut self) -> Result<Expr>;
@@ -395,11 +398,15 @@ impl<'a> ExprParser for Parser<'a> {
         self.expect(")")?;
         Ok(a)
     }
-    fn fill_value(&mut self) -> Result<Fill> {
+    fn fill_value_for(&mut self, trailer: bool) -> Result<Fill> {
         if let Some(fill) = bald_script_fill_eval::lexical(self)? {
             return Ok(fill);
         }
-        let e = self.expr()?;
+        let e = if trailer && self.st.lld {
+            self.unary()?
+        } else {
+            self.expr()?
+        };
         let value = bald_script_fill_eval::evaluate(
             e,
             &bald_script_fill_eval::FillEnv {
@@ -483,9 +490,13 @@ impl<'a> ExprParser for Parser<'a> {
             if prec < min_prec {
                 break;
             }
-            self.st.check_assignment_arithmetic |= matches!(op, BinOp::Div | BinOp::Mod);
             self.pos += len;
             let rhs = self.binary(prec + 1)?;
+            if matches!(op, BinOp::Div | BinOp::Mod)
+                && !matches!(&rhs, Expr::Num(value) if *value != 0)
+            {
+                self.st.check_assignment_arithmetic = true;
+            }
             rest.push((op, rhs));
         }
         Ok(match rest.len() {
@@ -520,22 +531,21 @@ impl<'a> ExprParser for Parser<'a> {
         if s.len() >= 2 && matches!(s[0], b'+' | b'-' | b'*' | b'/' | b'&' | b'|') && s[1] == b'=' {
             return None;
         }
-        let one: &[(u8, BinOp, u8)] = &[
-            (b'|', BinOp::Or, 3),
-            (b'^', BinOp::Xor, 4),
-            (b'&', BinOp::And, 5),
-            (b'<', BinOp::Lt, 7),
-            (b'>', BinOp::Gt, 7),
-            (b'+', BinOp::Add, 9),
-            (b'-', BinOp::Sub, 9),
-            (b'*', BinOp::Mul, 10),
-            (b'/', BinOp::Div, 10),
-            (b'%', BinOp::Mod, 10),
-        ];
-        let c = *s.first()?;
-        one.iter()
-            .find(|&&(t, ..)| t == c)
-            .map(|&(_, op, p)| (op, p, 1))
+        let (op, precedence) = match *s.first()? {
+            b'|' => (BinOp::Or, 3),
+            b'^' => (BinOp::Xor, 4),
+            b'&' => (BinOp::And, 5),
+            b'<' => (BinOp::Lt, 7),
+            b'>' => (BinOp::Gt, 7),
+            b'+' => (BinOp::Add, 9),
+            b'-' => (BinOp::Sub, 9),
+            b'*' => (BinOp::Mul, 10),
+            b'/' if bald_script_parse_state::discard_trailer(s) => return None,
+            b'/' => (BinOp::Div, 10),
+            b'%' => (BinOp::Mod, 10),
+            _ => return None,
+        };
+        Some((op, precedence, 1))
     }
     /// Every level of nesting — a parenthesis, a function's operand, a
     /// unary operator — passes through here, so this is where the depth is
@@ -582,6 +592,11 @@ impl<'a> ExprParser for Parser<'a> {
             return Ok(e);
         }
         match self.peek() {
+            Some(b'.') if self.src.get(self.pos + 1).is_none_or(|&b| !ident_char(b)) => {
+                self.pos += 1;
+                return Ok(Expr::Dot);
+            }
+            Some(b'"') => return Ok(Expr::Sym(self.symbol_name()?)),
             Some(b) if b.is_ascii_digit() => return self.number(),
             Some(b'$')
                 if bald_script_number::scan_for(&self.src[self.pos..], self.st.lld)?.is_some() =>
@@ -590,11 +605,6 @@ impl<'a> ExprParser for Parser<'a> {
             }
             None => return Err("expected an expression, found end of script".into()),
             _ => {}
-        }
-        // Quoting selects a symbol even when its spelling is a builtin,
-        // a numeric suffix literal, or the location counter.
-        if self.peek() == Some(b'"') {
-            return Ok(Expr::Sym(self.symbol_name()?));
         }
         let name = self.ident()?;
         if name == "." {

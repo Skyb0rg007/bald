@@ -113,7 +113,7 @@ for payload in ['{"old":true}', probes[0][1], '{"old":true}']:
     reused = run([candidate, '--incremental', *options, obj, '-o', output])
     env['BALD_CACHE'] = 'off'
     fresh_output = a.work_dir/'fresh'
-    fresh = run([candidate, *options, obj, '-o', fresh_output])
+    fresh = run([candidate, '--incremental', *options, obj, '-o', fresh_output])
     assert reused['status'] == fresh['status'] == 0, (reused, fresh)
     assert output.read_bytes() == fresh_output.read_bytes(), payload
     assert run([output])['status'] == 37

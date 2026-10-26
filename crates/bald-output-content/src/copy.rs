@@ -172,9 +172,8 @@ impl<'link> JobWriter<'_, 'link> {
 /// # Safety
 /// Source and destination must have equal lengths.
 unsafe fn copy_section_bytes(destination: &mut [u8], source: &[u8]) {
-    let workers = rayon::current_num_threads();
-    let Some(chunk) =
-        bald_output_policy::output::PRODUCTION.large_section_copy_chunk(source.len(), workers)
+    let Some(chunk) = bald_output_policy::output::PRODUCTION
+        .large_section_copy_chunk(source.len(), rayon::current_num_threads)
     else {
         // SAFETY: equal lengths are the caller's contract.
         unsafe { copy_bytes_unchecked(destination, source) };

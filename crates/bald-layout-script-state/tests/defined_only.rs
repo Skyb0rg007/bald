@@ -1,0 +1,82 @@
+use bald_layout_script_state::{EmptySections, LayoutEnv, ObjSym, evaluate_memory_regions};
+use bald_script_decls::MemoryRegion;
+use bald_script_expr::{Env, Expr};
+use bald_script_sections::Sections;
+use rustc_hash::FxHashMap;
+use std::cell::Cell;
+
+#[test]
+fn dso_definition_has_presence_without_numeric_value() {
+    let sections = Sections::default();
+    let objects = FxHashMap::from_iter([
+        (b"provider".to_vec(), ObjSym::DefinedOnly),
+        (vec![0xff], ObjSym::DefinedOnly),
+        (b"absolute".to_vec(), ObjSym::Abs(7)),
+    ]);
+    let env = LayoutEnv {
+        assignment: None,
+        sc: &sections,
+        dot: 0,
+        dot_section: None,
+        syms: &Default::default(),
+        sym_sections: &Default::default(),
+        previous: None,
+        asserts: None,
+        body: &Default::default(),
+        outsecs: &[],
+        placed: &[],
+        regions: &[],
+        prev: &Default::default(),
+        objsyms: &objects,
+        relro_end: &Cell::new(None),
+        dataseg: &Cell::new(None),
+        prev_relro_len: None,
+        headers_size: 0,
+        page: 4096,
+        empty: &EmptySections::default(),
+    };
+    for name in [b"provider".as_slice(), &[0xff]] {
+        assert!(env.defined(name));
+        assert_eq!(env.symbol(name), None);
+        assert_eq!(env.symbol_section(name), None);
+        let defined = Expr::Defined(name.into());
+        assert_eq!(
+            bald_script_expr::eval::eval_in_section(&defined, &env, None)
+                .unwrap()
+                .0,
+            1
+        );
+        let numeric = Expr::Sym(name.into());
+        assert!(bald_script_expr::eval::eval_in_section(&numeric, &env, None).is_err());
+    }
+    assert!(!env.defined(b"missing"));
+    assert_eq!(env.symbol(b"absolute"), Some(7));
+    assert_eq!(std::mem::size_of::<ObjSym>(), 32);
+}
+
+#[test]
+fn memory_defined_reads_dso_presence_without_requiring_a_number() {
+    let sections = Sections::from_parsed(
+        vec![],
+        vec![],
+        vec![],
+        vec![MemoryRegion {
+            command_index: 0,
+            name: "R".into(),
+            attributes: None,
+            origin: Expr::Defined("provider".into()),
+            length: Expr::Num(4096),
+        }],
+        vec![],
+        vec![],
+    );
+    let symbols = FxHashMap::from_iter([(b"provider".to_vec(), ObjSym::DefinedOnly)]);
+    assert_eq!(
+        evaluate_memory_regions(&sections, 4096, &symbols).unwrap()[0].origin,
+        1
+    );
+    assert_eq!(
+        evaluate_memory_regions(&sections, 4096, &Default::default()).unwrap()[0].origin,
+        0
+    );
+}

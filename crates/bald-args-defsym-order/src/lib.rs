@@ -235,10 +235,10 @@ mod tests {
     use bald_script_expr::Expr;
     use bald_script_sections::Command;
 
-    fn values(sections: &bald_script_sections::Sections) -> Vec<(&str, &Expr)> {
+    fn values(sections: &bald_script_sections::Sections) -> Vec<(&[u8], &Expr)> {
         (sections.commands.iter())
             .filter_map(|command| match command {
-                Command::Assign(assign) => Some((assign.name.as_str(), &assign.expr)),
+                Command::Assign(assign) => Some((assign.name.as_bytes(), &assign.expr)),
                 _ => None,
             })
             .collect()
@@ -269,11 +269,11 @@ mod tests {
         assert_eq!(
             values(&sections),
             [
-                ("marker", &Expr::Num(0x2000)),
-                ("marker", &Expr::Num(0x1000)),
-                ("other", &Expr::Num(0x10)),
-                ("kept", &Expr::Num(1)),
-                ("other", &alias)
+                (b"marker".as_slice(), &Expr::Num(0x2000)),
+                (b"marker".as_slice(), &Expr::Num(0x1000)),
+                (b"other".as_slice(), &Expr::Num(0x10)),
+                (b"kept".as_slice(), &Expr::Num(1)),
+                (b"other".as_slice(), &alias)
             ]
         );
         // The appended assignment joins the script's anchorless INSERT.
@@ -297,8 +297,8 @@ mod tests {
         let sections = sections.unwrap();
         let assignments = values(&sections);
         assert_eq!(assignments.len(), 2);
-        assert_eq!(assignments[0], ("x", &Expr::Num(0x800)));
-        assert_eq!(assignments[1].0, "x");
+        assert_eq!(assignments[0], (b"x".as_slice(), &Expr::Num(0x800)));
+        assert_eq!(assignments[1].0, b"x".as_slice());
         assert_ne!(assignments[1].1, &Expr::Num(0x900));
         assert!(matches!(
             sections.place("input.o", b".text", 6),

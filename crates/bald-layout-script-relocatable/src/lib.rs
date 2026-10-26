@@ -41,6 +41,7 @@ pub fn assign_reusing(
     files: &[bald_input_types::FileRef<'_>],
     arch: bald_elf_types::Arch,
     reuse: Option<&bald_relink_reuse::Session>,
+    early_defined: Option<&Vec<bald_script_early::Defined>>,
 ) -> Result<Symbols> {
     let page = arch.default_max_page_size();
     let address_mask = if arch.is_32bit() {
@@ -149,6 +150,7 @@ pub fn assign_reusing(
                 reuse,
                 layout: ScriptLayoutInputs {
                     sections: sc,
+                    early_defined,
                     order: &order,
                     script_dots: bin.script_aux.dots(),
                     object_symbols: &object_symbols,

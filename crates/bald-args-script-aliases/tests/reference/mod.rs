@@ -26,7 +26,7 @@ pub fn implicit_assignments(
     let by_name: rustc_hash::FxHashMap<_, _> = aliases
         .iter()
         .enumerate()
-        .map(|(i, (name, _))| (name.as_str(), i))
+        .map(|(i, (name, _))| (name.as_bytes(), i))
         .collect();
     let mut needed = rustc_hash::FxHashSet::default();
     let mut assigns = Vec::new();
@@ -41,7 +41,7 @@ pub fn implicit_assignments(
                 break;
             }
             path.push(index);
-            name = &aliases[index].1;
+            name = aliases[index].1.as_bytes();
         }
         if assigned.contains(name) {
             for index in path.into_iter().rev() {
@@ -49,8 +49,8 @@ pub fn implicit_assignments(
                     let (name, target) = &aliases[index];
                     assigns.push(Assign {
                         id: AssignId::from_u32(0),
-                        name: name.clone(),
-                        expr: Expr::Sym(target.clone()),
+                        name: name.clone().into(),
+                        expr: Expr::Sym(target.clone().into()),
                         provide: false,
                         hidden: false,
                     });

@@ -108,8 +108,9 @@ fn link_values_and_required_provides_complete_the_early_pass() {
         .unwrap();
         let sections = parsed.sections.unwrap();
         assert!(sections.check_assignment_arithmetic);
-        assert!(
-            bald_script_early::check(&sections, lld, &|_| true, Some(&LinkInputs(lld))).is_err()
+        assert_eq!(
+            bald_script_early::check(&sections, lld, &|_| true, Some(&LinkInputs(lld))).is_err(),
+            lld
         );
         assert!(
             bald_script_early::check(&sections, lld, &|a| !a.provide, Some(&LinkInputs(lld)))
@@ -178,6 +179,113 @@ fn gnu_section_queries_defer_when_their_absolute_address_is_needed() {
                 parse_linking_for(&script(expression, inside), None, false, false).is_err(),
                 rejected,
                 "inside={inside} {expression}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lld_initial_section_address_phases_preserve_arithmetic_diagnostics() {
+    for inside in [false, true] {
+        for minus in 0..5 {
+            let expression = format!("1 / (ABSOLUTE(ADDR(.text)) - {minus})");
+            assert_eq!(
+                parse_linking_for(&script(&expression, inside), None, false, true).is_err(),
+                minus <= 1
+            );
+        }
+    }
+}
+struct PartialInputs;
+impl bald_script_early::Inputs for PartialInputs {
+    fn symbol(&self, name: &[u8], _: bool) -> Option<u64> {
+        (name == b"section_input").then_some(0)
+    }
+    fn defined(&self, _: &[u8]) -> bool {
+        false
+    }
+    fn max_page_size(&self) -> u64 {
+        4096
+    }
+    fn common_page_size(&self) -> u64 {
+        4096
+    }
+    fn relocatable(&self) -> bool {
+        true
+    }
+}
+#[test]
+fn gnu_partial_body_size_queries_have_an_early_zero_value() {
+    for inside in [false, true] {
+        let parsed =
+            parse_linking_for(&script("1 / SIZEOF(.text)", inside), None, false, false).unwrap();
+        assert_eq!(
+            bald_script_early::check(
+                parsed.sections.as_ref().unwrap(),
+                false,
+                &|_| true,
+                Some(&PartialInputs)
+            )
+            .is_err(),
+            inside
+        );
+    }
+}
+
+#[test]
+fn gnu_partial_input_offsets_are_checked_even_outside_section_bodies() {
+    let parsed =
+        parse_linking_for(&script("1 / section_input", false), None, false, false).unwrap();
+    assert!(
+        bald_script_early::check(
+            parsed.sections.as_ref().unwrap(),
+            false,
+            &|_| true,
+            Some(&PartialInputs)
+        )
+        .is_err()
+    );
+}
+
+struct DifferentSections(bool);
+impl bald_script_early::Inputs for DifferentSections {
+    fn symbol(&self, name: &[u8], _: bool) -> Option<u64> {
+        matches!(name, b"a" | b"b" | b"alias_a").then_some(0)
+    }
+    fn defined(&self, _: &[u8]) -> bool {
+        false
+    }
+    fn max_page_size(&self) -> u64 {
+        4096
+    }
+    fn common_page_size(&self) -> u64 {
+        4096
+    }
+    fn relocatable(&self) -> bool {
+        self.0
+    }
+    fn input_section(&self, name: &[u8]) -> Option<(usize, usize)> {
+        match name {
+            b"a" | b"alias_a" => Some((0, 0)),
+            b"b" => Some((0, 1)),
+            _ => None,
+        }
+    }
+}
+#[test]
+fn whole_gnu_links_defer_distinct_unresolved_input_section_bases() {
+    for (expression, whole_error) in [("1 / (a - b)", false), ("1 / (a - alias_a)", true)] {
+        let parsed = parse_linking_for(&script(expression, true), None, false, false).unwrap();
+        for partial in [false, true] {
+            assert_eq!(
+                bald_script_early::check(
+                    parsed.sections.as_ref().unwrap(),
+                    false,
+                    &|_| true,
+                    Some(&DifferentSections(partial))
+                )
+                .is_err(),
+                partial || whole_error
             );
         }
     }

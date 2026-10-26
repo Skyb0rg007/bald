@@ -264,7 +264,8 @@ pub fn lexical(
                         | b'^'
                         | b'='
                         | b'!'
-                )
+                ) && (*b != b'/'
+                    || !bald_script_parse_state::discard_trailer(&parser.src[parser.pos..]))
             })
             && parser.peek() != Some(b'?')
             && (!suffix || parser.pos > literal + 2 + digits)

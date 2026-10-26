@@ -101,3 +101,20 @@ fn raw_entry_and_archive_root_requests_preserve_bytes() {
         );
     }
 }
+
+#[test]
+fn next_raw_assignment_is_not_decoded_by_section_trailer_lookahead() {
+    for lld in [false, true] {
+        for separator in [b"".as_slice(), b" ", b"\n"] {
+            let mut text = b"SECTIONS { .payload : { BYTE(7) }".to_vec();
+            text.extend(separator);
+            text.extend(b"\"made_\xff\" = 17; chosen = \"made_\xff\"; }");
+            let script = bald_script::parse_linking_bytes_for(&text, None, false, lld).unwrap();
+            let sections = script.sections.unwrap();
+            let Command::Assign(assignment) = &sections.commands[1] else {
+                panic!("missing assignment");
+            };
+            assert_eq!(assignment.name.as_bytes(), b"made_\xff");
+        }
+    }
+}

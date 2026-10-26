@@ -158,8 +158,16 @@ impl OutputPolicy {
     /// and writeback skew; the floor prevents scheduler overhead from turning
     /// ordinary sections into a cloud of tiny jobs.
     #[inline]
-    pub fn large_section_copy_chunk(self, bytes: usize, workers: usize) -> Option<usize> {
-        if bytes < self.large_section_copy_min_bytes || workers <= 1 {
+    pub fn large_section_copy_chunk(
+        self,
+        bytes: usize,
+        workers: impl FnOnce() -> usize,
+    ) -> Option<usize> {
+        if bytes < self.large_section_copy_min_bytes {
+            return None;
+        }
+        let workers = workers();
+        if workers <= 1 {
             return None;
         }
         let chunks = workers.saturating_mul(self.large_section_copy_chunks_per_worker);
@@ -245,14 +253,18 @@ mod tests {
         assert!(PRODUCTION.consider_heavy_copy_file(64));
         assert!(!PRODUCTION.heavy_copy_file((2 << 20) - 1));
         assert!(PRODUCTION.heavy_copy_file(2 << 20));
-        assert_eq!(PRODUCTION.large_section_copy_chunk((64 << 20) - 1, 8), None);
-        assert_eq!(PRODUCTION.large_section_copy_chunk(64 << 20, 1), None);
         assert_eq!(
-            PRODUCTION.large_section_copy_chunk(64 << 20, 8),
+            PRODUCTION
+                .large_section_copy_chunk((64 << 20) - 1, || panic!("small copy queried workers")),
+            None
+        );
+        assert_eq!(PRODUCTION.large_section_copy_chunk(64 << 20, || 1), None);
+        assert_eq!(
+            PRODUCTION.large_section_copy_chunk(64 << 20, || 8),
             Some(1 << 20)
         );
         assert_eq!(
-            PRODUCTION.large_section_copy_chunk(256 << 20, 8),
+            PRODUCTION.large_section_copy_chunk(256 << 20, || 8),
             Some(4 << 20)
         );
     }

@@ -54,7 +54,7 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
     let names: [&[u8]; 3] = [b"a", b"b", b"c"];
     let order = ScanOrder::new(&[Input("one(a)"), Input("two(b)")]);
     for root in [None, Some("a"), Some("c")] {
-        let roots: Vec<_> = root.into_iter().map(str::to_owned).collect();
+        let roots: Vec<_> = root.into_iter().map(bald_script_name::Name::from).collect();
         let eager = vec![(order.read(0), Cow::Borrowed(names[0]), 2)];
         let mut original = GroupPasses {
             eager: eager.clone(),

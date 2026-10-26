@@ -135,17 +135,22 @@ pub enum ObjSym {
         input: InputSectionId,
         val: u64,
     },
+    /// Defined by a DSO, without an available numeric script value.
+    DefinedOnly,
 }
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<ObjSym>() == 32);
 impl ObjSym {
-    fn value(&self, outsecs: &[OutputSection]) -> u64 {
-        match *self {
+    fn value(&self, outsecs: &[OutputSection]) -> Option<u64> {
+        Some(match *self {
+            ObjSym::DefinedOnly => return None,
             ObjSym::Abs(v) | ObjSym::Undefined(v) => v,
             ObjSym::Output(sec) => outsecs[sec.index()].addr,
             ObjSym::Bound(bound) => bound.value(outsecs),
             ObjSym::Sec { sec, off, .. } | ObjSym::Common { sec, off, .. } => {
                 outsecs[sec.index()].addr.wrapping_add(off)
             }
-        }
+        })
     }
 }
 /// Script-read COMMON values use allocated offsets, relative during replay.
@@ -317,7 +322,7 @@ impl Env for LayoutEnv<'_> {
                     .then(|| self.previous?.values.get(name).copied())
                     .flatten()
             })
-            .or_else(|| self.objsyms.get(name).map(|s| s.value(self.outsecs)))
+            .or_else(|| self.objsyms.get(name).and_then(|s| s.value(self.outsecs)))
             .or_else(|| self.previous?.values.get(name).copied())
     }
     fn defined(&self, name: &[u8]) -> bool {
@@ -343,7 +348,7 @@ impl Env for LayoutEnv<'_> {
         }
         if let Some(object) = self.objsyms.get(name) {
             return match object {
-                ObjSym::Abs(_) => None,
+                ObjSym::Abs(_) | ObjSym::DefinedOnly => None,
                 ObjSym::Bound(bound) => (bound.section(self.outsecs))
                     .map(|sec| bald_script_expr::SectionRef::Output(sec.index() as u32)),
                 ObjSym::Undefined(_) => Some(bald_script_expr::SectionRef::Undefined),
@@ -475,6 +480,7 @@ impl Env for LayoutEnv<'_> {
 /// Script and symbol inputs shared by replacing and INSERT layout walks.
 #[derive(Clone, Copy)]
 pub struct ScriptLayoutInputs<'a> {
+    pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub sections: &'a Sections,
     pub order: &'a [OutputSectionId],
     pub script_dots: &'a [ScriptDot],
@@ -793,7 +799,6 @@ pub struct DotSections {
     pub previous: Option<usize>,
     pub prefer_next: bool,
     pub found_end: bool,
-    /// Symbols waiting for the next allocated section.
     pub pending: Vec<Vec<u8>>,
 }
 #[derive(Default)]

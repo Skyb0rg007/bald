@@ -560,7 +560,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     &environment,
                     Some(&section_name),
                     inputs.reuse,
-                ) {
+                )
+                .or_else(|error| bald_layout_script_early::defer(expression, &environment, error))
+                {
                     Ok(result) => result,
                     Err(message) => {
                         eval_error = Some(message);
@@ -833,6 +835,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             empty: &self.empty,
         };
         eval_in_section(expression, &environment, section, self.inputs.reuse)
+            .or_else(|error| bald_layout_script_early::defer(expression, &environment, error))
             .map_err(|message| anyhow::anyhow!("linker script: {message}"))
     }
     fn define(
