@@ -199,6 +199,11 @@ pub fn finish_link_expanded<'link>(
         args.elf.linking.ld_lld,
     );
     let arch = opts.target.arch;
+    if bald_elf_link_options::ignores_byte_order(args.elf, arch) {
+        diagnostics.warn(format_args!(
+            "could not find any targets that match endianness requirement"
+        ));
+    }
     let e_flags = opts.target.e_flags;
     let defsyms: Vec<(String, u64)> = (args.elf.dynamic.defsyms.iter())
         .map(|(name, value)| {

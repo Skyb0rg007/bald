@@ -27,6 +27,13 @@ pub struct LinkOptionsInputs<'a> {
     pub rpath: Option<&'a str>,
 }
 
+/// GNU's x86 emulations have no big-endian output target; -EB only warns.
+pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
+    elf.optimization.big_endian == Some(true)
+        && !elf.linking.ld_lld
+        && matches!(arch, Arch::X86 | Arch::X86_64)
+}
+
 /// An in-place `--gdb-index` on a RELA target reads GNU pubnames/pubtypes
 /// from the inputs, so their bytes need not be written and read back.
 pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
@@ -174,6 +181,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // -EB/-EL name a byte order; the inputs name the target, which has one.
     if let Some(big) = args.elf.optimization.big_endian
         && big != arch.big_endian()
+        && !ignores_byte_order(args.elf, arch)
     {
         return Err(bald_error::invalid_invocation(format!(
             "-E{} does not match the link's {} target {arch:?}",
