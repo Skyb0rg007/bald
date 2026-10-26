@@ -113,8 +113,7 @@ impl<'a> Expansion<'_, 'a> {
             "{}: PE implicit scripts support input lists and search directories",
             path.display()
         );
-        self.dirs
-            .extend(script.search_dirs);
+        self.dirs.extend(script.search_dirs);
         self.stack.push(path.clone());
         for input in script.inputs {
             ensure!(
