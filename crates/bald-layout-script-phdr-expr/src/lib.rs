@@ -63,7 +63,7 @@ fn evaluate_for(
         region_depth: Cell::new(0),
         region_error: RefCell::new(None),
     };
-    let result = bald_script_expr::eval(expression, &phase);
+    let result = eval_phase(expression, &phase);
     if let Some(error) = phase.region_error.borrow_mut().take() {
         return Err(error);
     }
@@ -92,6 +92,60 @@ fn evaluate_for(
             value
         }
     })
+}
+
+// ALIGN(n) uses the phase's zero cursor implicitly. Keep explicit Dot nodes so
+// the existing lazy evaluator still diagnoses only executed forbidden reads.
+fn eval_phase(expression: &Expr, phase: &Phase<'_>) -> bald_error::Result<u64> {
+    if let Expr::Num(value) = expression {
+        return Ok(*value);
+    }
+    if phase.lld() && expression.any(&|expr| matches!(expr, Expr::Align(None, _))) {
+        let mut expression = expression.clone();
+        explicit_align(&mut expression);
+        bald_script_expr::eval(&expression, phase)
+    } else {
+        bald_script_expr::eval(expression, phase)
+    }
+}
+fn explicit_align(expression: &mut Expr) {
+    match expression {
+        Expr::Align(value, alignment) => {
+            match value {
+                Some(value) => explicit_align(value),
+                None => *value = Some(Box::new(Expr::Num(0))),
+            }
+            explicit_align(alignment);
+        }
+        Expr::Neg(value)
+        | Expr::Not(value)
+        | Expr::LogicalNot(value)
+        | Expr::Absolute(value)
+        | Expr::Log2Ceil(value)
+        | Expr::SegmentStart(_, value)
+        | Expr::Assert(value, _)
+        | Expr::DataSegmentEnd(value) => explicit_align(value),
+        Expr::Bin(_, left, right)
+        | Expr::Max(left, right)
+        | Expr::Min(left, right)
+        | Expr::DataSegmentAlign(left, right)
+        | Expr::DataSegmentRelroEnd(left, right) => {
+            explicit_align(left);
+            explicit_align(right);
+        }
+        Expr::Cond(condition, yes, no) => {
+            explicit_align(condition);
+            explicit_align(yes);
+            explicit_align(no);
+        }
+        Expr::Chain(first, rest) => {
+            explicit_align(first);
+            for (_, expression) in rest {
+                explicit_align(expression);
+            }
+        }
+        _ => {}
+    }
 }
 
 struct Phase<'a> {
@@ -127,7 +181,7 @@ impl Phase<'_> {
             return None;
         }
         self.region_depth.set(depth + 1);
-        let result = bald_script_expr::eval(
+        let result = eval_phase(
             if length {
                 &region.length
             } else {
@@ -376,6 +430,47 @@ mod tests {
             evaluate(&length, &Inputs(false), false, 52, None, None).unwrap(),
             u64::from(u32::MAX)
         );
+    }
+    #[test]
+    fn implicit_align_preserves_lazy_explicit_dot_and_symbol_phases() {
+        for (text, at, flags) in [
+            ("ALIGN(0x1000)", Some(0), Some(0)),
+            ("ALIGN(., 0x1000)", None, None),
+            ("ALIGN(0x400123, 0x1000)", Some(0x401000), Some(0x401000)),
+            ("1 ? ALIGN(0x1000) : .", Some(0), Some(0)),
+            ("0 ? ALIGN(0x1000) : .", None, None),
+            ("ALIGN(1 ? 0x1000 : .)", Some(0), Some(0)),
+            ("ALIGN(0 ? 0x1000 : .)", None, None),
+            ("0 ? ORIGIN(missing) : ALIGN(0x1000)", Some(0), Some(0)),
+            ("1 ? ORIGIN(missing) : ALIGN(0x1000)", None, None),
+            ("ALIGN(chosen - 1)", Some(0), None),
+            ("1 ? 5 : ALIGN(1 / 0)", Some(5), Some(5)),
+        ] {
+            for width in [52, 64] {
+                let expression = bald_script_parse::parse_expression_for(text, true).unwrap();
+                assert_eq!(
+                    evaluate(&expression, &Inputs(true), false, width, None, None).ok(),
+                    at,
+                    "AT {text}, header={width}"
+                );
+                assert_eq!(
+                    evaluate(&expression, &Inputs(true), true, width, None, None).ok(),
+                    flags,
+                    "FLAGS {text}, header={width}"
+                );
+            }
+        }
+        let source = bald_script_parse::parse_linking_for(
+            "MEMORY { BASE : ORIGIN = 0x800000, LENGTH = 65536 FLASH : ORIGIN = (1 ? ALIGN(4096) : .), LENGTH = (0 ? ORIGIN(BASE) : ALIGN(4096) + 64) } SECTIONS { .text : { BYTE(1) } }",
+            None, false, true,
+        ).unwrap().sections.unwrap();
+        for (text, expected) in [("ORIGIN(FLASH)", 0), ("LENGTH(FLASH)", 64)] {
+            let expression = bald_script_parse::parse_expression_for(text, true).unwrap();
+            assert_eq!(
+                evaluate(&expression, &Inputs(true), true, 64, Some(&source), None).unwrap(),
+                expected
+            );
+        }
     }
     #[test]
     fn lld_flags_region_fields_use_early_values_independently() {

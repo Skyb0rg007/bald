@@ -4,7 +4,7 @@ use bald_script_sections::Command;
 use std::num::NonZeroU32;
 
 #[test]
-fn only_gnu_partial_overlay_continuations_revert_to_the_member_vma() {
+fn partial_overlay_load_addresses_follow_each_frontend_phase() {
     for (lld, relocatable, headerless) in [
         (false, false, false),
         (false, false, true),
@@ -61,14 +61,17 @@ fn only_gnu_partial_overlay_continuations_revert_to_the_member_vma() {
             },
         )
         .unwrap();
-        assert_eq!(outputs[0].lma, 0x800000);
         assert_eq!(
-            outputs[1].lma,
-            if relocatable && !lld {
+            outputs[0].lma,
+            if relocatable && lld {
                 0x500000
             } else {
-                0x800003
-            },
+                0x800000
+            }
+        );
+        assert_eq!(
+            outputs[1].lma,
+            if relocatable { 0x500000 } else { 0x800003 },
             "lld={lld}, relocatable={relocatable}, headerless={headerless}"
         );
     }
