@@ -132,3 +132,47 @@ fn lld_last_load_tag_wins_without_discarding_nonload_membership() {
     );
     assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 2);
 }
+
+#[test]
+fn backwards_gnu_at_retains_physical_extent_and_moves_file_payload() {
+    let sections = script("text PT_LOAD AT(0) FLAGS(5);", ":text", false);
+    let mut outputs = [output(4096)];
+    let mut headers = declared_phdrs(&DeclaredPhdrInputs {
+        sections: &sections,
+        output_sections: &outputs,
+        order: &ORDER,
+        load_segments: &[load(4096)],
+        symbols: ScriptSymbols {
+            values: &Default::default(),
+            sections: &Default::default(),
+        },
+        object_symbols: &Default::default(),
+        headers_size: 120,
+        page_size: 4096,
+        arch: bald_elf_types::Arch::X86_64,
+        lld: false,
+        relro: None,
+    })
+    .unwrap();
+    let mut end = 4108;
+    bald_layout_script_phdr::apply_at_padding(
+        &sections,
+        &mut outputs,
+        &ORDER,
+        &mut headers,
+        &mut end,
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            headers[0].p_offset,
+            headers[0].p_vaddr,
+            headers[0].p_paddr,
+            headers[0].p_filesz,
+            headers[0].p_memsz
+        ),
+        (4096, 0x400000, 0, 0x40000c, 0x40000c)
+    );
+    assert_eq!(outputs[0].offset, 0x401000);
+    assert_eq!(end, 0x40100c);
+}

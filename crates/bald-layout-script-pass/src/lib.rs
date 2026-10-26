@@ -21,7 +21,7 @@ use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, ehdr_size, phdr_size};
 use bald_layout_script_order::Plan;
-use bald_layout_script_phdr::{DeclaredPhdrInputs, declared_phdrs, phdr_count};
+use bald_layout_script_phdr::{DeclaredPhdrInputs, apply_at_padding, declared_phdrs, phdr_count};
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_state::{
     EmptySections, ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs,
@@ -346,7 +346,7 @@ pub fn assign(
             // (the alternative is moving addresses the script chose). The
             // warning itself is the general RWX-segment one, raised where
             // every path's segments are final.
-            let phdrs = if declared.is_some() {
+            let mut phdrs = if declared.is_some() {
                 Some(declared_phdrs(&DeclaredPhdrInputs {
                     sections: sc,
                     output_sections: outsecs,
@@ -371,6 +371,9 @@ pub fn assign(
             // vDSO's `vvar_start = . - 4 * PAGE_SIZE` at address 0 is
             // 0xffffc000 there.
             let mut pass = pass;
+            if let Some(headers) = &mut phdrs {
+                apply_at_padding(sc, outsecs, order, headers, &mut pass.file_offset)?;
+            }
             // A script may finish with RELRO and no following .data/.bss.
             // Its page padding must still be mapped on kernels whose pages
             // are smaller than DATA_SEGMENT_ALIGN's maximum. Keep it NOBITS

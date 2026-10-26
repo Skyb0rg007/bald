@@ -1,4 +1,5 @@
 //! Script-declared program headers and their membership.
+mod padding;
 mod phdr_expr;
 
 use anyhow::{Context, Result};
@@ -499,4 +500,15 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         keep
     });
     Ok(out)
+}
+
+/// Apply BFD's physical-address padding after all LOAD memberships are settled.
+pub fn apply_at_padding(
+    sc: &Sections,
+    sections: &mut [OutputSection],
+    order: &[OutputSectionId],
+    headers: &mut [Phdr],
+    file_end: &mut u64,
+) -> Result<()> {
+    padding::apply(sc, sections, order, headers, file_end)
 }
