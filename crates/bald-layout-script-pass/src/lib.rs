@@ -21,7 +21,7 @@ use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, ehdr_size, phdr_size};
 use bald_layout_script_order::Plan;
-use bald_layout_script_phdr::{DeclaredPhdrInputs, declared_phdrs};
+use bald_layout_script_phdr::{DeclaredPhdrInputs, declared_phdrs, phdr_count};
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_state::{
     EmptySections, ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs,
@@ -234,7 +234,9 @@ pub fn assign(
         .checked_sub(planned_attributes + u64::from(relro_phdr))
         .context("attribute program-header count exceeds planned extras")?;
     let mut extras = extras;
-    let declared = (!sc.phdrs().is_empty()).then(|| sc.phdrs().len() as u64);
+    let mut declared = (!sc.phdrs().is_empty())
+        .then(|| phdr_count(sc, outsecs, order))
+        .transpose()?;
     let mut nseg = order
         .iter()
         .filter(|section| outsecs[section.index()].flags & SHF_ALLOC != 0)
@@ -317,7 +319,11 @@ pub fn assign(
         } else {
             relro_adjuster.next(pass.relro, outsecs, order)
         };
-        let settled = next_relro == prev_relro_len
+        let next_declared = declared
+            .map(|_| phdr_count(sc, outsecs, order))
+            .transpose()?;
+        let settled = next_declared == declared
+            && next_relro == prev_relro_len
             && actual_extras == extras
             && last.as_ref().is_some_and(|previous| {
                 previous.segment_count == segment_count
@@ -345,6 +351,7 @@ pub fn assign(
                     sections: sc,
                     output_sections: outsecs,
                     order,
+                    load_segments: &pass.segments,
                     symbols: ScriptSymbols {
                         values: &pass.symbols,
                         sections: &pass.symbol_sections,
@@ -401,6 +408,7 @@ pub fn assign(
                 object_symbols: objsyms,
             });
         }
+        declared = next_declared;
         extras = actual_extras;
         let actual = segment_count as u64;
         // SIZEOF_HEADERS can move a section across a page and alternate the
