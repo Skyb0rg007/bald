@@ -169,10 +169,11 @@ fn name_route_hash(name: &[u8]) -> u64 {
             )
         }
     } else {
-        let mut word = 0u64;
-        for (i, &b) in name.iter().enumerate() {
-            word |= (b as u64) << (i * 8);
-        }
+        let word = if len == 0 {
+            0
+        } else {
+            load_partial_word(name, 0)
+        };
         (word, word, word)
     };
     let sampled = head
@@ -218,11 +219,19 @@ fn load_partial_word(bytes: &[u8], start: usize) -> u64 {
         };
         word >> ((8 - n) * 8)
     } else {
-        let mut word = 0u64;
-        for (i, &b) in bytes.iter().enumerate() {
-            word |= (b as u64) << (i * 8);
+        // Overlapping reads cover exactly the short suffix, without overread.
+        let tail = &bytes[start..];
+        if n >= 4 {
+            let first = u64::from(u32::from_le_bytes(tail[..4].try_into().unwrap()));
+            let last = u64::from(u32::from_le_bytes(tail[n - 4..].try_into().unwrap()));
+            first | (last << ((n - 4) * 8))
+        } else if n >= 2 {
+            let first = u64::from(u16::from_le_bytes(tail[..2].try_into().unwrap()));
+            let last = u64::from(u16::from_le_bytes(tail[n - 2..].try_into().unwrap()));
+            first | (last << ((n - 2) * 8))
+        } else {
+            u64::from(tail[0])
         }
-        word
     }
 }
 

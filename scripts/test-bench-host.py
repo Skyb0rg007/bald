@@ -41,6 +41,13 @@ class CompilerGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "10%"):
                 bench_host.assert_output_space(Path("/output"), gib)
 
+    def test_busy_timeout_is_rejected(self):
+        with patch.object(bench_host, "wait_for_quiet_host", return_value=1.01):
+            with self.assertRaisesRegex(RuntimeError, "host remained busy"):
+                bench_host.assert_quiet_host()
+        with patch.object(bench_host, "wait_for_quiet_host", return_value=0.25):
+            self.assertEqual(bench_host.assert_quiet_host(), 0.25)
+
     def check_state(self, state, rejects):
         with tempfile.TemporaryDirectory() as root:
             proc = Path(root)

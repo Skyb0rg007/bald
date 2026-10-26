@@ -77,6 +77,16 @@ def wait_for_quiet_host(limit: float = 1.0, timeout: float = 120.0) -> float:
         time.sleep(0.5)
 
 
+def assert_quiet_host(limit: float = 1.0, timeout: float = 30.0) -> float:
+    """Wait outside the timer; reject a busy timeout instead of scoring it."""
+    busy = wait_for_quiet_host(limit=limit, timeout=timeout)
+    if busy > limit:
+        raise RuntimeError(
+            f"host remained busy after {timeout:g}s: {busy:.3f} CPUs > {limit:g}"
+        )
+    return busy
+
+
 # A nearly full ext4 disk slowed fresh-output writes by 20-40% on the i9
 # (2026-10-04, at 94% full): the allocator's work, not the linkers'.
 MIN_FREE_FRACTION = 0.10

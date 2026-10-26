@@ -331,28 +331,30 @@ pub fn persist_best_effort(cache: FinalizedCache<'_>, foreground: bool) {
     }
 }
 
-/// Stop the loaded cache vouching for an output it does not describe, when
-/// a rewrite was due but none was stored (persistence failed, or the
-/// recording could not be finished): zero its argument keys, which every
-/// null and patch proof checks first, before output finalization stamps
-/// this output's identity into it. Its parse tables, keyed by each input's
-/// own identity, stay usable.
+/// Clear both reuse keys before finalization can associate an old cache with
+/// an output whose refresh failed. Input-identity-keyed tables remain usable.
 pub fn disown_output_best_effort(cache: CacheCommit<'_>) {
-    let file = (cache.cache_path().zip(cache.read().loaded()))
-        .and_then(|(path, loaded)| open_loaded_cache(path, loaded.file));
-    if let Some(file) = file {
-        // The rename key first: alone, it would still admit a rename proof.
-        for patch in [
-            CacheHeader::rename_args_hash_patch(0),
-            CacheHeader::args_hash_patch(0),
-        ] {
-            let _ = write_at(&file, patch.bytes(), patch.offset() as u64);
-        }
-    }
+    let _ = disown_output(cache);
+}
+
+/// Invalidate both reuse keys; retain recording if either write fails.
+pub fn disown_output(cache: CacheCommit<'_>) -> std::io::Result<()> {
+    let Some((path, loaded)) = cache.cache_path().zip(cache.read().loaded()) else {
+        return Ok(());
+    };
+    let file = open_loaded_cache(path, loaded.file)
+        .ok_or_else(|| std::io::Error::other("loaded cache changed before invalidation"))?;
+    // Eagerly attempt both writes, rename first, even if either fails.
+    [
+        CacheHeader::rename_args_hash_patch(0),
+        CacheHeader::args_hash_patch(0),
+    ]
+    .map(|patch| write_at(&file, patch.bytes(), patch.offset() as u64).map(|_| ()))
+    .into_iter()
+    .collect()
 }
 
 const FOREGROUND_HASH_LIMIT: usize = 4 << 20;
-
 struct EntryPlan<'r, 'link> {
     meta: usize,
     sig: usize,
@@ -888,9 +890,7 @@ impl<'records, 'link> MergeScanEncodePlan<'records, 'link> {
     }
 }
 
-/// Fuzzing entry (hidden): the on-disk decoders behind the warm-relink
-/// cache, which lives on disk where torn writes and corruption are facts of
-/// life. A corrupted cache must never panic.
+/// Fuzz on-disk decoders: torn or corrupted cache data must never panic.
 #[doc(hidden)]
 pub fn fuzz_decoders(data: &[u8]) {
     let _ = decode_patch_blob(data);

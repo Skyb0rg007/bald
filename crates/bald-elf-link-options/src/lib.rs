@@ -29,8 +29,7 @@ pub struct LinkOptionsInputs<'a> {
 
 /// Native x86 has no big-endian output target; both frontends retain its order.
 pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
-    elf.optimization.big_endian == Some(true)
-        && matches!(arch, Arch::X86 | Arch::X86_64)
+    elf.optimization.big_endian == Some(true) && matches!(arch, Arch::X86 | Arch::X86_64)
 }
 
 /// An in-place `--gdb-index` on a RELA target reads GNU pubnames/pubtypes
