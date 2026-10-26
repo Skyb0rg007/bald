@@ -2,8 +2,8 @@ use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_operators::BinOp;
 use bald_script_parse_directives::{
-    parse_extern, parse_ld_feature, parse_output_arch, parse_output_format, parse_phdrs,
-    parse_target,
+    parse_extern, parse_ld_feature, parse_no_cross_refs, parse_output_arch, parse_output_format,
+    parse_phdrs, parse_target,
 };
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result};
@@ -740,24 +740,6 @@ fn section_items(
         p.pos = save;
         p.section_body_commands(body)?;
     }
-}
-
-// NOCROSSREFS(.a .b): none of these output sections may reference another.
-// NOCROSSREFS_TO(.to .from...): none of the `from` sections may reference
-// `.to`.
-fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool) -> Result<()> {
-    parser.expect("(")?;
-    let mut sections = Vec::new();
-    while !parser.eat(")") {
-        if !parser.eat(",") {
-            sections.push(parser.word_bytes()?);
-        }
-    }
-    parser.eat(";");
-    acc.script
-        .no_cross_refs
-        .push(NoCrossRefs { to_only, sections });
-    Ok(())
 }
 
 // `INSERT AFTER .data;` / `INSERT BEFORE .text;` adds script sections to the
