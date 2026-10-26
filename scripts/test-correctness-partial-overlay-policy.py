@@ -17,7 +17,7 @@ def main():
     args = parser.parse_args()
     binary, lld, work = args.bald.resolve(), args.lld.resolve(), args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
-    rows = []
+    rows, diagnostics = [], []
 
     def run(cmd, cache='off'):
         p = subprocess.run(list(map(str, cmd)), cwd=work, capture_output=True,
@@ -96,9 +96,23 @@ _start: .byte 0x90
                             results.append(result)
                         rows.append(results)
                         assert results[0]['snapshot'] == results[1]['snapshot'], results
+        for expression in ['missing', '1/0']:
+            (work / 'body.ld').write_text('SECTIONS { .one 0x500000 : AT(' + expression + ') { BYTE(1) } }')
+            for route in ['direct', 'include']:
+                script = 'include.ld' if route == 'include' else 'body.ld'
+                pair = []
+                for label, command in [('reference', reference), ('candidate', [tool])]:
+                    image = work / ('invalid-' + label)
+                    image.unlink(missing_ok=True)
+                    result = run([*command, '-r', '-T', script, 'entry.o', '-o', image])
+                    result.update(frontend=frontend, expression=expression, route=route)
+                    assert result['status'] != 0 and not image.exists(), result
+                    assert 'panicked' not in result['stderr'], result
+                    pair.append(result)
+                diagnostics.append(pair)
     (work / 'results.json').write_text(json.dumps(dict(binary=str(binary),
-        sha256=hashlib.sha256(binary.read_bytes()).hexdigest(), rows=rows), indent=2))
-    print(len(rows), 'partial script address/load-address/symbol pairs pass')
+        sha256=hashlib.sha256(binary.read_bytes()).hexdigest(), rows=rows, diagnostics=diagnostics), indent=2))
+    print(len(rows), 'partial script address/load-address/symbol pairs +', len(diagnostics), 'AT diagnostic pairs pass')
 
 
 if __name__ == '__main__':
