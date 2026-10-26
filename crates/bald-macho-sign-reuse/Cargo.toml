@@ -1,0 +1,23 @@
+[package]
+name = "bald-macho-sign-reuse"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-macho-sign = { path = "../bald-macho-sign" }
+bald-macho-types = { path = "../bald-macho-types" }
+memmap2.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

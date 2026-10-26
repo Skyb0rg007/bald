@@ -100,3 +100,59 @@ fn undefined_type_precedence_matches_each_native_frontend() {
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+#[test]
+fn repeated_untyped_references_still_merge_hidden_and_protected_visibility() {
+    if !available("cc") || !available("ld") {
+        return;
+    }
+    let mut t = TestDir::new();
+    let first = t.obj("first.s", ".data\n.globl external\n.quad external\n", &[]);
+    let driver = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &driver).unwrap();
+    for visibility in ["hidden", "internal", "protected"] {
+        let later = t.obj(
+            "later.s",
+            &format!(".data\n.globl external\n.{visibility} external\n.quad external\n"),
+            &[],
+        );
+        for lld in [false, true] {
+            let reference = if lld {
+                reference_lld_path(Flavor::LdLld)
+            } else {
+                PathBuf::from("ld")
+            };
+            let candidate = if lld {
+                driver.clone()
+            } else {
+                bald_executable()
+            };
+            for (program, workers) in [
+                (&reference, None),
+                (&candidate, Some(1)),
+                (&candidate, Some(4)),
+            ] {
+                let mut command = Command::new(program);
+                if let Some(workers) = workers {
+                    command
+                        .env("BALD_CACHE", "0")
+                        .arg("--no-fork")
+                        .arg(format!("--threads={workers}"));
+                }
+                let out = command
+                    .arg("-shared")
+                    .arg(&first)
+                    .arg(&later)
+                    .arg("-o")
+                    .arg(t.path("bad.so"))
+                    .output()
+                    .unwrap();
+                assert!(
+                    !out.status.success(),
+                    "lld={lld} visibility={visibility} unexpectedly linked"
+                );
+                assert!(String::from_utf8_lossy(&out.stderr).contains("external"));
+            }
+        }
+    }
+}

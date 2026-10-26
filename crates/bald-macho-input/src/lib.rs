@@ -192,7 +192,8 @@ impl MachoSection {
 }
 
 pub struct MachoObject<'link> {
-    /// Shared copy-time digests, present only when the driver enables them.
+    /// Shared digests for copied inputs and verified predecessor pages.
+    pub signature_reuse: Option<std::sync::Arc<bald_macho_sign_reuse::Reuse>>,
     pub copy_hashes: Option<&'link bald_input_copy_hash::Plans<'link>>,
     pub name: String,
     /// The object's bytes, borrowed from this link's input storage (a
@@ -784,6 +785,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         .unzip();
 
     Ok(MachoObject {
+        signature_reuse: None,
         copy_hashes: None,
         name,
         data,
