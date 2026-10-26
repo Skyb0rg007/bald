@@ -8,10 +8,11 @@
 //! read-only ones.
 
 use anyhow::Result;
-use bald_elf_types::{PF_R, PT_LOAD, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
+use bald_elf_types::{PF_R, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
-use bald_layout_script_output::{congruent, phdr_members};
+use bald_layout_script_output::congruent;
+use bald_layout_script_phdr::load_groups;
 use bald_script_sections::Sections;
 
 /// How a script's image maps to segments: the page size, and whether code
@@ -128,7 +129,10 @@ pub fn layout(
     }
     let declared = !policy.script.phdrs().is_empty();
     if declared {
-        groups = declared_groups(outsecs, order, policy.script)?;
+        groups = load_groups(policy.script, outsecs, order)?
+            .into_iter()
+            .map(|(_, group)| group)
+            .collect();
     }
     // No segment for a lone `.tbss` at the end.
     if !declared
@@ -299,41 +303,4 @@ pub fn layout(
         }
     }
     Ok((segments, offset, image_end))
-}
-
-/// The sections of each `PHDRS` LOAD, the LOADs in the order ld lays them
-/// out in the file, each by load address: ld gives a declared segment its
-/// sections whatever their addresses, where the built-in mapping splits at
-/// a page skipped or a changed address-to-load-address difference. A
-/// section in two LOADs goes in the first.
-fn declared_groups(
-    outsecs: &[OutputSection],
-    order: &[OutputSectionId],
-    script: &Sections,
-) -> Result<Vec<Vec<(usize, usize)>>> {
-    let members = phdr_members(script, outsecs, order)?;
-    let mut position = vec![usize::MAX; outsecs.len()];
-    for (at, o) in order.iter().enumerate() {
-        position[o.index()] = at;
-    }
-    let mut taken = vec![false; outsecs.len()];
-    let mut groups = Vec::new();
-    for (decl, members) in script.phdrs().iter().zip(members) {
-        if decl.p_type != PT_LOAD {
-            continue;
-        }
-        let mut group: Vec<(usize, usize)> = (members.into_iter())
-            .filter(|&s| !std::mem::replace(&mut taken[s], true))
-            .map(|s| (position[s], s))
-            .collect();
-        group.sort_by_key(|&(at, s)| (outsecs[s].lma, at));
-        if !group.is_empty() {
-            groups.push((decl.filehdr, group));
-        }
-    }
-    // The file holds the segments as ld's `elf_sort_segments` orders them:
-    // the one with the file header first, then by load address, then as
-    // declared — the table itself keeps the declaration order.
-    groups.sort_by_key(|(filehdr, group)| (!filehdr, outsecs[group[0].1].lma));
-    Ok(groups.into_iter().map(|(_, group)| group).collect())
 }

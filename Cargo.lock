@@ -1063,10 +1063,10 @@ dependencies = [
  "bald-input-cache-format",
  "bald-input-cache-patch",
  "bald-input-cache-state",
- "bald-input-cache-types",
  "bald-input-elf32",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-patch-bytes",
  "bald-input-storage",
  "bald-input-types",
@@ -1297,6 +1297,7 @@ dependencies = [
  "bald-lto",
  "bald-output-prepopulate",
  "bald-pool-policy",
+ "bald-script-early",
  "bald-script-name",
 ]
 
@@ -1639,6 +1640,8 @@ dependencies = [
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-options",
+ "bald-script-early",
+ "bald-script-targets",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -1778,8 +1781,10 @@ dependencies = [
  "bald-performance-policy",
  "bald-resolve-extract",
  "bald-resolve-extract-demand",
+ "bald-script-early",
  "bald-script-name",
  "bald-timing",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -2627,6 +2632,7 @@ dependencies = [
  "bald-input-copy-hash",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-storage",
  "bald-input-types",
 ]
@@ -2640,6 +2646,8 @@ dependencies = [
  "bald-elf-archive-patch",
  "bald-env",
  "bald-execution",
+ "bald-fast-relink-cache",
+ "bald-fast-relink-plan",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -2649,6 +2657,7 @@ dependencies = [
  "bald-input-cache-types",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-storage",
  "bald-input-types",
  "bytemuck",
@@ -2659,9 +2668,9 @@ dependencies = [
 name = "bald-input-cache-types"
 version = "1.0.0"
 dependencies = [
- "bald-input-copy-hash",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-types",
 ]
 
@@ -2786,6 +2795,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-storage",
  "bald-memory-advice",
  "bald-performance-policy",
@@ -2821,6 +2831,14 @@ dependencies = [
  "getrandom",
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-input-note"
+version = "1.0.0"
+dependencies = [
+ "bald-input-copy-hash",
+ "bald-input-name",
 ]
 
 [[package]]
@@ -3275,6 +3293,7 @@ dependencies = [
  "bald-layout-user-placement",
  "bald-relink-reuse",
  "bald-resolve-types",
+ "bald-script-early",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -3903,6 +3922,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -4142,6 +4162,7 @@ dependencies = [
  "bald-elf-types",
  "bald-layout-control",
  "bald-layout-dyn-common",
+ "bald-script-early",
  "bald-script-sections",
  "bald-symbol-pattern",
  "bald-version-script",
@@ -4252,8 +4273,10 @@ name = "bald-layout-script-early"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-layout-merge-types",
  "bald-layout-script-state",
  "bald-script-early",
+ "bald-script-expr",
 ]
 
 [[package]]
@@ -4337,11 +4360,9 @@ name = "bald-layout-script-output"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",
- "bald-layout-placement",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-expr",
@@ -4362,13 +4383,34 @@ dependencies = [
  "bald-layout-script-bounds",
  "bald-layout-script-order",
  "bald-layout-script-output",
+ "bald-layout-script-phdr",
  "bald-layout-script-replay",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-script-walk",
  "bald-relink-reuse",
+ "bald-script-early",
  "bald-script-expr",
  "bald-script-relro-types",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-phdr"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-error",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-output",
+ "bald-layout-script-state",
+ "bald-layout-script-types",
+ "bald-script-expr",
+ "bald-script-parse",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -4402,6 +4444,7 @@ dependencies = [
  "bald-layout-script-walk",
  "bald-relink-reuse",
  "bald-resolve-types",
+ "bald-script-early",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -4432,6 +4475,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-output",
+ "bald-layout-script-phdr",
  "bald-layout-script-state",
  "bald-script-sections",
 ]
@@ -4450,8 +4494,11 @@ dependencies = [
  "bald-layout-script-types",
  "bald-relink-reuse",
  "bald-resolve-types",
+ "bald-script-decls",
+ "bald-script-early",
  "bald-script-expr",
  "bald-script-memory",
+ "bald-script-name",
  "bald-script-relro-types",
  "bald-script-sections",
  "rustc-hash",
@@ -4467,6 +4514,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-section-init",
  "bald-script-expr",
+ "bald-script-name",
  "bald-script-sections",
  "hashbrown 0.15.5",
  "rustc-hash",
@@ -5256,7 +5304,9 @@ dependencies = [
  "anyhow",
  "bald-cache-codec",
  "bald-error",
+ "bald-input-cache-io",
  "bald-input-load",
+ "bald-input-name",
  "bald-input-probe",
  "bald-input-storage",
  "bald-macho-core",
@@ -6279,6 +6329,7 @@ version = "1.0.0"
 dependencies = [
  "bald-ar",
  "bald-atomic-write",
+ "bald-env",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
  "bald-input-archive",
@@ -6286,8 +6337,12 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-name",
+ "bald-input-note",
+ "bald-input-storage",
+ "bald-macho-core",
  "bald-macho-incr-place",
  "bald-macho-incr-state",
+ "bald-macho-input",
  "bald-macho-patch-proof",
  "bald-macho-patch-snapshot",
  "bald-macho-types",
@@ -7504,8 +7559,8 @@ dependencies = [
  "bald-error",
  "bald-got-types",
  "bald-input-cache-state",
- "bald-input-cache-types",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -11588,6 +11643,7 @@ dependencies = [
  "bald-error",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-name",
  "bald-script-operators",
  "bald-script-parse-state",
  "bald-script-sections",
@@ -11670,6 +11726,7 @@ dependencies = [
  "bald-script-operators",
  "bald-script-parse-expr",
  "bald-script-parse-state",
+ "bald-script-targets",
 ]
 
 [[package]]
@@ -11795,6 +11852,13 @@ dependencies = [
  "bald-script-operators",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-targets"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
 ]
 
 [[package]]
@@ -12176,6 +12240,7 @@ dependencies = [
  "bald-version-collating",
  "bald-version-script-lex",
  "bald-version-script-quoted",
+ "bald-version-script-scope",
  "bstr",
  "rustc-hash",
 ]
@@ -12197,6 +12262,10 @@ dependencies = [
  "bald-symbol-pattern",
  "bstr",
 ]
+
+[[package]]
+name = "bald-version-script-scope"
+version = "1.0.0"
 
 [[package]]
 name = "bald-vfs-overlay"

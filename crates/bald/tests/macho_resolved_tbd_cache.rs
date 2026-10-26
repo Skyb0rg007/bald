@@ -123,6 +123,27 @@ fn closed_rows_track_imports_roots_targets_directives_and_corruption() {
     assert_eq!(std::fs::read(&row).unwrap(), good);
     assert_ne!(std::fs::metadata(&row).unwrap().ino(), inode);
     compare(&input, "arm64", "11", &[]);
+    #[cfg(target_os = "macos")]
+    {
+        // Same contents with a new precise generation gets a distinct final
+        // row. Content-only rows would incorrectly hide that distinction.
+        let before = rows().len();
+        let path = t.path("stub.tbd");
+        let metadata = std::fs::metadata(&path).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(1))
+            .unwrap();
+        let input = stage("arm64", 16, "_api");
+        run(&input, "arm64", "11", &[], false);
+        if std::fs::metadata(&path).unwrap().ctime_nsec() % 10_000_000 != 0 {
+            assert_eq!(
+                rows().len(),
+                before + 1,
+                "precise generation must key the row"
+            );
+        }
+        compare(&input, "arm64", "11", &[]);
+    }
     for (arch, name, min, extra) in [
         ("arm64", "_spare", "11", vec![]),
         ("arm64", "_api", "11", vec!["-u", "_spare"]),
@@ -140,7 +161,18 @@ fn closed_rows_track_imports_roots_targets_directives_and_corruption() {
         );
         compare(&input, arch, min, &extra);
     }
+    let previous_time = std::fs::metadata(t.path("stub.tbd"))
+        .unwrap()
+        .modified()
+        .unwrap();
     write_stub(true, false);
+    // Restoring mtime cannot make changed directives reuse the prior row.
+    std::fs::File::options()
+        .write(true)
+        .open(t.path("stub.tbd"))
+        .unwrap()
+        .set_modified(previous_time)
+        .unwrap();
     for min in ["11", "12"] {
         let input = stage("arm64", 0, "_api");
         run(&input, "arm64", min, &[], false);

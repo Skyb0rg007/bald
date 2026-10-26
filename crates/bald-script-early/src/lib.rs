@@ -6,13 +6,30 @@ use bald_script_operators::BinOp;
 use bald_script_sections::{Command, SecCommand};
 use std::cell::{Cell, RefCell};
 
-fn divides(expr: &Expr) -> bool {
+/// A literal nonzero divisor cannot acquire an early zero diagnostic.
+pub fn needs_check(expr: &Expr) -> bool {
     expr.any(&|node| match node {
-        Expr::Bin(BinOp::Div | BinOp::Mod, _, _) => true,
-        Expr::Chain(_, tail) => tail
-            .iter()
-            .any(|(op, _)| matches!(op, BinOp::Div | BinOp::Mod)),
+        Expr::Bin(BinOp::Div | BinOp::Mod, _, divisor) => {
+            !matches!(divisor.as_ref(), Expr::Num(value) if *value != 0)
+        }
+        Expr::Chain(_, tail) => tail.iter().any(|(op, divisor)| {
+            matches!(op, BinOp::Div | BinOp::Mod)
+                && !matches!(divisor, Expr::Num(value) if *value != 0)
+        }),
         _ => false,
+    })
+}
+
+/// Ignore arithmetic whose divisors are already proven nonzero literals.
+pub fn script_needs_check(sections: &bald_script_sections::Sections) -> bool {
+    sections.commands.iter().any(|command| {
+        match command {
+        Command::Assign(assignment) => needs_check(&assignment.expr),
+        Command::Output(output) => output.body.iter().any(|command| {
+            matches!(command, SecCommand::Assign(assignment) if needs_check(&assignment.expr))
+        }),
+        _ => false,
+    }
     })
 }
 
@@ -20,8 +37,17 @@ fn divides(expr: &Expr) -> bool {
 pub trait Inputs {
     fn symbol(&self, name: &[u8], body: bool) -> Option<u64>;
     fn defined(&self, name: &[u8]) -> bool;
+    fn defined_at(&self, name: &[u8], _assignment: &Assign) -> bool {
+        self.defined(name)
+    }
     fn max_page_size(&self) -> u64;
     fn common_page_size(&self) -> u64;
+    fn relocatable(&self) -> bool {
+        false
+    }
+    fn input_section(&self, _name: &[u8]) -> Option<(usize, usize)> {
+        None
+    }
 }
 
 pub fn check(
@@ -46,21 +72,23 @@ pub fn check(
                         _ => None,
                     }))
             })
-            .filter(|(assignment, _)| used(assignment))
+            .filter(|(assignment, _)| used(assignment) && (!assignment.provide || lld))
     };
-    if !assignments().any(|(assignment, _)| divides(&assignment.expr)) {
+    if !assignments().any(|(assignment, _)| needs_check(&assignment.expr)) {
         return Ok(());
     }
     let assignments: Vec<_> = assignments().collect();
     for (cursor, (assignment, _)) in assignments.iter().enumerate() {
-        if !divides(&assignment.expr) {
+        if !needs_check(&assignment.expr) {
             continue;
         }
-        for zero_symbols in [true, false] {
-            if zero_symbols && !lld {
+        for (zero_symbols, section_address) in [(true, 0), (false, 0), (true, 1), (false, 1)] {
+            if !lld && (zero_symbols || section_address != 0) {
                 continue;
             }
             let env = Early {
+                section_address,
+                first_input_section: Cell::new(None),
                 zero_symbols,
                 saw_place: Cell::new(false),
                 unknown_sections: Cell::new(0),
@@ -92,6 +120,8 @@ struct Early<'a> {
     lld: bool,
     inputs: Option<&'a dyn Inputs>,
     zero_symbols: bool,
+    section_address: u64,
+    first_input_section: Cell<Option<(usize, usize)>>,
     saw_place: Cell<bool>,
     unknown_sections: Cell<u32>,
     stack: RefCell<Vec<usize>>,
@@ -121,9 +151,24 @@ impl Env for Early<'_> {
                 .position(|(assignment, _)| assignment.name == name)
         });
         let Some(index) = index else {
-            return self
-                .inputs?
-                .symbol(name, self.assignments[self.cursor.get()].1);
+            let inputs = self.inputs?;
+            let value = inputs.symbol(name, self.assignments[self.cursor.get()].1)?;
+            // GNU must resolve absolute bases before combining distinct
+            // input sections; their provisional offsets cannot prove zero.
+            if !self.lld
+                && !inputs.relocatable()
+                && let Some(section) = inputs.input_section(name)
+            {
+                if self
+                    .first_input_section
+                    .get()
+                    .is_some_and(|first| first != section)
+                {
+                    self.unavailable.set(true);
+                }
+                self.first_input_section.set(Some(section));
+            }
+            return Some(value);
         };
         if index >= self.cursor.get() && self.lld {
             return Some(0);
@@ -148,10 +193,11 @@ impl Env for Early<'_> {
     }
     fn section(&self, _name: &[u8]) -> Option<(u64, u64)> {
         self.saw_place.set(true);
-        if !self.lld {
+        let body = self.assignments[self.cursor.get()].1;
+        if !self.lld && !(body && self.inputs.is_some_and(Inputs::relocatable)) {
             self.unknown_sections.set(self.unknown_sections.get() + 1);
         }
-        Some((0, 0))
+        Some((self.section_address, 0))
     }
     fn section_identity(&self, name: &[u8]) -> SectionRef {
         if !self.lld {
@@ -164,7 +210,14 @@ impl Env for Early<'_> {
         if !self.lld && !matches!(section, SectionRef::Undefined) {
             self.unavailable.set(true);
         }
-        Some((0, 0))
+        Some((
+            if matches!(section, SectionRef::Undefined) {
+                0
+            } else {
+                self.section_address
+            },
+            0,
+        ))
     }
     fn section_exists(&self, _name: &[u8]) -> bool {
         true
@@ -206,6 +259,112 @@ impl Env for Early<'_> {
         self.assignments[..self.cursor.get()]
             .iter()
             .any(|(assignment, _)| assignment.name == name)
-            || self.inputs.is_some_and(|inputs| inputs.defined(name))
+            || self.inputs.is_some_and(|inputs| {
+                inputs.defined_at(name, self.assignments[self.cursor.get()].0)
+            })
     }
+}
+
+/// One input-definition observation before an assignment is processed.
+#[derive(Clone, Debug)]
+pub struct Defined {
+    pub boundary: usize,
+    pub assignment: bald_script_expr::AssignId,
+    pub name: Vec<u8>,
+    pub value: bool,
+}
+/// Preserve ordered CLI definitions (including same-position defsym ties).
+/// Only DEFINED operands are probed; ordinary symbol tables are never scanned
+/// for scripts without such a query.
+#[cold]
+#[inline(never)]
+pub fn observe_definitions(
+    sections: &bald_script_sections::Sections,
+    definitions: &[(Vec<u8>, usize, bool)],
+    input: &dyn Fn(&[u8], usize) -> bool,
+) -> Vec<Defined> {
+    if !sections.effective_assignments().any(|assignment| {
+        assignment
+            .expr
+            .any(&|expr| matches!(expr, Expr::Defined(_)))
+    }) {
+        return Vec::new();
+    }
+    // Flat successor links avoid a per-name allocation or a quadratic scan
+    // when an explicit script contains many assignments.
+    let mut positions = std::collections::HashMap::new();
+    let mut next = vec![usize::MAX; definitions.len()];
+    for (index, (name, _, provide)) in definitions.iter().enumerate().rev() {
+        let entry = positions
+            .entry(name.as_slice())
+            .or_insert((usize::MAX, usize::MAX));
+        next[index] = entry.0;
+        entry.0 = index;
+        if !provide {
+            entry.1 = index;
+        }
+    }
+    let mut facts = Vec::new();
+    for assignment in sections.effective_assignments() {
+        let Some(entry) = positions.get_mut(assignment.name.as_bytes()) else {
+            continue;
+        };
+        let at = entry.0;
+        if at == usize::MAX {
+            continue;
+        }
+        entry.0 = next[at];
+        let boundary = definitions[at].1;
+        let names = RefCell::new(Vec::new());
+        assignment.expr.any(&|expr| {
+            if let Expr::Defined(name) = expr {
+                names.borrow_mut().push(name.as_bytes().to_vec());
+            }
+            false
+        });
+        let mut names = names.into_inner();
+        names.sort_unstable();
+        names.dedup();
+        for name in names {
+            let value = positions
+                .get(name.as_slice())
+                .is_some_and(|&(_, first)| first < at)
+                || input(&name, boundary);
+            facts.push(Defined {
+                boundary,
+                assignment: assignment.id,
+                name,
+                value,
+            });
+        }
+    }
+    facts.sort_unstable_by(|a, b| {
+        a.assignment
+            .cmp(&b.assignment)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    facts
+}
+
+/// Supplement non-DSO observations using sorted retained provider positions.
+/// Clone only when a preceding retained DSO makes a previously false fact true.
+#[cold]
+pub fn with_dso_definitions(
+    facts: Option<&Vec<Defined>>,
+    definitions: &[(Vec<u8>, usize)],
+) -> Option<Vec<Defined>> {
+    if definitions.is_empty() {
+        return None;
+    }
+    let facts = facts?;
+    let mut completed: Option<Vec<Defined>> = None;
+    for (index, fact) in facts.iter().enumerate().filter(|(_, fact)| !fact.value) {
+        if definitions
+            .binary_search_by(|(name, _)| name.cmp(&fact.name))
+            .is_ok_and(|at| definitions[at].1 < fact.boundary)
+        {
+            completed.get_or_insert_with(|| facts.clone())[index].value = true;
+        }
+    }
+    completed
 }

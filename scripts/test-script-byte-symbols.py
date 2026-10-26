@@ -47,6 +47,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bald', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--keep-going', action='store_true')
     parser.add_argument('--source-commit', help='revision used to build --bald')
     parser.set_defaults(family='symbols')
     args = parser.parse_args()
@@ -111,51 +112,55 @@ def main():
                     linked = run(command)
                     record = {'command': list(map(str, command)), 'returncode': linked.returncode,
                               'stderr': linked.stderr.decode(errors='replace'), 'output_exists': image.exists()}
-                    if linked.returncode == 0:
-                        sections, symbols = decode(image)
-                        record.update(sha256=digest(image), exit=run([image]).returncode,
-                                      entry=struct.unpack_from('<Q', image.read_bytes(), 24)[0])
-                        assert record['exit'] == 7, record
-                        expected_section = section if route in ['output', 'sizeof', 'addr'] else b'.selected'
-                        if args.family == 'sections':
-                            selected = sections.get(expected_section.hex())
-                            assert selected and selected['data'] == '63', (route, selected)
-                            record['selected_section_hex'] = expected_section.hex()
-                            record['selected_data'] = selected['data']
-                        for name in [symbol, made, b'chosen']:
-                            if name.hex() in symbols:
-                                record.setdefault('symbols', {})[name.hex()] = symbols[name.hex()]
-                        if route == 'entry':
-                            assert record['entry'] == symbols[symbol.hex()]['value']
-                        if route in ['assignment', 'provide', 'defined', 'sizeof']:
-                            expected = 17 if route in ['assignment', 'provide'] else 1
-                            assert symbols[b'chosen'.hex()]['value'] == expected
-                    else:
-                        assert not image.exists(), record
-                    if label == 'candidate':
-                        original_script = script.read_bytes()
-                        original_image = image.read_bytes()
-                        script.write_bytes(original_script + b' extra_script_symbol = 31;\n')
-                        assert run(command).returncode == 0
-                        edited = image.read_bytes()
-                        fresh = case / f'{flavor}-fresh'
-                        assert run([*command[:-1], fresh]).returncode == 0
-                        assert fresh.read_bytes() == edited
-                        script.write_bytes(original_script)
-                        assert run(command).returncode == 0
-                        assert image.read_bytes() == original_image
-                        record['retained_edit_restore'] = True
+                    try:
+                        if linked.returncode == 0:
+                            sections, symbols = decode(image)
+                            record.update(sha256=digest(image), exit=run([image]).returncode,
+                                          entry=struct.unpack_from('<Q', image.read_bytes(), 24)[0])
+                            assert record['exit'] == 7, record
+                            expected_section = section if route in ['output', 'sizeof', 'addr'] else b'.selected'
+                            if args.family == 'sections':
+                                selected = sections.get(expected_section.hex())
+                                assert selected and selected['data'] == '63', (route, selected)
+                                record['selected_section_hex'] = expected_section.hex()
+                                record['selected_data'] = selected['data']
+                            for name in [symbol, made, b'chosen']:
+                                if name.hex() in symbols:
+                                    record.setdefault('symbols', {})[name.hex()] = symbols[name.hex()]
+                            if route == 'entry':
+                                assert record['entry'] == symbols[symbol.hex()]['value']
+                            if route in ['assignment', 'provide', 'defined', 'sizeof']:
+                                expected = 17 if route in ['assignment', 'provide'] else 1
+                                assert symbols[b'chosen'.hex()]['value'] == expected
+                        else:
+                            assert not image.exists(), record
+                        if label == 'candidate' and linked.returncode == 0:
+                            original_script = script.read_bytes()
+                            original_image = image.read_bytes()
+                            script.write_bytes(original_script + b' extra_script_symbol = 31;\n')
+                            assert run(command).returncode == 0
+                            edited = image.read_bytes()
+                            fresh = case / f'{flavor}-fresh'
+                            assert run([*command[:-1], fresh]).returncode == 0
+                            assert fresh.read_bytes() == edited
+                            script.write_bytes(original_script)
+                            assert run(command).returncode == 0
+                            assert image.read_bytes() == original_image
+                            record['retained_edit_restore'] = True
+                    except (AssertionError, KeyError, ValueError) as error:
+                        record['validation_error'] = repr(error)
+                        if not args.keep_going:
+                            raise
                     pair[label] = record
                 assert pair['reference']['returncode'] == 0, pair
-                assert pair['candidate']['returncode'] == 0, pair
-                if True:
-                    for key in ['selected_data', 'selected_section_hex']:
-                        assert pair['reference'].get(key) == pair['candidate'].get(key)
-                    # Section numbers differ between linkers; compare exact names and values.
-                    assert {k:v['value'] for k,v in pair['reference']['symbols'].items()} == {
-                        k:v['value'] for k,v in pair['candidate']['symbols'].items()}
+                expected = {k:v['value'] for k,v in pair['reference'].get('symbols', {}).items()}
+                actual = {k:v['value'] for k,v in pair['candidate'].get('symbols', {}).items()}
+                pair['mismatch'] = (pair['candidate']['returncode'] != 0 or
+                                    'validation_error' in pair['candidate'] or expected != actual)
+                if not args.keep_going:
+                    assert not pair['mismatch'], pair
                 results[flavor] = pair
-            rows.append({'route': route, 'suffix_hex': suffix.hex(), 'mismatch': False,
+            rows.append({'route': route, 'suffix_hex': suffix.hex(), 'mismatch': any(pair['mismatch'] for pair in results.values()),
                          'compile_command': list(map(str, compile_command)), 'script_hex': script.read_bytes().hex(),
                          'results': results})
     metadata = {'source_commit': args.source_commit or run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
@@ -166,8 +171,10 @@ def main():
                         'version': run([v, '--version']).stdout.decode().splitlines()[0]}
                     for k,v in references.items()}, 'cases': rows}
     (out / 'results.json').write_text(json.dumps(metadata, indent=2) + '\n')
-    print(f'{2 * len(rows)} pairs: {2 * sum(r["mismatch"] for r in rows)} discrepancies, '
-          f'{2 * sum(not r["mismatch"] for r in rows)} controls')
+    mismatches = sum(pair['mismatch'] for row in rows for pair in row['results'].values())
+    print(f'{2 * len(rows)} pairs: {mismatches} discrepancies, {2 * len(rows) - mismatches} controls')
+    if mismatches:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

@@ -27,7 +27,11 @@ fn check(regions: Vec<MemoryRegion>, aliases: Vec<(String, String)>, commands: V
             vec![],
             vec![],
             regions.clone(),
-            aliases.clone(),
+            aliases
+                .iter()
+                .cloned()
+                .map(|(a, t)| (a.into(), t.into()))
+                .collect(),
             vec![],
         );
         sections.lld = lld;
@@ -180,6 +184,17 @@ fn long_contiguous_chains_match_original() {
 
 #[test]
 fn literals_preserve_cached_values_and_dependency_depth_boundary() {
+    // Exercise the semantic depth limit, including the recursive reference
+    // evaluator, without depending on the test runner's small debug stack.
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(check_dependency_depth_boundary)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_dependency_depth_boundary() {
     for count in [252, 253, 254, 255, 256, 257] {
         for cached in [false, true] {
             // Reverse definition order prevents GNU's forward-symbol default.

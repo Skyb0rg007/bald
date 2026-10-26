@@ -79,7 +79,11 @@ fn compact_relocations_match_rela_bytes_and_runtime() {
     let mut t = TestDir::new();
     let entry = t.compile(
         "entry.s",
-        ".text\n.globl _start\n_start: call answer\nmov %eax,%edi\nmov $60,%eax\nsyscall\n",
+        ".text\n.globl _start\n_start: movabs $wide,%rcx\nmov (%rcx),%rdx\n\
+         lea _start(%rip),%rax\nmovabs $0x100000000,%rsi\nadd %rsi,%rax\n\
+         cmp %rax,%rdx\njne fail\ncall answer\nmov %eax,%edi\njmp done\n\
+         fail: mov $99,%edi\ndone: mov $60,%eax\nsyscall\n\
+         .data\n.globl wide\nwide: .quad _start+0x100000000\n",
         &["-g"],
     );
     let data = t.compile("answer.c", "static int data[] = {3, 19}; int *pointer = data + 1; int answer(void) { return *pointer; }", &["-g", "-fno-pic", "-ffunction-sections", "-fdata-sections"]);

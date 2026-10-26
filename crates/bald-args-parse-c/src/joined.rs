@@ -24,7 +24,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         s if s.starts_with("--build-id=") => {
-            state.elf_layout.build_id = parse_build_id(&s["--build-id=".len()..], state.common.lld)?
+            (state.elf_layout.build_id, state.elf_layout.build_id_ignored) =
+                parse_build_id(&s["--build-id=".len()..], state.common.lld)?;
         }
         s if s.starts_with("-plugin-opt=") => {
             state
@@ -281,6 +282,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             aux_hash: &mut state.common.aux_hash,
             aux_files: &mut state.common.aux_files,
             targets: &mut state.script.script_targets,
+            output_arch: &mut state.script.script_output_arch,
             output: &mut state.script.output_from_script,
             startup: &mut state.script.startup_file,
             externs: &mut state.elf_dynamic.undefined,

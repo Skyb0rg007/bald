@@ -40,6 +40,7 @@ def main():
     parser.add_argument('--bald', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--reference-only', action='store_true')
+    parser.add_argument('--keep-going', action='store_true')
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     out = args.out.resolve()
@@ -111,9 +112,9 @@ def main():
                         row[label] = result
                     if not args.reference_only:
                         a, b = row['reference'], row['candidate']
-                        assert (a['status'] == 0) == (b['status'] == 0), row
-                        if a['status'] == 0:
-                            assert a['symbol'] == b['symbol'], row
+                        row['matches'] = ((a['status'] == 0) == (b['status'] == 0)
+                                          and (a['status'] != 0 or a['symbol'] == b.get('symbol')))
+                        assert row['matches'] or args.keep_going, row
                     rows.append(row)
     # Required and unused PROVIDE declarations must be distinguished by the link.
     for flavor in references:
@@ -138,12 +139,13 @@ def main():
                     row[label] = result
                 if not args.reference_only:
                     a, b = row['reference'], row['candidate']
-                    assert (a['status'] == 0) == (b['status'] == 0), row
-                    if a['status'] == 0:
-                        assert a['symbol'] == b['symbol'], row
+                    row['matches'] = ((a['status'] == 0) == (b['status'] == 0)
+                                      and (a['status'] != 0 or a['symbol'] == b.get('symbol')))
+                    assert row['matches'] or args.keep_going, row
                 rows.append(row)
     retained = []
-    if not args.reference_only:
+    mismatches = sum(row.get('matches') is False for row in rows)
+    if not args.reference_only and not mismatches:
         for flavor in references:
             tool = out / ('ld' if flavor == 'gnu' else 'ld.lld')
             script = out / 'retained.ld'
@@ -166,7 +168,9 @@ def main():
     record = {'candidate_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
               'reference_only': args.reference_only, 'rows': rows, 'retained': retained}
     (out / 'results.json').write_text(json.dumps(record, indent=2) + '\n')
-    print(f'{len(rows)} complete pairs, {len(retained)} retained edits passed')
+    print(f'{len(rows)} complete pairs, {len(retained)} retained edits, {mismatches} mismatches')
+    if mismatches:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

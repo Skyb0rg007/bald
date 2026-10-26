@@ -49,7 +49,7 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
         bald_resolve_lazy_table::build_lazy_table(context.keys(), &files, &[(&[], 0), (&[], 0)]);
     for root in [None, Some("a"), Some("b")] {
         for length in 0..=symbols.len() {
-            let roots: Vec<_> = root.into_iter().map(str::to_owned).collect();
+            let roots: Vec<_> = root.into_iter().map(bald_script_name::Name::from).collect();
             let eager = vec![(order.read(0), Cow::Borrowed(b"c".as_slice()), 2)];
             let mut original = GroupPasses {
                 eager: eager.clone(),

@@ -94,7 +94,7 @@ fn reads_after_effects_validate_against_speculative_state_and_roll_back() {
     trace.note_data_segment(64, 4096);
     assert_eq!(trace.data_segment_page_size(), 4096);
     trace.note_relro_end(63, 64, 47);
-    assert_eq!(trace.symbol("version"), Some(3));
+    assert_eq!(trace.symbol(b"version"), Some(3));
     let record = Record {
         reads: trace.reads.into_inner(),
         effects: trace.effects.into_inner(),

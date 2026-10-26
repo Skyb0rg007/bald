@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-early = { path = "../bald-script-early" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-layout-builtin-reuse = { path = "../bald-layout-builtin-reuse" }
 

@@ -136,9 +136,8 @@ unsafe fn copy_section_bytes(
     if bald_output_content_tables::input_hash::copy(cache, source, destination) {
         return;
     }
-    let workers = rayon::current_num_threads();
-    let Some(chunk) =
-        bald_output_policy::output::PRODUCTION.large_section_copy_chunk(source.len(), workers)
+    let Some(chunk) = bald_output_policy::output::PRODUCTION
+        .large_section_copy_chunk(source.len(), rayon::current_num_threads)
     else {
         // SAFETY: equal lengths are the caller's contract.
         unsafe { copy_bytes_unchecked(destination, source) };
@@ -370,13 +369,13 @@ pub(super) fn run<'a>(
         output,
         validated,
     };
-    // The existing comparison route already proves the compact resource class.
+    // The existing comparison route proves the eight/sixteen-worker classes.
     // Raw merged metadata has no relocations; exact identity avoids stores.
     let compare_metadata = request.mode.reused
         && request.mode.compare_reused
         && request.inputs.reuse.is_none()
-        && output_len >= 1 << 30
-        && rayon::current_num_threads() == 8;
+        && (output_len >= 1 << 30 || rayon::current_num_threads() == 16)
+        && matches!(rayon::current_num_threads(), 8 | 16);
     let merge = MergeWriter {
         groups: request.inputs.layout.merge_writes.groups(),
         outsecs: request.inputs.layout.relocation.outsecs,

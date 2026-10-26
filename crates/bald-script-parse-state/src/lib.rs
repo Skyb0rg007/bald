@@ -36,27 +36,31 @@ pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 impl Acc {
     /// Bind aliases immediately: MEMORY redeclarations must see the same
     /// canonical region as the final layout, regardless of chain length.
-    pub fn region_alias(&mut self, alias: String, target: String) -> Result<()> {
+    pub fn region_alias(
+        &mut self,
+        alias: bald_script_name::Name,
+        target: bald_script_name::Name,
+    ) -> Result<()> {
         if self.regions.iter().any(|region| region.name == alias) {
             return Err(format!("REGION_ALIAS: redefinition of memory region `{alias}`").into());
         }
         let canonical = if self.regions.iter().any(|region| region.name == target) {
-            target.into_boxed_str()
-        } else if let Some(region) = self.aliases.get(target.as_str()) {
+            target.into_bytes().into_boxed_slice()
+        } else if let Some(region) = self.aliases.get(target.as_bytes()) {
             region.clone()
         } else {
             return Err(
                 format!("REGION_ALIAS: no memory region `{target}` for alias `{alias}`").into(),
             );
         };
-        match self.aliases.entry(alias.into_boxed_str()) {
+        match self.aliases.entry(alias.into_bytes().into_boxed_slice()) {
             std::collections::hash_map::Entry::Vacant(slot) => {
                 slot.insert(canonical);
                 Ok(())
             }
             std::collections::hash_map::Entry::Occupied(slot) => Err(format!(
                 "REGION_ALIAS: redefinition of memory region `{}`",
-                slot.key()
+                String::from_utf8_lossy(slot.key())
             )
             .into()),
         }
@@ -132,7 +136,7 @@ impl Acc {
                 self.regions,
                 self.aliases
                     .into_iter()
-                    .map(|(alias, target)| (alias.into_string(), target.into_string()))
+                    .map(|(alias, target)| (alias.into_vec().into(), target.into_vec().into()))
                     .collect(),
                 self.phdrs,
             );
@@ -290,7 +294,7 @@ fn pattern_char(b: u8) -> bool {
 
 /// Characters an *expression* identifier may contain. `-` and `*` are
 /// operators here, which is the whole reason the scanner has two modes.
-fn ident_char(b: u8) -> bool {
+pub fn ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'\\')
 }
 
@@ -317,7 +321,7 @@ pub struct State {
     /// Effective target default used by section TYPE, which evaluates after options.
     pub default_max_page_size: u64,
     pub fill_regions: Vec<MemoryRegion>,
-    pub fill_aliases: Vec<(String, String)>,
+    pub fill_aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
     /// An arithmetic operator needs the reference pre-placement diagnostic pass.
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
@@ -359,7 +363,7 @@ pub struct Acc {
     pub regions: Vec<MemoryRegion>,
     pub phdrs: Vec<PhdrDecl>,
     /// `REGION_ALIAS("alias", "region")` pairs.
-    pub aliases: FxHashMap<Box<str>, Box<str>>,
+    pub aliases: FxHashMap<Box<[u8]>, Box<[u8]>>,
     pub saw_sections: bool,
     /// `LD_FEATURE("SANE_EXPR")`.
     pub sane_expr: bool,
@@ -472,6 +476,11 @@ impl<'a> Parser<'a> {
         self.token(pattern_char, "a name")
     }
 
+    /// GNU MEMORY attributes tokenize each unquoted `!` separately.
+    pub fn attribute_word(&mut self) -> Result<String> {
+        self.token(|b| pattern_char(b) && b != b'!', "MEMORY attributes")
+    }
+
     pub fn wild_word(&mut self) -> Result<String> {
         self.token(|b| pattern_char(b) || b == b':', "a name")
     }
@@ -491,6 +500,17 @@ impl<'a> Parser<'a> {
     }
     pub fn optional_ident(&mut self) -> Result<Option<String>> {
         self.skip_ws();
+        if self.src.get(self.pos) == Some(&b'"') {
+            let save = self.pos;
+            let bytes = self.quoted_bytes()?;
+            return match std::str::from_utf8(bytes) {
+                Ok(text) => Ok(Some(text.to_owned())),
+                Err(_) => {
+                    self.pos = save;
+                    Ok(None)
+                }
+            };
+        }
         if self
             .src
             .get(self.pos)
@@ -543,8 +563,25 @@ impl<'a> Parser<'a> {
         )
         .map(Into::into)
     }
+    pub fn flag_word(&mut self) -> Result<bald_script_name::Name> {
+        self.token_bytes(|byte| pattern_char(byte) && byte != b'&', "a section flag")
+            .map(Into::into)
+    }
     pub fn word_bytes(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(pattern_char, "a name").map(Into::into)
+    }
+    /// GNU unquotes declarations; LLD keeps the declaration token's quotes.
+    pub fn declaration_name(&mut self) -> Result<bald_script_name::Name> {
+        self.skip_ws();
+        let start = self.pos;
+        let quoted = self.src.get(start) == Some(&b'"');
+        let name = self.token_bytes(pattern_char, "a declaration name")?;
+        Ok(if self.st.lld && quoted {
+            &self.src[start..self.pos]
+        } else {
+            name
+        }
+        .into())
     }
     /// A quoted string, or a run of bytes `accept` allows.
     fn token(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<String> {
@@ -578,6 +615,34 @@ impl<'a> Parser<'a> {
             return Err(self.expected(what));
         }
         Ok(&self.src[start..self.pos])
+    }
+
+    /// Filename token for directory and input-list directives.
+    pub fn script_filename(&mut self) -> Result<std::path::PathBuf> {
+        self.skip_file_noise();
+        let first = self.peek();
+        if !self.st.lld
+            && matches!(
+                first,
+                Some(b',' | b'=' | b':' | b';' | b'{' | b'}' | b'[' | b']')
+            )
+        {
+            return Err(self.expected("a filename"));
+        }
+        if self.st.lld && matches!(first, Some(b',' | b';' | b'{' | b'}')) {
+            self.pos += 1;
+            return bald_script_text::native_path(&self.src[self.pos - 1..self.pos])
+                .map_err(Into::into);
+        }
+        if self.st.lld && first.is_some_and(|byte| !byte.is_ascii()) {
+            return self.file_word();
+        }
+        let lld = self.st.lld;
+        let bytes = self.token_bytes(
+            |b| b.is_ascii() && (pattern_char(b) || matches!(b, b':' | b'=') || !lld && b == b','),
+            "a filename",
+        )?;
+        bald_script_text::native_path(bytes).map_err(Into::into)
     }
 
     pub fn file_words(&mut self) -> Result<Vec<std::path::PathBuf>> {
@@ -659,4 +724,33 @@ pub fn section_type(name: &str) -> Option<u32> {
         "SHT_RELR" => 19,
         _ => return None,
     })
+}
+
+/// `/DISCARD/ :` starts an output description after a trailer expression.
+#[inline]
+pub fn discard_trailer(source: &[u8]) -> bool {
+    let Some(mut tail) = source.strip_prefix(b"/DISCARD/") else {
+        return false;
+    };
+    loop {
+        while tail
+            .first()
+            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
+        {
+            tail = &tail[1..];
+        }
+        if let Some(comment) = tail.strip_prefix(b"/*") {
+            let Some(end) = comment_end(comment) else {
+                return false;
+            };
+            tail = &comment[end + 2..];
+        } else if tail.starts_with(b"#") {
+            let Some(end) = tail.iter().position(|byte| *byte == b'\n') else {
+                return false;
+            };
+            tail = &tail[end + 1..];
+        } else {
+            return tail.first() == Some(&b':');
+        }
+    }
 }

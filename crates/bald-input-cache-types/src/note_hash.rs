@@ -1,6 +1,6 @@
 //! Share a small source's final identity check between its fingerprint and hash.
-use crate::note::Note;
 use bald_input_fingerprint::probe_hash;
+use bald_input_note::Note;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -82,8 +82,8 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
 #[cfg(test)]
 mod tests {
     use super::HashMemo;
-    use crate::note::Note;
     use bald_input_name::NoteTime;
+    use bald_input_note::Note;
     #[test]
     fn only_identical_source_views_and_a_successful_final_check_share_a_hash() {
         let bytes = b"input bytes";
@@ -95,6 +95,7 @@ mod tests {
                 stamp: 3,
             },
             racy: false,
+            stable: false,
             data: bytes,
             content_hash: Default::default(),
         }];

@@ -5,9 +5,9 @@ use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, Loaded, MergeScanSec, load};
 use bald_input_cache_io::output_digest::OutputDigests;
 use bald_input_cache_io::{open_loaded_cache, write_at};
-use bald_input_cache_types::note::Note;
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
 use bald_input_name::NameHashKeys;
+use bald_input_note::{Bytes, Note};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
     CacheRecordId, DynamicSymbolId, GsymMeta, SectionId, SectionNameLength, SymbolTableId,
@@ -444,30 +444,33 @@ pub fn note_input<'link>(
     racy: bool,
     hash: Option<u64>,
 ) {
-    note_input_with_size(cache, path, data, data.len() as u64, time, racy, hash);
+    let source = Bytes::Unproven(data);
+    note_input_with_size(cache, path, source, data.len() as u64, time, racy, hash);
 }
 
 /// The ledger describes the source file even when its normalized image grows.
 pub fn note_input_with_size<'link>(
     cache: CacheRecorder<'link>,
     path: &str,
-    data: &'link [u8],
+    source: Bytes<'link>,
     size: u64,
     time: bald_input_name::NoteTime,
     racy: bool,
     content_hash: Option<u64>,
 ) {
     if let Some(session) = cache.0 {
+        let (data, stable) = source.parts();
         session.recording.notes.lock_ignoring_poison().push(Note {
             path: path.to_owned(),
             size,
             time,
             racy,
             data,
+            stable,
             content_hash: bald_input_copy_hash::Digest::new(
                 data,
                 size,
-                racy,
+                racy && !stable,
                 content_hash,
                 session.status.copy_hash_enabled.load(Ordering::Relaxed),
             ),

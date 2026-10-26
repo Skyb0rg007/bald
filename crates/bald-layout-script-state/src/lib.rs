@@ -86,7 +86,7 @@ pub struct LayoutEnv<'a> {
     /// Previous-pass values for names read above their assignments.
     pub previous: Option<ScriptSymbols<'a>>,
     /// Deferred ASSERT failures during convergence; None once addresses are final.
-    pub asserts: Option<&'a std::cell::RefCell<Vec<String>>>,
+    pub asserts: Option<&'a std::cell::RefCell<Vec<Vec<u8>>>>,
     /// Earlier assignments in this section body, consulted before `syms`.
     pub body: &'a FxHashMap<Vec<u8>, (u64, SymbolSection)>,
     pub outsecs: &'a [OutputSection],
@@ -135,17 +135,22 @@ pub enum ObjSym {
         input: InputSectionId,
         val: u64,
     },
+    /// Defined by a DSO, without an available numeric script value.
+    DefinedOnly,
 }
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<ObjSym>() == 32);
 impl ObjSym {
-    fn value(&self, outsecs: &[OutputSection]) -> u64 {
-        match *self {
+    fn value(&self, outsecs: &[OutputSection]) -> Option<u64> {
+        Some(match *self {
+            ObjSym::DefinedOnly => return None,
             ObjSym::Abs(v) | ObjSym::Undefined(v) => v,
             ObjSym::Output(sec) => outsecs[sec.index()].addr,
             ObjSym::Bound(bound) => bound.value(outsecs),
             ObjSym::Sec { sec, off, .. } | ObjSym::Common { sec, off, .. } => {
                 outsecs[sec.index()].addr.wrapping_add(off)
             }
-        }
+        })
     }
 }
 /// Script-read COMMON values use allocated offsets, relative during replay.
@@ -218,7 +223,7 @@ pub fn refresh_objsyms(objsyms: &mut FxHashMap<Vec<u8>, ObjSym>, placements: &[&
 }
 /// A `MEMORY` region while the walk is spending it.
 pub struct Region {
-    pub name: String,
+    pub name: bald_script_name::Name,
     pub origin: u64,
     pub length: u64,
     /// Next free address; the section that does not fit is an error, not an
@@ -295,10 +300,10 @@ impl Env for LayoutEnv<'_> {
         // a name still without a value is undefined and must fail.
         self.asserts.is_some() && self.sc.symbols().iter().any(|(n, _, _)| *n == name)
     }
-    fn note_assert(&self, msg: &str) -> bool {
+    fn note_assert(&self, msg: &[u8]) -> bool {
         match self.asserts {
             Some(seen) => {
-                seen.borrow_mut().push(msg.to_string());
+                seen.borrow_mut().push(msg.to_vec());
                 false
             }
             None => true,
@@ -317,7 +322,7 @@ impl Env for LayoutEnv<'_> {
                     .then(|| self.previous?.values.get(name).copied())
                     .flatten()
             })
-            .or_else(|| self.objsyms.get(name).map(|s| s.value(self.outsecs)))
+            .or_else(|| self.objsyms.get(name).and_then(|s| s.value(self.outsecs)))
             .or_else(|| self.previous?.values.get(name).copied())
     }
     fn defined(&self, name: &[u8]) -> bool {
@@ -343,7 +348,7 @@ impl Env for LayoutEnv<'_> {
         }
         if let Some(object) = self.objsyms.get(name) {
             return match object {
-                ObjSym::Abs(_) => None,
+                ObjSym::Abs(_) | ObjSym::DefinedOnly => None,
                 ObjSym::Bound(bound) => (bound.section(self.outsecs))
                     .map(|sec| bald_script_expr::SectionRef::Output(sec.index() as u32)),
                 ObjSym::Undefined(_) => Some(bald_script_expr::SectionRef::Undefined),
@@ -435,7 +440,7 @@ impl Env for LayoutEnv<'_> {
     fn relro_adjustment(&self) -> Option<bald_script_relro_types::RelroAdjustment> {
         self.prev_relro_len
     }
-    fn region(&self, name: &str) -> Option<(u64, u64)> {
+    fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
         let name = self.sc.region_of(name);
         self.regions
             .iter()
@@ -475,6 +480,7 @@ impl Env for LayoutEnv<'_> {
 /// Script and symbol inputs shared by replacing and INSERT layout walks.
 #[derive(Clone, Copy)]
 pub struct ScriptLayoutInputs<'a> {
+    pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub sections: &'a Sections,
     pub order: &'a [OutputSectionId],
     pub script_dots: &'a [ScriptDot],
@@ -521,7 +527,7 @@ pub struct PassResult {
     /// counts: an earlier one is reading addresses the walk has not finished
     /// deciding, and the kernel's SRSO alias check is false on every pass but
     /// the last.
-    pub assertion_failures: Vec<String>,
+    pub assertion_failures: Vec<Vec<u8>>,
 }
 /// The bytes and marks a pass's replay of the script's sections produced.
 #[derive(Default)]
@@ -761,12 +767,17 @@ pub fn object_symbols(
         })
         .collect()
 }
-pub fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Result<usize> {
+pub fn region_index(sections: &Sections, regions: &[Region], name: &[u8]) -> Result<usize> {
     let resolved = sections.region_of(name);
     regions
         .iter()
         .position(|region| region.name == resolved)
-        .ok_or_else(|| anyhow::anyhow!("linker script: no memory region `{name}`"))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "linker script: no memory region `{}`",
+                String::from_utf8_lossy(name)
+            )
+        })
 }
 /// The region a description names, as ld's parser records it: its `>`
 /// region or, with neither that nor an address, its `AT>` region, which then
@@ -793,7 +804,6 @@ pub struct DotSections {
     pub previous: Option<usize>,
     pub prefer_next: bool,
     pub found_end: bool,
-    /// Symbols waiting for the next allocated section.
     pub pending: Vec<Vec<u8>>,
 }
 #[derive(Default)]

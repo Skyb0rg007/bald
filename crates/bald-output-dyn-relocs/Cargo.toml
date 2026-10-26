@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-cache-types = { path = "../bald-input-cache-types" }
+bald-input-note = { path = "../bald-input-note" }
 bald-got-types = { path = "../bald-got-types" }
 anyhow.workspace = true
 rayon.workspace = true

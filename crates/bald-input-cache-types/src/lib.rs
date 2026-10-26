@@ -1,6 +1,5 @@
 //! Compact records shared by cache recording, serialization, and patching.
 pub mod layout;
-pub mod note;
 pub mod note_hash;
 
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};

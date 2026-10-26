@@ -14,6 +14,7 @@ pub(crate) struct Signed<'input> {
     pub writes: Writes<'input>,
     pub uuid: [u8; 16],
     pub zeros: Vec<(u64, u64)>,
+    pub prewritten: Option<(usize, usize)>,
 }
 type Page<'input> = (Option<Vec<u8>>, Cow<'input, [u8]>);
 
@@ -146,12 +147,19 @@ impl<'a, 'input> Pages<'a, 'input> {
             .map(|(_, current)| current.to_mut())
     }
 
-    fn unchanged(&self, index: usize, before: &Option<Vec<u8>>, after: &[u8]) -> bool {
+    fn unchanged(&self, index: usize, page: &Page<'_>) -> bool {
+        let (before, after) = page;
+        // A borrowed whole page was already compared and found different
+        // when inserted. Any later overlay mutation converts it to Owned.
+        // Input identities are checked again before borrowed publication.
+        if matches!(after, Cow::Borrowed(_)) {
+            return false;
+        }
         before.as_deref().or_else(|| {
             self.mapped
                 .as_ref()?
                 .get(index * PAGE..index * PAGE + after.len())
-        }) == Some(after)
+        }) == Some(after.as_ref())
     }
 
     /// Put `bytes` at file offset `at`, which must lie in the signed prefix.
@@ -221,7 +229,11 @@ impl<'a, 'input> Pages<'a, 'input> {
     /// Derive the new UUID as a full link would, from page hashes taken
     /// with the UUID zero, then re-sign. Returns every file write, page and
     /// hash slot, and the UUID.
-    pub(crate) fn sign(mut self, image: &OutputImage) -> Option<Signed<'input>> {
+    pub(crate) fn sign(
+        mut self,
+        image: &OutputImage,
+        early: Option<&crate::EarlyBody<'_>>,
+    ) -> Option<Signed<'input>> {
         let uuid_pages = image.uuid_field / PAGE..=(image.uuid_field + 15) / PAGE;
         for index in uuid_pages.clone() {
             self.page(index)?;
@@ -245,9 +257,7 @@ impl<'a, 'input> Pages<'a, 'input> {
         };
         set_uuid(&mut self.pages, &zero);
         let changed: Vec<(usize, &[u8])> = (self.pages.iter())
-            .filter(|(index, (before, after))| {
-                !self.unchanged(**index, before, after) || uuid_pages.contains(index)
-            })
+            .filter(|(index, page)| !self.unchanged(**index, page) || uuid_pages.contains(index))
             .map(|(&index, (_, bytes))| (index, bytes.as_ref()))
             .collect();
         let hash_pages = || {
@@ -257,14 +267,45 @@ impl<'a, 'input> Pages<'a, 'input> {
                 .map(|&(index, bytes)| (index, bald_sha256::sha256(bytes)))
                 .collect::<Vec<_>>()
         };
+        let mut prewritten = None;
         let fresh = if changed.len() * PAGE >= 1 << 20 {
             // Match full-link signing's scoped sidecar: CLI page hashing can
             // use the global executor; embedded calls stay in their own pool.
             bald_execution::threads::scope(|scope| {
-                scope
-                    .spawn(hash_pages)
-                    .join()
-                    .expect("page hashing panicked")
+                let hashing = scope.spawn(hash_pages);
+                if !bald_execution::embedded()
+                    && image.code_limit > 2 << 20
+                    && image.code_limit <= 32 << 20
+                    && changed.iter().map(|(_, b)| b.len()).sum::<usize>() > image.code_limit / 4
+                    && let Some(early) = early
+                {
+                    let untouched_zero =
+                        bald_macho_sign::pages::zero_ranges(original, image.code_limit as u64)
+                            .into_iter()
+                            .flat_map(|(from, to)| (from..to).step_by(PAGE))
+                            .filter(|&offset| {
+                                changed
+                                    .binary_search_by_key(&(offset as usize / PAGE), |&(i, _)| i)
+                                    .is_err()
+                            })
+                            .count()
+                            * PAGE;
+                    // Keep the verified-zero writer when reserves dominate.
+                    if untouched_zero <= 1 << 20 {
+                        let body: Vec<_> = changed
+                            .iter()
+                            .filter(|(i, _)| !uuid_pages.contains(i))
+                            .map(|&(i, b)| (i * PAGE, b))
+                            .collect();
+                        if early(self.file, &body) {
+                            prewritten = Some((
+                                uuid_pages.start() * PAGE,
+                                ((uuid_pages.end() + 1) * PAGE).min(image.code_limit),
+                            ));
+                        }
+                    }
+                }
+                hashing.join().expect("page hashing panicked")
             })
         } else {
             changed
@@ -279,13 +320,13 @@ impl<'a, 'input> Pages<'a, 'input> {
         set_uuid(&mut self.pages, &uuid);
         let mut writes = Vec::new();
         for (index, _) in fresh {
-            let (before, after) = self.pages.remove(&index)?;
+            let page = self.pages.remove(&index)?;
             // Only the UUID pages changed since the hashes above were taken.
             if uuid_pages.contains(&index) {
-                hashes[index] = bald_sha256::sha256(&after);
+                hashes[index] = bald_sha256::sha256(&page.1);
             }
-            if !self.unchanged(index, &before, &after) {
-                writes.push((index * PAGE, after));
+            if !self.unchanged(index, &page) {
+                writes.push((index * PAGE, page.1));
             }
         }
         // Adjacent slots share one allocation and write. A dense edit can
@@ -315,6 +356,7 @@ impl<'a, 'input> Pages<'a, 'input> {
             writes,
             uuid,
             zeros,
+            prewritten,
         })
     }
 }

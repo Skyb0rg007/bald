@@ -338,7 +338,14 @@ fn remove_tracked_output(staging: &Staging, output: &TrackedOutput) -> Result<()
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error).context("cannot inspect failed output"),
     };
-    if identity != output.identity {
+    // A removed regular file's inode number can be reused by a replacement
+    // symlink. The owned output was regular; never remove another file kind.
+    if identity != output.identity
+        || !output
+            .path
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_file())
+    {
         bail!(
             "cannot remove failed output {}: the path now names a different file",
             output.path.display()
@@ -485,8 +492,7 @@ pub fn write_artifact(path: &Path, bytes: &[u8], transaction: &OutputTransaction
 }
 
 /// Adopt a private clone only after its caller has proven the patch or payload.
-#[cfg(target_os = "macos")]
-fn adopt_clone(
+pub fn adopt_prepared_artifact(
     path: &Path,
     ready: bald_output_clone::Ready,
     transaction: &OutputTransaction,
@@ -514,7 +520,7 @@ pub fn clone_artifact(
         };
         transaction.staging.clear_leftovers(path, &working);
         bald_output_clone::copy(source, &working, mode == OutputMode::Executable)?
-            .map(|ready| adopt_clone(path, ready, transaction))
+            .map(|ready| adopt_prepared_artifact(path, ready, transaction))
             .transpose()
     }
     #[cfg(not(target_os = "macos"))]
@@ -524,11 +530,11 @@ pub fn clone_artifact(
     }
 }
 
-/// Prepare a private copy while the patch's remaining proof is computed.
+/// Prepare a private copy, or a fresh inode with no source, during proof.
 /// Dropping a pending clone on a declined proof removes it and leaves the output.
 pub fn prepare_signed_patch(
     path: &Path,
-    source: &std::fs::File,
+    source: Option<&std::fs::File>,
     transaction: &OutputTransaction,
 ) -> Result<Option<bald_output_clone::Pending>> {
     #[cfg(target_os = "macos")]
@@ -579,7 +585,7 @@ pub fn stage_prepared_signed_patch(
         let cloned = match prepared {
             Some(pending) => pending
                 .finish()?
-                .map(|ready| adopt_clone(path, ready, transaction))
+                .map(|ready| adopt_prepared_artifact(path, ready, transaction))
                 .transpose()?,
             None => clone_artifact(path, file, transaction, OutputMode::Executable)?,
         };

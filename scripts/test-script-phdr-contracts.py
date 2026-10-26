@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Qualify PHDR option phases, names, membership and retained ELF32/64 headers."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import resource
+import shutil
+import struct
+import subprocess
+
+from reference_lld import reference_lld
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def run(command, cache=True, timeout=120):
+    command = list(map(str, command))
+    env = os.environ.copy()
+    if cache:
+        env.pop('BALD_CACHE', None)
+    else:
+        env['BALD_CACHE'] = '0'
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        return {'command': command, 'status': None, 'timeout_seconds': timeout}
+    except OSError as error:
+        return {'command': command, 'status': None, 'os_error': str(error), 'errno': error.errno}
+    return {'command': command, 'cache_mode': 'default-output' if cache else 'disabled', 'status': result.returncode,
+            'stdout': result.stdout.decode(errors='replace'),
+            'stderr': result.stderr.decode(errors='replace')}
+
+
+def decode(path):
+    data = path.read_bytes()
+    assert data[:4] == b'\x7fELF' and data[5] == 1
+    elf64 = data[4] == 2
+    if elf64:
+        entry, phoff, shoff = struct.unpack_from('<QQQ', data, 24)
+        ehsize, phsize, phnum, shsize, shnum, shstr = struct.unpack_from('<HHHHHH', data, 52)
+        phformat, shformat = '<IIQQQQQQ', '<IIQQQQIIQQ'
+    else:
+        entry, phoff, shoff = struct.unpack_from('<III', data, 24)
+        ehsize, phsize, phnum, shsize, shnum, shstr = struct.unpack_from('<HHHHHH', data, 40)
+        phformat, shformat = '<IIIIIIII', '<IIIIIIIIII'
+    headers = []
+    for index in range(phnum):
+        header = struct.unpack_from(phformat, data, phoff + index * phsize)
+        if not elf64:
+            typ, offset, vaddr, paddr, filesz, memsz, flags, align = header
+            header = (typ, flags, offset, vaddr, paddr, filesz, memsz, align)
+        headers.append(dict(zip(('type', 'flags', 'offset', 'vaddr', 'paddr', 'filesz', 'memsz', 'align'), header)))
+    sections = [struct.unpack_from(shformat, data, shoff + index * shsize) for index in range(shnum)]
+    names = sections[shstr]
+    strings = data[names[4]:names[4] + names[5]]
+    text = next(h for h in sections if strings[h[0]:].split(b'\0', 1)[0] == b'.text')
+    loads = []
+    for header in headers:
+        if header['type'] != 1:
+            continue
+        payload = data[header['offset']:header['offset'] + header['filesz']]
+        assert len(payload) == header['filesz'], header
+        loads.append({'header': header, 'file_bytes_sha256': hashlib.sha256(payload).hexdigest(),
+                      'all_zero': not any(payload)})
+    mapped = next((h for h in reversed(headers) if h['type'] == 1 and h['vaddr'] <= entry < h['vaddr'] + h['filesz']), None)
+    entry_bytes = None
+    if mapped:
+        at = mapped['offset'] + entry - mapped['vaddr']
+        entry_bytes = data[at:at + 12].hex()
+    return {'class': data[4], 'type_machine': list(struct.unpack_from('<HH', data, 16)),
+            'entry': entry, 'ehsize': ehsize, 'phentsize': phsize, 'phnum': phnum,
+            'headers': headers, 'loads': loads, 'entry_bytes': entry_bytes,
+            'text_addr': text[3], 'text_bytes': data[text[4]:text[4] + text[5]].hex()}
+
+
+def cases():
+    # Every operand comes from an existing bounded backlog contract. The
+    # auxiliary NULL header isolates AT evaluation from the LOAD's geometry.
+    flags = ['5', '4', '4 | DEFINED(_start)', 'permission', '5 | (_start & 0)',
+             '5 | (missing & 0)', '. == 0 ? 5 : 4', '5 | ((. >> 20) & 2)',
+             '5 | ((ADDR(.text) >> 20) & 2)', '5 | ((LOADADDR(.text) >> 20) & 2)',
+             '5 | (SIZEOF(.text) >> 2)', '5 | (ALIGNOF(.text) >> 1)',
+             'chosen', 'DEFINED(chosen) ? 5 : 4', '1 ? 5 : missing',
+             'ORIGIN(FLASH) == 0x800000 ? 5 : 6', 'LENGTH(alias) == 0x10000 ? 5 : 6']
+    at = ['0', '.', 'ADDR(.text)', 'LOADADDR(.text)', 'SIZEOF(.text)',
+          'ALIGNOF(.text)', 'SIZEOF_HEADERS', 'chosen', 'missing',
+          '0 ? missing : 0x800000', '1 ? 0x800000 : .',
+          'CONSTANT(MAXPAGESIZE)', 'ORIGIN(FLASH)', '0x800000 + LENGTH(alias)',
+          '0x800000 + ADDR(.text)', '0x800000 + SIZEOF_HEADERS']
+    result = []
+    for expr in flags:
+        result.append({'family': 'flags', 'label': expr,
+                       'declarations': f'text PT_LOAD FLAGS({expr});'.encode(), 'tags': b':text'})
+    for expr in at:
+        result.append({'family': 'at', 'label': expr,
+                       'declarations': f'text PT_LOAD FLAGS(5); meta PT_NULL AT({expr}) FLAGS(4);'.encode(), 'tags': b':text :meta'})
+    for expr in ['0', '.', 'ADDR(.text)', '0x800000', 'ORIGIN(alias)']:
+        result.append({'family': 'load-at', 'label': expr,
+                       'declarations': f'text PT_LOAD AT({expr}) FLAGS(5);'.encode(), 'tags': b':text'})
+    for declarations, tags in [
+        (b'text PT_LOAD FLAGS(5);', b':text'),
+        (b'text PT_LOAD FLAGS(5); text PT_LOAD FLAGS(7);', b':text'),
+        (b'text PT_LOAD FLAGS(5); text PT_LOAD FLAGS(7); text PT_LOAD FLAGS(5);', b':text'),
+        (b'text PT_LOAD FLAGS(5); other PT_LOAD FLAGS(7);', b':text'),
+        (b'text PT_LOAD FLAGS(5); other PT_LOAD FLAGS(7);', b':text :other'),
+    ]:
+        entry = {'family': 'membership', 'label': declarations.decode() + tags.decode(),
+                 'declarations': declarations, 'tags': tags}
+        if declarations.count(b'text PT_LOAD') == 2:
+            entry['edit_declarations'] = declarations + b' text PT_LOAD FLAGS(5);'
+        if b'other PT_LOAD' in declarations and tags == b':text':
+            entry['extra_on_edit'] = True
+        result.append(entry)
+    for name in [b'text', b'text_\xff', b'text_\xfe', b'text_\xc3', 'text_é'.encode(), 'text_�'.encode()]:
+        for quoted_decl, quoted_ref in [(False, False), (False, True), (True, False), (True, True)]:
+            # Raw-byte evidence is for quoted GNU names, the backlog's contract.
+            if any(byte >= 128 for byte in name) and name in [b'text_\xff', b'text_\xfe', b'text_\xc3'] and not (quoted_decl and quoted_ref):
+                continue
+            declaration = b'"' + name + b'"' if quoted_decl else name
+            reference = b'"' + name + b'"' if quoted_ref else name
+            result.append({'family': 'names', 'label': name.hex() + f'-decl{quoted_decl}-ref{quoted_ref}',
+                           'declarations': declaration + b' PT_LOAD FLAGS(5);', 'tags': b':' + reference})
+    for raw in [b'text_\xff', b'text_\xc3']:
+        result.append({'family': 'decoy', 'label': raw.hex(),
+                       'declarations': b'"' + raw + b'" PT_LOAD FLAGS(5); "text_\xef\xbf\xbd" PT_LOAD FLAGS(7);',
+                       'tags': b':"' + raw + b'"', 'edit_tags': b':"text_\xef\xbf\xbd"'})
+    result.append({'family': 'quoted-collision', 'label': 'unquoted-and-quoted',
+                   'declarations': b'text PT_LOAD FLAGS(5); "text" PT_LOAD FLAGS(7);', 'tags': b':text'})
+    return result
+
+
+def execute(linker, image, script, obj, bits, cache=True):
+    command = [linker, '-m', 'elf_x86_64' if bits == 64 else 'elf_i386',
+               '--build-id=none', '-T', script, obj, '-o', image]
+    record = run(command, cache=cache)
+    record['output_exists'] = image.exists()
+    if record['status'] == 0:
+        try:
+            record['sha256'] = digest(image)
+            record['elf'] = decode(image)
+        except Exception as error:
+            record['inspection_error'] = repr(error)
+            return record
+        emulator = os.environ.get('BALD_TEST_I386_QEMU') if bits == 32 else None
+        record['execution_kind'] = 'qemu-i386' if emulator else 'host-native'
+        record['native'] = run([emulator, image] if emulator else [image], timeout=5)
+        expected = 'bf07000000b83c0000000f05' if bits == 64 else 'bb07000000b801000000cd80'
+        record['input_code_matches'] = record['elf']['text_bytes'] == expected
+    return record
+
+
+def comparison(reference, candidate):
+    if (reference['status'] == 0) != (candidate['status'] == 0):
+        return False
+    if reference['status'] != 0:
+        return not reference['output_exists'] and not candidate['output_exists']
+    return (reference.get('input_code_matches') and candidate.get('input_code_matches') and
+            reference.get('elf') == candidate.get('elf') and
+            reference.get('native', {}).get('status') is not None and
+            reference.get('native', {}).get('status') == candidate.get('native', {}).get('status'))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bald', type=Path, required=True)
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--source-commit', required=True)
+    parser.add_argument('--family', choices=['all', 'flags', 'at', 'load-at', 'membership', 'names', 'decoy', 'quoted-collision'], default='all')
+    parser.add_argument('--limit', type=int)
+    parser.add_argument('--self-reference', action='store_true', help='validate the comparator against each reference itself')
+    args = parser.parse_args()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    binary = args.bald.resolve()
+    references = {'gnu': Path('/usr/bin/ld'), 'lld': Path(reference_lld('ld.lld'))}
+    candidates = {}
+    for frontend, name in [('gnu', 'ld'), ('lld', 'ld.lld')]:
+        candidates[frontend] = out / name
+        candidates[frontend].unlink(missing_ok=True)
+        candidates[frontend].symlink_to(binary)
+    rows = []
+    selected = [case for case in cases() if args.family in ['all', case['family']]]
+    if args.limit:
+        selected = selected[:args.limit]
+    metadata = {'source_commit': args.source_commit, 'candidate': str(binary),
+                'candidate_sha256': digest(binary), 'self_reference': args.self_reference, 'reproducer_sha256': digest(Path(__file__)),
+                'references': {name: {'path': str(path), 'sha256': digest(path),
+                                     'version': run([path, '--version'])} for name, path in references.items()}}
+    emulator = os.environ.get('BALD_TEST_I386_QEMU')
+    if emulator:
+        metadata['i386_emulator'] = {'path': emulator, 'sha256': digest(emulator), 'version': run([emulator, '--version'])}
+    for bits in [64, 32]:
+        assembly = ('.global _start\n.global permission\n.set permission,5\n.text\n.p2align 2\n_start:\n' +
+                    ('mov $7,%edi; mov $60,%eax; syscall\n' if bits == 64 else 'mov $7,%ebx; mov $1,%eax; int $0x80\n') +
+                    '.section .note.GNU-stack,"",@progbits\n')
+        asm, obj = out / f'entry-{bits}.s', out / f'entry-{bits}.o'
+        asm.write_text(assembly)
+        compiled = run(['as', '--64' if bits == 64 else '--32', '-o', obj, asm])
+        assert compiled['status'] == 0, compiled
+        metadata[f'input{bits}'] = {'assembly': assembly, 'compile': compiled, 'object_sha256': digest(obj)}
+        for frontend in references:
+            for route in ['direct', 'include']:
+                for order in ['before', 'after']:
+                    for case in selected:
+                        directory = out / f'case-{len(rows):04d}'
+                        directory.mkdir(exist_ok=True)
+                        script, included = directory / 'layout.ld', directory / 'phdrs.ld'
+                        phdrs = b'PHDRS { ' + case['declarations'] + b' }\n'
+                        included.write_bytes(phdrs)
+                        directive = phdrs if route == 'direct' else b'INCLUDE "' + os.fsencode(included) + b'"\n'
+                        prefix = (b'ENTRY(_start) chosen = 5;\n'
+                                  b'MEMORY { ROM : ORIGIN = 0x400000, LENGTH = 0x400000\n'
+                                  b'FLASH : ORIGIN = 0x800000, LENGTH = 0x10000 }\n'
+                                  b'REGION_ALIAS("alias", FLASH)\n')
+                        row = {'class': bits, 'frontend': frontend, 'route': route, 'order': order,
+                               'family': case['family'], 'label': case['label'], 'included_hex': phdrs.hex(), 'states': []}
+                        image = directory / 'candidate'
+                        for state, vma in [('initial', 0x400000), ('edit', 0x600000), ('restored', 0x400000)]:
+                            tags = case.get('edit_tags', case['tags']) if state == 'edit' else case['tags']
+                            declarations = case.get('edit_declarations', case['declarations']) if state == 'edit' else case['declarations']
+                            phdrs = b'PHDRS { ' + declarations + b' }\n'
+                            included.write_bytes(phdrs)
+                            directive = phdrs if route == 'direct' else b'INCLUDE "' + os.fsencode(included) + b'"\n'
+                            extra = (b'.extra ' + hex(vma + 0x1000).encode() + b' : { BYTE(31) } :other'
+                                     if state == 'edit' and case.get('extra_on_edit') else b'')
+                            layout = b'SECTIONS { .text ' + hex(vma).encode() + b' : { *(.text) } ' + tags + b' ' + extra + b' }\n'
+                            text = prefix + (directive + layout if order == 'before' else layout + directive)
+                            script.write_bytes(text)
+                            reference = directory / 'reference'
+                            reference.unlink(missing_ok=True)
+                            ref = execute(references[frontend], reference, script, obj, bits)
+                            candidate_tool = references[frontend] if args.self_reference else candidates[frontend]
+                            candidate = execute(candidate_tool, image, script, obj, bits)
+                            fresh = directory / 'fresh'
+                            fresh.unlink(missing_ok=True)
+                            cache = Path(str(fresh) + '.bald-cache')
+                            if cache.exists():
+                                if cache.is_dir(): shutil.rmtree(cache)
+                                else: cache.unlink()
+                            fresh_record = execute(candidate_tool, fresh, script, obj, bits, cache=False)
+                            fresh_matches = ((fresh_record['status'] == 0) == (candidate['status'] == 0) and
+                                             fresh_record.get('sha256') == candidate.get('sha256') and
+                                             fresh_record['output_exists'] == candidate['output_exists'])
+                            matches = comparison(ref, candidate) and fresh_matches
+                            row['states'].append({'state': state, 'script_hex': text.hex(), 'included_hex': phdrs.hex(), 'reference': ref,
+                                                  'candidate': candidate, 'fresh': fresh_record,
+                                                  'retained_cache_exists': Path(str(image) + '.bald-cache').exists(),
+                                                  'fresh_matches': fresh_matches, 'matches': matches})
+                        row['matches'] = all(state['matches'] for state in row['states'])
+                        rows.append(row)
+                        if not row['matches']:
+                            print('MISMATCH', len(rows) - 1, bits, frontend, route, order, case['family'], case['label'], flush=True)
+    metadata.update(cases=rows, case_count=len(rows), state_pairs=3 * len(rows), mismatches=sum(not row['matches'] for row in rows))
+    (out / 'results.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    print(f"{len(rows)} cases, {3 * len(rows)} reference/candidate state pairs, {metadata['mismatches']} mismatches")
+    raise SystemExit(bool(metadata['mismatches']))
+
+
+if __name__ == '__main__':
+    main()

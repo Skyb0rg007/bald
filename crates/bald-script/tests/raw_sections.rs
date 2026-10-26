@@ -33,3 +33,27 @@ fn raw_section_names_remain_distinct_from_unicode_decoys() {
         }
     }
 }
+
+#[test]
+fn adjacent_raw_outputs_and_globs_keep_native_identity() {
+    for lld in [false, true] {
+        let script = bald_script::parse_linking_bytes_for(
+            b"SECTIONS { \"a_\xff\" : { *(SORT_BY_NAME(\".input_\xff*\")) }\"a_\xc3\" : { BYTE(3) } chosen = LOADADDR(\"a_\xff\") + ALIGNOF(\"a_\xc3\"); }",
+            None, false, lld,
+        ).unwrap();
+        let sections = script.sections.unwrap();
+        let Command::Output(first) = &sections.commands[0] else {
+            panic!("missing first output");
+        };
+        let Command::Output(second) = &sections.commands[1] else {
+            panic!("missing second output");
+        };
+        assert_eq!(first.name.as_bytes(), b"a_\xff");
+        assert_eq!(second.name.as_bytes(), b"a_\xc3");
+        let SecCommand::Input(input) = &first.body[0] else {
+            panic!("missing input pattern");
+        };
+        assert!(input.sections[0].matches(b".input_\xffsuffix"));
+        assert!(!input.sections[0].matches(".input_�suffix".as_bytes()));
+    }
+}

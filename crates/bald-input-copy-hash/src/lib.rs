@@ -38,6 +38,9 @@ impl<'a> Digest<'a> {
         matches!(self, Self::Missing)
             || matches!(self, Self::Copy(p) if !p.required && p.digest.get().is_none())
     }
+    pub fn is_some(&self) -> bool {
+        !self.is_none()
+    }
     pub fn unwrap_or_else(&self, fallback: impl FnOnce() -> u64) -> u64 {
         match self {
             Self::Missing => fallback(),

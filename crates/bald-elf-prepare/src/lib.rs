@@ -1,6 +1,7 @@
 //! Link preparation after input expansion: the LTO plugin run and archive
 //! extraction.
 
+mod early;
 mod positions;
 mod registers;
 
@@ -311,7 +312,7 @@ pub fn prepare_link_expanded<'link>(
         .any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
     if bald_performance_policy::extraction::PRODUCTION.direct_raw_members(raw_members, has_lto) {
         timer.phase("parse");
-        let prepared = bald_elf_archive_prepare::prepare_raw(
+        let mut prepared = bald_elf_archive_prepare::prepare_raw(
             input_context.storage(),
             input_context.cache_recorder(),
             output_transaction,
@@ -321,13 +322,14 @@ pub fn prepare_link_expanded<'link>(
             lto,
             layout_prepopulate,
         )?;
+        early::record(args, &mut prepared, &definitions);
         return secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
             .and_then(|prepared| resume_output_preparation(prepared, args));
     }
     let loaded = input_materialize::materialize_raw(input_context.storage(), raw)?;
     timer.phase("parse");
 
-    let prepared = bald_elf_archive_prepare::prepare_loaded(
+    let mut prepared = bald_elf_archive_prepare::prepare_loaded(
         input_context.storage(),
         input_context.cache_recorder(),
         output_transaction,
@@ -338,6 +340,7 @@ pub fn prepare_link_expanded<'link>(
         excluded_lto_symbols,
         layout_prepopulate,
     )?;
+    early::record(args, &mut prepared, &definitions);
     secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
         .and_then(|prepared| resume_output_preparation(prepared, args))
 }

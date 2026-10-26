@@ -261,6 +261,8 @@ const _: [(); 8] = [(); std::mem::size_of::<DynamicSymbolHash>()];
 /// this phase separate means required section ids do not need placeholder values.
 #[derive(Clone)]
 pub struct DynamicMetadata {
+    /// Queried GNU names and earliest retained provider positions, sorted by name.
+    pub script_dso_definitions: Vec<(Vec<u8>, usize)>,
     pub lld: bool,
     /// Target architecture (PLT encoding, dynamic reloc types).
     pub arch: Arch,
@@ -662,7 +664,7 @@ pub struct ScriptLayout {
     /// emits exactly this — the script decided the segments, their types and their order.
     pub script_phdrs: Option<Vec<Phdr>>,
     /// A failed ASSERT, reported once the image's sizes settle.
-    pub assertion_failure: Option<String>,
+    pub assertion_failure: Option<Vec<u8>>,
 }
 
 /// A surviving GNU link-warning section. Both slices borrow the link-owned

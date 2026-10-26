@@ -25,7 +25,10 @@ fn error(sections: &[Shdr], bytes: &[u8]) -> String {
         bytes,
         sections,
         (1, Some(&sections[2])),
-        true,
+        sections
+            .iter()
+            .filter(|s| matches!(s.sh_type, SHT_REL | SHT_RELA | SHT_CREL))
+            .count(),
     )
     .err()
     .expect("invalid table must fail")
@@ -50,7 +53,10 @@ fn llvm_profile_rel_keeps_its_metadata_reader_and_table_contract() {
         &[],
         &sections,
         (1, Some(&sections[2])),
-        true,
+        sections
+            .iter()
+            .filter(|s| matches!(s.sh_type, SHT_REL | SHT_RELA | SHT_CREL))
+            .count(),
     )
     .unwrap();
     assert!(parsed.relas.get(1).is_empty());
@@ -131,7 +137,10 @@ fn ordinary_rela_and_deferred_crel_keep_their_records() {
                 bytes,
                 &sections,
                 (1, Some(&sections[2])),
-                true,
+                sections
+                    .iter()
+                    .filter(|s| matches!(s.sh_type, SHT_REL | SHT_RELA | SHT_CREL))
+                    .count(),
             )
             .unwrap();
             if !alloc && kind == SHT_CREL {
@@ -162,7 +171,10 @@ fn aligned_native_rela_remains_borrowed_without_compact_conversion() {
         bytes,
         &sections,
         (1, Some(&sections[2])),
-        true,
+        sections
+            .iter()
+            .filter(|s| matches!(s.sh_type, SHT_REL | SHT_RELA | SHT_CREL))
+            .count(),
     )
     .unwrap();
     match *parsed.relas.get(1) {
@@ -187,7 +199,10 @@ fn zero_count_crel_is_validated_eagerly_including_trailing_bytes() {
                 &data,
                 &sections,
                 (1, Some(&sections[2])),
-                true,
+                sections
+                    .iter()
+                    .filter(|s| matches!(s.sh_type, SHT_REL | SHT_RELA | SHT_CREL))
+                    .count(),
             )
             .unwrap();
             assert!(parsed.lazy.is_empty());

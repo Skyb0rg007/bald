@@ -168,6 +168,7 @@ pub struct SymbolOptions<'a> {
 
 /// Linker-script controls that alter section assignment.
 pub struct ScriptOptions<'a> {
+    pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub orphan_handling: bald_args_elf::OrphanHandling,
     pub section_start: &'a [(String, u64)],
     pub sections: Option<&'a bald_script_sections::Sections>,

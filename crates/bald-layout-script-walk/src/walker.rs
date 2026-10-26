@@ -37,7 +37,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     placed: Vec<bool>,
     regions: Vec<Region>,
     region_checks: RegionChecks,
-    assertion_failures: RefCell<Vec<String>>,
+    assertion_failures: RefCell<Vec<Vec<u8>>>,
     dot: u64,
     section_resume: Option<u64>,
     ignored_dot: Option<u64>,
@@ -242,7 +242,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
             Command::Assert(expression, message) => {
                 if self.eval(expression, self.dot)? == 0 {
-                    self.assertion_failures.borrow_mut().push(message.clone());
+                    self.assertion_failures
+                        .borrow_mut()
+                        .push(message.as_bytes().to_vec());
                 }
             }
             Command::Output(output) => {
@@ -560,7 +562,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     &environment,
                     Some(&section_name),
                     inputs.reuse,
-                ) {
+                )
+                .or_else(|error| bald_layout_script_early::defer(expression, &environment, error))
+                {
                     Ok(result) => result,
                     Err(message) => {
                         eval_error = Some(message);
@@ -833,6 +837,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             empty: &self.empty,
         };
         eval_in_section(expression, &environment, section, self.inputs.reuse)
+            .or_else(|error| bald_layout_script_early::defer(expression, &environment, error))
             .map_err(|message| anyhow::anyhow!("linker script: {message}"))
     }
     fn define(

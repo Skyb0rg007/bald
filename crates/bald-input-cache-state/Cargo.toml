@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-input-copy-hash = { path = "../bald-input-copy-hash" }
+bald-input-note = { path = "../bald-input-note" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-cache-output-metadata = { path = "../bald-cache-output-metadata" }
 bald-cache-generation = { path = "../bald-cache-generation" }

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 mod cache;
+mod cache_source;
 use bald_macho_dylib_directives as directives;
 
 pub struct DylibRequest<'a, 'link> {

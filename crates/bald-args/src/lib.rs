@@ -22,8 +22,7 @@ use bald_args_state::{
 };
 use bald_args_values::{VERSION, expand_sysroot_path, print_text};
 
-/// `Continue` carries a link to execute; `Break` carries the complete stdout
-/// response requested by an informational option such as `--help`.
+/// A link to execute, or stdout requested by an informational option.
 pub type ParseOutcome<'arg> = ControlFlow<String, Args<'arg>>;
 
 pub fn parse<'arg, I: Iterator<Item = &'arg str>>(
@@ -262,39 +261,13 @@ struct FinalizedPaths {
     time_trace: Option<PathBuf>,
 }
 
-/// Apply cross-option and linker-script semantics after positional parsing,
-/// while the related state is still grouped by concern.
+/// Apply cross-option and script semantics after positional parsing.
 fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
-    // STARTUP(file) in a script is an input, and the first one of all.
-    if let Some(file) = state.script.startup_file.clone() {
-        for (_, position, _) in &mut state.elf_dynamic.extraction_definitions {
-            *position = position.saturating_add(1);
-        }
-        if let Some(position) = &mut state.script.script_position {
-            *position += 1;
-        }
-        let kind = bald_args_startup::resolve(state, file);
-        state.input.inputs.insert(
-            0,
-            Input {
-                kind,
-                direct: false,
-                script_applied: false,
-                as_needed: false,
-                copy_needed: false,
-                weak: false,
-                whole_archive: false,
-                link_static: false,
-                binary: false,
-                lazy: false,
-                group: 0,
-            },
-        );
-    }
+    bald_args_startup::prepend(state);
     if !state.common.output_explicit
         && let Some(output) = state.script.output_from_script.take()
     {
-        state.common.output = PathBuf::from(output);
+        state.common.output = output;
         state.common.output_explicit = true;
     }
     let dynamic = &mut state.elf_dynamic;
@@ -324,6 +297,9 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         sections.set_common_page_size(size);
     }
     bald_args_script::apply_address_overrides(state);
+    if state.elf_layout.build_id_ignored {
+        diagnostics.warn(format_args!("unrecognized --build-id style ignored"));
+    }
     (state.script.warnings.drain(..)).for_each(|w| diagnostics.warn(format_args!("{w}")));
     bald_args_script::check_insert_phdrs(state.script.script_sections.as_ref())?;
     match (
@@ -560,6 +536,7 @@ fn build_elf_args(
         dynamic_linker_given,
         pie: _,
         build_id,
+        build_id_ignored: _,
         package_metadata,
         magic,
         unique,
@@ -670,6 +647,7 @@ fn build_elf_args(
     let ScriptState {
         script_sections,
         script_targets,
+        script_output_arch,
         startup_file,
         output_from_script: _,
         script_entry: _,
@@ -853,6 +831,7 @@ fn build_elf_args(
             startup_declared: startup_file.is_some(),
             script_sections: script_sections.map(std::sync::Arc::new),
             script_targets,
+            script_output_arch,
             force_group_allocation,
             defsyms_only,
             search_dirs,

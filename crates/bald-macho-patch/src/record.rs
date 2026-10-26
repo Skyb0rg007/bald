@@ -36,11 +36,14 @@ pub fn record_after_link<'link>(
     let state_path = bald_macho_incr_state::path_beside(cache);
     context.defer_before_cache(move |context| {
         let notes = context.cache_read().recorded_inputs();
-        // An input rewritten since the link would put its new bytes beside
-        // the old times; one deleted (as rustc deletes its objects) still
-        // holds the bytes the link read.
+        // Private copies keep the generation used to link. Mapped inputs
+        // must retain their original identities through snapshot construction;
+        // deleted files still hold the bytes the link read.
         let unchanged = || {
             notes.iter().all(|note| {
+                if note.stable {
+                    return true;
+                }
                 let path = context.resolve(Path::new(&note.path));
                 std::fs::metadata(&path).is_ok_and(|metadata| {
                     metadata.len() == note.size
@@ -48,14 +51,9 @@ pub fn record_after_link<'link>(
                 }) || bald_input_cache_io::vanished(&path)
             })
         };
-        // The parent may already have returned. Never record a later input
-        // generation or a later output under this link's snapshot.
-        if !unchanged() {
-            let _ = std::fs::remove_file(&snapshot_path);
-            let _ = std::fs::remove_file(&state_path);
-            bald_output_retain::forget(cache);
-            return;
-        }
+        // Build from the bytes read by this link, then check their original
+        // identities before publication. One post-read check covers the
+        // complete snapshot construction interval without a duplicate sweep.
         let original: rustc_hash::FxHashMap<_, _> = notes
             .iter()
             .map(|note| (note.path.as_str(), note.data))
@@ -186,3 +184,6 @@ pub(crate) fn read_head(output: &Path) -> Option<Vec<u8>> {
         .ok()?;
     Some(head)
 }
+
+#[cfg(all(test, unix))]
+mod tests;

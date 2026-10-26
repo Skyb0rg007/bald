@@ -167,3 +167,18 @@ fn partial_flow_roots_keep_only_published_prefix_and_settings() {
         cwd.join("dir/Before.obj")
     );
 }
+
+#[test]
+fn malformed_later_tag_cannot_erase_prior_scalar_or_alias_root_errors() {
+    let good = "&saved {type: file, name: before.obj, external-contents: actual.obj}";
+    let bad = "{type: file, name: !<foo1> bad.obj, external-contents: absent.obj}";
+    for earlier in ["scalar", "*saved"] {
+        assert!(
+            Overlay::parse(
+                &format!("version: 0\nroots: [{good}, {earlier}, {bad}]"),
+                Path::new("overlay.yaml")
+            )
+            .is_err()
+        );
+    }
+}

@@ -189,7 +189,11 @@ fn prove<'arg, P: Send>(
         current_direct_inputs,
     )
     .ok_or(FastRelinkMiss::ManifestRejected)?;
-    let candidates = stat_sweep::sweep(&manifest).ok_or(FastRelinkMiss::InputProofFailed)?;
+    let candidates = stat_sweep::sweep(
+        &manifest,
+        reads.fixed_macho_inputs.is_some_and(|p| p.fixed_objects()),
+    )
+    .ok_or(FastRelinkMiss::InputProofFailed)?;
     let inspection = inspect::inspect(
         loaded,
         &candidates,

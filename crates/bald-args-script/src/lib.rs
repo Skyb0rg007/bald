@@ -83,6 +83,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub aux_hash: &'a mut u64,
     pub aux_files: &'a mut Vec<PathBuf>,
     pub targets: &'a mut Vec<String>,
+    pub output_arch: &'a mut Option<String>,
     pub output: &'a mut Option<PathBuf>,
     pub startup: &'a mut Option<PathBuf>,
     pub externs: &'a mut Vec<bald_script_name::Name>,
@@ -272,6 +273,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.search_dirs.0.push(dir);
     }
     state.targets.extend(script.target_constraints);
+    if script.output_arch.is_some() {
+        *state.output_arch = script.output_arch;
+    }
     if let Some(o) = initial_output {
         state.output.get_or_insert(o);
     }
@@ -287,9 +291,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     for text in script.version {
         // Same grammar as --version-script, and it merges with one.
-        bald_version_script::VersionScript::check_syntax(&text)
+        bald_version_script::VersionScript::check_syntax_bytes(&text)
             .with_context(|| format!("{path}: VERSION"))?;
-        state.version_text.push(text.into_bytes());
+        state.version_text.push(text);
     }
     if let Some(file) = script.startup {
         bald_args_startup::declare(state.startup, file)?;

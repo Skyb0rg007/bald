@@ -453,8 +453,8 @@ fn defsym_parsing() {
     let expr = ok(&["--defsym=x=other+4", "o.o"]);
     let script = expr.elf.script.script_sections.as_deref().unwrap();
     assert!(expr.elf.script.defsyms_only && script.insert().is_some());
-    assert_eq!(script.symbols(), vec![("x", false, false)]);
-    assert_eq!(script.symbol_refs(), vec!["other"]);
+    assert_eq!(script.symbols(), vec![(b"x".as_slice(), false, false)]);
+    assert_eq!(script.symbol_refs(), vec![b"other".as_slice()]);
     // ... unless it is a constant, an absolute value like any other.
     let constant = ok(&["--defsym", "n=-1", "--defsym=s=(1<<12)", "o.o"]);
     assert_eq!(

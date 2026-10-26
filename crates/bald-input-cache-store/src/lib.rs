@@ -556,6 +556,7 @@ fn try_persist(
     )
     .into_iter()
     .collect::<std::io::Result<Vec<_>>>()?;
+    // Retain digests for substantial recordings; unproven bytes are rechecked.
     let retained = stored.and_then(|l| {
         bald_input_cache_notes::retained::RetainedNotes::for_large_inputs(
             l.notes,
@@ -569,7 +570,13 @@ fn try_persist(
     let note_hashes = parallel_map(
         threads,
         &notes,
-        |note| note.data.len(),
+        |note| {
+            if note.content_hash.is_none() {
+                note.data.len()
+            } else {
+                0
+            }
+        },
         |note| {
             memo.get_or_else(note, || {
                 if foreground && !note.racy && note.data.len() > FOREGROUND_HASH_LIMIT {
@@ -581,7 +588,8 @@ fn try_persist(
                     .and_then(|r| r.content_hash(&note.path, note.size, note.time))
                     .filter(|&hash| hash != UNKNOWN_CONTENT_HASH)
                     .unwrap_or_else(|| probe_hash(note.data));
-                if time_now(source_path(read, &note.path), note.size) == Some(note.time)
+                if note.stable
+                    || time_now(source_path(read, &note.path), note.size) == Some(note.time)
                     || bald_input_cache_io::vanished(source_path(read, &note.path))
                 {
                     hash

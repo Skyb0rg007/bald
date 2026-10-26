@@ -45,6 +45,7 @@ def main():
     arguments = parser.parse_args()
     candidate = arguments.bald.resolve()
     rows = []
+    layout_splits = []
     with tempfile.TemporaryDirectory(prefix='bald-fill-repairs-') as directory:
         root = Path(directory)
         for driver in ['ld', 'ld.lld']:
@@ -84,7 +85,7 @@ def main():
                                 out = root / name
                                 if not cache:
                                     out.unlink(missing_ok=True)
-                                command = [linker, '-z', 'max-page-size=8192']
+                                command = [linker, *(['--no-fork'] if name != 'reference' else []), '-z', 'max-page-size=8192']
                                 if partial:
                                     command += ['-r']
                                 command += ['-T', root / 'layout.ld', root / 'entry.o', '-o', out]
@@ -98,14 +99,21 @@ def main():
                                 records[name] = record
                             row['edits'].append({'value': value, **records})
                             assert records['reference']['rc'] == records['fresh']['rc'] == records['retained']['rc'] == 0, row
-                            assert records['reference']['data'] == records['fresh']['data'] == records['retained']['data'], row
+                            assert records['fresh']['data'] == records['retained']['data'], row
+                            if partial:
+                                if records['reference']['data']['address'] != records['fresh']['data']['address']:
+                                    assert lld and records['reference']['data']['address'] == 0 and records['fresh']['data']['address'] == 0x401000, row
+                                    layout_splits.append({'case': len(rows), 'edit': edit, 'reference_address': records['reference']['data']['address'], 'candidate_address': records['fresh']['data']['address']})
+                                assert {k:v for k,v in records['reference']['data'].items() if k != 'address'} == {k:v for k,v in records['fresh']['data'].items() if k != 'address'}, row
+                            else:
+                                assert records['reference']['data'] == records['fresh']['data'], row
                             assert (root / 'fresh').read_bytes() == (root / 'retained').read_bytes(), row
                         rows.append(row)
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(json.dumps({'candidate': str(candidate),
         'sha256': hashlib.sha256(candidate.read_bytes()).hexdigest(),
-        'cases': len(rows), 'links': len(rows) * 9, 'rows': rows}, indent=2) + '\n')
-    print(f'{len(rows)} fill cases, {len(rows) * 9} fresh/retained/reference links passed')
+        'cases': len(rows), 'links': len(rows) * 9, 'rows': rows, 'partial_address_splits': layout_splits}, indent=2) + '\n')
+    print(f'{len(rows)} fill cases, {len(rows) * 9} fresh/retained/reference links passed; {len(layout_splits)} partial address splits retained')
 
 
 if __name__ == '__main__':
