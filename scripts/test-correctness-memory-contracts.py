@@ -150,6 +150,19 @@ def attributes():
                 yield case('attributes', 'token-' + repr(token), script, mode, route)
 
 
+    # A fixed VMA does not exempt LLD from MEMORY eligibility. GNU preserves
+    # its fixed-address bypass. Discard unused empty input sections here.
+    for mode in ['gnu', 'lld']:
+        for attrs in ['', '()', '(!)', '(!!)', '(a)']:
+            for fixed in [False, True]:
+                for explicit in [False, True]:
+                    script = (f'MEMORY {{ RAM {attrs} : ORIGIN = 0x400000, LENGTH = 0x10000 }} '
+                              'SECTIONS { .text ' + ('0x400000 ' if fixed else '') +
+                              ': { *(.text) } ' + ('>RAM ' if explicit else '') +
+                              '/DISCARD/ : { *(.data .bss) } }')
+                    yield case('attributes', f'eligibility-{attrs}-{fixed}-{explicit}', script, mode)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bald', type=Path)
@@ -197,7 +210,8 @@ def main():
                     if actor != 'retained':
                         image.unlink(missing_ok=True)
                     previous = image.read_bytes() if image.exists() else None
-                    command = [linker] + (['-r'] if item['partial'] else []) + ['-T', 'layout.ld', 'entry.o', '-o', image]
+                    limits = ['--no-fork', '--threads=1'] if actor != 'reference' else (['--threads=1'] if item['mode'] == 'lld' else [])
+                    command = [linker] + limits + (['-r'] if item['partial'] else []) + ['-T', 'layout.ld', 'entry.o', '-o', image]
                     linked = run(command, work)
                     linked['previous_sha256'] = digest(previous) if previous is not None else None
                     linked['output_exists'] = image.exists()

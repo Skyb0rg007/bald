@@ -4514,6 +4514,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-script-eval-reuse",
  "bald-script-expr",
+ "bald-script-parse",
  "bald-script-rejected",
  "bald-script-sections",
  "rustc-hash",

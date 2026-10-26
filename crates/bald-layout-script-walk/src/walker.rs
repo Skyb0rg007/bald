@@ -383,8 +383,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             let fixed_address = output.addr.is_some() || start.is_some();
             let explicit_region = declared_region(script, &self.regions, output)?;
             let implicit_region = if explicit_region.is_none()
-                && (!fixed_address
-                    || self.inputs.lld && !output.has_fixed_addr() && start.is_none())
+                && (!fixed_address || self.inputs.lld && start.is_none())
             {
                 self.implicit_region(section)?
             } else {
@@ -392,7 +391,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             };
             if explicit_region.is_none()
                 && implicit_region.is_none()
-                && !fixed_address
+                && (!fixed_address || self.inputs.lld && start.is_none())
                 && !(output.overlay.is_some() && self.overlay.group == output.overlay)
                 && self.needs_region(section)
             {

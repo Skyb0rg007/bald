@@ -31,5 +31,8 @@ bald-layout-script-order = { path = "../bald-layout-script-order" }
 
 bald-script-rejected = { path = "../bald-script-rejected" }
 
+[dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }
+
 [lints]
 workspace = true
