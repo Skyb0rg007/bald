@@ -794,19 +794,16 @@ fn expand_input_script<'link>(
         }
         let at = if grouped { rank } else { *cursor };
         let storage = context.input.storage();
-        // A script's -l is searched like the command line's, under the
-        // -Bstatic in force where the script was read.
+        // A script's -l honors the -Bstatic mode where it was read.
         let (resolved, dso_name) = if let Some(lib) =
             entry.path.to_str().and_then(|path| path.strip_prefix("-l"))
         {
             let found =
                 (context.libraries).find(context.input, lib, context.static_mode || link_static)?;
-            let (path, identity) = searched_library(storage, lib, found);
-            (path, identity)
+            searched_library(storage, lib, found)
         } else {
             let direct = context.input.script_input_path(path.as_path(), &entry.path);
-            // A relative entry: next to the script, then in the working
-            // directory, then on the -L path, as GNU ld and lld search.
+            // Relative entries search beside the script, then the cwd, then -L.
             let resolved = if direct.is_absolute() {
                 probe(context.input, direct).unwrap_or_else(|path| path)
             } else {
