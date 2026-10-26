@@ -238,11 +238,19 @@ pub fn evaluate_memory_regions(
     page: u64,
     symbols: &FxHashMap<Vec<u8>, ObjSym>,
 ) -> Result<Vec<Region>> {
-    let values =
-        bald_script_memory::evaluate(sections, page, &|name| match symbols.get(name.as_bytes()) {
+    let values = bald_script_memory::evaluate_defined(
+        sections,
+        page,
+        &|name| match symbols.get(name.as_bytes()) {
             Some(ObjSym::Abs(value)) => Some(*value),
             _ => None,
-        })?;
+        },
+        &|name| {
+            symbols
+                .get(name.as_bytes())
+                .is_some_and(|symbol| !matches!(symbol, ObjSym::Undefined(_)))
+        },
+    )?;
     Ok(sections
         .regions()
         .iter()
@@ -712,7 +720,6 @@ pub fn validate(
     }
     Ok(())
 }
-
 pub fn object_symbols(
     sc: Option<&Sections>,
     resolution: &Resolution,
@@ -772,7 +779,6 @@ pub fn object_symbols(
         })
         .collect()
 }
-
 pub fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Result<usize> {
     let resolved = sections.region_of(name);
     regions
@@ -780,7 +786,6 @@ pub fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Resu
         .position(|region| region.name == resolved)
         .ok_or_else(|| anyhow::anyhow!("linker script: no memory region `{name}`"))
 }
-
 /// The region a description names, as ld's parser records it: its `>`
 /// region or, with neither that nor an address, its `AT>` region, which then
 /// holds its run-time address too. An attribute-picked region is not one.
@@ -797,7 +802,6 @@ pub fn declared_region(
     name.map(|name| region_index(sections, regions, name))
         .transpose()
 }
-
 /// Where ld puts a symbol taken from `.` outside every section (its
 /// `section_for_dot`): in the previous allocated section, or — after an
 /// assignment to `.`, which sets up the next section's address — in the next
@@ -810,7 +814,6 @@ pub struct DotSections {
     /// Symbols waiting for the next allocated section.
     pub pending: Vec<String>,
 }
-
 #[derive(Default)]
 pub struct Overlay {
     pub group: Option<u32>,
@@ -818,7 +821,6 @@ pub struct Overlay {
     pub lma: u64,
     pub end: u64,
 }
-
 /// Backend symbols follow their storage while a script's addresses converge.
 #[cold]
 pub fn add_backend_symbols(
@@ -840,7 +842,6 @@ pub fn add_backend_symbols(
         }
     }
 }
-
 impl PassInputs<'_> {
     #[inline]
     pub fn resumes_counter(&self, index: usize, outputs: &[OutputSection]) -> bool {
@@ -982,7 +983,6 @@ impl PassInputs<'_> {
         })
     }
 }
-
 /// `.tbss` occupies no address space in the image, so it does not advance `.`.
 pub fn is_tbss(section: &OutputSection) -> bool {
     section.flags & bald_elf_types::SHF_TLS != 0 && section.sh_type == bald_elf_types::SHT_NOBITS

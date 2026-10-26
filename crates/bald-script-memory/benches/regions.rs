@@ -39,6 +39,7 @@ fn main() {
                 ),
             };
             MemoryRegion {
+                command_index: usize::MAX,
                 name: format!("R{i}"),
                 attributes: None,
                 origin,

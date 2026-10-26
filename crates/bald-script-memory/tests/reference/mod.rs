@@ -71,14 +71,24 @@ impl<'a> MemoryEnv<'a> {
             .position(|region| region.name == name)?;
         // GNU reads an as-yet undeclared region's initial defaults. LLD
         // requires it to have been declared before a MEMORY query.
-        if index > self.current.get() {
+        if index > self.current.get() || (self.sections.lld && index == self.current.get()) {
             return (!self.sections.lld).then_some(if origin { 0 } else { u64::MAX });
         }
-        self.query(if origin {
+        let node = if origin {
             Node::Origin(index)
         } else {
             Node::Length(index)
-        })
+        };
+        if index == self.current.get() {
+            return Some(
+                self.values
+                    .borrow()
+                    .get(&node)
+                    .copied()
+                    .unwrap_or(if origin { 0 } else { u64::MAX }),
+            );
+        }
+        self.query(node)
     }
 }
 impl Env for MemoryEnv<'_> {

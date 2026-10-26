@@ -6,6 +6,7 @@ use bald_script_sections::{Command, Sections};
 use std::cell::RefCell;
 fn region(name: &str, origin: Expr, length: Expr) -> MemoryRegion {
     MemoryRegion {
+        command_index: usize::MAX,
         name: name.into(),
         attributes: None,
         origin,

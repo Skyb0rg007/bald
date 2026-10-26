@@ -15,6 +15,7 @@ struct MemoryEnv<'a> {
     sections: &'a Sections,
     constants: ConstEnv,
     symbols: &'a dyn Fn(&str) -> Option<u64>,
+    definitions: &'a dyn Fn(&str) -> bool,
     assignments: FxHashMap<&'a str, (usize, &'a Expr)>,
     values: RefCell<FxHashMap<Node<'a>, u64>>,
     active: RefCell<FxHashSet<Node<'a>>>,
@@ -90,16 +91,25 @@ impl<'a> MemoryEnv<'a> {
                 index
             }
         };
-        // GNU reads an as-yet undeclared region's initial defaults. LLD
-        // requires it to have been declared before a MEMORY query.
-        if index > self.current.get() {
-            return (!self.sections.lld).then_some(if origin { 0 } else { u64::MAX });
-        }
-        self.query(if origin {
+        let node = if origin {
             Node::Origin(index)
         } else {
             Node::Length(index)
-        })
+        };
+        // The usual prior-region lookup keeps one comparison before memoization.
+        if index < self.current.get() {
+            return self.query(node);
+        }
+        // GNU reads undeclared fields' defaults. LLD requires the entire region
+        // declaration to precede a MEMORY query, including in its own LENGTH.
+        if self.sections.lld {
+            return None;
+        }
+        let default = if origin { 0 } else { u64::MAX };
+        if index == self.current.get() {
+            return Some(self.values.borrow().get(&node).copied().unwrap_or(default));
+        }
+        Some(default)
     }
 }
 impl Env for MemoryEnv<'_> {
@@ -119,6 +129,24 @@ impl Env for MemoryEnv<'_> {
                 return Some(0);
             }
             self.query(Node::Symbol(name))
+        })
+    }
+    fn defined(&self, name: &str) -> bool {
+        // Definition tests must not force a location-dependent symbol value.
+        if (self.definitions)(name) {
+            return true;
+        }
+        let at = if self.sections.lld {
+            self.sections.regions()[self.current.get()].command_index
+        } else {
+            usize::MAX
+        };
+        self.sections.commands.iter().take(at).any(|command| match command {
+            Command::Assign(assign) => assign.name == name && !assign.provide,
+            Command::Output(output) => output.body.iter().any(|command| {
+                matches!(command, SecCommand::Assign(assign) if assign.name == name && !assign.provide)
+            }),
+            _ => false,
         })
     }
     fn section(&self, name: &str) -> Option<(u64, u64)> {
@@ -143,6 +171,16 @@ pub fn evaluate(
     sections: &Sections,
     page: u64,
     symbols: &dyn Fn(&str) -> Option<u64>,
+) -> Result<Vec<(u64, u64)>> {
+    evaluate_defined(sections, page, symbols, &|name| symbols(name).is_some())
+}
+
+/// Evaluate MEMORY with input-symbol definition state independent of values.
+pub fn evaluate_defined(
+    sections: &Sections,
+    page: u64,
+    symbols: &dyn Fn(&str) -> Option<u64>,
+    definitions: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<(u64, u64)>> {
     if sections.regions().is_empty() {
         return Ok(Vec::new());
@@ -189,6 +227,7 @@ pub fn evaluate(
             common_page_size: sections.common_page_size(),
         },
         symbols,
+        definitions,
         assignments,
         values: RefCell::default(),
         active: RefCell::default(),

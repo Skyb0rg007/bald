@@ -805,7 +805,8 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
             None
         };
         parser.expect(":")?;
-        let region = parse_memory_region(parser, name, attributes)?;
+        let mut region = parse_memory_region(parser, name, attributes)?;
+        region.command_index = acc.commands.len();
         // GNU ld warns and takes the new ORIGIN and LENGTH, with the
         // attributes of both, for the region where it was first declared,
         // also when the new declaration names it through a REGION_ALIAS.
@@ -824,6 +825,7 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
                     (Some(old), Some(new)) => Some(old.union(new)),
                     (old, new) => old.or(new),
                 };
+                earlier.command_index = region.command_index;
                 earlier.origin = region.origin;
                 earlier.length = region.length;
             }
@@ -874,6 +876,7 @@ fn parse_memory_region(
         return Err(format!("memory region `{name}` needs both ORIGIN and LENGTH").into());
     };
     Ok(MemoryRegion {
+        command_index: 0,
         name,
         attributes,
         origin,

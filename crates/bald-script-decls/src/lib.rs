@@ -98,6 +98,8 @@ impl MemoryAttributes {
 /// overlap.
 #[derive(Debug, Clone)]
 pub struct MemoryRegion {
+    /// Number of section commands preceding this declaration (DEFINED visibility).
+    pub command_index: usize,
     pub name: String,
     pub attributes: Option<MemoryAttributes>,
     pub origin: Expr,
