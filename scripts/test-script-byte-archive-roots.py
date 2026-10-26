@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check native ENTRY identity and EXTERN archive/GC roots with retained edits."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,10 +10,17 @@ import subprocess
 from reference_lld import reference_lld
 
 
+COMMANDS = []
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
 def run(args):
     env = os.environ.copy()
     env.pop('BALD_CACHE', None)
     result = subprocess.run(list(map(str, args)), env=env, capture_output=True, timeout=60)
+    COMMANDS.append({'command': list(map(str, args)), 'returncode': result.returncode,
+                     'stdout': result.stdout.decode(errors='replace'), 'stderr': result.stderr.decode(errors='replace')})
     assert result.returncode == 0, (args, result.stderr)
     return result
 
@@ -45,6 +53,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bald', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--source-commit')
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -80,10 +89,11 @@ def main():
                 inputs.append(archive)
             script = case / 'layout.ld'
             def text(name):
-                return ((b'ENTRY("' if route == 'entry' else b'EXTERN("') + name +
+                return ((b'ENTRY("' if route == 'entry' else b'ENTRY(_start) EXTERN("') + name +
                         b'") SECTIONS { . = 0x400000; .text : { *(.text) } }\n')
             for gc in [False, True]:
                 for flavor, reference in references.items():
+                    states = []
                     for state, selected in [('initial', raw), ('edit', b'_start' if route == 'entry' else decoy),
                                             ('restored', raw)]:
                         script.write_bytes(text(selected))
@@ -103,9 +113,13 @@ def main():
                                 assert (decoy if selected == raw else raw) not in syms
                                 expected = 7
                             execution = subprocess.run([str(image)], timeout=5)
+                            COMMANDS.append({'command': [str(image)], 'returncode': execution.returncode})
                             assert execution.returncode == expected, (image, state, execution.returncode)
                             values[label] = {name.hex(): value for name, value in syms.items()
                                              if name in [raw, decoy, b'_start']}
+                            states.append({'state': state, 'arm': label, 'image_sha256': digest(image),
+                                           'symbols': values[label], 'native_exit': execution.returncode,
+                                           'script_hex': script.read_bytes().hex()})
                             if label == 'candidate':
                                 fresh = case / f'{flavor}-{int(gc)}-fresh'
                                 fresh.unlink(missing_ok=True)
@@ -124,8 +138,14 @@ def main():
                         # and the selected entry/runtime are independently checked above.
                         assert values['reference'].keys() == values['candidate'].keys()
                     rows.append({'suffix': suffix.hex(), 'route': route, 'gc': gc, 'flavor': flavor,
-                                 'retained_edit_restore': True})
-    (out / 'results.json').write_text(json.dumps(rows, indent=2) + '\n')
+                                 'retained_edit_restore': True, 'states': states})
+    metadata = {'source_commit': args.source_commit, 'checkout_commit': run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
+                'candidate_sha256': digest(args.bald.resolve()), 'reproducer_sha256': digest(Path(__file__)),
+                'references': {flavor: {'path': str(path), 'sha256': digest(path),
+                                       'version': run([path, '--version']).stdout.decode().splitlines()[0]}
+                               for flavor, path in references.items()},
+                'cases': rows, 'commands': COMMANDS}
+    (out / 'results.json').write_text(json.dumps(metadata, indent=2) + '\n')
     print(f'{len(rows)} reference/candidate cases, each initial/edit/restored and fresh-byte checked')
 
 
