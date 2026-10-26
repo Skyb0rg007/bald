@@ -43,7 +43,7 @@ fn pending_producers_neither_fail_nor_choose_arch_before_real_inputs() {
             } else {
                 let _ = std::fs::remove_file(&guessed);
             }
-            let mut inputs = vec![template(); if deferred { 16 } else { 0 }];
+            let mut inputs = vec![template(); if deferred { 160 } else { 0 }];
             for input in &mut inputs {
                 input.kind = InputKind::Lib("ignored".into());
             }
