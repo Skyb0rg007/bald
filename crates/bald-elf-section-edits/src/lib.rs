@@ -116,15 +116,16 @@ pub fn discard_common(
 /// to zero. This is diagnosed rather than silently binding to zero. GNU ld
 /// refuses executable references, but accepts some shared links with a zero
 /// relative relocation; Bald deliberately retains the stricter diagnostic.
-/// `.eh_frame` and `.gcc_except_table` are exempt as in GNU ld. `script` is
-/// `None` under `-r`, which keeps both. Without a `/DISCARD/` or any
+/// `.eh_frame` and `.gcc_except_table` are exempt as in GNU ld. LLD partial
+/// links defer these references; GNU partial links still enforce /DISCARD/,
+/// while preserving ordinary SHF_EXCLUDE sections. Without a `/DISCARD/` or any
 /// such input this returns at once, and the relocations
 /// are read only when a winning definition really sits in a discarded
 /// section. Under
 /// `--noinhibit-exec` (`report_only`) each is reported and the link goes on
 /// to write its output, as GNU ld's does.
 pub fn check_script_discarded_references(
-    (diagnostics, lld): (&bald_args_diagnostics::Diagnostics, bool),
+    (diagnostics, lld, relocatable): (&bald_args_diagnostics::Diagnostics, bool, bool),
     report_only: bool,
     shared_imports: bool,
     script: Option<Option<&Sections>>,
@@ -142,18 +143,20 @@ pub fn check_script_discarded_references(
             .any(|command| matches!(command, bald_script_sections::Command::Discard(_)))
     });
     let excluded = |file: &FileRef<'_>, shdr: &Shdr| {
-        bald_section_class::features::excluded(
-            shdr,
-            file.shstrtab
-                .get(shdr.sh_name as usize..)
-                .unwrap_or_default(),
-            lld,
-        )
+        !relocatable
+            && bald_section_class::features::excluded(
+                shdr,
+                file.shstrtab
+                    .get(shdr.sh_name as usize..)
+                    .unwrap_or_default(),
+                lld,
+            )
     };
     if script.is_none()
-        && !files
-            .iter()
-            .any(|file| file.section_features.has_excluded(lld))
+        && (relocatable
+            || !files
+                .iter()
+                .any(|file| file.section_features.has_excluded(lld)))
     {
         return Ok(());
     }
@@ -246,7 +249,9 @@ pub fn check_script_discarded_references(
             .is_some_and(|section| gone[r.file.index()].get(section.index()) == Some(&true)),
         _ => false,
     };
-    if (!definitions_checked || (shared_imports && lld))
+    let local_partial = relocatable && !lld && script.is_some();
+    if !local_partial
+        && (!definitions_checked || (shared_imports && lld))
         && !resolution.globals.par_iter().any(defined_in_gone)
     {
         return Ok(());
@@ -274,7 +279,18 @@ pub fn check_script_discarded_references(
                 continue;
             }
             for relocation in file.relas_for(si)? {
-                let Some(local) = (relocation.sym() as usize).checked_sub(file.first_global) else {
+                let symbol = relocation.sym() as usize;
+                let Some(local) = symbol.checked_sub(file.first_global) else {
+                    if local_partial && let Some(target) = file.sym_real_section(symbol)
+                        && gone[fi].get(target.index()) == Some(&true)
+                    {
+                        return Err(bald_error::invalid_invocation(format!(
+                            "`{}' referenced in section `{}' of {}: defined in discarded section `{}'",
+                            diagnostics.symbol(file.sym_name(&file.symbols[symbol])),
+                            String::from_utf8_lossy(name), file.name,
+                            String::from_utf8_lossy(file.section_name(&file.sections[target.index()])),
+                        )));
+                    }
                     continue;
                 };
                 let Some(&id) = resolution.file_globals[fi].get(local) else {

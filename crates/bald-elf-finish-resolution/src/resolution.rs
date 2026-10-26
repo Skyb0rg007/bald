@@ -470,10 +470,10 @@ pub fn run<'link>(
         )?;
     }
     bald_elf_section_edits::check_script_discarded_references(
-        (diagnostics, resolve.symbols.ld_lld),
+        (diagnostics, resolve.symbols.ld_lld, resolve.relocatable),
         resolve.undef_action == UndefAction::ReportOnly,
         resolve.shared && !resolve.no_undefined,
-        (!resolve.relocatable).then_some(resolve.script),
+        (!resolve.relocatable || !resolve.symbols.ld_lld).then_some(resolve.script),
         files,
         &discarded,
         &mut resolution,
