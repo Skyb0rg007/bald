@@ -10,6 +10,7 @@ ALL_OPEN_NAMES = (
     'gnu-overlay-assignments',
     'gnu-sort-name', 'lld-sort-name', 'gnu-sort-align', 'lld-sort-align',
     'gnu-sort-nested', 'lld-sort-nested',
+    'gnu-file-class', 'lld-file-class',
     'gnu-script-vocabulary', 'lld-script-vocabulary',
     'gnu-nocrossrefs-alias', 'lld-nocrossrefs-alias',
     'gnu-memory-dense128', 'lld-memory-dense128',
@@ -52,6 +53,8 @@ def all_open_controls(root, count, obj, assemble, selected):
         ]:
             add(f'{mode}-sort-{name}', mode,
                 f'SECTIONS {{ .text 0x400000 : {{ *({pattern}) }} }}\n')
+        add(f'{mode}-file-class', mode,
+            'SECTIONS { .text 0x400000 : { *.[o](.text) } }\n')
 
     if 'gnu-version-ascii' in selected:
         symbols = ''.join(f' f{i};\n' for i in range(count))
