@@ -73,6 +73,8 @@ obj: .long 7
                     gate.link('crossref-ownership', mode, directory, edit,
                               flags, inspect, execute)
     audit_allocations(gate, args)
+    if not args.relocatable:
+        audit_default_bounds(gate, args)
     gate.finish()
 
 
@@ -111,6 +113,56 @@ def audit_allocations(gate, args):
                         flags = ['-r', *flags]
                     gate.link('allocation-ownership', mode, directory, edit, flags,
                               metadata, None if args.elf32 or args.relocatable else native)
+
+
+def audit_default_bounds(gate, args):
+    # These names are default-script/generated symbols. Positional restrictions
+    # retain each frontend's own default layout; only named ownership is compared.
+    code = (b'.text\n.globl _start\n_start: mov $7,%ebx\nmov $1,%eax\nint $0x80\n'
+            if args.elf32 else b'.text\n.globl _start\n_start: mov $7,%edi\nmov $60,%eax\nsyscall\n')
+    pointer = b'.long ' if args.elf32 else b'.quad '
+    for mode in ['gnu', 'lld']:
+        for marker in ['_end', '__bss_start']:
+            directory = gate.directory(f'bounds-{mode}-{marker}', code + pointer + marker.encode() + b'\n.bss\n.long 0\n')
+            if args.elf32:
+                gate_module.checked([gate.assembler, '-m32', '-c', directory / 'input.s', '-o', directory / 'input.o'])
+            for edit, (rule, override) in enumerate([
+                ('', ''), ('NOCROSSREFS(.text .bss)', ''),
+                ('NOCROSSREFS_TO(.bss .text)', ''),
+                ('NOCROSSREFS(.text .bss)', f'{marker} = ABSOLUTE(0x1234);'),
+                ('NOCROSSREFS_TO(.text .bss)', ''), ('', ''),
+            ]):
+                script = directory / 'bounds.ld'
+                script.write_text(f'{rule}\n{override}\n')
+                flags = [script]
+                if args.elf32:
+                    flags = ['-m', 'elf_i386', *flags]
+                # The dead relocation's target is decoded as a symbol owner;
+                # default image addresses intentionally differ among linkers.
+                gate.link('default-bound-ownership', mode, directory, edit, flags,
+                          lambda image: symbol_owner(image, marker.encode()),
+                          None if args.elf32 else native)
+
+
+def symbol_owner(image, wanted):
+    data = image.read_bytes()
+    wide = data[4] == 2
+    off = struct.unpack_from('<Q' if wide else '<I', data, 40 if wide else 32)[0]
+    size, count, names = struct.unpack_from('<HHH', data, 58 if wide else 46)
+    headers = [struct.unpack_from('<IIQQQQIIQQ' if wide else '<IIIIIIIIII', data, off + i * size) for i in range(count)]
+    strings = headers[names]
+    names = data[strings[4]:strings[4] + strings[5]]
+    for h in headers:
+        if h[1] != 2:
+            continue
+        strings = headers[h[6]]
+        table = data[strings[4]:strings[4] + strings[5]]
+        for at in range(h[4], h[4] + h[5], h[9]):
+            fields = struct.unpack_from('<IBBHQQ' if wide else '<IIIBBH', data, at)
+            if table[fields[0]:].split(b'\0', 1)[0] == wanted:
+                index = fields[3] if wide else fields[5]
+                return 'ABS' if index == 0xfff1 else names[headers[index][0]:].split(b'\0', 1)[0].decode()
+    raise AssertionError((image, wanted, 'missing symbol'))
 
 
 def metadata(image):
