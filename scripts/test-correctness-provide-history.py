@@ -29,14 +29,22 @@ def main():
     exit_code = 'mov $7,%ebx\nmov $1,%eax\nint $0x80' if args.elf32 else 'mov $7,%edi\nmov $60,%eax\nsyscall'
     layout = 'ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) *(COMMON) } }\n'
 
-    def case(family, mode, route, name, definitions, *, flags=(), object_definition='', storage='.long 7', bss='.space 8', references=True):
+    def case(family, mode, route, name, definitions, *, flags=(), object_definition='', storage='.long 7', bss='.space 8', references=True, split_definition=False):
         marker = f'obj: {storage}' if storage else '.set obj, 0x7654'
+        inline_definition = '' if split_definition else object_definition
         target = name if references else 'alias'
         wanted = [name, 'alias', 'obj'] if references else ['alias', 'obj']
         path = gate.directory(f'{family}-{mode}-{route}-{name}-' + '-'.join(str(f).replace('/', '_') for f in flags),
-                              f'.text\n.globl _start\n_start: {exit_code}\n{pointer}{target},alias\n.data\n.globl obj\n{marker}\n.bss\n{bss}\n.data\n{object_definition}\n'.encode())
+                              f'.text\n.globl _start\n_start: {exit_code}\n{pointer}{target},alias\n.data\n.globl obj\n{marker}\n.bss\n{bss}\n.data\n{inline_definition}\n'.encode())
         if args.elf32:
             positional.module.checked([gate.assembler, '-m32', '-c', path / 'input.s', '-o', path / 'input.o'])
+        extra_inputs = []
+        if split_definition:
+            (path / 'definition.s').write_text('.data\n' + object_definition + '\n')
+            positional.module.checked([gate.assembler, *(['-m32'] if args.elf32 else []), '-c',
+                                       path / 'definition.s', '-o', path / 'definition.o'])
+            extra_inputs = [path / 'definition.o']
+        relocations = positional.module.checked(['readelf', '-rW', path / 'input.o']).stdout.decode()
         for edit, definition in enumerate(definitions):
             script = path / 'script.ld'
             script.write_text(definition)
@@ -46,9 +54,13 @@ def main():
                 control.write_text(layout)
                 script_flags = ['-T', control, *script_flags]
             width = ['-m', 'elf_i386'] if args.elf32 else []
-            gate.link(family, mode, path, edit, [*width, *flags, *script_flags],
+            gate.link(family, mode, path, edit, [*width, *flags, *script_flags, *extra_inputs],
                       lambda image: positional.metadata(image, wanted, ['.text', '.data']),
                       None if args.elf32 or '-shared' in flags or '-pie' in flags or '-r' in flags else positional.native(7))
+            gate.rows[-1]['input_relocations'] = relocations
+            if split_definition:
+                gate.rows[-1]['definition_assembly_hex'] = (path / 'definition.s').read_bytes().hex()
+                gate.rows[-1]['definition_object_sha256'] = hashlib.sha256((path / 'definition.o').read_bytes()).hexdigest()
 
     names = ['_end', 'end', '_edata', 'edata', '__bss_start', '_etext', 'etext', '__etext']
     for mode in ['gnu', 'lld']:
@@ -78,6 +90,8 @@ def main():
                                   ('common', f'.comm {name},16,8')]:
             case(f'conditional-object-{label}', 'gnu', 'positional', name,
                  [f'PROVIDE({name} = 0x1234); alias = {name};'], object_definition=definition)
+            case(f'conditional-object-split-{label}', 'gnu', 'positional', name,
+                 [f'PROVIDE({name} = 0x1234); alias = {name};'], object_definition=definition, split_definition=True)
     for name in names:
         case('conditional-ineligible-expression', 'gnu', 'positional', name,
              [f'PROVIDE({name} = expression_not_defined); alias = {name};',
