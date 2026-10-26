@@ -346,6 +346,7 @@ pub fn plan<'link>(
     };
     let common_offsets: FxHashMap<_, _> = bin.common_offsets.iter().copied().collect();
     let omitted = bald_output_rel_metadata::omitted_globals(files, resolution, bin)?;
+    let mut script_locals = false;
     for (index, g) in resolution.globals.iter().enumerate() {
         if omitted[index] {
             global_map.push(0);
@@ -502,6 +503,14 @@ pub fn plan<'link>(
                             g.strong_reference().is_some() || !undefined,
                         )
                     });
+                // GNU partial links localize evaluated hidden script definitions,
+                // including PROVIDE_HIDDEN; input hidden globals stay global.
+                let binding = if !options.lld && g.visibility() == 2 && !undefined {
+                    script_locals = true;
+                    bald_elf_types::STB_LOCAL
+                } else {
+                    binding
+                };
                 let sym_type = resolution
                     .script_symbol(GlobalId::from_usize_unchecked(index))
                     .map_or(STT_NOTYPE, |symbol| symbol.sym_type);
@@ -571,7 +580,7 @@ pub fn plan<'link>(
         });
     }
 
-    if !resolution.rejected_symbols.is_empty() {
+    if script_locals || !resolution.rejected_symbols.is_empty() {
         let start = first_global as usize;
         let locals: Vec<_> = (start..syms.len())
             .filter(|&i| syms[i].binding() == bald_elf_types::STB_LOCAL)
