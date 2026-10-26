@@ -40,6 +40,8 @@ def main():
     ap.add_argument('--bald', type=Path, required=True)
     ap.add_argument('--output', type=Path, required=True)
     ap.add_argument('--reference-only', action='store_true')
+    ap.add_argument('--routes', default='direct,include,positional')
+    ap.add_argument('--script-inputs', action='store_true', help='Supply native paths through INPUT; retain argv as a separate unqualified boundary')
     args = ap.parse_args()
     bald = args.bald.resolve()
     rows = []
@@ -77,18 +79,27 @@ def main():
                 if dialect == 'lld':
                     dialect_expected = {'exclude-outer': '112233', 'raw-glob': None,
                                         'archive-exclusion': '1133'}.get(label, expected)
-                for route in ['direct', 'include', 'positional']:
+                for route in args.routes.split(','):
                     body = b'SECTIONS { . = 0x400000; .text : { *(.text) } .chosen 0x500000 : { '+selector+b' } .other 0x501000 : { *(.tag) } }\n'
+                    script_files = [os.fsencode(a) for a in inputs if not os.fsencode(a).startswith(b'--')]
+                    whole = b'--whole-archive' in inputs
+                    if args.script_inputs:
+                        body = b'INPUT(' + b' '.join(b'"'+a+b'"' for a in script_files) + b')\n' + body
                     (work / 'body.ld').write_bytes(body)
                     (work / 'layout.ld').write_bytes(b'INCLUDE body.ld\n' if route == 'include' else body)
                     flags = ['layout.ld'] if route == 'positional' else ['-T', 'layout.ld']
                     row = dict(dialect=dialect, case=label, route=route, script_hex=body.hex())
                     for linker_label, linker in [('reference', reference), ('candidate', reference if args.reference_only else work / ('ld' if dialect == 'gnu' else 'ld.lld'))]:
                         out = work / linker_label
-                        argv = [linker, *flags, 'entry.o', *inputs, '-e', '_start', '-o', out]
+                        argv = [linker, *(['--whole-archive'] if args.script_inputs and whole else []),
+                                *flags, *(['--no-whole-archive'] if args.script_inputs and whole else []),
+                                'entry.o', *([] if args.script_inputs else inputs), '-e', '_start', '-o', out]
                         row[linker_label] = run(argv, work)
                         row[linker_label]['sections'] = selected(out)
-                        assert row[linker_label]['sections'].get('.chosen') == dialect_expected, row
+                        if not (args.script_inputs and route == 'positional'):
+                            assert row[linker_label]['sections'].get('.chosen') == dialect_expected, row
+                        if linker_label == 'candidate':
+                            assert row[linker_label]['sections'] == row['reference']['sections'], row
                         execution = subprocess.run([out], timeout=10)
                         assert execution.returncode == 7, row
                         row[linker_label]['execution'] = execution.returncode
@@ -116,8 +127,10 @@ def main():
         out = work / 'edited'
         for name, expected in [(raw_names[1], '22'), (raw_names[2], '33'), (raw_names[1], '22')]:
             body = b'SECTIONS { . = 0x400000; .text : { *(.text) } .chosen 0x500000 : { chosen_begin = .; "'+name+b'"(.tag) } .other 0x501000 : { *(.tag) } }'
+            if args.script_inputs:
+                body = b'INPUT(\"'+raw_names[1]+b'\" \"'+raw_names[2]+b'\")\n' + body
             (work / 'layout.ld').write_bytes(body)
-            argv = ['/usr/bin/ld' if args.reference_only else work / 'ld', '-T', 'layout.ld', 'entry-read.o', raw_names[1], raw_names[2], '-e', '_start', '-o', out]
+            argv = ['/usr/bin/ld' if args.reference_only else work / 'ld', '-T', 'layout.ld', 'entry-read.o', *([] if args.script_inputs else [raw_names[1], raw_names[2]]), '-e', '_start', '-o', out]
             run(argv, work, str(work / 'edit-cache'))
             assert selected(out)['.chosen'] == expected
             assert subprocess.run([out], timeout=10).returncode == int(expected, 16)
@@ -130,7 +143,7 @@ def main():
             assert subprocess.run([oracle], timeout=10).returncode == int(expected, 16)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(dict(candidate_sha256=hashlib.sha256(bald.read_bytes()).hexdigest(),
-                                           pairs=len(rows), rows=rows), indent=2)+'\n')
+                                           pairs=len(rows), input_route='script' if args.script_inputs else 'argv', rows=rows), indent=2)+'\n')
     print(f'{len(rows)} native selector reference pairs and retained/edited controls pass')
 
 
