@@ -271,7 +271,7 @@ pub enum FactKind {
     Defined,
     Provide,
 }
-/// One input-definition observation before an assignment is processed.
+/// One typed input observation before an assignment is processed.
 #[derive(Clone, Debug)]
 pub struct Defined {
     pub kind: FactKind,
