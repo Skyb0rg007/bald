@@ -10,11 +10,18 @@ import subprocess
 import tempfile
 from reference_lld import reference_lld
 
+BALD_BINARY = None
+
 ENTRY = b'.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n'
 
 
 def run(argv, cwd, cache='off'):
     argv = [os.fsencode(a) for a in argv]
+    tool = Path(os.fsdecode(argv[0]))
+    if BALD_BINARY is not None and tool.resolve() == BALD_BINARY:
+        argv[1:1] = [b'--no-fork', b'--threads=1']
+    elif tool.name in ['ld.lld', 'rust-lld']:
+        argv[1:1] = [b'--threads=1']
     p = subprocess.run(argv, cwd=cwd, capture_output=True, timeout=40,
                        env=dict(os.environ, BALD_CACHE=cache))
     record = dict(argv_hex=[a.hex() for a in argv], status=p.returncode,
@@ -43,7 +50,9 @@ def main():
     ap.add_argument('--routes', default='direct,include,positional')
     ap.add_argument('--script-inputs', action='store_true', help='Supply native paths through INPUT; retain argv as a separate unqualified boundary')
     args = ap.parse_args()
+    global BALD_BINARY
     bald = args.bald.resolve()
+    BALD_BINARY = None if args.reference_only else bald
     rows = []
     with tempfile.TemporaryDirectory(prefix='bald-file-selector-repair-') as tmp:
         work = Path(tmp)

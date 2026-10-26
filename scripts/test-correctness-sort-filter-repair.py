@@ -22,6 +22,13 @@ def main():
     rows = []
 
     def run(command, cache='off'):
+        command = list(command)
+        tool = Path(command[0]).resolve()
+        if tool == binary:
+            command[1:1] = ['--no-fork', '--threads=1']
+        elif tool == lld:
+            at = 3 if list(map(str, command[1:3])) == ['-flavor', 'gnu'] else 1
+            command[at:at] = ['--threads=1']
         result = subprocess.run(list(map(str, command)), cwd=work,
                                 env={**os.environ, 'BALD_CACHE': str(cache)},
                                 capture_output=True, timeout=60)
