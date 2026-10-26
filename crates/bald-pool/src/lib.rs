@@ -461,6 +461,44 @@ pub fn sized_builder(
     bald_execution::builder(rayon::ThreadPoolBuilder::new().num_threads(n))
 }
 
+/// Size ELF work, refining only priced archive pairs in automatic mode.
+pub fn sized_elf_builder(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+    inputs: &[bald_args_common::Input<'_>],
+    bytes: Option<u64>,
+    two_direct_files: bool,
+    small_dynamic_link: bool,
+) -> rayon::ThreadPoolBuilder {
+    let builder = sized_builder(
+        environment,
+        requested,
+        inputs.len(),
+        bytes,
+        two_direct_files,
+        small_dynamic_link,
+    );
+    let current = builder.get_num_threads();
+    if !allows_automatic_route(environment, requested)
+        || !two_direct_files
+        || PRODUCTION
+            .archive_pair_workers(current, bytes, usize::MAX)
+            .is_none()
+        || !inputs.iter().any(|input| {
+            matches!(
+                &input.kind, bald_args_common::InputKind::File(path)
+                    if path.ends_with(".a") || path.ends_with(".rlib")
+            )
+        })
+    {
+        return builder;
+    }
+    match PRODUCTION.archive_pair_workers(current, bytes, threads(environment, None)) {
+        Some(workers) => bald_execution::builder(builder.num_threads(workers)),
+        None => builder,
+    }
+}
+
 pub fn build(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,

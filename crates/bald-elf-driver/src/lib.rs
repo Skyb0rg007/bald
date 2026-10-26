@@ -233,10 +233,10 @@ fn link_inner<'arg: 'link, 'link>(
         );
     }
     if defer_pool {
-        let builder = pool::sized_builder(
+        let builder = pool::sized_elf_builder(
             runtime.workers,
             args.common.threads,
-            args.common.inputs.len(),
+            &args.common.inputs,
             input_estimate.bytes,
             input_estimate.two_direct_files,
             input_estimate.small_dynamic_link,

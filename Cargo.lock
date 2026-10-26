@@ -10346,6 +10346,7 @@ version = "1.0.0"
 name = "bald-pool"
 version = "1.0.0"
 dependencies = [
+ "bald-args-common",
  "bald-env",
  "bald-execution",
  "bald-input-storage",
