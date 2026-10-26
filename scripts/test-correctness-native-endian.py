@@ -52,8 +52,8 @@ def main():
             environment = {**os.environ, 'BALD_CACHE': str(cell / 'cache') if arm in ['retained', 'null'] else 'off'}
             command = [str(linker), *extra, *flags, '-o', str(output)]
             result = subprocess.run(command, env=environment, capture_output=True, timeout=30)
-            warning = b'endianness requirement' in result.stderr
-            facts = dict(success=result.returncode == 0, published=output.exists(), warning=warning)
+            warning_count = result.stderr.count(b'endianness requirement')
+            facts = dict(success=result.returncode == 0, published=output.exists(), warning_count=warning_count)
             if facts['success']:
                 data = output.read_bytes()
                 facts['identity'] = [data[4], data[5], int.from_bytes(data[16:18], 'little'), int.from_bytes(data[18:20], 'little')]
