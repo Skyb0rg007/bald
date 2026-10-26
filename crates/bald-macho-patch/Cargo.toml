@@ -31,4 +31,10 @@ bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
 workspace = true
 
 [dev-dependencies]
+bald-input-note = { path = "../bald-input-note" }
+bald-env = { path = "../bald-env" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-input = { path = "../bald-macho-input" }
+
 tempfile.workspace = true

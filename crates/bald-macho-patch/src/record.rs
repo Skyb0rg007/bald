@@ -36,11 +36,14 @@ pub fn record_after_link<'link>(
     let state_path = bald_macho_incr_state::path_beside(cache);
     context.defer_before_cache(move |context| {
         let notes = context.cache_read().recorded_inputs();
-        // An input rewritten since the link would put its new bytes beside
-        // the old times; one deleted (as rustc deletes its objects) still
-        // holds the bytes the link read.
+        // Private copies keep the generation used to link. Mapped inputs
+        // must retain their original identities through snapshot construction;
+        // deleted files still hold the bytes the link read.
         let unchanged = || {
             notes.iter().all(|note| {
+                if note.stable {
+                    return true;
+                }
                 let path = context.resolve(Path::new(&note.path));
                 std::fs::metadata(&path).is_ok_and(|metadata| {
                     metadata.len() == note.size
@@ -181,3 +184,6 @@ pub(crate) fn read_head(output: &Path) -> Option<Vec<u8>> {
         .ok()?;
     Some(head)
 }
+
+#[cfg(all(test, unix))]
+mod tests;

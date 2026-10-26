@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-note = { path = "../bald-input-note" }
 bald-input-patch-bytes = { path = "../bald-input-patch-bytes" }
 bald-elf-drift = { path = "../bald-elf-drift" }
 bald-input-elf32 = { path = "../bald-input-elf32" }

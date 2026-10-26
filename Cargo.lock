@@ -1066,6 +1066,7 @@ dependencies = [
  "bald-input-elf32",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-patch-bytes",
  "bald-input-storage",
  "bald-input-types",
@@ -2615,6 +2616,7 @@ dependencies = [
  "bald-input-cache-types",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-storage",
  "bald-input-types",
 ]
@@ -2628,6 +2630,8 @@ dependencies = [
  "bald-elf-archive-patch",
  "bald-env",
  "bald-execution",
+ "bald-fast-relink-cache",
+ "bald-fast-relink-plan",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -2635,6 +2639,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-storage",
  "bald-input-types",
  "bytemuck",
@@ -2757,6 +2762,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-storage",
  "bald-memory-advice",
  "bald-performance-policy",
@@ -2792,6 +2798,13 @@ dependencies = [
  "getrandom",
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-input-note"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
 ]
 
 [[package]]
@@ -6282,6 +6295,7 @@ version = "1.0.0"
 dependencies = [
  "bald-ar",
  "bald-atomic-write",
+ "bald-env",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
  "bald-input-archive",
@@ -6289,8 +6303,12 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-name",
+ "bald-input-note",
+ "bald-input-storage",
+ "bald-macho-core",
  "bald-macho-incr-place",
  "bald-macho-incr-state",
+ "bald-macho-input",
  "bald-macho-patch-proof",
  "bald-macho-patch-snapshot",
  "bald-macho-types",
@@ -7506,6 +7524,7 @@ dependencies = [
  "bald-got-types",
  "bald-input-cache-state",
  "bald-input-name",
+ "bald-input-note",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
