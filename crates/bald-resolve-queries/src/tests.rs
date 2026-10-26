@@ -48,7 +48,7 @@ fn all_potential_members_roots_commons_and_wraps_are_included() {
         complete: true,
     }];
     let rename = |n: &[u8]| (n == b"wrapped").then_some(b"__wrap_wrapped".as_slice());
-    let q = NameQueries::collect(keys, &files, &["root".to_owned()], &rename);
+    let q = NameQueries::collect(keys, &files, &["root".into()], &rename);
     for n in [
         b"latent".as_slice(),
         b"wrapped",

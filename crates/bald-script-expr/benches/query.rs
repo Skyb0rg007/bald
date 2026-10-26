@@ -48,7 +48,7 @@ fn main() {
     let run = || match op {
         "headers" => black_box(&expression).reads_headers_size(),
         "absolute" => black_box(&expression).has_absolute(),
-        "value" => black_box(&expression).reads_value(black_box("target")),
+        "value" => black_box(&expression).reads_value(black_box(b"target".as_slice())),
         "any" => black_box(&expression).any(&|e| matches!(e,Expr::Sym(name) if name=="target")),
         _ => panic!("unknown query"),
     };

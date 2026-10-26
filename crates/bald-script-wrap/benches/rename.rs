@@ -44,14 +44,14 @@ fn main() {
     for i in 0..count {
         let assign = Assign {
             id: AssignId::from_u32(i as u32),
-            name: format!("out{i}"),
+            name: format!("out{i}").into(),
             expr: expression(shape),
             provide: false,
             hidden: false,
         };
         original.commands.push(if mode == "body" {
             Command::Output(Box::new(OutputSection {
-                name: format!(".out{i}"),
+                name: format!(".out{i}").into(),
                 addr: Some(Expr::Num(4096)),
                 body: vec![SecCommand::Assign(assign)],
                 ..Default::default()
@@ -97,7 +97,7 @@ fn main() {
             refs = script.symbol_refs();
         }
         for name in refs {
-            for b in name.bytes().chain([0]) {
+            for b in name.iter().copied().chain([0]) {
                 fingerprint = fingerprint.wrapping_mul(31).wrapping_add(u64::from(b));
             }
         }

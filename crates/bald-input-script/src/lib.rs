@@ -167,12 +167,12 @@ mod tests {
             .unwrap()
             .unwrap();
         let found = directives("s.ld", &mut script).unwrap();
-        assert_eq!(found.entry.as_deref(), Some("go"));
+        assert_eq!(found.entry.as_deref(), Some(b"go".as_slice()));
         assert_eq!(found.externs, ["a", "b"]);
         let names: Vec<_> = (found.assignments.iter())
-            .map(|a| (a.name.as_str(), a.provide))
+            .map(|a| (a.name.as_bytes(), a.provide))
             .collect();
-        assert_eq!(names, [("p", true), ("q", false)]);
+        assert_eq!(names, [(b"p".as_slice(), true), (b"q".as_slice(), false)]);
         assert!(parse(b"OUTPUT_ARCH(i386:x86-64)", None).unwrap().is_some());
         let mut layout = parse(b"SECTIONS { .text : { *(.text) } }", None)
             .unwrap()
