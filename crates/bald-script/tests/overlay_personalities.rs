@@ -93,3 +93,28 @@ fn overlay_load_boundary_provides_are_gnu_only() {
         );
     }
 }
+
+#[test]
+fn overlay_trailers_preserve_frontend_support_and_header_load_address() {
+    for lld in [false, true] {
+        for members in ["", ".one { BYTE(1) }"] {
+            for (at, trailer, expected) in [
+                ("", ">RAM", true),
+                ("AT(0x9000)", ">RAM", true),
+                ("", "AT>ROM", !lld),
+                ("", ">RAM AT>ROM", !lld),
+                ("", ":text", !lld),
+                ("", "=0x90", !lld),
+                ("AT(0x9000)", "AT>ROM", false),
+            ] {
+                let text =
+                    format!("SECTIONS {{ OVERLAY 0x5000 : {at} {{ {members} }} {trailer} }}");
+                assert_eq!(
+                    parse_linking_for(&text, None, false, lld).is_ok(),
+                    expected,
+                    "lld={lld}: {at} {trailer}"
+                );
+            }
+        }
+    }
+}

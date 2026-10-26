@@ -448,6 +448,7 @@ impl<'a> TopParser for Parser<'a> {
                 }));
             }
         }
+        let header_at = at.is_some();
         if let Some(first) = members.first_mut() {
             first.addr = addr;
             first.at = at;
@@ -455,6 +456,11 @@ impl<'a> TopParser for Parser<'a> {
         // Group trailers apply to all members, without overriding local PHDRs/fills.
         let mut trailer = OutputSection::default();
         section_trailer(self, &mut trailer)?;
+        if (trailer.lma_region.is_some() && (header_at || self.st.lld))
+            || (self.st.lld && (!trailer.phdrs.is_empty() || trailer.fill.is_some()))
+        {
+            return Err("invalid OVERLAY trailer for this frontend or load address".into());
+        }
         for m in members.iter_mut() {
             m.region.clone_from(&trailer.region);
             m.lma_region.clone_from(&trailer.lma_region);
