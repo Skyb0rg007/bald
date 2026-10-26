@@ -336,6 +336,7 @@ fn layout_output(
 /// linker script whose data commands and fills it carries.
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a, 'cache> {
+    pub memory_cursor: u64,
     pub cache: bald_input_cache_state::CacheRecorder<'cache>,
     pub stats: bool,
     pub compression_reuse: bool,
@@ -814,6 +815,7 @@ pub fn write<'link>(
     let reuse = bald_relink_reuse::Session::open_derived(output.cache.read(), "elf-partial");
     let (stats, output_machine) = (output.stats, output.output_machine);
     let compression_cache = (output.cache.read(), output.stats, output.compression_reuse);
+    let memory_cursor = output.memory_cursor;
     let (symbols, mut options) = (output.script_symbols, output.symbols);
     options.elf32 = arch.is_32bit();
     let mut plan = plan_relocatable(
@@ -858,7 +860,11 @@ pub fn write<'link>(
             (symbols, &objects),
             (&bin.script_data, &bin.script_fills),
             &layout.sections,
-            (arch.default_max_page_size(), arch.big_endian()),
+            (
+                arch.default_max_page_size(),
+                arch.big_endian(),
+                memory_cursor,
+            ),
             &mut output,
         )?;
     }

@@ -62,10 +62,16 @@ impl Env for Trace<'_> {
     fn dot_section(&self) -> Option<SectionRef> {
         self.read(21, None, None, self.env.dot_section())
     }
+    fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
+        self.read(26, None, None, self.env.dot_provenance())
+    }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         self.read(1, Some(name), None, self.env.symbol(name))
     }
-    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, bool) {
+    fn symbol_provenance(
+        &self,
+        name: &[u8],
+    ) -> (Option<SectionRef>, bald_script_expr::SymbolOrigin) {
         self.read(25, Some(name), None, self.env.symbol_provenance(name))
     }
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
@@ -183,6 +189,7 @@ fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
         23 => serde_json::to_value(env.region_length(read.name.as_deref()?)).ok()?,
         24 => serde_json::to_value(env.symbol_from_dot(read.name.as_deref()?)).ok()?,
         25 => serde_json::to_value(env.symbol_provenance(read.name.as_deref()?)).ok()?,
+        26 => serde_json::to_value(env.dot_provenance()).ok()?,
         _ => return None,
     };
     Some(value == read.value)
@@ -197,7 +204,7 @@ pub fn eval_in_section(
         return bald_script_expr::eval::eval_in_section(expression, env, section);
     };
     let mut key = Key::default();
-    key.bytes(b"script-expression-v11");
+    key.bytes(b"script-expression-v12");
     key.bytes(format!("{expression:?}").as_bytes());
     key.bytes(format!("{section:?}").as_bytes());
     key.word(env.dot());

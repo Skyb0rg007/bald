@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-rejected = { path = "../bald-script-rejected" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }

@@ -1,5 +1,5 @@
 use bald_script_expr::eval::{SymbolSection, eval_in_section};
-use bald_script_expr::{Env, Expr, SectionRef};
+use bald_script_expr::{Env, Expr, SectionRef, SymbolOrigin};
 use std::cell::Cell;
 
 struct Legacy {
@@ -68,9 +68,9 @@ impl Env for Combined {
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
         self.legacy.symbol_from_dot(name)
     }
-    fn symbol_provenance(&self, _: &[u8]) -> (Option<SectionRef>, bool) {
+    fn symbol_provenance(&self, _: &[u8]) -> (Option<SectionRef>, SymbolOrigin) {
         self.reads.set(self.reads.get() + 1);
-        (Some(SectionRef::Output(0)), true)
+        (Some(SectionRef::Output(0)), SymbolOrigin::Dot)
     }
 }
 #[test]
@@ -83,7 +83,14 @@ fn default_adapter_preserves_legacy_answers_and_skips_origin_for_absolute_values
         };
         assert_eq!(
             env.symbol_provenance(b"alias"),
-            (relative.then_some(SectionRef::Output(0)), relative)
+            (
+                relative.then_some(SectionRef::Output(0)),
+                if relative {
+                    SymbolOrigin::Dot
+                } else {
+                    SymbolOrigin::Ordinary
+                }
+            )
         );
         assert_eq!(env.sections.get(), 1);
         assert_eq!(env.origins.get(), usize::from(relative));

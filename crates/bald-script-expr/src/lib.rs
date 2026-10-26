@@ -34,14 +34,13 @@ pub enum Expr {
     Assert(Box<Expr>, bald_script_name::Name),
     /// DATA_SEGMENT_ALIGN starts a fresh page, preserving the file offset.
     DataSegmentAlign(Box<Expr>, Box<Expr>),
-    /// `DATA_SEGMENT_RELRO_END(offset, exp)`: where the read-only-after-
-    /// relocation region ends. Rounds up to a page and records the mark.
+    /// `DATA_SEGMENT_RELRO_END(offset, exp)` records the rounded protection boundary.
     DataSegmentRelroEnd(Box<Expr>, Box<Expr>),
     /// `DATA_SEGMENT_END(exp)`.
     DataSegmentEnd(Box<Expr>),
 }
 
-/// Named or actual output identity; same-named descriptions can have distinct bases.
+/// Output identity; same-named descriptions can have distinct bases.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SectionRef {
     /// Rejected output descriptions have the undefined section as their base.
@@ -65,6 +64,14 @@ impl From<String> for SectionRef {
     }
 }
 
+/// A section value stores either an address or an early partial-link offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SymbolOrigin {
+    Ordinary,
+    Dot,
+    Offset,
+}
+
 pub trait Env {
     fn lld(&self) -> bool {
         false
@@ -79,16 +86,27 @@ pub trait Env {
     fn dot_section(&self) -> Option<SectionRef> {
         None
     }
+    /// Dot's value is an early section offset in LLD partial links before placement.
+    fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
+        (self.dot_section(), false)
+    }
     fn symbol(&self, name: &[u8]) -> Option<u64>;
     /// Relocation base of a symbol; absolute symbols read as plain numbers in bodies.
     fn symbol_section(&self, _name: &[u8]) -> Option<SectionRef> {
         None
     }
     /// Preserve dot origin through aliases for frontend-specific restrictions.
-    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, bool) {
+    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, SymbolOrigin) {
         let section = self.symbol_section(name);
         let from_dot = section.is_some() && self.symbol_from_dot(name);
-        (section, from_dot)
+        (
+            section,
+            if from_dot {
+                SymbolOrigin::Dot
+            } else {
+                SymbolOrigin::Ordinary
+            },
+        )
     }
     fn symbol_from_dot(&self, _name: &[u8]) -> bool {
         false
@@ -144,14 +162,11 @@ pub trait Env {
     fn relro_enabled(&self) -> bool {
         true
     }
-    /// A false `ASSERT`. Returning true (the default) makes it the error it
-    /// reads as; a caller that is still iterating towards final addresses
-    /// records the message instead and answers false.
+    /// True rejects a false ASSERT; fixpoint callers record it and return false.
     fn note_assert(&self, _msg: &[u8]) -> bool {
         true
     }
-    /// A forward script assignment may read as zero before the layout
-    /// fixpoint settles it. Misspelled names must remain errors.
+    /// Forward assignments may read as zero while settling; misspellings remain errors.
     fn defers(&self, _name: &[u8]) -> bool {
         false
     }
@@ -169,10 +184,7 @@ pub trait Env {
 
 pub mod eval;
 
-use bald_arithmetic::wrapping_align_up_pow2 as align_up;
-
-/// Evaluate an expression outside every output section: the address it
-/// yields, with errors naming the script construct that failed.
+/// Evaluate an expression outside output sections, retaining construct diagnostics.
 pub fn eval(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
     eval::eval_absolute(e, env).map_err(|diagnostic| {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
@@ -186,40 +198,13 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
             let max = eval::eval_absolute(max, env)?.max(1);
             let _common = eval::eval_absolute(common, env)?.max(1);
             let dot = env.dot();
-            // GNU rounds arbitrary page sizes arithmetically. LLD uses its
-            // bit-mask alignTo formula even for non-power-of-two operands.
-            let round = |value| {
-                if max.is_power_of_two() {
-                    align_up(value, max)
-                } else {
-                    bald_script_operators::align_n(value, max)
-                }
-            };
-            let base = if env.lld() && !max.is_power_of_two() {
-                dot.wrapping_add(max - 1) & !(max - 1)
-            } else {
-                match env.relro_adjustment() {
-                    // GNU replays a fixed start; LLD retains its measured span.
-                    Some(RelroAdjustment::Start(original, start)) if round(dot) == original => {
-                        start
-                    }
-                    Some(RelroAdjustment::Start(..)) => round(dot),
-                    Some(RelroAdjustment::Span(len, align)) => {
-                        let start = round(dot);
-                        let start = if max.is_power_of_two() {
-                            start
-                        } else {
-                            align_up(start, align.max(1))
-                        };
-                        let end = start.wrapping_add(len);
-                        let bump = (end.wrapping_add(max - 1) & !(max - 1)).wrapping_sub(end);
-                        start.wrapping_add(bump & !(align.max(1) - 1))
-                    }
-                    // Keep the page offset until the RELRO length is known.
-                    None if !env.lld() && env.relro_enabled() => round(dot),
-                    None => round(dot).wrapping_add(dot & (max - 1)),
-                }
-            };
+            let base = bald_script_operators::data_segment_base(
+                dot,
+                max,
+                env.lld(),
+                env.relro_enabled(),
+                env.relro_adjustment(),
+            );
             env.note_data_segment(base, max);
             base
         }
@@ -296,8 +281,7 @@ impl Expr {
         self.any(&|e| matches!(e, Expr::SizeOfHeaders))
     }
 
-    /// Does this expression read the location counter, directly or through
-    /// `ALIGN(n)` and the `DATA_SEGMENT` commands?
+    /// Whether dot is read directly or through ALIGN/DATA_SEGMENT commands.
     pub fn reads_dot(&self) -> bool {
         self.any(&|e| {
             matches!(
@@ -316,15 +300,7 @@ impl Expr {
         self.any(&|e| matches!(e, Expr::DataSegmentRelroEnd(..)))
     }
 
-    /// Whether this expression's value is tied to a place in the image: the
-    /// location counter, another symbol, or a section's address or size.
-    ///
-    /// GNU ld gives an assigned symbol the section its EXPRESSION belongs
-    /// to, not the section its value happens to land in. `_text = .` is
-    /// relative to the section the dot is in; `real_mode_seg = 0` is
-    /// absolute even though zero is also the address of the first section —
-    /// and the kernel's real-mode relocation tool reads that difference,
-    /// emitting a segment fixup only for the absolute one.
+    /// GNU derives relocation bases from expressions, never numeric addresses.
     pub fn is_place_relative(&self) -> bool {
         match self {
             Expr::Dot
@@ -341,10 +317,7 @@ impl Expr {
         }
     }
 
-    /// Does this expression contain an `ABSOLUTE(...)`? A symbol assigned
-    /// one is absolute, whatever its value happens to fall inside — that is
-    /// what the function is for, and it is how the kernel's
-    /// `init_per_cpu__x = ABSOLUTE(x) + __per_cpu_load` stays absolute.
+    /// Whether `ABSOLUTE` explicitly removes the expression's relocation base.
     pub fn has_absolute(&self) -> bool {
         self.any(&|e| matches!(e, Expr::Absolute(_)))
     }
@@ -354,15 +327,7 @@ impl Expr {
         self.any(&|e| matches!(e, Expr::Sym(n) if n == name))
     }
 
-    /// Symbol names this expression reads.
-    pub fn symbol_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
-        self.collect_refs(out);
-    }
-
-    /// Symbol names whose value this expression reads: [`Self::symbol_refs`]
-    /// without the names only `DEFINED()` asks about, which ld does not
-    /// count as a reference that takes up a `PROVIDE`. Nor does the read in
-    /// `DEFINED(p) ? p : 0`: that branch runs only once `p` is defined.
+    /// PROVIDE value references, excluding DEFINED queries and guarded reads.
     pub fn value_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         self.guarded_refs(out, &mut Vec::new());
     }
@@ -396,12 +361,12 @@ impl Expr {
     }
 
     /// Walk both branches and retain reference order, including duplicates.
-    fn collect_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
+    pub fn symbol_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         match self {
             Expr::Sym(n) | Expr::Defined(n) => out.push(n),
             _ => {
                 for child in self.children() {
-                    child.collect_refs(out);
+                    child.symbol_refs(out);
                 }
             }
         }
@@ -421,15 +386,12 @@ bald_id::define_u32_id! {
 /// `symbol = expr;`, `. = expr;`, `PROVIDE(symbol = expr)`.
 #[derive(Debug, Clone)]
 pub struct Assign {
-    /// Position among all the script's assignments, in document order. The
-    /// binning pass records what `.` was worth at each assignment inside an
-    /// output section body, keyed by this; layout reads it back.
+    /// Document-order key for the body-dot values recorded by binning.
     pub id: AssignId,
     /// The assigned name; `.` means the location counter.
     pub name: bald_script_name::Name,
     pub expr: Expr,
-    /// `PROVIDE`: define the symbol only if something referenced it and
-    /// nothing defined it.
+    /// PROVIDE defines a referenced symbol only if it has no definition.
     pub provide: bool,
     /// A generated GNU OVERLAY boundary, subordinate to user definitions.
     pub overlay_boundary: bool,
@@ -438,8 +400,7 @@ pub struct Assign {
 }
 
 impl Assign {
-    /// GNU empty-section markers `. = 0` and `. = ALIGN(. != 0 ? x : 1)`
-    /// (the default scripts' `.ldata`/`.lbss` tails) keep nothing.
+    /// GNU default-script empty-section dot markers keep nothing.
     pub fn is_dot_marker(&self) -> bool {
         self.is_dot()
             && !match &self.expr {

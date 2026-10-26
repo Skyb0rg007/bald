@@ -5,7 +5,7 @@ use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_elf_types::{
     EM_LOONGARCH, EM_PPC, EM_RISCV, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_LORESERVE, SHN_UNDEF,
-    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_NOTYPE, STT_OBJECT, STT_SECTION,
+    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_OBJECT, STT_SECTION,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId, SectionId};
@@ -13,9 +13,8 @@ use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
 use bald_layout_script_state::ScriptSymbols;
 use bald_output_rel_metadata::symbol_bounds::{add_u64, push_name, symbol_index};
-use bald_output_rel_metadata::{SymbolOptions, SymbolSection as SecIdx, section_offset};
+use bald_output_rel_metadata::{SymbolOptions, SymbolSection as SecIdx};
 use bald_resolve_types::{Definition, Resolution};
-use bald_script_expr::eval::SymbolSection;
 use rustc_hash::{FxHashMap, FxHashSet};
 pub struct GroupPlan {
     pub sig_sym: u32,
@@ -459,75 +458,25 @@ pub fn plan<'link>(
                     0,
                 )
             }
-            // Script assignment: section offset or absolute.
+            // Script assignment: preserve typed phase offsets and frontend metadata.
             Definition::LinkerDefined
-                if let Some(value) =
-                    script_symbols.and_then(|symbols| symbols.values.get(g.name).copied()) =>
+                if let Some(symbols) = script_symbols
+                    && let Some(&value) = symbols.values.get(g.name) =>
             {
-                let section = script_symbols
-                    .and_then(|symbols| symbols.sections.get(g.name))
-                    .and_then(|section| match section {
-                        SymbolSection::Section(section)
-                        | SymbolSection::BodyDot(section)
-                        | SymbolSection::DotIn(section) => match section {
-                            bald_script_expr::SectionRef::Undefined => None,
-                            bald_script_expr::SectionRef::Name(name) => outsecs
-                                .iter()
-                                .position(|o| o.name.as_ref() == name.as_bytes()),
-                            bald_script_expr::SectionRef::Output(index) => Some(*index as usize),
-                        },
-                        SymbolSection::Absolute | SymbolSection::Dot => None,
-                    });
-                let undefined = script_symbols
-                    .and_then(|s| s.sections.get(g.name))
-                    .is_some_and(|s| {
-                        matches!(
-                            s,
-                            SymbolSection::Section(bald_script_expr::SectionRef::Undefined)
-                                | SymbolSection::BodyDot(bald_script_expr::SectionRef::Undefined)
-                        )
-                    });
-                let binding = resolution
-                    .rejected_symbols
-                    .get(&bald_input_types::GlobalId::from_usize_unchecked(index))
-                    .map_or(STB_GLOBAL, |o| {
-                        bald_script_rejected::binding(
-                            o,
-                            files,
-                            g.strong_reference().is_some() || !undefined,
-                        )
-                    });
-                // GNU localizes hidden script definitions; input globals stay global.
-                let binding = if !options.lld && g.visibility() == 2 && !undefined {
-                    script_locals = true;
-                    bald_elf_types::STB_LOCAL
-                } else {
-                    binding
-                };
-                let sym_type = resolution
-                    .script_symbol(GlobalId::from_usize_unchecked(index))
-                    .map_or(STT_NOTYPE, |symbol| symbol.sym_type);
-                let visibility = if binding == bald_elf_types::STB_LOCAL {
-                    0
-                } else {
-                    g.visibility()
-                };
-                match section {
-                    Some(index) => (
-                        (binding << 4) | sym_type,
-                        visibility,
-                        SecIdx::Real(*shndx_of.get(index).context("missing output section")?),
-                        section_offset(value, outsecs[index].addr, options),
-                        0,
-                    ),
-                    None => (
-                        (binding << 4) | sym_type,
-                        visibility,
-                        SecIdx::Reserved(if undefined { SHN_UNDEF } else { SHN_ABS }),
-                        value,
-                        0,
-                    ),
-                }
+                let (record, localized) = bald_output_rel_metadata::script::symbol(
+                    bald_output_rel_metadata::script::Inputs {
+                        files,
+                        resolution,
+                        outputs: outsecs,
+                        indices: &shndx_of,
+                        symbols,
+                        options,
+                    },
+                    GlobalId::from_usize_unchecked(index),
+                    value,
+                )?;
+                script_locals |= localized;
+                record
             }
             // A `--defsym` alias of a COMMON `-d` placed shares its slot.
             Definition::LinkerDefined

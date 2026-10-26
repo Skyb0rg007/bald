@@ -508,7 +508,10 @@ fn combined_origin_change_invalidates_reuse_at_the_same_address_and_section() {
     };
     assert_eq!(
         trace.symbol_provenance(b"alias"),
-        (Some(SectionRef::Output(0)), false)
+        (
+            Some(SectionRef::Output(0)),
+            bald_script_expr::SymbolOrigin::Ordinary
+        )
     );
     let record = Record {
         reads: trace.reads.into_inner(),
@@ -517,5 +520,49 @@ fn combined_origin_change_invalidates_reuse_at_the_same_address_and_section() {
     };
     assert!(validate(&record, &env));
     env.origin.set(true);
+    assert!(!validate(&record, &env));
+}
+
+#[test]
+fn dot_offset_phase_invalidates_reuse_at_the_same_value_and_owner() {
+    struct Phase(Cell<bool>);
+    impl Env for Phase {
+        fn dot(&self) -> u64 {
+            0
+        }
+        fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
+            (Some(SectionRef::Output(0)), self.0.get())
+        }
+        fn symbol(&self, _: &[u8]) -> Option<u64> {
+            None
+        }
+        fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
+            None
+        }
+        fn headers_size(&self) -> u64 {
+            0
+        }
+        fn max_page_size(&self) -> u64 {
+            4096
+        }
+        fn common_page_size(&self) -> u64 {
+            4096
+        }
+    }
+    let env = Phase(Cell::new(true));
+    let trace = Trace {
+        env: &env,
+        reads: RefCell::default(),
+        effects: RefCell::default(),
+        reusable: Cell::new(true),
+    };
+    assert_eq!(trace.dot_provenance(), (Some(SectionRef::Output(0)), true));
+    let record = Record {
+        reads: trace.reads.into_inner(),
+        effects: Vec::new(),
+        result: (0, SymbolSection::DotIn(SectionRef::Output(0))),
+    };
+    assert!(validate(&record, &env));
+    env.0.set(false);
     assert!(!validate(&record, &env));
 }

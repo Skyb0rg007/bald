@@ -14,6 +14,12 @@ BASE = runpy.run_path(str(Path(__file__).with_name('test-correctness-crossref-ow
 # original input st_value, bytes in a separate preceding input section.
 CASES = [
     ('dot', '.', '', '', True, 0, 0),
+    ('aether-end-branch', '(. - 1) == 0 ? obj : ABSOLUTE(obj)', '', '', False, 0, 0),
+    ('aether-end-then-add', '(. - 1) + 1 == 1 ? obj : ABSOLUTE(obj)', '', '', False, 0, 0),
+    ('aether-forced-end-branch', '(ABSOLUTE(.) - 1) == 0 ? obj : ABSOLUTE(obj)', '', '', False, 0, 0),
+    ('alias-end-branch', 'middle == 0 ? obj : ABSOLUTE(obj)', 'middle = . - 1;', '', False, 0, 0),
+    ('alias-forced-end-branch', 'middle == 0 ? obj : ABSOLUTE(obj)', 'middle = ABSOLUTE(.) - 1;', '', False, 0, 0),
+    ('aether-end-selected-dot', '(. - 1) == 0 ? . : obj', '', '', True, 0, 0),
     ('dot-plus-zero', '. + 0', '', '', True, 0, 0),
     ('dot-arithmetic', '. + 1 - 1', '', '', True, 0, 0),
     ('absolute-dot', 'ABSOLUTE(.)', '', '', True, 0, 0),

@@ -1,7 +1,7 @@
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_state::{EmptySections, LayoutEnv, ObjSym, ScriptSymbols};
 use bald_script_expr::eval::SymbolSection;
-use bald_script_expr::{Env, SectionRef};
+use bald_script_expr::{Env, SectionRef, SymbolOrigin};
 use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 use std::cell::Cell;
@@ -51,27 +51,43 @@ fn combined_and_legacy_queries_preserve_body_current_previous_and_self_assignmen
         empty: &EmptySections::default(),
     };
     for (name, expected) in [
-        (b"current".as_slice(), (Some(SectionRef::Output(1)), false)),
-        (b"absolute".as_slice(), (None, false)),
-        (b"forward".as_slice(), (Some(SectionRef::Output(3)), true)),
-        (b"priority".as_slice(), (Some(SectionRef::Output(4)), true)),
-        (b"absent".as_slice(), (None, false)),
+        (
+            b"current".as_slice(),
+            (Some(SectionRef::Output(1)), SymbolOrigin::Ordinary),
+        ),
+        (b"absolute".as_slice(), (None, SymbolOrigin::Ordinary)),
+        (
+            b"forward".as_slice(),
+            (Some(SectionRef::Output(3)), SymbolOrigin::Dot),
+        ),
+        (
+            b"priority".as_slice(),
+            (Some(SectionRef::Output(4)), SymbolOrigin::Dot),
+        ),
+        (b"absent".as_slice(), (None, SymbolOrigin::Ordinary)),
     ] {
         assert_eq!(env.symbol_provenance(name), expected);
         assert_eq!(
-            (env.symbol_section(name), env.symbol_from_dot(name)),
+            (
+                env.symbol_section(name),
+                if env.symbol_from_dot(name) {
+                    SymbolOrigin::Dot
+                } else {
+                    SymbolOrigin::Ordinary
+                }
+            ),
             expected
         );
     }
     env.assignment = Some(b"priority");
     assert_eq!(
         env.symbol_provenance(b"priority"),
-        (Some(SectionRef::Output(5)), false)
+        (Some(SectionRef::Output(5)), SymbolOrigin::Ordinary)
     );
     let empty_objects = FxHashMap::default();
     env.objsyms = &empty_objects;
     assert_eq!(
         env.symbol_provenance(b"priority"),
-        (Some(SectionRef::Output(4)), true)
+        (Some(SectionRef::Output(4)), SymbolOrigin::Dot)
     );
 }

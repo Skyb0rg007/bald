@@ -475,6 +475,9 @@ pub fn finish_link_expanded<'link>(
         bald_output_rel::write(
             input_context.storage(),
             bald_output_rel::RelocatableOutput {
+                memory_cursor: script_symbols
+                    .as_ref()
+                    .map_or(0, |symbols| symbols.memory_cursor),
                 output_machine: opts.target.output_machine,
                 cache: input_context.cache_recorder(),
                 stats: args.common.stats,

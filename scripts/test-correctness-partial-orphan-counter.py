@@ -44,9 +44,9 @@ def elf(path):
     return {'symbols': symbols, 'sections': sections}
 
 
-def consume(image, expected, bits, work, qemu):
+def consume(image, expected, bits, work, qemu, names=None):
     code = '.section .check,"ax"\n.globl verify\nverify:\n' + ('movabs $pointers,%rax\n' if bits == 64 else 'mov $pointers,%esi\n')
-    for index, name in enumerate(['marker', 'alias', 'provided', 'hidden']):
+    for index, name in enumerate(names or ['marker', 'alias', 'provided', 'hidden']):
         symbol = expected['symbols'][name]
         value = ((0 if symbol['section'] == 'ABS' else BASES[symbol['section']]) + symbol['value']) & ((1 << bits) - 1)
         code += (f'movabs ${value},%rdx\ncmp %rdx,{index * 8}(%rax)\n' if bits == 64 else f'cmpl ${value},{index * 4}(%esi)\n') + 'jne bad\n'

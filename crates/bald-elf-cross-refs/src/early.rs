@@ -6,7 +6,7 @@ use anyhow::Result;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::ScriptSymbols;
 use bald_resolve_types::{CrossRefOwners, CrossRefTarget, Definition, Resolution, SCRIPT_ABSOLUTE};
-use bald_script_expr::{Env, SectionRef, eval::SymbolSection};
+use bald_script_expr::{Env, SectionRef, SymbolOrigin, eval::SymbolSection};
 use bald_script_sections::{Command, Sections};
 use bald_script_symbol_types::snapshots::Region;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -140,6 +140,9 @@ impl Env for Phase<'_, '_> {
         // any section by its numeric value or the final symbol's ELF index.
         Some(SectionRef::Undefined)
     }
+    fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
+        (self.dot_section(), true)
+    }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         self.values
             .get(name)
@@ -147,16 +150,22 @@ impl Env for Phase<'_, '_> {
             .or_else(|| self.source.lookup(name, 0).map(|(value, _)| value))
     }
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
+        self.symbol_provenance(name).0
+    }
+    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, SymbolOrigin) {
         if let Some((_, section)) = self.values.get(name) {
             return match section {
-                SymbolSection::Section(section)
-                | SymbolSection::DotIn(section)
-                | SymbolSection::BodyDot(section) => Some(section.clone()),
-                SymbolSection::Dot => Some(SectionRef::Undefined),
-                SymbolSection::Absolute => None,
+                SymbolSection::Section(section) => (Some(section.clone()), SymbolOrigin::Ordinary),
+                SymbolSection::DotIn(section) => (Some(section.clone()), SymbolOrigin::Offset),
+                SymbolSection::BodyDot(section) => (Some(section.clone()), SymbolOrigin::Dot),
+                SymbolSection::Dot => (Some(SectionRef::Undefined), SymbolOrigin::Offset),
+                SymbolSection::Absolute => (None, SymbolOrigin::Ordinary),
             };
         }
-        self.source.lookup(name, 0).and_then(|(_, section)| section)
+        (
+            self.source.lookup(name, 0).and_then(|(_, section)| section),
+            SymbolOrigin::Ordinary,
+        )
     }
     fn defined(&self, name: &[u8]) -> bool {
         if self.values.contains_key(name) {

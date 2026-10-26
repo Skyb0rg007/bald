@@ -269,7 +269,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
     resolution.shards = (0..NSHARDS)
         .map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage)))
         .collect();
-    let names: [&[u8]; 9] = [
+    let names: [&[u8]; 10] = [
         b"dot",
         b"plus",
         b"alias",
@@ -279,6 +279,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
         b"forward",
         b"later",
         b"earlier",
+        b"sentinel",
     ];
     let ids: Vec<_> = names
         .iter()
@@ -289,7 +290,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
         })
         .collect();
     let script = bald_script_parse::parse_linking_for(
-        "SECTIONS { foo : { dot = .; plus = . + 0; alias = plus; direct = ADDR(foo); choose_dot = . ? direct : dot; choose_section = . == 0 ? direct : ABSOLUTE(direct); forward = later; later = ADDR(foo); earlier = later; later = .; BYTE(1); } }",
+        "SECTIONS { foo : { dot = .; plus = . + 0; alias = plus; direct = ADDR(foo); choose_dot = . ? direct : dot; choose_section = . == 0 ? direct : ABSOLUTE(direct); forward = later; later = ADDR(foo); earlier = later; later = .; sentinel = (ABSOLUTE(.) - 1) == 0 ? direct : ABSOLUTE(direct); BYTE(1); } }",
         None, false, true,
     ).unwrap().sections.unwrap();
     let values = names
@@ -324,7 +325,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
     )
     .unwrap();
     for (index, id) in ids.into_iter().enumerate() {
-        let expected = matches!(index, 3 | 5 | 8)
+        let expected = matches!(index, 3 | 5 | 8 | 9)
             .then_some(TargetSection::Output(OutputSectionId::from_u32(0)));
         assert_eq!(
             target_section(&[], &resolution, &[], &outputs, 0, BoundPolicy::Final, id),
