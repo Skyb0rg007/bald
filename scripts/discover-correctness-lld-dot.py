@@ -41,12 +41,23 @@ def main():
     parser.add_argument('--bald', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--build-source', help='Source commit used for the supplied binary')
+    parser.add_argument('--builtins', action='store_true', help='Audit dot-consuming builtins')
     args = parser.parse_args()
     candidate = args.bald.resolve()
     reference = reference_lld('ld.lld')
     expressions = ['. + 3', '3 + .', '. - 0', 'A - .', 'B - .',
                    'A + .', '. + A', '. + .', '.', 'A + 3', 'B - A',
                    'ABSOLUTE(.) + 3', '7']
+    affected = 8
+    runtime_expressions = ['. + 3', '3 + .', '. - 0', 'A + 3', 'ABSOLUTE(.) + 3']
+    if args.builtins:
+        expressions = ['ALIGN(.,1)', 'ALIGN(.,16)', 'SEGMENT_START("unused",. + 3)',
+                       'ALIGN(ABSOLUTE(.),16)', 'ALIGN(A,16)',
+                       'SEGMENT_START("unused",.)',
+                       'SEGMENT_START("unused",ABSOLUTE(.))',
+                       'SEGMENT_START("unused",A)']
+        affected = 3
+        runtime_expressions = expressions[:3] + [expressions[3], expressions[4]]
     rows, runtime = [], []
     with tempfile.TemporaryDirectory(prefix='bald-dot-') as temp:
         work = Path(temp)
@@ -81,7 +92,7 @@ def main():
                     rows.append({'flavor': flavor, 'inside': inside, 'expression': expr,
                                  'agrees': agrees, **results})
         # Native dlopen/dlsym exposes the missing load-bias adjustment.
-        for i, expr in enumerate(['. + 3', '3 + .', '. - 0', 'A + 3', 'ABSOLUTE(.) + 3']):
+        for i, expr in enumerate(runtime_expressions):
             (work / 'layout.ld').write_text('''PHDRS {
 text PT_LOAD FILEHDR PHDRS FLAGS(5); data PT_LOAD FLAGS(6);
 dyn PT_DYNAMIC FLAGS(6); stack PT_GNU_STACK FLAGS(6); }
@@ -113,8 +124,8 @@ SECTIONS { . = SIZEOF_HEADERS;
             runtime.append({'expression': expr, **pair})
         assert all(row['agrees'] for row in rows if row['flavor'] == 'ld' or row['inside'])
         assert all(not row['agrees'] for row in rows if row['flavor'] == 'ld.lld'
-                   and not row['inside'] and row['expression'] in expressions[:8])
-        assert all(row['agrees'] for row in rows if row['expression'] in expressions[8:])
+                   and not row['inside'] and row['expression'] in expressions[:affected])
+        assert all(row['agrees'] for row in rows if row['expression'] in expressions[affected:])
         assert all(row['reference']['chosen_rebased'] and not row['candidate']['chosen_rebased']
                    for row in runtime[:3])
         assert all(row['reference']['chosen_rebased'] == row['candidate']['chosen_rebased']
@@ -125,6 +136,8 @@ SECTIONS { . = SIZEOF_HEADERS;
               'candidate_sha256': hashlib.sha256(candidate.read_bytes()).hexdigest(),
               'gnu_version': run(['ld', '--version']).stdout.decode().splitlines()[0],
               'lld_version': run([reference, '--version']).stdout.decode().strip(),
+              'family': 'builtins' if args.builtins else 'arithmetic',
+              'reproducer_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'cases': rows, 'runtime': runtime}
     args.output.write_text(json.dumps(record, indent=2) + '\n')
     print(f'{len(rows)} comparisons; {sum(not row["agrees"] for row in rows)} mismatches; {len(runtime)} native loader pairs')
