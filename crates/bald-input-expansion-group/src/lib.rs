@@ -203,6 +203,9 @@ pub fn deduplicate(
     positions: &mut Vec<u32>,
     scripts: &mut [ImplicitScript],
 ) -> u64 {
+    if bytes < 256 << 20 || scripts.is_empty() {
+        return bald_input_dedup::repeated_members_positioned(units, bytes, positions);
+    }
     let original = positions.len();
     positions.extend(scripts.iter().map(|script| {
         u32::try_from(script.load_position).expect("script position fits expanded input count")
