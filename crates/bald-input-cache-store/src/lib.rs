@@ -177,7 +177,7 @@ pub fn lookup<'link>(
         && e.meta.len() == (nsyms - first_global) as usize
         && names_in_bounds(e.meta, st_names, strtab_len as usize)
         // Last: hashing the tables is the one validator that costs.
-        && e.tables_intact(loaded.keys))
+        && e.tables_intact(loaded.key_check))
     .then(|| {
         e.validated.store(true, Ordering::Release);
         CachedParseTables {
@@ -756,8 +756,9 @@ fn try_persist(
             cache_range_mut(&mut *buf, plan.patch, plan.patch_len)?.copy_from_slice(blob);
         }
     }
+    let key_seed = bald_input_cache_check::key_check(name_hash_keys.words());
     for i in 0..count {
-        CacheEntryRecord::seal_at(&mut *buf, i)
+        CacheEntryRecord::seal_at(&mut *buf, i, Some(key_seed))
             .ok_or_else(|| std::io::Error::other("cache entry regions out of bounds"))?;
     }
     replace_cache_atomically(path, buf)

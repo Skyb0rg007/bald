@@ -2650,6 +2650,7 @@ dependencies = [
  "bald-execution",
  "bald-fast-relink-cache",
  "bald-fast-relink-plan",
+ "bald-input-cache-check",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -2670,6 +2671,8 @@ dependencies = [
 name = "bald-input-cache-types"
 version = "1.0.0"
 dependencies = [
+ "bald-binary-read",
+ "bald-elf-types",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-note",

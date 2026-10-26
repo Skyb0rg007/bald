@@ -381,3 +381,37 @@ fn immutable_reads_keep_original_hashes_and_mutable_reads_reject_later_generatio
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn table_checks_bind_the_keys_installed_in_this_link() {
+    use std::os::unix::fs::FileExt as _;
+    let links = Links::new("installed-keys");
+    links.full(20, Some(parsed(3, false)), false);
+    let old_seed = links.link(|handles| {
+        let loaded = handles.recorder().read().loaded().unwrap();
+        let entry = loaded.index.get(b"input.o".as_slice()).unwrap();
+        assert!(entry.tables_intact(loaded.key_check));
+        let path = links.0.join("cache/out.bald-cache");
+        let bytes = std::fs::read(&path).unwrap();
+        let at = bald_input_cache_format::CacheHeader::data_offset(0).unwrap()
+            - bald_input_name::NH_KEY_WORDS * 8;
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.write_all_at(&[bytes[at] ^ 1], at as u64).unwrap();
+        // A concurrent cache-key rewrite cannot change this link's installed
+        // key generation. Its derived tables still match that private copy.
+        assert!(entry.tables_intact(loaded.key_check));
+        loaded.key_check
+    });
+    links.link(|handles| {
+        let loaded = handles.recorder().read().loaded().unwrap();
+        assert_ne!(loaded.key_check, old_seed);
+        assert!(
+            !loaded
+                .index
+                .get(b"input.o".as_slice())
+                .unwrap()
+                .tables_intact(loaded.key_check)
+        );
+    });
+}
