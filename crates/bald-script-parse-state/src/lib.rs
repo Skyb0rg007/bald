@@ -660,3 +660,32 @@ pub fn section_type(name: &str) -> Option<u32> {
         _ => return None,
     })
 }
+
+/// `/DISCARD/ :` starts an output description after a trailer expression.
+#[inline]
+pub fn discard_trailer(source: &[u8]) -> bool {
+    let Some(mut tail) = source.strip_prefix(b"/DISCARD/") else {
+        return false;
+    };
+    loop {
+        while tail
+            .first()
+            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
+        {
+            tail = &tail[1..];
+        }
+        if let Some(comment) = tail.strip_prefix(b"/*") {
+            let Some(end) = comment_end(comment) else {
+                return false;
+            };
+            tail = &comment[end + 2..];
+        } else if tail.starts_with(b"#") {
+            let Some(end) = tail.iter().position(|byte| *byte == b'\n') else {
+                return false;
+            };
+            tail = &tail[end + 1..];
+        } else {
+            return tail.first() == Some(&b':');
+        }
+    }
+}

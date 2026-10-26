@@ -504,7 +504,7 @@ impl<'a> TopParser for Parser<'a> {
         loop {
             self.skip_ws();
             if self.eat("=") {
-                sec.fill = Some(self.fill_value()?);
+                sec.fill = Some(self.fill_value_for(true)?);
                 continue;
             }
             if self.peek() == Some(b':') {
@@ -639,7 +639,7 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
         if p.eat(">") {
             sec.region = Some(p.word()?);
         } else if p.eat("=") {
-            sec.fill = Some(p.fill_value()?);
+            sec.fill = Some(p.fill_value_for(true)?);
         } else if p.eat(":") {
             sec.phdrs.push(p.word()?);
         } else {

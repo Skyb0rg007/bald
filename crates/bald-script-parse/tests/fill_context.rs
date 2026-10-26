@@ -175,12 +175,12 @@ fn conditional_fill_values_keep_phase_specific_validation() {
     for trailer in [false, true] {
         for lld in [false, true] {
             assert_eq!(
-                fill("1 ? 7 : ALIGN(16)", lld, trailer, (None, None)).unwrap(),
+                fill("(1 ? 7 : ALIGN(16))", lld, trailer, (None, None)).unwrap(),
                 [0, 0, 0, 7]
             );
             assert_eq!(
                 fill(
-                    "1 ? 7 : CONSTANT(COMMONPAGESIZE)",
+                    "(1 ? 7 : CONSTANT(COMMONPAGESIZE))",
                     lld,
                     trailer,
                     (None, None)
@@ -189,11 +189,11 @@ fn conditional_fill_values_keep_phase_specific_validation() {
                 [0, 0, 0, 7]
             );
         }
-        assert!(fill("0 ? ORIGIN(unknown) : 7", true, trailer, (None, None)).is_err());
+        assert!(fill("(0 ? ORIGIN(unknown) : 7)", true, trailer, (None, None)).is_err());
         assert!(fill("ALIGN(1,unknown)", true, trailer, (None, None)).is_err());
         assert!(fill("ALIGN(unknown)", true, trailer, (None, None)).is_err());
         assert_eq!(
-            fill("0 ? ORIGIN(unknown) : 7", false, trailer, (None, None)).unwrap(),
+            fill("(0 ? ORIGIN(unknown) : 7)", false, trailer, (None, None)).unwrap(),
             [0, 0, 0, 7]
         );
     }
@@ -263,5 +263,50 @@ fn lld_type_keeps_its_own_parse_phase() {
             Some(0x70000000)
         );
         assert!(parse_linking_bytes_with_pages(b"SECTIONS { .custom (TYPE = 0x70000000 + CONSTANT(COMMONPAGESIZE)) : { BYTE(1) } }",None,false,true,pages,4096).is_err());
+    }
+}
+
+#[test]
+fn lld_trailers_take_one_primary_unless_parenthesized() {
+    for expression in ["LENGTH(R) + 1", "ORIGIN(R) >> 12", "1 ? 2 : 3"] {
+        assert!(
+            fill(expression, true, true, (None, None)).is_err(),
+            "{expression}"
+        );
+        assert!(
+            fill(expression, true, false, (None, None)).is_ok(),
+            "{expression}"
+        );
+        assert!(
+            fill(&format!("({expression})"), true, true, (None, None)).is_ok(),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
+fn discard_descriptions_end_trailer_expressions_without_narrowing_hex() {
+    for suffix in [
+        "/DISCARD/ : { *(.bss) }",
+        "/DISCARD/ /* comment */ : { *(.bss) }",
+    ] {
+        let text = format!(
+            "SECTIONS {{ .probe : {{ BYTE(1) . += 8; }} = ABSOLUTE(0x0012345678) {suffix} }}"
+        );
+        let script =
+            parse_linking_bytes_with_pages(text.as_bytes(), None, false, false, (None, None), 4096)
+                .unwrap();
+        assert_eq!(
+            script
+                .sections
+                .unwrap()
+                .output(b".probe")
+                .unwrap()
+                .fill
+                .as_ref()
+                .unwrap()
+                .bytes,
+            [0, 0x12, 0x34, 0x56, 0x78]
+        );
     }
 }

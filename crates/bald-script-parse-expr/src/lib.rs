@@ -18,7 +18,10 @@ pub trait ExprParser {
     fn input_exclusions(&mut self) -> Result<Vec<FilePattern>>;
     fn assign_rest(&mut self, name: Name, provide: bool, hidden: bool) -> Result<Option<Assign>>;
     fn provide_call(&mut self, kind: &str) -> Result<Assign>;
-    fn fill_value(&mut self) -> Result<Fill>;
+    fn fill_value(&mut self) -> Result<Fill> {
+        self.fill_value_for(false)
+    }
+    fn fill_value_for(&mut self, trailer: bool) -> Result<Fill>;
     fn assert_call(&mut self) -> Result<(Expr, String)>;
     fn expr(&mut self) -> Result<Expr>;
     fn paren_expr(&mut self) -> Result<Expr>;
@@ -395,11 +398,15 @@ impl<'a> ExprParser for Parser<'a> {
         self.expect(")")?;
         Ok(a)
     }
-    fn fill_value(&mut self) -> Result<Fill> {
+    fn fill_value_for(&mut self, trailer: bool) -> Result<Fill> {
         if let Some(fill) = bald_script_fill_eval::lexical(self)? {
             return Ok(fill);
         }
-        let e = self.expr()?;
+        let e = if trailer && self.st.lld {
+            self.unary()?
+        } else {
+            self.expr()?
+        };
         let value = bald_script_fill_eval::evaluate(
             e,
             &bald_script_fill_eval::FillEnv {
@@ -533,6 +540,9 @@ impl<'a> ExprParser for Parser<'a> {
             (b'%', BinOp::Mod, 10),
         ];
         let c = *s.first()?;
+        if c == b'/' && bald_script_parse_state::discard_trailer(s) {
+            return None;
+        }
         one.iter()
             .find(|&&(t, ..)| t == c)
             .map(|&(_, op, p)| (op, p, 1))
