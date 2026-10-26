@@ -191,6 +191,12 @@ def cases():
             reference = b'"' + name + b'"' if quoted_ref else name
             result.append(dict(family='names', label=name.hex() + f'-declTrue-ref{quoted_ref}',
                                declarations=b'"' + name + b'" PT_LOAD FLAGS(5);', tags=b':' + reference))
+    for consumer in ['AT', 'FLAGS']:
+        for query in ['ADDR', 'LOADADDR', 'SIZEOF', 'ALIGNOF']:
+            expression = f'5 | {query}(.missing)'
+            result.append(dict(family='missing-sections', label=f'{consumer}({expression})',
+                               declarations=f'text PT_LOAD FLAGS(5); meta PT_NULL {consumer}({expression});'.encode(),
+                               tags=b':text :meta'))
     for forced in [False, True]:
         for family, expression in [('FLAGS', 'permission'), ('FLAGS', '4 | DEFINED(permission)'),
                                    ('AT', 'permission')]:
@@ -253,7 +259,7 @@ def main():
     parser.add_argument('--bald', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--source-commit', required=True)
-    parser.add_argument('--family', choices=['all', 'flags', 'at', 'load-at', 'membership', 'names', 'decoy', 'quoted-collision', 'precedence', 'regions', 'membership-extra', 'archive', 'region-order'], default='all')
+    parser.add_argument('--family', choices=['all', 'flags', 'at', 'load-at', 'membership', 'names', 'decoy', 'quoted-collision', 'precedence', 'regions', 'membership-extra', 'archive', 'region-order', 'missing-sections'], default='all')
     parser.add_argument('--limit', type=int)
     parser.add_argument('--positional-only', action='store_true', help='run only the twelve bounded PHDR positional controls')
     parser.add_argument('--self-reference', action='store_true', help='validate the comparator against each reference itself')

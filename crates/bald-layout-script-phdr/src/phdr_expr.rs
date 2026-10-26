@@ -112,9 +112,11 @@ impl Env for Phase<'_> {
         self.layout
             .section(name)
             .map(|(_, size)| (0, if self.lld() { 0 } else { size }))
+            .or(Some((0, 0)))
     }
-    fn section_exists(&self, name: &[u8]) -> bool {
-        self.layout.section_exists(name)
+    fn section_exists(&self, _name: &[u8]) -> bool {
+        // PHDR query parsers create empty section placeholders for unknown names.
+        true
     }
     fn section_identity(&self, name: &[u8]) -> SectionRef {
         if !self.lld() {
@@ -125,16 +127,17 @@ impl Env for Phase<'_> {
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
         self.layout.section_ref(section).map(|(_, size)| (0, size))
     }
-    fn section_lma(&self, name: &[u8]) -> Option<u64> {
+    fn section_lma(&self, _name: &[u8]) -> Option<u64> {
         if !self.lld() {
             self.unresolved.set(true);
         }
-        self.layout.section(name).map(|_| 0)
+        Some(0)
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
         self.layout
             .section_align(name)
             .map(|align| if self.lld() && self.flags { 1 } else { align })
+            .or_else(|| self.lld().then_some(1))
     }
     fn region_origin(&self, name: &[u8]) -> Option<u64> {
         if self.lld() && self.flags && self.source.is_some() {
@@ -239,6 +242,10 @@ mod tests {
             ("5 | missing", Some(0), None),
             ("1 ? 5 : missing", Some(5), Some(5)),
             ("ORIGIN(FLASH) == 0x800000 ? 5 : 6", Some(5), Some(5)),
+            ("5 | ADDR(.missing)", Some(0), Some(5)),
+            ("5 | LOADADDR(.missing)", Some(0), Some(5)),
+            ("SIZEOF(.missing)", Some(0), Some(0)),
+            ("ALIGNOF(.missing)", Some(0), Some(1)),
         ] {
             assert_eq!(value(text, false, true).ok(), gnu, "GNU FLAGS({text})");
             assert_eq!(value(text, true, true).ok(), lld, "LLD FLAGS({text})");
@@ -255,6 +262,10 @@ mod tests {
             ("ALIGNOF(.text)", Some(4), Some(4)),
             ("SIZEOF_HEADERS", Some(0), Some(64)),
             ("missing", Some(0), None),
+            ("5 | ADDR(.missing)", Some(0), Some(5)),
+            ("5 | LOADADDR(.missing)", Some(0), Some(5)),
+            ("SIZEOF(.missing)", Some(0), Some(0)),
+            ("ALIGNOF(.missing)", Some(0), Some(1)),
             ("1 ? 0x800000 : .", Some(0x800000), Some(0x800000)),
             (
                 "ORIGIN(FLASH) + LENGTH(FLASH)",
