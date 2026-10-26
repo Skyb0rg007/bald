@@ -56,6 +56,18 @@ def main():
     refs = {'gnu': Path('/usr/bin/ld'), 'lld': args.lld.absolute()}
     cases = {
         'quoted-type': 'all "PT_LOAD" FLAGS(5);',
+        'parenthesized-quoted-decimal-type': 'all ("1") FLAGS(5);',
+        'parenthesized-quoted-hex-type': 'all ("0x1") FLAGS(5);',
+        'parenthesized-quoted-name-type': 'all ("PT_LOAD") FLAGS(5);',
+        'nested-quoted-decimal-type': 'all (("1")) FLAGS(5);',
+        'parenthesized-numeric-type-control': 'all (1) FLAGS(5);',
+        'quoted-type-leading-space': 'all " PT_LOAD" FLAGS(5);',
+        'quoted-type-trailing-space': 'all "PT_LOAD " FLAGS(5);',
+        'quoted-type-expression': 'all "PT_LOAD" + 0 FLAGS(5);',
+        'quoted-decimal-type':  'all "1" FLAGS(5);',
+        'quoted-hex-type': 'all "0x1" FLAGS(5);',
+        'decimal-type-control': 'all 1 FLAGS(5);',
+        'hex-type-control': 'all 0x1 FLAGS(5);',
         'quoted-flags': 'all PT_LOAD "FLAGS"(5);',
         'quoted-at': 'all PT_LOAD FILEHDR PHDRS "AT"(0x400000) FLAGS(5);',
         'quoted-filehdr': 'all PT_LOAD "FILEHDR" PHDRS FLAGS(5);',

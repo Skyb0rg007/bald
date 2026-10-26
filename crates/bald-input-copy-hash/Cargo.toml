@@ -1,0 +1,21 @@
+[package]
+name = "bald-input-copy-hash"
+include = ["/src/**", "/LICENSE", "/LICENSE-xxhash"]
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-elf64-view = { path = "../bald-elf64-view" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-ar = { path = "../bald-ar" }
+twox-hash.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc.workspace = true

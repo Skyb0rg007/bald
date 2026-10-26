@@ -82,6 +82,22 @@ pub fn phdr_members(
         .transpose()?
         .flatten()
         .unwrap_or_default();
+    // A positional script's default-owned prefix is also mapped by later
+    // LOAD tags. Explicit script-owned sections then resume ordinary inheritance.
+    if sc.default_precedes {
+        for (index, command) in sc.commands.iter().enumerate() {
+            if let Command::Output(output) = command
+                && !sc.dropped(index)
+                && let Some(assigned) = assigned(output)?
+            {
+                for index in assigned {
+                    if decls[index].p_type == PT_LOAD && !current.contains(&index) {
+                        current.push(index);
+                    }
+                }
+            }
+        }
+    }
     // The script commands read so far: a description that came out empty
     // has no output section, but its `:phdr` still carries over to the
     // sections after it, as in ld.
@@ -243,12 +259,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         let mut offset: Option<u64> = None;
         let mut file_end = 0u64;
         let mut mem_end = 0u64;
-        // A LOAD's memory size runs by load address, as its file layout
-        // does (ld's p_memsz): OVERLAY members at one address take a share
-        // each. A member whose load address falls inside the ones before it
-        // starts after them instead, as BFD moves it ("lma adjusted"): a
-        // NOBITS one never advances its LMA region, so one after another
-        // shares its load address.
+        // Layout has resolved OVERLAY/NOBITS LMA overlaps in physical
+        // order. Summarize those placed extents; script/output order may
+        // visit a lower-LMA section after the one with the highest end.
         let mut lma_end = 0u128;
         // Flags and alignment come from the sections that land in the
         // segment; an empty one carries neither, as ld's does.
@@ -263,7 +276,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             let tbss = o.flags & SHF_TLS != 0 && o.is_nobits();
             if !tbss || d.p_type == PT_TLS {
                 mem_end = mem_end.max(o.addr + o.size);
-                lma_end = u128::from(o.lma).max(lma_end) + u128::from(o.size);
+                lma_end = lma_end.max(u128::from(o.lma) + u128::from(o.size));
             }
             if !o.is_nobits() {
                 offset = Some(offset.map_or(o.offset, |current| current.min(o.offset)));
@@ -277,7 +290,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 .iter()
                 .map(|&si| &outsecs[si])
                 .filter(|section| !section.is_nobits())
-                .map(|section| segment.offset + section.lma - segment.paddr)
+                .map(|section| segment.offset + (section.lma - segment.paddr))
                 .min();
             file_end = segment.offset + segment.filesz;
         }
@@ -293,7 +306,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 .filter(|o| !o.is_nobits())
                 .map(|o| {
                     loads[di]
-                        .map_or(o.offset, |segment| segment.offset + o.lma - segment.paddr)
+                        .map_or(o.offset, |segment| segment.offset + (o.lma - segment.paddr))
                         .saturating_sub(o.lma - paddr)
                 })
                 .min()
@@ -316,6 +329,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 congruent(headers_end, vaddr, page.max(align).max(1))
             }
             None if d.p_type == PT_LOAD && !secs.is_empty() => vaddr % page.max(align).max(1),
+            None if !lld && d.p_type == PT_LOAD && !d.filehdr && !d.phdrs => headers_size,
             None => 0,
         };
         // FILEHDR/PHDRS extend the segment back over the headers, which sit

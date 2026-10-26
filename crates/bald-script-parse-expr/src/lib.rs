@@ -37,15 +37,10 @@ pub trait ExprParser {
 impl<'a> ExprParser for Parser<'a> {
     fn section_body_command(&mut self) -> Result<SecCommand> {
         let save = self.pos;
-        let quoted = self.peek() == Some(b'"');
         let raw = self.wild_bytes()?;
-        let w = if quoted {
-            ""
-        } else {
-            std::str::from_utf8(&raw).unwrap_or("")
-        };
+        let w = std::str::from_utf8(&raw).unwrap_or("");
         match w {
-            "KEEP" => {
+            "KEEP" if self.src[self.pos - 1] != b'"' => {
                 self.expect("(")?;
                 let mut spec = self.input_item()?;
                 self.expect(")")?;
@@ -53,12 +48,12 @@ impl<'a> ExprParser for Parser<'a> {
                 self.st.spec_flags[spec.rank.index()].0 = true;
                 return Ok(SecCommand::Input(spec));
             }
-            "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
+            "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" if self.src[self.pos - 1] != b'"' => {
                 let a = self.provide_call(w)?;
                 self.eat(";");
                 return Ok(SecCommand::Assign(a));
             }
-            "ASSERT" => {
+            "ASSERT" if self.src[self.pos - 1] != b'"' => {
                 let (e, msg) = self.assert_call()?;
                 self.eat(";");
                 // An assertion inside a section body is checked where it
@@ -81,7 +76,7 @@ impl<'a> ExprParser for Parser<'a> {
                     hidden: false,
                 }));
             }
-            "BYTE" | "SHORT" | "LONG" | "QUAD" | "SQUAD" => {
+            "BYTE" | "SHORT" | "LONG" | "QUAD" | "SQUAD" if self.src[self.pos - 1] != b'"' => {
                 let expr = self.paren_expr()?;
                 self.eat(";");
                 let id = self.st.next_data_id;
@@ -98,10 +93,10 @@ impl<'a> ExprParser for Parser<'a> {
                     expr,
                 }));
             }
-            "ASCIZ" | "LINKER_VERSION" => {
+            "ASCIZ" | "LINKER_VERSION" if self.src[self.pos - 1] != b'"' => {
                 return Err(format!("{w} belongs in an output section's body").into());
             }
-            "FILL" => {
+            "FILL" if self.src[self.pos - 1] != b'"' => {
                 self.expect("(")?;
                 let fill = self.fill_value()?;
                 self.expect(")")?;
@@ -121,24 +116,22 @@ impl<'a> ExprParser for Parser<'a> {
     }
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
         let save = self.pos;
-        let quoted = self.peek() == Some(b'"');
         let raw = self.wild_bytes()?;
-        match if quoted {
-            ""
-        } else {
-            std::str::from_utf8(&raw).unwrap_or("")
-        } {
+        match std::str::from_utf8(&raw).unwrap_or("") {
             // ELF ignores these commands; they must not replace an active FILL.
-            "CONSTRUCTORS" | "CREATE_OBJECT_SYMBOLS" => {
+            "CONSTRUCTORS" | "CREATE_OBJECT_SYMBOLS" if self.src[self.pos - 1] != b'"' => {
                 self.eat(";");
             }
             "SORT" | "SORT_BY_NAME"
-                if self.eat("(") && self.eat("CONSTRUCTORS") && self.eat(")") =>
+                if self.src[self.pos - 1] != b'"'
+                    && self.eat("(")
+                    && self.eat("CONSTRUCTORS")
+                    && self.eat(")") =>
             {
                 self.eat(";");
             }
             // LLD ignores tokens through the first closing parenthesis.
-            "SQUAD" if self.st.lld => {
+            "SQUAD" if self.st.lld && self.src[self.pos - 1] != b'"' => {
                 self.expect("(")?;
                 while !self.eat(")") {
                     match self.peek() {
@@ -153,7 +146,7 @@ impl<'a> ExprParser for Parser<'a> {
                 }
                 self.eat(";");
             }
-            "ASCIZ" => {
+            "ASCIZ" if self.src[self.pos - 1] != b'"' => {
                 let text = self.word_bytes()?;
                 self.eat(";");
                 if self.st.lld {
@@ -166,7 +159,7 @@ impl<'a> ExprParser for Parser<'a> {
             // GNU ld writes its version string here only when
             // `--enable-linker-version` came before the script, and nothing
             // otherwise.
-            "LINKER_VERSION" => {
+            "LINKER_VERSION" if self.src[self.pos - 1] != b'"' => {
                 self.eat(";");
                 if self.st.linker_version {
                     let mut bytes = format!("bald {}", env!("CARGO_PKG_VERSION")).into_bytes();

@@ -1,8 +1,8 @@
 use super::{
     CommonState, DebugCompress, ElfDynamicState, ElfLayoutState, ElfLinkState, InputKind,
     InputState, LinkerScriptState, MachoArgs, PathBuf, Result, ScriptInputMode, ScriptState,
-    apply_linker_script, bail, load_dynamic_list, load_version_script, parse_build_id,
-    parse_hash_style, parse_section_address, push_defsym,
+    apply_linker_script, bail, load_dynamic_list, load_version_script, parse_hash_style,
+    parse_section_address, push_defsym, set_build_id,
 };
 
 pub(super) struct State<'state, 'arg> {
@@ -24,8 +24,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         s if s.starts_with("--build-id=") => {
-            (state.elf_layout.build_id, state.elf_layout.build_id_ignored) =
-                parse_build_id(&s["--build-id=".len()..], state.common.lld)?;
+            set_build_id(
+                state.elf_layout,
+                &s["--build-id=".len()..],
+                state.common.lld,
+            );
         }
         s if s.starts_with("-plugin-opt=") => {
             state

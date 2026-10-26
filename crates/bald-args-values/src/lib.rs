@@ -118,6 +118,22 @@ pub fn parse_build_id(style: &str, lld: bool) -> Result<(Option<BuildId>, bool)>
     Ok((value, false))
 }
 
+/// Select a style now, diagnosing a rejected style only if no later one replaces it.
+pub fn set_build_id(layout: &mut bald_args_state::ElfLayoutState, style: &str, lld: bool) {
+    match parse_build_id(style, lld) {
+        Ok((value, ignored)) => {
+            layout.build_id = value;
+            layout.build_id_ignored = ignored;
+            layout.build_id_error = None;
+        }
+        Err(error) => {
+            layout.build_id = None;
+            layout.build_id_ignored = false;
+            layout.build_id_error = Some(error);
+        }
+    }
+}
+
 pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result<()> {
     match kw {
         // The last of these and `-z nognustack` wins, as in ld.lld.

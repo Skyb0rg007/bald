@@ -192,6 +192,7 @@ fn prove<'arg, P: Send>(
     let candidates = stat_sweep::sweep(
         &manifest,
         reads.fixed_macho_inputs.is_some_and(|p| p.fixed_objects()),
+        (reads.requires_patch_entry && !loaded.incremental).then_some(loaded),
     )
     .ok_or(FastRelinkMiss::InputProofFailed)?;
     let inspection = inspect::inspect(

@@ -583,6 +583,11 @@ impl<'a> Parser<'a> {
         }
         .into())
     }
+    /// Probe an unquoted keyword without allocating a temporary name.
+    pub fn unquoted_word_is(&mut self, word: &str) -> bool {
+        self.token_bytes(pattern_char, "a name")
+            .is_ok_and(|bytes| bytes == word.as_bytes() && self.src[self.pos - 1] != b'"')
+    }
     /// A quoted string, or a run of bytes `accept` allows.
     fn token(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<String> {
         self.token_bytes(accept, what).and_then(|bytes| {

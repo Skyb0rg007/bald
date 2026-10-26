@@ -21,5 +21,8 @@ bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 rayon.workspace = true
 
+[dev-dependencies]
+bald-resolve-queries = { path = "../bald-resolve-queries" }
+
 [lints]
 workspace = true

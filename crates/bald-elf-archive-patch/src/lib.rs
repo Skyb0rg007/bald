@@ -454,6 +454,15 @@ impl<'a> ArchiveInputs<'a> {
                 &[]
             };
         }
+        // Native loose views already receive the store's final identity check.
+        // Keep the extra backing-file proof for archives and conversions.
+        if self.sources.get(record.path).is_some_and(|note| {
+            std::ptr::eq(note.data, record.data)
+                && !note.data.starts_with(bald_ar::THIN_MAGIC)
+                && !note.data.starts_with(bald_ar::ARCHIVE_MAGIC)
+        }) {
+            return record.data;
+        }
         let note = self.sources.get(record.path).copied().or_else(|| {
             let mut matches = record.path.match_indices('(').filter_map(|(at, _)| {
                 self.sources

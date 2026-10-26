@@ -263,6 +263,9 @@ struct FinalizedPaths {
 
 /// Apply cross-option and script semantics after positional parsing.
 fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
+    if let Some(error) = state.elf_layout.build_id_error.take() {
+        return Err(error);
+    }
     bald_args_startup::prepend(state);
     if !state.common.output_explicit
         && let Some(output) = state.script.output_from_script.take()
@@ -537,6 +540,7 @@ fn build_elf_args(
         pie: _,
         build_id,
         build_id_ignored: _,
+        build_id_error: _,
         package_metadata,
         magic,
         unique,

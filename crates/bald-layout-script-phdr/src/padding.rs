@@ -49,7 +49,7 @@ pub(super) fn apply(
             .iter()
             .map(|&s| &sections[s])
             .filter(|s| !s.is_nobits())
-            .map(|s| header.p_offset + s.lma - base)
+            .map(|s| header.p_offset + (s.lma - base))
             .min();
         headers[index].p_memsz = headers[index]
             .p_memsz

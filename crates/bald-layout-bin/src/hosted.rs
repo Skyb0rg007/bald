@@ -12,7 +12,7 @@ use rayon::prelude::*;
 /// for the linker's contents to be sized alone.
 pub fn set_aside(outsecs: &mut OutSecs) -> Vec<HostedInputs> {
     let mut hosted = Vec::new();
-    for &(name, _) in bald_script_sections::LINKER_MADE {
+    for &(name, _) in bald_script_linker_made::LINKER_MADE {
         let Some(&section) = outsecs.by_name.get(name) else {
             continue;
         };

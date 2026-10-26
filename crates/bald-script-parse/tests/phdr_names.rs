@@ -61,3 +61,29 @@ fn phdr_options_collect_value_and_definition_inputs() {
     assert_eq!(sections.symbol_refs(), [b"physical".as_slice(), b"entry"]);
     assert_eq!(sections.value_refs(), [b"physical".as_slice()]);
 }
+
+#[test]
+fn positional_phdrs_keep_the_declared_table_on_the_address_pass() {
+    let insertion =
+        bald_script_parse::parse("SECTIONS { .added : { BYTE(1) } } INSERT AFTER .text;")
+            .unwrap()
+            .sections
+            .unwrap()
+            .inserts;
+    let mut ordinary = bald_script_parse::parse("SECTIONS { .added : { BYTE(1) } }")
+        .unwrap()
+        .sections
+        .unwrap();
+    ordinary.default_precedes = true;
+    ordinary.inserts = insertion.clone();
+    assert!(!ordinary.owns_addresses());
+    let mut phdrs = bald_script_parse::parse(
+        "PHDRS { text PT_LOAD FLAGS(5); } SECTIONS { .text : { BYTE(1) } :text }",
+    )
+    .unwrap()
+    .sections
+    .unwrap();
+    phdrs.default_precedes = true;
+    phdrs.inserts = insertion;
+    assert!(phdrs.owns_addresses());
+}

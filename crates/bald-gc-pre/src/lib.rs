@@ -736,8 +736,8 @@ pub fn precompute<'link>(
                         if obj.symbols.get(sym_idx).is_none() {
                             continue;
                         }
-                        let edge = if sym_idx >= obj.first_global {
-                            referenced_bits.mark(sym_idx);
+                        let global = sym_idx >= obj.first_global;
+                        let edge = if global {
                             GcEdge::global_symbol(SymbolId::from_usize_unchecked(sym_idx))
                         } else if let Some(x) = obj.sym_real_section(sym_idx) {
                             // A local symbol's section is always in the OWNING
@@ -764,6 +764,9 @@ pub fn precompute<'link>(
                         };
                         if !filter.insert(si, edge) {
                             continue;
+                        }
+                        if global {
+                            referenced_bits.mark(sym_idx);
                         }
                         if let Some((target_section, offset)) = edge.merge_parts() {
                             merge_refs.push(MergeRef {

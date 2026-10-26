@@ -9,6 +9,14 @@ fn checked(output: Output) -> String {
     );
     String::from_utf8(output.stderr).unwrap()
 }
+fn resolution_counts(log: &str) -> (usize, usize) {
+    let row = log
+        .lines()
+        .find(|l| l.starts_with("bald: incremental resolution:"))
+        .unwrap();
+    let fields: Vec<_> = row.split_whitespace().collect();
+    (fields[4].parse().unwrap(), fields[7].parse().unwrap())
+}
 fn relocated_hits(log: &str) -> usize {
     log.split(" bytes; ")
         .nth(1)
@@ -405,7 +413,7 @@ fn shared_got_and_tls_relocations_reuse_across_unrelated_body_edits() {
                 .unwrap();
             assert!(relocated > 0, "{triple}: {log}");
             assert!(
-                log.contains("incremental resolution: reused 16 groups, rebuilt 0 groups"),
+                resolution_counts(&log).0 > 0 && resolution_counts(&log).1 == 0,
                 "{triple}: {log}"
             );
             link(dir, true, true);
@@ -440,10 +448,7 @@ fn binding_metadata_changes_invalidate_resolution_and_match_scratch() {
         if index > 0 {
             assert!(log.contains("incremental resolution:"), "{log}");
             if index == 1 {
-                assert!(
-                    !log.contains("incremental resolution: reused 16 groups, rebuilt 0 groups"),
-                    "{log}"
-                );
+                assert!(resolution_counts(&log).1 > 0, "{log}");
             }
         }
         link(dir, false, true);

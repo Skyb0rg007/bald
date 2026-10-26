@@ -1,4 +1,5 @@
-use crate::manifest::{FileCheck, InputManifest};
+use crate::manifest::InputManifest;
+use bald_fast_relink_plan::input::FileCheck;
 use bald_input_cache_io::stat_id;
 use bald_input_name::{MetadataIdentity, note_time};
 
@@ -24,6 +25,7 @@ enum FileVerdict {
 pub(crate) fn sweep<'a, 'link>(
     manifest: &'a InputManifest<'link>,
     fixed: bool,
+    ordinary_elf: Option<&bald_input_cache_format::Loaded<'_>>,
 ) -> Option<Vec<Candidate<'a, 'link>>> {
     // One statx per input dominates large null links, so large manifests use
     // the existing Rayon pool. Small lists stay serial to avoid wakeup cost.
@@ -35,7 +37,7 @@ pub(crate) fn sweep<'a, 'link>(
             manifest
                 .files
                 .par_iter()
-                .map(|file| file_verdict(file, fixed))
+                .map(|file| file_verdict(file, fixed, ordinary_elf))
                 .collect(),
             manifest
                 .misses
@@ -47,7 +49,7 @@ pub(crate) fn sweep<'a, 'link>(
             manifest
                 .files
                 .iter()
-                .map(|file| file_verdict(file, fixed))
+                .map(|file| file_verdict(file, fixed, ordinary_elf))
                 .collect(),
             manifest
                 .misses
@@ -79,6 +81,7 @@ pub(crate) fn sweep<'a, 'link>(
 fn file_verdict(
     check: &FileCheck<'_>,
     fixed: bool,
+    ordinary_elf: Option<&bald_input_cache_format::Loaded<'_>>,
 ) -> Option<(FileVerdict, Option<MetadataIdentity>)> {
     // Windows opens a file to stat it; an unchanged input needs only its
     // attributes by path.
@@ -93,6 +96,19 @@ fn file_verdict(
         return None;
     };
     let identity = stat_id(&metadata);
+    if !check.renamed
+        && identity.size != check.size
+        && ordinary_elf.is_some_and(|loaded| {
+            bald_elf_archive_patch::resize::rejects_small_resize(
+                loaded,
+                check.cache_path,
+                &check.disk_path,
+                identity.size,
+            )
+        })
+    {
+        return None;
+    }
     // Ordinary Mach-O cannot patch a resized loose object's geometry.
     // Reject while sweeping, before statting the rest of a large manifest.
     // Archives retain their authoritative selected-member inspection.

@@ -73,7 +73,7 @@ mod tests {
             racy: false,
             data,
             stable: false,
-            content_hash: None,
+            content_hash: Default::default(),
         }
     }
     #[test]

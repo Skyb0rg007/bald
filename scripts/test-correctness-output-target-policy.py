@@ -56,13 +56,13 @@ with tempfile.TemporaryDirectory(prefix='output-target-policy-') as temporary:
                     route = ['script.ld'] if positional else ['-T', 'script.ld']
                     for name in ['ref', 'candidate', 'fresh']:
                         (w/name).unlink(missing_ok=True)
-                    ref = run([reference, *route, 'e.o', '-o', 'ref'], w)
-                    result = run([candidate, '--incremental', *route, 'e.o', '-o', 'candidate'], w, str(w/'cache'))
+                    ref = run([reference, *(['--threads=1'] if lld else []), *route, 'e.o', '-o', 'ref'], w)
+                    result = run([candidate, '--no-fork', '--threads=1', '--incremental', *route, 'e.o', '-o', 'candidate'], w, str(w/'cache'))
                     assert (ref['status'] == 0) == (result['status'] == 0), (lld, positional, include, directive, ref, result)
                     if ref['status'] == 0:
                         assert header(w/'ref') == header(w/'candidate'), directive
                         assert run([w/'ref'], w)['status'] == run([w/'candidate'], w)['status'] == 7
-                        fresh = run([candidate, '--incremental', *route, 'e.o', '-o', 'fresh'], w)
+                        fresh = run([candidate, '--no-fork', '--threads=1', '--incremental', *route, 'e.o', '-o', 'fresh'], w)
                         assert fresh['status'] == 0
                         assert (w/'candidate').read_bytes() == (w/'fresh').read_bytes(), directive
                     else:
@@ -75,8 +75,8 @@ with tempfile.TemporaryDirectory(prefix='output-target-policy-') as temporary:
         for reverse in [False, True, False]:
             names = ['second.ld', 'first.ld'] if reverse else ['first.ld', 'second.ld']
             route = [v for name in names for v in ['-T', name]]
-            reference = run([ref, *route, 'e.o', '-o', 'ref'], w)
-            result = run([candidate, '--incremental', *route, 'e.o', '-o', 'candidate'], w, str(w/'order-cache'))
+            reference = run([ref, *(['--threads=1'] if ref == a.lld else []), *route, 'e.o', '-o', 'ref'], w)
+            result = run([candidate, '--no-fork', '--threads=1', '--incremental', *route, 'e.o', '-o', 'candidate'], w, str(w/'order-cache'))
             assert (reference['status'] == 0) == (result['status'] == 0), (names, reference, result)
             rows.append(dict(order=names, reference=reference, candidate=result))
 a.evidence.parent.mkdir(parents=True, exist_ok=True)
