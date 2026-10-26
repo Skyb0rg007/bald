@@ -3021,6 +3021,7 @@ dependencies = [
  "bald-script-sections",
  "bald-script-text",
  "bald-script-types",
+ "bald-version-script-lex",
 ]
 
 [[package]]

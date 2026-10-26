@@ -1,4 +1,6 @@
 //! The tokenizer for GNU ld version scripts and dynamic lists.
+pub mod implicit;
+
 use bstr::BString;
 #[derive(Debug, PartialEq)]
 pub enum Tok {
