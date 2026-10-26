@@ -68,3 +68,30 @@ fn declaration_quotes_and_keyword_names_follow_the_frontend() {
         assert_eq!(output.region.as_deref(), Some(b"ram".as_slice()));
     }
 }
+
+#[test]
+fn gnu_declarations_preserve_script_mode_punctuation() {
+    for name in [b"ram,".as_slice(), b"r:", b"r="] {
+        let text = [
+            b"MEMORY { ".as_slice(),
+            name,
+            b" : ORIGIN = 0x400000, LENGTH = 0x10000 }",
+        ]
+        .concat();
+        let parsed = parse_linking_bytes_for(&text, None, false, false).unwrap();
+        assert_eq!(parsed.sections.unwrap().regions()[0].name.as_bytes(), name);
+    }
+    assert!(
+        parse_linking_bytes_for(
+            b"MEMORY { ram: ORIGIN = 0, LENGTH = 1 }",
+            None,
+            false,
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        parse_linking_bytes_for(b"MEMORY { ram: ORIGIN = 0, LENGTH = 1 }", None, false, true)
+            .is_ok()
+    );
+}

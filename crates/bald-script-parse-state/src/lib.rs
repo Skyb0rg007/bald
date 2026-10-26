@@ -572,6 +572,9 @@ impl<'a> Parser<'a> {
     }
     /// GNU unquotes declarations; LLD keeps the declaration token's quotes.
     pub fn declaration_name(&mut self) -> Result<bald_script_name::Name> {
+        if !self.st.lld {
+            return self.section_bytes();
+        }
         self.skip_ws();
         let start = self.pos;
         let quoted = self.src.get(start) == Some(&b'"');
