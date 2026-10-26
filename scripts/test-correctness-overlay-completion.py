@@ -15,8 +15,20 @@ cases = runpy.run_path(str(Path(__file__).with_name("discover-correctness-overla
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--bald', required=True, type=Path)
 ap.add_argument('--output', type=Path)
+ap.add_argument('--elf32', action='store_true', help='Decode symbols instead of executing IA32 outputs')
 a = ap.parse_args()
 report = []
+link_flags = ['-m', 'elf_i386'] if a.elf32 else []
+compile_flags = ['-target', 'i386-linux-gnu'] if a.elf32 else []
+
+def assembly_for_target(text):
+    if a.elf32:
+        for old, new in [('%rax', '%eax'), ('%edi', '%ebx'), ('mov $60,%eax', 'mov $1,%eax'), ('syscall', 'int $0x80')]:
+            text = text.replace(old, new)
+    return text
+
+def execution(path, cwd):
+    return None if a.elf32 else run([path], cwd).returncode
 
 def run(argv, cwd, cache='off'):
     return subprocess.run(list(map(str, argv)), cwd=cwd, capture_output=True, timeout=30,
@@ -37,8 +49,8 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
     all_cases += [('empty-dot', '.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n',
                    'OVERLAY 0x500000 : AT(0x900000) {}', 'marker = .; .after : { BYTE(11) }')]
     for label, assembly, overlay, suffix in all_cases:
-        (work / 'entry.s').write_text(assembly)
-        p = run(['clang', '-c', 'entry.s', '-o', 'entry.o'], work)
+        (work / 'entry.s').write_text(assembly_for_target(assembly))
+        p = run(['clang', *compile_flags, '-c', 'entry.s', '-o', 'entry.o'], work)
         assert p.returncode == 0, p.stderr
         content = 'SECTIONS { .text 0x400000 : { *(.text) } ' + overlay + ' ' + suffix + ' }\n'
         for route in ('direct', 'include'):
@@ -49,10 +61,10 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                 for side, linker in [('reference', reference), ('candidate', work / ('ld' if dialect == 'gnu' else 'ld.lld'))]:
                     out = work / side
                     out.unlink(missing_ok=True)
-                    p = run([linker, '-T', 'layout.ld', 'entry.o', '-o', out], work)
+                    p = run([linker, *link_flags, '-T', 'layout.ld', 'entry.o', '-o', out], work)
                     record = {'ok': p.returncode == 0}
                     if p.returncode == 0:
-                        record.update(exit=run([out], work).returncode, symbols=symbols(out))
+                        record.update(exit=execution(out, work), symbols=symbols(out))
                     else:
                         assert not out.exists(), (label, dialect, side, p.stderr)
                     records.append(record)
@@ -61,8 +73,8 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
     # Warm/fresh links after grammar, group shape and symbol-use edits at one pathname.
     for dialect in ('gnu', 'lld'):
         linker = work / ('ld' if dialect == 'gnu' else 'ld.lld')
-        (work / 'entry.s').write_text('.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n')
-        assert run(['clang', '-c', 'entry.s', '-o', 'entry.o'], work).returncode == 0
+        (work / 'entry.s').write_text(assembly_for_target('.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n'))
+        assert run(['clang', *compile_flags, '-c', 'entry.s', '-o', 'entry.o'], work).returncode == 0
         for overlay in ('OVERLAY 0x500000 : {}', 'OVERLAY 0x600000 : AT(0x900000) {}',
                         'OVERLAY 0x600000 : { .one { BYTE(4) } }', 'OVERLAY 0x500000 : {}'):
             (work / 'layout.ld').write_text('SECTIONS { .text 0x400000 : { *(.text) } ' + overlay + ' after = .; }')
@@ -70,10 +82,10 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                 out = work / mode
                 if mode == 'fresh':
                     out.unlink(missing_ok=True)
-                p = run([linker, '--incremental', '-T', 'layout.ld', 'entry.o', '-o', out], work,
+                p = run([linker, *link_flags, '--incremental', '-T', 'layout.ld', 'entry.o', '-o', out], work,
                         work / 'cache' if mode == 'warm' else 'off')
                 assert p.returncode == 0, (dialect, mode, p.stderr)
-                assert run([out], work).returncode == 7
+                assert execution(out, work) == (None if a.elf32 else 7)
             assert (work / 'warm').read_bytes() == (work / 'fresh').read_bytes(), (dialect, overlay)
 print(f'{len(report)} reference/native pairs and 8 retained/fresh edits passed')
 if a.output:
