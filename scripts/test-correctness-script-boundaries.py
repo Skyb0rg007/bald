@@ -101,6 +101,8 @@ with tempfile.TemporaryDirectory(prefix='bald-script-boundaries-') as tmp:
             for kind in ['multiple', 'preceding', 'input-before', 'input-after',
                          'include-before', 'include-after']:
                 for override in [False, True]:
+                    if kind == 'preceding' and not lld:
+                        continue  # GNU rejects this nested INPUT script grammar.
                     cache = str(root/f'cache-{lld}-{explicit}-{kind}-{override}')
                     for reverse in [False, True, False]:
                         first, second = (names[1], names[0]) if reverse else names[:2]
