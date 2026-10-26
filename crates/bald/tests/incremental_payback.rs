@@ -41,6 +41,7 @@ fn fixture_with(extra: &[&str]) -> tempfile::TempDir {
         ("base", 16384, 1),
         ("resize", 16400, 2),
         ("local", 16384, 3),
+        ("local-next", 16384, 4),
     ] {
         compile_asm(
             dir,
@@ -137,12 +138,29 @@ fn cold_omits_all_recording_then_rearms_null_and_patch() {
     );
     assert!(history(dir).skipped);
     fresh_equal(dir);
+    // Returning to the old cache's sizes is still a broad edit relative to
+    // the preceding cold invocation, whose advisory summary stays current.
+    for variant in ["resize", "base"] {
+        stage(dir, variant);
+        let cold = link(dir, false, &[]);
+        assert!(cold.contains("cache preparation deferred"), "{cold}");
+        assert_eq!(before, std::fs::read(dir.join("cache")).unwrap());
+        fresh_equal(dir);
+    }
     let rearm = link(dir, false, &[]);
     assert!(
         !rearm.contains("cold execution") && !rearm.contains("null-link"),
         "{rearm}"
     );
     assert!(!history(dir).skipped);
+    assert_eq!(
+        (
+            history(dir).samples,
+            history(dir).full_samples,
+            history(dir).outcomes
+        ),
+        (1, 0, 1)
+    );
     assert!(link(dir, false, &[]).contains("null-link"));
     let advice = std::fs::read(dir.join("cache.relink-policy")).unwrap();
     assert!(link(dir, false, &[]).contains("null-link"));
@@ -229,6 +247,99 @@ fn inability_to_invalidate_retains_normal_recording() {
     train(dir);
     stage(dir, "base");
     std::fs::set_permissions(dir.join("cache"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    let log = link(dir, false, &[]);
+    assert!(!log.contains("cold execution"), "{log}");
+    fresh_equal(dir);
+    assert!(link(dir, false, &[]).contains("null-link"));
+}
+
+#[test]
+fn lost_cold_summary_rearms_and_localized_edit_after_cold_recovers() {
+    for damage in ["missing", "truncated", "corrupt", "localized"] {
+        let temp = fixture();
+        let dir = temp.path();
+        train(dir);
+        stage(dir, "base");
+        assert!(link(dir, false, &[]).contains("cache preparation deferred"));
+        let path = dir.join("cache.relink-policy.inputs");
+        match damage {
+            "missing" => std::fs::remove_file(path).unwrap(),
+            "truncated" => std::fs::write(path, b"short").unwrap(),
+            "corrupt" => {
+                let mut bytes = std::fs::read(&path).unwrap();
+                bytes[24] ^= 1;
+                std::fs::write(path, bytes).unwrap();
+            }
+            _ => {}
+        }
+        if damage == "localized" {
+            std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
+        } else {
+            stage(dir, "resize");
+        }
+        let rearm = link(dir, false, &[]);
+        assert!(!rearm.contains("cold execution"), "{damage}: {rearm}");
+        assert!(!history(dir).skipped);
+        fresh_equal(dir);
+        if damage == "localized" {
+            std::fs::copy(dir.join("local-next.o"), dir.join("input-0.o")).unwrap();
+            let patch = link(dir, false, &[]);
+            assert!(patch.contains("patch-link"), "{patch}");
+            fresh_equal(dir);
+        } else {
+            assert!(link(dir, false, &[]).contains("null-link"));
+        }
+    }
+}
+
+#[test]
+fn tiny_outputs_do_not_pay_for_policy_history() {
+    let temp = fixture();
+    let dir = temp.path();
+    compile_asm(
+        dir,
+        "x86_64-linux-gnu",
+        "tiny",
+        ".data\n.quad entry\n.fill 64,1,0\n.section .note.GNU-stack,\"\",@progbits\n",
+    );
+    stage(dir, "tiny");
+    link(dir, false, &[]);
+    assert!(std::fs::metadata(dir.join("out")).unwrap().len() < 1 << 20);
+    std::fs::remove_file(dir.join("cache.relink-policy")).unwrap();
+    stage(dir, "tiny");
+    link(dir, false, &[]);
+    assert!(!dir.join("cache.relink-policy").exists());
+}
+
+#[test]
+fn surviving_old_advice_cannot_override_a_newly_prepared_cache() {
+    let temp = fixture();
+    let dir = temp.path();
+    train(dir);
+    stage(dir, "base");
+    assert!(link(dir, false, &[]).contains("cache preparation deferred"));
+    let advice = std::fs::read(dir.join("cache.relink-policy")).unwrap();
+    let summary = std::fs::read(dir.join("cache.relink-policy.inputs")).unwrap();
+    std::fs::remove_file(dir.join("cache.relink-policy.inputs")).unwrap();
+    stage(dir, "resize");
+    assert!(!link(dir, false, &[]).contains("cold execution"));
+    // Model the advisory replacement failing after the real cache succeeded.
+    std::fs::write(dir.join("cache.relink-policy"), advice).unwrap();
+    std::fs::write(dir.join("cache.relink-policy.inputs"), summary).unwrap();
+    let log = link(dir, false, &[]);
+    assert!(log.contains("null-link"), "{log}");
+}
+
+#[test]
+fn cold_summary_is_bound_to_the_output_of_that_invocation() {
+    let temp = fixture();
+    let dir = temp.path();
+    train(dir);
+    stage(dir, "base");
+    assert!(link(dir, false, &[]).contains("cache preparation deferred"));
+    stage(dir, "resize");
+    link(dir, true, &[]);
+    std::fs::copy(dir.join("reference"), dir.join("out")).unwrap();
     let log = link(dir, false, &[]);
     assert!(!log.contains("cold execution"), "{log}");
     fresh_equal(dir);

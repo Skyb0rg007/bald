@@ -31,11 +31,12 @@ def main():
     p.add_argument("--train", type=int, default=32)
     p.add_argument("--objects", type=int, default=160)
     p.add_argument("--bytes", type=int, default=16384)
+    p.add_argument("--relocations", type=int, default=1)
     p.add_argument("--cpu", type=int, default=3)
     p.add_argument("--settle-ms", type=float, default=40)
     p.add_argument("--sequence", choices=["broad", "phase-shift"], default="broad")
     args = p.parse_args()
-    if min(args.rounds, args.train, args.objects, args.bytes) < 1 or args.settle_ms < 0:
+    if min(args.rounds, args.train, args.objects, args.bytes) < 1 or args.settle_ms < 0 or args.relocations < 0:
         p.error("counts must be positive and settling nonnegative")
     os.sched_setaffinity(0, {args.cpu})
     binaries = {"candidate": args.candidate.resolve(), "baseline": args.baseline.resolve(),
@@ -47,7 +48,7 @@ def main():
     for name, size, value in [("base", args.bytes, 1), ("resize", args.bytes + 16, 2),
                                ("local", args.bytes, 3)]:
         (work / f"{name}.s").write_text(
-            f".data\n.quad entry\n.fill 32,1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
+            f".data\n.rept {args.relocations}\n.quad entry\n.endr\n.fill 32,1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
         helpers["checked"](["clang", "-c", f"{name}.s", "-o", f"{name}.o"], work)
     (work / "entry.s").write_text(".text\n.globl entry\nentry: ret\n.section .note.GNU-stack,\"\",@progbits\n")
     helpers["checked"](["clang", "-c", "entry.s", "-o", "entry.o"], work)

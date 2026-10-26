@@ -39,7 +39,7 @@ fn unknown_cheap_refresh_and_fast_heavy_workloads_prepare() {
     assert!(!h.skip_pays(WORK, cost(0), 0));
 }
 #[test]
-fn skipping_always_rearms_and_a_slow_cold_sample_is_respected() {
+fn a_slow_cold_sample_is_respected_before_and_after_preparation() {
     let mut h = full_heavy();
     h.observe(WORK, cost(20_000_000), cost(0), false, true);
     assert!(h.skipped);
@@ -97,4 +97,24 @@ fn failed_probe_cost_and_cooldown_prevent_repeated_speculation() {
         History::decode(&h.encode(), 7, 9).unwrap().probe_cost(WORK),
         cost(5_000_000)
     );
+}
+
+#[test]
+fn profitable_consecutive_cold_execution_can_remain_profitable() {
+    let mut h = full_heavy();
+    h.observe(WORK, cost(9_000_000), cost(0), false, true);
+    assert!(h.skipped);
+    assert!(h.skip_pays(WORK, cost(100_000), 0));
+}
+
+#[test]
+fn recovery_is_a_potential_fast_phase_shift_not_another_cold_full_sample() {
+    let mut h = full_heavy();
+    h.observe(WORK, cost(10_000_000), cost(4_000_000), false, false);
+    let full = h.full;
+    h.record_recovery();
+    assert_eq!((h.samples, h.full_samples, h.outcomes), (1, 0, 1));
+    assert_eq!(h.full, full);
+    assert_eq!(h.fast, Cost::default());
+    assert!(!h.skip_pays(WORK, cost(0), 0));
 }

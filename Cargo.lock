@@ -10956,6 +10956,7 @@ dependencies = [
  "bald-input-cache-store",
  "bald-input-format",
  "bald-input-load",
+ "bald-input-name",
  "bald-relink-cost",
  "bald-timing",
  "tempfile",

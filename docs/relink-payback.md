@@ -2,8 +2,9 @@
 
 Incremental linking permits cold execution when preparing the next cache is
 unlikely to repay its cost. The current implementation is deliberately narrow:
-ordinary ELF final links with at least 129 cached loose objects, no section GC,
-ICF, linker script, input remapping, output compression, or explicit LTO plugin.
+ordinary x86-64 ELF final links with at least 129 cached loose objects and a
+1 MiB output, no section GC, ICF, linker script, input remapping, output
+compression, or explicit LTO plugin.
 Other links retain the existing null, patch, structural-replan and full-link
 routing. This is not a general promise that incremental linking always wins.
 
@@ -16,7 +17,8 @@ eight full observations. It charges the estimated lost fast-link saving,
 including a recovery full link, unchanged input work, inspection cost, a 5%
 execution uncertainty allowance, and 25% of refresh cost plus 50 microseconds.
 Both wall and CPU must predict a saving. Foreground recording savings are not
-credited, making the initial model conservative.
+credited, making the initial model conservative. Cold-only advisory recording
+costs are included in observed cold execution.
 
 Only a potentially profitable prediction triggers another input inspection.
 This bounded pass reads file metadata and 20-byte ELF headers, never payloads.
@@ -30,14 +32,24 @@ A cold choice invalidates both loaded-cache argument keys before constructing
 the input context with disabled cache handles. If invalidation fails, ordinary
 recording remains enabled. Lookup, derived recording and refresh are omitted
 throughout the cold invocation; the old cache cannot claim the new output.
-The next invocation always prepares again. This bounds the missed fast
-opportunity when a full-heavy workload suddenly changes to null/local edits.
-After a fast episode ends in a full rebuild, old full-heavy history is reset.
+A successful cold link stores an advisory size summary: 16 bytes per input
+plus a 24-byte header, bounded to 65,536 inputs. Its checksum is bound into the
+history record; its output metadata must still match before use. Consecutive
+broad resizes can therefore remain cold, including edits returning to the old
+cache's input sizes. Null and localized edits prepare again. Missing, stale or
+corrupt summaries also prepare. The summary never authorizes reuse.
+
+A recovery full link is a censored fast opportunity: the policy caused the
+missing cache. It resets full-heavy confidence instead of learning that another
+full link was intrinsically necessary. After an actual fast episode ends in a
+full rebuild, old full-heavy history is reset too. This allows sustained broad
+edits to stay cold while adapting quickly when small edits return.
 Repeated fast links do no policy-file I/O, census or timing syscalls.
 
 The advisory file `<cache>.relink-policy` is a fixed 160-byte, checksummed,
 versioned record scoped to the linker binary and strict argument identity.
-It is replaced atomically and never affects correctness proofs. Missing,
+It and the cold input summary are replaced atomically. Torn or mismatched
+pairs default to preparation; neither affects correctness proofs. Missing,
 corrupt, stale or incompatible advice defaults to preparing. `BALD_CACHE=0`
 never reads or writes it. Observations are committed only after a successful
 link and cache-recording finalization. The ordinary cache remains the sole

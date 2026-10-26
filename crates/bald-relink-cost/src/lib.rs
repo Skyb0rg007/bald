@@ -53,13 +53,14 @@ pub struct History {
     pub fast: Cost,
     pub cold: Cost,
     pub probe: Cost,
+    pub cold_inputs: u64,
 }
 impl History {
     /// Charge the next fast opportunity's lost saving, including the full
     /// recovery link that rearms the cache. A Laplace prior avoids treating
     /// an unseen fast link as impossible. Require savings in wall AND CPU.
     pub fn skip_pays(&self, work: u64, probe: Cost, unchanged_work: u64) -> bool {
-        if self.samples < 8 || self.full_samples < 8 || self.cooldown != 0 || self.skipped {
+        if self.samples < 8 || self.full_samples < 8 || self.cooldown != 0 {
             return false;
         }
         let full = self.full.scale(work, UNIT);
@@ -106,6 +107,15 @@ impl History {
         self.cooldown = self.cooldown.saturating_sub(1);
     }
 
+    /// A full recovery is a censored fast opportunity, not evidence that
+    /// incremental linking was useless. Reset confidence on this phase shift.
+    pub fn record_recovery(&mut self) {
+        self.samples = 1;
+        self.outcomes = 1;
+        self.full_samples = 0;
+        self.cooldown = 0;
+    }
+
     pub fn record_probe(&mut self, work: u64, cost: Cost) {
         self.probe = cost.scale(UNIT, work);
     }
@@ -133,7 +143,7 @@ impl History {
             self.cold.cpu,
             self.probe.wall,
             self.probe.cpu,
-            0,
+            self.cold_inputs,
         ];
         let mut bytes = Vec::with_capacity(ENCODED_LEN);
         for word in words {
@@ -156,7 +166,6 @@ impl History {
             || word(5) > 64
             || word(6) > 8
             || word(7) > 1
-            || word(18) != 0
             || (word(4) < 64 && word(3) >> word(4) != 0)
         {
             return None;
@@ -189,6 +198,7 @@ impl History {
                 wall: word(16),
                 cpu: word(17),
             },
+            cold_inputs: word(18),
         })
     }
 }

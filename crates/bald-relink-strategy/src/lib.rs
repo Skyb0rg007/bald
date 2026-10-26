@@ -8,6 +8,7 @@ use bald_relink_cost::{Cost, ENCODED_LEN, History, work};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::Instant;
+mod inputs;
 
 struct Snapshot {
     wall: Instant,
@@ -36,8 +37,10 @@ pub struct Strategy<'link> {
     execution: Cost,
     work: u64,
     cold: bool,
+    recovery: bool,
     fast: bool,
     previous_fast: bool,
+    cold_inputs: Option<Vec<inputs::Record>>,
 }
 impl<'link> Strategy<'link> {
     pub fn begin(cache: CacheCommit<'link>, args: &Args<'_>, format: InputFormat) -> Self {
@@ -49,8 +52,10 @@ impl<'link> Strategy<'link> {
             execution: Cost::default(),
             work: 0,
             cold: false,
+            recovery: false,
             fast: false,
             previous_fast: false,
+            cold_inputs: None,
         };
         // Preserve expensive transforms and unknown input classes. Small links
         // do not pay for an extra history read or metadata sweep.
@@ -68,7 +73,10 @@ impl<'link> Strategy<'link> {
             || args.elf.script.script_sections.is_some()
             || args.elf.linking.plugin.is_some()
             || !args.elf.linking.plugins.is_empty()
+            || !args.elf.linking.plugin_opts.is_empty()
+            || args.elf.linking.fat_lto_objects
             || !args.elf.optimization.remap_inputs.is_empty()
+            || loaded.out_size < 1 << 20
             || loaded.index.len() < 129
             || loaded.index.len() > 65536
         {
@@ -93,28 +101,51 @@ impl<'link> Strategy<'link> {
         strategy.started = Some(Snapshot::now());
         let fresh = fresh_history(cache);
         let mut history = read_history(strategy.path.as_ref().unwrap(), &fresh).unwrap_or(fresh);
-        // Every skipped refresh is followed by a recovery link. No old-cache
-        // timestamps can masquerade as the immediately preceding invocation.
-        if !history.skipped
-            && loaded.args_hash == history.arguments
-            && history.skip_pays(work, history.probe_cost(work), 0)
+        // A newer successful preparation makes any surviving skipped-refresh
+        // advice stale (for example, if its replacement could not be written).
+        if history.skipped && (loaded.args_hash != 0 || loaded.rename_args_hash != 0) {
+            history = fresh_history(cache);
+        }
+        if history.skip_pays(work, history.probe_cost(work), 0)
+            && (loaded.args_hash == history.arguments || (history.skipped && loaded.args_hash == 0))
         {
             let probe = Snapshot::now();
-            let census = broad_resize(cache);
+            let previous = history
+                .skipped
+                .then(|| {
+                    cache.output_path().and_then(|output| {
+                        inputs::read(
+                            strategy.path.as_ref().unwrap(),
+                            history.cold_inputs,
+                            loaded.index.len(),
+                            output,
+                        )
+                    })
+                })
+                .flatten();
+            let census = if history.skipped && previous.is_none() {
+                None
+            } else {
+                broad_resize(cache, previous.as_deref())
+            };
             let probe_cost = probe.elapsed();
             history.record_probe(work, probe_cost);
-            if let Some(unchanged_work) = census
-                && history.skip_pays(work, probe_cost, unchanged_work)
+            if let Some((_, current_work, _)) = &census {
+                strategy.work = *current_work;
+            }
+            if let Some((unchanged_work, current_work, current)) = census
+                && history.skip_pays(current_work, probe_cost, unchanged_work)
                 && bald_input_cache_store::disown_output(cache).is_ok()
             {
                 strategy.cold = true;
+                strategy.cold_inputs = Some(current);
                 if args.common.stats {
                     eprintln!(
                         "bald: relink strategy: cold execution; cache preparation deferred (measured payback policy)"
                     );
-                    let refresh = history.refresh.scale(work, 1 << 20);
+                    let refresh = history.refresh.scale(current_work, 1 << 20);
                     eprintln!(
-                        "bald: relink payback: {} recent links, {} fast; estimated refresh {} wall ns, {} CPU ns; inspection {} wall ns, {} CPU ns",
+                        "bald: relink payback: {} recent links, {} fast opportunities; estimated refresh {} wall ns, {} CPU ns; inspection {} wall ns, {} CPU ns",
                         history.samples,
                         history.outcomes.count_ones(),
                         refresh.wall,
@@ -129,6 +160,7 @@ impl<'link> Strategy<'link> {
                 history.cooldown = 8;
             }
         }
+        strategy.recovery = history.skipped && !strategy.cold;
         strategy.history = Some(history);
         strategy
     }
@@ -192,14 +224,32 @@ impl<'link> Strategy<'link> {
         input.run_deferred();
         result?;
         if let Some(history) = &mut self.history {
+            history.cold_inputs = 0;
+            if let Some(records) = &self.cold_inputs
+                && let Some(data) = self
+                    .cache
+                    .output_path()
+                    .and_then(|output| inputs::encode(records, output))
+                && let Some(path) = &self.path
+                && write_advice(&inputs::path(path), &data).is_ok()
+            {
+                history.cold_inputs = inputs::checksum(&data);
+            }
             if !self.previous_fast {
                 history.observe(
                     self.work,
-                    self.execution,
+                    if self.cold {
+                        self.execution.plus(refresh.as_ref().unwrap().elapsed())
+                    } else {
+                        self.execution
+                    },
                     refresh.unwrap().elapsed(),
                     self.fast,
                     self.cold,
                 );
+            }
+            if self.recovery {
+                history.record_recovery();
             }
             if let Some(path) = &self.path {
                 write_history(path, history);
@@ -227,17 +277,17 @@ fn read_history(path: &std::path::Path, scope: &History) -> Option<History> {
     History::decode(&bytes, scope.executable, scope.arguments)
 }
 fn write_history(path: &std::path::Path, history: &History) {
-    let result = || -> std::io::Result<()> {
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(std::path::Path::new("."));
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        file.write_all(&history.encode())?;
-        file.persist(path).map_err(|error| error.error)?;
-        Ok(())
-    };
-    let _ = result();
+    let _ = write_advice(path, &history.encode());
+}
+fn write_advice(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 fn cached_work(cache: CacheCommit<'_>) -> Option<u64> {
     let loaded = cache.read().loaded()?;
@@ -256,7 +306,10 @@ fn cached_work(cache: CacheCommit<'_>) -> Option<u64> {
 /// Bounded metadata and 20-byte header inspection, never payload hashing.
 /// All but a tiny fixed entry object must have resized; unchanged expensive
 /// work, archives, scripts, DSOs and newly introduced bitcode abstain.
-fn broad_resize(cache: CacheCommit<'_>) -> Option<u64> {
+fn broad_resize(
+    cache: CacheCommit<'_>,
+    previous: Option<&[inputs::Record]>,
+) -> Option<(u64, u64, Vec<inputs::Record>)> {
     let loaded = cache.read().loaded()?;
     let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)?;
     if notes.counts.notes != loaded.index.len() || notes.counts.misses != 0 {
@@ -265,7 +318,8 @@ fn broad_resize(cache: CacheCommit<'_>) -> Option<u64> {
     let mut changed = 0;
     let mut unchanged = 0u64;
     let mut total = 0u64;
-    for _ in 0..notes.counts.notes {
+    let mut current = Vec::with_capacity(notes.counts.notes);
+    for index in 0..notes.counts.notes {
         let note = notes.cursor.next_note()?;
         let entry = loaded.index.get(note.path.as_bytes())?;
         if entry.patch.is_empty() || !entry.mergescan.is_empty() {
@@ -276,10 +330,16 @@ fn broad_resize(cache: CacheCommit<'_>) -> Option<u64> {
             return None;
         }
         total = total.checked_add(meta.len())?;
+        let record = inputs::Record::new(note.path, meta.len());
+        let before = previous.and_then(|records| records.get(index));
+        if before.is_some_and(|before| !before.matches_path(record)) {
+            return None;
+        }
+        current.push(record);
         // File-size changes are sufficient to reject null reuse without any
         // timestamp or content assumptions. A cheap class check protects the
         // cold estimate when an object was replaced by another input format.
-        if meta.len() != note.size {
+        if meta.len() != before.map_or(note.size, |record| record.size) {
             let mut header = [0; 20];
             std::fs::File::open(note.path)
                 .ok()?
@@ -290,6 +350,8 @@ fn broad_resize(cache: CacheCommit<'_>) -> Option<u64> {
             }
             changed += 1;
         } else {
+            // Same-size changes can still permit valuable localized patches.
+            // Charge all such input work conservatively, including null links.
             unchanged = unchanged.checked_add(work(meta.len(), 1))?;
             if unchanged > 65536 {
                 return None;
@@ -299,6 +361,10 @@ fn broad_resize(cache: CacheCommit<'_>) -> Option<u64> {
     // Enforce the same existing early-resize refusal threshold, and abstain
     // when the workload's scale changed enough to invalidate learned rates.
     let old = cached_work(cache)?;
-    let current = work(total, notes.counts.notes);
-    (changed > 128 && current >= old / 2 && current <= old.saturating_mul(2)).then_some(unchanged)
+    let current_work = work(total, notes.counts.notes);
+    (changed > 128 && current_work >= old / 2 && current_work <= old.saturating_mul(2)).then_some((
+        unchanged,
+        current_work,
+        current,
+    ))
 }
