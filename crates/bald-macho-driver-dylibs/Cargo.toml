@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-name = { path = "../bald-input-name" }
 bald-macho-dylib-directives = { path = "../bald-macho-dylib-directives" }
 bald-cache-codec = { path = "../bald-cache-codec" }
 bald-sha256 = { path = "../bald-sha256" }

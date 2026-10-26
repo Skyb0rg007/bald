@@ -1,8 +1,10 @@
 //! Reuse fully resolved, self-contained stubs for the same symbol demand.
+use super::cache_source::Stamp;
 use super::{DylibRequest, ParsedDylibs};
 use bald_cache_codec::{write_blob, write_u64, write_usize};
 use bald_macho_load_types::DylibKind;
 use bald_macho_tbd_cache::resolved::{Rows, Ticket};
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylibs> {
@@ -26,30 +28,33 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
     if !eligible {
         return super::parse_uncached(request, &AtomicBool::new(false));
     }
-    // The key and actual parser share these immutable owned bytes, even if
-    // the original file mapping changes during the invocation.
-    let stable: Vec<&[u8]> = request
-        .inputs
+    let context = request.input_context;
+    let original = request.inputs;
+    let stamps: Vec<_> = original
         .iter()
-        .map(|(_, _, _, d)| {
-            request
-                .input_context
-                .storage()
-                .retain(d.to_vec())
-                .as_slice()
+        .map(|(p, _, _, d)| Stamp::capture(context, p, d))
+        .collect();
+    // Content keys share exactly the immutable bytes later parsed. Precise
+    // generation keys avoid copying the SDK on a hit, and are checked again
+    // after reading the row and before storing a miss.
+    let sources: Vec<Cow<'_, [u8]>> = original
+        .iter()
+        .zip(&stamps)
+        .map(|((_, _, _, d), stamp)| {
+            if stamp.is_some() {
+                Cow::Borrowed(*d)
+            } else {
+                Cow::Owned(d.to_vec())
+            }
         })
         .collect();
-    let inputs: Vec<_> = request
-        .inputs
-        .iter()
-        .zip(&stable)
-        .map(|((path, kind, flag, _), bytes)| (path.clone(), *kind, *flag, *bytes))
-        .collect();
-    let request = DylibRequest {
-        inputs: &inputs,
-        ..request
+    let intact = || {
+        original
+            .iter()
+            .zip(&stamps)
+            .all(|((p, _, _, _), stamp)| stamp.is_none_or(|s| s.matches(context, p)))
     };
-    let mut key = Vec::from(*b"BTBDRES1");
+    let mut key = Vec::from(*b"BTBDRES2");
     for value in [
         request.target_cputype as u32,
         request.target_subtype.unwrap_or(0) as u32,
@@ -60,10 +65,15 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
     ] {
         write_u64(&mut key, u64::from(value));
     }
-    write_usize(&mut key, inputs.len());
-    for (path, _, _, data) in &inputs {
+    write_usize(&mut key, original.len());
+    for (((path, _, _, _), data), stamp) in original.iter().zip(&sources).zip(&stamps) {
         write_blob(&mut key, path.as_os_str().as_encoded_bytes());
-        key.extend_from_slice(&bald_sha256::sha256(data));
+        write_u64(&mut key, u64::from(stamp.is_some()));
+        if let Some(stamp) = stamp {
+            stamp.key(&mut key);
+        } else {
+            key.extend_from_slice(&bald_sha256::sha256(data));
+        }
     }
     write_usize(&mut key, request.objects.len());
     for object in request.objects {
@@ -88,7 +98,9 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
         write_blob(&mut key, pattern.as_bytes());
     }
     let ticket = Ticket::new(request.input_context, &key);
-    if let Some(rows) = ticket.as_ref().and_then(|t| t.load(inputs.len())) {
+    if let Some(rows) = ticket.as_ref().and_then(|t| t.load(original.len()))
+        && intact()
+    {
         return Ok(ParsedDylibs {
             dylibs: rows.dylibs,
             implicit_parents: rows.implicit_parents,
@@ -96,10 +108,23 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
             dependency_paths: Vec::new(),
         });
     }
+    let stable: Vec<&[u8]> = sources
+        .into_iter()
+        .map(|s| context.storage().retain(s.into_owned()).as_slice())
+        .collect();
+    let inputs: Vec<_> = original
+        .iter()
+        .zip(stable)
+        .map(|((p, k, f, _), data)| (p.clone(), *k, *f, data))
+        .collect();
+    let request = DylibRequest {
+        inputs: &inputs,
+        ..request
+    };
     let closed = AtomicBool::new(true);
-    let context = request.input_context;
     let result = super::parse_uncached(request, &closed)?;
     if closed.load(Ordering::Relaxed)
+        && intact()
         && let Some(ticket) = ticket
     {
         let rows = Rows {
