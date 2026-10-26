@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bench_host import assert_no_compilers
+from bench_host import assert_no_compilers, assert_output_space
 from bench_env import controlled_environment
 from bench_exec import run
 from bench_stats import balanced_pair_orders, paired_ratio
@@ -122,6 +122,7 @@ def main():
                         raise RuntimeError(
                             f"expected {fs} output filesystem, got {actual_fs}"
                         )
+                    storage = assert_output_space(root) if fs == "ext4" else None
                     samples = []
                     hashes = {}
                     identities = {}
@@ -132,6 +133,8 @@ def main():
                     reference_validation = None
                     if a.reference:
                         reference_output = root / "reference.out"
+                        if fs == "ext4":
+                            assert_output_space(root)
                         assert_no_compilers()
                         subprocess.run([str(a.reference.absolute()), "@rsp", "-o", str(reference_output)],
                                        cwd=cwd, env=env, check=True, capture_output=True, timeout=300)
@@ -175,6 +178,8 @@ def main():
                             out = root / (arm + ".out")
                             if mode == "fresh":
                                 out.unlink(missing_ok=True)
+                            if fs == "ext4":
+                                assert_output_space(root)
                             assert_no_compilers()
                             ms, code, drained, err = run(
                                 commands[arm], cwd=cwd, environment=env, timeout=300
@@ -231,6 +236,7 @@ def main():
                     }
                     cell = {
                         "key": key,
+                        "storage": storage,
                         "bald_flavor": {"selected": flavor, "evidence": evidence},
                         "commands": commands,
                         "samples": samples,
