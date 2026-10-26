@@ -491,6 +491,17 @@ impl<'a> Parser<'a> {
     }
     pub fn optional_ident(&mut self) -> Result<Option<String>> {
         self.skip_ws();
+        if self.src.get(self.pos) == Some(&b'"') {
+            let save = self.pos;
+            let bytes = self.quoted_bytes()?;
+            return match std::str::from_utf8(bytes) {
+                Ok(text) => Ok(Some(text.to_owned())),
+                Err(_) => {
+                    self.pos = save;
+                    Ok(None)
+                }
+            };
+        }
         if self
             .src
             .get(self.pos)
