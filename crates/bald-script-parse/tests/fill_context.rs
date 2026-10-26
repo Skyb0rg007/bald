@@ -169,3 +169,32 @@ fn section_type_can_be_resolved_after_target_and_options() {
         Some(0x70002000)
     );
 }
+
+#[test]
+fn conditional_fill_values_keep_phase_specific_validation() {
+    for trailer in [false, true] {
+        for lld in [false, true] {
+            assert_eq!(
+                fill("1 ? 7 : ALIGN(16)", lld, trailer, (None, None)).unwrap(),
+                [0, 0, 0, 7]
+            );
+            assert_eq!(
+                fill(
+                    "1 ? 7 : CONSTANT(COMMONPAGESIZE)",
+                    lld,
+                    trailer,
+                    (None, None)
+                )
+                .unwrap(),
+                [0, 0, 0, 7]
+            );
+        }
+        assert!(fill("0 ? ORIGIN(unknown) : 7", true, trailer, (None, None)).is_err());
+        assert!(fill("ALIGN(1,unknown)", true, trailer, (None, None)).is_err());
+        assert!(fill("ALIGN(unknown)", true, trailer, (None, None)).is_err());
+        assert_eq!(
+            fill("0 ? ORIGIN(unknown) : 7", false, trailer, (None, None)).unwrap(),
+            [0, 0, 0, 7]
+        );
+    }
+}

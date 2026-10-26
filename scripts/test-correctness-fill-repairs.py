@@ -74,9 +74,9 @@ def main():
                             tail = f'= {value}' if trailer else ''
                             script = (f'MEMORY {{ R : ORIGIN = 0x400000, LENGTH = 65536 }} '
                                       f'SECTIONS {{ .text : {{ *(.text) }} > R '
-                                      f'.data 0x401000 : {{ BYTE(1) {fill} . += 12; BYTE(2) }} > R {tail} }}')
+                                      f'.data 0x401000 : {{ BYTE(1) {fill} . += 12; BYTE(2) }} > R {tail} /DISCARD/ : {{ *(.bss) }} }}')
                             (root / 'included.ld').write_text(script)
-                            (root / 'layout.ld').write_text('INCLUDE "included.ld"\n')
+                            (root / 'layout.ld').write_text(f'INCLUDE "{root / "included.ld"}"\n')
                             records = {}
                             for name, linker, cache in [('reference', reference, False),
                                                         ('fresh', driver, False),

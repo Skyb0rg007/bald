@@ -83,9 +83,58 @@ impl Env for FillEnv<'_> {
 
 /// Rewrite only parse-stage consumers; layout expressions keep their usual rules.
 pub fn evaluate(mut expression: Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<u64> {
+    if env.lld {
+        validate_regions(&expression, env)?;
+    }
     prepare(&mut expression, env)?;
     bald_script_expr::eval(&expression, env).map_err(|error| error.to_string().into())
 }
+fn validate_regions(e: &Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<()> {
+    match e {
+        Expr::Origin(name) | Expr::Length(name) => {
+            let name = env
+                .aliases
+                .iter()
+                .find(|(alias, _)| alias == name)
+                .map_or(name.as_str(), |(_, target)| target.as_str());
+            if !env.regions.iter().any(|region| region.name == name) {
+                return Err(format!("memory region not defined: {name}").into());
+            }
+        }
+        Expr::Neg(a)
+        | Expr::Not(a)
+        | Expr::LogicalNot(a)
+        | Expr::Log2Ceil(a)
+        | Expr::Absolute(a)
+        | Expr::DataSegmentEnd(a)
+        | Expr::SegmentStart(_, a)
+        | Expr::Assert(a, _)
+        | Expr::Align(None, a) => validate_regions(a, env)?,
+        Expr::Bin(_, a, b)
+        | Expr::Max(a, b)
+        | Expr::Min(a, b)
+        | Expr::DataSegmentAlign(a, b)
+        | Expr::DataSegmentRelroEnd(a, b)
+        | Expr::Align(Some(a), b) => {
+            validate_regions(a, env)?;
+            validate_regions(b, env)?;
+        }
+        Expr::Cond(c, a, b) => {
+            validate_regions(c, env)?;
+            validate_regions(a, env)?;
+            validate_regions(b, env)?;
+        }
+        Expr::Chain(first, rest) => {
+            validate_regions(first, env)?;
+            for (_, child) in rest {
+                validate_regions(child, env)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn prepare(e: &mut Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<()> {
     let lld = env.lld;
     match e {
@@ -107,11 +156,15 @@ fn prepare(e: &mut Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<(
             prepare(first, env)?;
             prepare(second, env)?;
             if lld {
-                *e = *first.clone();
+                let value =
+                    bald_script_expr::eval(first, env).map_err(|error| error.to_string())?;
+                bald_script_expr::eval(second, env).map_err(|error| error.to_string())?;
+                *e = Expr::Num(value);
             }
         }
         Expr::Align(None, a) => {
             prepare(a, env)?;
+            bald_script_expr::eval(a, env).map_err(|error| error.to_string())?;
             *e = Expr::Num(0);
         }
         Expr::Neg(a)
