@@ -97,7 +97,7 @@ fn discarded_constant_arithmetic_still_uses_frontend_folding() {
 
 #[test]
 fn many_repeated_permissions_use_a_flat_evaluation_chain() {
-    let text = "FLAGS(5) ".repeat(4096);
+    let text = "FLAGS(0 ? missing : 5) ".repeat(4096);
     let expression = flags(&text, true);
     let env = ConstEnv {
         lld: true,

@@ -239,7 +239,8 @@ fn parse_phdr_options(parser: &mut Parser<'_>, acc: &Acc, decl: &mut PhdrDecl) -
                     // replaces its value. Keep that evaluation in a flat chain:
                     // old & 0 | new. This adds work only for repeated clauses.
                     decl.flags = Some(match decl.flags.take() {
-                        None => expression,
+                        // A folded number has already passed every diagnostic.
+                        None | Some(Expr::Num(_)) => expression,
                         Some(Expr::Chain(first, mut rest)) => {
                             rest.extend([(BinOp::And, Expr::Num(0)), (BinOp::Or, expression)]);
                             Expr::Chain(first, rest)
