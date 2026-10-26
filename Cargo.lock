@@ -1812,6 +1812,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-materialize",
  "bald-input-script",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-link-lto",
