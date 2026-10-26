@@ -81,6 +81,19 @@ impl Scope {
                 }
             }
         }
+        Some(scope)
+    }
+    /// Complete the general proof only after the caller rejects the simple
+    /// relocation path, which does not consume metadata or output scopes.
+    pub fn complete(
+        &mut self,
+        l: RelocationLayout<'_, '_>,
+        r: &Resolution<'_>,
+        job: &Job,
+    ) -> Option<()> {
+        let scope = self;
+        let file = scope.file;
+        let object = l.files.get(file)?;
         let mut special = Key::default();
         let merge_layout = bald_output_apply_merge::MergeLayout {
             placements: l.placements,
@@ -282,6 +295,6 @@ impl Scope {
             }
         }
         scope.metadata = metadata.finish();
-        Some(scope)
+        Some(())
     }
 }
