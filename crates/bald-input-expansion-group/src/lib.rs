@@ -95,9 +95,9 @@ impl<'link> RawGroup<'link> {
             if let Some(plan) = &mut script.registration {
                 pending.extend(std::mem::take(&mut plan.literals).into_iter().map(
                     |registration| Pending {
+                        explicit: plan.explicit,
                         path: plan.opened.clone().unwrap_or_else(|| registration.clone()),
                         registration,
-                        dirs: plan.dirs.clone(),
                         mode: plan.mode,
                         at: plan.at,
                     },
@@ -110,7 +110,6 @@ impl<'link> RawGroup<'link> {
     pub fn producer(
         file: &bald_args_common::ScriptFile,
         input: &bald_args_common::Input<'_>,
-        dirs: &[std::path::PathBuf],
         rank: u32,
     ) -> Self {
         let plan = bald_input_script::registration::Plan {
@@ -118,7 +117,6 @@ impl<'link> RawGroup<'link> {
             inputs: Vec::new(),
             literals: vec![file.registration.clone()],
             opened: Some(file.path.clone()),
-            dirs: dirs.to_vec().into(),
             mode: bald_input_script::registration::Mode::input(input, rank),
             at: 0,
         };

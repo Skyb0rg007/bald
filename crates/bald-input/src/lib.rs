@@ -11,9 +11,9 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use bald_input_expansion_group::RawGroup;
-use bald_input_expansion_group::path::{FilePath, retain_file_path};
+use bald_input_expansion_group::path::{FilePath, library_target, retain_file_path};
 use bald_input_expansion_group::registry::Registry;
-use bald_input_libsearch::{LibrarySearch, Target, probe};
+use bald_input_libsearch::{LibrarySearch, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::{MemberScan, is_bitcode, scan_member_retained};
@@ -192,12 +192,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             if let InputKind::ScriptFile(file) = &input.0.kind
                 && file.producer
             {
-                return Ok(RawGroup::producer(
-                    file,
-                    input.0,
-                    libraries.dirs(),
-                    *input.1,
-                ));
+                return Ok(RawGroup::producer(file, input.0, *input.1));
             }
             let input = resolve(input)?;
             let context = ExpansionContext {
@@ -213,20 +208,34 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         .collect();
     let mut literal_bindings = None;
     if let Some(mut registry) = Registry::new(&mut groups, inputs) {
+        let (positions, script_dirs): (Vec<_>, Vec<_>) =
+            input_context.script_search_dirs().into_iter().unzip();
+        let base_dirs = libraries.dirs().len();
+        let all_dirs: Vec<_> = libraries
+            .dirs()
+            .iter()
+            .cloned()
+            .chain(script_dirs)
+            .collect();
         for (index, group) in groups.iter_mut().enumerate() {
             let Ok(group) = group else {
                 continue;
             };
             group.complete(&mut registry, &mut |pending, rank, cursor| {
-                let libraries =
-                    LibrarySearch::new(&pending.dirs).with_target(context.libraries.target());
+                let limit = if pending.explicit {
+                    positions.partition_point(|&position| position <= index)
+                } else {
+                    positions.len()
+                };
+                let dirs = &all_dirs[..base_dirs + limit];
+                let libraries = LibrarySearch::new(dirs).with_target(context.libraries.target());
                 let searched = ExpansionContext {
                     libraries: &libraries,
                     dependency_group: (context.dependency_group.0, index),
                     ..context
                 };
                 let resolved = std::iter::once(pending.path.clone())
-                    .chain(pending.dirs.iter().map(|dir| dir.join(&pending.path)))
+                    .chain(dirs.iter().map(|dir| dir.join(&pending.path)))
                     .find_map(|candidate| probe(input_context, candidate).ok())
                     .unwrap_or(pending.path);
                 let mode = pending.mode;
@@ -311,27 +320,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         units: out,
         object_bytes: object_bytes.saturating_sub(removed),
         scripts,
-    })
-}
-/// The target `-l` libraries must suit: the first directly named ELF
-/// file's. Searches without one take whatever they find.
-fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Option<Target> {
-    if !inputs
-        .iter()
-        .any(|input| matches!(input.kind, InputKind::Lib(_)))
-    {
-        return None;
-    }
-    inputs.iter().find_map(|input| {
-        let path = match &input.kind {
-            InputKind::File(path) => Path::new(&**path),
-            InputKind::ScriptFile(file) if !file.producer => file.path.as_path(),
-            _ => return None,
-        };
-        let mut head = [0u8; 20];
-        let mut file = std::fs::File::open(input_context.resolve(path)).ok()?;
-        std::io::Read::read_exact(&mut file, &mut head).ok()?;
-        Target::of(&head)
     })
 }
 /// A library `-l<name>` found at `resolved`, and the name it goes by:
@@ -688,7 +676,9 @@ fn expand_input_script<'link>(
     // SEARCH_DIR adds to the end of the path, for this script's libraries
     // and the ones the scripts it names name.
     let (dirs, libraries, searched);
-    context.input.note_search_dirs(rank, &script.search_dirs);
+    context
+        .input
+        .note_search_dirs(rank, context.dependency_group.1, &script.search_dirs);
     let context = match script.search_dirs.is_empty() {
         true => context,
         false => {
@@ -706,11 +696,6 @@ fn expand_input_script<'link>(
     let mut registrations = (!context.input.lld()).then(|| bald_input_script::registration::Plan {
         explicit: input.script_applied,
         inputs: Vec::with_capacity(script.inputs.len()),
-        dirs: if literals.is_empty() {
-            Vec::new().into()
-        } else {
-            context.libraries.dirs().to_vec().into()
-        },
         literals,
         opened: None,
         at: 0,

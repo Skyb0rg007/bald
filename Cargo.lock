@@ -2786,6 +2786,9 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-input-dedup",
+ "bald-input-libsearch",
+ "bald-input-load",
  "bald-input-rank",
  "bald-input-script",
  "bald-input-storage",

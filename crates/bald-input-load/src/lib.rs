@@ -45,9 +45,8 @@ pub struct InputContext<'a> {
     cache: cache::CacheRecorder<'a>,
     dependencies: bald_input_cache_notes::dependencies::Ledger,
     record_dependencies: bool,
-    /// The `SEARCH_DIR`s of the scripts read as inputs, by the script's
-    /// rank: GNU ld adds them to its path, for DT_NEEDED entries too.
-    search_dirs: Mutex<Vec<(u32, PathBuf)>>,
+    /// Script search paths in source order, also used for DT_NEEDED entries.
+    search_dirs: Mutex<Vec<(u32, usize, PathBuf)>>,
     native_sources: bald_input_cache_notes::native_paths::Registry,
     verbose: bool,
     remap: Option<Remap<'a>>,
@@ -108,17 +107,21 @@ impl<'a> InputContext<'a> {
     pub fn native_sources(&self) -> &bald_input_cache_notes::native_paths::Registry {
         &self.native_sources
     }
-    /// Note the `SEARCH_DIR`s of a script read as an input at `rank`.
-    pub fn note_search_dirs(&self, rank: u32, dirs: &[PathBuf]) {
+    pub fn note_search_dirs(&self, rank: u32, position: usize, dirs: &[PathBuf]) {
         let mut noted = self.search_dirs.lock_ignoring_poison();
-        noted.extend(dirs.iter().map(|dir| (rank, dir.clone())));
+        noted.extend(dirs.iter().map(|dir| (rank, position, dir.clone())));
     }
-    /// The `SEARCH_DIR`s of the scripts read as inputs, in command-line
-    /// order.
     pub fn search_dirs(&self) -> Vec<PathBuf> {
+        let dirs = self.script_search_dirs();
+        dirs.into_iter().map(|(_, dir)| dir).collect()
+    }
+    pub fn script_search_dirs(&self) -> Vec<(usize, PathBuf)> {
         let mut noted = self.search_dirs.lock_ignoring_poison().clone();
-        noted.sort_by_key(|&(rank, _)| rank);
-        noted.into_iter().map(|(_, dir)| dir).collect()
+        noted.sort_by_key(|&(rank, position, _)| (position, rank));
+        noted
+            .into_iter()
+            .map(|(_, position, dir)| (position, dir))
+            .collect()
     }
     /// Run `job` once the link has completed and its waiter was released,
     /// after the relink cache is persisted. Jobs are best-effort: one that

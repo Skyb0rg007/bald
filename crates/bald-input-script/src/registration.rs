@@ -27,15 +27,14 @@ pub struct Plan {
     pub explicit: bool,
     pub inputs: Vec<Entry>,
     pub literals: Vec<PathBuf>,
-    pub dirs: Arc<[PathBuf]>,
     pub mode: Mode,
     pub at: usize,
     pub opened: Option<PathBuf>,
 }
 pub struct Pending {
+    pub explicit: bool,
     pub path: PathBuf,
     pub registration: PathBuf,
-    pub dirs: Arc<[PathBuf]>,
     pub mode: Mode,
     pub at: usize,
 }
