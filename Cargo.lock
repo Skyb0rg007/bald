@@ -4230,6 +4230,7 @@ dependencies = [
  "bald-error",
  "bald-layout-script-state",
  "bald-script-early",
+ "bald-script-expr",
 ]
 
 [[package]]
