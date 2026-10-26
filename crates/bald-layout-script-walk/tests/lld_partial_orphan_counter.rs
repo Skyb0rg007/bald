@@ -1,0 +1,93 @@
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
+use bald_script_sections::Command;
+use std::num::NonZeroU32;
+
+#[test]
+fn lld_partial_orphans_do_not_replace_the_script_location_counter() {
+    for (lld, partial, expected) in [
+        (true, true, 0x1000),
+        (true, false, 0x1003),
+        (false, true, 3),
+    ] {
+        let script = bald_script_parse::parse_linking_for(
+            "SECTIONS { . = 0x1000; .text : { *(.text) } . = 0; marker = .; .after : { BYTE(0x42) } }",
+            None, false, lld,
+        ).unwrap().sections.unwrap();
+        let mut outputs: Vec<_> = [
+            (b".orphan".as_slice(), 3, 2),
+            (b".text".as_slice(), 4, 6),
+            (b".after".as_slice(), 1, 2),
+        ]
+        .into_iter()
+        .map(|(name, size, flags)| {
+            let command = script.commands.iter().position(
+                |command| matches!(command, Command::Output(section) if section.name == name),
+            );
+            OutputSection {
+                name: name.to_vec().into_boxed_slice(),
+                flags,
+                sh_type: 1,
+                script_command: command.and_then(|index| NonZeroU32::new(index as u32 + 1)),
+                align: 1,
+                size,
+                entsize: 0,
+                addr: 0,
+                lma: 0,
+                offset: 0,
+                rank: 0,
+                inputs: if name == b".after" { 0 } else { 2 },
+                script_name_primary: true,
+                backend_metadata: 0,
+                script_input_policy: 0,
+            }
+        })
+        .collect();
+        let mut order = [
+            OutputSectionId::from_u32(0),
+            OutputSectionId::from_u32(1),
+            OutputSectionId::from_u32(2),
+        ];
+        let anchors = if lld && partial {
+            bald_layout_script_order::relocatable_order(&script, &outputs, &mut order)
+        } else {
+            vec![0, 1, 4]
+        };
+        bald_layout_script_walk::one_pass(
+            &mut outputs,
+            &mut [],
+            &PassInputs {
+                reuse: None,
+                layout: ScriptLayoutInputs {
+                    early_defined: None,
+                    sections: &script,
+                    order: &order,
+                    script_dots: &[],
+                    object_symbols: &Default::default(),
+                    provided_symbols: &Default::default(),
+                    base: 0,
+                    page: 4096,
+                    separate_code: false,
+                    headerless: true,
+                    load_headers: false,
+                    always_made: &[],
+                },
+                plans: &[],
+                anchors: &anchors,
+                dots: &Default::default(),
+                previous_sections: &Default::default(),
+                previous_relro_len: None,
+                previous_symbols: None,
+                headers_size: 64,
+                assign_addresses: true,
+                relocatable: partial,
+                lld,
+                injected_tails: &[],
+                linker_made: &[],
+            },
+        )
+        .unwrap();
+        assert_eq!(outputs[1].addr, expected, "lld={lld}, partial={partial}");
+        assert_eq!(outputs[1].lma, expected);
+    }
+}

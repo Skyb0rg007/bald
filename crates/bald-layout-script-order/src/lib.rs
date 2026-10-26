@@ -100,6 +100,24 @@ pub fn anchors(keys: &[OrderKey]) -> Vec<i64> {
     keys.iter().map(|key| key.anchor).collect()
 }
 
+/// LLD -r walks script descriptions before appending input-order orphans.
+/// Their zero-based storage must not change a script's counter or dot owner.
+pub fn relocatable_order(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &mut [OutputSectionId],
+) -> Vec<i64> {
+    order.sort_by_key(|section| {
+        let command = outsecs[section.index()].script_index();
+        (command.is_none(), command.unwrap_or(section.index()))
+    });
+    let last = sc.commands.len() as i64 - 1;
+    outsecs
+        .iter()
+        .map(|section| section.script_index().map_or(last, |index| index as i64))
+        .collect()
+}
+
 /// Output sections the script never named, in section order.
 ///
 /// `--orphan-handling` exists because a script that accounts for the image

@@ -6,6 +6,8 @@ pub mod symbol_bounds;
 #[derive(Clone, Copy, Default)]
 pub struct SymbolOptions {
     pub lld: bool,
+    /// Address width of the relocatable output, set by its writer.
+    pub elf32: bool,
     /// `-z common`: common symbols are STT_COMMON rather than STT_OBJECT.
     pub common_type: bool,
     /// `-z unique-symbol`: each local's name gets a `.N` suffix counting
@@ -16,6 +18,18 @@ pub struct SymbolOptions {
     /// `--force-group-allocation` (`FORCE_GROUP_ALLOCATION`): the surviving
     /// group members are ordinary sections, and no group is written.
     pub force_group_allocation: bool,
+}
+
+/// Encode a script's section offset after subtracting the owner's VMA.
+/// LLD truncates ELF32 negative offsets at that point; GNU policy is unchanged.
+#[inline]
+pub fn section_offset(value: u64, base: u64, options: SymbolOptions) -> u64 {
+    let offset = value.wrapping_sub(base);
+    if options.lld && options.elf32 {
+        u64::from(offset as u32)
+    } else {
+        offset
+    }
 }
 
 use anyhow::{Context, Result};

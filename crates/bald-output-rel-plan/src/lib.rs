@@ -13,7 +13,7 @@ use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
 use bald_layout_script_state::ScriptSymbols;
 use bald_output_rel_metadata::symbol_bounds::{add_u64, push_name, symbol_index};
-use bald_output_rel_metadata::{SymbolOptions, SymbolSection as SecIdx};
+use bald_output_rel_metadata::{SymbolOptions, SymbolSection as SecIdx, section_offset};
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -517,7 +517,7 @@ pub fn plan<'link>(
                         (binding << 4) | sym_type,
                         visibility,
                         SecIdx::Real(*shndx_of.get(index).context("missing output section")?),
-                        value.wrapping_sub(outsecs[index].addr),
+                        section_offset(value, outsecs[index].addr, options),
                         0,
                     ),
                     None => (

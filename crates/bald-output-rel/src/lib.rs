@@ -814,7 +814,8 @@ pub fn write<'link>(
     let reuse = bald_relink_reuse::Session::open_derived(output.cache.read(), "elf-partial");
     let (stats, output_machine) = (output.stats, output.output_machine);
     let compression_cache = (output.cache.read(), output.stats, output.compression_reuse);
-    let (symbols, options) = (output.script_symbols, output.symbols);
+    let (symbols, mut options) = (output.script_symbols, output.symbols);
+    options.elf32 = arch.is_32bit();
     let mut plan = plan_relocatable(
         storage,
         files,

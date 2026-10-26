@@ -484,6 +484,7 @@ pub fn finish_link_expanded<'link>(
                 transaction: output_transaction,
                 script: args.elf.script.script_sections.as_deref(),
                 symbols: bald_output_rel_metadata::SymbolOptions {
+                    elf32: arch.is_32bit(),
                     lld: args.elf.linking.ld_lld,
                     common_type: args.elf.linking.z_flags.common_type,
                     unique_locals: args.elf.linking.z_flags.unique_locals,

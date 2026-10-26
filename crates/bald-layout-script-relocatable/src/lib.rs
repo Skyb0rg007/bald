@@ -113,16 +113,20 @@ pub fn assign_reusing(
         FxHashSet::default()
     };
     let fed = fed_sections(outsecs, &bin.placements);
-    let keys = order_keys(sc, outsecs, &fed, sc.lld, &[]);
     let mut order: Vec<OutputSectionId> = (0..outsecs.len())
         .map(OutputSectionId::from_usize_unchecked)
         .collect();
     if !hidden.is_empty() {
         order.retain(|section| !hidden.contains(section));
     }
-    order.sort_by_key(|section| keys[section.index()]);
+    let anchors = if sc.lld && sc.insert().is_none() {
+        bald_layout_script_order::relocatable_order(sc, outsecs, &mut order)
+    } else {
+        let keys = order_keys(sc, outsecs, &fed, sc.lld, &[]);
+        order.sort_by_key(|section| keys[section.index()]);
+        anchors(&keys)
+    };
     bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
-    let anchors = anchors(&keys);
     let dots: FxHashMap<_, _> = bin
         .script_aux
         .dots()
