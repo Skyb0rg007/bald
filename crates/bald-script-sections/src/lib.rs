@@ -445,8 +445,16 @@ impl Sections {
             linker_file: std::sync::OnceLock::new(),
         }
     }
-    /// The same commands reordered, as INSERT moves them into a script.
+    /// Reorder commands during argument preparation, before deciding input
+    /// constraints. Existing input selectors must stay unchanged.
+    ///
+    /// Panics after `decide_constraints`: those facts use command indices and
+    /// cannot be interpreted after a reorder without recollecting input facts.
     pub fn replace_commands(&mut self, commands: Vec<Command>) {
+        assert!(
+            self.dropped.get().is_none(),
+            "cannot reorder script commands after deciding constraints"
+        );
         // Reordered, not changed: the bloom and file sensitivity still hold.
         self.index = spec_index(&commands).0;
         self.commands = commands;
@@ -558,7 +566,6 @@ impl Sections {
         }
         None
     }
-
     /// The input spec a candidate names, and its output section description
     /// (None for `/DISCARD/`).
     fn spec_at(&self, at: SpecAt) -> Option<(&InputSpec, Option<&OutputSection>)> {
@@ -571,7 +578,6 @@ impl Sections {
             _ => None,
         }
     }
-
     /// The `ONLY_IF_RO`/`ONLY_IF_RW` descriptions an input section meets,
     /// in document order, before the description that claims it whatever
     /// its flags; None for a section that meets none. Feed every input's
@@ -609,7 +615,6 @@ impl Sections {
         }
         (!met.is_empty()).then_some(met)
     }
-
     /// Keep or drop each `ONLY_IF_RO`/`ONLY_IF_RW` description as ld does,
     /// for the description as a whole: one writable input among those it
     /// would take drops an `ONLY_IF_RO`, and none drops an `ONLY_IF_RW`.
@@ -640,14 +645,12 @@ impl Sections {
         }
         let _ = self.dropped.set(Box::new(dropped));
     }
-
     /// Whether the link dropped this command, an `ONLY_IF_RO`/`ONLY_IF_RW`
     /// description whose inputs did not qualify: ld then acts as though
     /// the script never had it.
     pub fn dropped(&self, command: usize) -> bool {
         self.dropped.get().is_some_and(|dropped| dropped[command])
     }
-
     /// The addresses the command line imposes on the layout.
     pub fn overrides(&self) -> &AddressOverrides {
         &self.overrides
@@ -656,14 +659,12 @@ impl Sections {
     pub fn set_overrides(&mut self, overrides: AddressOverrides) {
         self.overrides = overrides;
     }
-
     /// What happens to a section no description named: nothing, or — under
     /// `--orphan-handling=discard` — the same as `/DISCARD/`.
     #[inline]
     fn unclaimed(&self) -> Option<Place<'_>> {
         self.discard_orphans.then_some(Place::Discard)
     }
-
     /// `LD_FEATURE("SANE_EXPR")`: numbers outside sections are plain
     /// numbers rather than absolute addresses.
     pub fn sane_expr(&self) -> bool {
@@ -681,17 +682,14 @@ impl Sections {
     pub fn set_common_page_size(&mut self, size: u64) {
         self.common_page_size = size;
     }
-
     /// `--orphan-handling=discard`: drop what no description claims.
     pub fn set_discard_orphans(&mut self) {
         self.discard_orphans = true;
     }
-
     /// Default COMMON destination, including unmatched file-selected storage.
     pub fn common_place(&self) -> Option<Place<'_>> {
         self.common_place_for(None)
     }
-
     /// Output filters see zero flags; discard filters are ignored.
     pub fn common_place_for(&self, file: Option<Source<'_>>) -> Option<Place<'_>> {
         if self.default_precedes {
@@ -739,7 +737,6 @@ impl Sections {
             .get()
             .is_some_and(|commands| commands.iter().any(|&dropped| dropped))
     }
-
     /// Nondot assignments at every level in document order.
     fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> {
         self.commands
@@ -757,7 +754,6 @@ impl Sections {
             })
             .filter(|a| !a.is_dot())
     }
-
     /// Script assignments in order, excluding PROVIDEs after a definition of
     /// the same name. Input-definition and reference checks still belong to
     /// resolution. Assignment identities let layout skip exactly these nodes.
@@ -779,7 +775,6 @@ impl Sections {
             unreachable!("assignment belongs to this script")
         })
     }
-
     /// Explicit ABSOLUTE() and expressions independent of places yield SHN_ABS.
     pub fn absolute_symbols(&self) -> Vec<&[u8]> {
         self.effective_assignments()
@@ -787,7 +782,6 @@ impl Sections {
             .map(|a| a.name.as_bytes())
             .collect()
     }
-
     /// Assigned names and PROVIDE/HIDDEN flags, before their values exist.
     pub fn symbols(&self) -> Vec<(&[u8], bool, bool)> {
         self.effective_assignments()
