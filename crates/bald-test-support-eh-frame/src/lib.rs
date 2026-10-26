@@ -108,7 +108,7 @@ impl Fixture {
             original_script_defs: Default::default(),
             undefined_assigned: vec![],
             script_sections: None,
-        cross_ref_sections: None,
+            cross_ref_sections: None,
         };
         f(
             &Diagnostics::default(),
