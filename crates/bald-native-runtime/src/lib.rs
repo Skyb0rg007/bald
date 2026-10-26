@@ -572,6 +572,9 @@ fn run(
         };
         let cache_session = cache_session.map(|s| s.with_chroot(parsed.common.chroot.as_deref()));
         let cache_handles = bald_input_cache_state::CacheHandles::new(cache_session.as_ref());
+        let mut strategy =
+            bald_relink_strategy::Strategy::begin(cache_handles.commit(), &parsed, input_format);
+        let cache_handles = strategy.handles(cache_handles);
         if bald_driver_reports::reports_reading_inputs(&parsed) {
             bald_input_cache_state::veto_null(cache_handles.recorder());
         }
@@ -645,6 +648,7 @@ fn run(
         let mut handoff = Completion::default();
         match link_result {
             Ok(()) => {
+                strategy.linked(cache_handles.commit());
                 // A null link or patch read none of the inputs it depends on.
                 if bald_input_cache_state::fast_relink_committed(input_context.cache_read()) {
                     input_context.record_cached_dependencies();
@@ -683,29 +687,15 @@ fn run(
                 for p in output_transaction.take_superseded() {
                     remove_file_after_success(&p);
                 }
-                let cache_commit = cache_handles.commit();
-                let direct_inputs = if bald_input_cache_state::needs_direct_inputs(cache_commit) {
-                    direct_input_paths(&parsed.common.inputs).collect()
-                } else {
-                    Vec::new()
-                };
-                // Refresh the relink cache, also off the critical path.
-                // Persistence is best-effort.
-                input_context.run_before_cache();
-                match bald_input_cache_state::finish_recording(cache_commit, direct_inputs) {
-                    Ok(finalized) => {
-                        bald_input_cache_store::persist_best_effort(
-                            finalized.with_dependency_order(dependencies),
-                            done_fd.is_none(),
-                        );
-                    }
-                    Err(error) => {
-                        bald_input_cache_store::disown_output_best_effort(cache_commit);
-                        report_boundary_error(color, ErrorKind::InternalInvariant, error);
-                    }
+                if let Err(error) = strategy.finish(
+                    cache_handles.commit(),
+                    &input_context,
+                    || direct_input_paths(&parsed.common.inputs).collect(),
+                    dependencies,
+                    done_fd.is_none(),
+                ) {
+                    report_boundary_error(color, ErrorKind::InternalInvariant, error);
                 }
-                bald_input_cache_store::finalize_output_best_effort(cache_commit);
-                input_context.run_deferred();
                 if elf_input {
                     let workers = pool::threads(worker_environment, parsed.common.threads);
                     // A quick exit discards the inputs' pages together with its

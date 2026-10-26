@@ -592,20 +592,20 @@ pub fn resolve_mid<'link>(
                         }
                     };
 
-                    // Reuse the parse-time keyed identity; only a new name needs a second probe.
-                    let gidx = match map.find(confirm, |entry| entry.matches(confirm, name.len())) {
-                        Some(entry) => ShardGlobalId::from_u32(entry.global_index()),
-                        None => {
+                    // Reuse both the parse-time identity and the vacant probe
+                    // position when this occurrence introduces a new name.
+                    let entry = map
+                        .entry(
+                            confirm,
+                            |entry| entry.matches(confirm, name.len()),
+                            |entry| entry.table_hash(),
+                        )
+                        .or_insert_with(|| {
                             let g = ShardGlobalId::from_usize_unchecked(globals.len());
                             globals.push(Global::undefined(name));
-                            map.insert_unique(
-                                confirm,
-                                ShardEntry::new(confirm, name.len() as u32, g.get()),
-                                |entry| entry.table_hash(),
-                            );
-                            g
-                        }
-                    };
+                            ShardEntry::new(confirm, name.len() as u32, g.get())
+                        });
+                    let gidx = ShardGlobalId::from_u32(entry.get().global_index());
                     debug_assert!(
                         gidx.get() <= LOCAL_MASK && (s as u32) < (1 << (32 - SHARD_SHIFT))
                     );
@@ -650,6 +650,14 @@ pub fn resolve_mid<'link>(
                     }
 
                     if sym.is_undef() {
+                        // Visibility and variant conventions were merged above.
+                        // Another plain NOTYPE reference cannot refine this state.
+                        if sym.sym_type() == STT_NOTYPE
+                            && g.strong_ref.is_some()
+                            && g.tls & TLS_PLAIN_REFERENCE != 0
+                        {
+                            continue;
+                        }
                         if sym.sym_type() == STT_TLS {
                             g.tls |= TLS_REFERENCE;
                             tls_touched.push(gidx.get());

@@ -481,3 +481,31 @@ fn private_reads_do_not_inherit_a_digest_from_before_the_read() {
         ));
     });
 }
+
+#[test]
+fn explicit_disown_requires_the_loaded_file_and_clears_both_keys() {
+    let links = Links::new("cache-explicit-disown");
+    links.full(10, Some(parsed(3, false)), false);
+    links.link(|handles| {
+        bald_input_cache_store::disown_output(handles.commit()).unwrap();
+    });
+    links.link(|handles| {
+        let loaded = handles.recorder().read().loaded().unwrap();
+        assert_eq!((loaded.args_hash, loaded.rename_args_hash), (0, 0));
+    });
+    links.full(20, Some(parsed(3, false)), false);
+    links.link(|handles| {
+        let path = handles.commit().cache_path().unwrap();
+        let moved = path.with_extension("aside");
+        std::fs::rename(path, &moved).unwrap();
+        std::fs::write(path, b"replacement must not be overwritten").unwrap();
+        assert!(bald_input_cache_store::disown_output(handles.commit()).is_err());
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            b"replacement must not be overwritten"
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::rename(moved, path).unwrap();
+    });
+    assert_eq!(links.stored().0, 7);
+}

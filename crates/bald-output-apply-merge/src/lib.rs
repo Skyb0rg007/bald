@@ -209,6 +209,13 @@ impl CachedSymbol {
 }
 
 impl<'a, 'link, const PREPARED: bool> MergeState<'a, 'link, PREPARED> {
+    /// A symbol already resolved through this context's prepared merge map.
+    /// Its merge marker is immutable, even when the next addend differs.
+    #[inline(always)]
+    pub fn cached_symbol(&self, sym_idx: usize) -> bool {
+        PREPARED && self.last_sym.is(sym_idx)
+    }
+
     #[inline(always)]
     pub fn new(
         _job: &'a Job,

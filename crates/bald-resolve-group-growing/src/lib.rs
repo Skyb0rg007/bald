@@ -54,6 +54,7 @@ pub struct GrowingPasses<'link> {
     names: HashTable<State<'link>>,
     eager: Vec<EagerEvent<'link>>,
     read: usize,
+    commons: bool,
     changed: FxHashSet<(u32, u32)>,
 }
 
@@ -79,6 +80,7 @@ impl<'link> GrowingPasses<'link> {
             names: HashTable::new(),
             eager,
             read: 0,
+            commons: lazy.has_common_queries(),
             changed: FxHashSet::default(),
         };
         for root in roots {
@@ -182,10 +184,27 @@ impl<'link> GrowingPasses<'link> {
                 }
             }
         }
+        // The ordered drain raises every selected member's definitions before
+        // calling us. These states only increase until replay, which creates a
+        // fresh tracker. Ordinary references therefore need no duplicate flag;
+        // COMMON references bypass that state check and still need the flag.
+        debug_assert!(
+            !lazy.filters_definitions()
+                || symbols.iter().zip(entries).enumerate().all(|(i, (s, e))| {
+                    !matches!(s, LazySym::Def(_) | LazySym::StrongDef(_))
+                        || e.is_some_and(|e| e.regular_state(lazy) != 0)
+                        || metadata
+                            .get(i)
+                            .is_some_and(|m| lazy.definition_is_unused(m))
+                })
+        );
+        if !self.commons {
+            return;
+        }
         for (index, symbol) in symbols.iter().enumerate() {
             if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol {
                 let hash = hash(index, name, false);
-                if lazy.may_query(hash) {
+                if lazy.may_query(hash) && lazy.may_query_common(hash) {
                     *self.state(hash, Cow::Borrowed(name)) |= DEFINED;
                 }
             }
@@ -193,5 +212,7 @@ impl<'link> GrowingPasses<'link> {
     }
 }
 
+#[cfg(test)]
+mod definition_tests;
 #[cfg(test)]
 mod tests;

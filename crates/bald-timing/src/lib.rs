@@ -40,6 +40,11 @@ pub struct Usage {
 }
 
 impl Usage {
+    /// CPU seconds charged to this process.
+    pub fn cpu_seconds(self) -> f64 {
+        self.cpu_secs
+    }
+
     /// Growth since `earlier`, clamped at zero.
     fn since(self, earlier: Usage) -> Usage {
         Usage {

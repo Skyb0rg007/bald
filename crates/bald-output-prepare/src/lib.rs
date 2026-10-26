@@ -25,6 +25,20 @@ fn populate_write(_addr: *mut libc::c_void, _len: usize) {
     }
 }
 
+fn single_worker_cpu() -> bool {
+    #[cfg(target_os = "linux")]
+    if rayon::current_thread_index().is_some() && rayon::current_num_threads() == 1 {
+        // SAFETY: an all-zero CPU set is valid; the kernel can write exactly
+        // its advertised size. Only a successful query supplies affinity.
+        unsafe {
+            let mut cpus: libc::cpu_set_t = std::mem::zeroed();
+            return libc::sched_getaffinity(0, std::mem::size_of_val(&cpus), &mut cpus) == 0
+                && libc::CPU_COUNT(&cpus) == 1;
+        }
+    }
+    false
+}
+
 pub struct OpenPlanRequest<'a, 'link> {
     pub storage: &'link LinkStorage,
     pub output_transaction: &'a OutputTransaction,
@@ -549,6 +563,14 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
                 stop.clone(),
             )
         })
+    } else if populate && mapped_len <= 64 << 20 && single_worker_cpu() {
+        // A helper inherits this worker's sole CPU and cannot prepare pages
+        // concurrently with its stores. Batch the faults before writing and
+        // avoid starting and joining a competing preparation thread. Larger
+        // images retain cancellable preparation instead of faulting all their
+        // padding before the writer starts.
+        populate_write(map.as_mut_ptr().cast(), mapped_len);
+        None
     } else {
         populate.then(|| {
             let base = map.as_mut_ptr() as usize;
@@ -657,6 +679,71 @@ fn validate_upfront_ranges(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn one_cpu_worker_prepares_output_without_a_helper() {
+        struct Restore(libc::cpu_set_t);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                // SAFETY: restore this thread's captured, valid CPU mask.
+                unsafe { libc::sched_setaffinity(0, std::mem::size_of_val(&self.0), &self.0) };
+            }
+        }
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            // SAFETY: both CPU sets have the kernel's exact advertised size;
+            // the chosen CPU belongs to this thread's captured affinity.
+            let restore = unsafe {
+                let mut saved: libc::cpu_set_t = std::mem::zeroed();
+                assert_eq!(
+                    libc::sched_getaffinity(0, std::mem::size_of_val(&saved), &mut saved),
+                    0
+                );
+                let cpu = (0..libc::CPU_SETSIZE as usize)
+                    .find(|&cpu| libc::CPU_ISSET(cpu, &saved))
+                    .unwrap();
+                let mut chosen: libc::cpu_set_t = std::mem::zeroed();
+                libc::CPU_SET(cpu, &mut chosen);
+                assert_eq!(
+                    libc::sched_setaffinity(0, std::mem::size_of_val(&chosen), &chosen),
+                    0
+                );
+                Restore(saved)
+            };
+            assert!(single_worker_cpu());
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let bytes = vec![91; 1 << 20];
+            std::fs::write(file.path(), &bytes).unwrap();
+            let MappedOutput {
+                mut map,
+                population,
+                ..
+            } = map_output(MapRequest {
+                compare_reused: false,
+                path: file.path(),
+                file: file.as_file(),
+                prepared_map: None,
+                total_size: bytes.len() as u64,
+                symtab_off: bytes.len() as u64,
+                section_bytes: bytes.len() as u64,
+                reused: true,
+                streaming_write: false,
+                upfront: &[],
+                upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
+            })
+            .unwrap();
+            assert!(population.handle.is_none());
+            assert_eq!(&*map, bytes);
+            map[8191] = 42;
+            population.stop().unwrap();
+            assert_eq!(std::fs::read(file.path()).unwrap()[8191], 42);
+            drop(restore);
+        });
+    }
 
     #[test]
     fn covered_writes_leave_all_other_bytes_to_clear() {
