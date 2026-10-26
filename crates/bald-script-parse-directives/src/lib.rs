@@ -12,8 +12,11 @@ pub fn parse_ld_feature(parser: &mut Parser<'_>) -> Result<bool> {
     parser.expect(")")?;
     parser.eat(";");
     let mut requested = false;
-    for feature in text.split([',', ' ']).filter(|f| !f.is_empty()) {
-        if feature != "SANE_EXPR" {
+    for feature in text
+        .split(|ch: char| ch == ',' || ch.is_ascii_whitespace() || ch == '\u{b}')
+        .filter(|f| !f.is_empty())
+    {
+        if !feature.eq_ignore_ascii_case("SANE_EXPR") {
             return Err(format!("LD_FEATURE: unknown feature `{feature}`").into());
         }
         requested = true;

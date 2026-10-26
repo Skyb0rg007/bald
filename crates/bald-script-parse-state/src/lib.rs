@@ -554,6 +554,10 @@ impl<'a> Parser<'a> {
         )
         .map(Into::into)
     }
+    pub fn flag_word(&mut self) -> Result<bald_script_name::Name> {
+        self.token_bytes(|byte| pattern_char(byte) && byte != b'&', "a section flag")
+            .map(Into::into)
+    }
     pub fn word_bytes(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(pattern_char, "a name").map(Into::into)
     }
