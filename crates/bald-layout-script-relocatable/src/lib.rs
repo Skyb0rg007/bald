@@ -201,6 +201,17 @@ pub fn assign_reusing(
                 )
                 .into_anyhow());
             }
+            bald_layout_script_phdr::validate_relocatable_flags(
+                sc,
+                outsecs,
+                ScriptSymbols {
+                    values: &pass.symbols,
+                    sections: &pass.symbol_sections,
+                },
+                &object_symbols,
+                page,
+                arch,
+            )?;
             bin.script_data = pass.replayed.data;
             bin.script_fills = pass.replayed.fills;
             bin.script_aux.set_dots(pass.replayed.dots);

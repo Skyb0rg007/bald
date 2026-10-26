@@ -529,3 +529,49 @@ pub fn apply_at_padding(
 ) -> Result<()> {
     padding::apply(sc, sections, order, headers, file_end)
 }
+
+/// A partial link emits no program headers, but still checks PHDR FLAGS in
+/// the frontend's phase. AT remains a final-image expression and is unused.
+pub fn validate_relocatable_flags(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    symbols: ScriptSymbols<'_>,
+    objsyms: &FxHashMap<Vec<u8>, ObjSym>,
+    page: u64,
+    arch: bald_elf_types::Arch,
+) -> Result<()> {
+    if !sc.phdrs().iter().any(|d| d.flags.is_some()) {
+        return Ok(());
+    }
+    let regions = evaluate_memory_regions(sc, page, objsyms)?;
+    let placed = vec![true; outsecs.len()];
+    let env = LayoutEnv {
+        sc,
+        assignment: None,
+        dot_section: None,
+        body: &FxHashMap::default(),
+        asserts: None,
+        dot: 0,
+        syms: symbols.values,
+        sym_sections: symbols.sections,
+        previous: None,
+        outsecs,
+        placed: &placed,
+        regions: &regions,
+        prev: &FxHashMap::default(),
+        objsyms,
+        relro_end: &Cell::new(None),
+        dataseg: &Cell::new(None),
+        prev_relro_len: None,
+        headers_size: ehdr_size(arch),
+        page,
+        empty: &EmptySections::default(),
+    };
+    for declaration in sc.phdrs() {
+        if let Some(expression) = &declaration.flags {
+            phdr_expr::evaluate_partial_flags(expression, &env, ehdr_size(arch))
+                .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))?;
+        }
+    }
+    Ok(())
+}
