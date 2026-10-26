@@ -173,7 +173,7 @@ pub fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>)
         // An INSERT anchored to no section: the built-in layout, untouched.
         let insert = bald_script_decls::Insert {
             after: true,
-            section: String::new(),
+            section: Default::default(),
             end: 0,
         };
         Sections::from_parsed(Vec::new(), Vec::new(), vec![insert], vec![], vec![], vec![])

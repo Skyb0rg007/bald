@@ -53,7 +53,7 @@ pub fn absolute_assignments(
         let (top, body, section) = match command {
             Command::Assign(a) => (Some(a), &[][..], None),
             Command::Output(o) if !script.dropped(command_index) => {
-                (None, o.body.as_slice(), Some(o.name.as_str()))
+                (None, o.body.as_slice(), Some(o.name.as_bytes()))
             }
             _ => continue,
         };
@@ -201,7 +201,7 @@ struct Probe<'a, 'link> {
     script: &'a Sections,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
-    nodes: &'a [(&'a Expr, Option<&'a str>)],
+    nodes: &'a [(&'a Expr, Option<&'a [u8]>)],
     history: &'a FxHashMap<&'a str, Vec<usize>>,
     base: u64,
     /// Each assignment's value: None until visited, Some(None) while being
@@ -251,9 +251,13 @@ impl Probe<'_, '_> {
         loop {
             self.pending.set(None);
             let (expr, section) = self.nodes[index];
-            let value = bald_script_expr::eval::eval_in(expr, &At { probe: self, index }, section)
-                .ok()
-                .map(|(value, _)| value);
+            let value = bald_script_expr::eval::eval_in_section(
+                expr,
+                &At { probe: self, index },
+                section.map(bald_script_expr::SectionRef::from).as_ref(),
+            )
+            .ok()
+            .map(|(value, _)| value);
             if let Some(dependency) = self.pending.take() {
                 self.values.borrow_mut()[dependency] = Some(None);
                 stack.push(index);
@@ -328,7 +332,7 @@ impl Env for At<'_, '_, '_> {
             .lookup(name.as_bytes())
             .is_some_and(|g| !matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef))
     }
-    fn section(&self, _: &str) -> Option<(u64, u64)> {
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         Some((self.probe.base, PROBE))
     }
     // A region's origin and a segment's start are addresses in the image,

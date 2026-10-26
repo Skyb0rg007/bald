@@ -104,8 +104,8 @@ mod tests {
         fn symbol(&self, name: &str) -> Option<u64> {
             (name == "known").then_some(0x40)
         }
-        fn section(&self, name: &str) -> Option<(u64, u64)> {
-            (name == ".text").then_some((0x1000, 0x200))
+        fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
+            (name == b".text").then_some((0x1000, 0x200))
         }
         fn headers_size(&self) -> u64 {
             0x40 + 3 * 56
@@ -231,10 +231,10 @@ mod tests {
         fn symbol_section(&self, name: &str) -> Option<bald_script_expr::SectionRef> {
             (name == "start").then(|| ".data".into())
         }
-        fn section(&self, name: &str) -> Option<(u64, u64)> {
+        fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
             match name {
-                ".text" => Some((0x1000, 1)),
-                ".data" => Some((0x2000, 3)),
+                b".text" => Some((0x1000, 1)),
+                b".data" => Some((0x2000, 3)),
                 _ => None,
             }
         }

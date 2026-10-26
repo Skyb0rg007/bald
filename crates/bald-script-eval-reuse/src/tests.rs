@@ -25,7 +25,7 @@ impl Env for Environment {
     fn symbol(&self, _: &str) -> Option<u64> {
         Some(self.version.get())
     }
-    fn section(&self, _: &str) -> Option<(u64, u64)> {
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         None
     }
     fn headers_size(&self) -> u64 {
@@ -166,7 +166,7 @@ fn serialized_effect_transactions_restore_every_rejected_prefix() {
         fn symbol(&self, _: &str) -> Option<u64> {
             Some(self.events.borrow().len() as u64)
         }
-        fn section(&self, _: &str) -> Option<(u64, u64)> {
+        fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
             None
         }
         fn headers_size(&self) -> u64 {

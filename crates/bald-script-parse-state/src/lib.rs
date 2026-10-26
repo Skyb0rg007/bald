@@ -120,7 +120,7 @@ impl Acc {
             } else {
                 vec![Insert {
                     after: true,
-                    section: String::new(),
+                    section: Default::default(),
                     end: self.commands.len(),
                 }]
             };
@@ -191,7 +191,7 @@ impl Acc {
     /// once for each PLT ABI, and ld drops the pair the link does not use.
     /// bald links the secure PLT, whose pair comes first.
     fn keep_secure_plt_descriptions(&mut self, spec_flags: &mut Vec<(bool, SortKind, FileSort)>) {
-        let mut seen: Vec<String> = Vec::new();
+        let mut seen: Vec<bald_script_name::Name> = Vec::new();
         let before = self.commands.len();
         self.commands.retain(|command| match command {
             Command::Output(output) if output.special => {
@@ -527,6 +527,16 @@ impl<'a> Parser<'a> {
         )
     }
 
+    pub fn section_bytes(&mut self) -> Result<bald_script_name::Name> {
+        self.token_bytes(
+            |b| pattern_char(b) || matches!(b, b',' | b'=' | b':'),
+            "a section name",
+        )
+        .map(Into::into)
+    }
+    pub fn word_bytes(&mut self) -> Result<bald_script_name::Name> {
+        self.token_bytes(pattern_char, "a name").map(Into::into)
+    }
     /// A quoted string, or a run of bytes `accept` allows.
     fn token(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<String> {
         self.token_bytes(accept, what).and_then(|bytes| {

@@ -152,7 +152,7 @@ impl Env for Condition<'_, '_> {
     fn defined(&self, name: &str) -> bool {
         (self.defined)(name)
     }
-    fn section(&self, _: &str) -> Option<(u64, u64)> {
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         self.unknown();
         None
     }

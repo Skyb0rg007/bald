@@ -107,6 +107,9 @@ impl InputSpec {
 
     pub fn add_section(&mut self, name: &str, exclusions: Vec<FilePattern>) {
         let pattern = Pattern::parse(name);
+        self.add_pattern(pattern, exclusions);
+    }
+    pub fn add_pattern(&mut self, pattern: Pattern, exclusions: Vec<FilePattern>) {
         if pattern.matches(b"COMMON") {
             self.add_common(exclusions.clone());
         }
@@ -216,15 +219,12 @@ pub struct Fill {
     pub bytes: Vec<u8>,
 }
 
-/// `.name ADDR : ALIGN(n) { ... }`
 #[derive(Clone, Debug, Default)]
 pub struct OutputSection {
-    pub name: String,
-    /// An unmatched OVERWRITE_SECTIONS description, placed as an orphan.
+    pub name: bald_script_name::Name,
     pub overwrite_orphan: bool,
     /// This description takes input-selection precedence over SECTIONS.
     pub overwrite: bool,
-    /// Explicit start address (`.text 0x1000 : { ... }`).
     pub addr: Option<Expr>,
     /// `: ALIGN(n)` — the section's alignment, overriding the inputs' max.
     pub align: Option<Expr>,

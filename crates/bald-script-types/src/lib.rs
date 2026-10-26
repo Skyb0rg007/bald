@@ -17,7 +17,7 @@ pub struct NoCrossRefs {
     /// `NOCROSSREFS_TO`: only references *to* the first section are an
     /// error, and only from the rest.
     pub to_only: bool,
-    pub sections: Vec<String>,
+    pub sections: Vec<bald_script_name::Name>,
 }
 
 /// Callback used to load a file named by an `INCLUDE` command.

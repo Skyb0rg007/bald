@@ -264,11 +264,11 @@ pub fn evaluate_memory_regions(
         .collect())
 }
 impl LayoutEnv<'_> {
-    fn placed_section(&self, name: &str) -> Option<&OutputSection> {
+    fn placed_section(&self, name: &[u8]) -> Option<&OutputSection> {
         self.outsecs
             .iter()
             .zip(self.placed)
-            .find(|(o, p)| **p && o.script_name_primary && o.name.as_ref() == name.as_bytes())
+            .find(|(o, p)| **p && o.script_name_primary && o.name.as_ref() == name)
             .map(|(o, _)| o)
     }
 }
@@ -371,12 +371,10 @@ impl Env for LayoutEnv<'_> {
     fn relro_enabled(&self) -> bool {
         !self.sc.norelro
     }
-    fn section_identity(&self, name: &str) -> bald_script_expr::SectionRef {
+    fn section_identity(&self, name: &[u8]) -> bald_script_expr::SectionRef {
         self.outsecs
             .iter()
-            .position(|output| {
-                output.script_name_primary && output.name.as_ref() == name.as_bytes()
-            })
+            .position(|output| output.script_name_primary && output.name.as_ref() == name)
             .map_or_else(
                 || name.into(),
                 |index| bald_script_expr::SectionRef::Output(index as u32),
@@ -399,45 +397,41 @@ impl Env for LayoutEnv<'_> {
             }
         }
     }
-    fn section(&self, name: &str) -> Option<(u64, u64)> {
+    fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.placed_section(name)
-            .map(|o| match self.empty.made_align(name.as_bytes()) {
+            .map(|o| match self.empty.made_align(name) {
                 Some(align) if o.size == 0 => (o.addr.next_multiple_of(align), 0),
                 _ => (o.addr, o.size),
             })
-            .or_else(|| self.empty.listed.get(name.as_bytes()).map(|&(a, _)| (a, 0)))
+            .or_else(|| self.empty.listed.get(name).map(|&(a, _)| (a, 0)))
             .or_else(|| {
                 self.prev
-                    .get(name.as_bytes())
+                    .get(name)
                     .map(|section| (section.address, section.size))
             })
             // A forward reference on the first pass: zero now, the real
             // address on the next one. `section_exists` checked the name.
             .or(Some((0, 0)))
     }
-    fn section_exists(&self, name: &str) -> bool {
+    fn section_exists(&self, name: &[u8]) -> bool {
         // `ALIGNOF(NEXT_SECTION)` names whatever section comes next.
-        name == "NEXT_SECTION"
-            || self.prev.contains_key(name.as_bytes())
+        name == b"NEXT_SECTION"
+            || self.prev.contains_key(name)
             || self
                 .outsecs
                 .iter()
-                .any(|o| o.name.as_ref() == name.as_bytes())
-            || self.sc.names().any(|n| n == name.as_bytes())
+                .any(|o| o.name.as_ref() == name)
+            || self.sc.names().any(|n| n == name)
             // The sections GNU ld's backend makes whether the link needs
             // them or not are there to measure; the others it makes only
             // when needed (`.dynamic`, `.plt`, ...) are not.
-            || self.empty.made_align(name.as_bytes()).is_some()
+            || self.empty.made_align(name).is_some()
     }
-    fn section_lma(&self, name: &str) -> Option<u64> {
+    fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.placed_section(name)
             .map(|o| o.lma)
-            .or_else(|| self.empty.load_addresses.get(name.as_bytes()).copied())
-            .or_else(|| {
-                self.prev
-                    .get(name.as_bytes())
-                    .map(|section| section.load_address)
-            })
+            .or_else(|| self.empty.load_addresses.get(name).copied())
+            .or_else(|| self.prev.get(name).map(|section| section.load_address))
             .or(Some(0))
     }
     fn note_relro_end(&self, raw: u64, rounded: u64, prefix_end: u64) {
@@ -459,25 +453,25 @@ impl Env for LayoutEnv<'_> {
             .find(|r| r.name == name)
             .map(|r| (r.origin, r.length))
     }
-    fn section_align(&self, name: &str) -> Option<u64> {
-        if name == "NEXT_SECTION" {
+    fn section_align(&self, name: &[u8]) -> Option<u64> {
+        if name == b"NEXT_SECTION" {
             return self
                 .empty
                 .next_section
                 .map(|index| self.outsecs[index].align);
         }
-        let made = self.empty.made_align(name.as_bytes());
+        let made = self.empty.made_align(name);
         self.outsecs
             .iter()
-            .find(|o| o.name.as_ref() == name.as_bytes())
+            .find(|o| o.name.as_ref() == name)
             .map(|o| match made {
                 Some(align) if o.size == 0 => align.max(o.align),
                 _ => o.align,
             })
-            .or_else(|| self.empty.listed.get(name.as_bytes()).map(|&(_, a)| a))
+            .or_else(|| self.empty.listed.get(name).map(|&(_, a)| a))
             .or(made)
             // Listed but not reached yet: the next pass has it.
-            .or_else(|| self.sc.names().any(|n| n == name.as_bytes()).then_some(1))
+            .or_else(|| self.sc.names().any(|n| n == name).then_some(1))
     }
     fn headers_size(&self) -> u64 {
         self.headers_size

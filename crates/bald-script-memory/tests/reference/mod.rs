@@ -110,7 +110,7 @@ impl Env for MemoryEnv<'_> {
             self.query(Node::Symbol(name))
         })
     }
-    fn section(&self, name: &str) -> Option<(u64, u64)> {
+    fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.constants.section(name)
     }
     fn region_origin(&self, name: &str) -> Option<u64> {

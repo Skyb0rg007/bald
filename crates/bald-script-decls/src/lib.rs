@@ -115,7 +115,7 @@ pub struct Insert {
     /// Empty for after the layout's last allocated section: where GNU ld's
     /// default script, to which it appends an input script's SECTIONS,
     /// leaves them.
-    pub section: String,
+    pub section: bald_script_name::Name,
     /// The SECTIONS commands it moves end here; they start where the
     /// previous INSERT's end (GNU ld moves what came since the last one).
     pub end: usize,

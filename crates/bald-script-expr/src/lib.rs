@@ -18,16 +18,16 @@ pub enum Expr {
     /// `ALIGN(align)` (against `.`) or `ALIGN(value, align)`.
     Align(Option<Box<Expr>>, Box<Expr>),
     /// `ADDR(section)`.
-    Addr(String),
+    Addr(bald_script_name::Name),
     /// `LOADADDR(section)`: the load address.
-    LoadAddr(String),
+    LoadAddr(bald_script_name::Name),
     /// `ORIGIN(region)` / `LENGTH(region)`.
     Origin(String),
     Length(String),
     /// `SIZEOF(section)`.
-    SizeOf(String),
+    SizeOf(bald_script_name::Name),
     /// `ALIGNOF(section)`.
-    AlignOf(String),
+    AlignOf(bald_script_name::Name),
     SizeOfHeaders,
     /// `DEFINED(symbol)`.
     Defined(String),
@@ -56,17 +56,22 @@ pub enum Expr {
 pub enum SectionRef {
     /// Rejected output descriptions have the undefined section as their base.
     Undefined,
-    Name(String),
+    Name(bald_script_name::Name),
     Output(u32),
 }
 impl From<&str> for SectionRef {
     fn from(name: &str) -> Self {
-        Self::Name(name.to_owned())
+        Self::Name(name.into())
+    }
+}
+impl From<&[u8]> for SectionRef {
+    fn from(name: &[u8]) -> Self {
+        Self::Name(name.into())
     }
 }
 impl From<String> for SectionRef {
     fn from(name: String) -> Self {
-        Self::Name(name)
+        Self::Name(name.into())
     }
 }
 
@@ -105,9 +110,9 @@ pub trait Env {
         self.symbol(name).is_some()
     }
     /// An output section's address and size, if it has been placed.
-    fn section(&self, name: &str) -> Option<(u64, u64)>;
+    fn section(&self, name: &[u8]) -> Option<(u64, u64)>;
     /// Resolve a script name to the section whose relocation base it denotes.
-    fn section_identity(&self, name: &str) -> SectionRef {
+    fn section_identity(&self, name: &[u8]) -> SectionRef {
         name.into()
     }
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
@@ -120,11 +125,11 @@ pub trait Env {
     /// Distinguish a missing section from a forward reference answered by the
     /// previous pass. Only evaluated operands require existence; untaken branches
     /// and unused PROVIDEs may name anything.
-    fn section_exists(&self, _name: &str) -> bool {
+    fn section_exists(&self, _name: &[u8]) -> bool {
         true
     }
     /// An output section's load address, if it has been placed.
-    fn section_lma(&self, name: &str) -> Option<u64> {
+    fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.section(name).map(|(addr, _)| addr)
     }
     /// A memory region's origin and length.
@@ -173,7 +178,7 @@ pub trait Env {
         None
     }
     /// An output section's alignment, if it has been placed.
-    fn section_align(&self, name: &str) -> Option<u64> {
+    fn section_align(&self, name: &[u8]) -> Option<u64> {
         self.section(name).map(|_| 1)
     }
 }
@@ -293,7 +298,7 @@ impl Expr {
         pred(self) || self.children().any(|e| e.any(pred))
     }
 
-    pub fn section_address_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
+    pub fn section_address_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         if let Expr::Addr(name) | Expr::LoadAddr(name) = self {
             out.push(name);
         }
@@ -489,7 +494,7 @@ impl Env for ConstEnv {
     fn symbol(&self, _: &str) -> Option<u64> {
         None
     }
-    fn section(&self, _: &str) -> Option<(u64, u64)> {
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         None
     }
     fn headers_size(&self) -> u64 {

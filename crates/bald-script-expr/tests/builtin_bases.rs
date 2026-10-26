@@ -24,8 +24,8 @@ impl Env for Context {
     fn symbol(&self, _: &str) -> Option<u64> {
         None
     }
-    fn section(&self, name: &str) -> Option<(u64, u64)> {
-        (name == ".data").then_some((0x20000, 8))
+    fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
+        (name == b".data").then_some((0x20000, 8))
     }
     fn region(&self, _: &str) -> Option<(u64, u64)> {
         Some((0x1000, 0x100000))
@@ -44,7 +44,7 @@ fn lld_preserves_the_default_expression_base() {
         lld: true,
         start: None,
     };
-    let section = SymbolSection::Section(env.section_identity(".data"));
+    let section = SymbolSection::Section(env.section_identity(b".data"));
     assert_eq!(
         eval_in(&segment(Expr::Dot), &env, Some(".data")).unwrap(),
         (0x20000, section)
@@ -80,7 +80,7 @@ fn gnu_retains_its_section_relative_builtin_policy() {
         lld: false,
         start: None,
     };
-    let section = SymbolSection::Section(env.section_identity(".data"));
+    let section = SymbolSection::Section(env.section_identity(b".data"));
     for (expr, value) in [
         (Expr::Origin("RAM".into()), 0x1000),
         (segment(Expr::Num(0x70000)), 0x70000),

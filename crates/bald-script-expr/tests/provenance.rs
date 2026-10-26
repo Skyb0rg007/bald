@@ -22,7 +22,7 @@ impl Env for Context {
     fn symbol_section(&self, _: &str) -> Option<SectionRef> {
         Some(".text".into())
     }
-    fn section(&self, _: &str) -> Option<(u64, u64)> {
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         Some((self.base, 16))
     }
     fn headers_size(&self) -> u64 {

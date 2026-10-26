@@ -25,7 +25,7 @@ impl Env for Context {
     fn symbol(&self, _: &str) -> Option<u64> {
         None
     }
-    fn section(&self, _: &str) -> Option<(u64, u64)> {
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         Some((self.vma, 16))
     }
     fn region(&self, _: &str) -> Option<(u64, u64)> {
@@ -55,7 +55,7 @@ fn section_truth_uses_addresses_only_in_lld_and_keeps_branch_provenance() {
                         selected,
                         (
                             vma.wrapping_add(offset),
-                            SymbolSection::Section(env.section_identity(".text"))
+                            SymbolSection::Section(env.section_identity(b".text"))
                         )
                     );
                 } else {

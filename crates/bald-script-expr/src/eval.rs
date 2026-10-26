@@ -461,7 +461,9 @@ pub fn eval_in(
     eval_in_section(
         e,
         env,
-        section.map(|name| env.section_identity(name)).as_ref(),
+        section
+            .map(|name| env.section_identity(name.as_bytes()))
+            .as_ref(),
     )
 }
 

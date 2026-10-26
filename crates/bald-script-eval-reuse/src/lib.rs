@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 struct Read {
     effects: usize,
     method: u8,
-    name: Option<String>,
+    name: Option<bald_script_name::Name>,
     section: Option<SectionRef>,
     value: Value,
 }
@@ -35,7 +35,7 @@ impl Trace<'_> {
     fn read<T: Serialize>(
         &self,
         method: u8,
-        name: Option<&str>,
+        name: Option<&[u8]>,
         section: Option<&SectionRef>,
         value: T,
     ) -> T {
@@ -43,7 +43,7 @@ impl Trace<'_> {
             Ok(encoded) => self.reads.borrow_mut().push(Read {
                 effects: self.effects.borrow().len(),
                 method,
-                name: name.map(str::to_owned),
+                name: name.map(Into::into),
                 section: section.cloned(),
                 value: encoded,
             }),
@@ -63,34 +63,39 @@ impl Env for Trace<'_> {
         self.read(21, None, None, self.env.dot_section())
     }
     fn symbol(&self, name: &str) -> Option<u64> {
-        self.read(1, Some(name), None, self.env.symbol(name))
+        self.read(1, Some(name.as_bytes()), None, self.env.symbol(name))
     }
     fn symbol_section(&self, name: &str) -> Option<SectionRef> {
-        self.read(2, Some(name), None, self.env.symbol_section(name))
+        self.read(
+            2,
+            Some(name.as_bytes()),
+            None,
+            self.env.symbol_section(name),
+        )
     }
     fn sane_expr(&self) -> bool {
         self.read(3, None, None, self.env.sane_expr())
     }
     fn defined(&self, name: &str) -> bool {
-        self.read(4, Some(name), None, self.env.defined(name))
+        self.read(4, Some(name.as_bytes()), None, self.env.defined(name))
     }
-    fn section(&self, name: &str) -> Option<(u64, u64)> {
+    fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.read(5, Some(name), None, self.env.section(name))
     }
-    fn section_identity(&self, name: &str) -> SectionRef {
+    fn section_identity(&self, name: &[u8]) -> SectionRef {
         self.read(6, Some(name), None, self.env.section_identity(name))
     }
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
         self.read(7, None, Some(section), self.env.section_ref(section))
     }
-    fn section_exists(&self, name: &str) -> bool {
+    fn section_exists(&self, name: &[u8]) -> bool {
         self.read(8, Some(name), None, self.env.section_exists(name))
     }
-    fn section_lma(&self, name: &str) -> Option<u64> {
+    fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.read(9, Some(name), None, self.env.section_lma(name))
     }
     fn region(&self, name: &str) -> Option<(u64, u64)> {
-        self.read(10, Some(name), None, self.env.region(name))
+        self.read(10, Some(name.as_bytes()), None, self.env.region(name))
     }
     fn data_segment_page_size(&self) -> u64 {
         self.read(11, None, None, self.env.data_segment_page_size())
@@ -99,7 +104,7 @@ impl Env for Trace<'_> {
         self.read(12, None, None, self.env.relro_adjustment())
     }
     fn defers(&self, name: &str) -> bool {
-        self.read(13, Some(name), None, self.env.defers(name))
+        self.read(13, Some(name.as_bytes()), None, self.env.defers(name))
     }
     fn headers_size(&self) -> u64 {
         self.read(14, None, None, self.env.headers_size())
@@ -111,9 +116,14 @@ impl Env for Trace<'_> {
         self.read(16, None, None, self.env.common_page_size())
     }
     fn segment_start(&self, name: &str) -> Option<u64> {
-        self.read(17, Some(name), None, self.env.segment_start(name))
+        self.read(
+            17,
+            Some(name.as_bytes()),
+            None,
+            self.env.segment_start(name),
+        )
     }
-    fn section_align(&self, name: &str) -> Option<u64> {
+    fn section_align(&self, name: &[u8]) -> Option<u64> {
         self.read(18, Some(name), None, self.env.section_align(name))
     }
     fn relro_enabled(&self) -> bool {
@@ -138,23 +148,33 @@ impl Env for Trace<'_> {
 fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
     let value = match read.method {
         0 => serde_json::to_value(env.dot()).ok()?,
-        1 => serde_json::to_value(env.symbol(read.name.as_deref()?)).ok()?,
-        2 => serde_json::to_value(env.symbol_section(read.name.as_deref()?)).ok()?,
+        1 => serde_json::to_value(env.symbol(std::str::from_utf8(read.name.as_deref()?).ok()?))
+            .ok()?,
+        2 => serde_json::to_value(
+            env.symbol_section(std::str::from_utf8(read.name.as_deref()?).ok()?),
+        )
+        .ok()?,
         3 => serde_json::to_value(env.sane_expr()).ok()?,
-        4 => serde_json::to_value(env.defined(read.name.as_deref()?)).ok()?,
+        4 => serde_json::to_value(env.defined(std::str::from_utf8(read.name.as_deref()?).ok()?))
+            .ok()?,
         5 => serde_json::to_value(env.section(read.name.as_deref()?)).ok()?,
         6 => serde_json::to_value(env.section_identity(read.name.as_deref()?)).ok()?,
         7 => serde_json::to_value(env.section_ref(read.section.as_ref()?)).ok()?,
         8 => serde_json::to_value(env.section_exists(read.name.as_deref()?)).ok()?,
         9 => serde_json::to_value(env.section_lma(read.name.as_deref()?)).ok()?,
-        10 => serde_json::to_value(env.region(read.name.as_deref()?)).ok()?,
+        10 => serde_json::to_value(env.region(std::str::from_utf8(read.name.as_deref()?).ok()?))
+            .ok()?,
         11 => serde_json::to_value(env.data_segment_page_size()).ok()?,
         12 => serde_json::to_value(env.relro_adjustment()).ok()?,
-        13 => serde_json::to_value(env.defers(read.name.as_deref()?)).ok()?,
+        13 => serde_json::to_value(env.defers(std::str::from_utf8(read.name.as_deref()?).ok()?))
+            .ok()?,
         14 => serde_json::to_value(env.headers_size()).ok()?,
         15 => serde_json::to_value(env.max_page_size()).ok()?,
         16 => serde_json::to_value(env.common_page_size()).ok()?,
-        17 => serde_json::to_value(env.segment_start(read.name.as_deref()?)).ok()?,
+        17 => serde_json::to_value(
+            env.segment_start(std::str::from_utf8(read.name.as_deref()?).ok()?),
+        )
+        .ok()?,
         18 => serde_json::to_value(env.section_align(read.name.as_deref()?)).ok()?,
         19 => serde_json::to_value(env.relro_enabled()).ok()?,
         20 => serde_json::to_value(env.lld()).ok()?,
@@ -173,7 +193,7 @@ pub fn eval_in_section(
         return bald_script_expr::eval::eval_in_section(expression, env, section);
     };
     let mut key = Key::default();
-    key.bytes(b"script-expression-v6");
+    key.bytes(b"script-expression-v7");
     key.bytes(format!("{expression:?}").as_bytes());
     key.bytes(format!("{section:?}").as_bytes());
     key.word(env.dot());

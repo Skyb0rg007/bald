@@ -709,7 +709,7 @@ fn replace_layout(
     if layout.inserts.is_empty() && only_adds_sections(&layout) {
         layout.inserts.push(bald_script_decls::Insert {
             after: true,
-            section: String::new(),
+            section: Default::default(),
             end: layout.commands.len(),
         });
     }
