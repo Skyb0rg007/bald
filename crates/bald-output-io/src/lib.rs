@@ -492,7 +492,6 @@ pub fn write_artifact(path: &Path, bytes: &[u8], transaction: &OutputTransaction
 }
 
 /// Adopt a private clone only after its caller has proven the patch or payload.
-#[cfg(target_os = "macos")]
 pub fn adopt_prepared_artifact(
     path: &Path,
     ready: bald_output_clone::Ready,
