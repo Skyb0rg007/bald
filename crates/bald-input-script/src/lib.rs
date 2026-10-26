@@ -11,9 +11,9 @@ use bald_script_expr::Assign;
 use bald_script_sections::{Command, Sections};
 use bald_script_types::{IncludeLoader, Script};
 
-pub mod registration;
 pub mod opening;
 pub mod provide;
+pub mod registration;
 
 /// What an implicit script asks of the link besides its files.
 #[derive(Default)]

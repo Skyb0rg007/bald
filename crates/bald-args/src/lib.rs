@@ -1,7 +1,7 @@
 //! Command-line argument parsing.
 //! Accept implemented GNU ld options and invariants; reject unsupported behavior.
-use bald_args_pe_options::slash;
 use anyhow::{Context, Result, bail};
+use bald_args_pe_options::slash;
 use bald_error::{ErrorKind, ResultExt as _};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
