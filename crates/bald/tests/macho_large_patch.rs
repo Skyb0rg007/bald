@@ -14,7 +14,7 @@ fn large_loose_and_archived_patches_preserve_relocations_and_signatures() {
             "anchor.s",
             ".text\n.globl _anchor\n_anchor: ret\n.subsections_via_symbols\n",
         );
-        let size = (6 << 20) + 37;
+        let size = (17 << 20) + 37;
         let stage = |value: u8, sparse: bool, grow: bool| {
             let bytes = if sparse {
                 format!(

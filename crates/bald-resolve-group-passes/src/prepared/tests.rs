@@ -10,6 +10,72 @@ struct Member<'a>(
     &'a [LazySym<'a>],
     &'a [bald_input_types::GsymMeta],
 );
+
+struct Eager<'a>(&'a [LazySym<'a>], &'a [bald_input_types::GsymMeta]);
+impl<'a> ExtractionInput<'a> for Eager<'a> {
+    fn extraction_view(&self) -> ExtractionView<'_, 'a> {
+        ExtractionView::Summary {
+            name: "eager",
+            data: &[],
+            syms: self.0,
+            meta: self.1,
+            lazy: false,
+        }
+    }
+    fn rank(&self) -> u32 {
+        2
+    }
+}
+
+#[test]
+fn seeded_wrapped_references_keep_group_rescans_with_short_metadata() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let symbols = [
+        LazySym::StrongUndef(b"foo"),
+        LazySym::StrongDef(b"provider"),
+    ];
+    let metadata = [b"foo".as_slice(), b"provider"].map(|name| bald_input_types::GsymMeta {
+        len: name.len() as u32,
+        flags: 0,
+        h: bald_input_name::name_bytes_hash(name),
+        c: bald_input_name::name_confirm(keys, name),
+    });
+    let lazy = bald_resolve_lazy_table::build_lazy_table::<bald_input_types::LoadedFile<'_>>(
+        keys,
+        &[],
+        &[],
+    );
+    let rename = |name: &[u8]| (name == b"foo").then_some(b"__wrap_foo".as_slice());
+    for length in 0..=metadata.len() {
+        let files = [Eager(&symbols, &metadata[..length]), Eager(&[], &[])];
+        let order = ScanOrder::new(&files);
+        let mut original = GroupPasses::default();
+        original.seed(&files, &order, &[], None, &rename);
+        let mut cached = GroupPasses::default();
+        cached.seed(&files, &order, &[], Some(keys), &rename);
+        let mut names = bald_resolve_group_queries::QueryNames::new();
+        for name in [b"__wrap_foo".as_slice(), b"provider"] {
+            let hash = bald_input_name::name_confirm(keys, name);
+            names.insert_unique(hash, (name, hash), |&(_, hash)| hash);
+        }
+        let mut dense = DensePasses::new(keys, names, cached.eager, &[]);
+        let first = order.read(1);
+        assert_eq!(original.allows(first), dense.allows(first));
+        let next = order.next_visit(0, first);
+        assert!(original.allows(next));
+        assert!(dense.allows(next));
+        original.extracted(&lazy, next, &symbols, &[None, None], &rename);
+        dense.extracted(
+            &lazy,
+            next,
+            &symbols,
+            &metadata[..length],
+            &[None, None],
+            &rename,
+        );
+    }
+}
 impl<'a> ExtractionInput<'a> for Member<'a> {
     fn extraction_view(&self) -> ExtractionView<'_, 'a> {
         ExtractionView::Summary {
@@ -50,7 +116,11 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
     for root in [None, Some("a"), Some("b")] {
         for length in 0..=symbols.len() {
             let roots: Vec<_> = root.into_iter().map(bald_script_name::Name::from).collect();
-            let eager = vec![(order.read(0), Cow::Borrowed(b"c".as_slice()), 2)];
+            let eager = vec![(
+                order.read(0),
+                crate::EagerName::hashed(context.keys(), b"c"),
+                2,
+            )];
             let mut original = GroupPasses {
                 eager: eager.clone(),
                 ..Default::default()
@@ -100,12 +170,12 @@ fn wrapped_undefined_names_grow_dense_and_prepared_passes() {
     let rename = |name: &[u8]| (name == b"foo").then_some(b"__wrap_foo".as_slice());
     let names = bald_resolve_group_queries::collect(&files, &lazy, keys, &rename);
     let order = ScanOrder::new(&files);
-    let eager = vec![(order.read(0), Cow::Borrowed(b"foo".as_slice()), 2)];
+    let eager = vec![(order.read(0), crate::EagerName::hashed(keys, b"foo"), 2)];
     let mut dense = DensePasses::new(keys, names, eager, &[]);
     let mut prepared = DensePasses::new(
         keys,
         bald_resolve_group_queries::collect(&files, &lazy, keys, &rename),
-        vec![(order.read(0), Cow::Borrowed(b"foo".as_slice()), 2)],
+        vec![(order.read(0), crate::EagerName::hashed(keys, b"foo"), 2)],
         &[],
     );
     prepared.prepare(&files, &rename);
