@@ -53,12 +53,14 @@ with tempfile.TemporaryDirectory(prefix='positional-controls-') as td:
     }
     for pie in [False,True]:
         flags=['-pie','--no-dynamic-linker'] if pie else []
-        for kind,script in scripts.items():
+        for kind,norelro in [('no-AT',False),('absent',False),('custom-AT',False),('custom-AT',True),('MEMORY',False)]:
+            script=scripts[kind]
+            case_flags=flags+(['-z','norelro'] if norelro else [])
             (w/'s.ld').write_text(script)
-            row=dict(kind=kind,pie=pie,script=script)
+            row=dict(kind=kind,pie=pie,norelro=norelro,script=script)
             for who,tool in [('reference',Path('/usr/bin/ld')),('baseline',w/'baseline-ld'),('candidate',w/'candidate-ld')]:
                 output=w/who;output.unlink(missing_ok=True)
-                r=run([tool,*flags,'-e','_start','e.o','s.ld','-o',output],w)
+                r=run([tool,*case_flags,'-e','_start','e.o','s.ld','-o',output],w)
                 if r['status']==0:
                     r['metadata']=metadata(output)
                     try:r['native']=run([output],w)['status']
@@ -69,7 +71,9 @@ with tempfile.TemporaryDirectory(prefix='positional-controls-') as td:
             assert (row['reference']['status']==0)==(row['candidate']['status']==0),row
             if row['candidate']['status']==0:
                 assert row['candidate'].get('native')==row['reference'].get('native')==7,row
-                if kind=='custom-AT':assert row['candidate']['metadata']['sections']['.extra']['lma']==0x800000,row
+                if kind=='custom-AT':
+                    assert row['candidate']['metadata']['sections']['.extra']['lma']==0x800000,row
+                    assert bool(row['candidate']['metadata']['relro'])==bool(row['reference']['metadata']['relro'])== (not norelro),row
                 if kind=='no-AT':
                     row['preserves_baseline_bytes']=row['candidate']['metadata']['sha256']==row['baseline']['metadata']['sha256']
                     assert row['preserves_baseline_bytes'],row
