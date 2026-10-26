@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-linker-made = { path = "../bald-script-linker-made" }
 bald-script-pattern-order = { path = "../bald-script-pattern-order" }
 bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }
 bald-script-dot = { path = "../bald-script-dot" }

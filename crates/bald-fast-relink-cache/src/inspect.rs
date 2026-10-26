@@ -1,6 +1,6 @@
-use crate::manifest::FileCheck;
 use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_elf_archive_patch::resize::rejects_ordinary_resize;
+use bald_fast_relink_plan::input::FileCheck;
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_patch::PatchFile;

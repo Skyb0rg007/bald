@@ -2,6 +2,21 @@
 use super::Member;
 use bald_input_cache_format::Loaded;
 
+/// A bounded small-object refusal lets the stat sweep stop before scanning
+/// the remaining inputs. Torn reads can only force a correct full link.
+pub fn rejects_small_resize(loaded: &Loaded<'_>, path: &str, disk: &str, size: u64) -> bool {
+    if loaded.incremental || size > 64 << 10 {
+        return false;
+    }
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(disk)
+        .and_then(|f| f.take((64 << 10) + 1).read_to_end(&mut bytes))
+        .is_ok()
+        && bytes.len() as u64 == size
+        && bald_input_cache_patch::rejects_ordinary_geometry(loaded, path, &bytes)
+}
+
 /// Refuse only placed section growth that the existing ordinary ELF proof
 /// cannot accept. Unknown members/geometry, conversions and thin archives
 /// continue through the normal proof; no acceptance decision is made here.

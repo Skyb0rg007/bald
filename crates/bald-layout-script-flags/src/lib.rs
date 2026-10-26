@@ -13,6 +13,7 @@ pub fn apply(
     section: &mut OutputSection,
     description: &bald_script_sections::OutputSection,
     writes_bytes: bool,
+    lld: bool,
 ) {
     if writes_bytes {
         section.flags |= SHF_ALLOC;
@@ -20,7 +21,9 @@ pub fn apply(
             section.sh_type = SHT_PROGBITS;
         }
     }
-    if let Some(sh_type) = description.sh_type {
+    if let Some(sh_type) = description.sh_type
+        && (lld || section.inputs & 3 == 0)
+    {
         section.sh_type = sh_type;
     }
     if description.readonly {
@@ -33,6 +36,27 @@ pub fn apply(
     if description.noload && section.flags & SHF_ALLOC != 0 {
         section.sh_type = SHT_NOBITS;
     }
+}
+
+/// LLD permits conversion to NOBITS but rejects other conflicting input types.
+pub fn validate_type(
+    section: &OutputSection,
+    description: &bald_script_sections::OutputSection,
+    lld: bool,
+) -> Result<(), String> {
+    if lld
+        && section.inputs & 3 != 0
+        && let Some(wanted) = description.sh_type
+        && wanted != SHT_NOBITS
+        && wanted != section.sh_type
+    {
+        return Err(format!(
+            "linker script: section {} type {wanted:#x} conflicts with input type {:#x}",
+            String::from_utf8_lossy(&section.name),
+            section.sh_type,
+        ));
+    }
+    Ok(())
 }
 
 /// GNU ld clears NOLOAD inputs even when nonallocation keeps PROGBITS.

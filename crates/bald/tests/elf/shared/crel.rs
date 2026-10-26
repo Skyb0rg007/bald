@@ -106,3 +106,54 @@ fn compact_relocations_match_rela_bytes_and_runtime() {
     );
     assert_eq!(run(&exe).status.code(), Some(19));
 }
+
+#[test]
+fn deferred_debug_crel_is_not_an_empty_relocation_table() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let input = t.compile(
+        "deferred.s",
+        ".text\n.globl _start\n_start: mov $42,%edi\nmov $60,%eax\nsyscall\n\
+         .section .debug_refs,\"\",@progbits\n.quad _start\n",
+        &[],
+    );
+    compact_relocations(&input);
+    let valid = t.link_ok(&["--no-fork"]);
+    assert_eq!(run(&valid).status.code(), Some(42));
+
+    let mut bytes = std::fs::read(&input).unwrap();
+    let shoff = u64_at(&bytes, 40) as usize;
+    let shnum = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
+    let header = (0..shnum)
+        .map(|index| shoff + index * 64)
+        .find(|&header| u32_at(&bytes, header + 4) == bald_elf_types::SHT_CREL)
+        .unwrap();
+    let begin = u64_at(&bytes, header + 24) as usize;
+    let len = u64_at(&bytes, header + 32) as usize;
+    let mut encoded = bytes[begin..begin + len].to_vec();
+    encoded.push(0); // Valid record count; complete decoding must reject this tail.
+    let offset = bytes.len() as u64;
+    bytes.extend_from_slice(&encoded);
+    bytes[header + 24..header + 32].copy_from_slice(&offset.to_le_bytes());
+    bytes[header + 32..header + 40].copy_from_slice(&(encoded.len() as u64).to_le_bytes());
+    std::fs::write(&input, bytes).unwrap();
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    for program in [bald_executable(), lld] {
+        for threads in ["--threads=1", "--threads=4"] {
+            let result = Command::new(&program)
+                .env("BALD_CACHE", "0")
+                .args(["--no-fork", threads, "-o"])
+                .arg(t.path("invalid"))
+                .arg(&input)
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(error.contains("invalid CREL relocation table"), "{error}");
+            assert!(error.contains("trailing bytes"), "{error}");
+        }
+    }
+}

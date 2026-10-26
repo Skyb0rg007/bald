@@ -57,7 +57,7 @@ def case(suite, label, script, mode='gnu', route='direct', partial=False, assemb
     script = script if isinstance(script, bytes) else script.encode()
     # A relocatable image also retains empty input .data/.bss at address zero.
     if partial:
-        script = script.replace(b'0x400000', b'0')
+        script = script.replace(b'0x400000', b'0').replace(b'.query : ALIGN(4096)', b'.query 0 :')
     return dict(suite=suite, label=label, script=script,
                 mode=mode, route=route, partial=partial, assembly=assembly)
 
@@ -133,6 +133,8 @@ def attributes():
             script = row['script']
             if edge == 'sole':
                 script = script.replace('fallback (a)', 'fallback')
+                at = script.rfind('}')
+                script = script[:at] + '/DISCARD/ : { *(.data .bss) } ' + script[at:]
             elif edge == 'overflow':
                 script = script.replace('LENGTH = 0x10000', 'LENGTH = 0', 1)
             else:
@@ -146,6 +148,19 @@ def attributes():
             for token in tokens + tokens[3:4]:
                 script = f'MEMORY {{ ram ({token}) : ORIGIN = 0x400000, LENGTH = 0x10000 }} SECTIONS {{ .text : {{ *(.text) }} >ram }}'
                 yield case('attributes', 'token-' + repr(token), script, mode, route)
+
+
+    # A fixed VMA does not exempt LLD from MEMORY eligibility. GNU preserves
+    # its fixed-address bypass. Discard unused empty input sections here.
+    for mode in ['gnu', 'lld']:
+        for attrs in ['', '()', '(!)', '(!!)', '(a)']:
+            for fixed in [False, True]:
+                for explicit in [False, True]:
+                    script = (f'MEMORY {{ RAM {attrs} : ORIGIN = 0x400000, LENGTH = 0x10000 }} '
+                              'SECTIONS { .text ' + ('0x400000 ' if fixed else '') +
+                              ': { *(.text) } ' + ('>RAM ' if explicit else '') +
+                              '/DISCARD/ : { *(.data .bss) } }')
+                    yield case('attributes', f'eligibility-{attrs}-{fixed}-{explicit}', script, mode)
 
 
 def main():
@@ -195,7 +210,8 @@ def main():
                     if actor != 'retained':
                         image.unlink(missing_ok=True)
                     previous = image.read_bytes() if image.exists() else None
-                    command = [linker] + (['-r'] if item['partial'] else []) + ['-T', 'layout.ld', 'entry.o', '-o', image]
+                    limits = ['--no-fork', '--threads=1'] if actor != 'reference' else (['--threads=1'] if item['mode'] == 'lld' else [])
+                    command = [linker] + limits + (['-r'] if item['partial'] else []) + ['-T', 'layout.ld', 'entry.o', '-o', image]
                     linked = run(command, work)
                     linked['previous_sha256'] = digest(previous) if previous is not None else None
                     linked['output_exists'] = image.exists()

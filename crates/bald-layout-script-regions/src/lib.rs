@@ -82,3 +82,25 @@ pub fn missing(section: &[u8]) -> Result<()> {
         String::from_utf8_lossy(section)
     )))
 }
+
+/// The first MEMORY filter matching an allocated or memory-eligible output.
+pub fn implicit_region(
+    script: &bald_script_sections::Sections,
+    regions: &[bald_layout_script_state::Region],
+    output: &bald_layout_merge_types::OutputSection,
+    memory_eligible: bool,
+) -> anyhow::Result<Option<usize>> {
+    use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
+    if regions.is_empty() || output.flags & SHF_ALLOC == 0 && !memory_eligible {
+        return Ok(None);
+    }
+    let Some(name) = script.implicit_region(
+        output.flags & SHF_WRITE != 0,
+        output.flags & SHF_ALLOC != 0,
+        output.flags & SHF_EXECINSTR != 0,
+        output.sh_type != SHT_NOBITS,
+    ) else {
+        return Ok(None);
+    };
+    bald_layout_script_state::region_index(script, regions, name).map(Some)
+}

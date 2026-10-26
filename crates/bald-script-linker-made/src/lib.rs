@@ -1,0 +1,81 @@
+const SHF_WRITE: u64 = 1;
+const SHF_ALLOC: u64 = 2;
+const SHF_EXECINSTR: u64 = 4;
+
+/// Linker-generated inputs in GNU ld's internal input order, with their flags.
+/// Script patterns claim these like ordinary inputs.
+pub const LINKER_MADE: &[(&[u8], u64)] = &[
+    (b".riscv.attributes", 0),
+    (b".ARM.attributes", 0),
+    (b".gnu.attributes", 0),
+    (b".interp", SHF_ALLOC),
+    (b".note.gnu.property", SHF_ALLOC),
+    (b".note.gnu.build-id", SHF_ALLOC),
+    (b".note.package", SHF_ALLOC),
+    (b".note.android.memtag", SHF_ALLOC),
+    (b".hash", SHF_ALLOC),
+    (b".gnu.hash", SHF_ALLOC),
+    (b".dynsym", SHF_ALLOC),
+    (b".dynstr", SHF_ALLOC),
+    (b".gnu.version", SHF_ALLOC),
+    (b".gnu.version_d", SHF_ALLOC),
+    (b".gnu.version_r", SHF_ALLOC),
+    (b".rela.dyn", SHF_ALLOC),
+    (b".rel.dyn", SHF_ALLOC),
+    (b".relr.dyn", SHF_ALLOC),
+    (b".rela.plt", SHF_ALLOC),
+    (b".rel.plt", SHF_ALLOC),
+    // A static image's IRELATIVE records, which ld's scripts place inside
+    // `.rela.plt` (or `.rela.dyn`) between `__rela_iplt_start`/`end`.
+    (b".rela.iplt", SHF_ALLOC),
+    (b".rel.iplt", SHF_ALLOC),
+    (b".plt", SHF_ALLOC | SHF_EXECINSTR),
+    (b".iplt", SHF_ALLOC | SHF_EXECINSTR),
+    // ppc64's PLT code; its `.plt` is the slot table.
+    (b".glink", SHF_ALLOC | SHF_EXECINSTR),
+    (b".eh_frame_hdr", SHF_ALLOC),
+    (b".eh_frame", SHF_ALLOC),
+    (b".dynamic", SHF_ALLOC | SHF_WRITE),
+    (b".got", SHF_ALLOC | SHF_WRITE),
+    (b".got.plt", SHF_ALLOC | SHF_WRITE),
+    (b".igot", SHF_ALLOC | SHF_WRITE),
+    (b".igot.plt", SHF_ALLOC | SHF_WRITE),
+];
+
+pub fn default_input(name: &[u8]) -> bool {
+    bald_script_decls::default_script_section(name)
+        || [
+            b".text.".as_slice(),
+            b".data.",
+            b".bss.",
+            b".rodata.",
+            b".tdata.",
+            b".tbss.",
+            b".data.rel.ro.",
+            b".gnu.linkonce.t.",
+            b".gnu.linkonce.d.",
+            b".gnu.linkonce.b.",
+            b".gnu.linkonce.r.",
+            b".gnu.linkonce.td.",
+            b".gnu.linkonce.tb.",
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+/// Initial location counter for explicit or default-augmenting script walks.
+pub fn starting_dot(
+    assign: bool,
+    base: u64,
+    headers: u64,
+    default_precedes: bool,
+    no_regions: bool,
+) -> Option<u64> {
+    if !assign {
+        Some(base)
+    } else if default_precedes {
+        base.checked_add(if no_regions { headers } else { 0 })
+    } else {
+        Some(0)
+    }
+}

@@ -164,6 +164,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--build-id" => {
             state.elf_layout.build_id = Some(BuildId::Hash(20));
             state.elf_layout.build_id_ignored = false;
+            state.elf_layout.build_id_error = None;
         }
         "--warn-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Warn,
         "--error-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Fail,
