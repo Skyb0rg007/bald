@@ -605,9 +605,9 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
     section: &mut A::Section<'a>,
     out: &mut Demands,
 ) -> Result<()> {
-    let mut index = 0;
+    let (mut decoded, mut index) = (std::mem::MaybeUninit::uninit(), 0);
     while index < relas.len() {
-        let rela = &relas.at(index);
+        let rela = relas.at_with_scratch(index, &mut decoded);
         let Some(class) = arch.classify(cx, rela, alloc)? else {
             index += 1;
             continue;
