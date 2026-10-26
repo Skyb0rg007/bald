@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-placement = { path = "../bald-layout-placement" }
+bald-script-expr = { path = "../bald-script-expr" }
 bald-script-sections = { path = "../bald-script-sections" }
 rustc-hash.workspace = true
 bald-script-early = { path = "../bald-script-early" }
@@ -40,6 +41,7 @@ bald-performance-policy = { path = "../bald-performance-policy" }
 bald-timing = { path = "../bald-timing" }
 
 [dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }
 
 [lints]
 workspace = true

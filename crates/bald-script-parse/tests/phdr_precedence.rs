@@ -41,7 +41,7 @@ fn repeated_permissions_keep_first_gnu_and_last_lld() {
 
 #[test]
 fn discarded_permissions_preserve_frontend_diagnostics() {
-    for text in ["FLAGS(missing) FLAGS(5)"] {
+    for text in ["FLAGS(missing) FLAGS(5)", "FLAGS(1 / missing) FLAGS(5)"] {
         let env = ConstEnv {
             lld: true,
             max_page_size: 4096,

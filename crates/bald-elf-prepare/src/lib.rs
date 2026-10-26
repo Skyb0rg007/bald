@@ -5,6 +5,7 @@ pub mod capacity;
 mod early;
 mod positions;
 mod registers;
+mod script_roots;
 
 use anyhow::{Result, bail};
 use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind};
@@ -489,7 +490,11 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bo
     let aliases = args.elf.dynamic.defsym_aliases.iter();
     roots.extend(aliases.map(|(_, target)| target.as_str().into()));
     if let Some(script) = script {
-        let reads = script.value_refs();
+        let reads = if script.phdrs().is_empty() {
+            script.value_refs()
+        } else {
+            script_roots::value_refs(script)
+        };
         if reads.is_empty() {
             return (roots, entry_root);
         }
