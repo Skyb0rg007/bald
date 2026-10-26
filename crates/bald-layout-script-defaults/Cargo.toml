@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-early = { path = "../bald-script-early" }
+rustc-hash.workspace = true
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
@@ -16,6 +18,7 @@ bald-script-expr = { path = "../bald-script-expr" }
 bald-script-sections = { path = "../bald-script-sections" }
 
 [dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 
 [lints]

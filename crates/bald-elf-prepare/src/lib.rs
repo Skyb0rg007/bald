@@ -3,6 +3,7 @@
 
 mod early;
 mod positions;
+mod provide;
 mod registers;
 
 use anyhow::{Result, bail};
@@ -65,6 +66,13 @@ pub fn prepare_link_expanded<'link>(
         })
         .collect();
 
+    let mut provides = args
+        .elf
+        .script
+        .cli_script_order
+        .as_ref()
+        .map(|order| order.gnu_provides.clone())
+        .unwrap_or_default();
     let (extract_only, entry_root) = extraction_roots(args);
     let mut raw = raw;
     let mut dependent_libraries = bald_elf_driver_inputs::DependentLibraries::default();
@@ -101,7 +109,8 @@ pub fn prepare_link_expanded<'link>(
     if args.elf.linking.fat_lto_objects {
         lto::fat::extract(input_context.storage(), &mut raw)?;
     }
-    let original_positions = positions::capture(&raw, &definitions);
+    let original_positions =
+        positions::capture(&raw, !definitions.is_empty() || !provides.is_empty());
     let lto::RunOutput {
         raw_inputs: raw,
         plugin: lto,
@@ -246,7 +255,10 @@ pub fn prepare_link_expanded<'link>(
         positions::remap(
             &original,
             &raw,
-            &mut definitions,
+            definitions
+                .iter_mut()
+                .map(|definition| &mut definition.1)
+                .chain(provides.iter_mut().map(|provide| &mut provide.position)),
             (lto_objects.start, lto_objects.count),
         );
     }
@@ -322,7 +334,13 @@ pub fn prepare_link_expanded<'link>(
             lto,
             layout_prepopulate,
         )?;
-        early::record(args, &mut prepared, &definitions);
+        early::record(
+            input_context.storage(),
+            args,
+            &mut prepared,
+            &definitions,
+            &provides,
+        );
         return secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
             .and_then(|prepared| resume_output_preparation(prepared, args));
     }
@@ -340,7 +358,13 @@ pub fn prepare_link_expanded<'link>(
         excluded_lto_symbols,
         layout_prepopulate,
     )?;
-    early::record(args, &mut prepared, &definitions);
+    early::record(
+        input_context.storage(),
+        args,
+        &mut prepared,
+        &definitions,
+        &provides,
+    );
     secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
         .and_then(|prepared| resume_output_preparation(prepared, args))
 }

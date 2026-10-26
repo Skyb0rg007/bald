@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-expansion-group = { path = "../bald-input-expansion-group" }
 bald-input-binary-object = { path = "../bald-input-binary-object" }
 bald-script-text = { path = "../bald-script-text" }
 bald-input-script = { path = "../bald-input-script" }
@@ -26,7 +27,6 @@ bald-input-scan = { path = "../bald-input-scan" }
 bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
-bald-input-dedup = { path = "../bald-input-dedup" }
 bald-input-rank = { path = "../bald-input-rank" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

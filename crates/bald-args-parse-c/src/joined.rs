@@ -270,6 +270,9 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
     } else {
         state.input.inputs.len()
     };
+    if state.common.lld {
+        bald_args_defsym_order::implicit::before_script(state.elf_dynamic);
+    }
     apply_linker_script(
         path,
         LinkerScriptState {
@@ -279,6 +282,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             ),
             default_max_page_size: 0x1000,
             lld: state.common.lld,
+            cli_script_order: &mut state.elf_dynamic.cli_script_order,
             sections: &mut state.script.script_sections,
             insert_text: &mut state.script.insert_text,
             entry: &mut state.script.script_entry,
@@ -328,14 +332,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
     {
         state.script.script_position = Some(state.input.inputs.len());
     }
-    // `-dT` is read once the command line is: after every `--defsym`.
-    let dynamic = &mut *state.elf_dynamic;
-    let counts = [
-        dynamic.defsyms.len(),
-        dynamic.defsym_aliases.len(),
-        dynamic.defsym_exprs.len(),
-    ];
-    dynamic.defsyms_before_script = Some(if default { [usize::MAX; 3] } else { counts });
+    bald_args_defsym_order::implicit::record_script_counts(state.elf_dynamic, default);
     Ok(())
 }
 

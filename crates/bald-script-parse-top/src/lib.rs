@@ -65,7 +65,12 @@ impl<'a> TopParser for Parser<'a> {
                     self.st.entry = Some(self.symbol_name()?);
                     self.expect(")")?;
                 }
-                "INPUT" => self.file_group(&mut acc.script.inputs, false)?,
+                "INPUT" => {
+                    self.file_group(&mut acc.script.inputs, false)?;
+                    acc.script
+                        .input_command_ends
+                        .resize(acc.script.inputs.len(), acc.commands.len());
+                }
                 "GROUP" => {
                     let inputs = &mut acc.script.inputs;
                     let group = inputs.iter().map(|input| input.group).max().unwrap_or(0);
@@ -74,6 +79,9 @@ impl<'a> TopParser for Parser<'a> {
                     inputs[start..]
                         .iter_mut()
                         .for_each(|input| input.group = group + 1);
+                    acc.script
+                        .input_command_ends
+                        .resize(acc.script.inputs.len(), acc.commands.len());
                 }
                 "SEARCH_DIR" => {
                     self.expect("(")?;
@@ -182,6 +190,7 @@ impl<'a> TopParser for Parser<'a> {
             .into());
         }
         let text = load(path)?;
+        let first = acc.script.inputs.len();
         self.st.include_depth += 1;
         let mut sub = Parser {
             src: &text,
@@ -201,6 +210,12 @@ impl<'a> TopParser for Parser<'a> {
                     .at_if_missing(sub.pos)
                     .context(format_args!("in {}", path.display()))
             });
+        let source = std::sync::Arc::<std::path::Path>::from(path);
+        for input in &mut acc.script.inputs[first..] {
+            if input.include.is_none() {
+                input.include = Some(source.clone());
+            }
+        }
         self.st.include_depth -= 1;
         result
     }
@@ -277,6 +292,7 @@ impl<'a> TopParser for Parser<'a> {
             self.st.unsupported_target_used |= self.st.unsupported_target;
             out.push(ScriptInput {
                 path: w,
+                include: None,
                 as_needed,
                 group: 0,
                 binary: self.st.binary_inputs,

@@ -273,6 +273,10 @@ fn detect_inner<'input>(
             InputKind::Lib(_) => continue,
             InputKind::File(path) => Path::new(path.as_ref()),
             InputKind::NativeFile(path) => path,
+            // A literal registration can share a preceding positional INPUT.
+            // Its guessed path is not an input until ELF registration binds it.
+            InputKind::ScriptFile(file) if file.producer => continue,
+            InputKind::ScriptFile(file) => &file.path,
         };
         if is_module_definition_input(pe_definitions, path) {
             saw_module_definition = true;
@@ -324,6 +328,39 @@ fn detect_inner<'input>(
             conclusive => return conclusive,
         };
     }
+    // Without a positional script that could supply the registration, a
+    // producer-only link can still use its present object's architecture.
+    // Missing producers stay deferred to the ELF registration walk.
+    if first_unknown.is_none()
+        && !saw_module_definition
+        && inputs
+            .iter()
+            .all(|input| matches!(&input.kind, InputKind::ScriptFile(file) if file.producer))
+    {
+        for input in inputs {
+            let InputKind::ScriptFile(file) = &input.kind else {
+                continue;
+            };
+            if !file.producer || input.binary {
+                continue;
+            }
+            let Ok((header, n)) = read_remapped_header(root, &file.path, remap) else {
+                continue;
+            };
+            if let HeaderEvidence::Recognized(format) = header_evidence(&header[..n]) {
+                *elf_arch = elf_header_arch(&header[..n]);
+                *elf_dense = elf_header_dense(&header[..n]);
+                return Detection::Recognized(format);
+            }
+            if header.starts_with(bald_ar::ARCHIVE_MAGIC) || header.starts_with(bald_ar::THIN_MAGIC)
+            {
+                let found = archive_input_format(root, &file.path, elf_arch, elf_dense, remap, lld);
+                if matches!(found, Detection::Recognized(_)) {
+                    return found;
+                }
+            }
+        }
+    }
     if saw_module_definition {
         Detection::Recognized(InputFormat::Coff)
     } else if let Some(path) = first_bitcode {
@@ -368,6 +405,9 @@ fn read_headers(
     let read = |input: &Input<'_>| match &input.kind {
         InputKind::NativeFile(path) if !input.binary => {
             Some(read_remapped_header(root, path, remap))
+        }
+        InputKind::ScriptFile(file) if !input.binary && !file.producer => {
+            Some(read_remapped_header(root, &file.path, remap))
         }
         InputKind::File(path) if !input.binary => {
             let path = Path::new(path.as_ref());

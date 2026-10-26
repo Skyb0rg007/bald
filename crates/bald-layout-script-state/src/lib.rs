@@ -382,7 +382,12 @@ impl Env for LayoutEnv<'_> {
     fn section_ref(&self, section: &bald_script_expr::SectionRef) -> Option<(u64, u64)> {
         match section {
             bald_script_expr::SectionRef::Undefined => Some((0, 0)),
-            bald_script_expr::SectionRef::Name(name) => self.section(name),
+            bald_script_expr::SectionRef::Name(name) => self
+                .empty
+                .listed
+                .get(name.as_bytes())
+                .map(|&(address, _)| (address, 0))
+                .or_else(|| self.section(name)),
             bald_script_expr::SectionRef::Output(index) => {
                 self.outsecs.get(*index as usize).map(|output| {
                     if output.size != 0 {
@@ -539,10 +544,7 @@ pub struct Replayed {
     pub bases: bald_layout_script_types::BlockBases,
 }
 impl Replayed {
-    /// What the pass's replays produced. `absorbed` is (linker-made section,
-    /// section holding it, offset there): a linker-made section described under
-    /// its own name sits at that offset in itself. Notes and `.eh_frame`'s
-    /// writers honor their pattern positions; slot-table writers require zero.
+    /// Absorbed tuples name (input, host, offset); self-named inputs use their own offset, notes/EH honor positions, slots require zero.
     pub fn collect(
         replay: Vec<ReplayOut>,
         outsecs: &[OutputSection],
@@ -843,8 +845,11 @@ impl PassInputs<'_> {
     #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
         assignment.provide
-            && (self.layout.provided_symbols.is_empty()
-                || !self.layout.provided_symbols.contains(&assignment.id))
+            && !bald_script_early::provide_used(
+                self.layout.early_defined,
+                assignment.id,
+                self.layout.provided_symbols.contains(&assignment.id),
+            )
     }
     pub fn stripped_reference(
         &self,

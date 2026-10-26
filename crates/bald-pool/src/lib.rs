@@ -484,11 +484,15 @@ pub fn sized_elf_builder(
         || PRODUCTION
             .archive_pair_workers(current, bytes, usize::MAX)
             .is_none()
-        || !inputs.iter().any(|input| {
-            matches!(
-                &input.kind, bald_args_common::InputKind::File(path)
-                    if path.ends_with(".a") || path.ends_with(".rlib")
-            )
+        || !inputs.iter().any(|input| match &input.kind {
+            bald_args_common::InputKind::File(path) => {
+                path.ends_with(".a") || path.ends_with(".rlib")
+            }
+            bald_args_common::InputKind::ScriptFile(file) => file
+                .path
+                .to_str()
+                .is_some_and(|path| path.ends_with(".a") || path.ends_with(".rlib")),
+            _ => false,
         })
     {
         return builder;

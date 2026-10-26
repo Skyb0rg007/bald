@@ -187,6 +187,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-errata-types",
  "bald-args-common",
+ "bald-args-defsym-order",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-lto",
@@ -205,8 +206,11 @@ dependencies = [
  "bald-chroot",
  "bald-elf-types",
  "bald-error",
+ "bald-input-script",
  "bald-layout-control",
  "bald-native-argv",
+ "bald-script-expr",
+ "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-wrap",
  "bald-version-script",
@@ -230,11 +234,16 @@ name = "bald-args-defsym-order"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-elf",
  "bald-args-state",
+ "bald-args-values",
+ "bald-input-script",
  "bald-script",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-sections",
+ "bald-script-sort-section",
+ "bald-script-wrap",
  "rustc-hash",
 ]
 
@@ -256,6 +265,7 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf-types",
+ "bald-input-script",
  "bald-layout-control",
  "bald-script-name",
  "bald-script-sections",
@@ -345,6 +355,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-defsym-order",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-macho",
@@ -491,8 +502,12 @@ name = "bald-args-script-files"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-args-values",
  "bald-chroot",
+ "bald-script-sections",
+ "bald-script-text",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -523,6 +538,7 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf-types",
+ "bald-input-script",
  "bald-layout-control",
  "bald-native-argv",
  "bald-script-name",
@@ -551,6 +567,7 @@ dependencies = [
  "bald-args-elf-formats",
  "bald-args-state",
  "bald-elf-types",
+ "bald-input-script",
  "bald-layout-control",
  "getrandom",
 ]
@@ -1778,6 +1795,8 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-materialize",
+ "bald-input-script",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-link-lto",
@@ -1788,8 +1807,10 @@ dependencies = [
  "bald-performance-policy",
  "bald-resolve-extract",
  "bald-resolve-extract-demand",
+ "bald-resolve-types",
  "bald-script-early",
  "bald-script-name",
+ "bald-script-sections",
  "bald-timing",
  "rustc-hash",
 ]
@@ -2449,8 +2470,8 @@ dependencies = [
  "bald-input-binary-object",
  "bald-input-cache-format",
  "bald-input-cache-state",
- "bald-input-dedup",
  "bald-input-elf32",
+ "bald-input-expansion-group",
  "bald-input-libsearch",
  "bald-input-load",
  "bald-input-name",
@@ -2745,6 +2766,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-expansion-group"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-input-dedup",
+ "bald-input-libsearch",
+ "bald-input-load",
+ "bald-input-rank",
+ "bald-input-script",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-script-expr",
+]
+
+[[package]]
 name = "bald-input-fingerprint"
 version = "1.0.0"
 dependencies = [
@@ -2811,6 +2848,7 @@ name = "bald-input-load"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-chroot",
  "bald-env",
  "bald-execution",
@@ -3017,6 +3055,7 @@ name = "bald-input-script"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-error",
  "bald-memory-advice",
  "bald-script",
@@ -4330,8 +4369,11 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-script-state",
  "bald-layout-script-types",
+ "bald-script-early",
  "bald-script-expr",
+ "bald-script-parse",
  "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -4609,6 +4651,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-body-index",
+ "bald-layout-script-defaults",
  "bald-layout-script-early",
  "bald-layout-script-order",
  "bald-layout-script-output",
@@ -4617,6 +4660,7 @@ dependencies = [
  "bald-layout-script-segments",
  "bald-layout-script-state",
  "bald-layout-script-types",
+ "bald-script-early",
  "bald-script-eval-reuse",
  "bald-script-expr",
  "bald-script-parse",

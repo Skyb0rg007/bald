@@ -12,18 +12,15 @@ fn identity(input: &RawInput<'_>) -> Identity {
     }
 }
 
-pub(super) fn capture(
-    inputs: &[RawInput<'_>],
-    definitions: &[(Vec<u8>, usize, bool)],
-) -> Option<Vec<Identity>> {
-    (!definitions.is_empty() && inputs.iter().any(|input| matches!(input, RawInput::Lto(_))))
+pub(super) fn capture(inputs: &[RawInput<'_>], enabled: bool) -> Option<Vec<Identity>> {
+    (enabled && inputs.iter().any(|input| matches!(input, RawInput::Lto(_))))
         .then(|| inputs.iter().map(identity).collect())
 }
 
-pub(super) fn remap(
+pub(super) fn remap<'a>(
     original: &[Identity],
     inputs: &[RawInput<'_>],
-    definitions: &mut [(Vec<u8>, usize, bool)],
+    positions: impl IntoIterator<Item = &'a mut usize>,
     generated: (usize, usize),
 ) {
     let indices: HashMap<_, _> = inputs
@@ -41,7 +38,7 @@ pub(super) fn remap(
             }
         });
     }
-    for (_, position, _) in definitions {
+    for position in positions {
         *position = boundaries.get(*position).copied().unwrap_or(inputs.len());
     }
 }

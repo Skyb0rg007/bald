@@ -22,6 +22,16 @@ pub fn repeated_members_positioned(
     if object_bytes < 256 << 20 {
         return 0;
     }
+    if !positions.is_sorted() {
+        let mut order: Vec<_> = positions.iter().copied().enumerate().collect();
+        order.sort_unstable_by_key(|&(_, position)| position);
+        let mut sorted: Vec<_> = order.iter().map(|&(_, position)| position).collect();
+        let removed = dedup_members(units, &mut sorted);
+        for ((index, _), position) in order.into_iter().zip(sorted) {
+            positions[index] = position;
+        }
+        return removed;
+    }
     dedup_members(units, positions)
 }
 

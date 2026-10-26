@@ -1,0 +1,25 @@
+[package]
+name = "bald-input-expansion-group"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-common = { path = "../bald-args-common" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-rank = { path = "../bald-input-rank" }
+bald-input-script = { path = "../bald-input-script" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-libsearch = { path = "../bald-input-libsearch" }
+bald-input-dedup = { path = "../bald-input-dedup" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+bald-script-expr = { path = "../bald-script-expr" }

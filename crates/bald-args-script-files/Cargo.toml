@@ -8,6 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-common = { path = "../bald-args-common" }
+bald-script-sections = { path = "../bald-script-sections" }
+bald-script-text = { path = "../bald-script-text" }
+rustc-hash.workspace = true
 anyhow.workspace = true
 bald-chroot = { path = "../bald-chroot" }
 bald-args-values = { path = "../bald-args-values" }

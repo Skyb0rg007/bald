@@ -3,11 +3,27 @@
 use bald_input_origin::Source;
 use bald_symbol_pattern::{Pattern, character_class_len};
 
-#[derive(Clone, Debug)]
+type RegisteredPattern = (FilePattern, std::sync::Arc<[(usize, usize)]>);
+
+#[derive(Clone)]
 pub enum FilePattern {
     Name(Pattern),
     Archive(Box<(Pattern, Pattern)>),
     Scoped(Box<(FilePattern, ScopedExclusions)>),
+    Registered(Box<RegisteredPattern>),
+}
+// Registration addresses are invocation-local accelerators. Debug-based stable
+// proofs describe the logical pattern; script/argv/dependency proofs guard its
+// current registration graph.
+impl std::fmt::Debug for FilePattern {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Name(pattern) => f.debug_tuple("Name").field(pattern).finish(),
+            Self::Archive(patterns) => f.debug_tuple("Archive").field(patterns).finish(),
+            Self::Scoped(scoped) => f.debug_tuple("Scoped").field(scoped).finish(),
+            Self::Registered(registered) => std::fmt::Debug::fmt(&registered.0, f),
+        }
+    }
 }
 
 impl FilePattern {
@@ -57,6 +73,7 @@ impl FilePattern {
     pub fn is_any(&self) -> bool {
         match self {
             Self::Scoped(scoped) => scoped.0.is_any(),
+            Self::Registered(_) => false,
             _ => matches!(self, Self::Name(Pattern::Any)),
         }
     }
@@ -65,6 +82,7 @@ impl FilePattern {
         match self {
             Self::Name(Pattern::Exact(name)) => Some(name),
             Self::Scoped(scoped) => scoped.0.named_file(),
+            Self::Registered(registered) => registered.0.named_file(),
             _ => None,
         }
     }
@@ -73,6 +91,7 @@ impl FilePattern {
         match self {
             Self::Name(pattern) => pattern.exact_name(),
             Self::Scoped(scoped) => scoped.0.named_file_bytes(),
+            Self::Registered(registered) => registered.0.named_file_bytes(),
             _ => None,
         }
     }
@@ -82,6 +101,7 @@ impl FilePattern {
                 *pattern = Pattern::exact_bytes(path)
             }
             Self::Scoped(scoped) => scoped.0.rename_named_file_bytes(path),
+            Self::Registered(registered) => registered.0.rename_named_file_bytes(path),
             _ => {}
         }
     }
@@ -90,6 +110,7 @@ impl FilePattern {
         match self {
             Self::Name(pattern @ Pattern::Exact(_)) => *pattern = Pattern::Exact(path.to_owned()),
             Self::Scoped(scoped) => scoped.0.rename_named_file(path),
+            Self::Registered(registered) => registered.0.rename_named_file(path),
             _ => {}
         }
     }
@@ -112,6 +133,20 @@ impl FilePattern {
         }
     }
 
+    /// Bind a GNU literal selector to exact registrations after all scripts
+    /// supply their inputs. Shared immutable identities keep repeated specs
+    /// cheap and distinguish aliases without touching hot source records.
+    pub fn bind_registration(&mut self, sources: std::sync::Arc<[(usize, usize)]>) {
+        if let Self::Scoped(scoped) = self {
+            scoped.0.bind_registration(sources);
+        } else if let Self::Registered(registered) = self {
+            registered.1 = sources;
+        } else {
+            let pattern = std::mem::replace(self, Self::Name(Pattern::Any));
+            *self = Self::Registered(Box::new((pattern, sources)));
+        }
+    }
+
     #[inline]
     pub fn matches(&self, file: Source<'_>) -> bool {
         if self.is_any() {
@@ -119,6 +154,12 @@ impl FilePattern {
         }
         if let Self::Scoped(scoped) = self {
             return scoped.0.matches(file);
+        }
+        if let Self::Registered(registered) = self {
+            return registered
+                .1
+                .binary_search(&(file.name.as_ptr() as usize, file.name.len()))
+                .is_ok();
         }
         let native = file.origin.native(file.name);
         let (archive, member) = if let Some(native) = &native {
@@ -132,7 +173,7 @@ impl FilePattern {
                 matches_name(pattern, archive)
                     || member.is_some_and(|member| matches_name(pattern, member))
             }
-            Self::Scoped(_) => unreachable!(),
+            Self::Scoped(_) | Self::Registered(_) => unreachable!(),
             // GNU: an empty member half takes every member, and an empty
             // archive half (`:file`) a file in no archive.
             Self::Archive(patterns) => match member {
@@ -232,6 +273,22 @@ const _: () = assert!(std::mem::size_of::<FilePattern>() == std::mem::size_of::<
 #[cfg(test)]
 mod tests {
     use super::FilePattern;
+
+    #[test]
+    fn literal_registration_distinguishes_equal_opened_names() {
+        let first = String::from("./a.o");
+        let alias = first.clone();
+        let mut literal = FilePattern::parse("a.o");
+        let logical = format!("{literal:?}");
+        literal.bind_registration(std::sync::Arc::from([(
+            first.as_ptr() as usize,
+            first.len(),
+        )]));
+        assert!(literal.matches(first.as_str().into()));
+        assert!(!literal.matches(alias.as_str().into()));
+        assert!(FilePattern::parse("./a.o").matches(alias.as_str().into()));
+        assert_eq!(format!("{literal:?}"), logical);
+    }
     use bald_input_origin::Origin;
 
     #[test]

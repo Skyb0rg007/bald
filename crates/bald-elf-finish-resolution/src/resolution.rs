@@ -1,5 +1,6 @@
 use anyhow::Result;
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
+use bald_elf_common_policy::default_bounds;
 use bald_elf_driver_inputs::load_just_symbols;
 use bald_input_types::FileRef;
 use bald_resolve_run as resolve_run;
@@ -187,6 +188,7 @@ pub fn run<'link>(
                     standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),
                 },
             )?;
+            default_bounds(resolve.script, &mut result, resolve.relocatable);
             if result.has_common && !dsos.is_empty() && !resolve.relocatable {
                 bald_resolve_dso_commons::bind(
                     &mut result,

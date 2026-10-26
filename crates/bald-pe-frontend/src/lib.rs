@@ -98,6 +98,7 @@ impl NativeBackend for Backend {
             let name = match &input.kind {
                 bald_args_common::InputKind::File(path) => path.to_string(),
                 bald_args_common::InputKind::NativeFile(path) => path.display().to_string(),
+                bald_args_common::InputKind::ScriptFile(file) => file.path.display().to_string(),
                 bald_args_common::InputKind::Lib(name)
                 | bald_args_common::InputKind::Framework(name) => name.clone(),
             };

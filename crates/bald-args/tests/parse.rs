@@ -58,6 +58,7 @@ fn paths(a: &Args<'_>) -> Vec<String> {
         .map(|i| match &i.kind {
             InputKind::File(p) => format!("F:{p}"),
             InputKind::NativeFile(p) => format!("F:{}", p.display()),
+            InputKind::ScriptFile(p) => format!("F:{}", p.path.display()),
             InputKind::Lib(l) => format!("L:{l}"),
             InputKind::Framework(f) => format!("W:{f}"),
         })

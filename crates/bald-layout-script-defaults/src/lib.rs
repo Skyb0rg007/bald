@@ -1,26 +1,222 @@
-//! Final unconditional symbol assignments from GNU's built-in ELF script.
+//! GNU built-in ELF script cursors and symbol bindings.
+mod owners;
+pub mod provide;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::PassResult;
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 
-/// GNU's default script evaluates these assignments after the input script's
-/// assignments. Preserve earlier values seen by aliases and diagnostics, then
-/// replace only the final value and provenance with the built-in definition.
-pub fn apply(
+/// A built-in cursor keeps its section owner even when alignment moves its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub value: u64,
+    pub owner: Option<OutputSectionId>,
+}
+/// Values observed before appended positional commands and after relaxation.
+pub struct DefaultCursor {
+    pub exec: Binding,
+    pub file: Binding,
+    pub bss: Binding,
+    pub image: Binding,
+    pub tail: Binding,
+    entry: EntryPlan,
+    pub queries: bald_script_early::defaults::Queries,
+}
+#[derive(Default)]
+struct EntryPlan {
+    has_output: bool,
+    commands: Vec<EntryCommand>,
+    owners: Option<owners::BodyOwners>,
+}
+#[derive(Clone, Copy)]
+enum EntryCommand {
+    Leading,
+    Dot,
+    Output { zero: bool, unobserved: bool },
+}
+impl DefaultCursor {
+    fn prepare(&mut self, script: &Sections) {
+        use bald_script_sections::{Command, SecCommand};
+        let mut leading = false;
+        self.entry.has_output = false;
+        self.entry.commands = script
+            .commands
+            .iter()
+            .map(|command| match command {
+                Command::Output(output) => {
+                    self.entry.has_output = true;
+                    EntryCommand::Output {
+                        zero: leading || output.addr.is_some(),
+                        unobserved: output.addr.is_none()
+                            && output
+                                .body
+                                .iter()
+                                .all(|c| matches!(c, SecCommand::Input(_))),
+                    }
+                }
+                Command::Assign(a) if a.is_dot() => {
+                    leading = true;
+                    EntryCommand::Dot
+                }
+                _ => {
+                    leading = true;
+                    EntryCommand::Leading
+                }
+            })
+            .collect();
+    }
+    /// Resolve an empty body's owner without scanning descriptions or outputs.
+    pub fn empty_owner(&self, command: usize, previous: Option<usize>) -> Option<usize> {
+        self.entry
+            .owners
+            .as_ref()
+            .map_or(previous, |owners| owners.owner(command, previous))
+    }
+    /// Enter appended commands using a plan prepared once for the whole pass.
+    pub fn enter(
+        &self,
+        event: bald_layout_script_state::Event,
+        dots: &mut bald_layout_script_state::DotSections,
+        pending: &mut bool,
+    ) -> Option<u64> {
+        if !*pending {
+            return None;
+        }
+        let index = match event {
+            bald_layout_script_state::Event::Command(index)
+            | bald_layout_script_state::Event::Section(_, Some(index)) => index,
+            _ => return None,
+        };
+        if !self.entry.has_output {
+            *pending = false;
+            return Some(0);
+        }
+        dots.previous = self.tail.owner.map(OutputSectionId::index);
+        Some(match self.entry.commands[index] {
+            EntryCommand::Output { zero, unobserved } => {
+                *pending =
+                    unobserved && !matches!(event, bald_layout_script_state::Event::Section(..));
+                if zero { 0 } else { self.tail.value }
+            }
+            EntryCommand::Dot => {
+                *pending = false;
+                0
+            }
+            EntryCommand::Leading => self.image.value,
+        })
+    }
+}
+/// Compute a pass's built-in cursor without extending the shared pass state.
+pub fn for_pass(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &mut [OutputSection],
+    arch: bald_elf_types::Arch,
+) -> Option<DefaultCursor> {
+    if inputs.relocatable || !inputs.layout.sections.default_precedes || inputs.layout.sections.lld
+    {
+        return None;
+    }
+    if matches!(
+        arch,
+        bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+    ) {
+        for output in outputs.iter_mut().filter(|output| {
+            output.name.as_ref() == b".bss"
+                && output.script_index().is_none()
+                && output.size != 0
+                && output.is_nobits()
+                && output.flags & bald_elf_types::SHF_ALLOC != 0
+        }) {
+            if let Some(end) = output
+                .addr
+                .checked_add(output.size)
+                .and_then(|end| end.checked_add(arch.word_size() - 1))
+            {
+                output.size = (end & !(arch.word_size() - 1)) - output.addr;
+            }
+        }
+    }
+    let layout = &inputs.layout;
+    let mut cursor = positional(
+        layout.sections,
+        outputs,
+        layout.order,
+        (arch, layout.page, layout.separate_code),
+    );
+    if let Some(cursor) = cursor.as_mut() {
+        cursor.queries = bald_script_early::defaults::Queries::new(
+            layout.sections,
+            layout.early_defined,
+            |id| layout.provided_symbols.contains(&id),
+        );
+        cursor.entry.owners = owners::BodyOwners::prepare(inputs, outputs);
+    }
+    cursor
+}
+/// Only GNU implicit scripts run after the built-in script.
+pub fn positional(
     script: &Sections,
     outputs: &[OutputSection],
     order: &[OutputSectionId],
-    (arch, page, separate_code): (bald_elf_types::Arch, u64, bool),
-    pass: &mut PassResult,
-) {
-    if !script.default_overrides(b"_end")
-        || ![b"_end".as_slice(), b"_edata", b"__bss_start"]
+    options: (bald_elf_types::Arch, u64, bool),
+) -> Option<DefaultCursor> {
+    (script.default_precedes && !script.lld).then(|| {
+        let mut cursor = cursor(outputs, order, options);
+        if !script.overrides().sections.is_empty() {
+            cursor.tail.value =
+                overridden_tail(script, outputs, (options.0, options.1), cursor.image.value);
+        }
+        cursor.prepare(script);
+        cursor
+    })
+}
+/// Empty default descriptions still evaluate command-line addresses in the
+/// sizing pass. Their final removal must not erase that cursor history.
+fn overridden_tail(
+    script: &Sections,
+    outputs: &[OutputSection],
+    (arch, page): (bald_elf_types::Arch, u64),
+    mut dot: u64,
+) -> u64 {
+    let names = [
+        b".data".as_slice(),
+        b".bss",
+        b".lbss",
+        b".lrodata",
+        b".ldata",
+    ];
+    let names = &names[..if arch == bald_elf_types::Arch::X86_64 {
+        5
+    } else {
+        2
+    }];
+    let present = |name: &[u8]| {
+        outputs
             .iter()
-            .any(|name| pass.symbols.contains_key(*name))
-    {
-        return;
+            .any(|o| o.name.as_ref() == name && o.size != 0 && o.script_index().is_none())
+    };
+    let first = names
+        .iter()
+        .rposition(|name| present(name))
+        .map_or(0, |at| at + 1);
+    for (stage, name) in names.iter().enumerate().skip(first) {
+        if let Some(address) = script.overrides().section(name) {
+            dot = address;
+        } else if stage >= 3 {
+            dot = bald_arithmetic::align_up_pow2(dot, page).wrapping_add(dot & (page - 1));
+        }
+        if matches!(stage, 1 | 2 | 4) {
+            dot = bald_arithmetic::align_up_pow2(dot, arch.word_size());
+        }
     }
+    dot
+}
+/// Replay the allocated default-script tail, including empty large sections.
+pub fn cursor(
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    (arch, page, separate_code): (bald_elf_types::Arch, u64, bool),
+) -> DefaultCursor {
     let builtins: Vec<_> = order
         .iter()
         .copied()
@@ -72,20 +268,116 @@ pub fn apply(
         .iter()
         .copied()
         .rfind(|id| outputs[id.index()].size != 0);
-    for (name, value, owner) in [
-        (b"_end".as_slice(), image_value, image_owner),
-        (b"_edata".as_slice(), file_value, file_owner),
-        (
-            b"__bss_start".as_slice(),
-            bald_arithmetic::align_up_pow2(
+    let mut tail = image_value;
+    if arch == bald_elf_types::Arch::X86_64 {
+        // An empty output's explicit address participates in the early sizing
+        // walk, although relaxation later removes it from the final bounds.
+        let large = builtins.iter().rposition(|id| {
+            matches!(outputs[id.index()].name.as_ref(), b".lrodata" | b".ldata")
+                && outputs[id.index()].size != 0
+        });
+        let remaining = large.map_or(2, |at| {
+            usize::from(outputs[builtins[at].index()].name.as_ref() == b".lrodata")
+        });
+        for _ in 0..remaining {
+            tail = bald_arithmetic::align_up_pow2(tail, page).wrapping_add(tail & (page - 1));
+        }
+    }
+    let exec = builtins.iter().copied().rfind(|id| {
+        outputs[id.index()].flags & bald_elf_types::SHF_EXECINSTR != 0
+            && outputs[id.index()].size != 0
+    });
+    DefaultCursor {
+        entry: EntryPlan::default(),
+        queries: Default::default(),
+        exec: Binding {
+            value: exec.map_or(0, end),
+            owner: exec,
+        },
+        file: Binding {
+            value: file_value,
+            owner: file_owner,
+        },
+        bss: Binding {
+            value: bald_arithmetic::align_up_pow2(
                 file_value,
                 bss.map_or(1, |id| outputs[id.index()].align),
             ),
-            bss.filter(|id| outputs[id.index()].size != 0)
+            owner: bss
+                .filter(|id| outputs[id.index()].size != 0)
                 .or(file_owner),
-        ),
-    ] {
+        },
+        image: Binding {
+            value: image_value,
+            owner: image_owner,
+        },
+        tail: Binding {
+            value: tail,
+            owner: image_owner,
+        },
+    }
+}
+
+/// An unmaterialized duplicate description uses its measured body base, while
+/// its relative symbols retain the surrounding real output section's identity.
+pub fn empty_body(
+    (value, mut section): (u64, SymbolSection),
+    context: &bald_script_expr::SectionRef,
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    previous: Option<usize>,
+) -> (u64, SymbolSection) {
+    use bald_script_expr::SectionRef;
+    if inputs.layout.sections.default_precedes && !inputs.lld {
+        let body = matches!(&section, SymbolSection::BodyDot(reference) | SymbolSection::Section(reference) if reference == context);
+        if body {
+            section = previous.map_or(SymbolSection::Absolute, |index| {
+                SymbolSection::BodyDot(SectionRef::Output(index as u32))
+            });
+        }
+    }
+    (value, section)
+}
+
+/// GNU's default script evaluates these assignments after the input script's
+/// assignments. Preserve earlier values seen by aliases and diagnostics, then
+/// replace only the final value and provenance with the built-in definition.
+pub fn apply(
+    script: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    (arch, page, separate_code): (bald_elf_types::Arch, u64, bool),
+    pass: &mut PassResult,
+    queries: Option<&bald_script_early::defaults::Queries>,
+) {
+    if !script.default_precedes || script.lld {
+        return;
+    }
+    if !bald_script_early::defaults::NAMES
+        .iter()
+        .any(|name| pass.symbols.contains_key(*name))
+    {
+        return;
+    }
+    let fallback;
+    let queries = match queries {
+        Some(queries) => queries,
+        None => {
+            fallback = bald_script_early::defaults::Queries::new(script, None, |_| false);
+            &fallback
+        }
+    };
+    let cursor = cursor(outputs, order, (arch, page, separate_code));
+    for name in bald_script_early::defaults::NAMES {
+        if !pass.symbols.contains_key(name) {
+            continue;
+        }
+        if !script.default_overrides(name)
+            && (queries.explicit(name) || queries.user(name) || queries.input(name))
+        {
+            continue;
+        }
         if let Some(slot) = pass.symbols.get_mut(name) {
+            let Binding { value, owner } = cursor.binding(name, false).expect("default bound");
             *slot = value;
             let section = owner.map_or(SymbolSection::Absolute, |id| {
                 SymbolSection::Section(bald_script_expr::SectionRef::Output(id.index() as u32))

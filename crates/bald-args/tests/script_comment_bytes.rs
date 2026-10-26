@@ -25,6 +25,8 @@ fn ignored_script_bytes_are_accepted_and_hashed_before_decoding() {
                 std::fs::write(&version, b"/*\xff*/ { global: foo; local: *; };").unwrap();
                 std::fs::write(&dynamic, b"#\xc3\n{ foo; };").unwrap();
                 let options = [
+                    "-L",
+                    dir.to_str().unwrap(),
                     "-T",
                     source.to_str().unwrap(),
                     "--version-script",

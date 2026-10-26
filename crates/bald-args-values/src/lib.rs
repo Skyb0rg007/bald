@@ -884,7 +884,6 @@ fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
     }
 }
 
-/// Record one `--defsym` on the state its kind of value belongs to.
 pub fn push_defsym(
     state: &mut bald_args_state::ElfDynamicState,
     text: &str,
@@ -894,6 +893,10 @@ pub fn push_defsym(
 ) -> Result<()> {
     use bald_args_state::DefsymKind;
     let (name, rhs) = parse_defsym_for(text, lld, Some(diagnostics))?;
+    if lld {
+        let number = (state.defsyms.len(), matches!(&rhs, DefsymRhs::Abs(_)));
+        bald_input_script::cli::push(&mut state.cli_script_order, position, text, number);
+    }
     if !lld {
         state
             .extraction_definitions
