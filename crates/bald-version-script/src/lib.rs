@@ -1,9 +1,6 @@
-//! Parsing and matching for GNU ld version scripts (`--version-script`).
-//!
-//! We support the grammar compilers and real libraries actually use: one or
-//! more version nodes, each optionally named, each with `global:` and `local:`
-//! symbol lists, an optional parent version, and `*`/glob wildcard patterns.
-//! `extern "C++" { ... }` blocks match Itanium C++ names after demangling.
+//! GNU/LLD version-script parsing and symbol matching: named/anonymous nodes,
+//! global/local lists, version parents and wildcard patterns. `extern "C++"`
+//! patterns match demangled Itanium names.
 use bald_symbol_pattern::Pattern;
 use bald_version_script_lex::{Tok, tokenize_bytes_for};
 use bstr::{BStr, BString, ByteSlice};
@@ -806,16 +803,10 @@ impl Parser<'_> {
             _ => return Err("expected '{' in version script".into()),
         }
         let mut current_global = true;
-        // GNU permits one global list followed by one local list, or one
-        // unscoped list. LLD permits empty, repeated and reordered scopes.
-        let mut scope = 0;
-        let mut scope_items = 0;
+        let mut scope = bald_version_script_scope::Scope::default();
         loop {
             match self.peek() {
                 Some(Tok::RBrace) => {
-                    if !self.lld && scope >= 2 && scope_items == 0 {
-                        return Err("empty version-script scope".into());
-                    }
                     self.pos += 1;
                     break;
                 }
@@ -828,21 +819,12 @@ impl Parser<'_> {
                                 "syntax error in dynamic list: scope labels are not allowed".into(),
                             );
                         }
-                        let next_scope = if w == "global" { 2 } else { 3 };
-                        if !self.lld
-                            && (scope != 0 && (scope != 2 || next_scope != 3)
-                                || scope != 0 && scope_items == 0)
-                        {
-                            return Err("invalid version-script scope order".into());
-                        }
-                        scope = next_scope;
-                        scope_items = 0;
+                        scope.label(w == "global", self.lld)?;
                         current_global = w == "global";
                         self.pos += 2; // word + colon
                         continue;
                     }
-                    scope = scope.max(1);
-                    scope_items += 1;
+                    scope.item();
                     if w == "extern" && self.toks.get(self.pos + 1) != Some(&Tok::Semi) {
                         self.extern_block(&mut node, current_global)?;
                         continue;
@@ -852,8 +834,7 @@ impl Parser<'_> {
                     self.semicolon()?;
                 }
                 Some(Tok::Literal(w)) => {
-                    scope = scope.max(1);
-                    scope_items += 1;
+                    scope.item();
                     let pattern = bald_version_script_quoted::pattern_bytes(w, self.lld)?;
                     Self::push_pattern(&mut node, current_global, false, pattern);
                     self.pos += 1;
@@ -862,6 +843,7 @@ impl Parser<'_> {
                 _ => return Err("unexpected token in version node body".into()),
             }
         }
+        scope.finish(self.lld)?;
         while !self.dynamic_list {
             match self.peek() {
                 Some(Tok::Word(w)) => node.parents.push(w.clone()),
