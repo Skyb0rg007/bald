@@ -36,14 +36,53 @@ pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 impl State {
     /// Eager consumers (selectors and FILL) create GNU regions during parsing.
     /// Ordinary expressions must leave this until their evaluation phase.
+    #[inline(always)]
     pub fn reference_region(&mut self, name: &bald_script_name::Name) {
-        if self.lld
-            || self.fill_regions.iter().any(|region| region.name == *name)
-            || self.fill_aliases.iter().any(|(alias, _)| alias == name)
+        if self.lld {
+            return;
+        }
+        let index = self.last_region_reference;
+        if let Some(region) = self.fill_regions.get(index) {
+            let next = index + 1;
+            if self
+                .fill_regions
+                .get(next)
+                .is_some_and(|region| region.name == *name)
+            {
+                self.last_region_reference = next;
+                return;
+            }
+            if region.name == *name {
+                return;
+            }
+        } else if self
+            .fill_aliases
+            .get(!index)
+            .is_some_and(|(alias, _)| alias == name)
         {
             return;
         }
+        self.find_region_reference(name);
+    }
+    fn find_region_reference(&mut self, name: &bald_script_name::Name) {
+        if let Some(index) = self
+            .fill_regions
+            .iter()
+            .position(|region| region.name == *name)
+        {
+            self.last_region_reference = index;
+            return;
+        }
+        if let Some(index) = self
+            .fill_aliases
+            .iter()
+            .position(|(alias, _)| alias == name)
+        {
+            self.last_region_reference = !index;
+            return;
+        }
         self.fill_regions.push(MemoryRegion::implicit(name.clone()));
+        self.last_region_reference = self.fill_regions.len() - 1;
         self.has_implicit_regions = true;
         self.lex_warnings
             .push(format!("memory region `{name}` not declared"));
@@ -353,6 +392,8 @@ pub struct State {
     pub default_max_page_size: u64,
     pub fill_regions: Vec<MemoryRegion>,
     pub has_implicit_regions: bool,
+    /// Last region index (or bitwise-not alias index), and a next-region hint.
+    pub last_region_reference: usize,
     /// Linking scripts bind LLD region queries immediately; standalone --defsym
     /// parsing still defers those names to the script environment.
     pub validate_memory_regions: bool,

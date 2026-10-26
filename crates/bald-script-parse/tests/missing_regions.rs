@@ -67,3 +67,15 @@ fn gnu_selectors_create_regions_before_later_aliases_and_redeclarations() {
     assert_eq!(parsed.warnings.len(), 2);
     assert!(bald_script_parse::parse_expression_for("ORIGIN(missing)", true).is_ok());
 }
+
+#[test]
+fn cached_reference_hints_keep_alias_and_region_names_distinct() {
+    let source = "MEMORY { first : ORIGIN = 0x400000, LENGTH = 4096 second : ORIGIN = 0x500000, LENGTH = 4096 } REGION_ALIAS(\"code\", first) REGION_ALIAS(\"data\", second) SECTIONS { .a : { BYTE(1) } >code .b : { BYTE(1) } >code .c : { BYTE(1) } >second .d : { BYTE(1) } >data .e : { BYTE(1) } >first .f : { BYTE(1) } >missing .g : { BYTE(1) } >missing .h : { BYTE(1) } >code }";
+    let parsed = parse_linking_for(source, None, false, false).unwrap();
+    assert_eq!(parsed.warnings.len(), 1);
+    let sections = parsed.sections.unwrap();
+    assert_eq!(sections.regions().len(), 3);
+    assert_eq!(sections.region_of(b"code"), b"first");
+    assert_eq!(sections.region_of(b"data"), b"second");
+    assert_eq!(sections.regions()[2].name.as_bytes(), b"missing");
+}

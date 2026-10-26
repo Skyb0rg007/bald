@@ -99,7 +99,7 @@ fn parse_with_inner(
 ) -> std::result::Result<Script, bald_error::Diagnostic> {
     let mut state = State {
         pages,
-        validate_memory_regions: true,
+        validate_memory_regions: lld,
         default_max_page_size,
         linker_version,
         lld,
