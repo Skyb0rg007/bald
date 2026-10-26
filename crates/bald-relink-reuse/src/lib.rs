@@ -28,6 +28,11 @@ fn hash(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
 }
 
+fn report_line(arguments: std::fmt::Arguments<'_>) {
+    let line = format!("{arguments}\n");
+    eprint!("{line}");
+}
+
 /// All derived namespaces share the running binary's identity. Like the main
 /// input cache, fix it for this process; leave failed observations retryable.
 fn engine_identity() -> Option<[u8; 16]> {
@@ -378,13 +383,13 @@ impl Session {
     }
     pub fn report_phase(&self, phase: &str) {
         if self.warm {
-            eprintln!(
+            report_line(format_args!(
                 "bald: incremental {phase}: reused {} groups, rebuilt {} groups",
                 self.hits.load(Ordering::Relaxed),
                 self.lookups
                     .load(Ordering::Relaxed)
                     .saturating_sub(self.hits.load(Ordering::Relaxed))
-            );
+            ));
         }
     }
     pub fn account_plans(&self, phase: &'static str, hits: usize, rebuilt: usize) {
@@ -403,10 +408,10 @@ impl Session {
             .unwrap_or_else(|e| e.into_inner())
             .iter()
         {
-            eprintln!(
+            report_line(format_args!(
                 "bald: incremental {phase}: reused {hits} groups, rebuilt {} groups",
                 probes.saturating_sub(*hits)
-            );
+            ));
         }
     }
     pub fn report(&self) {
@@ -426,13 +431,13 @@ impl Session {
                 + other.map_or(0, |s| field(s).load(Ordering::Relaxed))
         };
         let hits = sum(|s| &s.hits);
-        eprintln!(
+        report_line(format_args!(
             "bald: incremental replan: reused {} chunks ({} bytes; {} relocated), rebuilt {} chunks; planning dependencies checked",
             hits,
             sum(|s| &s.bytes),
             sum(|s| &s.relocated),
             sum(|s| &s.lookups).saturating_sub(hits)
-        );
+        ));
     }
 }
 

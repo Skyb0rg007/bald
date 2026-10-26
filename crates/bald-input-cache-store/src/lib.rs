@@ -504,11 +504,13 @@ fn try_persist(
     let mut layout = CacheLayout::new(paths_off);
     layout.take(paths_len)?;
     layout.align(align_of::<GsymMeta>())?;
-    // Fingerprint one input at a time; retaining a whole link
-    // worth of fingerprints costs gigabytes.
     let archives = bald_elf_archive_patch::ArchiveInputs::new(&notes, &records);
     let size_relocations = AtomicBool::new(false);
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(16);
     let blobs = parallel_map(
+        threads,
         &records,
         |r| r.data.len(),
         |r| -> std::io::Result<Option<Vec<u8>>> {
@@ -580,6 +582,7 @@ fn try_persist(
         )
     });
     let note_hashes = parallel_map(
+        threads,
         &notes,
         |note| note.data.len(),
         |note| {
@@ -767,15 +770,12 @@ fn try_persist(
 /// every input byte twice; on one thread that took seconds on debug links.
 /// Capped so the child leaves room for a link that starts while it runs.
 fn parallel_map<T: Sync, R: Send>(
+    threads: usize,
     items: &[T],
     weight: impl Fn(&T) -> usize,
     map: impl Fn(&T) -> R + Sync,
 ) -> Vec<R> {
-    const MAX_THREADS: usize = 16;
-    let threads = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(MAX_THREADS)
-        .min(items.len());
+    let threads = threads.min(items.len());
     if threads <= 1 {
         return items.iter().map(map).collect();
     }

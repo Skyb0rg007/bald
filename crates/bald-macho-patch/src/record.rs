@@ -48,14 +48,9 @@ pub fn record_after_link<'link>(
                 }) || bald_input_cache_io::vanished(&path)
             })
         };
-        // The parent may already have returned. Never record a later input
-        // generation or a later output under this link's snapshot.
-        if !unchanged() {
-            let _ = std::fs::remove_file(&snapshot_path);
-            let _ = std::fs::remove_file(&state_path);
-            bald_output_retain::forget(cache);
-            return;
-        }
+        // Build from the bytes read by this link, then check their original
+        // identities before publication. One post-read check covers the
+        // complete snapshot construction interval without a duplicate sweep.
         let original: rustc_hash::FxHashMap<_, _> = notes
             .iter()
             .map(|note| (note.path.as_str(), note.data))

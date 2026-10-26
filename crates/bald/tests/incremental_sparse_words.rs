@@ -1,9 +1,9 @@
-//! Sparse results retain structural reuse without retaining plain section bytes.
+//! Cheap absolute words are rebuilt while structural and patch caches remain usable.
 use bald_test_support_incremental::{checked, compile_asm};
 use std::process::Command;
 
 #[test]
-fn sparse_history_replays_and_body_edits_match_cold_output() {
+fn sparse_history_and_body_edits_match_cold_without_result_publication() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     compile_asm(
@@ -49,25 +49,20 @@ fn sparse_history_replays_and_body_edits_match_cold_output() {
             "{log}"
         );
     }
-    assert!(
-        std::fs::metadata(dir.join("cache.elf-reuse"))
-            .unwrap()
-            .len()
-            < 16 << 10
-    );
-    // Revisit an old structural generation: its compact result must still hit.
+    assert!(!dir.join("cache.elf-reuse").exists());
+    // Revisit an old structural generation without storing trivial work.
     stage(6 << 20, 1);
     let log = link(false);
-    assert!(log.contains("1 relocated"), "{log}");
+    assert!(!log.contains("1 relocated"), "{log}");
     let reused = std::fs::read(dir.join("out")).unwrap();
     link(true);
     assert_eq!(reused, std::fs::read(dir.join("out")).unwrap());
     link(false);
-    // A forced replan may reuse words across edits to unrelated plain bytes.
+    // A forced replan still copies all current plain bytes and applies words.
     stage(6 << 20, 99);
     std::fs::write(dir.join("out"), b"force structural relinking").unwrap();
     let log = link(false);
-    assert!(log.contains("1 relocated"), "{log}");
+    assert!(!log.contains("1 relocated"), "{log}");
     let refreshed = std::fs::read(dir.join("out")).unwrap();
     link(true);
     assert_eq!(refreshed, std::fs::read(dir.join("out")).unwrap());
@@ -98,4 +93,58 @@ fn sparse_history_replays_and_body_edits_match_cold_output() {
     link(true);
     assert_eq!(rebound, std::fs::read(dir.join("out")).unwrap());
     assert_ne!(rebound, patched);
+}
+
+#[test]
+fn cheap_absolute_data_has_a_bounded_cost_route() {
+    for sites in [1, 32, 512, 513] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        compile_asm(
+            dir,
+            "x86_64-linux-gnu",
+            "entry",
+            ".text\n.globl entry\nentry: ret\n",
+        );
+        let link = |cold| {
+            checked(
+                Command::new(env!("CARGO_BIN_EXE_bald"))
+                    .current_dir(dir)
+                    .env("BALD_CACHE", if cold { "0" } else { "cache" })
+                    .args([
+                        "--no-fork",
+                        "--threads=1",
+                        "--build-id=none",
+                        "--stats",
+                        "-e",
+                        "entry",
+                        "entry.o",
+                        "input.o",
+                        "-o",
+                        "out",
+                    ]),
+            )
+        };
+        for generation in 0..2 {
+            compile_asm(
+                dir,
+                "x86_64-linux-gnu",
+                "input",
+                &format!(
+                    ".data\n.rept {sites}\n.quad entry+{generation}\n.endr\n.fill {},1,{}\n",
+                    (6 << 20) + generation * 16,
+                    generation + 3
+                ),
+            );
+            let log = link(false);
+            assert!(
+                !log.contains("patch-link") && !log.contains("null-link"),
+                "{log}"
+            );
+            assert_eq!(dir.join("cache.elf-reuse").exists(), sites > 512);
+            let actual = std::fs::read(dir.join("out")).unwrap();
+            link(true);
+            assert_eq!(actual, std::fs::read(dir.join("out")).unwrap());
+        }
+    }
 }
