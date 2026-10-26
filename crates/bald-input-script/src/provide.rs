@@ -124,6 +124,12 @@ impl Capture {
 
     pub fn pending(&mut self, first: usize, source: &ImplicitScript) {
         let pending = &source.assignments;
+        if pending
+            .iter()
+            .all(|assign| !assign.provide && matches!(assign.expr, bald_script_expr::Expr::Num(_)))
+        {
+            return;
+        }
         let mut refs = Vec::new();
         for assign in pending {
             assign.expr.value_refs(&mut refs);

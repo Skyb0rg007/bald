@@ -11,6 +11,7 @@ use bald_script_expr::Assign;
 use bald_script_sections::{Command, Sections};
 use bald_script_types::{IncludeLoader, Script};
 
+pub mod cli;
 pub mod opening;
 pub mod provide;
 pub mod registration;
@@ -250,17 +251,12 @@ pub struct CliScriptOrder {
 #[derive(Clone)]
 pub enum CliScriptEvent {
     Defsym(String),
+    Absolute(usize),
+    Frozen(Box<Assign>),
     /// End of the commands accumulated by an explicit script.
     Script(usize),
     /// Commands replayed around INPUTs when the explicit script stays one input.
     DeferredScript(usize),
-}
-
-impl CliScriptOrder {
-    pub fn defsym(&mut self, position: usize, text: &str) {
-        self.events
-            .push((position, CliScriptEvent::Defsym(text.to_owned())));
-    }
 }
 
 /// Lexical command slices around nested INPUT files, independent of unit scan
@@ -380,7 +376,9 @@ pub fn record_explicit(
         .rev()
         .find_map(|(_, event)| match event {
             CliScriptEvent::Script(end) | CliScriptEvent::DeferredScript(end) => Some(*end),
-            CliScriptEvent::Defsym(_) => None,
+            CliScriptEvent::Defsym(_) | CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) => {
+                None
+            }
         })
         .unwrap_or(0);
     if deferred && !boundaries.is_empty() {

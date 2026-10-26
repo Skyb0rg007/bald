@@ -23,19 +23,76 @@ pub fn record_script_counts(state: &mut ElfDynamicState, default: bool) {
     });
 }
 
+/// Explicit script events must follow all preceding numeric CLI definitions.
+pub fn before_script(state: &mut ElfDynamicState) {
+    bald_input_script::cli::start(&mut state.cli_script_order, state.defsyms.len());
+}
+
 pub fn snapshot(sections: &Option<Sections>, state: &mut ElfDynamicState) {
+    let freeze = sections.is_some() || !state.defsym_order.is_empty();
     let Some(order) = &mut state.cli_script_order else {
         return;
     };
-    if order
-        .events
-        .iter()
-        .any(|(_, event)| matches!(event, CliScriptEvent::Defsym(_)))
-    {
+    let mut definitions = false;
+    for (_, event) in &mut order.events {
+        match event {
+            CliScriptEvent::Absolute(index) => {
+                definitions = true;
+                if freeze {
+                    let (name, value) = &state.defsyms[*index];
+                    *event = CliScriptEvent::Frozen(Box::new(Assign {
+                        id: AssignId::from_u32(0),
+                        name: name.clone().into(),
+                        expr: Expr::Num(*value),
+                        provide: false,
+                        hidden: false,
+                    }));
+                }
+            }
+            CliScriptEvent::Defsym(_) | CliScriptEvent::Frozen(_) => definitions = true,
+            CliScriptEvent::Script(_) | CliScriptEvent::DeferredScript(_) => {}
+        }
+    }
+    if definitions {
         order.original_sections.clone_from(sections);
     } else {
         state.cli_script_order = None;
     }
+}
+
+// A single late numeric write is redundant when the script defines that
+// identical absolute value before any expression can observe it, and leaves it.
+fn unchanged_numeric(
+    order: &bald_input_script::CliScriptOrder,
+    numbers: &[(String, u64)],
+    scripts: &[ImplicitScript],
+) -> bool {
+    let ([(position, CliScriptEvent::Absolute(index))], [script]) =
+        (order.events.as_slice(), scripts)
+    else {
+        return false;
+    };
+    if order.original_sections.is_some()
+        || script.sections.is_some()
+        || script.command_fragment.is_some()
+        || script.applied_fragment
+        || *position <= script.position
+    {
+        return false;
+    }
+    let Some((name, value)) = numbers.get(*index) else {
+        return false;
+    };
+    let Some(first) = script.assignments.first() else {
+        return false;
+    };
+    !first.provide
+        && !first.hidden
+        && first.name.as_bytes() == name.as_bytes()
+        && matches!(first.expr, Expr::Num(n) if n == *value)
+        && script.assignments[1..]
+            .iter()
+            .all(|assign| assign.name.as_bytes() != name.as_bytes())
 }
 
 pub struct OrderedCommands {
@@ -58,16 +115,28 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     {
         return Ok(None);
     }
+    if elf.script.cli_script_order.is_none()
+        && elf.linking.ld_lld
+        && !elf.dynamic.defsyms.is_empty()
+        && scripts
+            .iter()
+            .any(|script| !script.assignments.is_empty() || script.sections.is_some())
+    {
+        bald_input_script::cli::start(&mut elf.script.cli_script_order, elf.dynamic.defsyms.len());
+    }
     let Some(mut order) = elf.script.cli_script_order.take() else {
         return Ok(None);
     };
+    if unchanged_numeric(&order, &elf.dynamic.defsyms, scripts) {
+        return Ok(None);
+    }
     if !scripts
         .iter()
         .any(|s| !s.assignments.is_empty() || s.sections.is_some() || s.command_fragment.is_some())
     {
         return Ok(None);
     }
-    elf.dynamic.defsyms.clear();
+    let numbers = std::mem::take(&mut elf.dynamic.defsyms);
     elf.dynamic.defsym_aliases.clear();
     elf.script.defsyms_only = false;
     if let (Some(original), Some(finalized)) =
@@ -105,7 +174,8 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
                 deferred.insert(*position, command_start..*end);
                 command_start = *end;
             }
-            CliScriptEvent::Defsym(_) => {}
+            CliScriptEvent::Defsym(_) | CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) => {
+            }
         }
     }
     let mut events = order.events.into_iter().peekable();
@@ -121,7 +191,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
             .is_some_and(|(position, _)| *position <= script.position)
         {
             let (_, event) = events.next().unwrap();
-            ordered.event(event, original, &mut start, source.is_none())?;
+            ordered.event(event, original, &numbers, &mut start, source.is_none())?;
         }
         if let Some((start, commands)) = &script.command_fragment {
             if script.applied_fragment {
@@ -144,7 +214,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         }
     }
     for (_, event) in events {
-        ordered.event(event, original, &mut start, source.is_none())?;
+        ordered.event(event, original, &numbers, &mut start, source.is_none())?;
     }
     ordered.extend(&original[start..], source.is_none(), start);
     Ok(Some(ordered))
@@ -167,6 +237,7 @@ impl OrderedCommands {
         &mut self,
         event: CliScriptEvent,
         original: &[Command],
+        numbers: &[(String, u64)],
         start: &mut usize,
         source: bool,
     ) -> Result<()> {
@@ -176,6 +247,17 @@ impl OrderedCommands {
                 *start = end;
             }
             CliScriptEvent::DeferredScript(end) => *start = end,
+            CliScriptEvent::Absolute(index) => {
+                let (name, value) = &numbers[index];
+                self.commands.push(Command::Assign(Assign {
+                    id: AssignId::from_u32(0),
+                    name: name.clone().into(),
+                    expr: Expr::Num(*value),
+                    provide: false,
+                    hidden: false,
+                }));
+            }
+            CliScriptEvent::Frozen(assign) => self.commands.push(Command::Assign(*assign)),
             CliScriptEvent::Defsym(text) => {
                 let (name, rhs) = bald_args_values::parse_defsym(&text, true)?;
                 let expr = match rhs {

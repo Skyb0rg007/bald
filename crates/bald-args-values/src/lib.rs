@@ -894,8 +894,8 @@ pub fn push_defsym(
     use bald_args_state::DefsymKind;
     let (name, rhs) = parse_defsym_for(text, lld, Some(diagnostics))?;
     if lld {
-        let order = state.cli_script_order.get_or_insert_default();
-        order.defsym(position, text);
+        let number = (state.defsyms.len(), matches!(&rhs, DefsymRhs::Abs(_)));
+        bald_input_script::cli::push(&mut state.cli_script_order, position, text, number);
     }
     if !lld {
         state

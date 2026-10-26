@@ -270,6 +270,9 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
     } else {
         state.input.inputs.len()
     };
+    if state.common.lld {
+        bald_args_defsym_order::implicit::before_script(state.elf_dynamic);
+    }
     apply_linker_script(
         path,
         LinkerScriptState {
