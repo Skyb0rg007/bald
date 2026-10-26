@@ -21,7 +21,7 @@ pub fn valid_gnu_version_bytes(bytes: &[u8]) -> bool {
                 while at + 1 < bytes.len() && &bytes[at..at + 2] != b"*/" {
                     at += 1;
                 }
-                if at + 1 == bytes.len() {
+                if at + 1 >= bytes.len() {
                     return false;
                 }
                 at += 2;
