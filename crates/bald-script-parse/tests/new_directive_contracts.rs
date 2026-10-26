@@ -167,3 +167,60 @@ fn file_lists_preserve_frontend_comma_identities() {
         assert!(parse(source, true).is_ok(), "{source}");
     }
 }
+
+#[test]
+fn quoted_body_keywords_remain_input_names_after_dispatch() {
+    for lld in [false, true] {
+        for keyword in [
+            "KEEP",
+            "PROVIDE",
+            "PROVIDE_HIDDEN",
+            "HIDDEN",
+            "ASSERT",
+            "BYTE",
+            "SHORT",
+            "LONG",
+            "QUAD",
+            "SQUAD",
+            "ASCIZ",
+            "LINKER_VERSION",
+            "FILL",
+            "CONSTRUCTORS",
+            "CREATE_OBJECT_SYMBOLS",
+            "INCLUDE",
+            "",
+        ] {
+            let source = format!(
+                "SECTIONS {{ .text : {{ /* leading */ \"{keyword}\" /* trailing */ (.data) }} }}"
+            );
+            let script = parse(&source, lld).unwrap();
+            let sections = script.sections.unwrap();
+            let Command::Output(output) = &sections.commands[0] else {
+                panic!()
+            };
+            assert_eq!(output.body.len(), 1, "{keyword}");
+            assert!(matches!(&output.body[0], SecCommand::Input(_)), "{keyword}");
+        }
+    }
+}
+
+#[test]
+fn body_include_probe_preserves_quoted_assignments_and_real_includes() {
+    for lld in [false, true] {
+        let load = |path: &std::path::Path| {
+            assert_eq!(path, std::path::Path::new("child.ld"));
+            Ok(b"BYTE(7)".to_vec())
+        };
+        let source =
+            "SECTIONS { .text : { \"INCLUDE\" = 3; INCLUDE /* quoted operand */ \"child.ld\" } }";
+        let script = parse_linking_for(source, Some(&load), false, lld).unwrap();
+        let sections = script.sections.unwrap();
+        let Command::Output(output) = &sections.commands[0] else {
+            panic!()
+        };
+        assert!(
+            matches!(&output.body[0], SecCommand::Assign(assign) if assign.name.as_bytes() == b"INCLUDE")
+        );
+        assert!(matches!(&output.body[1], SecCommand::Data(data) if data.size == 1));
+    }
+}

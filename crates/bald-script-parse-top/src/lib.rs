@@ -719,8 +719,7 @@ fn section_items(
             return Err(format!("unterminated body of section {name}").into());
         }
         let save = p.pos;
-        let quoted = p.peek() == Some(b'"');
-        if !quoted && p.word().is_ok_and(|word| word == "INCLUDE") {
+        if p.unquoted_word_is("INCLUDE") {
             let path = p.file_word()?;
             p.eat(";");
             p.include(
