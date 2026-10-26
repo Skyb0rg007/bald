@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record bounded OUTPUT_FORMAT/OUTPUT_ARCH reference acceptance matrices."""
+"""Record bounded Script target declarations and file-group context acceptance matrices."""
 import argparse
 import hashlib
 import json
@@ -27,7 +27,8 @@ def run(command, cwd):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bald', required=True, type=Path)
-    parser.add_argument('--family', required=True, choices=['format', 'arch'])
+    parser.add_argument('--family', required=True, choices=['format', 'arch', 'group'])
+    parser.add_argument('--build-source', help='Revision used to build the supplied candidate')
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
     bald = args.bald.resolve()
@@ -37,12 +38,19 @@ def main():
              if args.family == 'format' else
              ['i386:x86-64', '"i386:x86-64"', 'i386', 'aarch64', 'totally-unknown',
               'junk-x86-64', '"junk-x86-64"', 'elf64-x86-64'])
+    if args.family == 'group':
+        names = ['AS_NEEDED(extra.o)', 'AS_NEEDED()',
+                 'INPUT(AS_NEEDED(extra.o))', 'GROUP(AS_NEEDED(extra.o))',
+                 'INPUT(extra.o)', '']
     directive = 'OUTPUT_FORMAT' if args.family == 'format' else 'OUTPUT_ARCH'
     assembly = '.global _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n'
     layout = 'ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } }\n'
+    if args.family == 'group':
+        layout = layout.replace('*(.text) } }', '*(.text) } . = ALIGN(0x1000); .data : { *(.data) } }')
     report = {'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
               'family': args.family, 'candidate': str(bald), 'candidate_sha256': digest(bald),
               'assembly': assembly, 'layout': layout, 'tools': {}, 'cases': []}
+    report['build_source'] = args.build_source or report['source']
     with tempfile.TemporaryDirectory(prefix='bald-target-declarations-') as tmp:
         work = Path(tmp)
         (work / 'entry.s').write_text(assembly)
@@ -51,6 +59,9 @@ def main():
                               'version': run([compiler, '--version'], work)}
         report['compile'] = run(['clang', '-c', 'entry.s', '-o', 'entry.o'], work)
         assert report['compile']['status'] == 0, report['compile']
+        (work / 'extra.s').write_text('.data\n.long 0x12345678\n')
+        report['compile_extra'] = run(['clang', '-c', 'extra.s', '-o', 'extra.o'], work)
+        assert report['compile_extra']['status'] == 0
         for personality, reference in references.items():
             driver = work / ('ld' if personality == 'gnu' else 'ld.lld')
             driver.symlink_to(bald)
@@ -58,7 +69,7 @@ def main():
                                             'version': run([reference, '--version'], work)}
             for route in ['direct', 'include']:
                 for name in names:
-                    declaration = f'{directive}({name})\n'
+                    declaration = (name if args.family == 'group' else f'{directive}({name})') + '\n'
                     script = declaration + layout if route == 'direct' else 'INCLUDE decl.ld\n' + layout
                     (work / 'decl.ld').write_text(declaration)
                     (work / 'layout.ld').write_text(script)
