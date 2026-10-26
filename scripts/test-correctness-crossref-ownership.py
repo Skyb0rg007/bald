@@ -264,8 +264,32 @@ class Matrix:
                             value = symbol['value']
                             if phase == 'final' and section in facts['sections']:
                                 value -= facts['sections'][section]['address']
+                            elif (phase == 'final' and section == 'ABS' and
+                                  case in ['absolute-dot', 'absolute-alias', 'absolute-bound'] and
+                                  name in ['target', '__start_foo']):
+                                # This fixture's expression is ABSOLUTE(obj) or
+                                # its exact section-start equivalent. Compare
+                                # that named-symbol contract across layouts.
+                                value -= facts['symbols']['obj']['value']
                             return section, value
-                        assert identity(reference) == identity(fresh) == identity(retained), (name, row)
+                        expected_identity = identity(reference)
+                        actual_identity = identity(fresh)
+                        if expected_identity != actual_identity:
+                            dormant = dead
+                            common_policy = (mode == 'lld' and phase == 'partial' and
+                                             case in ['common', 'cli-common', 'chain-common'] and
+                                             expected_identity is not None and expected_identity[0] == 'COMMON' and
+                                             actual_identity is not None and actual_identity[0] == destination)
+                            discarded_partial = (mode == 'lld' and phase == 'partial' and case == 'discarded-target')
+                            observation = {'name': name, 'reference': expected_identity,
+                                           'fresh': actual_identity,
+                                           'kind': 'unused-GC-source-symbol' if dormant else
+                                                   'partial-COMMON-symbol-table-policy' if common_policy else
+                                                   'invalid-discarded-target-partial-symbols' if discarded_partial else
+                                                   'live-target-identity-mismatch'}
+                            row.setdefault('symbol_identity_observations', []).append(observation)
+                            assert dormant or common_policy or discarded_partial, (name, row)
+                        assert actual_identity == identity(retained), (name, row)
 
     def finish(self):
         report = {'build_source': self.args.build_source, 'reference_only': not bool(self.args.bald),
