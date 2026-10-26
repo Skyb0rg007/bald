@@ -22,7 +22,7 @@ impl Env for Context {
     fn dot(&self) -> u64 {
         self.vma.wrapping_add(self.offset)
     }
-    fn symbol(&self, _: &str) -> Option<u64> {
+    fn symbol(&self, _: &[u8]) -> Option<u64> {
         None
     }
     fn section(&self, _: &[u8]) -> Option<(u64, u64)> {

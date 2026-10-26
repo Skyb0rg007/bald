@@ -101,8 +101,8 @@ mod tests {
         fn dot(&self) -> u64 {
             self.dot
         }
-        fn symbol(&self, name: &str) -> Option<u64> {
-            (name == "known").then_some(0x40)
+        fn symbol(&self, name: &[u8]) -> Option<u64> {
+            (name == b"known").then_some(0x40)
         }
         fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
             (name == b".text").then_some((0x1000, 0x200))
@@ -221,15 +221,15 @@ mod tests {
         fn dot(&self) -> u64 {
             self.dot
         }
-        fn symbol(&self, name: &str) -> Option<u64> {
+        fn symbol(&self, name: &[u8]) -> Option<u64> {
             match name {
-                "start" => Some(0x2000),
-                "abs_sym" => Some(0x500),
+                b"start" => Some(0x2000),
+                b"abs_sym" => Some(0x500),
                 _ => None,
             }
         }
-        fn symbol_section(&self, name: &str) -> Option<bald_script_expr::SectionRef> {
-            (name == "start").then(|| ".data".into())
+        fn symbol_section(&self, name: &[u8]) -> Option<bald_script_expr::SectionRef> {
+            (name == b"start").then(|| ".data".into())
         }
         fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
             match name {
@@ -334,7 +334,10 @@ mod tests {
             }",
         );
         let sections = script.sections.unwrap();
-        assert_eq!(sections.symbol_refs(), ["guard", "value", "value"]);
+        assert_eq!(
+            sections.symbol_refs(),
+            [b"guard".as_slice(), b"value", b"value"]
+        );
     }
 
     #[test]
@@ -352,7 +355,7 @@ mod tests {
                /DISCARD/ : { *(.comment) }
              }",
         );
-        assert_eq!(s.entry.as_deref(), Some("_start"));
+        assert_eq!(s.entry.as_deref(), Some(b"_start".as_slice()));
         let sec = s.sections.unwrap();
         let names: Vec<_> = sec
             .names()
@@ -372,7 +375,7 @@ mod tests {
         assert_eq!(sec.place("a.o", b".debug_info", 0x2), None);
         assert!(matches!(sec.common_place(), Some(Place::Into { name, .. }) if name == b".bss"));
         let syms: Vec<_> = sec.symbols().iter().map(|s| s.0).collect();
-        assert_eq!(syms, ["_data_start", "_end"]);
+        assert_eq!(syms, [b"_data_start".as_slice(), b"_end"]);
     }
 
     #[test]
@@ -644,7 +647,11 @@ mod tests {
              }",
         );
         let sec = s.sections.unwrap();
-        let syms = sec.symbols();
+        let syms: Vec<_> = sec
+            .symbols()
+            .into_iter()
+            .map(|(name, p, h)| (std::str::from_utf8(name).unwrap(), p, h))
+            .collect();
         assert_eq!(
             syms,
             [
@@ -731,7 +738,11 @@ mod tests {
         assert_eq!(a.region.as_deref(), Some("ram"));
         assert_eq!(b.region.as_deref(), Some("ram"));
         // And the symbols ld provides for copying one into place.
-        let syms: Vec<_> = sec.symbols().iter().map(|s| s.0.to_string()).collect();
+        let syms: Vec<_> = sec
+            .symbols()
+            .iter()
+            .map(|s| std::str::from_utf8(s.0).unwrap().to_owned())
+            .collect();
         assert_eq!(
             syms,
             [

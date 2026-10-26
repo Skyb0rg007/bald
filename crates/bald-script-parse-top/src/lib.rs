@@ -35,8 +35,9 @@ impl<'a> TopParser for Parser<'a> {
                 continue;
             }
             let save = self.pos;
-            let command = self.word()?;
-            match command.as_str() {
+            let raw_command = self.word_bytes()?;
+            let command = std::str::from_utf8(&raw_command).unwrap_or("");
+            match command {
                 "SECTIONS" => {
                     self.expect("{")?;
                     acc.saw_sections = true;
@@ -59,7 +60,7 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 "ENTRY" => {
                     self.expect("(")?;
-                    self.st.entry = Some(self.ident()?);
+                    self.st.entry = Some(self.symbol_name()?);
                     self.expect(")")?;
                 }
                 "INPUT" => self.file_group(&mut acc.script.inputs, false)?,
@@ -91,7 +92,14 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.startup = Some(self.file_word()?);
                     self.expect(")")?;
                 }
-                "EXTERN" => acc.script.externs.extend(parenthesized_words(self)?),
+                "EXTERN" => {
+                    self.expect("(")?;
+                    while !self.eat(")") {
+                        if !self.eat(",") {
+                            acc.script.externs.push(self.word_bytes()?);
+                        }
+                    }
+                }
                 // Allocate common symbols even in a relocatable link.
                 "FORCE_COMMON_ALLOCATION" if !self.st.lld => {
                     acc.script.force_common = true;
@@ -301,7 +309,7 @@ impl<'a> TopParser for Parser<'a> {
                 // statement that may stand inside SECTIONS.
                 "ENTRY" => {
                     self.expect("(")?;
-                    self.st.entry = Some(self.ident()?);
+                    self.st.entry = Some(self.symbol_name()?);
                     self.expect(")")?;
                     self.eat(";");
                 }
@@ -349,11 +357,7 @@ impl<'a> TopParser for Parser<'a> {
                 _ => {
                     // Either `symbol = expr;` or an output section.
                     self.pos = save;
-                    let name = if w.is_empty() {
-                        None
-                    } else {
-                        self.optional_statement_name()?
-                    };
+                    let name = self.optional_statement_name()?;
                     if let Some(name) = name {
                         if let Some(a) = self.assign_rest(name, false, false)? {
                             out.push(Command::Assign(a));
@@ -472,7 +476,7 @@ impl<'a> TopParser for Parser<'a> {
                 self.st.next_assign_id += 1;
                 out.push(Command::Assign(Assign {
                     id: AssignId::from_u32(id),
-                    name: format!("{prefix}{ident}"),
+                    name: format!("{prefix}{ident}").into(),
                     expr,
                     provide: true,
                     hidden: false,
@@ -692,18 +696,6 @@ fn section_items(
         p.pos = save;
         p.section_body_commands(body)?;
     }
-}
-
-fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>> {
-    parser.expect("(")?;
-    let mut words = Vec::new();
-    while !parser.eat(")") {
-        if parser.eat(",") {
-            continue;
-        }
-        words.push(parser.word()?);
-    }
-    Ok(words)
 }
 
 fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {

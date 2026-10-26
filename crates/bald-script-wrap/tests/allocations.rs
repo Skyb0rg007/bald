@@ -51,7 +51,7 @@ fn main() {
     for shape in ["num", "leaf", "unary", "wide"] {
         let mut base = Sections::default();
         for i in 0..4096 {
-            let leaf = || Expr::Sym("other".to_owned());
+            let leaf = || Expr::Sym("other".into());
             let expr = match shape {
                 "num" => Expr::Num(42),
                 "leaf" => leaf(),
@@ -60,7 +60,7 @@ fn main() {
             };
             base.commands.push(Command::Assign(Assign {
                 id: AssignId::from_u32(i),
-                name: format!("out{i}"),
+                name: format!("out{i}").into(),
                 expr,
                 provide: false,
                 hidden: false,

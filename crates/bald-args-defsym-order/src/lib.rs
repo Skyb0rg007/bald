@@ -27,7 +27,7 @@ pub fn order_against_script(
     if relocatable {
         return Ok(());
     }
-    let assigned: FxHashSet<&str> = (script.symbols().into_iter())
+    let assigned: FxHashSet<&[u8]> = (script.symbols().into_iter())
         .filter(|&(_, provide, _)| !provide)
         .map(|(name, ..)| name)
         .collect();
@@ -50,11 +50,11 @@ pub fn order_against_script(
             }
             DefsymKind::Alias => {
                 let (name, target) = &state.defsym_aliases[index];
-                (name, Expr::Sym(target.clone()))
+                (name, Expr::Sym(target.clone().into()))
             }
             DefsymKind::Expression => {
                 let (name, text) = &state.defsym_exprs[index];
-                if !assigned.contains(name.as_str()) {
+                if !assigned.contains(name.as_bytes()) {
                     continue;
                 }
                 let expr = bald_script::parse_expression_for(text, lld)
@@ -67,14 +67,14 @@ pub fn order_against_script(
                 (name, expr)
             }
         };
-        if !assigned.contains(name.as_str()) {
+        if !assigned.contains(name.as_bytes()) {
             continue;
         }
         let slot = kind as usize;
         removed[slot].insert(index);
         let assign = Assign {
             id: AssignId::from_u32(0),
-            name: name.clone(),
+            name: name.clone().into(),
             expr,
             provide: false,
             hidden: false,
@@ -204,6 +204,28 @@ pub fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>)
         insert.end = sections.commands.len();
     }
     synthetic
+}
+
+/// Preserve native names when implicit -r assignments become constant definitions.
+pub fn implicit_constant(
+    assign: Assign,
+    value: u64,
+    defsyms: &mut Vec<(String, u64)>,
+    native: &mut Vec<Assign>,
+) {
+    match String::from_utf8(assign.name.into_bytes()) {
+        Ok(name) => {
+            defsyms.retain(|(prior, _)| *prior != name);
+            defsyms.push((name, value));
+        }
+        Err(error) => native.push(Assign {
+            id: assign.id,
+            name: error.into_bytes().into(),
+            expr: Expr::Num(value),
+            provide: false,
+            hidden: false,
+        }),
+    }
 }
 
 #[cfg(test)]

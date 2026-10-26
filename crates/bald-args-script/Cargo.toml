@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-args-startup = { path = "../bald-args-startup" }
 bald-args-script-files = { path = "../bald-args-script-files" }
+bald-script-name = { path = "../bald-script-name" }
 bald-script-text = { path = "../bald-script-text" }
 bald-script-fold = { path = "../bald-script-fold" }
 bald-args-implicit-directives = { path = "../bald-args-implicit-directives" }

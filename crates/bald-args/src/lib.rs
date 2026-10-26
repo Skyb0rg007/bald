@@ -100,7 +100,6 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     let mut state = ParseState::default();
     state.common.chroot = chroot;
     state.set_lld(lld, argv.lld_library_dirs());
-
     let mut empty_input = false;
     while let Some(arg) = argv.next() {
         if arg.is_empty() {
@@ -482,6 +481,7 @@ fn build_common_args<'arg>(
         entry_explicit,
         thumb_entry,
         entry_from_script,
+        entry_native,
         relocatable,
         chroot,
         print_version: _,
@@ -499,6 +499,7 @@ fn build_common_args<'arg>(
         entry_explicit,
         thumb_entry,
         entry_from_script,
+        entry_native,
         strip_all: strip_all || no_section_headers,
         strip_debug,
         strip_debug_gdb,

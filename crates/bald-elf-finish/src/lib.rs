@@ -264,9 +264,9 @@ pub fn finish_link_expanded<'link>(
                     && !args.common.entry_explicit
                     && !args.common.entry_from_script
                 {
-                    ""
+                    b"".as_slice()
                 } else {
-                    &args.common.entry
+                    args.common.entry_name()
                 },
                 keep_exported: args.elf.output_kind.is_shared()
                     || args.elf.exports_dynamic(!dsos.is_empty())
@@ -326,7 +326,7 @@ pub fn finish_link_expanded<'link>(
                 why_live: post_resolution::WhyLiveOptions {
                     symbols: &args.elf.diagnostics.why_live,
                     gc_sections: args.elf.layout.gc_sections,
-                    entry: &args.common.entry,
+                    entry: args.common.entry_name(),
                 },
                 symbol_counts: args.elf.diagnostics.print_symbol_counts.as_deref(),
                 icf: post_resolution::IcfOptions {

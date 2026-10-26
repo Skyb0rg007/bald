@@ -74,8 +74,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if ld_lld && !wrap.is_empty() {
         wrap_queries.extend_from_slice(undefined);
         for name in wrap {
-            wrap_queries.push(name.clone());
-            wrap_queries.push(format!("__wrap_{name}"));
+            wrap_queries.push(name.clone().into());
+            wrap_queries.push(format!("__wrap_{name}").into());
         }
     }
     let query_undefined = if wrap_queries.is_empty() {
@@ -115,7 +115,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                 .is_some()
                 || bald_resolve_extract_types::wrap::eager_original(files, name.as_bytes())
             {
-                wrapped_roots.push(format!("__wrap_{name}"));
+                wrapped_roots.push(format!("__wrap_{name}").into());
             }
         }
     }
@@ -178,16 +178,16 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     );
     if !ld_lld {
         for (name, position, provide) in definitions {
-            let Some(target) = lazy.entry_by_name(name_hash_keys, name.as_bytes()) else {
+            let Some(target) = lazy.entry_by_name(name_hash_keys, name.as_slice()) else {
                 continue;
             };
             let prior_definition = *provide
                 && files.iter().take(target.as_match(&lazy).member.index()).any(|file| {
                     match file.extraction_view() {
                         ExtractionView::Object(object) => object.symbols[object.first_global..]
-                            .iter().any(|symbol| !symbol.is_undef() && object.sym_name(symbol) == name.as_bytes()),
+                            .iter().any(|symbol| !symbol.is_undef() && object.sym_name(symbol) == name.as_slice()),
                         ExtractionView::Summary { syms, lazy: false, .. } => syms.iter().any(|symbol| {
-                            matches!(symbol, LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) if *n == name.as_bytes())
+                            matches!(symbol, LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) if *n == name.as_slice())
                         }),
                         _ => false,
                     }
@@ -358,8 +358,8 @@ fn eager_inputs<'link, T: ExtractionInput<'link>>(files: &[T]) -> Vec<bool> {
 struct Link<'a, 'link, 'table, T, R> {
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
-    undefined: &'a [String],
-    forced: &'a [String],
+    undefined: &'a [bald_script_name::Name],
+    forced: &'a [bald_script_name::Name],
     rename: &'a R,
     file_seeds: &'a [FileSeed<'link, 'table>],
     codegen: &'a CodegenSeeds<'link, 'table>,

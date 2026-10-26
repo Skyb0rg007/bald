@@ -29,7 +29,7 @@ impl<'link> DensePasses<'link> {
         keys: &'link NameHashKeys,
         names: bald_resolve_group_queries::QueryNames<'link>,
         eager: Vec<(Visit, Cow<'link, [u8]>, u8)>,
-        roots: &[String],
+        roots: &[bald_script_name::Name],
     ) -> Self {
         let mut lookup = HashTable::with_capacity(names.len());
         let mut states = Vec::with_capacity(names.len());

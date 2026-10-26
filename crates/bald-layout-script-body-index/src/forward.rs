@@ -48,7 +48,7 @@ pub fn order(sections: &Sections, events: &mut [Event]) {
     }) {
         return;
     }
-    let mut counts: FxHashMap<&str, usize> = FxHashMap::default();
+    let mut counts: FxHashMap<&[u8], usize> = FxHashMap::default();
     for command in &sections.commands {
         match command {
             Command::Assign(a) => *counts.entry(&a.name).or_default() += 1,
@@ -63,7 +63,8 @@ pub fn order(sections: &Sections, events: &mut [Event]) {
         }
     }
     let eligible = |event: &Event| {
-        assignment(sections, event).filter(|a| counts[a.name.as_str()] == 1 && independent(&a.expr))
+        assignment(sections, event)
+            .filter(|a| counts[a.name.as_bytes()] == 1 && independent(&a.expr))
     };
     let mut start = 0;
     while start < events.len() {
@@ -86,7 +87,7 @@ fn order_run(sections: &Sections, events: &mut [Event]) {
     let names: FxHashMap<_, _> = events
         .iter()
         .enumerate()
-        .map(|(i, event)| (assignment(sections, event).unwrap().name.as_str(), i))
+        .map(|(i, event)| (assignment(sections, event).unwrap().name.as_bytes(), i))
         .collect();
     let mut dependencies = Vec::with_capacity(events.len());
     let mut forward = false;

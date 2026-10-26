@@ -1,15 +1,14 @@
 use bald_script_expr::{Assign, AssignId, DataCommandId, Expr};
 use bald_script_file_match::FilePattern;
 use bald_script_fold::fold_constants_for;
+use bald_script_name::Name;
 use bald_script_operators::{BinOp, ConstantKind};
 use bald_script_parse_state::{Parser, Result, section_flag};
 use bald_script_sections::{
     DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
 };
-
 /// Bound recursive parsing, folding and evaluation.
 pub const MAX_EXPR_DEPTH: u32 = 256;
-
 pub trait ExprParser {
     fn section_body_command(&mut self) -> Result<SecCommand>;
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()>;
@@ -17,7 +16,7 @@ pub trait ExprParser {
     fn input_item(&mut self) -> Result<InputSpec>;
     fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()>;
     fn input_exclusions(&mut self) -> Result<Vec<FilePattern>>;
-    fn assign_rest(&mut self, name: String, provide: bool, hidden: bool) -> Result<Option<Assign>>;
+    fn assign_rest(&mut self, name: Name, provide: bool, hidden: bool) -> Result<Option<Assign>>;
     fn provide_call(&mut self, kind: &str) -> Result<Assign>;
     fn fill_value(&mut self) -> Result<Fill>;
     fn assert_call(&mut self) -> Result<(Expr, String)>;
@@ -32,12 +31,12 @@ pub trait ExprParser {
     fn call(&mut self, name: String) -> Result<Expr>;
     fn number(&mut self) -> Result<Expr>;
 }
-
 impl<'a> ExprParser for Parser<'a> {
     fn section_body_command(&mut self) -> Result<SecCommand> {
         let save = self.pos;
-        let w = self.wild_word()?;
-        match w.as_str() {
+        let raw = self.word_bytes()?;
+        let w = std::str::from_utf8(&raw).unwrap_or("");
+        match w {
             "KEEP" => {
                 self.expect("(")?;
                 let mut spec = self.input_item()?;
@@ -79,7 +78,7 @@ impl<'a> ExprParser for Parser<'a> {
                 self.eat(";");
                 let id = self.st.next_data_id;
                 self.st.next_data_id += 1;
-                let size = match w.as_str() {
+                let size = match w {
                     "BYTE" => 1,
                     "SHORT" => 2,
                     "LONG" => 4,
@@ -105,7 +104,7 @@ impl<'a> ExprParser for Parser<'a> {
         }
         // `sym = expr;` / `. = expr;`
         self.pos = save;
-        let name = self.optional_statement_name()?.unwrap_or_else(|| w.clone());
+        let name = self.optional_statement_name()?.unwrap_or_else(|| w.into());
         if let Some(a) = self.assign_rest(name, false, false)? {
             return Ok(SecCommand::Assign(a));
         }
@@ -114,7 +113,7 @@ impl<'a> ExprParser for Parser<'a> {
     }
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
         let save = self.pos;
-        match self.wild_word()?.as_str() {
+        match std::str::from_utf8(&self.word_bytes()?).unwrap_or("") {
             // ELF ignores these commands; they must not replace an active FILL.
             "CONSTRUCTORS" | "CREATE_OBJECT_SYMBOLS" => {
                 self.eat(";");
@@ -338,7 +337,7 @@ impl<'a> ExprParser for Parser<'a> {
     /// Parse the `= expr;` half of an assignment. Returns None (leaving the
     /// cursor where it was) when what follows is not an assignment operator,
     /// which is how an output section description is told from a symbol.
-    fn assign_rest(&mut self, name: String, provide: bool, hidden: bool) -> Result<Option<Assign>> {
+    fn assign_rest(&mut self, name: Name, provide: bool, hidden: bool) -> Result<Option<Assign>> {
         self.skip_ws();
         let op = if self.src[self.pos..].starts_with(b"==") {
             return Ok(None);
@@ -389,7 +388,7 @@ impl<'a> ExprParser for Parser<'a> {
     }
     fn provide_call(&mut self, kind: &str) -> Result<Assign> {
         self.expect("(")?;
-        let name = self.ident()?;
+        let name = self.symbol_name()?;
         let a = self
             .assign_rest(name, kind != "HIDDEN", kind != "PROVIDE")?
             .ok_or_else(|| format!("{kind} needs an assignment {}", self.here()))?;
@@ -470,7 +469,6 @@ impl<'a> ExprParser for Parser<'a> {
         self.expect(")")?;
         Ok((a, b))
     }
-
     /// Precedence-climbing over the C operator set ld's expressions use.
     /// The operators this level takes apply left to right, so they collect
     /// into one flat [`Expr::Chain`] rather than a tree as deep as the run.
@@ -499,7 +497,6 @@ impl<'a> ExprParser for Parser<'a> {
             _ => Expr::Chain(Box::new(lhs), rest),
         })
     }
-
     fn peek_binop(&self) -> Option<(BinOp, u8, usize)> {
         let s = &self.src[self.pos..];
         // Two-character operators first: `<<` must not read as `<`.
@@ -540,7 +537,6 @@ impl<'a> ExprParser for Parser<'a> {
             .find(|&&(t, ..)| t == c)
             .map(|&(_, op, p)| (op, p, 1))
     }
-
     /// Every level of nesting — a parenthesis, a function's operand, a
     /// unary operator — passes through here, so this is where the depth is
     /// bounded: parsing, folding and evaluating all recurse once per level.
@@ -598,7 +594,7 @@ impl<'a> ExprParser for Parser<'a> {
         // Quoting selects a symbol even when its spelling is a builtin,
         // a numeric suffix literal, or the location counter.
         if self.peek() == Some(b'"') {
-            return Ok(Expr::Sym(self.ident()?));
+            return Ok(Expr::Sym(self.symbol_name()?));
         }
         let name = self.ident()?;
         if name == "." {
@@ -618,7 +614,7 @@ impl<'a> ExprParser for Parser<'a> {
             }
             return Ok(match name.as_str() {
                 "SIZEOF_HEADERS" | "sizeof_headers" => Expr::SizeOfHeaders,
-                _ => Expr::Sym(name),
+                _ => Expr::Sym(name.into()),
             });
         }
         self.call(name)
@@ -651,16 +647,17 @@ impl<'a> ExprParser for Parser<'a> {
                         _ => Expr::AlignOf(arg),
                     });
                 }
-                let arg = if name == "DEFINED" {
-                    self.ident()?
-                } else {
-                    self.section_name()?
-                };
+                if name == "DEFINED" {
+                    let arg = self.symbol_name()?;
+                    self.expect(")")?;
+                    return Ok(Expr::Defined(arg));
+                }
+                let arg = self.section_name()?;
                 self.expect(")")?;
                 Ok(match name.as_str() {
                     "ORIGIN" => Expr::Origin(arg),
                     "LENGTH" => Expr::Length(arg),
-                    _ => Expr::Defined(arg),
+                    _ => unreachable!(),
                 })
             }
             "ABSOLUTE" => Ok(Expr::Absolute(Box::new(self.paren_expr()?))),
@@ -731,7 +728,7 @@ impl<'a> ExprParser for Parser<'a> {
                     }) && self.eat(")");
                     self.pos = save;
                     if section_type {
-                        return Ok(Expr::Sym(name));
+                        return Ok(Expr::Sym(name.into()));
                     }
                 }
                 Err(format!("unknown function `{name}()` in a script expression").into())
@@ -816,7 +813,7 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
     }
 }
 
-type SortGroup = (Vec<String>, Vec<(bald_script_name::Name, Vec<FilePattern>)>);
+type SortGroup = (Vec<String>, Vec<(Name, Vec<FilePattern>)>);
 
 /// The section order a chain of sort keywords asks for, with GNU ld's
 /// grammar: two levels at most, and REVERSE only around a name or

@@ -330,7 +330,7 @@ pub struct State {
     pub binary_inputs: bool,
     /// The last `ENTRY(symbol)`, at top level or inside SECTIONS, where GNU
     /// ld takes it too.
-    pub entry: Option<String>,
+    pub entry: Option<bald_script_name::Name>,
     /// `NOCROSSREFS` groups an OVERLAY asked for, collected where the
     /// overlay is parsed and merged into the script at the end.
     pub no_cross_refs: Vec<NoCrossRefs>,
@@ -481,6 +481,10 @@ impl<'a> Parser<'a> {
     }
 
     /// Probe assignment/trailer syntax without formatting errors for patterns.
+    pub fn symbol_name(&mut self) -> Result<bald_script_name::Name> {
+        self.token_bytes(ident_char, "a symbol name")
+            .map(Into::into)
+    }
     pub fn optional_ident(&mut self) -> Result<Option<String>> {
         self.skip_ws();
         if self
@@ -498,10 +502,10 @@ impl<'a> Parser<'a> {
     /// assignment there gives: GNU ld's lexer keeps `-` in it (`a-b = 1`
     /// assigns `a-b`); only in an expression is `-` an operator. A `-` just
     /// before `=` is the `-=` operator.
-    pub fn optional_statement_name(&mut self) -> Result<Option<String>> {
+    pub fn optional_statement_name(&mut self) -> Result<Option<bald_script_name::Name>> {
         self.skip_ws();
         if self.peek() == Some(b'"') {
-            return self.string().map(Some);
+            return self.quoted_bytes().map(|name| Some(name.into()));
         }
         let start = self.pos;
         let mut end = start;
@@ -515,9 +519,7 @@ impl<'a> Parser<'a> {
             return Ok(None);
         }
         self.pos = end;
-        Ok(Some(
-            String::from_utf8_lossy(&self.src[start..end]).into_owned(),
-        ))
+        Ok(Some(self.src[start..end].into()))
     }
 
     /// The section or region name `SIZEOF(...)` and its kin take. GNU ld

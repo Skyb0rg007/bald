@@ -8,6 +8,14 @@ impl Name {
     pub fn into_bytes(self) -> Vec<u8> {
         self.0
     }
+    pub fn strip_leading(&self, byte: u8) -> &[u8] {
+        let start = self
+            .0
+            .iter()
+            .position(|&b| b != byte)
+            .unwrap_or(self.0.len());
+        &self.0[start..]
+    }
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -112,5 +120,16 @@ impl std::fmt::Debug for Name {
             Ok(text) => std::fmt::Debug::fmt(text, f),
             Err(_) => f.debug_tuple("bytes").field(&self.0).finish(),
         }
+    }
+}
+
+impl PartialEq<[u8]> for Name {
+    fn eq(&self, value: &[u8]) -> bool {
+        self.0 == value
+    }
+}
+impl PartialEq<&[u8]> for Name {
+    fn eq(&self, value: &&[u8]) -> bool {
+        self.0 == *value
     }
 }

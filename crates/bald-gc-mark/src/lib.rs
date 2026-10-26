@@ -482,7 +482,7 @@ pub fn gc_early<'link>(
     files: &[FileRef<'link>],
     mid: &bald_resolve_shards::ResolveMid<'link>,
     pre: GcPre<'link>,
-    entry: &str,
+    entry: &[u8],
 ) -> GcEarly<'link> {
     // Cache keys: shard-global slots, laid out shard after shard.
     let mut shard_base = Vec::with_capacity(mid.shard_out.len());
@@ -497,7 +497,7 @@ pub fn gc_early<'link>(
         let (shard, index) = mid.def_slot(file.index(), local);
         Some((shard_base[shard] + index, mid.peek_def(file.index(), local)))
     });
-    if let Some(&Definition::Section(r)) = mid.lookup_def(entry.as_bytes())
+    if let Some(&Definition::Section(r)) = mid.lookup_def(entry)
         && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
         && early.live.mark(InputSectionId::new(r.file, x))
     {
@@ -730,8 +730,8 @@ pub struct GcInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub discarded: &'a mut [Option<Vec<bool>>],
-    pub entry: &'a str,
-    pub undefined: &'a [String],
+    pub entry: &'a [u8],
+    pub undefined: &'a [bald_script_name::Name],
     /// Symbols the output names through DT_INIT/DT_FINI, including ELFv1 descriptors.
     pub header_roots: &'a [&'a str],
     pub keep_exported: bool,
@@ -858,10 +858,10 @@ fn gc_finish_reusing<'link>(
     // and a GC root. Extraction happens before this phase; retain the selected
     // definition and everything reachable from it just like the entry point.
     for name in std::iter::once(entry)
-        .chain(undefined.iter().map(String::as_str))
-        .chain(header_roots.iter().copied())
+        .chain(undefined.iter().map(|name| name.as_bytes()))
+        .chain(header_roots.iter().map(|name| name.as_bytes()))
     {
-        if let Some(g) = resolution.lookup(name.as_bytes())
+        if let Some(g) = resolution.lookup(name)
             && let Definition::Section(r) = g.def
             && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
         {
@@ -869,9 +869,7 @@ fn gc_finish_reusing<'link>(
         }
         // A marker named so (`--defsym a=__start_foo`) keeps its sections.
         if let Some(markers) = &start_stop
-            && let Some(at) = resolution
-                .lookup_idx(name.as_bytes())
-                .and_then(|g| markers.marker(g))
+            && let Some(at) = resolution.lookup_idx(name).and_then(|g| markers.marker(g))
         {
             late_roots.extend(&markers.targets[at as usize]);
         }

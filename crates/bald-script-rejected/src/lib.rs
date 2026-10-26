@@ -109,8 +109,8 @@ pub fn walk(
 pub fn extend_absolute<'a>(
     script: &'a Sections,
     resolution: &Resolution<'_>,
-    assigned: &mut FxHashMap<&'a str, &'a bald_script_expr::Expr>,
-) -> rustc_hash::FxHashSet<&'a str> {
+    assigned: &mut FxHashMap<&'a [u8], &'a bald_script_expr::Expr>,
+) -> rustc_hash::FxHashSet<&'a [u8]> {
     let mut names = rustc_hash::FxHashSet::default();
     for (index, command) in script.commands.iter().enumerate() {
         if !script.dropped(index) {
@@ -129,10 +129,10 @@ pub fn extend_absolute<'a>(
             {
                 if a.expr.has_absolute() {
                     assigned.insert(&a.name, &a.expr);
-                    names.insert(a.name.as_str());
+                    names.insert(a.name.as_bytes());
                 } else {
-                    assigned.remove(a.name.as_str());
-                    names.remove(a.name.as_str());
+                    assigned.remove(a.name.as_bytes());
+                    names.remove(a.name.as_bytes());
                 }
             }
         }

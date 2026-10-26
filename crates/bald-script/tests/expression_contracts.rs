@@ -14,7 +14,7 @@ impl Env for Context {
     fn lld(&self) -> bool {
         self.lld
     }
-    fn symbol(&self, _: &str) -> Option<u64> {
+    fn symbol(&self, _: &[u8]) -> Option<u64> {
         None
     }
     fn section(&self, _: &[u8]) -> Option<(u64, u64)> {

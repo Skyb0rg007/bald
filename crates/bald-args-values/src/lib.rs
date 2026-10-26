@@ -876,7 +876,7 @@ pub fn push_defsym(
     if !lld {
         state
             .extraction_definitions
-            .push((name.clone(), position, false));
+            .push((name.as_bytes().to_vec(), position, false));
     }
     match (name, rhs) {
         (n, DefsymRhs::Abs(v)) => {

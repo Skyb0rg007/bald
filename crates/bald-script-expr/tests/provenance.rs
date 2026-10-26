@@ -16,10 +16,10 @@ impl Env for Context {
     fn dot_section(&self) -> Option<SectionRef> {
         Some(".text".into())
     }
-    fn symbol(&self, _: &str) -> Option<u64> {
+    fn symbol(&self, _: &[u8]) -> Option<u64> {
         Some(self.base)
     }
-    fn symbol_section(&self, _: &str) -> Option<SectionRef> {
+    fn symbol_section(&self, _: &[u8]) -> Option<SectionRef> {
         Some(".text".into())
     }
     fn section(&self, _: &[u8]) -> Option<(u64, u64)> {

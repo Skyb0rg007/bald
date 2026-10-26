@@ -6,7 +6,7 @@ use bald_script_sections::{Command, OutputSection, SecCommand, Sections};
 fn assignment(i: usize, expr: Expr) -> Assign {
     Assign {
         id: AssignId::from_u32(i as u32),
-        name: format!("unchanged{i}"),
+        name: format!("unchanged{i}").into(),
         expr,
         provide: i.is_multiple_of(2),
         hidden: i.is_multiple_of(3),

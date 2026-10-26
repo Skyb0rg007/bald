@@ -62,22 +62,17 @@ impl Env for Trace<'_> {
     fn dot_section(&self) -> Option<SectionRef> {
         self.read(21, None, None, self.env.dot_section())
     }
-    fn symbol(&self, name: &str) -> Option<u64> {
-        self.read(1, Some(name.as_bytes()), None, self.env.symbol(name))
+    fn symbol(&self, name: &[u8]) -> Option<u64> {
+        self.read(1, Some(name), None, self.env.symbol(name))
     }
-    fn symbol_section(&self, name: &str) -> Option<SectionRef> {
-        self.read(
-            2,
-            Some(name.as_bytes()),
-            None,
-            self.env.symbol_section(name),
-        )
+    fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
+        self.read(2, Some(name), None, self.env.symbol_section(name))
     }
     fn sane_expr(&self) -> bool {
         self.read(3, None, None, self.env.sane_expr())
     }
-    fn defined(&self, name: &str) -> bool {
-        self.read(4, Some(name.as_bytes()), None, self.env.defined(name))
+    fn defined(&self, name: &[u8]) -> bool {
+        self.read(4, Some(name), None, self.env.defined(name))
     }
     fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.read(5, Some(name), None, self.env.section(name))
@@ -103,8 +98,8 @@ impl Env for Trace<'_> {
     fn relro_adjustment(&self) -> Option<bald_script_relro_types::RelroAdjustment> {
         self.read(12, None, None, self.env.relro_adjustment())
     }
-    fn defers(&self, name: &str) -> bool {
-        self.read(13, Some(name.as_bytes()), None, self.env.defers(name))
+    fn defers(&self, name: &[u8]) -> bool {
+        self.read(13, Some(name), None, self.env.defers(name))
     }
     fn headers_size(&self) -> u64 {
         self.read(14, None, None, self.env.headers_size())
@@ -148,15 +143,10 @@ impl Env for Trace<'_> {
 fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
     let value = match read.method {
         0 => serde_json::to_value(env.dot()).ok()?,
-        1 => serde_json::to_value(env.symbol(std::str::from_utf8(read.name.as_deref()?).ok()?))
-            .ok()?,
-        2 => serde_json::to_value(
-            env.symbol_section(std::str::from_utf8(read.name.as_deref()?).ok()?),
-        )
-        .ok()?,
+        1 => serde_json::to_value(env.symbol(read.name.as_deref()?)).ok()?,
+        2 => serde_json::to_value(env.symbol_section(read.name.as_deref()?)).ok()?,
         3 => serde_json::to_value(env.sane_expr()).ok()?,
-        4 => serde_json::to_value(env.defined(std::str::from_utf8(read.name.as_deref()?).ok()?))
-            .ok()?,
+        4 => serde_json::to_value(env.defined(read.name.as_deref()?)).ok()?,
         5 => serde_json::to_value(env.section(read.name.as_deref()?)).ok()?,
         6 => serde_json::to_value(env.section_identity(read.name.as_deref()?)).ok()?,
         7 => serde_json::to_value(env.section_ref(read.section.as_ref()?)).ok()?,
@@ -166,8 +156,7 @@ fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
             .ok()?,
         11 => serde_json::to_value(env.data_segment_page_size()).ok()?,
         12 => serde_json::to_value(env.relro_adjustment()).ok()?,
-        13 => serde_json::to_value(env.defers(std::str::from_utf8(read.name.as_deref()?).ok()?))
-            .ok()?,
+        13 => serde_json::to_value(env.defers(read.name.as_deref()?)).ok()?,
         14 => serde_json::to_value(env.headers_size()).ok()?,
         15 => serde_json::to_value(env.max_page_size()).ok()?,
         16 => serde_json::to_value(env.common_page_size()).ok()?,

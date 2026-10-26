@@ -164,7 +164,7 @@ pub fn add_common_symbols(
         .symbol_refs()
         .into_iter()
         .filter_map(|name| {
-            let id = resolution.lookup_idx(name.as_bytes())?;
+            let id = resolution.lookup_idx(name)?;
             matches!(
                 resolution.globals[id.index()].def,
                 Definition::Common { .. }
@@ -178,10 +178,7 @@ pub fn add_common_symbols(
     let offsets: FxHashMap<_, _> = offsets.iter().copied().collect();
     for (name, id) in referenced {
         if let Some(&val) = offsets.get(&id) {
-            symbols.insert(
-                name.as_bytes().to_vec(),
-                ObjSym::Common { sec, off: val, val },
-            );
+            symbols.insert(name.to_vec(), ObjSym::Common { sec, off: val, val });
         }
     }
 }
@@ -241,13 +238,13 @@ pub fn evaluate_memory_regions(
     let values = bald_script_memory::evaluate_defined(
         sections,
         page,
-        &|name| match symbols.get(name.as_bytes()) {
+        &|name| match symbols.get(name) {
             Some(ObjSym::Abs(value)) => Some(*value),
             _ => None,
         },
         &|name| {
             symbols
-                .get(name.as_bytes())
+                .get(name)
                 .is_some_and(|symbol| !matches!(symbol, ObjSym::Undefined(_)))
         },
     )?;
@@ -293,7 +290,7 @@ impl Env for LayoutEnv<'_> {
     fn segment_start(&self, name: &str) -> Option<u64> {
         self.sc.overrides().segment(name)
     }
-    fn defers(&self, name: &str) -> bool {
+    fn defers(&self, name: &[u8]) -> bool {
         // Forward script reads defer during convergence. Once addresses settle,
         // a name still without a value is undefined and must fail.
         self.asserts.is_some() && self.sc.symbols().iter().any(|(n, _, _)| *n == name)
@@ -307,49 +304,45 @@ impl Env for LayoutEnv<'_> {
             None => true,
         }
     }
-    fn symbol(&self, name: &str) -> Option<u64> {
+    fn symbol(&self, name: &[u8]) -> Option<u64> {
         // A script assignment outranks an object's definition, as in ld.
-        if let Some((v, _)) = self.body.get(name.as_bytes()) {
+        if let Some((v, _)) = self.body.get(name) {
             return Some(*v);
         }
         self.syms
-            .get(name.as_bytes())
+            .get(name)
             .copied()
             .or_else(|| {
-                (self.assignment != Some(name.as_bytes()))
-                    .then(|| self.previous?.values.get(name.as_bytes()).copied())
+                (self.assignment != Some(name))
+                    .then(|| self.previous?.values.get(name).copied())
                     .flatten()
             })
-            .or_else(|| {
-                self.objsyms
-                    .get(name.as_bytes())
-                    .map(|s| s.value(self.outsecs))
-            })
-            .or_else(|| self.previous?.values.get(name.as_bytes()).copied())
+            .or_else(|| self.objsyms.get(name).map(|s| s.value(self.outsecs)))
+            .or_else(|| self.previous?.values.get(name).copied())
     }
-    fn defined(&self, name: &str) -> bool {
-        let name = name.as_bytes();
+    fn defined(&self, name: &[u8]) -> bool {
+        let name = name;
         self.body.contains_key(name)
             || self.syms.contains_key(name)
             || self.objsyms.contains_key(name)
     }
-    fn symbol_section(&self, name: &str) -> Option<bald_script_expr::SectionRef> {
+    fn symbol_section(&self, name: &[u8]) -> Option<bald_script_expr::SectionRef> {
         let relative = |section: &SymbolSection| match section {
             SymbolSection::Section(name) => Some(name.clone()),
             SymbolSection::Absolute | SymbolSection::Dot | SymbolSection::DotIn(_) => None,
         };
-        if let Some((_, section)) = self.body.get(name.as_bytes()) {
+        if let Some((_, section)) = self.body.get(name) {
             return relative(section);
         }
-        if self.syms.contains_key(name.as_bytes()) {
-            return self.sym_sections.get(name.as_bytes()).and_then(relative);
+        if self.syms.contains_key(name) {
+            return self.sym_sections.get(name).and_then(relative);
         }
-        if self.assignment != Some(name.as_bytes())
-            && let Some(section) = self.previous.and_then(|p| p.sections.get(name.as_bytes()))
+        if self.assignment != Some(name)
+            && let Some(section) = self.previous.and_then(|p| p.sections.get(name))
         {
             return relative(section);
         }
-        if let Some(object) = self.objsyms.get(name.as_bytes()) {
+        if let Some(object) = self.objsyms.get(name) {
             return match object {
                 ObjSym::Abs(_) => None,
                 ObjSym::Bound(bound) => (bound.section(self.outsecs))
@@ -360,10 +353,7 @@ impl Env for LayoutEnv<'_> {
                 }
             };
         }
-        self.previous?
-            .sections
-            .get(name.as_bytes())
-            .and_then(relative)
+        self.previous?.sections.get(name).and_then(relative)
     }
     fn sane_expr(&self) -> bool {
         self.sc.sane_expr()
@@ -726,9 +716,9 @@ pub fn object_symbols(
     sc.symbol_refs()
         .into_iter()
         .filter_map(|name| {
-            let g = resolution.lookup(name.as_bytes())?;
+            let g = resolution.lookup(name)?;
             let definition = resolution
-                .lookup_idx(name.as_bytes())
+                .lookup_idx(name)
                 .and_then(|id| {
                     resolution
                         .original_script_defs
@@ -755,9 +745,8 @@ pub fn object_symbols(
                         let section = object.sym_real_section(reference.sym.index())?;
                         let placement = placements[reference.file.index()].get(section.index())?;
                         let Some(sec) = placement.out_sec.output_section() else {
-                            return matches!(g.def, Definition::LinkerDefined).then(|| {
-                                (name.as_bytes().to_vec(), ObjSym::Undefined(symbol.st_value))
-                            });
+                            return matches!(g.def, Definition::LinkerDefined)
+                                .then(|| (name.to_vec(), ObjSym::Undefined(symbol.st_value)));
                         };
                         ObjSym::Sec {
                             sec,
@@ -769,7 +758,7 @@ pub fn object_symbols(
                 }
                 _ => return None,
             };
-            Some((name.as_bytes().to_vec(), value))
+            Some((name.to_vec(), value))
         })
         .collect()
 }
@@ -806,7 +795,7 @@ pub struct DotSections {
     pub prefer_next: bool,
     pub found_end: bool,
     /// Symbols waiting for the next allocated section.
-    pub pending: Vec<String>,
+    pub pending: Vec<Vec<u8>>,
 }
 #[derive(Default)]
 pub struct Overlay {

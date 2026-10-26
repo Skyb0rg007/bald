@@ -12,7 +12,7 @@ use std::path::Path;
 pub struct WhyLiveOptions<'a> {
     pub symbols: &'a [String],
     pub gc_sections: bool,
-    pub entry: &'a str,
+    pub entry: &'a [u8],
 }
 
 #[derive(Clone, Copy)]

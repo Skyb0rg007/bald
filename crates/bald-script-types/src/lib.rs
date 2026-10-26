@@ -27,7 +27,7 @@ pub type IncludeLoader<'a> = dyn Fn(&std::path::Path) -> bald_error::Result<Vec<
 #[derive(Debug, Default)]
 pub struct Script {
     /// `ENTRY(symbol)`.
-    pub entry: Option<String>,
+    pub entry: Option<bald_script_name::Name>,
     /// `OUTPUT_FORMAT(...)` and `OUTPUT_ARCH(...)`: target constraints the
     /// eventual input architecture must satisfy. Keep every declaration — a
     /// later included script cannot silently weaken an earlier constraint.
@@ -45,7 +45,7 @@ pub struct Script {
     /// `STARTUP(file)`: an input file, placed before every other.
     pub startup: Option<std::path::PathBuf>,
     /// `EXTERN(sym ...)`: undefined references the link must satisfy.
-    pub externs: Vec<String>,
+    pub externs: Vec<bald_script_name::Name>,
     /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.
     pub force_common: bool,
     /// `FORCE_GROUP_ALLOCATION`: under -r, merge section groups' members

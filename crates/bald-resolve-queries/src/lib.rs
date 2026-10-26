@@ -35,7 +35,7 @@ impl NameQueries {
     pub fn collect_if_worthwhile<'link, T, R>(
         keys: &NameHashKeys,
         files: &[T],
-        roots: &[String],
+        roots: &[bald_script_name::Name],
         rename: &R,
         definitions: usize,
     ) -> Option<Self>
@@ -60,7 +60,7 @@ impl NameQueries {
     pub fn collect<'link, T, R>(
         keys: &NameHashKeys,
         files: &[T],
-        roots: &[String],
+        roots: &[bald_script_name::Name],
         rename: &R,
     ) -> Self
     where

@@ -106,6 +106,7 @@ pub struct CommonArgs<'arg> {
     pub output_name: PathBuf,
     pub output_explicit: bool,
     pub entry: String,
+    pub entry_native: Option<Vec<u8>>,
     /// Whether `-e` named the entry, rather than the format's default.
     pub entry_explicit: bool,
     /// `--thumb-entry`: the entry address has its Thumb bit set.
@@ -159,4 +160,28 @@ pub enum Temporaries {
     None,
     /// `--discard-none`: every one.
     All,
+}
+
+impl CommonArgs<'_> {
+    pub fn set_script_entry(&mut self, entry: Vec<u8>) {
+        match String::from_utf8(entry) {
+            Ok(text) => {
+                self.entry = text;
+                self.entry_native = None;
+            }
+            Err(error) => {
+                self.entry.clear();
+                self.entry_native = Some(error.into_bytes());
+            }
+        }
+        self.entry_from_script = true;
+    }
+    pub fn entry_name(&self) -> &[u8] {
+        if self.entry_explicit {
+            return self.entry.as_bytes();
+        }
+        self.entry_native
+            .as_deref()
+            .unwrap_or_else(|| self.entry.as_bytes())
+    }
 }

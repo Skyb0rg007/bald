@@ -35,7 +35,7 @@ pub struct ResolveOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct GcOptions<'a> {
     pub enabled: bool,
-    pub entry: &'a str,
+    pub entry: &'a [u8],
     pub keep_exported: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
@@ -66,7 +66,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub timer: &'a mut bald_timing::Timer,
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
-    pub undefined: &'a [String],
+    pub undefined: &'a [bald_script_name::Name],
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
     pub merge_pipeline: Option<&'a bald_layout_bin_merge_scan::MergePipeline<'link>>,
@@ -161,7 +161,7 @@ pub fn run<'link>(
         resolve
             .layout_control
             .order_symbols()
-            .map(|name| (name, false, false)),
+            .map(|name| (name.as_bytes(), false, false)),
     );
     let script_reads = resolve.script.map(script_reads).unwrap_or_default();
     let finish =
@@ -335,21 +335,21 @@ pub fn run<'link>(
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
     // What a script expression or a --defsym alias reads stays, as in lld: its value comes from the section that defines it.
     let script_refs = gc.script.map(Sections::symbol_refs).unwrap_or_default();
-    let with_roots: Vec<String>;
+    let with_roots: Vec<bald_script_name::Name>;
     let undefined = if script_refs.is_empty() && resolve.defsym_aliases.is_empty() {
         undefined
     } else {
         with_roots = undefined
             .iter()
-            .map(String::as_str)
+            .map(|name| name.as_bytes())
             .chain(script_refs)
             .chain(
                 resolve
                     .defsym_aliases
                     .iter()
-                    .map(|(_, target)| target.as_str()),
+                    .map(|(_, target)| target.as_bytes()),
             )
-            .map(str::to_string)
+            .map(Into::into)
             .collect();
         &with_roots
     };
@@ -562,7 +562,7 @@ fn script_reads(sections: &Sections) -> resolve_run::ScriptReads<'_> {
         if a.provide && !a.is_dot() {
             let mut read = Vec::new();
             a.expr.value_refs(&mut read);
-            reads.provides.push((a.name.as_str(), read));
+            reads.provides.push((a.name.as_bytes(), read));
         } else {
             a.expr.value_refs(&mut reads.always);
         }
@@ -614,7 +614,7 @@ fn gc_inputs<'a, 'link>(
     files: &'a [FileRef<'link>],
     resolution: &'a resolve_types::Resolution<'link>,
     discarded: &'a mut [Option<Vec<bool>>],
-    undefined: &'a [String],
+    undefined: &'a [bald_script_name::Name],
     dynamic_globals: &'a [Option<bald_input_types::GlobalId>],
 ) -> bald_gc_mark::GcInputs<'a, 'link> {
     bald_gc_mark::GcInputs {

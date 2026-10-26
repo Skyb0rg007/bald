@@ -23,9 +23,9 @@ pub struct ImplicitScript {
     pub force_group_allocation: bool,
     pub path: String,
     /// `ENTRY(symbol)`: the entry point, unless `-e` named one.
-    pub entry: Option<String>,
+    pub entry: Option<bald_script_name::Name>,
     /// `EXTERN(symbol ...)`: undefined references, as `-u` makes.
-    pub externs: Vec<String>,
+    pub externs: Vec<bald_script_name::Name>,
     /// Assignments outside SECTIONS (`PROVIDE` and `HIDDEN` too), which
     /// join the link's top-level script assignments as `--defsym`'s do.
     pub assignments: Vec<Assign>,

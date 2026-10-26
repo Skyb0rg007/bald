@@ -36,7 +36,7 @@ pub struct TargetOptions {
 
 /// Whole-image and program-header policy.
 pub struct ImageOptions<'a> {
-    pub entry: &'a str,
+    pub entry: &'a [u8],
     /// `--thumb-entry`: set the entry address's Thumb bit.
     pub thumb_entry: bool,
     /// Whether a missing entry symbol deserves ld's warning: one `-e` or

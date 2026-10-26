@@ -7,16 +7,16 @@ use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Node<'a> {
-    Symbol(&'a str),
+    Symbol(&'a [u8]),
     Origin(usize),
     Length(usize),
 }
 struct MemoryEnv<'a> {
     sections: &'a Sections,
     constants: ConstEnv,
-    symbols: &'a dyn Fn(&str) -> Option<u64>,
-    definitions: &'a dyn Fn(&str) -> bool,
-    assignments: FxHashMap<&'a str, (usize, &'a Expr)>,
+    symbols: &'a dyn Fn(&[u8]) -> Option<u64>,
+    definitions: &'a dyn Fn(&[u8]) -> bool,
+    assignments: FxHashMap<&'a [u8], (usize, &'a Expr)>,
     values: RefCell<FxHashMap<Node<'a>, u64>>,
     active: RefCell<FxHashSet<Node<'a>>>,
     failure: RefCell<Option<String>>,
@@ -126,7 +126,7 @@ impl Env for MemoryEnv<'_> {
     fn dot(&self) -> u64 {
         self.constants.dot()
     }
-    fn symbol(&self, name: &str) -> Option<u64> {
+    fn symbol(&self, name: &[u8]) -> Option<u64> {
         (self.symbols)(name).or_else(|| {
             let (&name, &(index, _)) = self.assignments.get_key_value(name)?;
             if !self.sections.lld && self.symbol_position.get().is_some_and(|at| index > at) {
@@ -135,7 +135,7 @@ impl Env for MemoryEnv<'_> {
             self.query(Node::Symbol(name))
         })
     }
-    fn defined(&self, name: &str) -> bool {
+    fn defined(&self, name: &[u8]) -> bool {
         // Definition tests must not force a location-dependent symbol value.
         if (self.definitions)(name) {
             return true;
@@ -146,9 +146,9 @@ impl Env for MemoryEnv<'_> {
             usize::MAX
         };
         self.sections.commands.iter().take(at).any(|command| match command {
-            Command::Assign(assign) => assign.name == name && !assign.provide,
+            Command::Assign(assign) => assign.name.as_bytes() == name && !assign.provide,
             Command::Output(output) => output.body.iter().any(|command| {
-                matches!(command, SecCommand::Assign(assign) if assign.name == name && !assign.provide)
+                matches!(command, SecCommand::Assign(assign) if assign.name.as_bytes() == name && !assign.provide)
             }),
             _ => false,
         })
@@ -174,7 +174,7 @@ impl Env for MemoryEnv<'_> {
 pub fn evaluate(
     sections: &Sections,
     page: u64,
-    symbols: &dyn Fn(&str) -> Option<u64>,
+    symbols: &dyn Fn(&[u8]) -> Option<u64>,
 ) -> Result<Vec<(u64, u64)>> {
     evaluate_defined(sections, page, symbols, &|name| symbols(name).is_some())
 }
@@ -183,8 +183,8 @@ pub fn evaluate(
 pub fn evaluate_defined(
     sections: &Sections,
     page: u64,
-    symbols: &dyn Fn(&str) -> Option<u64>,
-    definitions: &dyn Fn(&str) -> bool,
+    symbols: &dyn Fn(&[u8]) -> Option<u64>,
+    definitions: &dyn Fn(&[u8]) -> bool,
 ) -> Result<Vec<(u64, u64)>> {
     if sections.regions().is_empty() {
         return Ok(Vec::new());
@@ -209,14 +209,14 @@ pub fn evaluate_defined(
     for (index, command) in sections.commands.iter().enumerate() {
         match command {
             Command::Assign(assign) if !assign.is_dot() => {
-                assignments.insert(assign.name.as_str(), (index, &assign.expr));
+                assignments.insert(assign.name.as_bytes(), (index, &assign.expr));
             }
             Command::Output(output) => {
                 for command in &output.body {
                     if let SecCommand::Assign(assign) = command
                         && !assign.is_dot()
                     {
-                        assignments.insert(assign.name.as_str(), (index, &assign.expr));
+                        assignments.insert(assign.name.as_bytes(), (index, &assign.expr));
                     }
                 }
             }

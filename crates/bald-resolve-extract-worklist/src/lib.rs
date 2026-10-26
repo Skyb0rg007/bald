@@ -90,7 +90,7 @@ pub fn hold_as_needed_libraries<'a, 'link, 'table>(
 pub fn seed_command_line<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     name_hash_keys: &NameHashKeys,
-    (undefined, forced): (&[String], &[String]),
+    (undefined, forced): (&[bald_script_name::Name], &[bald_script_name::Name]),
     want_why: bool,
     worklist: &mut Worklist<'link, '_>,
 ) {

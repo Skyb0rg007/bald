@@ -46,9 +46,9 @@ pub fn absolute_assignments(
         })
         .map(|a| a.id)
         .collect();
-    let mut assigned: FxHashMap<&str, &Expr> = FxHashMap::default();
+    let mut assigned: FxHashMap<&[u8], &Expr> = FxHashMap::default();
     let mut nodes = Vec::new();
-    let mut history: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+    let mut history: FxHashMap<&[u8], Vec<usize>> = FxHashMap::default();
     for (command_index, command) in script.commands.iter().enumerate() {
         let (top, body, section) = match command {
             Command::Assign(a) => (Some(a), &[][..], None),
@@ -130,7 +130,7 @@ pub fn absolute_assignments(
                     .value(index)
                     .is_some_and(|v| Some(v) == high.value(index))
         })
-        .filter_map(|name| resolution.lookup_idx(name.as_bytes()))
+        .filter_map(|name| resolution.lookup_idx(name))
         .filter(|g| matches!(resolution.globals[g.index()].def, Definition::LinkerDefined))
         .collect();
     if !absolute.is_empty() && !resolution.linker_aliases.is_empty() {
@@ -141,7 +141,7 @@ pub fn absolute_assignments(
         for &(alias, target) in &resolution.linker_aliases {
             // An implicit script may assign the alias itself. Its evaluated
             // assignment takes precedence, just as it does during layout.
-            if !std::str::from_utf8(alias).is_ok_and(|name| assigned.contains_key(name))
+            if !assigned.contains_key(alias)
                 && resolution
                     .lookup_idx(target)
                     .is_some_and(|id| fixed.contains(&id))
@@ -202,7 +202,7 @@ struct Probe<'a, 'link> {
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     nodes: &'a [(&'a Expr, Option<&'a [u8]>)],
-    history: &'a FxHashMap<&'a str, Vec<usize>>,
+    history: &'a FxHashMap<&'a [u8], Vec<usize>>,
     base: u64,
     /// Each assignment's value: None until visited, Some(None) while being
     /// evaluated or on error. Cycles remain conservatively movable.
@@ -282,7 +282,7 @@ impl Env for At<'_, '_, '_> {
     fn dot(&self) -> u64 {
         self.probe.base
     }
-    fn symbol(&self, name: &str) -> Option<u64> {
+    fn symbol(&self, name: &[u8]) -> Option<u64> {
         if let Some(indices) = self.probe.history.get(name) {
             // A read sees the preceding assignment, or a forward definition
             // if none precedes it. In particular x=x reads the earlier x.
@@ -292,7 +292,7 @@ impl Env for At<'_, '_, '_> {
                 && let Some(original) = self
                     .probe
                     .resolution
-                    .lookup_idx(name.as_bytes())
+                    .lookup_idx(name)
                     .and_then(|id| self.probe.resolution.original_script_defs.get(&id))
             {
                 return self.probe.definition_value(*original);
@@ -311,25 +311,21 @@ impl Env for At<'_, '_, '_> {
             });
         }
         self.probe
-            .definition_value(self.probe.resolution.lookup(name.as_bytes())?.def)
+            .definition_value(self.probe.resolution.lookup(name)?.def)
     }
     fn sane_expr(&self) -> bool {
         self.probe.script.sane_expr()
     }
-    fn defined(&self, name: &str) -> bool {
+    fn defined(&self, name: &[u8]) -> bool {
         if let Some(indices) = self.probe.history.get(name) {
             return indices[0] < self.index
-                || self
-                    .probe
-                    .resolution
-                    .lookup_idx(name.as_bytes())
-                    .is_some_and(|id| {
-                        self.probe.resolution.original_script_defs.contains_key(&id)
-                    });
+                || self.probe.resolution.lookup_idx(name).is_some_and(|id| {
+                    self.probe.resolution.original_script_defs.contains_key(&id)
+                });
         }
         self.probe
             .resolution
-            .lookup(name.as_bytes())
+            .lookup(name)
             .is_some_and(|g| !matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef))
     }
     fn section(&self, _: &[u8]) -> Option<(u64, u64)> {

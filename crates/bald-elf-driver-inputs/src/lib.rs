@@ -280,10 +280,10 @@ fn report_shlib_undefined(
 
 /// Pattern roots shared with reconstructed IR selection.
 pub fn expand_undefined_globs<'link>(
-    undefined: &[String],
+    undefined: &[bald_script_name::Name],
     undefined_globs: &[String],
     lazy_symbols: impl Iterator<Item = &'link [bald_input_types::LazySym<'link>]>,
-) -> Vec<String> {
+) -> Vec<bald_script_name::Name> {
     bald_resolve_extract::globs::expand(undefined, undefined_globs, lazy_symbols)
 }
 
@@ -533,15 +533,19 @@ pub fn expand_inputs<'arg: 'link, 'link>(
 }
 
 /// LLD wraps option roots for symbol liveness after archive extraction.
-pub fn wrap_roots(mut roots: Vec<String>, wrap: &[String], lld: bool) -> Vec<String> {
+pub fn wrap_roots(
+    mut roots: Vec<bald_script_name::Name>,
+    wrap: &[String],
+    lld: bool,
+) -> Vec<bald_script_name::Name> {
     if lld && !wrap.is_empty() {
         for root in &mut roots {
-            if wrap.iter().any(|name| name == root) {
-                *root = format!("__wrap_{root}");
-            } else if let Some(name) = root.strip_prefix("__real_")
-                && wrap.iter().any(|wrapped| wrapped == name)
+            if wrap.iter().any(|name| name.as_bytes() == root.as_bytes()) {
+                *root = format!("__wrap_{root}").into();
+            } else if let Some(name) = root.strip_prefix(b"__real_")
+                && wrap.iter().any(|wrapped| wrapped.as_bytes() == name)
             {
-                *root = name.to_string();
+                *root = name.into();
             }
         }
     }

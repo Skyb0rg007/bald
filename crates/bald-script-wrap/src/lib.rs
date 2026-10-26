@@ -92,6 +92,19 @@ fn rename(wrapped: &FxHashSet<&str>, name: &mut String) {
     }
 }
 
+fn rename_name(wrapped: &FxHashSet<&str>, name: &mut bald_script_name::Name) {
+    let Ok(text) = std::str::from_utf8(name) else {
+        return;
+    };
+    if wrapped.contains(text) {
+        *name = format!("__wrap_{text}").into();
+    } else if let Some(original) = text.strip_prefix("__real_")
+        && wrapped.contains(original)
+    {
+        *name = original.into();
+    }
+}
+
 fn rename_expr<'a>(wrapped: &FxHashSet<&str>, expr: &'a mut Expr, pending: &mut Vec<&'a mut Expr>) {
     // An explicit stack: a script's long flat sums nest nowhere, but a
     // deeply parenthesized one must not exhaust the call stack.
@@ -102,7 +115,7 @@ fn rename_expr<'a>(wrapped: &FxHashSet<&str>, expr: &'a mut Expr, pending: &mut 
     let mut expr = expr;
     loop {
         match expr {
-            Expr::Sym(name) | Expr::Defined(name) => rename(wrapped, name),
+            Expr::Sym(name) | Expr::Defined(name) => rename_name(wrapped, name),
             Expr::Neg(a)
             | Expr::Not(a)
             | Expr::LogicalNot(a)
@@ -174,12 +187,12 @@ mod tests {
         assert_eq!(
             sections.symbol_refs(),
             [
-                "__wrap_foo",
-                "foo",
-                "__wrap_foo",
-                "bar",
-                "__wrap_foo",
-                "foo"
+                b"__wrap_foo".as_slice(),
+                b"foo",
+                b"__wrap_foo",
+                b"bar",
+                b"__wrap_foo",
+                b"foo"
             ]
         );
         let names: Vec<_> = sections
@@ -187,6 +200,6 @@ mod tests {
             .into_iter()
             .map(|(name, ..)| name)
             .collect();
-        assert_eq!(names, ["foo", "a", "b"]);
+        assert_eq!(names, [b"foo".as_slice(), b"a", b"b"]);
     }
 }

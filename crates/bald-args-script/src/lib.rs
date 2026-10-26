@@ -6,7 +6,6 @@ use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use std::path::{Path, PathBuf};
-
 /// Resolve absolute files under `--chroot`, retaining logical names for records.
 fn chroot<'p, P: AsRef<Path> + ?Sized>(
     root: Option<&Path>,
@@ -14,7 +13,6 @@ fn chroot<'p, P: AsRef<Path> + ?Sized>(
 ) -> std::borrow::Cow<'p, Path> {
     bald_chroot::resolve(root, path.as_ref())
 }
-
 /// Where ld reads a script, version script or dynamic list named on the
 /// command line: the name as given, else the first `-L` directory (of those
 /// before it) holding it. The choice folds into `aux_hash`: creating the
@@ -36,7 +34,6 @@ fn find_command_file(
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(found.as_bytes());
     found
 }
-
 /// Whether `-R PATH` names a `--just-symbols` file: ld's rule is one stat,
 /// an existing file is, anything else is an rpath. The answer folds into
 /// `aux_hash`, so creating or removing the file must not reuse a relink
@@ -46,7 +43,8 @@ pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) ->
     *aux_hash = aux_hash.rotate_left(13) ^ fnv1a(path.as_bytes()) ^ u64::from(file);
     file
 }
-
+/// ld.lld's reading of `--retain-symbols-file`: a version script exporting
+/// the listed names and localizing every other symbol.
 pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
     bald_args_script_files::retain_symbols_version_script(names)
 }
@@ -76,7 +74,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub sections: &'a mut Option<bald_script_sections::Sections>,
     /// The INSERT scripts `sections` came from, which another joins.
     pub insert_text: &'a mut bald_args_state::InsertScripts,
-    pub entry: &'a mut Option<String>,
+    pub entry: &'a mut Option<bald_script_name::Name>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
     /// The scripts' `SEARCH_DIR`s, which GNU ld searches for DT_NEEDED
     /// entries too, and whether a script took the default script's place
@@ -87,7 +85,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub targets: &'a mut Vec<String>,
     pub output: &'a mut Option<PathBuf>,
     pub startup: &'a mut Option<PathBuf>,
-    pub externs: &'a mut Vec<String>,
+    pub externs: &'a mut Vec<bald_script_name::Name>,
     pub force_common: &'a mut bool,
     pub force_group_allocation: &'a mut bool,
     /// `--enable-linker-version` came before the script.
@@ -487,7 +485,7 @@ pub fn ordered_defsym_assignments(
             }
             DefsymKind::Alias => {
                 let (name, target) = &state.defsym_aliases[index];
-                (name, Expr::Sym(target.clone()))
+                (name, Expr::Sym(target.clone().into()))
             }
             DefsymKind::Expression => {
                 let (name, text) = &state.defsym_exprs[index];
@@ -508,7 +506,7 @@ pub fn ordered_defsym_assignments(
         };
         assigns.push(Assign {
             id: AssignId::from_u32(0),
-            name: name.clone(),
+            name: name.clone().into(),
             expr,
             provide: false,
             hidden: false,
@@ -563,20 +561,22 @@ pub fn add_defsym_assignments(
             assigns.push((name.clone(), expr));
         }
     }
-    let mut assigned: Vec<String> = (sections.iter())
+    let mut assigned: Vec<Vec<u8>> = (sections.iter())
         .flat_map(|sections| sections.symbols())
-        .map(|(name, _, _)| name.to_string())
-        .chain(assigns.iter().map(|(name, _)| name.clone()))
+        .map(|(name, _, _)| name.to_vec())
+        .chain(assigns.iter().map(|(name, _)| name.as_bytes().to_vec()))
         .collect();
-    while let Some(at) = (aliases.iter()).position(|(_, target)| assigned.contains(target)) {
+    while let Some(at) = (aliases.iter())
+        .position(|(_, target)| assigned.iter().any(|name| name == target.as_bytes()))
+    {
         let (name, target) = aliases.remove(at);
-        assigned.push(name.clone());
-        assigns.push((name, Expr::Sym(target)));
+        assigned.push(name.as_bytes().to_vec());
+        assigns.push((name, Expr::Sym(target.into())));
     }
     let assigns = (assigns.into_iter())
         .map(|(name, expr)| Assign {
             id: AssignId::from_u32(0),
-            name,
+            name: name.into(),
             expr,
             provide: false,
             hidden: false,
@@ -622,22 +622,25 @@ pub fn apply_implicit_scripts(
         if let Some(entry) = script.entry
             && !common.entry_explicit
         {
-            common.entry = entry;
-            common.entry_from_script = true;
+            common.set_script_entry(entry.into_bytes());
         }
         elf.dynamic.undefined.extend(script.externs);
         if !common.relocatable {
             assigns.extend(script.assignments);
             continue;
         }
-        for assign in script.assignments {
+        for mut assign in script.assignments {
             let path = &script.path;
-            let folded = bald_script_fold::fold_constants_for(assign.expr, elf.linking.ld_lld)
+            let folded = bald_script_fold::fold_constants_for(std::mem::replace(&mut assign.expr, Expr::Num(0)), elf.linking.ld_lld)
                 .map_err(bald_error::Error::into_anyhow)?;
             match folded {
                 Expr::Num(value) if !assign.provide && !assign.hidden => {
-                    elf.dynamic.defsyms.retain(|(name, _)| *name != assign.name);
-                    elf.dynamic.defsyms.push((assign.name, value));
+                    bald_args_defsym_order::implicit_constant(
+                        assign,
+                        value,
+                        &mut elf.dynamic.defsyms,
+                        &mut assigns,
+                    );
                 }
                 _ => bail!(
                     "{path}: `{}`: a -r link takes only constant assignments from \

@@ -533,12 +533,12 @@ pub struct DynamicArgs {
     /// --defsym name=other: define `name` as an alias of symbol `other`.
     pub defsym_aliases: Vec<(String, String)>,
     /// GNU assignment name, command-line input position and PROVIDE flag.
-    pub extraction_definitions: Vec<(String, usize, bool)>,
+    pub extraction_definitions: Vec<(Vec<u8>, usize, bool)>,
     /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
     pub bsymbolic: Bsymbolic,
     /// -u/--undefined/--require-defined: enter these as strong undefined
     /// references (forcing archive extraction and rooting collection).
-    pub undefined: Vec<String>,
+    pub undefined: Vec<bald_script_name::Name>,
     /// --require-defined: the subset of `undefined` that must end up defined.
     /// A plain `-u` left unsatisfied is not an error, as in ld and mold.
     pub require_defined: Vec<String>,

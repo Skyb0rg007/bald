@@ -134,8 +134,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 script
                     .absolute_symbols()
                     .into_iter()
-                    .filter(|name| symbols.script_syms.contains_key(name.as_bytes()))
-                    .map(|name| name.as_bytes().to_vec())
+                    .filter(|name| symbols.script_syms.contains_key(*name))
+                    .map(|name| name.to_vec())
                     .collect()
             })
             .unwrap_or_default();

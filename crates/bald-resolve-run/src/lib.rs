@@ -32,7 +32,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub allocate_common: bool,
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
-    pub undefined: &'a [String],
+    pub undefined: &'a [bald_script_name::Name],
     pub no_undefined: bool,
     pub unresolved: Unresolved,
     pub undef_action: UndefAction,
@@ -40,7 +40,7 @@ pub struct ResolveInputs<'a, 'link> {
     /// Borrowed `--just-symbols` addresses and GNU collision policy.
     pub just_symbols: JustSymbols<'a>,
     /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
-    pub script_symbols: &'a [(&'a str, bool, bool)],
+    pub script_symbols: &'a [(&'a [u8], bool, bool)],
     pub script_reads: &'a ScriptReads<'a>,
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
     pub phys_start_stop: bool,
@@ -56,19 +56,19 @@ struct ExplicitDefinitionInputs<'a, 'link> {
     defsyms: &'a [(String, u64)],
     just_symbols: JustSymbols<'a>,
     files: &'a [FileRef<'link>],
-    script_symbols: &'a [(&'a str, bool, bool)],
+    script_symbols: &'a [(&'a [u8], bool, bool)],
     script_reads: &'a ScriptReads<'a>,
-    undefined: &'a [String],
+    undefined: &'a [bald_script_name::Name],
     version_nodes: &'a [bald_version_script::VersionNode],
 }
 /// Script expression reads are references that take up `PROVIDE` definitions.
 #[derive(Default)]
 pub struct ScriptReads<'a> {
     /// Read wherever the script stands: an assignment, a data command, an address.
-    pub always: Vec<&'a str>,
+    pub always: Vec<&'a [u8]>,
     /// Read by a `PROVIDE(name = ...)`, which only counts once that
     /// `PROVIDE` is itself taken up.
-    pub provides: Vec<(&'a str, Vec<&'a str>)>,
+    pub provides: Vec<(&'a [u8], Vec<&'a [u8]>)>,
 }
 #[derive(Clone, Copy)]
 struct UndefinedBindingInputs<'a, 'link> {
@@ -264,20 +264,15 @@ fn inject_explicit_definitions<'link>(
         let mut taken = FxHashSet::default();
         for &(name, provide, _hidden) in inputs.script_symbols {
             if provide {
-                if lookup_gidx(shards, name_hash_keys, name.as_bytes()).is_none()
+                if lookup_gidx(shards, name_hash_keys, name).is_none()
                     && inputs
                         .dsos
                         .iter()
-                        .any(|d| d.strong_undefs.iter().any(|(n, _)| *n == name.as_bytes()))
+                        .any(|d| d.strong_undefs.iter().any(|(n, _)| *n == name))
                 {
-                    intern_extra(
-                        shards,
-                        globals,
-                        name_hash_keys,
-                        arena.aligned_copy(name.as_bytes()),
-                    );
+                    intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name));
                 }
-                let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes()) else {
+                let Some(index) = lookup_gidx(shards, name_hash_keys, name) else {
                     continue;
                 };
                 let global = &mut globals[index.index()];
@@ -287,7 +282,7 @@ fn inject_explicit_definitions<'link>(
                     taken.insert(name);
                 }
             } else {
-                let name = arena.aligned_copy(name.as_bytes());
+                let name = arena.aligned_copy(name);
                 let index = intern_extra(shards, globals, name_hash_keys, name);
                 let global = &mut globals[index.index()];
                 if !matches!(
@@ -302,13 +297,13 @@ fn inject_explicit_definitions<'link>(
         }
         // Take up PROVIDEs transitively read by the script.
         let reads = inputs.script_reads;
-        let mut work: Vec<&str> = reads.always.clone();
+        let mut work: Vec<&[u8]> = reads.always.clone();
         for (name, read) in &reads.provides {
             if taken.contains(name) {
                 work.extend(read);
             }
         }
-        let assigned: FxHashSet<&str> = (inputs.script_symbols.iter())
+        let assigned: FxHashSet<&[u8]> = (inputs.script_symbols.iter())
             .filter(|(_, provide, _)| !provide)
             .map(|(name, ..)| *name)
             .collect();
@@ -316,12 +311,12 @@ fn inject_explicit_definitions<'link>(
             if taken.contains(name)
                 || assigned.contains(name)
                 || !reads.provides.iter().any(|(n, _)| *n == name)
-                || lookup_gidx(shards, name_hash_keys, name.as_bytes())
+                || lookup_gidx(shards, name_hash_keys, name)
                     .is_some_and(|index| globals[index.index()].rank != RANK_UNDEF)
             {
                 continue;
             }
-            let interned = arena.aligned_copy(name.as_bytes());
+            let interned = arena.aligned_copy(name);
             let index = intern_extra(shards, globals, name_hash_keys, interned);
             let global = &mut globals[index.index()];
             global.def = Definition::LinkerDefined;
@@ -337,7 +332,7 @@ fn inject_explicit_definitions<'link>(
         for &(name, provide, hidden) in inputs.script_symbols {
             if hidden
                 && (!provide || taken.contains(name))
-                && let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes())
+                && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
             {
                 let visibility = &mut globals[index.index()].visibility;
                 *visibility = if *visibility == 0 {

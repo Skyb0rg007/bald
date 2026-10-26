@@ -248,12 +248,7 @@ pub fn scan_prepare(
     // exports them alike: `g = 5;` in a shared library's script is in
     // its .dynsym. (HIDDEN ones are hidden by now.)
     let mut script_defined: FxHashSet<&[u8]> = script
-        .map(|sc| {
-            sc.symbols()
-                .iter()
-                .map(|(name, ..)| name.as_bytes())
-                .collect()
-        })
+        .map(|sc| sc.symbols().iter().map(|(name, ..)| *name).collect())
         .unwrap_or_default();
     for (&id, original) in resolution.rejected_symbols.iter() {
         if original.original.is_none() {

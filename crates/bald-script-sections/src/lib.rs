@@ -803,7 +803,7 @@ impl Sections {
             // Advance only for PROVIDEs. Scripts without them allocate no
             // name table, and even many PROVIDEs visit each predecessor once.
             for prior in preceding.by_ref() {
-                let first = seen.insert(prior.name.as_str());
+                let first = seen.insert(prior.name.as_bytes());
                 if prior.id == a.id {
                     return first;
                 }
@@ -813,17 +813,17 @@ impl Sections {
     }
 
     /// Explicit ABSOLUTE() and expressions independent of places yield SHN_ABS.
-    pub fn absolute_symbols(&self) -> Vec<&str> {
+    pub fn absolute_symbols(&self) -> Vec<&[u8]> {
         self.effective_assignments()
             .filter(|a| a.expr.has_absolute() || !a.expr.is_place_relative())
-            .map(|a| a.name.as_str())
+            .map(|a| a.name.as_bytes())
             .collect()
     }
 
     /// Assigned names and PROVIDE/HIDDEN flags, before their values exist.
-    pub fn symbols(&self) -> Vec<(&str, bool, bool)> {
+    pub fn symbols(&self) -> Vec<(&[u8], bool, bool)> {
         self.effective_assignments()
-            .map(|a| (a.name.as_str(), a.provide, a.hidden))
+            .map(|a| (a.name.as_bytes(), a.provide, a.hidden))
             .collect()
     }
 
@@ -844,22 +844,23 @@ impl Sections {
 
     /// SIZEOF_HEADERS causes ld to load the headers.
     pub fn reads_headers_size(&self) -> bool {
-        let reads =
-            |e: &Expr, out: &mut Vec<&str>| out.extend(e.reads_headers_size().then_some(""));
+        let reads = |e: &Expr, out: &mut Vec<&[u8]>| {
+            out.extend(e.reads_headers_size().then_some(b"".as_slice()))
+        };
         !self.refs(reads).is_empty()
     }
 
     /// Symbol names read by expressions, including input definitions.
-    pub fn symbol_refs(&self) -> Vec<&str> {
+    pub fn symbol_refs(&self) -> Vec<&[u8]> {
         self.refs(Expr::symbol_refs)
     }
 
     /// [`Self::symbol_refs`] excluding DEFINED-only reads ([`Expr::value_refs`]).
-    pub fn value_refs(&self) -> Vec<&str> {
+    pub fn value_refs(&self) -> Vec<&[u8]> {
         self.refs(Expr::value_refs)
     }
 
-    pub fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a str>) + Copy) -> Vec<&'a str> {
+    pub fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a [u8]>) + Copy) -> Vec<&'a [u8]> {
         let mut out = Vec::new();
         for region in &self.regions {
             f(&region.origin, &mut out);

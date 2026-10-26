@@ -131,7 +131,7 @@ pub struct ExtractionReports<'a> {
     pub trace: u8,
     pub lld: bool,
     /// An entry root not also explicitly forced undefined.
-    pub entry: Option<&'a str>,
+    pub entry: Option<&'a [u8]>,
     /// `--warn-backrefs` is in force.
     pub backrefs: Option<&'a bald_args_diagnostics::Diagnostics>,
 }
@@ -232,9 +232,7 @@ pub fn write_extraction_reports<'a>(
         for record in why {
             let reference = match record.referrer {
                 WhyReferrer::CommandLine
-                    if reports
-                        .entry
-                        .is_some_and(|entry| entry.as_bytes() == record.symbol) =>
+                    if reports.entry.is_some_and(|entry| entry == record.symbol) =>
                 {
                     "--entry"
                 }
