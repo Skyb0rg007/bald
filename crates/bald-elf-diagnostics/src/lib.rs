@@ -483,6 +483,63 @@ fn check_cross_references<'link>(
     )
 }
 
+/// Partial links retain relocation targets, so apply the same restrictions
+/// before writing them, using evaluator provenance rather than address ranges.
+pub fn partial_cross_references<'link>(
+    files: &[FileRef<'link>],
+    resolution: &mut Resolution<'link>,
+    bin: &bald_layout_bin_types::Bin<'link>,
+    symbols: Option<bald_layout_script_state::ScriptSymbols<'_>>,
+    lld: bool,
+    rules: &[(bool, Vec<Vec<u8>>)],
+) -> Result<()> {
+    if rules.is_empty() {
+        return Ok(());
+    }
+    use bald_script_expr::SectionRef;
+    use bald_script_expr::eval::SymbolSection;
+    let mut owners = rustc_hash::FxHashMap::default();
+    if let Some(symbols) = symbols {
+        for (name, section) in symbols.sections {
+            let section = match section {
+                SymbolSection::Section(section) => section,
+                SymbolSection::DotIn(section) | SymbolSection::BodyDot(section) if !lld => section,
+                _ => continue,
+            };
+            let output = match section {
+                SectionRef::Undefined => None,
+                SectionRef::Output(index) => Some(*index),
+                SectionRef::Name(name) => bin
+                    .outsecs
+                    .secs
+                    .iter()
+                    .position(|section| *section.name == **name)
+                    .map(|index| index as u32),
+            };
+            if let Some(global) = resolution.lookup_idx(name)
+                && let Some(output) = output
+            {
+                owners.insert(global, output);
+            }
+        }
+    }
+    for &(global, _) in &bin.common_offsets {
+        let symbol = &resolution.globals[global.index()];
+        if matches!(symbol.def, bald_resolve_types::Definition::Common { .. }) {
+            let section = if symbol.tls & bald_resolve_types::TLS_COMMON != 0 {
+                bin.tls_common_sec
+            } else {
+                bin.common_sec
+            };
+            if let Some(section) = section {
+                owners.insert(global, section.index() as u32);
+            }
+        }
+    }
+    resolution.crossref_sections = (!owners.is_empty()).then(|| Box::new(owners));
+    check_cross_references(files, resolution, &bin.placements, &bin.outsecs.secs, rules)
+}
+
 fn write_map(
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,

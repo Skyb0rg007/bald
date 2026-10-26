@@ -440,6 +440,16 @@ pub fn finish_link_expanded<'link>(
             )?),
             None => None,
         };
+        bald_elf_diagnostics::partial_cross_references(
+            &files,
+            &mut resolution,
+            &bin,
+            script_symbols
+                .as_ref()
+                .map(bald_layout_script_relocatable::Symbols::view),
+            args.elf.linking.ld_lld,
+            &args.elf.linking.no_cross_refs,
+        )?;
         if let Some(session) = script_reuse {
             session.save();
             if args.common.stats {

@@ -1192,15 +1192,18 @@ dependencies = [
  "bald-elf-reports",
  "bald-elf-types",
  "bald-input-types",
+ "bald-layout-bin-types",
  "bald-layout-dyn-common",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-io",
  "bald-rayon",
  "bald-reloc",
  "bald-resolve-types",
+ "bald-script-expr",
  "rustc-hash",
 ]
 
