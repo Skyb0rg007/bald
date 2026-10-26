@@ -820,9 +820,38 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
 
 fn parse_memory_attributes(parser: &mut Parser<'_>) -> Result<MemoryAttributes> {
     parser.expect("(")?;
+    if parser.st.lld {
+        if parser.peek() == Some(b'"') {
+            return Err("LLD MEMORY attributes must be one unquoted token".into());
+        }
+        let text = parser.word()?;
+        if parser.src[parser.pos..].starts_with(b"/*") {
+            return Err("invalid comment attached to MEMORY attributes".into());
+        }
+        parser.expect(")")?;
+        return MemoryAttributes::parse_for(&text, true);
+    }
     let mut text = String::new();
+    let mut pending_negation = false;
     while !parser.eat(")") {
-        text.push_str(&parser.word()?);
+        if parser.eat("!") {
+            if pending_negation {
+                return Err("MEMORY negation requires an attribute token".into());
+            }
+            pending_negation = true;
+            text.push('!');
+            continue;
+        }
+        let quoted = parser.peek() == Some(b'"');
+        let word = parser.attribute_word()?;
+        if !quoted && word == "l" || parser.src[parser.pos..].starts_with(b"/*") {
+            return Err("invalid MEMORY attribute token".into());
+        }
+        pending_negation = false;
+        text.push_str(&word);
+    }
+    if pending_negation {
+        return Err("MEMORY negation requires an attribute token".into());
     }
     MemoryAttributes::parse(&text)
 }

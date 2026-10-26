@@ -9,34 +9,42 @@ const MEMORY_WRITABLE: u8 = 1 << 1;
 const MEMORY_EXECUTABLE: u8 = 1 << 2;
 const MEMORY_ALLOCATABLE: u8 = 1 << 3;
 const MEMORY_INITIALIZED: u8 = 1 << 4;
+const MEMORY_LLD_WRITABLE: u8 = 1 << 5;
 
 /// A `MEMORY` region's `(rwxail)` filter for output sections that do not name
 /// a region explicitly. Attributes before `!` are alternatives to accept;
-/// attributes after it are alternatives to reject, as in GNU ld.
+/// attributes after it are alternatives to reject in GNU ld. LLD toggles the
+/// inversion state and tests actual writable section flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemoryAttributes {
     accept: u8,
     reject: u8,
 }
 
+const _: [(); 2] = [(); std::mem::size_of::<MemoryAttributes>()];
+
 impl MemoryAttributes {
     pub fn parse(text: &str) -> Result<Self, bald_error::Diagnostic> {
+        Self::parse_for(text, false)
+    }
+
+    pub fn parse_for(text: &str, lld: bool) -> Result<Self, bald_error::Diagnostic> {
         let mut accept = 0u8;
         let mut reject = 0u8;
         let mut inverted = false;
         for ch in text.bytes() {
-            // GNU ld takes every attribute after the first `!` as one to
-            // reject, a later `!` included (`r!w!x` rejects w and x).
+            // GNU rejection sticks after the first `!`; LLD toggles each time.
             if ch == b'!' {
-                inverted = true;
+                inverted = !lld || !inverted;
                 continue;
             }
             let bit = match ch.to_ascii_lowercase() {
                 b'r' => MEMORY_READ_ONLY,
+                b'w' if lld => MEMORY_LLD_WRITABLE,
                 b'w' => MEMORY_WRITABLE,
                 b'x' => MEMORY_EXECUTABLE,
                 b'a' => MEMORY_ALLOCATABLE,
-                b'i' | b'l' => MEMORY_INITIALIZED,
+                b'i' | b'l' if !lld => MEMORY_INITIALIZED,
                 _ => {
                     return Err(format!(
                         "unknown MEMORY attribute `{}` (expected r, w, x, a, i, l or !)",
@@ -51,7 +59,7 @@ impl MemoryAttributes {
                 accept |= bit;
             }
         }
-        if accept == 0 && reject == 0 {
+        if text.is_empty() || !lld && accept == 0 && reject == 0 {
             return Err("MEMORY attribute list is empty".into());
         }
         Ok(Self { accept, reject })
@@ -76,7 +84,11 @@ impl MemoryAttributes {
         // `w` is BFD's SEC_DATA, which every non-code section with contents
         // has, `.rodata` included, and a writable `.bss` too: `r` is
         // SEC_READONLY, so a read-only data section answers to both.
-        let mut attributes = if writable { 0 } else { MEMORY_READ_ONLY };
+        let mut attributes = if writable {
+            MEMORY_LLD_WRITABLE
+        } else {
+            MEMORY_READ_ONLY
+        };
         if !executable && (writable || initialized) {
             attributes |= MEMORY_WRITABLE;
         }

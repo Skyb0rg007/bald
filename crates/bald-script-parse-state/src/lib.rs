@@ -476,6 +476,11 @@ impl<'a> Parser<'a> {
         self.token(pattern_char, "a name")
     }
 
+    /// GNU MEMORY attributes tokenize each unquoted `!` separately.
+    pub fn attribute_word(&mut self) -> Result<String> {
+        self.token(|b| pattern_char(b) && b != b'!', "MEMORY attributes")
+    }
+
     pub fn wild_word(&mut self) -> Result<String> {
         self.token(|b| pattern_char(b) || b == b':', "a name")
     }
