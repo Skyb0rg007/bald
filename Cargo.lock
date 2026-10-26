@@ -11261,6 +11261,7 @@ dependencies = [
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
+ "bald-resolve-queries",
  "bald-resolve-types",
 ]
 

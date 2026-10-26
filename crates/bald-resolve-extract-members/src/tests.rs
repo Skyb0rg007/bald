@@ -405,3 +405,87 @@ fn fused_walk_settles_a_forward_wrapped_self_reference() {
     assert!(queue[0].settled(&lazy));
     assert_eq!(causes[0].0, names[1]);
 }
+
+#[test]
+fn gnu_definition_walk_skips_only_proven_unused_names() {
+    use crate::symbols::{raise_and_record_definitions, raise_definitions};
+    use bald_resolve_extract_queue::COMMON_DEF;
+    use bald_resolve_lazy_table::build_lazy_table_query;
+    use bald_resolve_queries::NameQueries;
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let names: Vec<_> = (0..16_384).map(|i| format!("unused_{i}")).collect();
+    let mut syms: Vec<_> = names
+        .iter()
+        .map(|name| LazySym::StrongDef(name.as_bytes()))
+        .collect();
+    syms.extend([
+        LazySym::StrongDef(b"live"),
+        LazySym::StrongUndef(b"live"),
+        LazySym::Common(b"common"),
+        LazySym::WeakUndef(b"weak_only"),
+    ]);
+    let metadata: Vec<_> = syms
+        .iter()
+        .map(|symbol| {
+            let (LazySym::Def(name)
+            | LazySym::StrongDef(name)
+            | LazySym::StrongUndef(name)
+            | LazySym::WeakUndef(name)
+            | LazySym::Common(name)) = symbol;
+            GsymMeta {
+                len: name.len() as u32,
+                h: name_hash(name),
+                c: name_confirm(keys, name),
+                flags: 0,
+            }
+        })
+        .collect();
+    let member = MemberUnit {
+        has_deplibs: false,
+        name: "a.a(member)",
+        archive_name_len: 3,
+        rank: 1,
+        read_until: Default::default(),
+        data: &[],
+        syms: &syms,
+        meta: &metadata,
+    };
+    let files = [LoadedFile::Lazy(&member)];
+    let lazy_metadata = [(metadata.as_slice(), 16_386)];
+    let lazy = build_lazy_table_query(
+        keys,
+        &files,
+        &lazy_metadata,
+        Some(|| Some(NameQueries::collect(keys, &files, &[], &|_| None))),
+    );
+    assert!(lazy.filters_definitions());
+    let shadows = DsoShadows::default();
+    let resolved = resolve_eagerly(
+        &files,
+        MemberResolver {
+            name_hash_keys: keys,
+            lazy_metadata: &lazy_metadata,
+            lazy: &lazy,
+            rename: &|_| None,
+            has_wrap: false,
+            shadows: &shadows,
+        },
+    );
+    assert!(resolved.member(0)[..16_384].iter().any(Option::is_none));
+    let symbols = (syms.as_slice(), metadata.as_slice(), resolved.member(0));
+    raise_definitions(&lazy, symbols).unwrap();
+    let live = lazy.entry_by_name(keys, b"live").unwrap();
+    let common = lazy.entry_by_name(keys, b"common").unwrap();
+    assert_eq!(live.regular_state(&lazy), REAL_DEF);
+    assert_eq!(common.regular_state(&lazy), COMMON_DEF);
+    lazy.reset_states();
+    raise_and_record_definitions(&lazy, symbols, |_, _| {}).unwrap();
+    assert_eq!(live.regular_state(&lazy), REAL_DEF);
+    assert_eq!(common.regular_state(&lazy), COMMON_DEF);
+    let mut missing = resolved.member(0).to_vec();
+    missing[16_384] = None;
+    let invalid = (syms.as_slice(), metadata.as_slice(), missing.as_slice());
+    assert!(raise_definitions(&lazy, invalid).is_err());
+    assert!(raise_and_record_definitions(&lazy, invalid, |_, _| {}).is_err());
+}
