@@ -172,3 +172,28 @@ fn aligned_native_rela_remains_borrowed_without_compact_conversion() {
         bald_reloc_records::Relocations::Compact(_) => panic!("native RELA must remain borrowed"),
     }
 }
+
+#[test]
+fn zero_count_crel_is_validated_eagerly_including_trailing_bytes() {
+    for alloc in [false, true] {
+        for header in 0..8 {
+            let storage = LinkStorage::new();
+            let mut sections = headers(SHT_CREL, alloc);
+            sections[3].sh_size = 1;
+            let data = [header];
+            let parsed = parse(
+                &storage,
+                "empty.o",
+                &data,
+                &sections,
+                (1, Some(&sections[2])),
+                true,
+            )
+            .unwrap();
+            assert!(parsed.lazy.is_empty());
+            assert!(parsed.relas.get(1).is_empty());
+            sections[3].sh_size = 2;
+            assert!(error(&sections, &[header, 0]).contains("invalid CREL relocation table"));
+        }
+    }
+}
