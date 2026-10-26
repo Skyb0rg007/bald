@@ -313,7 +313,16 @@ pub fn rejects_ordinary_resize(
     path: &str,
     data: &[u8],
 ) -> bool {
-    if loaded.incremental || data.len() <= 4 << 20 || data.get(..6) != Some(b"\x7fELF\x02\x01") {
+    data.len() > 4 << 20 && rejects_ordinary_geometry(loaded, path, data)
+}
+
+/// Refusal-only geometry check; callers bound their own input scan.
+pub fn rejects_ordinary_geometry(
+    loaded: &bald_input_cache_format::Loaded<'_>,
+    path: &str,
+    data: &[u8],
+) -> bool {
+    if loaded.incremental || data.get(..6) != Some(b"\x7fELF\x02\x01") {
         return false;
     }
     let Ok(view) = bald_elf64_view::Elf64View::parse(data) else {
