@@ -27,6 +27,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bald', required=True, type=Path)
     parser.add_argument('--report', required=True, type=Path)
+    parser.add_argument('--build-source', help='candidate build revision, if different from HEAD')
     parser.add_argument('--mode', choices=['search', 'duplicate'], required=True)
     args = parser.parse_args()
     bald = args.bald.resolve()
@@ -34,6 +35,7 @@ def main():
                   binary=str(bald), binary_sha256=digest(bald),
                   gnu_version=subprocess.check_output(['ld', '--version'], text=True).splitlines()[0],
                   mode=args.mode, cases=[])
+    report['candidate_build_source'] = args.build_source or report['source']
     layout = 'ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } }\n'
     with tempfile.TemporaryDirectory(prefix='bald-startup-discovery-') as temporary:
         root = Path(temporary)
