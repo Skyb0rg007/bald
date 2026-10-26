@@ -87,12 +87,13 @@ def elf(path):
 
 CASES = ['object', 'dot', 'provide-dot', 'hidden-dot', 'alias', 'provide-alias',
          'hidden-alias', 'addr', 'absolute-dot', 'absolute-alias', 'chain',
-         'outside-alias', 'cli-alias', 'common', 'bound-start', 'bound-stop',
+         'outside-alias', 'cli-alias', 'common', 'cli-common', 'chain-common', 'bound-start', 'bound-stop',
          'absolute-bound', 'discarded-source', 'gc-source', 'empty-source',
          'gc-live', 'discarded-target']
 
 
 def fixture(case, bits):
+    common = case in ['common', 'cli-common', 'chain-common']
     bound = case in ['bound-start', 'bound-stop', 'absolute-bound']
     section = 'foo' if bound else '.to'
     target = '__stop_foo' if case == 'bound-stop' else '__start_foo' if bound else 'target'
@@ -114,10 +115,10 @@ def fixture(case, bits):
     assembly = '.section .entry,"ax"\n.globl _start\n_start: ' + entry + '\n'
     if case != 'empty-source':
         assembly += '.section .source,"aw"\n.globl pointer\npointer: ' + ('.quad ' if bits == 64 else '.long ') + target + '\n'
-    if case == 'common':
+    if common:
         assembly += '.comm obj,4,4\n'
     else:
-        assembly += '.section .target,"aw"\n.globl obj\nobj: .long 7\n'
+        assembly += '.section ' + ('foo' if bound else '.target') + ',"aw"\n.globl obj\nobj: .long 7\n'
         if case == 'object':
             assembly += '.globl target\n.set target,obj\n'
     assembly += '.section .padding,"aw"\n.long 0\n.section .note.GNU-stack,"",@progbits\n'
@@ -127,7 +128,7 @@ def fixture(case, bits):
         'provide-alias': 'PROVIDE(target = obj);', 'hidden-alias': 'HIDDEN(target = obj);',
         'addr': f'target = ADDR({section});', 'absolute-dot': 'target = ABSOLUTE(.);',
         'absolute-alias': 'target = ABSOLUTE(obj);', 'chain': 'middle = obj; target = middle;',
-        'common': 'target = obj;', 'gc-live': 'target = obj;',
+        'common': 'target = obj;', 'chain-common': 'middle = obj; target = middle;', 'gc-live': 'target = obj;',
         'discarded-source': 'target = obj;', 'gc-source': 'target = obj;',
         'empty-source': 'target = obj;', 'discarded-target': 'target = obj;',
         'absolute-bound': '__start_foo = ABSOLUTE(ADDR(foo));',
@@ -144,7 +145,9 @@ def fixture(case, bits):
     layout = ('ENTRY(_start) SECTIONS { . = MAX(., 0x400000); .entry : { KEEP(*(.entry)) } '
               '. = MAX(., 0x600000); ' + source + ' . = MAX(., 0x800000); ' + destination +
               ' .pad : { *(.padding) *(.pad) } ' + ('target = obj;' if case == 'outside-alias' else '') + ' }\n')
-    flags = ['--defsym=target=obj'] if case == 'cli-alias' else []
+    flags = ['--defsym=target=obj'] if case in ['cli-alias', 'cli-common'] else []
+    if common:
+        flags += ['-d']
     if case in ['gc-source', 'gc-live']:
         flags += ['--gc-sections']
     return assembly, layout, flags, section, dead, operand
@@ -182,7 +185,7 @@ class Matrix:
         input_facts = elf(work / 'input.o')
         # GNU's positional default script captures COMMON in .bss before the
         # appended commands. Restrict that typed section, not an address range.
-        if case == 'common' and mode == 'gnu' and route == 'positional':
+        if case in ['common', 'cli-common', 'chain-common'] and mode == 'gnu' and route == 'positional' and phase == 'final':
             destination = '.bss'
         directives = {'both': f'NOCROSSREFS(.from {destination})',
                       'to': f'NOCROSSREFS_TO({destination} .from)',
@@ -220,8 +223,9 @@ class Matrix:
                         expected = facts['symbols']['obj']['value'] + bound_offset
                         pointer = bytes.fromhex(facts['sections']['.from']['bytes_hex'])
                         assert int.from_bytes(pointer[:bits // 8], 'little') == expected, row
-                    if phase == 'final' and bits == 64:
-                        native = run([output], work)
+                    if phase == 'final' and (bits == 64 or self.args.qemu_i386):
+                        runtime = [output] if bits == 64 else [self.args.qemu_i386, output]
+                        native = run(runtime, work)
                         record['native'] = native
                         assert native['status'] == 7, row
                     if phase == 'partial':
@@ -236,10 +240,13 @@ class Matrix:
                         assert (consumed['status'] == 0) == (case != 'discarded-target'), row
                         if consumed['status']:
                             assert not consumer.exists() and consumed['stderr_hex'], row
-                        if bits == 64 and consumed['status'] == 0:
-                            native = run([consumer], work)
+                        if consumed['status'] == 0 and (bits == 64 or self.args.qemu_i386):
+                            runtime = [consumer] if bits == 64 else [self.args.qemu_i386, consumer]
+                            native = run(runtime, work)
                             consumed['native'] = native
                             assert native['status'] == 7, row
+                if label == 'reference' and selected == 'none' and case != 'discarded-target':
+                    assert record['status'] == 0, row
                 if label == 'reference' and not selected.startswith('none') and case == 'object' and phase == 'final':
                     assert (record['status'] != 0) == (selected in ['both', 'to']), row
             if self.args.bald:
@@ -267,6 +274,10 @@ class Matrix:
                   'candidate_sha256': digest(self.args.bald) if self.args.bald else None,
                   'references': {mode: {'path': str(path), 'sha256': digest(path),
                                        'version': run([path, '--version'], self.root)} for mode, path in self.refs.items()},
+                  'coverage': {'cases': self.args.cases, 'bits': self.args.bits,
+                               'routes': self.args.routes, 'phases': self.args.phases,
+                               'elf32_runtime': str(self.args.qemu_i386) if self.args.qemu_i386 else 'structural-only'},
+                  'passed': not any('failure' in row for row in self.rows),
                   'rows': self.rows}
         with gzip.open(self.root / 'results.json.gz', 'wt') as output:
             json.dump(report, output, indent=2)
@@ -284,6 +295,7 @@ def main():
     parser.add_argument('--routes', default='direct,include,positional')
     parser.add_argument('--phases', default='final,partial')
     parser.add_argument('--keep-going', action='store_true')
+    parser.add_argument('--qemu-i386', type=Path, default=os.environ.get('BALD_TEST_I386_QEMU'))
     args = parser.parse_args()
     matrix = Matrix(args)
     try:
