@@ -43,6 +43,7 @@ fn warm_stub_rows_match_cold_and_invalidate_changed_content_targets_and_modes() 
                     .unwrap()
                     .to_string_lossy()
                     .starts_with("cache.macho-tbd-")
+                    && p.extension().is_none_or(|e| e != "resolved")
             })
             .collect::<BTreeSet<PathBuf>>()
     };
@@ -76,6 +77,8 @@ fn warm_stub_rows_match_cold_and_invalidate_changed_content_targets_and_modes() 
                     "11",
                     "-install_name",
                     "/stub-cache",
+                    "-dylib_file",
+                    "/unused:/unused",
                 ])
                 .arg(input)
                 .arg(t.path("stub.tbd"))

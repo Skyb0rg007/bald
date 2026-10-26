@@ -1,5 +1,6 @@
 //! Content-addressed raw TAPI parse results; binding/search policy stays live.
 #![forbid(unsafe_code)]
+pub mod resolved;
 mod wire;
 use bald_cache_codec::{write_blob, write_u64};
 use bald_input_load::InputContext;

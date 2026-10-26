@@ -13,7 +13,8 @@ use rustc_hash::FxHashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-pub mod directives;
+mod cache;
+use bald_macho_dylib_directives as directives;
 
 pub struct DylibRequest<'a, 'link> {
     pub input_context: &'a InputContext<'link>,
@@ -147,6 +148,10 @@ pub struct ParsedDylibs {
 }
 
 pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
+    cache::parse(request)
+}
+
+fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<ParsedDylibs> {
     let DylibRequest {
         input_context,
         record_paths,
@@ -273,6 +278,9 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
             let mut froms: Vec<(PathBuf, &[u8], bool)> = Vec::new();
             if !queue.is_empty() {
                 froms.push((path.clone(), data, matches!(kind, DylibKind::Tbd)));
+            }
+            if !queue.is_empty() {
+                closed.store(false, Ordering::Relaxed);
             }
             let mut seen: FxHashSet<(PathBuf, Option<usize>)> = Default::default();
             while let Some((install_name, owner, from)) = queue.pop() {
