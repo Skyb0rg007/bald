@@ -134,29 +134,68 @@ impl MemoryRegion {
 /// Per-link warnings produced lazily by expression evaluation. Empty links
 /// keep the cell uninitialized; parsed-script clones start a fresh observation.
 #[derive(Debug, Default)]
-pub struct LazyWarnings(std::sync::OnceLock<Box<std::sync::Mutex<Vec<String>>>>);
+pub struct LazyWarnings(std::sync::OnceLock<Box<std::sync::Mutex<WarningState>>>);
+#[derive(Debug, Default)]
+struct WarningState {
+    messages: Vec<String>,
+    memory: Vec<(u8, Box<[u8]>)>,
+}
 impl Clone for LazyWarnings {
     fn clone(&self) -> Self {
         Self::default()
     }
 }
 impl LazyWarnings {
+    fn state(&self) -> &std::sync::Mutex<WarningState> {
+        self.0
+            .get_or_init(|| Box::new(std::sync::Mutex::new(WarningState::default())))
+    }
     pub fn push(&self, text: String) {
-        let messages = self
-            .0
-            .get_or_init(|| Box::new(std::sync::Mutex::new(Vec::new())));
-        messages
+        self.state()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .messages
             .push(text);
+    }
+    fn claim_memory(&self, name: &[u8], kind: u8) -> bool {
+        let mut state = self
+            .state()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.memory.iter().any(|(k, n)| *k == kind && &**n == name) {
+            return false;
+        }
+        state.memory.push((kind, name.into()));
+        true
+    }
+    /// Reserve the canonical raw identity for a PHDR caller's warning vector.
+    pub fn claim_missing_region(&self, name: &[u8]) -> bool {
+        self.claim_memory(name, 0)
+    }
+    pub fn missing_region(&self, name: &[u8]) {
+        if self.claim_missing_region(name) {
+            self.push(format!(
+                "memory region `{}` not declared",
+                String::from_utf8_lossy(name)
+            ));
+        }
+    }
+    pub fn invalid_memory_field(&self, name: &[u8], origin: bool) {
+        if self.claim_memory(name, if origin { 1 } else { 2 }) {
+            self.push(format!(
+                "invalid {} for memory region {}",
+                if origin { "origin" } else { "length" },
+                String::from_utf8_lossy(name)
+            ));
+        }
     }
     pub fn take(&self) -> Vec<String> {
         self.0.get().map_or_else(Vec::new, |messages| {
-            std::mem::take(
-                &mut *messages
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            )
+            let mut state = messages
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.memory.clear();
+            std::mem::take(&mut state.messages)
         })
     }
 }
@@ -168,10 +207,7 @@ pub fn undeclared_region(name: &[u8], lld: bool, warnings: &LazyWarnings) -> Opt
     if lld {
         return None;
     }
-    warnings.push(format!(
-        "memory region `{}` not declared",
-        String::from_utf8_lossy(name)
-    ));
+    warnings.missing_region(name);
     Some((0, u64::MAX))
 }
 

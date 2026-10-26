@@ -59,6 +59,7 @@ fn evaluate_for(
         elf_header_size,
         unresolved: Cell::new(false),
         dot_used: Cell::new(false),
+        warned_regions: RefCell::new(Vec::new()),
         source,
         region_depth: Cell::new(0),
         region_error: RefCell::new(None),
@@ -156,6 +157,7 @@ struct Phase<'a> {
     elf_header_size: u64,
     unresolved: Cell<bool>,
     dot_used: Cell<bool>,
+    warned_regions: RefCell<Vec<Vec<u8>>>,
     source: Option<&'a Sections>,
     region_depth: Cell<usize>,
     region_error: RefCell<Option<bald_error::Error>>,
@@ -286,13 +288,22 @@ impl Env for Phase<'_> {
             return None;
         }
         if let Some(warnings) = self.warnings {
-            let message = format!(
-                "memory region `{}` not declared",
-                String::from_utf8_lossy(name)
+            let fresh = self.source.map_or_else(
+                || {
+                    let mut names = self.warned_regions.borrow_mut();
+                    if names.iter().any(|old| old == name) {
+                        return false;
+                    }
+                    names.push(name.to_vec());
+                    true
+                },
+                |source| source.lazy_warnings.claim_missing_region(name),
             );
-            let mut warnings = warnings.borrow_mut();
-            if !warnings.contains(&message) {
-                warnings.push(message);
+            if fresh {
+                warnings.borrow_mut().push(format!(
+                    "memory region `{}` not declared",
+                    String::from_utf8_lossy(name)
+                ));
             }
         }
         Some((0, u64::MAX))

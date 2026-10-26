@@ -1,4 +1,5 @@
 //! Demand-driven evaluation of constant MEMORY dependencies.
+mod fold;
 use anyhow::{Result, anyhow, bail};
 use bald_script_expr::{ConstEnv, Env, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -23,10 +24,18 @@ struct MemoryEnv<'a> {
     current: Cell<usize>,
     last_region: Cell<usize>,
     symbol_position: Cell<Option<usize>>,
+    implicit_align: Cell<bool>,
+    invalid_symbols: RefCell<FxHashSet<&'a [u8]>>,
 }
 impl<'a> MemoryEnv<'a> {
     fn value(&self, node: Node<'a>) -> Result<u64> {
         if let Some(&value) = self.values.borrow().get(&node) {
+            if let Node::Symbol(name) = node
+                && !self.sections.lld
+                && self.invalid_symbols.borrow().contains(name)
+            {
+                self.implicit_align.set(true);
+            }
             return Ok(value);
         }
         if self.active.borrow().len() >= 256 {
@@ -54,11 +63,30 @@ impl<'a> MemoryEnv<'a> {
             self.symbol_position
                 .set(self.assignments.get(name).map(|&(index, _)| index));
         }
-        let result = expression
+        let previous_align = self.implicit_align.replace(false);
+        let mut result = expression
             .ok_or_else(|| anyhow!("undefined symbol in MEMORY expression"))
-            .and_then(|expression| bald_script_expr::eval(expression, self).map_err(Into::into));
+            .and_then(|expression| fold::evaluate(expression, self));
         self.symbol_position.set(previous);
         self.active.borrow_mut().remove(&node);
+        let invalid = self.implicit_align.replace(previous_align);
+        if invalid && !self.sections.lld {
+            match node {
+                Node::Symbol(name) => {
+                    self.invalid_symbols.borrow_mut().insert(name);
+                    self.implicit_align.set(true);
+                }
+                Node::Origin(index) | Node::Length(index) if result.is_ok() => {
+                    let origin = matches!(node, Node::Origin(_));
+                    self.sections.lazy_warnings.invalid_memory_field(
+                        self.sections.regions()[index].name.as_bytes(),
+                        origin,
+                    );
+                    result = Ok(if origin { 0 } else { u64::MAX });
+                }
+                _ => {}
+            }
+        }
         if let Ok(value) = result {
             self.values.borrow_mut().insert(node, value);
         }
@@ -132,6 +160,9 @@ impl Env for MemoryEnv<'_> {
         0
     }
     fn dot(&self) -> u64 {
+        if !self.sections.lld {
+            self.implicit_align.set(true);
+        }
         self.constants.dot()
     }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
@@ -247,6 +278,8 @@ pub fn evaluate_defined(
         current: Cell::new(0),
         last_region: Cell::new(usize::MAX),
         symbol_position: Cell::new(None),
+        implicit_align: Cell::new(false),
+        invalid_symbols: RefCell::default(),
     };
     sections
         .regions()

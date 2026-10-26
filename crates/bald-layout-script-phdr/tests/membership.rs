@@ -450,6 +450,8 @@ fn missing_gnu_regions_return_warnings_for_the_callers_diagnostic_policy() {
     .unwrap();
     assert_eq!(headers[0].p_flags, 5);
     assert_eq!(warnings, ["memory region `missing` not declared"]);
+    // A separate link starts a fresh warning observation.
+    assert!(sections.lazy_warnings.take().is_empty());
     let partial = bald_layout_script_phdr::validate_relocatable_flags(
         &sections,
         &outputs,
@@ -460,4 +462,33 @@ fn missing_gnu_regions_return_warnings_for_the_callers_diagnostic_policy() {
     )
     .unwrap();
     assert_eq!(partial, warnings);
+}
+
+#[test]
+fn phdr_and_ordinary_missing_region_warnings_share_one_canonical_key() {
+    for ordinary_first in [false, true] {
+        let sections = script("text PT_LOAD FLAGS(5 + ORIGIN(missing));", ":text", false);
+        if ordinary_first {
+            sections.lazy_warnings.missing_region(b"missing");
+        }
+        let (_, messages) = declared_phdrs(&DeclaredPhdrInputs {
+            sections: &sections,
+            output_sections: &[output(4096)],
+            order: &ORDER,
+            load_segments: &[load(4096)],
+            symbols: ScriptSymbols {
+                values: &Default::default(),
+                sections: &Default::default(),
+            },
+            object_symbols: &Default::default(),
+            headers_size: 120,
+            page_size: 4096,
+            arch: bald_elf_types::Arch::X86_64,
+            lld: false,
+            relro: None,
+        })
+        .unwrap();
+        sections.lazy_warnings.missing_region(b"missing");
+        assert_eq!(messages.len() + sections.lazy_warnings.take().len(), 1);
+    }
 }
