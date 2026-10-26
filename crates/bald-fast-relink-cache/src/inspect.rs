@@ -1,8 +1,9 @@
 use crate::manifest::FileCheck;
 use crate::stat_sweep::{Candidate, CandidateKind};
+use bald_elf_archive_patch::resize::rejects_ordinary_resize;
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
-use bald_input_cache_patch::{PatchFile, rejects_ordinary_resize};
+use bald_input_cache_patch::PatchFile;
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, probe_hash};
 use bald_input_name::{MetadataIdentity, NoteTime};
 use bald_input_patch_bytes::InputBytes;
