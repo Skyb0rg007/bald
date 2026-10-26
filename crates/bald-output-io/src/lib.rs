@@ -338,7 +338,14 @@ fn remove_tracked_output(staging: &Staging, output: &TrackedOutput) -> Result<()
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error).context("cannot inspect failed output"),
     };
-    if identity != output.identity {
+    // A removed regular file's inode number can be reused by a replacement
+    // symlink. The owned output was regular; never remove another file kind.
+    if identity != output.identity
+        || !output
+            .path
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_file())
+    {
         bail!(
             "cannot remove failed output {}: the path now names a different file",
             output.path.display()
