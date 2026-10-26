@@ -415,3 +415,69 @@ fn table_checks_bind_the_keys_installed_in_this_link() {
         );
     });
 }
+
+#[test]
+fn private_reads_do_not_inherit_a_digest_from_before_the_read() {
+    let links = Links::new("private-retained-race");
+    let input = links.0.join("large.o");
+    let original = vec![7; 2 << 20];
+    let private = vec![9; original.len()];
+    std::fs::write(&input, &original).unwrap();
+    let metadata = std::fs::metadata(&input).unwrap();
+    let time = bald_input_name::note_time(&metadata);
+    for (generation, bytes) in [&original, &private].into_iter().enumerate() {
+        if generation == 1 {
+            std::fs::write(&input, bytes).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&input)
+                .unwrap()
+                .set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(1))
+                .unwrap();
+        }
+        let storage = LinkStorage::new();
+        let bytes = storage.retain(bytes.clone());
+        let mode = CacheMode::Path(links.0.join("cache/out.bald-cache"));
+        let session = open_for_output(&storage, &mode, &links.0.join("out"), 7, 8, 0, false);
+        let handles = CacheHandles::new(session.as_ref());
+        // The second read captures metadata before the file changes, then
+        // copies the new bytes. Private ownership does not validate an old hash.
+        bald_input_cache_state::note_input_with_size(
+            handles.recorder(),
+            input.to_str().unwrap(),
+            bald_input_note::Bytes::Stable(bytes),
+            bytes.len() as u64,
+            time,
+            false,
+            (generation == 0).then(|| bald_input_fingerprint::probe_hash(bytes)),
+        );
+        record(handles.recorder(), &parsed(3 + generation as u32, false)).unwrap();
+        let finalized = finish_recording(handles.commit(), Vec::new()).unwrap();
+        persist_best_effort(finalized, false);
+        finalize_output_best_effort(handles.commit());
+    }
+    links.link(|handles| {
+        let loaded = handles.recorder().read().loaded().unwrap();
+        let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
+            .unwrap()
+            .cursor;
+        let note = notes.next_note().unwrap();
+        assert_eq!(
+            note.content_hash,
+            bald_input_fingerprint::probe_hash(&private)
+        );
+    });
+    std::fs::write(&input, &original).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&input)
+        .unwrap()
+        .set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(2))
+        .unwrap();
+    links.link(|handles| {
+        assert!(!matches!(
+            bald_fast_relink_cache::foreign_relink(handles.recorder().read(), &Vec::new, None),
+            bald_fast_relink_plan::ForeignVerdict::Null(_)
+        ));
+    });
+}
