@@ -21,6 +21,8 @@ def main():
     parser.add_argument('--elf32', action='store_true')
     parser.add_argument('--partial-provide-audit', action='store_true',
                         help='retain unsupported positional -r PROVIDE admission as a separate audit')
+    parser.add_argument('--shared-preemption-audit', action='store_true',
+                        help='retain preemptable shared pointer initialization as a separate audit')
     args = parser.parse_args()
     gate = positional.module.Gate(args)
     pointer = '.long ' if args.elf32 else '.quad '
@@ -86,13 +88,14 @@ def main():
                 case('conditional-shared-guard', mode, route, name,
                      [f'{name} = ABSOLUTE(0x1234); PROVIDE({name} = obj); alias = {name};',
                       f'{name} = ABSOLUTE(0x5678); PROVIDE({name} = 0x1234); alias = {name};'],
-                     flags=['-shared', '-Bsymbolic'])
+                     flags=['-shared'] if args.shared_preemption_audit else ['-shared', '-Bsymbolic'])
     gate.finish()
     report_path = gate.root / 'results.json'
     report = json.loads(report_path.read_text())
     report['runner_sha256'] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     report['elf32'] = args.elf32
     report['partial_provide_admission_audit'] = args.partial_provide_audit
+    report['shared_preemption_audit'] = args.shared_preemption_audit
     report['scope'] = 'GNU executable conditional default-bound histories; explicit GNU/LLD scripts, shared explicit-definition guards and object-definition controls'
     report_path.write_text(json.dumps(report, indent=2) + '\n')
     assert report['passed'], report['summary']
