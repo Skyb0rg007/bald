@@ -3,12 +3,14 @@
 use bald_input_origin::Source;
 use bald_symbol_pattern::{Pattern, character_class_len};
 
+type RegisteredPattern = (FilePattern, std::sync::Arc<[(usize, usize)]>);
+
 #[derive(Clone)]
 pub enum FilePattern {
     Name(Pattern),
     Archive(Box<(Pattern, Pattern)>),
     Scoped(Box<(FilePattern, ScopedExclusions)>),
-    Registered(Box<(FilePattern, std::sync::Arc<[(usize, usize)]>)>),
+    Registered(Box<RegisteredPattern>),
 }
 // Registration addresses are invocation-local accelerators. Debug-based stable
 // proofs describe the logical pattern; script/argv/dependency proofs guard its
