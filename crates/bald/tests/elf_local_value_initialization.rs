@@ -10,18 +10,28 @@ fn large_local_tables_keep_values_when_local_records_are_discarded() {
     if !elf_x86_64_host() {
         return;
     }
+    for count in [64, 65536] {
+        check_values(count);
+    }
+}
+
+fn check_values(count: usize) {
     let mut t = TestDir::new();
-    let mut source = String::from(
+    let last = count - 1;
+    let mut source = format!(
         ".file \"locals.c\"\n.text\n.globl _start\n\
-         _start: lea local65535(%rip),%rax\nmovzbl (%rax),%edi\nmov $60,%eax\nsyscall\n\
+         _start: lea local{last}(%rip),%rax\nmovzbl (%rax),%edi\nmov $60,%eax\nsyscall\n\
          .local absolute_zero,absolute_answer\n.set absolute_zero,0\n.set absolute_answer,42\n\
          .weak missing\n.data\n.globl data_start\ndata_start:\n",
     );
-    for index in 0..65536 {
+    for index in 0..count {
         writeln!(source, "local{index}: .byte 42").unwrap();
     }
+    for index in 0..256 {
+        writeln!(source, ".section .data.padding{index},\"aw\",@progbits\n.Lpad{index}: .byte 0\n.section .debug_padding,\"\",@progbits\n.quad .Lpad{index}").unwrap();
+    }
     source.push_str(".section .debug_values,\"\",@progbits\n");
-    for index in 0..65536 {
+    for index in 0..count {
         writeln!(source, ".quad local{index}").unwrap();
     }
     source.push_str(
@@ -70,12 +80,17 @@ fn large_local_tables_keep_values_when_local_records_are_discarded() {
                     .find(|row| symbol_name(row.as_slice()) == b"data_start")
                     .unwrap();
                 let base = u64::from_le_bytes(start[8..16].try_into().unwrap());
+                let padding = &bytes[section(b".debug_padding").file_range(bytes.len()).unwrap()];
+                assert_eq!(padding.len(), 256 * 8);
+                for (index, row) in padding.as_chunks::<8>().0.iter().enumerate() {
+                    assert_eq!(u64::from_le_bytes(*row), base + count as u64 + index as u64);
+                }
                 let refs = &bytes[section(b".debug_values").file_range(bytes.len()).unwrap()];
-                assert_eq!(refs.len(), (65536 + 3) * 8);
+                assert_eq!(refs.len(), (count + 3) * 8);
                 for (index, row) in refs.as_chunks::<8>().0.iter().enumerate() {
-                    let expected = if index < 65536 {
+                    let expected = if index < count {
                         base + index as u64
-                    } else if index == 65537 {
+                    } else if index == count + 1 {
                         42
                     } else {
                         0
@@ -99,7 +114,7 @@ fn large_local_tables_keep_values_when_local_records_are_discarded() {
                         locals += 1;
                     }
                 }
-                assert_eq!(locals, if discard { 0 } else { 65536 });
+                assert_eq!(locals, if discard { 0 } else { count });
                 if let Some(previous) = previous {
                     assert_eq!(bytes, previous);
                 }

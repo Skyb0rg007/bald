@@ -22,8 +22,8 @@ pub enum Expr {
     /// `LOADADDR(section)`: the load address.
     LoadAddr(bald_script_name::Name),
     /// `ORIGIN(region)` / `LENGTH(region)`.
-    Origin(String),
-    Length(String),
+    Origin(bald_script_name::Name),
+    Length(bald_script_name::Name),
     /// `SIZEOF(section)`.
     SizeOf(bald_script_name::Name),
     /// `ALIGNOF(section)`.
@@ -40,7 +40,7 @@ pub enum Expr {
     /// `SEGMENT_START("name", default)`: an explicit base or the default.
     SegmentStart(String, Box<Expr>),
     /// `ASSERT(cond, "message")` fails the link when its condition is zero.
-    Assert(Box<Expr>, String),
+    Assert(Box<Expr>, bald_script_name::Name),
     /// DATA_SEGMENT_ALIGN starts a fresh page, preserving the file offset.
     DataSegmentAlign(Box<Expr>, Box<Expr>),
     /// `DATA_SEGMENT_RELRO_END(offset, exp)`: where the read-only-after-
@@ -133,13 +133,13 @@ pub trait Env {
         self.section(name).map(|(addr, _)| addr)
     }
     /// A memory region's origin and length.
-    fn region(&self, _name: &str) -> Option<(u64, u64)> {
+    fn region(&self, _name: &[u8]) -> Option<(u64, u64)> {
         None
     }
-    fn region_origin(&self, name: &str) -> Option<u64> {
+    fn region_origin(&self, name: &[u8]) -> Option<u64> {
         self.region(name).map(|region| region.0)
     }
-    fn region_length(&self, name: &str) -> Option<u64> {
+    fn region_length(&self, name: &[u8]) -> Option<u64> {
         self.region(name).map(|region| region.1)
     }
     /// Record the raw and rounded ends of the RELRO prefix.
@@ -160,7 +160,7 @@ pub trait Env {
     /// A false `ASSERT`. Returning true (the default) makes it the error it
     /// reads as; a caller that is still iterating towards final addresses
     /// records the message instead and answers false.
-    fn note_assert(&self, _msg: &str) -> bool {
+    fn note_assert(&self, _msg: &[u8]) -> bool {
         true
     }
     /// A forward script assignment may read as zero before the layout

@@ -37,7 +37,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     placed: Vec<bool>,
     regions: Vec<Region>,
     region_checks: RegionChecks,
-    assertion_failures: RefCell<Vec<String>>,
+    assertion_failures: RefCell<Vec<Vec<u8>>>,
     dot: u64,
     section_resume: Option<u64>,
     ignored_dot: Option<u64>,
@@ -242,7 +242,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
             Command::Assert(expression, message) => {
                 if self.eval(expression, self.dot)? == 0 {
-                    self.assertion_failures.borrow_mut().push(message.clone());
+                    self.assertion_failures
+                        .borrow_mut()
+                        .push(message.as_bytes().to_vec());
                 }
             }
             Command::Output(output) => {

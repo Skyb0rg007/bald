@@ -34,6 +34,8 @@ pub struct Script {
     /// A three-name `OUTPUT_FORMAT(default, big, little)` is one entry,
     /// "default,big,little"; the link picks by its endianness.
     pub target_constraints: Vec<String>,
+    /// Final GNU OUTPUT_ARCH, separate from OUTPUT_FORMAT.
+    pub output_arch: Option<String>,
     /// Unknown GNU TARGET name, diagnosed only for explicitly applied scripts.
     pub invalid_target: Option<String>,
     /// GNU format names containing commas cannot use the encoded triple.
@@ -57,7 +59,7 @@ pub struct Script {
     /// that lives in a script.
     pub inhibit_common: bool,
     /// The bodies of `VERSION { ... }` commands.
-    pub version: Vec<String>,
+    pub version: Vec<Vec<u8>>,
     /// `NOCROSSREFS` groups the link must check.
     pub no_cross_refs: Vec<NoCrossRefs>,
     /// `INPUT`/`GROUP` file lists, in order.

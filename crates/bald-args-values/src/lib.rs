@@ -81,9 +81,9 @@ pub fn parse_orphan_handling(mode: &str) -> Result<OrphanHandling> {
     })
 }
 
-/// Parse the argument of `--build-id=<style>`.
-pub fn parse_build_id(style: &str, lld: bool) -> Result<Option<BuildId>> {
-    Ok(match style {
+/// Parse `--build-id=<style>` and whether GNU must warn and omit the note.
+pub fn parse_build_id(style: &str, lld: bool) -> Result<(Option<BuildId>, bool)> {
+    let value = match style {
         "none" => None,
         "md5" => Some(BuildId::Hash(16)),
         "uuid" => {
@@ -91,11 +91,14 @@ pub fn parse_build_id(style: &str, lld: bool) -> Result<Option<BuildId>> {
             getrandom::fill(&mut bytes[..]).map_err(|e| anyhow::anyhow!("--build-id=uuid: {e}"))?;
             Some(BuildId::Uuid(bytes))
         }
-        s if s.starts_with("0x") || (!lld && s.starts_with("0X")) => {
+        s if s.starts_with("0x") => {
             let hex = &s[2..];
             if (!lld && (hex.is_empty() || hex.len() % 2 != 0))
                 || !hex.bytes().all(|b| b.is_ascii_hexdigit())
             {
+                if !lld {
+                    return Ok((None, true));
+                }
                 bail!("--build-id={s}: expected an even-length hex string");
             }
             let bytes = (0..hex.len())
@@ -109,8 +112,10 @@ pub fn parse_build_id(style: &str, lld: bool) -> Result<Option<BuildId>> {
         "fast" => Some(BuildId::Hash(8)),
         // As mold: a real SHA-256 of the output.
         "sha256" => Some(BuildId::Hash(32)),
+        _ if !lld => return Ok((None, true)),
         other => bail!("unknown --build-id style: {other}"),
-    })
+    };
+    Ok((value, false))
 }
 
 pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result<()> {

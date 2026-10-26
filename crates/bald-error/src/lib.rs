@@ -4,6 +4,14 @@
 //! chains. Operations exposed across a subsystem boundary attach one of these
 //! categories so callers do not have to classify human-readable messages.
 
+mod bytes;
+
+/// Construct an error with a byte-preserving user message.
+#[cold]
+pub fn message_bytes(kind: ErrorKind, prefix: &str, message: &[u8]) -> Error {
+    bytes::message_bytes(kind, prefix, message)
+}
+
 use std::fmt;
 
 /// A machine-readable failure category.

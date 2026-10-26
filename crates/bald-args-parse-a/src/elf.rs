@@ -161,7 +161,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .map_err(|_| anyhow::anyhow!("cannot parse --spare-dynamic-tags={value}"))?;
         }
         // Both GNU ld and the pinned LLD 23 reference default to SHA-1.
-        "--build-id" => state.elf_layout.build_id = Some(BuildId::Hash(20)),
+        "--build-id" => {
+            state.elf_layout.build_id = Some(BuildId::Hash(20));
+            state.elf_layout.build_id_ignored = false;
+        }
         "--warn-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Warn,
         "--error-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Fail,
         // Keeping the output takes precedence over downgrading the

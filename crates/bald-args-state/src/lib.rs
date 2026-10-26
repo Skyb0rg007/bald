@@ -271,6 +271,8 @@ pub struct ElfLayoutState {
     pub dynamic_linker_given: bool,
     pub pie: bool,
     pub build_id: Option<BuildId>,
+    /// The selected GNU style is unsupported; warn after option ordering and -w.
+    pub build_id_ignored: bool,
     pub package_metadata: Option<String>,
     pub magic: Magic,
     pub unique: Option<String>,
@@ -581,6 +583,7 @@ pub struct DiagnosticsState {
 pub struct ScriptState {
     pub script_sections: Option<bald_script_sections::Sections>,
     pub script_targets: Vec<String>,
+    pub script_output_arch: Option<String>,
     pub startup_file: Option<PathBuf>,
     pub output_from_script: Option<PathBuf>,
     pub script_entry: Option<bald_script_name::Name>,
@@ -764,6 +767,7 @@ impl Default for ElfLayoutState {
             dynamic_linker_given: false,
             pie: false,
             build_id: None,
+            build_id_ignored: false,
             package_metadata: None,
             magic: Magic::default(),
             unique: None,

@@ -285,81 +285,25 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             arch,
         ));
     }
-    // A script's OUTPUT_FORMAT/OUTPUT_ARCH names the target it was written
-    // for. bald takes the real one from the objects, so every declaration
-    // must agree; a later included script cannot erase an earlier mismatch.
-    for want in &args.elf.script.script_targets {
+    // Validate complete format identities, then apply the first declaration.
+    for (index, want) in args.elf.script.script_targets.iter().enumerate() {
         let want = script_target(want, args.elf.optimization.big_endian);
-        let ok = match arch {
-            Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
-            // Not GNU ld's big-endian names for the same machines.
-            Arch::Aarch64 => want.contains("aarch64") && !want.contains("big"),
-            Arch::Riscv64 => {
-                want.contains("riscv") && !want.contains("32") && !want.contains("big")
-            }
-            Arch::Riscv32 => {
-                want.contains("riscv") && !want.contains("64") && !want.contains("big")
-            }
-            // GNU ld's "elf64-bigaarch64", "elf32-bigarm", "elf64-bigriscv".
-            Arch::Aarch64Be => want.contains("aarch64") && !want.contains("little"),
-            Arch::ArmBe => want.contains("arm") && !want.contains("little"),
-            Arch::Riscv64Be => {
-                want.contains("riscv") && !want.contains("32") && !want.contains("little")
-            }
-            Arch::Riscv32Be => {
-                want.contains("riscv") && !want.contains("64") && !want.contains("little")
-            }
-            // OUTPUT_ARCH(sh), or "elf32-shbig-linux" ("elf32-sh" alone).
-            Arch::Sh4Be => {
-                want.starts_with("sh") || want.contains("elf32-shbig") || want == "elf32-sh"
-            }
-            Arch::LoongArch64 => want.contains("loongarch") && !want.contains("32"),
-            Arch::LoongArch32 => want.contains("loongarch") && !want.contains("64"),
-            Arch::Arm => want.contains("arm") && !want.contains("big"),
-            // GNU ld's "elf64-s390", OUTPUT_ARCH(s390:64-bit).
-            Arch::S390x => want.contains("s390") && !want.contains("31"),
-            // ld's name for the 32-bit target is "elf32-i386"; a script
-            // written for x86-64 says "x86-64" and must not be applied here.
-            Arch::X86 => {
-                want.contains("i386") && !want.contains("x86-64") && !want.contains("x86_64")
-            }
-            // OUTPUT_ARCH(sh); little-endian formats are elf32-shl and
-            // elf32-sh-linux ("elf32-sh" alone is big-endian).
-            Arch::Sh4 => {
-                want.starts_with("sh")
-                    || want.contains("elf32-shl")
-                    || want.contains("elf32-sh-linux")
-            }
-            // ld spells the little-endian ELFv2 target "elf64-powerpcle";
-            // OUTPUT_ARCH says "powerpc:common64".
-            Arch::Ppc64 => {
-                want.contains("powerpc") && (!want.starts_with("elf") || want.contains("powerpcle"))
-            }
-            // And the big-endian one "elf64-powerpc".
-            Arch::Ppc64V1 | Arch::Ppc64Be => {
-                want.contains("powerpc") && !want.contains("powerpcle")
-            }
-            // GNU ld's "elf64-sparc", OUTPUT_ARCH(sparc:v9).
-            Arch::Sparc64 => want.contains("sparc"),
-            // "elf32-m68k", OUTPUT_ARCH(m68k).
-            Arch::M68k => want.contains("m68k"),
-            // GNU ld's "elf32-powerpc", OUTPUT_ARCH(powerpc:common).
-            Arch::Ppc32 => {
-                want.contains("powerpc") && !want.contains("64") && !want.ends_with("le")
-            }
-        };
-        let class_ok = if want.starts_with("elf32") {
-            arch.is_32bit()
-        } else if want.starts_with("elf64") {
-            !arch.is_32bit()
-        } else {
-            true // OUTPUT_ARCH names do not specify an ELF class.
-        };
-        if !ok || !class_ok {
+        let matches = bald_script_targets::format_matches(want, arch, args.elf.linking.ld_lld)
+            .ok_or_else(|| {
+                bald_error::invalid_invocation(format!("unknown output format `{want}`"))
+            })?;
+        if index == 0 && !matches {
             return Err(bald_error::invalid_invocation(format!(
                 "the linker script is written for {want}, but this link is {arch:?}"
             )));
         }
+    }
+    if let Some(name) = &args.elf.script.script_output_arch
+        && !bald_script_targets::architecture_matches(name, arch)
+    {
+        return Err(bald_error::invalid_invocation(format!(
+            "the linker script is written for {name}, but this link is {arch:?}"
+        )));
     }
     if let Some(bad) = dsos.iter().find(|dso| {
         Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)

@@ -1,0 +1,124 @@
+//! Complete script target identities; no substring-based machine recognition.
+use bald_elf_types::Arch;
+
+pub fn format_arch(name: &str) -> Option<Arch> {
+    Some(match name {
+        "elf64-x86-64" | "elf64-x86-64-freebsd" => Arch::X86_64,
+        "elf32-i386" | "elf32-i386-freebsd" => Arch::X86,
+        "elf64-littleaarch64" => Arch::Aarch64,
+        "elf64-bigaarch64" => Arch::Aarch64Be,
+        "elf32-littlearm" => Arch::Arm,
+        "elf32-bigarm" => Arch::ArmBe,
+        "elf64-littleriscv" => Arch::Riscv64,
+        "elf64-bigriscv" => Arch::Riscv64Be,
+        "elf32-littleriscv" => Arch::Riscv32,
+        "elf32-bigriscv" => Arch::Riscv32Be,
+        "elf64-loongarch" => Arch::LoongArch64,
+        "elf32-loongarch" => Arch::LoongArch32,
+        "elf64-powerpcle" => Arch::Ppc64,
+        "elf64-powerpc" => Arch::Ppc64V1,
+        "elf32-powerpc" => Arch::Ppc32,
+        "elf64-s390" => Arch::S390x,
+        "elf64-sparc" => Arch::Sparc64,
+        "elf32-m68k" => Arch::M68k,
+        "elf32-shl" | "elf32-sh-linux" => Arch::Sh4,
+        "elf32-sh" | "elf32-shbig-linux" => Arch::Sh4Be,
+        _ => return None,
+    })
+}
+
+pub fn format_matches(name: &str, arch: Arch, lld: bool) -> Option<bool> {
+    if let Some(want) = format_arch(name) {
+        return Some(want == arch || want == Arch::Ppc64V1 && arch == Arch::Ppc64Be);
+    }
+    if !lld {
+        let (elf32, big) = match name {
+            "elf64-little" => (false, false),
+            "elf64-big" => (false, true),
+            "elf32-little" => (true, false),
+            "elf32-big" => (true, true),
+            _ => return None,
+        };
+        return Some(arch.is_32bit() == elf32 && arch.big_endian() == big);
+    }
+    None
+}
+
+pub fn architecture(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "" | "i386" | "i386:intel" | "iamcu" => "i386",
+        "i386:x86-64" | "i386:x86-64:intel" => "x86-64",
+        "i386:x64-32" | "i386:x64-32:intel" => "x64-32",
+        "aarch64" | "aarch64:armv8-r" => "aarch64",
+        "arm" | "armv4" | "armv4t" | "armv5" | "armv5t" | "armv5te" | "armv6" | "armv6k"
+        | "armv6t2" | "armv7" | "armv7-a" | "armv7-r" | "armv7-m" | "armv7e-m" | "armv8-a" => "arm",
+        "riscv" | "riscv:rv64" => "riscv64",
+        "riscv:rv32" => "riscv32",
+        "loongarch" | "loongarch:64" => "loongarch64",
+        "loongarch:32" => "loongarch32",
+        "powerpc:common64" | "powerpc:common64le" => "ppc64",
+        "powerpc" | "powerpc:common" => "ppc32",
+        "s390:64-bit" => "s390x",
+        "sparc:v9" | "sparc:v9a" | "sparc:v9b" => "sparc64",
+        "m68k" | "m68k:68000" | "m68k:68020" => "m68k",
+        "sh" | "sh4" | "sh4a" => "sh",
+        _ => return None,
+    })
+}
+
+pub fn architecture_matches(name: &str, arch: Arch) -> bool {
+    architecture(name)
+        == Some(match arch {
+            Arch::X86_64 => "x86-64",
+            Arch::X86 => "i386",
+            Arch::Aarch64 | Arch::Aarch64Be => "aarch64",
+            Arch::Arm | Arch::ArmBe => "arm",
+            Arch::Riscv64 | Arch::Riscv64Be => "riscv64",
+            Arch::Riscv32 | Arch::Riscv32Be => "riscv32",
+            Arch::LoongArch64 => "loongarch64",
+            Arch::LoongArch32 => "loongarch32",
+            Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc64Be => "ppc64",
+            Arch::Ppc32 => "ppc32",
+            Arch::S390x => "s390x",
+            Arch::Sparc64 => "sparc64",
+            Arch::M68k => "m68k",
+            Arch::Sh4 | Arch::Sh4Be => "sh",
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{architecture, architecture_matches, format_matches};
+    use bald_elf_types::Arch;
+    #[test]
+    fn complete_names_and_class_endian_aliases() {
+        for name in [
+            "fake-x86-64",
+            "elf64-x86-64-junk",
+            "i386:x86-64",
+            "typo-x86_64",
+        ] {
+            assert_eq!(format_matches(name, Arch::X86_64, true), None);
+        }
+        assert_eq!(
+            format_matches("elf64-x86-64", Arch::X86_64, true),
+            Some(true)
+        );
+        assert_eq!(
+            format_matches("elf32-i386", Arch::X86_64, true),
+            Some(false)
+        );
+        assert_eq!(
+            format_matches("elf64-little", Arch::X86_64, false),
+            Some(true)
+        );
+        assert_eq!(format_matches("elf64-little", Arch::X86_64, true), None);
+        assert_eq!(
+            format_matches("elf64-big", Arch::Aarch64Be, false),
+            Some(true)
+        );
+        assert!(architecture_matches("i386:x86-64:intel", Arch::X86_64));
+        assert!(!architecture_matches("i386", Arch::X86_64));
+        assert_eq!(architecture("i386:x86-64-bogus"), None);
+    }
+}

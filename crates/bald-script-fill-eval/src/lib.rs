@@ -8,11 +8,11 @@ pub struct FillEnv<'a> {
     pub lld: bool,
     pub pages: (Option<u64>, Option<u64>),
     pub regions: &'a [MemoryRegion],
-    pub aliases: &'a [(String, String)],
+    pub aliases: &'a [(bald_script_name::Name, bald_script_name::Name)],
     pub depth: Cell<usize>,
 }
 impl FillEnv<'_> {
-    fn region(&self, name: &str, origin: bool) -> Option<u64> {
+    fn region(&self, name: &[u8], origin: bool) -> Option<u64> {
         if !self.lld {
             return Some(if origin { 0 } else { u64::MAX });
         }
@@ -20,7 +20,7 @@ impl FillEnv<'_> {
             .aliases
             .iter()
             .find(|(alias, _)| alias == name)
-            .map_or(name, |(_, target)| target.as_str());
+            .map_or(name, |(_, target)| target.as_bytes());
         let region = self
             .regions
             .iter()
@@ -63,10 +63,10 @@ impl Env for FillEnv<'_> {
     fn section_align(&self, _: &[u8]) -> Option<u64> {
         Some(1)
     }
-    fn region_origin(&self, name: &str) -> Option<u64> {
+    fn region_origin(&self, name: &[u8]) -> Option<u64> {
         self.region(name, true)
     }
-    fn region_length(&self, name: &str) -> Option<u64> {
+    fn region_length(&self, name: &[u8]) -> Option<u64> {
         self.region(name, false)
     }
     fn max_page_size(&self) -> u64 {
@@ -96,9 +96,13 @@ fn validate_regions(e: &Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Res
                 .aliases
                 .iter()
                 .find(|(alias, _)| alias == name)
-                .map_or(name.as_str(), |(_, target)| target.as_str());
+                .map_or(name.as_bytes(), |(_, target)| target.as_bytes());
             if !env.regions.iter().any(|region| region.name == name) {
-                return Err(format!("memory region not defined: {name}").into());
+                return Err(format!(
+                    "memory region not defined: {}",
+                    String::from_utf8_lossy(name)
+                )
+                .into());
             }
         }
         Expr::Neg(a)

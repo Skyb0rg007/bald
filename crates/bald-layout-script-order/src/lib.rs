@@ -44,7 +44,7 @@ pub struct Plan {
     pub regions: Vec<MemoryRegionUsage>,
     /// The first ASSERT that failed. Only the settled image's counts: sizes
     /// from the image's own addresses can still grow (`settle`).
-    pub assertion_failure: Option<String>,
+    pub assertion_failure: Option<Vec<u8>>,
 }
 
 impl Plan {
