@@ -268,6 +268,11 @@ pub fn emit(
         .iter()
         .find_map(|object| object.copy_hashes)
         .filter(|plans| plans.has_deferred());
+    let signature_reuse = input
+        .context
+        .objects
+        .iter()
+        .find_map(|object| object.signature_reuse.as_deref());
     let (head, tail) = image.split_at_mut(split);
     let (emitted, early) = bald_execution::threads::scope(|scope| {
         let digest = plans.map(|plans| {
@@ -281,7 +286,12 @@ pub fn emit(
                 {
                     let (written, hashes) = rayon::join(
                         || bald_macho_linkedit::write_around_holes(file, tail, split as u64, holes),
-                        || bald_macho_sign::page_hashes(tail),
+                        || {
+                            signature_reuse.map_or_else(
+                                || bald_macho_sign::page_hashes(tail),
+                                |reuse| reuse.page_hashes(tail, split),
+                            )
+                        },
                     );
                     written.map(|()| hashes)
                 }
@@ -299,6 +309,9 @@ pub fn emit(
         }
         (emitted, early)
     });
+    if signature_reuse.is_some_and(|reuse| reuse.reused() != 0) {
+        phase("macho-sign-reuse");
+    }
     let Parts {
         linkedit,
         linkedit_start,

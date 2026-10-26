@@ -5454,6 +5454,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-load-types",
  "bald-macho-read",
+ "bald-macho-sign-reuse",
  "bald-macho-types",
  "bald-rayon",
  "rustc-hash",
@@ -6179,6 +6180,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-names",
  "bald-macho-read",
+ "bald-macho-sign-reuse",
  "bald-macho-types",
  "bald-name-table",
  "bald-test-support-codecs",
@@ -6658,6 +6660,20 @@ dependencies = [
  "bald-macho-types",
  "bald-rayon",
  "bald-sha256",
+]
+
+[[package]]
+name = "bald-macho-sign-reuse"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-format",
+ "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-macho-sign",
+ "bald-macho-types",
+ "bald-rayon",
+ "memmap2",
+ "tempfile",
 ]
 
 [[package]]

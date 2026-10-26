@@ -632,3 +632,14 @@ pub fn report_copy_hashes(context: &InputContext<'_>, stats: bool) {
         eprintln!("bald: input-copy-hash: {bytes} data bytes hashed alongside signing");
     }
 }
+
+/// Only a full image emission needs a predecessor signature view.
+pub fn attach_signature_reuse(
+    context: &InputContext<'_>,
+    objects: &mut [macho_input::MachoObject<'_>],
+) {
+    let reuse = bald_macho_sign_reuse::Reuse::open(context.cache_read()).map(std::sync::Arc::new);
+    for object in objects {
+        object.signature_reuse = reuse.clone();
+    }
+}
