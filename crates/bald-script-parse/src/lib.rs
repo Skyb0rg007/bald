@@ -119,9 +119,12 @@ fn parse_with_inner(
         }
     }
     let check_arithmetic = state.check_assignment_arithmetic;
-    let script = acc.finish(state)?;
-    if check_arithmetic && let Some(sections) = &script.sections {
-        bald_script_early::check(sections, lld, &|a| !a.provide, None)?;
+    let mut script = acc.finish(state)?;
+    if check_arithmetic && let Some(sections) = &mut script.sections {
+        sections.check_assignment_arithmetic = bald_script_early::script_needs_check(sections);
+        if sections.check_assignment_arithmetic {
+            bald_script_early::check(sections, lld, &|a| !a.provide, None)?;
+        }
     }
     Ok(script)
 }

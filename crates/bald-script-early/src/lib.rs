@@ -6,13 +6,30 @@ use bald_script_operators::BinOp;
 use bald_script_sections::{Command, SecCommand};
 use std::cell::{Cell, RefCell};
 
-fn divides(expr: &Expr) -> bool {
+/// A literal nonzero divisor cannot acquire an early zero diagnostic.
+pub fn needs_check(expr: &Expr) -> bool {
     expr.any(&|node| match node {
-        Expr::Bin(BinOp::Div | BinOp::Mod, _, _) => true,
-        Expr::Chain(_, tail) => tail
-            .iter()
-            .any(|(op, _)| matches!(op, BinOp::Div | BinOp::Mod)),
+        Expr::Bin(BinOp::Div | BinOp::Mod, _, divisor) => {
+            !matches!(divisor.as_ref(), Expr::Num(value) if *value != 0)
+        }
+        Expr::Chain(_, tail) => tail.iter().any(|(op, divisor)| {
+            matches!(op, BinOp::Div | BinOp::Mod)
+                && !matches!(divisor, Expr::Num(value) if *value != 0)
+        }),
         _ => false,
+    })
+}
+
+/// Ignore arithmetic whose divisors are already proven nonzero literals.
+pub fn script_needs_check(sections: &bald_script_sections::Sections) -> bool {
+    sections.commands.iter().any(|command| {
+        match command {
+        Command::Assign(assignment) => needs_check(&assignment.expr),
+        Command::Output(output) => output.body.iter().any(|command| {
+            matches!(command, SecCommand::Assign(assignment) if needs_check(&assignment.expr))
+        }),
+        _ => false,
+    }
     })
 }
 
@@ -57,12 +74,12 @@ pub fn check(
             })
             .filter(|(assignment, _)| used(assignment) && (!assignment.provide || lld))
     };
-    if !assignments().any(|(assignment, _)| divides(&assignment.expr)) {
+    if !assignments().any(|(assignment, _)| needs_check(&assignment.expr)) {
         return Ok(());
     }
     let assignments: Vec<_> = assignments().collect();
     for (cursor, (assignment, _)) in assignments.iter().enumerate() {
-        if !divides(&assignment.expr) {
+        if !needs_check(&assignment.expr) {
             continue;
         }
         for (zero_symbols, section_address) in [(true, 0), (false, 0), (true, 1), (false, 1)] {
