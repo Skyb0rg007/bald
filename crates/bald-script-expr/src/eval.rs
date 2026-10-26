@@ -138,8 +138,7 @@ impl<'a> Evaluator<'a> {
             base: Base::Number,
         }
     }
-    /// GNU `fold_binary`: distinct sections become absolute; a plain number
-    /// adopts the other operand's section, moving that base to the right.
+    /// GNU fold_binary: unify bases, moving a plain number's adopted base right.
     fn unify(&mut self, mut l: Val, mut r: Val) -> (Val, Val) {
         if l.base != r.base {
             if l.base != Base::Number && r.base != Base::Number {
@@ -233,20 +232,24 @@ impl<'a> Evaluator<'a> {
             Expr::Num(n) => self.number(*n),
             Expr::Dot => self.rel_from_abs(env.dot()),
             Expr::Sym(name) => match env.symbol(name) {
-                Some(value) => match env.symbol_section(name) {
-                    Some(section) => Val {
+                Some(value) => match if self.lld {
+                    env.symbol_provenance(name)
+                } else {
+                    (env.symbol_section(name), false)
+                } {
+                    (Some(section), from_dot) => Val {
                         value: if self.lld {
                             value
                         } else {
                             value.wrapping_sub(self.vma(&section))
                         },
-                        base: if self.lld && env.symbol_from_dot(name) {
+                        base: if from_dot {
                             Base::DotSection(section)
                         } else {
                             Base::Section(section)
                         },
                     },
-                    None => self.number(value),
+                    (None, _) => self.number(value),
                 },
                 None if env.defers(name) => self.plain(0),
                 None => {
