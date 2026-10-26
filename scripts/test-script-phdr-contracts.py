@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Qualify PHDR option phases, names, membership and retained ELF32/64 headers."""
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -101,8 +102,7 @@ def cases():
           'ALIGNOF(.text)', 'SIZEOF_HEADERS', 'chosen', 'missing',
           '0 ? missing : 0x800000', '1 ? 0x800000 : .',
           'CONSTANT(MAXPAGESIZE)', 'ORIGIN(FLASH)', '0x800000 + LENGTH(alias)',
-          '0x800000 + ADDR(.text)', '0x800000 + SIZEOF_HEADERS',
-          '0x100000000', '0xffffffffffffffff']
+          '0x800000 + ADDR(.text)', '0x800000 + SIZEOF_HEADERS']
     result = []
     for expr in flags:
         result.append({'family': 'flags', 'label': expr,
@@ -203,6 +203,10 @@ def cases():
             reference = b'"' + name + b'"' if quoted_ref else name
             result.append(dict(family='names', label=name.hex() + f'-declTrue-ref{quoted_ref}',
                                declarations=b'"' + name + b'" PT_LOAD FLAGS(5);', tags=b':' + reference))
+    for expression in ['0x100000000', '0xffffffffffffffff']:
+        result.append(dict(family='width', label=expression,
+                           declarations=f'text PT_LOAD FLAGS(5); meta PT_NULL AT({expression}) FLAGS(4);'.encode(),
+                           tags=b':text :meta'))
     for consumer in ['AT', 'FLAGS']:
         for query in ['ADDR', 'LOADADDR', 'SIZEOF', 'ALIGNOF']:
             expression = f'5 | {query}(.missing)'
@@ -278,7 +282,9 @@ def main():
     parser.add_argument('--bald', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--source-commit', required=True)
-    parser.add_argument('--family', choices=['all', 'flags', 'at', 'load-at', 'membership', 'names', 'decoy', 'quoted-collision', 'precedence', 'regions', 'membership-extra', 'archive', 'region-order', 'missing-sections'], default='all')
+    parser.add_argument('--reference-expectations', type=Path,
+                        default=Path(__file__).parent / 'results/correctness-phdr-all-open-repair-2026-10-26/reference-expectations.json.gz')
+    parser.add_argument('--family', choices=['all', 'flags', 'at', 'load-at', 'membership', 'names', 'decoy', 'quoted-collision', 'precedence', 'regions', 'membership-extra', 'archive', 'region-order', 'missing-sections', 'width'], default='all')
     parser.add_argument('--limit', type=int)
     parser.add_argument('--positional-only', action='store_true', help='run only the twelve bounded PHDR positional controls')
     parser.add_argument('--self-reference', action='store_true', help='validate the comparator against each reference itself')
@@ -294,12 +300,15 @@ def main():
         candidates[frontend] = out / name
         candidates[frontend].unlink(missing_ok=True)
         candidates[frontend].symlink_to(binary)
+    expected_record = json.loads(gzip.decompress(args.reference_expectations.read_bytes()))
+    for frontend, tool in references.items():
+        assert digest(tool) == expected_record['references'][frontend]['sha256'], 'reference tool differs from the frozen acceptance oracle'
     rows = []
     selected = [case for case in cases() if args.family in ['all', case['family']]]
     if args.limit:
         selected = selected[:args.limit]
     metadata = {'source_commit': args.source_commit, 'candidate': str(binary),
-                'candidate_sha256': digest(binary), 'positional_only': args.positional_only, 'self_reference': args.self_reference, 'reproducer_sha256': digest(Path(__file__)),
+                'candidate_sha256': digest(binary), 'positional_only': args.positional_only, 'self_reference': args.self_reference, 'reproducer_sha256': digest(Path(__file__)), 'reference_expectations_sha256': digest(args.reference_expectations),
                 'references': {name: {'path': str(path), 'sha256': digest(path),
                                      'version': run([path, '--version'])} for name, path in references.items()}}
     emulator = os.environ.get('BALD_TEST_I386_QEMU')
@@ -394,12 +403,16 @@ def main():
                                                 (case['family'] == 'names' and (frontend == 'gnu' or '-declFalse' in case['label'])) or
                                                 (case['family'] == 'decoy' and frontend == 'gnu') or
                                                 (case['family'] in ['flags', 'at', 'load-at'] and case['label'] in ['0', '4', '5', '0x800000']))
-                            reference_control_valid = not positive_control or ref['status'] == 0
+                            expected_key = json.dumps([row[k] for k in ['class', 'frontend', 'route', 'order', 'family', 'label']] + [state], separators=(',', ':'))
+                            expected_acceptance = expected_record['accepted'][expected_key]
+                            reference_control_valid = ((not positive_control or ref['status'] == 0) and
+                                                       ref['status'] is not None and ref['status'] >= 0 and
+                                                       (ref['status'] == 0) == expected_acceptance)
                             matches = comparison(ref, candidate) and fresh_matches and reference_control_valid
                             row['states'].append({'state': state, 'script_hex': text.hex(), 'included_hex': phdrs.hex(), 'reference': ref,
                                                   'candidate': candidate, 'fresh': fresh_record,
                                                   'retained_cache_exists': Path(str(image) + '.bald-cache').exists(),
-                                                  'fresh_matches': fresh_matches, 'reference_control_valid': reference_control_valid, 'matches': matches})
+                                                  'fresh_matches': fresh_matches, 'reference_control_valid': reference_control_valid, 'expected_reference_acceptance': expected_acceptance, 'matches': matches})
                         row['matches'] = all(state['matches'] for state in row['states'])
                         rows.append(row)
                         if not row['matches']:
