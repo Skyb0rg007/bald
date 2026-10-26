@@ -165,3 +165,26 @@ fn gnu_final_default_bound_policy_stays_on_its_existing_path() {
         [("__bss_start".to_string(), 0x5678)]
     );
 }
+
+#[test]
+fn nested_input_boundaries_preserve_alias_history() {
+    let options = ["parent.ld", "--defsym=x=0x5678", "a.o"];
+    let mut args = parsed("ld.lld", &options);
+    let mut scripts = vec![script(
+        0,
+        b"x = 1; a = x; INPUT(first.ld) b = x; INPUT(second.ld) c = x;",
+    )];
+    let order = bald_input_script::CommandOrder::new(&mut scripts);
+    scripts.push(script(0, b"x = 0x1234;"));
+    bald_input_script::CommandOrder::push_after(&order, 0, &mut scripts);
+    scripts.push(script(0, b"x = 0x7777;"));
+    bald_input_script::CommandOrder::push_after(&order, 1, &mut scripts);
+    bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, scripts).unwrap();
+    assert_eq!(
+        assignments(&args)
+            .iter()
+            .map(|(name, _)| name.as_slice())
+            .collect::<Vec<_>>(),
+        [b"x".as_slice(), b"a", b"x", b"b", b"x", b"c", b"x",]
+    );
+}

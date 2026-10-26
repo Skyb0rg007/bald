@@ -8,7 +8,7 @@
 
 use anyhow::Result;
 use bald_script_expr::Assign;
-use bald_script_sections::Sections;
+use bald_script_sections::{Command, Sections};
 use bald_script_types::{IncludeLoader, Script};
 
 pub mod registration;
@@ -18,6 +18,9 @@ pub mod registration;
 pub struct ImplicitScript {
     /// Original top-level input index, shared by scripts nested through INPUT.
     pub position: usize,
+    pub input_command_ends: Vec<usize>,
+    /// A lexical command slice around recursively opened INPUT entries.
+    pub command_fragment: Option<(usize, Vec<Command>)>,
     pub output: Option<std::path::PathBuf>,
     pub target_constraints: Vec<String>,
     pub startup: Option<std::path::PathBuf>,
@@ -53,6 +56,7 @@ impl ImplicitScript {
             || self.force_common
             || self.inhibit_common
             || self.force_group_allocation
+            || self.command_fragment.is_some()
     }
 }
 
@@ -117,6 +121,8 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
     };
     Ok(ImplicitScript {
         position: 0,
+        input_command_ends: std::mem::take(&mut script.input_command_ends),
+        command_fragment: None,
         output: script.output.take(),
         target_constraints: std::mem::take(&mut script.target_constraints),
         startup: script.startup.take(),
@@ -233,4 +239,88 @@ impl CliScriptOrder {
         self.events
             .push((position, CliScriptEvent::Defsym(text.to_owned())));
     }
+}
+
+/// Lexical command slices around nested INPUT files, independent of unit scan
+/// ranks. Original directives remain intact for callers that need no CLI merge.
+pub struct CommandOrder {
+    commands: Vec<Command>,
+    ends: Vec<usize>,
+    path: String,
+    position: usize,
+}
+
+impl CommandOrder {
+    pub fn new(scripts: &mut [ImplicitScript]) -> Option<Self> {
+        let first = scripts.first_mut()?;
+        if first.input_command_ends.is_empty() {
+            return None;
+        }
+        let commands = first.sections.as_ref().map_or_else(
+            || {
+                first
+                    .assignments
+                    .iter()
+                    .cloned()
+                    .map(Command::Assign)
+                    .collect()
+            },
+            |s| s.commands.clone(),
+        );
+        let order = Self {
+            commands,
+            ends: std::mem::take(&mut first.input_command_ends),
+            path: first.path.clone(),
+            position: first.position,
+        };
+        first.command_fragment = Some((0, order.commands[..order.ends[0]].to_vec()));
+        Some(order)
+    }
+
+    pub fn push_after(order: &Option<Self>, input: usize, scripts: &mut Vec<ImplicitScript>) {
+        let Some(order) = order else { return };
+        let start = order.ends[input];
+        let end = order
+            .ends
+            .get(input + 1)
+            .copied()
+            .unwrap_or(order.commands.len());
+        if start < end {
+            scripts.push(ImplicitScript {
+                path: order.path.clone(),
+                position: order.position,
+                command_fragment: Some((start, order.commands[start..end].to_vec())),
+                ..Default::default()
+            });
+        }
+    }
+}
+
+/// Explicit scripts whose INPUT entries are argv inputs emit each command slice
+/// at its actual input boundary, including the commands following the last file.
+pub fn record_explicit(
+    slot: &mut Option<Box<CliScriptOrder>>,
+    position: usize,
+    sections: Option<&Sections>,
+    boundaries: &[usize],
+) {
+    let order = slot.get_or_insert_default();
+    let start = order
+        .events
+        .iter()
+        .rev()
+        .find_map(|(_, event)| match event {
+            CliScriptEvent::Script(end) => Some(*end),
+            CliScriptEvent::Defsym(_) => None,
+        })
+        .unwrap_or(0);
+    for (input, &end) in boundaries.iter().enumerate() {
+        order
+            .events
+            .push((position + input, CliScriptEvent::Script(start + end)));
+    }
+    let end = sections.map_or(start, |s| s.commands.len());
+    order
+        .events
+        .push((position + boundaries.len(), CliScriptEvent::Script(end)));
 }

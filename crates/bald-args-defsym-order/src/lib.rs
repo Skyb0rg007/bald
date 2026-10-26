@@ -6,6 +6,7 @@
 //! script never competes, since a `--defsym` definition takes it up.
 
 pub mod implicit;
+pub mod ordered;
 
 use anyhow::{Context, Result, bail};
 use bald_args_state::{DefsymKind, ElfDynamicState};

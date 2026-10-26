@@ -70,6 +70,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub pages: (Option<u64>, Option<u64>),
     pub default_max_page_size: u64,
     pub lld: bool,
+    pub cli_script_order: &'a mut Option<Box<bald_input_script::CliScriptOrder>>,
     pub sections: &'a mut Option<bald_script_sections::Sections>,
     /// The INSERT scripts `sections` came from, which another joins.
     pub insert_text: &'a mut bald_args_state::InsertScripts,
@@ -280,6 +281,14 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         *state.insert_text = bald_args_state::InsertScripts { text, includes };
         *state.sections = Some(new);
     }
+    if state.lld {
+        bald_input_script::record_explicit(
+            state.cli_script_order,
+            state.inputs.len(),
+            state.sections.as_ref(),
+            &script.input_command_ends,
+        );
+    }
     if let Some(e) = script.entry {
         state.entry.get_or_insert(e);
     }
@@ -478,79 +487,7 @@ pub fn ordered_defsym_assignments(
     relocatable: bool,
     lld: bool,
 ) -> Result<bool> {
-    use bald_args_state::DefsymKind;
-    // A `-T` script's own assignment decides some names first.
-    bald_args_defsym_order::order_against_script(sections, state, relocatable, lld)?;
-    if state.defsym_order.len() <= 1 {
-        state.defsym_order.clear();
-        return Ok(false);
-    }
-    let mut seen = rustc_hash::FxHashSet::default();
-    seen.reserve(state.defsym_order.len());
-    let repeated = state.defsym_order.iter().any(|&(kind, index)| {
-        let name = match kind {
-            DefsymKind::Absolute => &state.defsyms[index].0,
-            DefsymKind::Alias => &state.defsym_aliases[index].0,
-            DefsymKind::Expression => &state.defsym_exprs[index].0,
-        };
-        !seen.insert(name.as_str())
-    });
-    if !repeated {
-        state.defsym_order.clear();
-        return Ok(false);
-    }
-    let mut assigns = Vec::with_capacity(state.defsym_order.len());
-    for &(kind, index) in &state.defsym_order {
-        let (name, expr) = match kind {
-            DefsymKind::Absolute => {
-                let (name, value) = &state.defsyms[index];
-                (name, Expr::Num(*value))
-            }
-            DefsymKind::Alias => {
-                let (name, target) = &state.defsym_aliases[index];
-                (name, Expr::Sym(target.clone().into()))
-            }
-            DefsymKind::Expression => {
-                let (name, text) = &state.defsym_exprs[index];
-                let expr = bald_script::parse_expression_for(text, lld)
-                    .with_context(|| format!("--defsym {name}={text}"))?;
-                if relocatable && !matches!(expr, Expr::Num(_)) {
-                    bail!(
-                        "--defsym {name}={text}: a -r link takes only an integer or a symbol name"
-                    );
-                }
-                if expr.reads_dot() {
-                    bail!(
-                        "--defsym {name}={text}: the location counter has no value outside SECTIONS"
-                    );
-                }
-                (name, expr)
-            }
-        };
-        assigns.push(Assign {
-            id: AssignId::from_u32(0),
-            name: name.clone().into(),
-            expr,
-            provide: false,
-            hidden: false,
-        });
-    }
-    if relocatable && sections.is_none() {
-        *sections = Some(Sections::from_parsed(
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            vec![],
-            vec![],
-            vec![],
-        ));
-    }
-    let synthetic = append_assignments(sections, assigns);
-    state.defsyms.clear();
-    state.defsym_aliases.clear();
-    state.defsym_exprs.clear();
-    state.defsym_order.clear();
-    Ok(synthetic)
+    bald_args_defsym_order::ordered::ordered_defsym_assignments(sections, state, relocatable, lld)
 }
 
 /// The `--defsym name=expr` values that are neither an integer nor a name.

@@ -279,6 +279,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             ),
             default_max_page_size: 0x1000,
             lld: state.common.lld,
+            cli_script_order: &mut state.elf_dynamic.cli_script_order,
             sections: &mut state.script.script_sections,
             insert_text: &mut state.script.insert_text,
             entry: &mut state.script.script_entry,
@@ -328,13 +329,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
     {
         state.script.script_position = Some(state.input.inputs.len());
     }
-    bald_args_defsym_order::implicit::record_script(
-        state.elf_dynamic,
-        state.script.script_sections.as_ref(),
-        position,
-        default,
-        state.common.lld,
-    );
+    bald_args_defsym_order::implicit::record_script_counts(state.elf_dynamic, default);
     Ok(())
 }
 

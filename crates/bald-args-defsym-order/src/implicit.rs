@@ -10,23 +10,8 @@ use bald_input_script::{CliScriptEvent, ImplicitScript};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 
-/// Explicit scripts and definitions use the same input boundary and retain
-/// their order within that boundary. -dT is applied after the command line.
-pub fn record_script(
-    state: &mut ElfDynamicState,
-    sections: Option<&Sections>,
-    position: usize,
-    default: bool,
-    lld: bool,
-) {
-    if lld {
-        let end = sections.map_or(0, |s| s.commands.len());
-        state
-            .cli_script_order
-            .get_or_insert_default()
-            .events
-            .push((position, CliScriptEvent::Script(end)));
-    }
+/// Counts used by the existing direct-script definition finalization.
+pub fn record_script_counts(state: &mut ElfDynamicState, default: bool) {
     state.defsyms_before_script = Some(if default {
         [usize::MAX; 3]
     } else {
@@ -87,6 +72,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     }
     elf.script.script_sections = order.original_sections.clone().map(std::sync::Arc::new);
     let source = scripts.iter().position(|s| s.sections.is_some());
+    let source_path = source.map(|index| scripts[index].path.as_str());
     let source_len = source.map_or_else(
         || {
             order
@@ -115,7 +101,9 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
             let (_, event) = events.next().unwrap();
             ordered.event(event, original, &mut start, source.is_none())?;
         }
-        if let Some(layout) = &script.sections {
+        if let Some((start, commands)) = &script.command_fragment {
+            ordered.extend(commands, source_path == Some(script.path.as_str()), *start);
+        } else if let Some(layout) = &script.sections {
             ordered.extend(&layout.commands, source == Some(index), 0);
         } else {
             ordered
@@ -204,7 +192,7 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
     });
     let sections = std::sync::Arc::make_mut(sections);
     for insert in &mut sections.inserts {
-        if ordered.boundaries.len() == 1 && insert.section.is_empty() {
+        if insert.section.is_empty() {
             insert.end = ordered.commands.len();
         } else if let Some(&end) = ordered.boundaries.get(insert.end) {
             insert.end = end;

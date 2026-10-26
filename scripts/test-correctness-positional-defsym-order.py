@@ -128,6 +128,28 @@ def main():
             flags = [*first_flags, '--defsym=x=0x5678', *second_flags, '--defsym=x=0x9999']
             link('multiple-script-history', 'lld', path, edit, flags)
 
+    for route in ['positional', 'include', 'library', 'group', 'direct']:
+        path = directory(f'nested-{route}')
+        parent, first, second = path / 'parent.ld', path / 'first.ld', path / 'second.ld'
+        for edit, value in enumerate([0x1234, 0x2468, 0x1234]):
+            first.write_text(f'x = {value};\n')
+            second.write_text('x = 0x7777;\n')
+            parent.write_text(f'x = 1; a = x; INPUT({first}) b = x; INPUT({second}) c = x;\n')
+            flags = [parent]
+            if route == 'include':
+                wrapper = path / 'wrapper.ld'
+                wrapper.write_text(f'INCLUDE {parent}\n')
+                flags = [wrapper]
+            elif route == 'library':
+                library = path / 'liborder.so'
+                library.write_text(parent.read_text())
+                flags = ['-L', path, '-lorder']
+            elif route == 'group':
+                flags = ['--start-group', parent, '--end-group']
+            elif route == 'direct':
+                flags = ['-T', parent]
+            link('nested-input-history', 'lld', path, edit, [*flags, '--defsym=x=0x5678'])
+
     # Layout commands and assignment commands share one ordered program.
     for route in ['positional', 'direct-plus-positional']:
         path = directory(f'layout-{route}')
@@ -155,7 +177,7 @@ def main():
                 early = 'obj' if scenario == 'early-place' else str(value)
                 script.write_text(f'x = {early}; a = x; b = a; c = b;\n')
                 late = str(value) if scenario == 'early-place' else 'obj' if scenario == 'late-place' else '(obj+3)'
-                flags = ['--section-start=.text=0x1000', '--section-start=.data=0x8000',
+                flags = ['--section-start=.text=0x400000', '--section-start=.data=0x800000',
                          script, f'--defsym=x={late}']
                 if kind != 'exec':
                     flags = [f'-{kind}', *flags]

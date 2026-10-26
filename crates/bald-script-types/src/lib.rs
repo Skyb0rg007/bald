@@ -66,6 +66,8 @@ pub struct Script {
     pub no_cross_refs: Vec<NoCrossRefs>,
     /// `INPUT`/`GROUP` file lists, in order.
     pub inputs: Vec<ScriptInput>,
+    /// LLD command boundaries at each recursively opened INPUT/GROUP entry.
+    pub input_command_ends: Vec<usize>,
     /// `SEARCH_DIR(...)` paths.
     pub search_dirs: Vec<std::path::PathBuf>,
     pub sections: Option<Sections>,

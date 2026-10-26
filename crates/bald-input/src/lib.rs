@@ -732,6 +732,7 @@ fn expand_input_script<'link>(
     for script in &mut scripts {
         script.position = context.dependency_group.1;
     }
+    let command_order = bald_input_script::CommandOrder::new(&mut scripts);
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
     // SEARCH_DIR adds to the end of the path, for this script's libraries
@@ -842,6 +843,7 @@ fn expand_input_script<'link>(
         )?;
         object_bytes = object_bytes.saturating_add(group.object_bytes());
         group.push_into(&mut units, &mut scripts);
+        bald_input_script::CommandOrder::push_after(&command_order, index, &mut scripts);
     }
     push_output_directive(&mut scripts, &mut output);
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
