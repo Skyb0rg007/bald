@@ -35,7 +35,7 @@ fn redeclaration_through_long_region_alias_chains_updates_the_original() {
         let mut text = String::from("MEMORY { ram : ORIGIN = 0x1000, LENGTH = 0x1000 } ");
         let mut target = String::from("ram");
         for index in 0..count {
-            text.push_str(&format!("REGION_ALIAS(a{index}, {target}) "));
+            text.push_str(&format!("REGION_ALIAS(\"a{index}\", {target}) "));
             target = format!("a{index}");
         }
         text.push_str(&format!(
@@ -56,11 +56,11 @@ fn redeclaration_through_long_region_alias_chains_updates_the_original() {
 fn region_alias_names_and_targets_are_validated_at_declaration() {
     let memory = "MEMORY { ram : ORIGIN = 0x1000, LENGTH = 0x1000 } ";
     for text in [
-        format!("{memory} REGION_ALIAS(a, ram) REGION_ALIAS(a, ram)"),
-        format!("{memory} REGION_ALIAS(ram, ram)"),
-        format!("REGION_ALIAS(a, ram) {memory}"),
-        format!("REGION_ALIAS(a, b) REGION_ALIAS(b, a) {memory}"),
-        format!("{memory} REGION_ALIAS(a, missing)"),
+        format!("{memory} REGION_ALIAS(\"a\", ram) REGION_ALIAS(\"a\", ram)"),
+        format!("{memory} REGION_ALIAS(\"ram\", ram)"),
+        format!("REGION_ALIAS(\"a\", ram) {memory}"),
+        format!("REGION_ALIAS(\"a\", b) REGION_ALIAS(\"b\", a) {memory}"),
+        format!("{memory} REGION_ALIAS(\"a\", missing)"),
     ] {
         assert!(parse(&text).is_err(), "accepted {text}");
     }
