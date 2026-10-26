@@ -346,3 +346,94 @@ fn serialized_effect_transactions_restore_every_rejected_prefix() {
         assert!(serde_json::from_slice::<Record>(obsolete).is_err());
     }
 }
+
+#[test]
+fn independent_region_fields_are_forwarded_and_validated_separately() {
+    struct Regions {
+        origin: Cell<Option<u64>>,
+        length: Cell<Option<u64>>,
+    }
+    impl Env for Regions {
+        fn dot(&self) -> u64 {
+            0
+        }
+        fn symbol(&self, _: &[u8]) -> Option<u64> {
+            None
+        }
+        fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
+            None
+        }
+        fn region_origin(&self, name: &[u8]) -> Option<u64> {
+            (name == b"FLASH").then(|| self.origin.get()).flatten()
+        }
+        fn region_length(&self, name: &[u8]) -> Option<u64> {
+            (name == b"FLASH").then(|| self.length.get()).flatten()
+        }
+        fn headers_size(&self) -> u64 {
+            0
+        }
+        fn max_page_size(&self) -> u64 {
+            4096
+        }
+        fn common_page_size(&self) -> u64 {
+            4096
+        }
+    }
+    let env = Regions {
+        origin: Cell::new(Some(4660)),
+        length: Cell::new(Some(22136)),
+    };
+    // The combined accessor deliberately remains absent. A transparent Env
+    // adapter must preserve independently implemented accessors as well.
+    for expression in [Expr::Origin("FLASH".into()), Expr::Length("FLASH".into())] {
+        for (origin, length) in [
+            (Some(4660), Some(22136)),
+            (Some(0), None),
+            (None, Some(u64::MAX)),
+        ] {
+            env.origin.set(origin);
+            env.length.set(length);
+            let trace = Trace {
+                env: &env,
+                reads: RefCell::default(),
+                effects: RefCell::default(),
+                reusable: Cell::new(true),
+            };
+            let direct = bald_script_expr::eval(&expression, &env);
+            let traced = bald_script_expr::eval(&expression, &trace);
+            match (direct, traced) {
+                (Ok(value), Ok(traced)) => {
+                    assert_eq!(value, traced);
+                    let record = Record {
+                        reads: trace.reads.into_inner(),
+                        effects: vec![],
+                        result: (value, SymbolSection::Absolute),
+                    };
+                    assert!(validate(&record, &env));
+                    let origin_query = matches!(expression, Expr::Origin(_));
+                    let unused = if origin_query {
+                        &env.length
+                    } else {
+                        &env.origin
+                    };
+                    unused.set(Some(99));
+                    assert!(
+                        validate(&record, &env),
+                        "unread region field is not a dependency"
+                    );
+                    let used = if origin_query {
+                        &env.origin
+                    } else {
+                        &env.length
+                    };
+                    used.set(None);
+                    assert!(!validate(&record, &env));
+                    used.set(Some(42));
+                    assert!(!validate(&record, &env));
+                }
+                (Err(_), Err(_)) => {}
+                _ => panic!("trace must preserve direct evaluation"),
+            }
+        }
+    }
+}
