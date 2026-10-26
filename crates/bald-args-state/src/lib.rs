@@ -273,6 +273,8 @@ pub struct ElfLayoutState {
     pub build_id: Option<BuildId>,
     /// The selected GNU style is unsupported; warn after option ordering and -w.
     pub build_id_ignored: bool,
+    /// Only the final selected style is diagnosed; earlier invalid styles may be replaced.
+    pub build_id_error: Option<anyhow::Error>,
     pub package_metadata: Option<String>,
     pub magic: Magic,
     pub unique: Option<String>,
@@ -768,6 +770,7 @@ impl Default for ElfLayoutState {
             pie: false,
             build_id: None,
             build_id_ignored: false,
+            build_id_error: None,
             package_metadata: None,
             magic: Magic::default(),
             unique: None,

@@ -7,6 +7,13 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-control = { path = "../bald-layout-control" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-segments = { path = "../bald-layout-segments" }
 anyhow.workspace = true
 serde_json = "1"
 bald-layout-builtin-segments = { path = "../bald-layout-builtin-segments" }

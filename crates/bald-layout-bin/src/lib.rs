@@ -55,8 +55,7 @@ pub struct BinFinishOptions<'a> {
     pub x86: bool,
     /// The AArch64 property space applies (`-z force-bti`, `pac-plt`, `gcs`).
     pub aarch64: bool,
-    /// The relocation of an SFrame FDE's start on the target; `None` where
-    /// `.sframe` inputs are not merged (no SFrame, `-r`, a script).
+    /// SFrame FDE start relocation; None without merging (no SFrame, `-r`, script).
     pub sframe_relocation: Option<u32>,
     pub elf32: bool,
     /// ARM `--merge-exidx-entries` (GNU ld's default).
@@ -92,8 +91,7 @@ pub fn bin_sections<'link>(
     )?;
     bin_finish(inputs, core)
 }
-/// The serial tail of binning, callable concurrently with the relocation
-/// scan (see BinCore).
+/// The serial binning tail, callable during the relocation scan (see BinCore).
 pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Result<Bin<'link>> {
     let BinInputs {
         storage,
@@ -334,7 +332,12 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         if let Some(description) = opts.script.and_then(|script| {
             bald_layout_script_types::output_description(script, &outsecs.secs[bss.index()])
         }) {
-            bald_layout_script_flags::apply(&mut outsecs.secs[bss.index()], description, false);
+            bald_layout_script_flags::apply(
+                &mut outsecs.secs[bss.index()],
+                description,
+                false,
+                opts.lld,
+            );
         }
         common_sec = Some(bss);
         // In a script-planned section the commons are a block the replay reserves: their offsets are relative to it, and rebased once the
@@ -719,7 +722,6 @@ mod tests {
         assert_eq!(output_name_from("crtbegin.o", b".ctors"), b".ctors");
         assert_eq!(output_name_from("lib.a(crtendS.o)", b".dtors"), b".dtors");
     }
-
     #[test]
     fn second_merge_hash_covers_full_range() {
         // Giant links identify duplicates by hash, so every byte must matter.

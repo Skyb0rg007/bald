@@ -4,6 +4,7 @@ from pathlib import Path
 import runpy
 import unittest
 import random
+import tempfile
 from collections import Counter
 
 module = runpy.run_path(str(Path(__file__).with_name("bench-relink-vs-cold.py")))
@@ -13,6 +14,29 @@ round_orders = module["round_orders"]
 
 
 class CrossoverTests(unittest.TestCase):
+    def test_resource_context_keeps_steal_throttling_and_disk_headroom(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stat, cgroup = root / "stat", root / "cpu.stat"
+            stat.write_text("cpu 100 0 10 500 0 0 0 30\ncpu2 10 0 2 50 0 0 1 25 0 0\ncpu3 20 0 4 60 0 0 0 5 0 0\n")
+            cgroup.write_text("usage_usec 1234\nnr_throttled 5\nthrottled_usec 600\n")
+            result = module["host_resources"](root, [2], proc_stat=stat, cgroup_cpu=cgroup)
+            self.assertEqual(set(result["cpu_ticks"]), {"cpu2"})
+            self.assertEqual(result["cpu_ticks"]["cpu2"]["steal"], 25)
+            self.assertEqual(result["cgroup_cpu_stat"]["throttled_usec"], 600)
+            self.assertGreater(result["disk"]["total_bytes"], 0)
+
+    def test_unavailable_or_malformed_counters_remain_unknown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing, malformed = root / "missing", root / "malformed"
+            malformed.write_text("cpu2 invalid\n")
+            for source in [missing, malformed]:
+                result = module["host_resources"](missing, [2], proc_stat=source, cgroup_cpu=source)
+                self.assertIsNone(result["cpu_ticks"])
+                self.assertIsNone(result["cgroup_cpu_stat"])
+                self.assertIsNone(result["disk"])
+
     def test_complete_blocks_balance_positions_and_predecessors(self):
         for count in [2, 3, 4, 6]:
             rounds = count if count % 2 == 0 else count * 2

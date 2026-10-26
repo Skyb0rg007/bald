@@ -19,8 +19,8 @@ use bald_args_state::{
     OptimizationState, ScriptState,
 };
 use bald_args_values::{
-    check_oformat, fnv1a, parse_build_id, parse_hash_style, parse_pe_subsystem, parse_remap_rule,
-    parse_section_address, parse_u64, push_defsym,
+    check_oformat, fnv1a, parse_hash_style, parse_pe_subsystem, parse_remap_rule,
+    parse_section_address, parse_u64, push_defsym, set_build_id,
 };
 
 /// GNU ld's PowerPC options: those that tune stub layout, name symbols, or

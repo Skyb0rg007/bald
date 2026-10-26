@@ -737,7 +737,7 @@ impl Parser<'_> {
         }
         let start = self.pos;
         loop {
-            match self.peek() {
+            let pattern = match self.peek() {
                 Some(Tok::RBrace) => {
                     if self.pos == start && !self.lld {
                         return Err("empty extern version-script block".into());
@@ -745,22 +745,17 @@ impl Parser<'_> {
                     self.pos += 1;
                     break;
                 }
-                Some(Tok::Word(word)) => {
-                    Self::push_pattern(node, current_global, cpp, self.word_pattern(word)?);
-                    self.pos += 1;
-                    if self.peek() != Some(&Tok::RBrace) {
-                        self.semicolon()?;
-                    }
-                }
-                Some(Tok::Literal(word)) => {
-                    Self::push_pattern(node, current_global, cpp, Pattern::exact_bytes(word));
-                    self.pos += 1;
-                    if self.peek() != Some(&Tok::RBrace) {
-                        self.semicolon()?;
-                    }
-                }
-                Some(Tok::Semi) if self.lld => self.pos += 1,
+                Some(Tok::Word(word)) => self.word_pattern(word)?,
+                Some(Tok::Literal(word)) => Pattern::exact_bytes(word),
+                // LLD treats punctuation in an extern list as a symbol
+                // pattern, rather than an ignorable empty declaration.
+                Some(Tok::Semi) if self.lld => Pattern::exact_bytes(b";"),
                 _ => return Err("unexpected token in extern version-script block".into()),
+            };
+            Self::push_pattern(node, current_global, cpp, pattern);
+            self.pos += 1;
+            if self.peek() != Some(&Tok::RBrace) {
+                self.semicolon()?;
             }
         }
         self.semicolon()?;

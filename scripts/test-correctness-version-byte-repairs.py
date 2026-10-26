@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
@@ -20,7 +21,7 @@ EXPORTS = runpy.run_path(str(HERE / 'discover-correctness-inline-version.py'))['
 
 def run(command, cache='0'):
     return subprocess.run(list(map(str, command)), capture_output=True, timeout=120,
-                          env={**os.environ, 'BALD_CACHE': str(cache)})
+                          env={**os.environ, 'BALD_CACHE': str(cache), 'RAYON_NUM_THREADS': '1'})
 
 
 def checked(command):
@@ -89,6 +90,7 @@ class Gate:
         self.root = args.out.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.drivers = {}
+        self.assembler = Path(shutil.which('clang'))
         self.refs = {'gnu': Path('/usr/bin/ld'), 'lld': Path(args.lld or reference_lld('ld.lld')).absolute()}
         for mode, name in [('gnu', 'ld'), ('lld', 'ld.lld')]:
             driver = self.root / name
@@ -100,25 +102,39 @@ class Gate:
         directory = self.root / name
         directory.mkdir(exist_ok=True)
         (directory / 'input.s').write_bytes(assembly)
-        checked(['clang', '-c', directory / 'input.s', '-o', directory / 'input.o'])
+        checked([self.assembler, '-c', directory / 'input.s', '-o', directory / 'input.o'])
         return directory
 
-    def link(self, family, mode, directory, edit, flags, inspect, execute=None,
+    def link(self, *args, **kwargs):
+        try:
+            return self._link(*args, **kwargs)
+        except AssertionError as error:
+            row = self.rows[-1]
+            row['failure'] = str(error)
+            print(f"FAILED {row['family']} {row['case']} edit {row['edit']}", flush=True)
+            if not getattr(self.args, 'keep_going', False):
+                self.finish()
+                raise
+
+    def _link(self, family, mode, directory, edit, flags, inspect, execute=None,
              failed_message=None, warning=None):
         outputs = {label: directory / (mode + '-' + label) for label in ['reference', 'fresh', 'retained']}
         row = {'family': family, 'mode': mode, 'case': directory.name, 'edit': edit,
                'scripts_hex': {p.name: p.read_bytes().hex() for p in directory.iterdir()
                                if p.suffix in ['.ld', '.ver', '.rsp']},
                'assembly_hex': (directory / 'input.s').read_bytes().hex()}
+        self.rows.append(row)
         previous = outputs['retained'].read_bytes() if outputs['retained'].exists() else None
         for label, output in outputs.items():
             if label != 'retained':
                 output.unlink(missing_ok=True)
             tool = self.refs[mode] if label == 'reference' else self.drivers[mode]
-            command = [tool, *flags, directory / 'input.o', '-o', output]
+            worker_flags = (['--threads=1'] if mode == 'lld' else []) if label == 'reference' else ['--threads=1', '--no-fork']
+            command = [tool, *worker_flags, *flags, directory / 'input.o', '-o', output]
             result = run(command, directory / (mode + '.cache') if label == 'retained' else '0')
             record = {'command': list(map(str, command)), 'status': result.returncode,
                       'stderr_hex': result.stderr.hex(), 'published': output.exists()}
+            row[label] = record
             if result.returncode == 0:
                 assert output.exists(), record
                 record['metadata'] = inspect(output)
@@ -142,14 +158,22 @@ class Gate:
         if fresh['status'] == 0:
             assert ref['metadata'] == fresh['metadata'] == retained['metadata'], row
             assert fresh['sha256'] == retained['sha256'], row
-        self.rows.append(row)
 
     def finish(self):
         summary = {family: {'fresh_pairs': sum(r['family'] == family for r in self.rows),
                             'retained_runs': sum(r['family'] == family for r in self.rows),
                             'retained_edits_after_seed': sum(r['family'] == family and r['edit'] != 0 for r in self.rows)}
                    for family in sorted({r['family'] for r in self.rows})}
+        for family, counts in summary.items():
+            counts['failed_rows'] = sum(r['family'] == family and 'failure' in r for r in self.rows)
         report = {'build_source': self.args.build_source,
+                  'passed': not any('failure' in row for row in self.rows),
+                  'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                  'assembler': {'path': str(self.assembler),
+                                'sha256': hashlib.sha256(self.assembler.read_bytes()).hexdigest(),
+                                'version': checked([self.assembler, '--version']).stdout.decode().splitlines()[0]},
+                  'worker_policy': {'candidate': ['--threads=1', '--no-fork'],
+                                    'reference_lld': ['--threads=1'], 'RAYON_NUM_THREADS': '1'},
                   'candidate': str(self.args.bald.resolve()),
                   'candidate_sha256': hashlib.sha256(self.args.bald.read_bytes()).hexdigest(),
                   'references': {mode: {'path': str(path),
@@ -233,6 +257,22 @@ def grammar(gate):
                     gate.link('version-grammar', mode, directory, edit,
                               ['-shared', '-soname', 'fixture.so', *flags], shared_metadata,
                               lambda path: native_shared(path, b'probe'))
+                # LLD's extern-list semicolon is an actual symbol pattern.
+                # Defining that name distinguishes binding it from rejecting
+                # the syntax or silently discarding an empty declaration.
+                directory = gate.directory(f'grammar-{mode}-{route}-{anonymous}-semicolon-defined',
+                    asm + b'.text\n.globl ";"\n.type ";",@function\n";": mov $7,%eax; ret\n')
+                for edit, body in enumerate(['global: extern "C++" {;};',
+                                              'global: extern "C++" {"foo()";;};']):
+                    text = (('' if anonymous else 'V1') + ' { ' + body + ' };').encode()
+                    (directory / 'grammar.ver').write_bytes(text)
+                    (directory / 'grammar.ld').write_bytes(b'VERSION {' + text + b'}')
+                    (directory / 'include.ld').write_bytes(b'INCLUDE "' + os.fsencode(directory / 'grammar.ld') + b'"')
+                    flags = (['--version-script', directory / 'grammar.ver'] if route == 'standalone'
+                             else ['-T', directory / ('include.ld' if route == 'include' else 'grammar.ld')])
+                    gate.link('version-grammar', mode, directory, edit,
+                              ['-shared', '-soname', 'fixture.so', *flags], shared_metadata,
+                              lambda path: native_shared(path, b'probe'))
 
 
 ENTRY = b'.globl _start\n.text\n_start: mov $7,%edi; mov $60,%eax; syscall\n.section .note.GNU-stack,"",@progbits\n'
@@ -259,7 +299,7 @@ def strings(gate):
                     asm = (b'.globl _start\n.text\n_start: cmpb $0xa5, blob+' + str(1 + len(emitted)).encode() +
                            b'(%rip)\njne fail\nmov $7,%edi\njmp done\nfail: mov $11,%edi\ndone: mov $60,%eax\nsyscall\n.section .note.GNU-stack,"",@progbits\n')
                     (directory / 'input.s').write_bytes(asm)
-                    checked(['clang', '-c', directory / 'input.s', '-o', directory / 'input.o'])
+                    checked([gate.assembler, '-c', directory / 'input.s', '-o', directory / 'input.o'])
                     body = b'blob = .; BYTE(0x5a); ASCIZ "' + operand + b'" tail = .; BYTE(0xa5);'
                     (directory / 'body.ld').write_bytes(body)
                     command = body if route == 'direct' else b'INCLUDE "' + os.fsencode(directory / 'body.ld') + b'"'
@@ -321,7 +361,10 @@ def build_ids(gate):
                 valid = selected in ['none', 'sha1', 'md5', '0x12', '0x1234']
                 warning = mode == 'gnu' and not valid and not any(o in options for o in ['-w', '--no-warnings'])
                 def inspect(path):
-                    note = BUILD_ID(path.read_bytes())
+                    data = path.read_bytes()
+                    kind = struct.unpack_from('<H', data, 16)[0]
+                    assert kind == (1 if partial else 2), (path, kind, partial)
+                    note = BUILD_ID(data)
                     if selected in ['sha1', 'md5']:
                         assert len(bytes.fromhex(note)) == (20 if selected == 'sha1' else 16)
                         return {'descriptor_length': len(bytes.fromhex(note))}
@@ -338,12 +381,15 @@ def main():
     parser.add_argument('--build-source', required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--family', choices=['version', 'grammar', 'strings', 'build-id', 'all'], default='all')
+    parser.add_argument('--keep-going', action='store_true')
     args = parser.parse_args()
     gate = Gate(args)
     for name, function in [('version', version), ('grammar', grammar), ('strings', strings), ('build-id', build_ids)]:
         if args.family in [name, 'all']:
             function(gate)
     gate.finish()
+    if any('failure' in row for row in gate.rows):
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

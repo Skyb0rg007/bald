@@ -1,0 +1,78 @@
+//! GNU positional commands follow the selected explicit/default script.
+use bald_script_expr::{AssignId, DataCommandId};
+use bald_script_sections::{Command, InputSpec, InputSpecId, SecCommand, Sections};
+
+pub fn append(mut before: Sections, mut after: Sections) -> Sections {
+    let mut regions = before.regions().to_vec();
+    regions.extend_from_slice(after.regions());
+    let mut aliases = before.aliases().to_vec();
+    aliases.extend_from_slice(after.aliases());
+    let mut phdrs = before.phdrs().to_vec();
+    phdrs.extend_from_slice(after.phdrs());
+    let mut flags = Vec::new();
+    for source in [&before, &after] {
+        for spec in source.commands.iter().flat_map(Command::input_specs) {
+            flags.push((
+                spec.keep,
+                source.sort_kind(spec.rank),
+                source.file_sort(spec.rank),
+            ));
+        }
+    }
+    let mut commands = std::mem::take(&mut before.commands);
+    commands.append(&mut after.commands);
+    let (mut assignment, mut data, mut spec) = (0, 0, 0);
+    let mut renumber_spec = |input: &mut InputSpec| {
+        input.rank = InputSpecId::from_u32(spec);
+        spec += 1;
+    };
+    for command in &mut commands {
+        match command {
+            Command::Assign(assign) => {
+                assign.id = AssignId::from_u32(assignment);
+                assignment += 1;
+            }
+            Command::Output(output) => {
+                for item in &mut output.body {
+                    match item {
+                        SecCommand::Assign(assign) => {
+                            assign.id = AssignId::from_u32(assignment);
+                            assignment += 1;
+                        }
+                        SecCommand::Data(value) => {
+                            value.id = DataCommandId::from_u32(data);
+                            data += 1;
+                        }
+                        SecCommand::Input(input) => renumber_spec(input),
+                        SecCommand::Fill(_) => {}
+                    }
+                }
+            }
+            Command::Discard(inputs) => inputs.iter_mut().for_each(&mut renumber_spec),
+            Command::Assert(..) => {}
+        }
+    }
+    let mut inserts = std::mem::take(&mut before.inserts);
+    if before.default_precedes {
+        inserts = vec![bald_script_decls::Insert {
+            after: true,
+            section: Default::default(),
+            end: commands.len(),
+        }];
+    }
+    let mut combined = Sections::from_parsed(commands, flags, inserts, regions, aliases, phdrs);
+    combined.default_precedes = before.default_precedes;
+    combined.check_assignment_arithmetic =
+        before.check_assignment_arithmetic || after.check_assignment_arithmetic;
+    combined.lld = before.lld;
+    combined.norelro = before.norelro;
+    combined.set_common_page_size(before.common_page_size());
+    combined.set_overrides(before.overrides().clone());
+    if before.sane_expr() || after.sane_expr() {
+        combined.set_sane_expr();
+    }
+    if before.discards_orphans() || after.discards_orphans() {
+        combined.set_discard_orphans();
+    }
+    combined
+}

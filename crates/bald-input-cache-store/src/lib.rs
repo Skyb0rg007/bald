@@ -548,7 +548,11 @@ fn try_persist(
             let unmoved = memo.validate(
                 hash,
                 (r.mtime_ns, r.stamp),
-                time_now(source_path(read, r.path), size),
+                if memo.stable(hash) {
+                    None
+                } else {
+                    time_now(source_path(read, r.path), size)
+                },
                 || bald_input_cache_io::vanished(source_path(read, r.path)),
             );
             Ok((unmoved && archives.stable_data(r).len() == r.data.len()).then_some(blob))

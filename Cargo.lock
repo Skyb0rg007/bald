@@ -461,6 +461,7 @@ dependencies = [
  "bald-input-script",
  "bald-layout-control",
  "bald-script",
+ "bald-script-append",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-fold",
@@ -511,6 +512,7 @@ dependencies = [
 name = "bald-args-state"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-args-common",
  "bald-args-elf",
  "bald-args-elf-formats",
@@ -3408,6 +3410,7 @@ dependencies = [
  "bald-ppc32-attributes",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-linker-made",
  "bald-script-sections",
 ]
 
@@ -3592,6 +3595,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-script-linker-made",
  "bald-script-sections",
 ]
 
@@ -3656,6 +3660,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-script-dot",
  "bald-script-expr",
+ "bald-script-linker-made",
  "bald-script-pattern-order",
  "bald-script-sections",
  "rustc-hash",
@@ -3717,8 +3722,15 @@ name = "bald-layout-builtin-reuse"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-arithmetic",
+ "bald-elf-types",
  "bald-layout-builtin-segments",
+ "bald-layout-control",
+ "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-segments",
  "bald-relink-reuse",
  "serde_json",
 ]
@@ -4302,6 +4314,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
+ "bald-script-linker-made",
  "bald-script-pattern-order",
  "bald-script-sections",
 ]
@@ -4332,8 +4345,11 @@ name = "bald-layout-script-order"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-layout-insert-contract",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -4375,6 +4391,7 @@ name = "bald-layout-script-pass"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-elf-types",
  "bald-error",
  "bald-layout-bin-script",
@@ -4391,6 +4408,7 @@ dependencies = [
  "bald-relink-reuse",
  "bald-script-early",
  "bald-script-expr",
+ "bald-script-linker-made",
  "bald-script-relro-types",
  "bald-script-sections",
  "rustc-hash",
@@ -4420,8 +4438,11 @@ name = "bald-layout-script-regions"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-elf-types",
  "bald-error",
+ "bald-layout-merge-types",
  "bald-layout-script-state",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -4542,6 +4563,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-script-eval-reuse",
  "bald-script-expr",
+ "bald-script-parse",
  "bald-script-rejected",
  "bald-script-sections",
  "rustc-hash",
@@ -11239,6 +11261,7 @@ dependencies = [
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
+ "bald-resolve-queries",
  "bald-resolve-types",
 ]
 
@@ -11575,6 +11598,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-append"
+version = "1.0.0"
+dependencies = [
+ "bald-script-decls",
+ "bald-script-expr",
+ "bald-script-parse",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-script-decls"
 version = "1.0.0"
 dependencies = [
@@ -11656,6 +11689,13 @@ dependencies = [
  "bald-error",
  "bald-script-expr",
  "bald-script-operators",
+]
+
+[[package]]
+name = "bald-script-linker-made"
+version = "1.0.0"
+dependencies = [
+ "bald-script-decls",
 ]
 
 [[package]]
@@ -11818,6 +11858,7 @@ dependencies = [
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-file-match",
+ "bald-script-linker-made",
  "bald-script-name",
  "bald-script-spec-index",
  "bald-symbol-pattern",

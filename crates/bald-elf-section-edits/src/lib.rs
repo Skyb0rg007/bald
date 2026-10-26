@@ -158,6 +158,40 @@ pub fn check_script_discarded_references(
         return Ok(());
     }
     let dropped = |fi: usize, si: usize| discarded[fi].as_ref().is_some_and(|mask| mask[si]);
+    let section_gone = |fi: usize, file: &FileRef<'_>, si: usize, shdr: &Shdr| {
+        !name_irrelevant_type(shdr.sh_type)
+            && !dropped(fi, si)
+            && (excluded(file, shdr)
+                || script.is_some_and(|script| {
+                    script.place(
+                        file.origin.source(file.name),
+                        file.section_name(shdr),
+                        shdr.sh_flags,
+                    ) == Some(Place::Discard)
+                }))
+    };
+    // Without script patterns, inspect winning definitions before allocating
+    // masks for every section. Only these can need a report or import rewrite.
+    let definitions_checked = script.is_none();
+    if definitions_checked
+        && !resolution.globals.par_iter().any(|global| {
+            let Definition::Section(id) = global.def else {
+                return false;
+            };
+            let file = &files[id.file.index()];
+            if file.common_storage.is_some() || !file.section_features.has_excluded(lld) {
+                return false;
+            }
+            file.sym_real_section(id.sym.index())
+                .is_some_and(|section| {
+                    file.sections.get(section.index()).is_some_and(|shdr| {
+                        section_gone(id.file.index(), file, section.index(), shdr)
+                    })
+                })
+        })
+    {
+        return Ok(());
+    }
     let gone: Vec<Vec<bool>> = files
         .par_iter()
         .enumerate()
@@ -167,18 +201,7 @@ pub fn check_script_discarded_references(
             }
             let sections = file.sections.iter().enumerate();
             sections
-                .map(|(si, shdr)| {
-                    !name_irrelevant_type(shdr.sh_type)
-                        && !dropped(fi, si)
-                        && (excluded(file, shdr)
-                            || script.is_some_and(|script| {
-                                script.place(
-                                    file.origin.source(file.name),
-                                    file.section_name(shdr),
-                                    shdr.sh_flags,
-                                ) == Some(Place::Discard)
-                            }))
-                })
+                .map(|(si, shdr)| section_gone(fi, file, si, shdr))
                 .collect()
         })
         .collect();
@@ -223,7 +246,9 @@ pub fn check_script_discarded_references(
             .is_some_and(|section| gone[r.file.index()].get(section.index()) == Some(&true)),
         _ => false,
     };
-    if !resolution.globals.par_iter().any(defined_in_gone) {
+    if (!definitions_checked || (shared_imports && lld))
+        && !resolution.globals.par_iter().any(defined_in_gone)
+    {
         return Ok(());
     }
     let reports = files.par_iter().enumerate().map(|(fi, file)| -> Result<Vec<String>> {
