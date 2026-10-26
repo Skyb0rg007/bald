@@ -248,3 +248,59 @@ fn default_prefix_joins_later_load_tags_only_when_they_are_referenced() {
         );
     }
 }
+
+#[test]
+fn load_memory_extent_uses_placed_lmas_instead_of_output_order() {
+    let mut sections = bald_script_parse::parse(
+        "PHDRS { text PT_LOAD FLAGS(5); other PT_LOAD FLAGS(7); } SECTIONS { .text : { } :text .extra 0x601000 : { BYTE(31) } :other }",
+    ).unwrap().sections.unwrap();
+    sections.default_precedes = true;
+    let mut text = output(0x7a4a000);
+    text.addr = 0x8049000;
+    text.lma = text.addr;
+    text.script_command = None;
+    let mut extra = output(4096);
+    extra.name = b".extra".to_vec().into_boxed_slice();
+    extra.size = 1;
+    extra.addr = 0x601000;
+    extra.lma = extra.addr;
+    extra.script_command = std::num::NonZeroU32::new(2);
+    let outputs = [text, extra];
+    let length = 0x804900c - 0x601000;
+    let mut text_segment = load(0x7a4a000);
+    text_segment.vaddr = 0x8049000;
+    text_segment.paddr = text_segment.vaddr;
+    let loads = [
+        Segment {
+            flags: 7,
+            first: 0,
+            last: 1,
+            vaddr: 0x601000,
+            paddr: 0x601000,
+            offset: 4096,
+            filesz: length,
+            memsz: length,
+            align: 4096,
+        },
+        text_segment,
+    ];
+    let headers = declared_phdrs(&DeclaredPhdrInputs {
+        sections: &sections,
+        output_sections: &outputs,
+        order: &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)],
+        load_segments: &loads,
+        symbols: ScriptSymbols {
+            values: &Default::default(),
+            sections: &Default::default(),
+        },
+        object_symbols: &Default::default(),
+        headers_size: 116,
+        page_size: 4096,
+        arch: bald_elf_types::Arch::X86,
+        lld: false,
+        relro: None,
+    })
+    .unwrap();
+    assert_eq!(headers[1].p_filesz, length);
+    assert_eq!(headers[1].p_memsz, length);
+}
