@@ -66,6 +66,17 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
         pass.symbol_sections[b"_end".as_slice()],
         SymbolSection::Section(SectionRef::Output(order[2].index() as u32))
     );
+    outputs.secs[order[2].index()].addr = 0x500000;
+    apply(
+        &script,
+        &outputs.secs,
+        &order,
+        (Arch::X86_64, 0x1000, true),
+        &mut pass,
+    );
+    // The default assignment precedes .bss's own fixed-address override.
+    assert_eq!(pass.symbols[b"__bss_start".as_slice()], 0x402004);
+    assert_eq!(pass.symbols[b"_end".as_slice()], 0x500008);
     let mut code = outputs.secs[..1].to_vec();
     code[0].flags = SHF_ALLOC;
     for (page, separate, expected) in [

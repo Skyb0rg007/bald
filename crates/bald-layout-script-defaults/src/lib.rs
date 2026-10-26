@@ -77,7 +77,10 @@ pub fn apply(
         (b"_edata".as_slice(), file_value, file_owner),
         (
             b"__bss_start".as_slice(),
-            bss.map_or(file_value, |id| outputs[id.index()].addr),
+            bald_arithmetic::align_up_pow2(
+                file_value,
+                bss.map_or(1, |id| outputs[id.index()].align),
+            ),
             bss.filter(|id| outputs[id.index()].size != 0)
                 .or(file_owner),
         ),
