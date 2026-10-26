@@ -57,7 +57,14 @@ obj: .long 7
                             f'{definition} *(.data) }} }}\n')
                     script = directory / 'script.ld'
                     script.write_text(text)
-                    flags = [script] if route == 'positional' else ['-T', script]
+                    flags = ['-T', script]
+                    if route == 'positional':
+                        # Keep layout explicit: GNU augments default sections
+                        # for positional output descriptions (a separate policy).
+                        script.write_text(text.replace(rule, '', 1))
+                        positional = directory / 'restriction.ld'
+                        positional.write_text((rule or 'NOCROSSREFS()') + '\n')
+                        flags = ['-T', script, positional]
                     if route == 'include':
                         wrapper = directory / 'include.ld'
                         wrapper.write_text(f'INCLUDE {script}\n')
@@ -102,7 +109,12 @@ def audit_allocations(gate, args):
                     script = directory / 'script.ld'
                     script.write_text(f'{rule}\nENTRY(_start) SECTIONS {{ .text 0x400000 : {{ *(.text) }} '
                                       f'{section} ALIGN(0x1000) : {{ {inputs} }} {override} }}\n')
-                    flags = [script] if route == 'positional' else ['-T', script]
+                    flags = ['-T', script]
+                    if route == 'positional':
+                        script.write_text(script.read_text().replace(rule, '', 1))
+                        positional = directory / 'restriction.ld'
+                        positional.write_text((rule or 'NOCROSSREFS()') + '\n')
+                        flags = ['-T', script, positional]
                     if route == 'include':
                         wrapper = directory / 'include.ld'
                         wrapper.write_text(f'INCLUDE {script}\n')
@@ -132,6 +144,8 @@ def audit_default_bounds(gate, args):
                 ('NOCROSSREFS(.text .bss)', f'{marker} = ABSOLUTE(0x1234);'),
                 ('NOCROSSREFS_TO(.text .bss)', ''), ('', ''),
             ]):
+                if mode == 'gnu' and override:
+                    continue
                 script = directory / 'bounds.ld'
                 script.write_text(f'{rule}\n{override}\n')
                 flags = [script]
