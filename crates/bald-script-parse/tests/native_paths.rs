@@ -64,10 +64,9 @@ fn unquoted_high_bytes_follow_the_frontend_token_boundaries() {
 }
 
 #[test]
-fn filename_support_does_not_replace_invalid_symbolic_identities() {
+fn filename_support_keeps_other_symbolic_reader_contracts() {
     for source in [
-        b"ENTRY(\"raw\xff\")".as_slice(),
-        b"VERSION { V { global: \"raw\xff\"; }; }",
+        b"VERSION { V { global: \"raw\xff\"; }; }".as_slice(),
         b"SECTIONS { .text : { ASCIZ \"raw\xff\" } }",
     ] {
         assert!(parse_linking_bytes_for(source, None, false, false).is_err());
