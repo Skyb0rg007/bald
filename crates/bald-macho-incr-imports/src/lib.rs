@@ -185,9 +185,9 @@ fn parse(
             .iter()
             .map(|lib| lib.install_name.clone())
             .collect();
-        let moved = bald_macho_driver_dylibs::directives::apply(
+        let moved = bald_macho_dylib_directives::apply(
             &mut dylib,
-            bald_macho_driver_dylibs::directives::Target {
+            bald_macho_dylib_directives::Target {
                 platform: search.platform,
                 min_os: search.min_os?,
             },

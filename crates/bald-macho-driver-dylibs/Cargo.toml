@@ -8,6 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-macho-dylib-directives = { path = "../bald-macho-dylib-directives" }
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-sha256 = { path = "../bald-sha256" }
+bald-macho-tbd-cache = { path = "../bald-macho-tbd-cache" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 bald-macho-dylib-merge = { path = "../bald-macho-dylib-merge" }
