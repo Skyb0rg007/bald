@@ -37,7 +37,7 @@ def main():
         assert run(['clang', '-c', 'entry.s', '-o', 'entry.o'], root)['status'] == 0
         scenarios = ['direct-absolute', 'direct-dot', 'direct-sub', 'direct-sub-dot', 'include-cwd',
                      'include-sub', 'include-sub-dot', 'include-alias', 'include-lib', 'include-nested', 'input-lib',
-                     'include-missing']
+                     'include-missing', 'input-only-sub', 'input-only-include']
         for identity in ['ascii', 'native']:
             a = b'a.o' if identity == 'ascii' else b'a-\xff.o'
             child = b'body.ld' if identity == 'ascii' else b'body-\xc3.ld'
@@ -61,7 +61,7 @@ def main():
                             body = b'INPUT("'+a+b'") SECTIONS { . = 0x400000; .text : { *(.text) } '
                             body += b'.chosen 0x500000 : { *(EXCLUDE_FILE("'+exclusion+b'") .tag) } '
                             body += b'.other 0x501000 : { *(.tag) } }\n'
-                            top = work/'sub/layout.ld' if scenario in ['direct-sub', 'direct-sub-dot', 'include-cwd', 'include-missing'] else work/'layout.ld'
+                            top = work/'sub/layout.ld' if scenario in ['direct-sub', 'direct-sub-dot', 'include-cwd', 'include-missing', 'input-only-sub', 'input-only-include'] else work/'layout.ld'
                             if scenario.startswith('include-'):
                                 included = b'sub/'+child if scenario.startswith('include-sub') else child
                                 if scenario == 'include-sub-dot':
@@ -90,6 +90,13 @@ def main():
                                     top.write_bytes(b'INCLUDE "sub/'+child+b'" INCLUDE "sub/./'+child+b'" '+body[offset:])
                             else:
                                 top.write_bytes(body)
+                            if scenario.startswith('input-only-'):
+                                offset = body.index(b'SECTIONS')
+                                (work/'sections.ld').write_bytes(body[offset:])
+                                top.write_bytes(body[:offset])
+                                if scenario == 'input-only-include':
+                                    (work/os.fsdecode(child)).write_bytes(body[:offset])
+                                    top.write_bytes(b'INCLUDE "'+child+b'"')
                             script_arg = os.fsencode(top.relative_to(work))
                             if scenario == 'direct-absolute':
                                 script_arg = os.fsencode(top)
@@ -98,6 +105,8 @@ def main():
                             if scenario == 'direct-sub-dot':
                                 script_arg = b'sub/./layout.ld'
                             flags = [script_arg] if route == 'positional' else [b'-T', script_arg]
+                            if scenario.startswith('input-only-'):
+                                flags += [b'-T', b'sections.ld']
                             if scenario == 'include-lib':
                                 flags = [b'-Lsub', *flags]
                             if scenario == 'input-lib':
