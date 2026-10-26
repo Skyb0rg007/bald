@@ -288,7 +288,7 @@ pub enum Command {
     /// `/DISCARD/ : { ... }`
     Discard(Vec<InputSpec>),
     /// `ASSERT(cond, "message");` between output sections.
-    Assert(Expr, String),
+    Assert(Expr, bald_script_name::Name),
 }
 
 impl Sections {

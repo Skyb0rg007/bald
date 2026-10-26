@@ -664,7 +664,7 @@ pub struct ScriptLayout {
     /// emits exactly this — the script decided the segments, their types and their order.
     pub script_phdrs: Option<Vec<Phdr>>,
     /// A failed ASSERT, reported once the image's sizes settle.
-    pub assertion_failure: Option<String>,
+    pub assertion_failure: Option<Vec<u8>>,
 }
 
 /// A surviving GNU link-warning section. Both slices borrow the link-owned

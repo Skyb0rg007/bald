@@ -74,7 +74,7 @@ fn explicit_build_ids_follow_frontend_hex_spelling() {
         let options = [&*option, "a.o"];
         let args = parse_as("ld.lld", &options).unwrap();
         assert_eq!(args.elf.layout.build_id, Some(BuildId::Hex(expected)));
-        assert!(parse_as("ld", &options).is_err());
+        assert_eq!(parse_as("ld", &options).unwrap().elf.layout.build_id, None);
     }
     for style in ["0X12", "0XABCD"] {
         let option = format!("--build-id={style}");
@@ -97,7 +97,36 @@ fn explicit_build_ids_follow_frontend_hex_spelling() {
         }
         for style in ["0xgg", "0x1g"] {
             let option = format!("--build-id={style}");
-            assert!(parse_as(program, &[&option, "a.o"]).is_err());
+            assert_eq!(
+                parse_as(program, &[&option, "a.o"]).is_err(),
+                program == "ld.lld"
+            );
         }
+    }
+}
+
+#[test]
+fn gnu_build_id_warning_follows_final_style_and_warning_policy() {
+    for (options, ignored) in [
+        (vec!["--build-id=bad"], true),
+        (vec!["--build-id=0x"], true),
+        (vec!["--build-id=0X12"], true),
+        (vec!["--build-id=bad", "--build-id=0x12"], false),
+        (vec!["--build-id=bad", "--build-id=none"], false),
+        (vec!["--build-id=bad", "--build-id"], false),
+        (vec!["--build-id=0x12", "--build-id=bad"], true),
+        (vec!["--build-id=bad", "--fatal-warnings"], true),
+        (vec!["--build-id=bad", "-w"], false),
+        (vec!["-w", "--build-id=bad", "--fatal-warnings"], false),
+    ] {
+        let diagnostics = Diagnostics::default();
+        let args = parse_with_diagnostics_and_program(
+            &diagnostics,
+            options.iter().copied().chain(["a.o"]),
+            Some(OsStr::new("ld")),
+        )
+        .unwrap();
+        assert!(matches!(args, ControlFlow::Continue(_)));
+        assert_eq!(diagnostics.warnings(), u64::from(ignored), "{options:?}");
     }
 }

@@ -86,7 +86,7 @@ pub struct LayoutEnv<'a> {
     /// Previous-pass values for names read above their assignments.
     pub previous: Option<ScriptSymbols<'a>>,
     /// Deferred ASSERT failures during convergence; None once addresses are final.
-    pub asserts: Option<&'a std::cell::RefCell<Vec<String>>>,
+    pub asserts: Option<&'a std::cell::RefCell<Vec<Vec<u8>>>>,
     /// Earlier assignments in this section body, consulted before `syms`.
     pub body: &'a FxHashMap<Vec<u8>, (u64, SymbolSection)>,
     pub outsecs: &'a [OutputSection],
@@ -300,10 +300,10 @@ impl Env for LayoutEnv<'_> {
         // a name still without a value is undefined and must fail.
         self.asserts.is_some() && self.sc.symbols().iter().any(|(n, _, _)| *n == name)
     }
-    fn note_assert(&self, msg: &str) -> bool {
+    fn note_assert(&self, msg: &[u8]) -> bool {
         match self.asserts {
             Some(seen) => {
-                seen.borrow_mut().push(msg.to_string());
+                seen.borrow_mut().push(msg.to_vec());
                 false
             }
             None => true,
@@ -527,7 +527,7 @@ pub struct PassResult {
     /// counts: an earlier one is reading addresses the walk has not finished
     /// deciding, and the kernel's SRSO alias check is false on every pass but
     /// the last.
-    pub assertion_failures: Vec<String>,
+    pub assertion_failures: Vec<Vec<u8>>,
 }
 /// The bytes and marks a pass's replay of the script's sections produced.
 #[derive(Default)]

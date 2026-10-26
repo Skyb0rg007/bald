@@ -12185,6 +12185,7 @@ dependencies = [
  "bald-version-collating",
  "bald-version-script-lex",
  "bald-version-script-quoted",
+ "bald-version-script-scope",
  "bstr",
  "rustc-hash",
 ]
@@ -12206,6 +12207,10 @@ dependencies = [
  "bald-symbol-pattern",
  "bstr",
 ]
+
+[[package]]
+name = "bald-version-script-scope"
+version = "1.0.0"
 
 [[package]]
 name = "bald-vfs-overlay"

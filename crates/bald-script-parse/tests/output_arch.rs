@@ -42,3 +42,11 @@ fn architecture_token_boundaries_and_frontend_state() {
     }
     assert!(parse_linking_for("OUTPUT_ARCH() OUTPUT_ARCH(foo bar)", None, false, true).is_ok());
 }
+
+#[test]
+fn lld_ignores_quoted_non_utf8_architecture_bytes() {
+    assert!(
+        bald_script_parse::parse_linking_bytes_for(b"OUTPUT_ARCH(\"raw-\xff\")", None, false, true)
+            .is_ok()
+    );
+}

@@ -1,11 +1,12 @@
 //! Script-declared program headers and their membership.
+mod padding;
 mod phdr_expr;
 
 use anyhow::{Context, Result};
 use bald_elf_abi::Phdr;
 use bald_elf_types::{PF_R, PT_INTERP, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::ehdr_size;
+use bald_layout_placement::{Segment, ehdr_size};
 use bald_layout_script_output::congruent;
 use bald_layout_script_state::{
     EmptySections, LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions,
@@ -19,6 +20,7 @@ pub struct DeclaredPhdrInputs<'a> {
     pub sections: &'a Sections,
     pub output_sections: &'a [OutputSection],
     pub order: &'a [OutputSectionId],
+    pub load_segments: &'a [Segment],
     pub symbols: ScriptSymbols<'a>,
     pub object_symbols: &'a FxHashMap<Vec<u8>, ObjSym>,
     pub headers_size: u64,
@@ -42,18 +44,32 @@ pub fn phdr_members(
         if os.phdrs.is_empty() {
             return Ok(None);
         }
-        os.phdrs
-            .iter()
-            .filter_map(|n| {
-                let found = decls.iter().position(|d| &d.name == n);
-                // `:NONE` names no segment, for this section and the
-                // ones that follow it without a `:phdr` of their own.
-                (found.is_some() || n != "NONE").then(|| {
-                    found.ok_or_else(|| anyhow::anyhow!("linker script: no PHDRS segment `{n}`"))
-                })
-            })
-            .collect::<Result<_>>()
-            .map(Some)
+        let mut assigned = Vec::new();
+        for name in &os.phdrs {
+            let mut found = false;
+            for (index, declaration) in decls.iter().enumerate() {
+                if declaration.name == *name {
+                    found = true;
+                    if !assigned.contains(&index) {
+                        assigned.push(index);
+                    }
+                    if sc.lld {
+                        break;
+                    }
+                }
+            }
+            if !found && name != "NONE" {
+                anyhow::bail!("linker script: no PHDRS segment `{name}`");
+            }
+        }
+        // LLD puts each section in its last selected LOAD; non-LOAD
+        // memberships still describe that section too.
+        if sc.lld
+            && let Some(&load) = assigned.iter().rfind(|&&i| decls[i].p_type == PT_LOAD)
+        {
+            assigned.retain(|&i| i == load || decls[i].p_type != PT_LOAD);
+        }
+        Ok(Some(assigned))
     };
     let mut current = sc
         .commands
@@ -129,6 +145,60 @@ pub fn phdr_members(
     Ok(members)
 }
 
+/// File-layout groups, retaining declaration identity even for duplicate names.
+/// GNU allocates a file range for every selected LOAD; the last range holds
+/// shared section bytes. LLD has only one selected LOAD per section.
+pub fn load_groups(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+) -> Result<Vec<(usize, Vec<(usize, usize)>)>> {
+    let members = phdr_members(sc, outsecs, order)?;
+    let mut position = vec![usize::MAX; outsecs.len()];
+    for (at, section) in order.iter().enumerate() {
+        position[section.index()] = at;
+    }
+    let mut groups = Vec::new();
+    for (index, (declaration, members)) in sc.phdrs().iter().zip(members).enumerate() {
+        if declaration.p_type != PT_LOAD || members.is_empty() {
+            continue;
+        }
+        let mut group: Vec<_> = members
+            .into_iter()
+            .map(|section| (position[section], section))
+            .collect();
+        group.sort_by_key(|&(at, section)| (outsecs[section].lma, at));
+        groups.push((index, group));
+    }
+    groups.sort_by_key(|(index, group)| (!sc.phdrs()[*index].filehdr, outsecs[group[0].1].lma));
+    Ok(groups)
+}
+
+fn omitted_load(sc: &Sections, index: usize, members: &[usize]) -> bool {
+    let declaration = &sc.phdrs()[index];
+    sc.lld
+        && declaration.p_type == PT_LOAD
+        && members.is_empty()
+        && !declaration.filehdr
+        && !declaration.phdrs
+}
+
+/// LLD drops unused LOADs from the table, including the reserved header size.
+pub fn phdr_count(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+) -> Result<u64> {
+    if !sc.lld {
+        return Ok(sc.phdrs().len() as u64);
+    }
+    Ok(phdr_members(sc, outsecs, order)?
+        .iter()
+        .enumerate()
+        .filter(|(index, members)| !omitted_load(sc, *index, members))
+        .count() as u64)
+}
+
 /// Build the program header table a `PHDRS` command declared: each segment
 /// spans the sections assigned to it (`:name`, or the previous section's
 /// assignment), and `FILEHDR`/`PHDRS` pull it down over the ELF header and
@@ -138,6 +208,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         sections: sc,
         output_sections: outsecs,
         order,
+        load_segments,
         symbols: syms,
         object_symbols: objsyms,
         headers_size,
@@ -148,6 +219,15 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
     } = inputs;
     let decls = sc.phdrs();
     let members = phdr_members(sc, outsecs, order)?;
+    let groups = load_groups(sc, outsecs, order)?;
+    let first = load_segments
+        .len()
+        .checked_sub(groups.len())
+        .context("PHDRS LOAD groups exceed placed segments")?;
+    let mut loads = vec![None; decls.len()];
+    for ((index, _), segment) in groups.iter().zip(&load_segments[first..]) {
+        loads[*index] = Some(segment);
+    }
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
     let regions = evaluate_memory_regions(sc, page, objsyms)?;
@@ -189,6 +269,15 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             flags |= o.perm();
             align = align.max(o.align);
         }
+        if let Some(segment) = loads[di] {
+            offset = secs
+                .iter()
+                .map(|&si| &outsecs[si])
+                .filter(|section| !section.is_nobits())
+                .map(|section| segment.offset + section.lma - segment.paddr)
+                .min();
+            file_end = segment.offset + segment.filesz;
+        }
         let mut vaddr = vaddr.unwrap_or(0);
         let mut paddr = paddr.unwrap_or(0);
         // A LOAD whose lowest section is NOBITS (`.stack (NOLOAD)` ahead of
@@ -199,7 +288,11 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         if d.p_type == PT_LOAD
             && let Some(start) = (secs.iter().map(|&si| &outsecs[si]))
                 .filter(|o| !o.is_nobits())
-                .map(|o| o.offset.saturating_sub(o.lma - paddr))
+                .map(|o| {
+                    loads[di]
+                        .map_or(o.offset, |segment| segment.offset + o.lma - segment.paddr)
+                        .saturating_sub(o.lma - paddr)
+                })
                 .min()
         {
             offset = Some(start);
@@ -400,5 +493,22 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             }
         }
     }
+    let mut index = 0;
+    out.retain(|_| {
+        let keep = !omitted_load(sc, index, &members[index]);
+        index += 1;
+        keep
+    });
     Ok(out)
+}
+
+/// Apply BFD's physical-address padding after all LOAD memberships are settled.
+pub fn apply_at_padding(
+    sc: &Sections,
+    sections: &mut [OutputSection],
+    order: &[OutputSectionId],
+    headers: &mut [Phdr],
+    file_end: &mut u64,
+) -> Result<()> {
+    padding::apply(sc, sections, order, headers, file_end)
 }

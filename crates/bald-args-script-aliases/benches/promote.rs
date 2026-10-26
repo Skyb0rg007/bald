@@ -37,12 +37,12 @@ fn main() {
     if shape == "unused" {
         script
             .commands
-            .push(Command::Assert(Expr::Sym("external".into()), String::new()));
+            .push(Command::Assert(Expr::Sym("external".into()), "".into()));
     } else if shape != "unread" {
         for i in 0..count {
             script.commands.push(Command::Assert(
                 Expr::Sym(format!("a{i}").into()),
-                String::new(),
+                "".into(),
             ));
         }
     }

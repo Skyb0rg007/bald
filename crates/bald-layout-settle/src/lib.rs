@@ -60,9 +60,12 @@ pub fn settle<'link>(
         if relr_fits && wide == hints.wide_eh_frame_hdr {
             // Only the settled image's ASSERTs count.
             if let Some(message) = &layout.script.assertion_failure {
-                return Err(bald_error::invalid_invocation(format!(
-                    "linker script assertion failed: {message}"
-                )));
+                return Err(bald_error::message_bytes(
+                    bald_error::ErrorKind::InvalidInvocation,
+                    "linker script assertion failed: ",
+                    message,
+                )
+                .into_anyhow());
             }
             layout.relocations.relr = words;
             return Ok(layout);

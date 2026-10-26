@@ -476,6 +476,11 @@ impl<'a> Parser<'a> {
         self.token(pattern_char, "a name")
     }
 
+    /// GNU MEMORY attributes tokenize each unquoted `!` separately.
+    pub fn attribute_word(&mut self) -> Result<String> {
+        self.token(|b| pattern_char(b) && b != b'!', "MEMORY attributes")
+    }
+
     pub fn wild_word(&mut self) -> Result<String> {
         self.token(|b| pattern_char(b) || b == b':', "a name")
     }
@@ -612,8 +617,8 @@ impl<'a> Parser<'a> {
         Ok(&self.src[start..self.pos])
     }
 
-    /// SEARCH_DIR takes one filename; GNU keeps internal commas/equals in it.
-    pub fn search_dir_word(&mut self) -> Result<std::path::PathBuf> {
+    /// Filename token for directory and input-list directives.
+    pub fn script_filename(&mut self) -> Result<std::path::PathBuf> {
         self.skip_file_noise();
         let first = self.peek();
         if !self.st.lld
