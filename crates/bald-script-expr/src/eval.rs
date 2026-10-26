@@ -1,5 +1,4 @@
-//! Script values and relocation bases: GNU numbers, absolute addresses, and
-//! section offsets follow ldexp.c; LLD arithmetic differences use the dialect flag.
+//! Typed GNU ldexp.c values and LLD relocation-base arithmetic.
 use crate::{Env, Expr, SectionRef, SymbolOrigin};
 use bald_script_operators::{BinOp, ConstantKind, align_n, section_offset_value};
 /// What a value is relative to.
@@ -74,8 +73,7 @@ impl<'a> Evaluator<'a> {
             self.from_dot = true;
             return Ok(self.env.dot());
         }
-        let v = self.eval(e)?;
-        Ok(v.value)
+        Ok(self.eval(e)?.value)
     }
     fn alignment(&self, v: &Val) -> Result<u64, Error> {
         let value = v.value;
@@ -229,20 +227,21 @@ impl<'a> Evaluator<'a> {
             },
             _ => Base::Absolute,
         };
-        if !matches!(
-            base,
-            Base::Section(_)
-                | Base::DotSection(_)
-                | Base::Offset(_)
-                | Base::ForcedAbsolute(_)
-                | Base::ForcedOffset(_)
-        ) {
-            self.from_dot = false;
-        }
-        let value = if matches!(base, Base::Offset(_) | Base::ForcedOffset(_)) {
-            section_offset_value(value, 0)
-        } else {
-            value
+        let value = match &base {
+            Base::Offset(_) | Base::ForcedOffset(_) => section_offset_value(value, 0),
+            Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s)
+                if value == u64::MAX =>
+            {
+                match self.env.section_ref(s) {
+                    Some((0, size)) => size,
+                    _ => value,
+                }
+            }
+            Base::Section(_) | Base::DotSection(_) | Base::ForcedAbsolute(_) => value,
+            _ => {
+                self.from_dot = false;
+                value
+            }
         };
         Ok(Val { value, base })
     }

@@ -1,11 +1,12 @@
 use bald_output_rel_metadata::{SymbolOptions, section_offset};
 
 #[test]
-fn lld_elf32_truncates_relative_offsets_after_the_vma_subtraction() {
+fn elf32_truncates_typed_relative_offsets_after_the_vma_subtraction() {
     for (lld, elf32, expected) in [
         (true, true, 0xffff_f000),
         (true, false, u64::MAX - 0xfff),
-        (false, true, u64::MAX - 0xfff),
+        (false, true, 0xffff_f000),
+        (false, false, u64::MAX - 0xfff),
     ] {
         let options = SymbolOptions {
             lld,

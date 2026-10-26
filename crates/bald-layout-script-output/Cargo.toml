@@ -22,6 +22,7 @@ bald-script-sections = { path = "../bald-script-sections" }
 bald-script-expr = { path = "../bald-script-expr" }
 
 [dev-dependencies]
+bald-script-operators = { path = "../bald-script-operators" }
 bald-script-decls = { path = "../bald-script-decls" }
 
 [lints]

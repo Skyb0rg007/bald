@@ -71,11 +71,21 @@ pub fn symbol(input: Inputs<'_, '_>, global: GlobalId, value: u64) -> Result<(Re
             } else {
                 outputs[index].addr
             };
+            let offset = value.wrapping_sub(base);
+            let offset = if options.lld && offset == u64::MAX {
+                if matches!(kind, Some(Kind::DotIn(_))) {
+                    0
+                } else {
+                    outputs[index].size
+                }
+            } else {
+                offset
+            };
             (
                 (binding << 4) | sym_type,
                 visibility,
                 SymbolSection::Real(*indices.get(index).context("missing output section")?),
-                section_offset(value, base, options),
+                section_offset(offset, 0, options),
                 0,
             )
         }
@@ -83,7 +93,11 @@ pub fn symbol(input: Inputs<'_, '_>, global: GlobalId, value: u64) -> Result<(Re
             (binding << 4) | sym_type,
             visibility,
             SymbolSection::Reserved(if undefined { SHN_UNDEF } else { SHN_ABS }),
-            value,
+            if options.elf32 {
+                u64::from(value as u32)
+            } else {
+                value
+            },
             0,
         ),
     };

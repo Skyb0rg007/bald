@@ -22,11 +22,11 @@ pub struct SymbolOptions {
 }
 
 /// Encode a script's section offset after subtracting the owner's VMA.
-/// LLD truncates ELF32 negative offsets at that point; GNU policy is unchanged.
+/// Both frontends publish ELF32 offsets modulo the symbol field width.
 #[inline]
 pub fn section_offset(value: u64, base: u64, options: SymbolOptions) -> u64 {
     let offset = value.wrapping_sub(base);
-    if options.lld && options.elf32 {
+    if options.elf32 {
         u64::from(offset as u32)
     } else {
         offset

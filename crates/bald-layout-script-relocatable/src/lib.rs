@@ -36,7 +36,7 @@ impl Symbols {
 
 /// Address the output sections of `bin` as ld's `-r` walk does, replay the
 /// script's section bodies there, and evaluate its symbols. Values are
-/// truncated to the output's address size, as ld writes them.
+/// retained at expression width; symbol publication narrows ELF32 fields.
 pub fn assign_reusing(
     sc: &Sections,
     bin: &mut Bin<'_>,
@@ -47,11 +47,6 @@ pub fn assign_reusing(
     early_defined: Option<&Vec<bald_script_early::Defined>>,
 ) -> Result<Symbols> {
     let page = arch.default_max_page_size();
-    let address_mask = if arch.is_32bit() {
-        u64::from(u32::MAX)
-    } else {
-        u64::MAX
-    };
     // A PROVIDE takes effect where something referenced the name and
     // nothing else defined it.
     let provided: FxHashSet<_> = sc
@@ -229,8 +224,7 @@ pub fn assign_reusing(
                     *offset += base;
                 }
             }
-            let mut values = pass.symbols;
-            values.values_mut().for_each(|v| *v &= address_mask);
+            let values = pass.symbols;
             if order.len() != outsecs.len()
                 || order
                     .iter()

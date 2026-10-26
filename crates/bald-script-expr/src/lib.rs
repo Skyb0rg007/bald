@@ -98,15 +98,12 @@ pub trait Env {
     /// Preserve dot origin through aliases for frontend-specific restrictions.
     fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, SymbolOrigin) {
         let section = self.symbol_section(name);
-        let from_dot = section.is_some() && self.symbol_from_dot(name);
-        (
-            section,
-            if from_dot {
-                SymbolOrigin::Dot
-            } else {
-                SymbolOrigin::Ordinary
-            },
-        )
+        let origin = if section.is_some() && self.symbol_from_dot(name) {
+            SymbolOrigin::Dot
+        } else {
+            SymbolOrigin::Ordinary
+        };
+        (section, origin)
     }
     fn symbol_from_dot(&self, _name: &[u8]) -> bool {
         false

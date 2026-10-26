@@ -1,0 +1,113 @@
+//! LLD evaluates partial-link byte expressions after section VAs become zero.
+//! MEMORY fields have already consumed the raw walk values in the caller.
+use bald_layout_script_state::LayoutEnv;
+use bald_script_expr::{Env, Expr, SectionRef, SymbolOrigin};
+
+pub(super) fn eval(expr: &Expr, env: &LayoutEnv<'_>) -> bald_error::Result<u64> {
+    bald_script_expr::eval(expr, &Partial(env))
+}
+struct Partial<'a, 'env>(&'a LayoutEnv<'env>);
+impl Env for Partial<'_, '_> {
+    fn lld(&self) -> bool {
+        true
+    }
+    fn dot(&self) -> u64 {
+        self.0.dot()
+    }
+    fn dot_section(&self) -> Option<SectionRef> {
+        self.0.dot_section()
+    }
+    fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
+        self.0.dot_provenance()
+    }
+    fn symbol(&self, name: &[u8]) -> Option<u64> {
+        let value = self.0.symbol(name)?;
+        let (section, origin) = self.0.symbol_provenance(name);
+        if origin == SymbolOrigin::Offset {
+            return Some(value);
+        }
+        Some(match section.and_then(|owner| self.0.section_ref(&owner)) {
+            Some((address, size)) => {
+                let offset = value.wrapping_sub(address);
+                // LLVM's -1 input offset denotes the typed section's end.
+                if offset == u64::MAX { size } else { offset }
+            }
+            None => value,
+        })
+    }
+    fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
+        self.0.symbol_section(name)
+    }
+    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, SymbolOrigin) {
+        self.0.symbol_provenance(name)
+    }
+    fn symbol_from_dot(&self, name: &[u8]) -> bool {
+        self.0.symbol_from_dot(name)
+    }
+    fn sane_expr(&self) -> bool {
+        self.0.sane_expr()
+    }
+    fn defined(&self, name: &[u8]) -> bool {
+        self.0.defined(name)
+    }
+    fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
+        self.0.section(name).map(|(_, size)| (0, size))
+    }
+    fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
+        self.0.section_ref(section).map(|(_, size)| (0, size))
+    }
+    fn section_identity(&self, name: &[u8]) -> SectionRef {
+        self.0.section_identity(name)
+    }
+    fn section_exists(&self, name: &[u8]) -> bool {
+        self.0.section_exists(name)
+    }
+    fn section_lma(&self, name: &[u8]) -> Option<u64> {
+        self.0.section_lma(name).map(|_| 0)
+    }
+    fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
+        self.0.region(name)
+    }
+    fn region_origin(&self, name: &[u8]) -> Option<u64> {
+        self.0.region_origin(name)
+    }
+    fn region_length(&self, name: &[u8]) -> Option<u64> {
+        self.0.region_length(name)
+    }
+    fn note_relro_end(&self, raw: u64, rounded: u64, prefix: u64) {
+        self.0.note_relro_end(raw, rounded, prefix);
+    }
+    fn note_data_segment(&self, address: u64, page: u64) {
+        self.0.note_data_segment(address, page);
+    }
+    fn data_segment_page_size(&self) -> u64 {
+        self.0.data_segment_page_size()
+    }
+    fn relro_enabled(&self) -> bool {
+        self.0.relro_enabled()
+    }
+    fn note_assert(&self, message: &[u8]) -> bool {
+        self.0.note_assert(message)
+    }
+    fn defers(&self, name: &[u8]) -> bool {
+        self.0.defers(name)
+    }
+    fn headers_size(&self) -> u64 {
+        self.0.headers_size()
+    }
+    fn max_page_size(&self) -> u64 {
+        self.0.max_page_size()
+    }
+    fn common_page_size(&self) -> u64 {
+        self.0.common_page_size()
+    }
+    fn segment_start(&self, name: &str) -> Option<u64> {
+        self.0.segment_start(name)
+    }
+    fn section_align(&self, name: &[u8]) -> Option<u64> {
+        self.0.section_align(name)
+    }
+    fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
+        self.0.effect_checkpoint()
+    }
+}

@@ -6,7 +6,7 @@ use bald_script_expr::{DataCommandId, Expr};
 use bald_script_sections::{Command, DataCommand, SecCommand, Sections};
 
 #[test]
-fn partial_data_loadaddr_uses_lld_walk_vma_but_gnu_and_final_use_lma() {
+fn partial_data_loadaddr_observes_zeroed_lld_sections_but_gnu_and_final_use_lma() {
     let command = DataCommandId::from_u32(0);
     let declaration = bald_script_sections::OutputSection {
         name: ".data".into(),
@@ -76,9 +76,6 @@ fn partial_data_loadaddr_uses_lld_walk_vma_but_gnu_and_final_use_lma() {
             &mut bytes,
         )
         .unwrap();
-        assert_eq!(
-            u64::from_le_bytes(bytes),
-            if lld { 0x500000 } else { 0x800000 }
-        );
+        assert_eq!(u64::from_le_bytes(bytes), if lld { 0 } else { 0x800000 });
     }
 }

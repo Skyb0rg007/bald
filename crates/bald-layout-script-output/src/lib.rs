@@ -1,4 +1,5 @@
 //! Script-declared program headers and synthetic data writes.
+mod partial;
 
 use bald_script_symbol_types::snapshots::Region;
 use std::cell::Cell;
@@ -214,8 +215,12 @@ fn data_writes_for(
             page,
             empty,
         };
-        let value = bald_script_expr::eval(&d.expr, &env)
-            .map_err(|m| anyhow::anyhow!("linker script data command: {m}"))?;
+        let value = if relocatable && sc.lld {
+            partial::eval(&d.expr, &env)
+        } else {
+            bald_script_expr::eval(&d.expr, &env)
+        }
+        .map_err(|m| anyhow::anyhow!("linker script data command: {m}"))?;
         let mut pattern = [0u8; 8];
         pattern.copy_from_slice(&value.to_le_bytes());
         out.push(ScriptWrite {
