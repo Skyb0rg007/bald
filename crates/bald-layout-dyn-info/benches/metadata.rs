@@ -146,6 +146,7 @@ fn run() {
         original_script_defs: FxHashMap::default(),
         undefined_assigned: Vec::new(),
         script_sections: None,
+        crossref_sections: None,
     };
     let order: Vec<_> = (0..if shape == "export-only" { 0 } else { count })
         .map(GlobalId::from_usize_unchecked)

@@ -46,6 +46,18 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
     for name in ('ld', 'ld.lld'):
         (work / name).symlink_to(a.bald.resolve())
     all_cases = list(cases('grammar')) + list(cases('symbols'))
+    base = '.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n'
+    overlay = 'OVERLAY 0x500000 : AT(0x600000) { .one { BYTE(1) } .two { BYTE(2) } }'
+    for symbol in ('__load_start_one', '__load_stop_one', '__load_start_two', '__load_stop_two'):
+        strong = (f'.globl _start\n.text\n_start: mov ${symbol},%eax; '
+                  'mov $60,%eax; mov $7,%edi; syscall\n')
+        all_cases.append(('strong-object-' + symbol, strong, overlay, ''))
+        all_cases.append(('object-definition-' + symbol,
+                          base + f'.globl {symbol}\n.set {symbol},0x1234\n', overlay,
+                          f'check = {symbol};'))
+    all_cases.append(('sanitized-collision', base,
+                      'OVERLAY 0x500000 : AT(0x600000) { .o.ne { BYTE(1) } .one { BYTE(2) } }',
+                      'check = __load_start_one;'))
     all_cases += [('empty-dot', '.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n',
                    'OVERLAY 0x500000 : AT(0x900000) {}', 'marker = .; .after : { BYTE(11) }')]
     for label, assembly, overlay, suffix in all_cases:

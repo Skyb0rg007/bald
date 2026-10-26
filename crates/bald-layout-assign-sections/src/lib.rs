@@ -35,6 +35,7 @@ use bald_script_sections::Sections;
 use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
+    pub no_cross_refs: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub arch: Arch,
     pub lld: bool,
@@ -52,7 +53,6 @@ pub struct SectionOptions<'a> {
     pub execute_only: bool,
     pub spare_program_headers: u64,
     pub gnu_stack: bool,
-    /// No headers in the loaded image (a raw output format).
     pub headerless: bool,
     pub now: bool,
     pub check_sections: bool,

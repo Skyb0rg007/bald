@@ -306,44 +306,55 @@ pub fn assign_addresses<'link>(
         bulk_copy_records(&mut global_records, resolution, &resolve_context, copies);
     }
     drop(resolve_context);
-    // Preserve the evaluator's section even when the value lies outside it.
-    // Only scripts exporting relative assignments allocate this side table.
-    if layout.synthetic.dyn_info.is_some() && !symbols.script_sym_sections.is_empty() {
+    // Cross-reference ownership and dynamic symbol ownership share evaluator
+    // provenance. LLD deliberately exempts dot-derived assignments from
+    // NOCROSSREFS, even though their emitted symbols are section-relative.
+    if (layout.synthetic.dyn_info.is_some() || options.sections.no_cross_refs)
+        && !symbols.script_sym_sections.is_empty()
+    {
         use bald_script_expr::SectionRef;
         use bald_script_expr::eval::SymbolSection;
-        let indices: rustc_hash::FxHashMap<_, _> = symbols
-            .script_sym_sections
-            .iter()
-            .filter_map(|(name, section)| {
-                let section = match section {
-                    SymbolSection::Section(section) | SymbolSection::DotIn(section) => section,
-                    // Absolute in .dynsym as in .symtab, as GNU ld writes it.
-                    SymbolSection::Absolute => {
-                        let global = resolution.lookup_idx(name)?;
-                        return (matches!(
-                            resolution.globals[global.index()].def,
-                            bald_resolve_types::Definition::LinkerDefined
-                        ))
-                        .then_some((global, bald_resolve_types::SCRIPT_ABSOLUTE));
-                    }
-                    _ => return None,
-                };
-                let index = match section {
-                    SectionRef::Output(index) => *index as usize,
-                    SectionRef::Name(name) => symbols.by_name.get(name.as_bytes())?.index(),
-                    SectionRef::Undefined => return None,
-                };
-                let global = resolution.lookup_idx(name)?;
-                (matches!(
-                    resolution.globals[global.index()].def,
-                    bald_resolve_types::Definition::LinkerDefined
-                ))
-                .then_some((global, index as u32))
-            })
-            .collect();
-        if !indices.is_empty() {
-            resolution.script_sections = Some(Box::new(indices));
-        }
+        let indices = |include_dot| -> rustc_hash::FxHashMap<_, _> {
+            symbols
+                .script_sym_sections
+                .iter()
+                .filter_map(|(name, section)| {
+                    let section = match section {
+                        SymbolSection::Section(section) => section,
+                        SymbolSection::DotIn(section) if include_dot => section,
+                        SymbolSection::Absolute => {
+                            let global = resolution.lookup_idx(name)?;
+                            return matches!(
+                                resolution.globals[global.index()].def,
+                                Definition::LinkerDefined
+                            )
+                            .then_some((global, bald_resolve_types::SCRIPT_ABSOLUTE));
+                        }
+                        _ => return None,
+                    };
+                    let index = match section {
+                        SectionRef::Output(index) => *index,
+                        SectionRef::Name(name) => {
+                            symbols.by_name.get(name.as_bytes())?.index() as u32
+                        }
+                        SectionRef::Undefined => return None,
+                    };
+                    let global = resolution.lookup_idx(name)?;
+                    matches!(
+                        resolution.globals[global.index()].def,
+                        Definition::LinkerDefined
+                    )
+                    .then_some((global, index))
+                })
+                .collect()
+        };
+        let crossrefs = options
+            .sections
+            .no_cross_refs
+            .then(|| indices(!options.sections.lld));
+        let exported = layout.synthetic.dyn_info.is_some().then(|| indices(true));
+        resolution.crossref_sections = crossrefs.filter(|map| !map.is_empty()).map(Box::new);
+        resolution.script_sections = exported.filter(|map| !map.is_empty()).map(Box::new);
     }
 
     if let Some(copies) = bulk_copies {

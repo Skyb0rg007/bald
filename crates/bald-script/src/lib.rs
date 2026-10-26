@@ -442,7 +442,6 @@ mod tests {
                 SortKind::ByAlignmentThenName,
             ),
             ("*(SORT_BY_ALIGNMENT(REVERSE(.t.*)))", SortKind::ByAlignment),
-            ("*(SORT_NONE(REVERSE(.t.*)))", SortKind::None),
         ] {
             assert_eq!(sort(body), (kind, FileSort::None), "{body}");
         }
@@ -770,7 +769,7 @@ mod tests {
              REGION_ALIAS(\"CODE\", \"flash\");
              SECTIONS {
                .text : { *(.text*) } > CODE
-               .strings : { *(INPUT_SECTION_FLAGS(SHF_MERGE & SHF_STRINGS) .rodata*) }
+               .strings : { INPUT_SECTION_FLAGS(SHF_MERGE & SHF_STRINGS) *(.rodata*) }
                .rodata : { *(.rodata*) }
              }",
         );

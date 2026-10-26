@@ -168,6 +168,8 @@ pub struct SymbolOptions<'a> {
 
 /// Linker-script controls that alter section assignment.
 pub struct ScriptOptions<'a> {
+    /// Retain assignment ownership for relocation restrictions.
+    pub no_cross_refs: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub orphan_handling: bald_args_elf::OrphanHandling,
     pub section_start: &'a [(String, u64)],

@@ -7,7 +7,7 @@ use bald_layout_script_types::{
     LinkerMade, ScriptInputKey, ScriptItem, ScriptOrderGroup, ScriptSecPlan, SortedInputs,
 };
 use bald_script_sections::FileSort;
-use bald_script_sections::SortKind;
+use bald_script_sections::{SectionOrder, SortKind};
 
 fn source_name<'link>(key: ScriptInputKey, files: &[FileRef<'link>]) -> &'link [u8] {
     match key {
@@ -129,10 +129,12 @@ fn insert_rebuilt(
                 files.get(other_source.0).copied(),
             )
             .then_with(|| {
-                compare_sections(
+                compare_source_sections(
                     group.kind,
                     (input.name, input.align),
                     (source_name(*candidate, files), align),
+                    source,
+                    other_source,
                 )
             })
             .then_with(|| source.cmp(&other_source))
@@ -248,7 +250,7 @@ pub fn order(
                                 .map_or_else(|| "".into(), |file| file.origin.source(file.name));
                             bald_script_pattern_order::kind(spec, source, an)
                         });
-                        compare_sections(kind, (an, aa), (bn, ba))
+                        compare_source_sections(kind, (an, aa), (bn, ba), source_a, source_b)
                     })
                 })
             };
@@ -390,6 +392,35 @@ pub fn init_priority_of(name: &[u8]) -> Option<u32> {
         .filter(|&v| v != 0 && v <= i32::MAX as u32)
 }
 
+fn lld_priority(name: &[u8]) -> u64 {
+    name.iter()
+        .rposition(|&b| b == b'.')
+        .and_then(|at| std::str::from_utf8(&name[at + 1..]).ok())
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(u64::MAX)
+}
+fn reverses_input(kind: SortKind) -> bool {
+    matches!(kind, SortKind::Lld { outer, inner }
+        if outer != SectionOrder::None &&
+        ((outer == SectionOrder::Reverse) ^ (inner == Some(SectionOrder::Reverse))))
+}
+fn compare_source_sections(
+    kind: SortKind,
+    a: (&[u8], u64),
+    b: (&[u8], u64),
+    source_a: (usize, usize),
+    source_b: (usize, usize),
+) -> std::cmp::Ordering {
+    compare_sections(kind, a, b).then_with(|| {
+        if reverses_input(kind) {
+            source_b.cmp(&source_a)
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    })
+}
+
 /// GNU ld's order between two sections one spec matched (its
 /// `compare_section`); equal ones keep input order.
 #[inline(always)]
@@ -412,6 +443,23 @@ pub fn compare_sections(kind: SortKind, a: (&[u8], u64), b: (&[u8], u64)) -> std
         SortKind::ByAlignment => by_alignment(),
         SortKind::ByNameThenAlignment => by_name(false).then_with(by_alignment),
         SortKind::ByAlignmentThenName => by_alignment().then_with(|| by_name(false)),
+        SortKind::ByNameReverseThenAlignment => by_name(true).then_with(by_alignment),
+        SortKind::ByAlignmentThenNameReverse => by_alignment().then_with(|| by_name(true)),
+        SortKind::Lld { outer, inner } => {
+            let compare = |order| match order {
+                SectionOrder::Name => by_name(false),
+                SectionOrder::Alignment => by_alignment(),
+                SectionOrder::Priority => lld_priority(a.0).cmp(&lld_priority(b.0)),
+                _ => std::cmp::Ordering::Equal,
+            };
+            if outer == SectionOrder::None {
+                return std::cmp::Ordering::Equal;
+            }
+            if outer == SectionOrder::Reverse {
+                return inner.map_or(std::cmp::Ordering::Equal, compare).reverse();
+            }
+            compare(outer).then_with(|| inner.map_or(std::cmp::Ordering::Equal, compare))
+        }
         // `.init_array.5` runs before `.init_array.10`: the suffix is a
         // number, and comparing it as text is only right while the compiler
         // zero-pads it.
@@ -490,10 +538,13 @@ pub fn sort_pattern_contributions<'link, T>(
             let kind = first
                 .and_then(|index| spec.pattern_sorts.get(index))
                 .map_or(spec.sort, |&(kind, _)| kind);
+            if reverses_input(kind) {
+                items.reverse();
+            }
             items.sort_by(|a, b| {
                 let (_, an, aa) = descriptor(a);
                 let (_, bn, ba) = descriptor(b);
-                compare_sections(kind, (an, aa), (bn, ba))
+                compare_source_sections(kind, (an, aa), (bn, ba), (0, 0), (0, 0))
             });
             return;
         }
@@ -517,7 +568,7 @@ pub fn sort_pattern_contributions<'link, T>(
                     .pattern_sorts
                     .get(patterns[a])
                     .map_or(spec.sort, |&(kind, _)| kind);
-                compare_sections(kind, (an, aa), (bn, ba))
+                compare_source_sections(kind, (an, aa), (bn, ba), (0, a), (0, b))
             })
     });
     // Reuse the classification array as the inverse permutation, applying
@@ -541,8 +592,8 @@ pub fn compare_contributions(
     file_sort: FileSort,
     pattern_order: bool,
     kind: SortKind,
-    a: (Option<FileRef<'_>>, &[u8], u64),
-    b: (Option<FileRef<'_>>, &[u8], u64),
+    a: (Option<FileRef<'_>>, &[u8], u64, (usize, usize)),
+    b: (Option<FileRef<'_>>, &[u8], u64, (usize, usize)),
 ) -> std::cmp::Ordering {
     compare_file_sources(file_sort, a.0, b.0)
         .then_with(|| {
@@ -561,7 +612,7 @@ pub fn compare_contributions(
                 let file = a.0.expect("script contribution owner");
                 bald_script_pattern_order::kind(spec, file.origin.source(file.name), a.1)
             });
-            compare_sections(kind, (a.1, a.2), (b.1, b.2))
+            compare_source_sections(kind, (a.1, a.2), (b.1, b.2), a.3, b.3)
         })
 }
 
