@@ -76,9 +76,6 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
         if parser.eat("}") {
             return Ok(());
         }
-        if parser.eat(";") {
-            continue;
-        }
         let name = parser.declaration_name()?;
         let p_type = if parser.st.lld {
             let name = parser.word()?;
