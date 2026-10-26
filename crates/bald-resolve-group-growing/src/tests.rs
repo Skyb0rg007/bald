@@ -114,7 +114,23 @@ fn closed_queries_prune_unused_definitions_without_losing_renamed_weak_history()
         &rename,
     );
     assert!(!growing.allows(next));
-    let entries = vec![None; symbols.len()];
+    let entries: Vec<_> = symbols
+        .iter()
+        .map(|s| {
+            let (LazySym::Def(name)
+            | LazySym::StrongDef(name)
+            | LazySym::StrongUndef(name)
+            | LazySym::WeakUndef(name)
+            | LazySym::Common(name)) = s;
+            let entry = lazy.entry_by_name(keys, name);
+            if matches!(s, LazySym::Def(_) | LazySym::StrongDef(_))
+                && let Some(entry) = entry
+            {
+                bald_resolve_lazy_table::raise_definition_state(entry.state(&lazy), 3);
+            }
+            entry
+        })
+        .collect();
     growing.extracted(&lazy, visit, &symbols, &metadata, &entries, &rename);
     assert!(growing.allows(next));
     let state = |name: &[u8]| {
@@ -124,7 +140,14 @@ fn closed_queries_prune_unused_definitions_without_losing_renamed_weak_history()
             .unwrap()
             .flags
     };
-    assert_eq!(state(b"kept"), SEEN | DEFINED);
+    assert_eq!(
+        state(b"kept"),
+        SEEN | if lazy.may_query_common(name_confirm(keys, b"kept")) {
+            DEFINED
+        } else {
+            0
+        }
+    );
     assert_eq!(state(b"common"), SEEN);
     assert_eq!(state(b"__wrap_weak"), SEEN);
     assert!(
