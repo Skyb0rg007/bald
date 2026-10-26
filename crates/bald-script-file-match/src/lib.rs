@@ -113,6 +113,17 @@ impl FilePattern {
     }
 
     #[inline]
+    pub fn matches_registered(&self, file: Source<'_>) -> bool {
+        if let Some(named) = self.named_file_bytes()
+            && let Some(native) = file.origin.native(file.name)
+            && let Some(registration) = &native.registration
+        {
+            return named == registration;
+        }
+        self.matches(file)
+    }
+
+    #[inline]
     pub fn matches(&self, file: Source<'_>) -> bool {
         if self.is_any() {
             return true;

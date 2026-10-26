@@ -11,6 +11,8 @@ use bald_script_expr::Assign;
 use bald_script_sections::Sections;
 use bald_script_types::{IncludeLoader, Script};
 
+pub mod registration;
+
 /// What an implicit script asks of the link besides its files.
 #[derive(Default)]
 pub struct ImplicitScript {

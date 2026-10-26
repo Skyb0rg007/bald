@@ -134,6 +134,7 @@ struct ExpansionContext<'work, 'link> {
     static_mode: bool,
     prefer_known_len: bool,
     dependency_group: (usize, usize),
+    argv: &'work [Input<'link>],
 }
 
 fn expand_inputs_mode<'arg: 'link, 'link>(
@@ -155,6 +156,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         static_mode,
         prefer_known_len,
         dependency_group: (input_context.begin_dependency_batch(), 0),
+        argv: inputs,
     };
     let resolve = |(input, &rank): (&Input<'arg>, &u32)| -> Result<ExpansionPath<'link>> {
         // A -l resolves static-only under the global -static or a positional
@@ -226,7 +228,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 input_context.note_dependency_order(input.path.as_path(), context.dependency_group);
                 return binary_input(input_context, input.path, input.rank);
             }
-            expand_path(input, &context, 0, &mut { input.rank })
+            expand_path(input, &context, 0, &mut { input.rank }, None)
         })
         .collect();
     let cap = groups
@@ -681,31 +683,12 @@ fn expand_input_script<'link>(
     else {
         bail!("{}: unrecognized file type", path.as_path().display());
     };
-    // GNU registers literal file selectors before opening INPUT entries.
-    // A shared registration keeps its literal spelling rather than adding
-    // the implicit script's directory prefix a second time.
-    let mut named = if !input.script_applied && !context.input.lld() {
-        script
-            .sections
-            .as_ref()
-            .map(|s| s.named_files_bytes())
-            .unwrap_or_default()
+    // GNU registers literals independently of INPUT's eventual opening names.
+    // Only new literal producers bypass the implicit script's directory.
+    let registered = if !input.script_applied && !context.input.lld() {
+        bald_input_script::registration::prepare(&mut script, context.argv)?
     } else {
         Vec::new()
-    };
-    named.sort_unstable();
-    let registered: Vec<bool> = if named.is_empty() {
-        Vec::new()
-    } else {
-        script
-            .inputs
-            .iter()
-            .map(|entry| {
-                named
-                    .binary_search(&entry.path.as_os_str().as_encoded_bytes())
-                    .is_ok()
-            })
-            .collect()
     };
     // LLD walks INPUT scripts before later OUTPUT directives. Keep this
     // directive separate from the script's already-applied layout options.
@@ -825,6 +808,7 @@ fn expand_input_script<'link>(
             context,
             depth + 1,
             cursor,
+            (!registered.is_empty()).then_some(entry.path.as_path()),
         )?;
         object_bytes = object_bytes.saturating_add(group.object_bytes());
         group.push_into(&mut units, &mut scripts);
@@ -850,6 +834,7 @@ fn expand_path<'link>(
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
     cursor: &mut u32,
+    registration: Option<&Path>,
 ) -> Result<RawGroup<'link>> {
     context
         .input
@@ -887,7 +872,14 @@ fn expand_path<'link>(
     )?;
     let file_path = path;
     let path = path.name(context.input.storage());
-    if file_path.native() {
+    if let Some(registration) = registration {
+        context.input.storage().note_registered_name(
+            path,
+            file_path.as_path().as_os_str().as_encoded_bytes().to_vec(),
+            registration.as_os_str().as_encoded_bytes().to_vec(),
+        );
+    }
+    if file_path.native() && registration.is_none() {
         context.input.storage().note_native_name(
             path,
             file_path.as_path().as_os_str().as_encoded_bytes().to_vec(),

@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub struct NativeName {
     pub bytes: Vec<u8>,
     pub archive_len: usize,
+    /// GNU's raw INPUT/literal registration, distinct from the opened path.
+    pub registration: Option<Vec<u8>>,
 }
 impl NativeName {
     pub fn parts(&self) -> (&[u8], Option<&[u8]>) {
@@ -26,8 +28,20 @@ fn table() -> &'static Names {
 }
 pub struct Registration((usize, usize), Arc<NativeName>);
 pub fn register(name: &str, bytes: Vec<u8>, archive_len: usize) -> Registration {
+    register_input(name, bytes, archive_len, None)
+}
+pub fn register_input(
+    name: &str,
+    bytes: Vec<u8>,
+    archive_len: usize,
+    registration: Option<Vec<u8>>,
+) -> Registration {
     let key = (name.as_ptr() as usize, name.len());
-    let value = Arc::new(NativeName { bytes, archive_len });
+    let value = Arc::new(NativeName {
+        bytes,
+        archive_len,
+        registration,
+    });
     table()
         .lock()
         .unwrap_or_else(|e| e.into_inner())

@@ -108,7 +108,7 @@ impl InputSpec {
         if self.exclude.iter().any(|p| p.matches(file)) {
             return false;
         }
-        self.file.matches(file)
+        self.file.matches_registered(file)
     }
     pub fn matches_flags(&self, flags: u64) -> bool {
         flags & self.want_flags == self.want_flags && flags & self.reject_flags == 0
