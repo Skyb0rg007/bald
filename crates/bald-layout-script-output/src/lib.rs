@@ -112,7 +112,43 @@ fn data_writes_for(
     if sites.is_empty() {
         return Ok(Vec::new());
     }
-    let regions = evaluate_memory_regions(sc, page, objsyms)?;
+    // Late fields share the walk cursor; data-command `.` still uses its site.
+    let regions = if sc.lld
+        && let Some(cursor) = empty.memory_cursor
+    {
+        let values = bald_script_memory::evaluate_defined_at(
+            sc,
+            page,
+            cursor,
+            &|name| {
+                syms.values
+                    .get(name)
+                    .copied()
+                    .or_else(|| match objsyms.get(name) {
+                        Some(ObjSym::Abs(value)) => Some(*value),
+                        _ => None,
+                    })
+            },
+            &|name| {
+                syms.values.contains_key(name)
+                    || objsyms
+                        .get(name)
+                        .is_some_and(|symbol| !matches!(symbol, ObjSym::Undefined(_)))
+            },
+        )?;
+        sc.regions()
+            .iter()
+            .zip(values)
+            .map(|(region, (origin, length))| Region {
+                name: region.name.clone(),
+                origin,
+                length,
+                cursor: origin,
+            })
+            .collect()
+    } else {
+        evaluate_memory_regions(sc, page, objsyms)?
+    };
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
     let mut by_id: FxHashMap<DataCommandId, &DataCommand> = FxHashMap::default();
@@ -221,14 +257,14 @@ pub fn congruent(min: u64, addr: u64, page: u64) -> u64 {
 /// writes into a relocatable output as it does into an executable. The
 /// values use the script walk's final symbols and input-section offsets.
 /// `starts` holds each output section's file offset; `target` is the page
-/// size and whether the target is big-endian.
+/// size, whether the target is big-endian, and the captured raw script cursor.
 pub fn write_relocatable_bytes(
     sc: &Sections,
     outsecs: &[OutputSection],
     (symbols, objects): (Option<ScriptSymbols<'_>>, &FxHashMap<Vec<u8>, ObjSym>),
     (sites, fills): (&[ScriptDataSite], &[ScriptWrite]),
     starts: &[u64],
-    (page, big_endian): (u64, bool),
+    (page, big_endian, memory_cursor): (u64, bool, u64),
     out: &mut [u8],
 ) -> Result<()> {
     let (values, sections) = Default::default();
@@ -236,13 +272,17 @@ pub fn write_relocatable_bytes(
         values: &values,
         sections: &sections,
     });
+    let empty = EmptySections {
+        memory_cursor: Some(memory_cursor),
+        ..Default::default()
+    };
     let data = data_writes_for(
         sc,
         outsecs,
         symbols,
         objects,
         sites,
-        (page, 0, &EmptySections::default(), true),
+        (page, 0, &empty, true),
     )?;
     let fills = fills.iter().map(|write| (write, false));
     for (write, value) in fills.chain(data.iter().map(|write| (write, true))) {

@@ -72,7 +72,7 @@ fn partial_data_loadaddr_uses_lld_walk_vma_but_gnu_and_final_use_lma() {
             (Some(symbols), &Default::default()),
             (&sites, &[]),
             &[0],
-            (4096, false),
+            (4096, false, 0),
             &mut bytes,
         )
         .unwrap();
