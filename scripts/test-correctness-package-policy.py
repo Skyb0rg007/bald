@@ -103,10 +103,26 @@ for kind, cases in [('probe', probes), ('control', controls)]:
             assert not mismatch, (name, mode, results)
             rows.append({'case': name, 'kind': kind, 'mode': mode, 'metadata': text,
                          'mismatch': mismatch, 'results': results})
+# Reuse one output across metadata edits and restoration, and compare exact
+# bytes with a fresh link. Invalid GNU input clears an earlier valid request.
+retained = []
+for payload in ['{"old":true}', probes[0][1], '{"old":true}']:
+    options = ['--package-metadata={"earlier":true}', '--package-metadata='+payload]
+    output = a.work_dir/'retained'
+    env['BALD_CACHE'] = str(a.work_dir/'retained-cache')
+    reused = run([candidate, '--incremental', *options, obj, '-o', output])
+    env['BALD_CACHE'] = 'off'
+    fresh_output = a.work_dir/'fresh'
+    fresh = run([candidate, *options, obj, '-o', fresh_output])
+    assert reused['status'] == fresh['status'] == 0, (reused, fresh)
+    assert output.read_bytes() == fresh_output.read_bytes(), payload
+    assert run([output])['status'] == 37
+    retained.append({'metadata': payload, 'reused': reused, 'fresh': fresh,
+                     'sha256': hashlib.sha256(output.read_bytes()).hexdigest()})
 evidence = {'source': run(['git', 'rev-parse', 'HEAD'])['stdout'].strip(),
             'candidate_sha256': hashlib.sha256(a.bald.read_bytes()).hexdigest(),
             'reference_version': run([reference, '--version']), 'assembler': assembled,
-            'family': a.family, 'rows': rows,
+            'family': a.family, 'rows': rows, 'retained': retained,
             'mismatches': sum(r['mismatch'] for r in rows),
             'controls': sum(not r['mismatch'] for r in rows)}
 a.evidence.write_text(json.dumps(evidence, indent=2)+'\n')
