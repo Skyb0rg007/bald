@@ -5536,6 +5536,7 @@ dependencies = [
  "bald-native-runtime",
  "bald-native-types",
  "bald-pool",
+ "bald-script-name",
 ]
 
 [[package]]
@@ -8557,6 +8558,7 @@ dependencies = [
  "bald-rayon",
  "bald-script-text",
  "bald-symbol-pattern",
+ "bald-test-support-codecs",
  "bald-vfs-overlay",
  "bstr",
  "rustc-hash",
@@ -8642,6 +8644,7 @@ dependencies = [
  "bald-pe-export-request",
  "bald-pe-write-plan",
  "bald-pool-policy",
+ "bald-script-name",
  "bald-version-script",
 ]
 
