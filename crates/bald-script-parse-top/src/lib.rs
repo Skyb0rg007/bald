@@ -138,7 +138,7 @@ impl<'a> TopParser for Parser<'a> {
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
                     let a = self.provide_call(command)?;
                     acc.commands.push(Command::Assign(a));
-                    self.expect(";")?;
+                    self.assignment_end()?;
                 }
                 "INSERT" => parse_insert(self, acc)?,
                 "MEMORY" => parse_memory(self, acc)?,
@@ -313,7 +313,7 @@ impl<'a> TopParser for Parser<'a> {
             match w {
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
                     out.push(Command::Assign(self.provide_call(w)?));
-                    self.expect(";")?;
+                    self.assignment_end()?;
                 }
                 "ASSERT" => {
                     let (e, msg) = self.assert_call()?;
@@ -353,7 +353,7 @@ impl<'a> TopParser for Parser<'a> {
                     let name = self.output_name()?;
                     match self.assignment_or_name(name, false, false)? {
                         AssignmentOrName::Assign(assignment) => {
-                            self.expect(";")?;
+                            self.assignment_end()?;
                             out.push(Command::Assign(assignment))
                         }
                         AssignmentOrName::Name(name) => {
@@ -876,7 +876,7 @@ fn parse_top_assignment(
     let name = parser.output_name()?;
     match parser.assign_rest(name, false, false)? {
         Some(assignment) => {
-            parser.expect(";")?;
+            parser.assignment_end()?;
             acc.commands.push(Command::Assign(assignment));
             Ok(())
         }

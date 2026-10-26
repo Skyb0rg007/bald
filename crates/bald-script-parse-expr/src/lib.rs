@@ -20,6 +20,7 @@ pub trait ExprParser {
     fn input_item(&mut self) -> Result<InputSpec>;
     fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()>;
     fn input_exclusions(&mut self) -> Result<Vec<FilePattern>>;
+    fn assignment_end(&mut self) -> Result<()>;
     fn assign_rest(&mut self, name: Name, provide: bool, hidden: bool) -> Result<Option<Assign>>;
     fn assignment_or_name(
         &mut self,
@@ -120,7 +121,7 @@ impl<'a> ExprParser for Parser<'a> {
         self.pos = save;
         let name = self.optional_statement_name()?.unwrap_or_else(|| w.into());
         if let Some(a) = self.assign_rest(name, false, false)? {
-            self.expect(";")?;
+            self.assignment_end()?;
             return Ok(SecCommand::Assign(a));
         }
         self.pos = save;
@@ -451,6 +452,14 @@ impl<'a> ExprParser for Parser<'a> {
         }
     }
 
+    #[inline]
+    fn assignment_end(&mut self) -> Result<()> {
+        if self.eat(";") || !self.st.lld && self.eat(",") {
+            Ok(())
+        } else {
+            self.expect(";")
+        }
+    }
     /// Parse the `= expr;` half of an assignment. Returns None (leaving the
     /// cursor where it was) when what follows is not an assignment operator,
     /// which is how an output section description is told from a symbol.

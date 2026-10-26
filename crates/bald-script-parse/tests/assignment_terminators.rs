@@ -65,3 +65,27 @@ fn lld_punctuation_names_after_overlay_remain_valid_terminated_assignments() {
         }
     }
 }
+
+#[test]
+fn gnu_comma_assignment_terminators_follow_the_statement_context() {
+    for lld in [false, true] {
+        for context in ["top", "sections", "body", "overlay"] {
+            for statement in ["foo = 7,", ". = . + 1,", "foo = 3; foo += 1,"] {
+                let text = script(context, statement);
+                assert_eq!(
+                    parse_linking_for(&text, None, false, lld).is_ok(),
+                    !lld,
+                    "lld={lld} {text}"
+                );
+            }
+            for kind in ["PROVIDE", "PROVIDE_HIDDEN", "HIDDEN"] {
+                let text = script(context, &format!("{kind}(foo = 7),"));
+                assert_eq!(
+                    parse_linking_for(&text, None, false, lld).is_ok(),
+                    !lld && context != "body",
+                    "lld={lld} {text}"
+                );
+            }
+        }
+    }
+}
