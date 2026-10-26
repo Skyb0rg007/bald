@@ -24,6 +24,16 @@ pub(super) fn record(
     prepared: &mut PreparedLink<'_>,
     positions: &[PositionalProvide],
 ) {
+    if positions.is_empty()
+        && args
+            .elf
+            .script
+            .cli_script_order
+            .as_ref()
+            .is_none_or(|order| order.gnu_defaults.is_empty())
+    {
+        return;
+    }
     let Some(script) = args
         .elf
         .script

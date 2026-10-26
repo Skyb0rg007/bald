@@ -1,6 +1,6 @@
 //! Compact query plan for the eight GNU default-bound names.
 use crate::{Defined, FactKind, default_provided};
-use bald_script_expr::{Assign, AssignId};
+use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 pub const NAMES: [&[u8]; 8] = [
     b"_end",
@@ -39,6 +39,16 @@ fn assignments(script: &Sections) -> impl Iterator<Item = &Assign> {
             }))
     })
 }
+fn references(script: &Sections, values: bool) -> u8 {
+    script
+        .refs(|expression, names| match expression {
+            Expr::Num(_) | Expr::Dot => (),
+            _ if values => expression.value_refs(names),
+            _ => expression.symbol_refs(names),
+        })
+        .into_iter()
+        .fold(0, |mask, name| mask | bit(name))
+}
 #[derive(Clone, Copy, Default)]
 pub struct Queries {
     explicit: u8,
@@ -68,18 +78,12 @@ impl Queries {
                 queries.demanded |= bit;
             }
         }
-        let references = script
-            .symbol_refs()
-            .into_iter()
-            .fold(0, |mask, name| mask | bit(name));
+        let references = references(script, false);
         if references | providers | queries.explicit == 0 {
             return queries;
         }
         if references != 0 {
-            queries.demanded |= script
-                .value_refs()
-                .into_iter()
-                .fold(0, |mask, name| mask | bit(name));
+            queries.demanded |= self::references(script, true);
         }
         if let Some(facts) = facts {
             for fact in facts
