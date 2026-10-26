@@ -18,6 +18,8 @@ pub mod registration;
 pub struct ImplicitScript {
     /// Original top-level input index, shared by scripts nested through INPUT.
     pub position: usize,
+    /// Expanded raw-unit boundary at script opening, relative until flattened.
+    pub load_position: usize,
     pub input_command_ends: Vec<usize>,
     /// A lexical command slice around recursively opened INPUT entries.
     pub command_fragment: Option<(usize, Vec<Command>)>,
@@ -125,6 +127,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
     };
     Ok(ImplicitScript {
         position: 0,
+        load_position: 0,
         input_command_ends: std::mem::take(&mut script.input_command_ends),
         command_fragment: None,
         applied_fragment: false,
@@ -232,6 +235,7 @@ mod tests {
 pub struct CliScriptOrder {
     pub events: Vec<(usize, CliScriptEvent)>,
     pub original_sections: Option<Sections>,
+    pub gnu_provides: Vec<PositionalProvide>,
 }
 
 #[derive(Clone)]
@@ -425,4 +429,12 @@ pub fn push_output_directive(
             ..Default::default()
         });
     }
+}
+
+/// A positional GNU PROVIDE at its final assignment identity and opening point.
+#[derive(Clone)]
+pub struct PositionalProvide {
+    pub name: Vec<u8>,
+    pub position: usize,
+    pub assignment: bald_script_expr::AssignId,
 }
