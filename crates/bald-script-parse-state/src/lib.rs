@@ -1,3 +1,4 @@
+use bald_script_name_lex as gnu_name;
 use rustc_hash::FxHashMap;
 
 use bald_script_decls::{Insert, MemoryRegion, PhdrDecl};
@@ -650,21 +651,17 @@ impl<'a> Parser<'a> {
     /// reads it as a script-mode name, so `-`, `+`, `,` and `:` belong to
     /// it: `SIZEOF(.note.gnu.build-id)`.
     pub fn section_name(&mut self) -> Result<String> {
-        self.token(
-            |b| pattern_char(b) || matches!(b, b',' | b'=' | b':'),
-            "a section name",
-        )
+        self.section_bytes().and_then(|name| {
+            String::from_utf8(name.into_bytes())
+                .map_err(|_| "non-UTF-8 symbol or string in linker script".into())
+        })
     }
 
     pub fn section_bytes(&mut self) -> Result<bald_script_name::Name> {
-        if !self.st.lld && matches!(self.peek(), Some(b',' | b':' | b'=')) {
-            return Err("expected a GNU script name before punctuation".into());
+        if !self.st.lld {
+            return self.gnu_name_bytes(false, false, gnu_name::AfterName::Script);
         }
-        self.token_bytes(
-            |b| pattern_char(b) || matches!(b, b',' | b'=' | b':'),
-            "a section name",
-        )
-        .map(Into::into)
+        self.script_name_bytes()
     }
     pub fn flag_word(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(|byte| pattern_char(byte) && byte != b'&', "a section flag")
@@ -673,34 +670,130 @@ impl<'a> Parser<'a> {
     pub fn word_bytes(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(pattern_char, "a name").map(Into::into)
     }
-    /// LLD keeps colon/equals in names, but comma is a separate token.
+    fn gnu_name_bytes(
+        &mut self,
+        quoted_only: bool,
+        include: bool,
+        after: gnu_name::AfterName,
+    ) -> Result<bald_script_name::Name> {
+        self.skip_gnu_name_noise(gnu_name::AfterName::Script);
+        let name = if self.peek() == Some(b'"') {
+            self.quoted_bytes()?.into()
+        } else {
+            if quoted_only || !self.peek().is_some_and(gnu_name::first) {
+                return Err("expected a GNU script name".into());
+            }
+            let start = self.pos;
+            while self
+                .src
+                .get(self.pos)
+                .is_some_and(|&byte| gnu_name::rest(byte))
+            {
+                self.pos += 1;
+            }
+            let token = &self.src[start..self.pos];
+            if gnu_name::operator_or_number(token)
+                || (gnu_name::keyword(token) && !(include && token == b"INCLUDE"))
+            {
+                return Err("expected a GNU script name, not an operator or number".into());
+            }
+            token.into()
+        };
+        self.skip_gnu_name_noise(after);
+        Ok(name)
+    }
+    fn skip_gnu_name_noise(&mut self, after: gnu_name::AfterName) {
+        loop {
+            self.skip_ws();
+            if !gnu_name::invalid(&self.src[self.pos..], after) {
+                break;
+            }
+            let byte = self.src[self.pos];
+            self.st.invalid_script_token = true;
+            self.st.lex_warnings.push(if byte.is_ascii_graphic() {
+                format!(
+                    "ignoring invalid character `{}` in script",
+                    char::from(byte)
+                )
+            } else {
+                format!("ignoring invalid character `\\{byte:03o}` in script")
+            });
+            self.pos += 1;
+        }
+    }
+    pub fn script_name_is_quoted(&mut self) -> bool {
+        if !self.st.lld {
+            self.skip_gnu_name_noise(gnu_name::AfterName::Script);
+        }
+        self.peek() == Some(b'"')
+    }
+    pub fn region_alias_name(&mut self) -> Result<bald_script_name::Name> {
+        if self.st.lld {
+            self.script_name_bytes()
+        } else {
+            self.gnu_name_bytes(true, false, gnu_name::AfterName::Script)
+        }
+    }
+    /// LLD SCRIPT tokens keep attached comment spellings; # bounds a token.
     pub fn script_name_bytes(&mut self) -> Result<bald_script_name::Name> {
         if !self.st.lld {
             return self.section_bytes();
         }
-        if self.eat(",") {
-            return Ok(",".into());
+        self.peek().ok_or("expected a script name")?;
+        if self.peek() == Some(b'"') {
+            return self.quoted_bytes().map(Into::into);
         }
-        self.token_bytes(
-            |byte| pattern_char(byte) || matches!(byte, b':' | b'='),
-            "a script name",
-        )
-        .map(Into::into)
+        let start = self.pos;
+        let assignment = gnu_name::lld_assignment_len(&self.src[start..]);
+        if assignment != 0 {
+            self.pos += assignment;
+        } else {
+            while self
+                .src
+                .get(self.pos)
+                .is_some_and(|&byte| gnu_name::lld_script(byte))
+            {
+                self.pos += 1;
+            }
+            if self.pos == start {
+                self.pos += 1;
+            }
+        }
+        Ok(self.src[start..self.pos].into())
+    }
+    pub fn memory_name(&mut self) -> Result<bald_script_name::Name> {
+        if self.st.lld {
+            self.declaration_name()
+        } else {
+            self.gnu_name_bytes(false, true, gnu_name::AfterName::Script)
+        }
+    }
+    pub fn output_name(&mut self) -> Result<bald_script_name::Name> {
+        if self.st.lld {
+            self.script_name_bytes()
+        } else {
+            self.gnu_name_bytes(false, false, gnu_name::AfterName::Expression)
+        }
+    }
+    pub fn overlay_member_name(&mut self) -> Result<bald_script_name::Name> {
+        if self.st.lld {
+            self.script_name_bytes()
+        } else {
+            self.gnu_name_bytes(false, false, gnu_name::AfterName::Wild)
+        }
     }
     /// GNU unquotes declarations; LLD keeps the declaration token's quotes.
     pub fn declaration_name(&mut self) -> Result<bald_script_name::Name> {
         if !self.st.lld {
-            return self.section_bytes();
+            return self.gnu_name_bytes(false, false, gnu_name::AfterName::Expression);
         }
         self.skip_ws();
         let start = self.pos;
-        let quoted = self.src.get(start) == Some(&b'"');
-        let name = self.script_name_bytes()?;
-        Ok(if self.st.lld && quoted {
-            self.src[start..self.pos].into()
-        } else {
-            name
-        })
+        if self.src.get(start) == Some(&b'"') {
+            self.quoted_bytes()?;
+            return Ok(self.src[start..self.pos].into());
+        }
+        self.script_name_bytes()
     }
     /// Probe an unquoted keyword without allocating a temporary name.
     pub fn unquoted_word_is(&mut self, word: &str) -> bool {

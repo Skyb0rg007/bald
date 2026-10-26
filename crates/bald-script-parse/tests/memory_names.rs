@@ -92,6 +92,6 @@ fn gnu_declarations_preserve_script_mode_punctuation() {
     );
     assert!(
         parse_linking_bytes_for(b"MEMORY { ram: ORIGIN = 0, LENGTH = 1 }", None, false, true)
-            .is_ok()
+            .is_err()
     );
 }

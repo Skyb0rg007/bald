@@ -11957,6 +11957,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-name-lex"
+version = "1.0.0"
+
+[[package]]
 name = "bald-script-number"
 version = "1.0.0"
 
@@ -12059,6 +12063,7 @@ dependencies = [
  "bald-script-assignments",
  "bald-script-decls",
  "bald-script-name",
+ "bald-script-name-lex",
  "bald-script-sections",
  "bald-script-text",
  "bald-script-types",

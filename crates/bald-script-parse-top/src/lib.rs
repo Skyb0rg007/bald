@@ -702,8 +702,8 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         if !included && parser.eat("}") {
             return Ok(());
         }
-        let quoted = parser.peek() == Some(b'"');
-        let name = parser.declaration_name()?;
+        let quoted = parser.script_name_is_quoted();
+        let name = parser.memory_name()?;
         if !quoted && name == "INCLUDE" {
             let path = parser.file_word()?;
             parser.include(&path, |p, acc| memory_regions(p, acc, true), acc)?;
@@ -840,10 +840,7 @@ fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     acc.include_implicit_regions(parser.st);
     parser.expect("(")?;
-    if !parser.st.lld && parser.peek() != Some(b'"') {
-        return Err("GNU REGION_ALIAS requires a quoted alias name".into());
-    }
-    let alias = parser.script_name_bytes()?;
+    let alias = parser.region_alias_name()?;
     parser.expect(",")?;
     let target = parser.script_name_bytes()?;
     parser.expect(")")?;
