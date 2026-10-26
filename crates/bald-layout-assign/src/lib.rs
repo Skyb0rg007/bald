@@ -33,6 +33,7 @@ use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
 pub struct AssignOptions<'a> {
+    pub no_cross_refs: bool,
     pub stats: bool,
     pub sections: SectionOptions<'a>,
     pub finish: FinishOptions<'a>,
@@ -110,6 +111,22 @@ pub fn assign_addresses<'link>(
         if let Some(script) = options.sections.script {
             moved_from_removed_sections(&mut symbols, &layout.sections, script);
         }
+    }
+    if options.no_cross_refs {
+        bald_elf_cross_refs::record(
+            resolution,
+            bald_elf_cross_refs::OwnerInputs {
+                symbols: Some(bald_layout_script_state::ScriptSymbols {
+                    values: &symbols.script_syms,
+                    sections: &symbols.script_sym_sections,
+                }),
+                sections: &layout.sections.outsecs,
+                commons: &symbols.common_offsets,
+                common: symbols.common_sec,
+                tls_common: symbols.tls_common_sec,
+                lld: options.sections.lld,
+            },
+        );
     }
     if let Some(session) = reuse {
         session.save();

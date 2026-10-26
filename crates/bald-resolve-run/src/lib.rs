@@ -884,6 +884,7 @@ pub fn resolve_finish<'link>(
         rejected_symbols: bald_resolve_types::RejectedSymbols::default(),
         undefined_assigned: Vec::new(),
         script_sections: None,
+        cross_ref_sections: None,
         name_hash_keys,
         file_globals,
         shards,

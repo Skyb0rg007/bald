@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-elf-cross-refs = { path = "../bald-elf-cross-refs" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 

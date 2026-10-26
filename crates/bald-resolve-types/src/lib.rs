@@ -452,6 +452,8 @@ pub struct Resolution<'link> {
     pub undefined_assigned: Vec<GlobalId>,
     /// Explicit output section identities for exported script assignments. Absent on ordinary links.
     pub script_sections: Option<Box<FxHashMap<GlobalId, u32>>>,
+    /// Exact non-object owners for requested NOCROSSREFS checks; absent otherwise.
+    pub cross_ref_sections: Option<Box<FxHashMap<GlobalId, u32>>>,
 }
 
 impl<'link> Resolution<'link> {

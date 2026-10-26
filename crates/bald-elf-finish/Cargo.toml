@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-prepare = { path = "../bald-elf-prepare" }
+bald-elf-cross-refs = { path = "../bald-elf-cross-refs" }
 bald-script-page-types = { path = "../bald-script-page-types" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }

@@ -154,6 +154,7 @@ pub fn check<'link>(
         layout.map.placements,
         layout.map.outsecs,
         post_layout.no_cross_refs,
+        layout.segments.first().map_or(0, |segment| segment.vaddr),
     )?;
     write_map(
         files,
@@ -470,17 +471,12 @@ fn check_cross_references<'link>(
     placements: &[&'link mut [Placement]],
     outsecs: &[OutputSection],
     rules: &[(bool, Vec<Vec<u8>>)],
+    base: u64,
 ) -> Result<()> {
     if rules.is_empty() {
         return Ok(());
     }
-    bald_reloc::check_no_cross_refs(
-        files,
-        resolution,
-        placements,
-        &|output_section| &outsecs[output_section.index()].name,
-        rules,
-    )
+    bald_elf_cross_refs::check(files, resolution, placements, outsecs, base, rules)
 }
 
 fn write_map(

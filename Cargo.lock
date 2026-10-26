@@ -1181,6 +1181,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-cross-refs"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-input-name",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-bin-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-bounds",
+ "bald-layout-script-state",
+ "bald-resolve-types",
+ "bald-script-expr",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-diagnostics"
 version = "1.0.0"
 dependencies = [
@@ -1188,6 +1206,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-abi",
+ "bald-elf-cross-refs",
  "bald-elf-driver-inputs",
  "bald-elf-reports",
  "bald-elf-types",
@@ -1199,7 +1218,6 @@ dependencies = [
  "bald-layout-types",
  "bald-output-io",
  "bald-rayon",
- "bald-reloc",
  "bald-resolve-types",
  "rustc-hash",
 ]
@@ -1324,6 +1342,7 @@ dependencies = [
  "bald-args-elf-formats",
  "bald-arm-cmse",
  "bald-elf-common-policy",
+ "bald-elf-cross-refs",
  "bald-elf-diagnostics",
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
@@ -3151,6 +3170,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-arm-cmse",
  "bald-elf-abi",
+ "bald-elf-cross-refs",
  "bald-elf-types",
  "bald-folded-sections",
  "bald-input-cache-state",
@@ -3168,6 +3188,7 @@ dependencies = [
  "bald-layout-dyn",
  "bald-layout-placement",
  "bald-layout-script-merge",
+ "bald-layout-script-state",
  "bald-layout-segments",
  "bald-layout-types",
  "bald-performance-policy",

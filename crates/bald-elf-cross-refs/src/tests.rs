@@ -1,0 +1,164 @@
+use super::*;
+use bald_input_name::{NameHashContext, NameHashKeys};
+use bald_resolve_types::{Global, NSHARDS, RejectedSymbols, Shard, intern_extra};
+use bald_script_expr::{SectionRef, eval::SymbolSection};
+use rustc_hash::FxHashMap;
+
+fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resolution<'a> {
+    Resolution {
+        name_hash_keys: keys,
+        globals,
+        file_globals: Vec::new(),
+        shards: Vec::new(),
+        start_stop_defined: Vec::new(),
+        start_stop_renamed: Vec::new(),
+        linker_aliases: Vec::new(),
+        defsym_aliases: Vec::new(),
+        has_common: false,
+        undefined: Vec::new(),
+        undefined_tail: 0,
+        positional_history: Vec::new(),
+        strong_dynamic_references: Vec::new(),
+        absolute_assigned: Vec::new(),
+        script_symbols: Vec::new(),
+        dso_name_globals: Vec::new(),
+        rejected_symbols: RejectedSymbols::default(),
+        original_script_defs: FxHashMap::default(),
+        undefined_assigned: Vec::new(),
+        script_sections: None,
+        cross_ref_sections: None,
+    }
+}
+
+fn section(
+    name: &[u8],
+    flags: u64,
+    sh_type: u32,
+    size: u64,
+    align: u64,
+    addr: u64,
+) -> OutputSection {
+    OutputSection {
+        name: name.into(),
+        flags,
+        sh_type,
+        size,
+        align,
+        addr,
+        lma: addr,
+        offset: 0,
+        inputs: 1,
+        script_command: None,
+        entsize: 0,
+        rank: 0,
+        script_name_primary: true,
+        backend_metadata: 0,
+        script_input_policy: 0,
+    }
+}
+
+#[test]
+fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let mut resolution = resolution(keys, Vec::new());
+    let storage = bald_input_storage::LinkStorage::new();
+    resolution.shards = (0..NSHARDS)
+        .map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage)))
+        .collect();
+    let names: [&[u8]; 4] = [b"relative", b"absolute", b"dot", b"__start_foo"];
+    let ids: Vec<_> = names
+        .iter()
+        .map(|&name| {
+            let id = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, name);
+            resolution.globals[id.index()].def = Definition::LinkerDefined;
+            id
+        })
+        .collect();
+    let outsecs = vec![
+        section(b".text", 2, 1, 32, 8, 0x400000),
+        section(b"foo", 2, 1, 32, 8, 0x500000),
+    ];
+    // The relative value is outside its owner; the absolute value is inside
+    // it. Both references must retain their evaluated kind rather than use
+    // an address-range guess. LLD intentionally ignores dot ownership here.
+    let values = [
+        (b"relative".to_vec(), 0xdeadbeef),
+        (b"absolute".to_vec(), 0x500000),
+        (b"dot".to_vec(), 0x500008),
+        (b"__start_foo".to_vec(), 0x500000),
+    ]
+    .into_iter()
+    .collect();
+    let sections = [
+        (
+            b"relative".to_vec(),
+            SymbolSection::Section(SectionRef::Name("foo".into())),
+        ),
+        (b"absolute".to_vec(), SymbolSection::Absolute),
+        (b"dot".to_vec(), SymbolSection::DotIn(SectionRef::Output(1))),
+        (b"__start_foo".to_vec(), SymbolSection::Absolute),
+    ]
+    .into_iter()
+    .collect();
+    for lld in [false, true] {
+        record(
+            &mut resolution,
+            OwnerInputs {
+                symbols: Some(bald_layout_script_state::ScriptSymbols {
+                    values: &values,
+                    sections: &sections,
+                }),
+                sections: &outsecs,
+                commons: &[],
+                common: None,
+                tls_common: None,
+                lld,
+            },
+        );
+        assert_eq!(
+            owner(&[], &resolution, &[], &outsecs, 0, ids[0]),
+            Some(OutputSectionId::from_u32(1))
+        );
+        assert_eq!(owner(&[], &resolution, &[], &outsecs, 0, ids[1]), None);
+        assert_eq!(
+            owner(&[], &resolution, &[], &outsecs, 0, ids[2]),
+            (!lld).then_some(OutputSectionId::from_u32(1))
+        );
+        // Explicit ABSOLUTE also overrides a same-spelled synthetic bound.
+        assert_eq!(owner(&[], &resolution, &[], &outsecs, 0, ids[3]), None);
+    }
+}
+
+#[test]
+fn allocated_common_and_linker_bounds_have_explicit_owners() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let mut resolution = resolution(
+        keys,
+        vec![
+            Global::undefined(b"common"),
+            Global::undefined(b"__stop_foo"),
+        ],
+    );
+    resolution.globals[0].def = Definition::Common { size: 8, align: 8 };
+    resolution.globals[1].def = Definition::LinkerDefined;
+    let outsecs = vec![section(b"foo", 2, 8, 16, 8, 0x500000)];
+    record(
+        &mut resolution,
+        OwnerInputs {
+            symbols: None,
+            sections: &outsecs,
+            commons: &[(GlobalId::from_u32(0), 0)],
+            common: Some(OutputSectionId::from_u32(0)),
+            tls_common: None,
+            lld: true,
+        },
+    );
+    for id in [0, 1] {
+        assert_eq!(
+            owner(&[], &resolution, &[], &outsecs, 0, GlobalId::from_u32(id)),
+            Some(OutputSectionId::from_u32(0))
+        );
+    }
+}

@@ -397,7 +397,6 @@ pub fn finish_link_expanded<'link>(
     } else {
         opts
     };
-    // Partial outputs preserve relocations and do not assign final addresses.
     if args.elf.output_kind.is_relocatable() {
         if !dsos.is_empty() {
             return Err(bald_error::invalid_invocation(
@@ -421,7 +420,6 @@ pub fn finish_link_expanded<'link>(
             &discarded,
             None,
         )?;
-        // A script still places its sections and defines its symbols.
         let script = args.elf.script.script_sections.as_deref();
         let script_reuse = bald_relink_reuse::Session::open_derived(
             input_context.cache_read(),
@@ -445,8 +443,17 @@ pub fn finish_link_expanded<'link>(
                 session.report_plans();
             }
         }
+        bald_elf_cross_refs::partial(
+            &files,
+            &mut resolution,
+            &bin,
+            script_symbols
+                .as_ref()
+                .map(bald_layout_script_relocatable::Symbols::view),
+            args.elf.linking.ld_lld,
+            &args.elf.linking.no_cross_refs,
+        )?;
         timer.phase("layout");
-        // Compression as GNU ld and lld apply it to -r output too: the `.debug*` sections, then `--compress-sections` rules in order.
         let rules: Vec<_> = (args.elf.layout.compress_rules.iter())
             .map(|(glob, scheme)| (bald_symbol_pattern::Pattern::parse(glob), *scheme))
             .collect();

@@ -14,7 +14,7 @@ use bald_input_types::{
     DynamicSymbolId, FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile,
     SectionRelocationId, SymbolId, SymbolValue,
 };
-use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::{CopyRelocation, DynamicMetadata, DynsymMap, GlobalSet, PltSlotId};
 use bald_reloc_scan::{
@@ -451,100 +451,6 @@ pub fn size_in_place(
             interposable_gidx(obj, resolution, preemptible, target).is_some()
         });
     (!loader_bound).then(|| symbol_size(files, obj, resolution, target, Some(deletions)))
-}
-
-/// Resolve a symbol-table index through a file's already-hoisted global map.
-/// The map itself supplies the upper bound, so malformed non-allocated input
-/// remains safe without reloading `obj.symbols.len()` on the hot path.
-#[inline(always)]
-fn mapped_global(
-    file_globals: &[GlobalId],
-    first_global: usize,
-    sym_idx: usize,
-) -> Option<GlobalId> {
-    if sym_idx < first_global {
-        None
-    } else {
-        file_globals.get(sym_idx - first_global).copied()
-    }
-}
-
-/// `NOCROSSREFS(.a .b)`: none of these output sections may reference
-/// another; `NOCROSSREFS_TO(.to .from...)`: none of the `from` sections may
-/// reference `.to`. An overlay is the reason the command exists — only one
-/// member is resident, so a call into another lands on whatever is loaded
-/// there instead. The check is a walk over the relocations of the sections
-/// named, and runs only for a link whose script asked for it.
-pub fn check_no_cross_refs<'link, 'names>(
-    files: &[FileRef<'link>],
-    resolution: &Resolution<'link>,
-    placements: &[&'link mut [Placement]],
-    outsec_name: &dyn Fn(OutputSectionId) -> &'names [u8],
-    groups: &[(bool, Vec<Vec<u8>>)],
-) -> Result<()> {
-    for (to_only, sections) in groups {
-        // Output section indices in this group, by their position in it.
-        let member = |osec: OutputSectionId| -> Option<usize> {
-            let name = outsec_name(osec);
-            sections.iter().position(|s| s.as_slice() == name)
-        };
-        for (fi, obj) in files.iter().enumerate() {
-            let file_globals = &resolution.file_globals[fi];
-            for (shndx, placement) in placements[fi].iter().enumerate() {
-                let Some(from_section) = placement.out_sec.output_section() else {
-                    continue;
-                };
-                let Some(from) = member(from_section) else {
-                    continue;
-                };
-                // Under NOCROSSREFS_TO only the sections after the first may
-                // not reference it, and only it.
-                if *to_only && from == 0 {
-                    continue;
-                }
-                for rela in obj.relas_for(shndx)? {
-                    let si = SymbolId::from_u32(rela.sym()).index();
-                    // Where the target lives: a global's definition, or the
-                    // local symbol's own section.
-                    let target = match mapped_global(file_globals, obj.first_global, si) {
-                        Some(g) => match resolution.globals[g.index()].def {
-                            Definition::Section(r) => files[r.file.index()]
-                                .sym_real_section(r.sym.index())
-                                .and_then(|s| placements[r.file.index()].get(s.index())),
-                            _ => None,
-                        },
-                        None => obj
-                            .sym_real_section(si)
-                            .and_then(|s| placements[fi].get(s.index())),
-                    };
-                    let Some(target_section) =
-                        target.and_then(|target| target.out_sec.output_section())
-                    else {
-                        continue;
-                    };
-                    let Some(to) = member(target_section) else {
-                        continue;
-                    };
-                    if to == from || (*to_only && to != 0) {
-                        continue;
-                    }
-                    let sym = if si < obj.symbols.len() {
-                        obj.sym_display_name(si).into_owned()
-                    } else {
-                        String::new()
-                    };
-                    bail!(
-                        "{}: NOCROSSREFS: `{}` in section {} references `{sym}` in section {}",
-                        obj.name,
-                        String::from_utf8_lossy(obj.section_name(&obj.sections[shndx])),
-                        String::from_utf8_lossy(outsec_name(from_section)),
-                        String::from_utf8_lossy(outsec_name(target_section)),
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// An unconditional jump instruction starts at `start`: x86-64 `jmp rel32`
