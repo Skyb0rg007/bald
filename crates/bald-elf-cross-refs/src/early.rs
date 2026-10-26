@@ -7,7 +7,7 @@ use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::{Region, ScriptSymbols};
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::{Env, SectionRef, eval::SymbolSection};
-use bald_script_sections::Sections;
+use bald_script_sections::{Command, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 type Values = FxHashMap<Vec<u8>, (u64, SymbolSection)>;
@@ -38,6 +38,24 @@ pub(super) fn sections<'link>(
         })
         .collect();
     let mut assigned = FxHashSet::default();
+    // The diagnostic is opt-in, but scripts with many ADDR assignments must
+    // still be linear rather than scanning every output for every leaf.
+    let mut output_index: FxHashMap<&[u8], Option<u32>> = script
+        .commands
+        .iter()
+        .filter_map(|command| {
+            if let Command::Output(output) = command {
+                Some((output.name.as_bytes(), None))
+            } else {
+                None
+            }
+        })
+        .collect();
+    for (index, output) in input.sections.iter().enumerate() {
+        if output.script_name_primary {
+            output_index.insert(output.name.as_ref(), Some(index as u32));
+        }
+    }
     let source = Source {
         input,
         resolution,
@@ -79,6 +97,7 @@ pub(super) fn sections<'link>(
             values: &values,
             assigned: &assigned,
             outputs: input.sections,
+            output_index: &output_index,
             regions: &regions,
             page: input.page,
             headers: input.header_size,
@@ -100,6 +119,7 @@ struct Phase<'a, 'link> {
     values: &'a Values,
     assigned: &'a FxHashSet<Vec<u8>>,
     outputs: &'a [OutputSection],
+    output_index: &'a FxHashMap<&'a [u8], Option<u32>>,
     regions: &'a [Region],
     page: u64,
     headers: u64,
@@ -148,16 +168,14 @@ impl Env for Phase<'_, '_> {
         self.section_exists(name).then_some((0, 0))
     }
     fn section_exists(&self, name: &[u8]) -> bool {
-        self.outputs
-            .iter()
-            .any(|section| section.name.as_ref() == name)
-            || self.script.output(name).is_some()
+        self.output_index.contains_key(name)
     }
     fn section_identity(&self, name: &[u8]) -> SectionRef {
-        self.outputs
-            .iter()
-            .position(|section| section.script_name_primary && section.name.as_ref() == name)
-            .map_or_else(|| name.into(), |index| SectionRef::Output(index as u32))
+        self.output_index
+            .get(name)
+            .copied()
+            .flatten()
+            .map_or_else(|| name.into(), SectionRef::Output)
     }
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
         match section {
@@ -167,10 +185,11 @@ impl Env for Phase<'_, '_> {
         }
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
-        self.outputs
-            .iter()
-            .find(|section| section.name.as_ref() == name)
-            .map(|section| section.align)
+        self.output_index
+            .get(name)
+            .copied()
+            .flatten()
+            .map(|index| self.outputs[index as usize].align)
     }
     fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
         let name = self.script.region_of(name);
