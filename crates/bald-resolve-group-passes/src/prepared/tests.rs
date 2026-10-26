@@ -2,6 +2,7 @@ use crate::{GroupPasses, dense::DensePasses};
 use bald_input_name::NameHashContext;
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_group_growing::GrowingPasses;
 use bald_resolve_scan_order::ScanOrder;
 use std::borrow::Cow;
 
@@ -101,6 +102,7 @@ fn wrapped_undefined_names_grow_dense_and_prepared_passes() {
     let names = bald_resolve_group_queries::collect(&files, &lazy, keys, &rename);
     let order = ScanOrder::new(&files);
     let eager = vec![(order.read(0), Cow::Borrowed(b"foo".as_slice()), 2)];
+    let mut growing = GrowingPasses::new(keys, eager.clone(), &[], &lazy);
     let mut dense = DensePasses::new(keys, names, eager, &[]);
     let mut prepared = DensePasses::new(
         keys,
@@ -112,9 +114,12 @@ fn wrapped_undefined_names_grow_dense_and_prepared_passes() {
     let visit = order.read(1);
     assert!(dense.allows(visit));
     assert!(prepared.allows(visit));
+    assert!(growing.allows(visit));
     dense.extracted(&lazy, visit, &symbols, &metadata, &[None], &rename);
+    growing.extracted(&lazy, visit, &symbols, &metadata, &[None], &rename);
     prepared.extracted_member(&lazy, (0, visit), &symbols, &metadata, &[None], &rename);
     let rescan = order.next_visit(0, visit);
     assert!(dense.allows(rescan));
     assert!(prepared.allows(rescan));
+    assert!(growing.allows(rescan));
 }

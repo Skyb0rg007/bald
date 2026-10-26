@@ -27,10 +27,14 @@ impl NameQueries {
     pub fn relevant(&self, meta: &GsymMeta) -> bool {
         // A default-version spelling also supplies two aliases whose hashes
         // differ from the original. Keep these rare definitions unconditionally.
-        meta.flags & GsymMeta::DEFAULT_VERSION != 0
-            || [meta.c as usize & MASK, (meta.c >> 32) as usize & MASK]
-                .into_iter()
-                .all(|bit| self.words[bit / 64] & (1 << (bit % 64)) != 0)
+        meta.flags & GsymMeta::DEFAULT_VERSION != 0 || self.may_contain(meta.c)
+    }
+    /// Conservative membership of one literal query spelling, not its aliases.
+    #[inline]
+    pub fn may_contain(&self, confirm: u64) -> bool {
+        [confirm as usize & MASK, (confirm >> 32) as usize & MASK]
+            .into_iter()
+            .all(|bit| self.words[bit / 64] & (1 << (bit % 64)) != 0)
     }
     pub fn collect_if_worthwhile<'link, T, R>(
         keys: &NameHashKeys,

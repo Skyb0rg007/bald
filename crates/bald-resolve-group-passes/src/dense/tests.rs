@@ -2,6 +2,7 @@ use super::*;
 use crate::GroupPasses;
 use bald_input_name::NameHashContext;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_group_growing::GrowingPasses;
 use bald_resolve_scan_order::ScanOrder;
 
 struct Input(&'static str);
@@ -81,6 +82,7 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
             .collect();
         let members: Vec<_> = histories.iter().map(|symbols| Member(symbols)).collect();
         let mut dense = DensePasses::new(keys, query_names(keys, names), eager.clone(), &roots);
+        let mut growing = GrowingPasses::new(keys, eager.clone(), &roots, &lazy);
         let mut prepared = DensePasses::new(keys, query_names(keys, names), eager, &roots);
         prepared.prepare(&members, &|_| None);
         let mut visit = order.read(0);
@@ -89,10 +91,12 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
             let allowed = original.allows(visit);
             assert_eq!(allowed, dense.allows(visit));
             assert_eq!(allowed, prepared.allows(visit));
+            assert_eq!(allowed, growing.allows(visit));
             let entries = vec![None; symbols.len()];
             original.extracted(&lazy, visit, symbols, &entries, &|_| None);
             dense.extracted(&lazy, visit, symbols, &[], &entries, &|_| None);
             prepared.extracted_member(&lazy, (index, visit), symbols, &[], &entries, &|_| None);
+            growing.extracted(&lazy, visit, symbols, &[], &entries, &|_| None);
             assert_eq!(original.changed, dense.changed);
             assert_eq!(original.changed, prepared.changed);
             for name in names {
@@ -147,6 +151,19 @@ fn parallel_eager_lookup_preserves_equal_visit_event_order() {
                     })
                     .collect();
                 let dense = DensePasses::new(keys, query_names(keys, names), events.clone(), &[]);
+                let lazy = bald_resolve_lazy_table::build_lazy_table::<
+                    bald_input_types::LoadedFile<'_>,
+                >(keys, &[], &[]);
+                let mut original = GroupPasses {
+                    eager: events.clone(),
+                    ..Default::default()
+                };
+                let mut growing = GrowingPasses::new(keys, events.clone(), &[], &lazy);
+                let mut visit = order.read(0);
+                for target in [0, 1, 0, 1, 0, 1] {
+                    visit = order.next_visit(target, visit);
+                    assert_eq!(original.allows(visit), growing.allows(visit));
+                }
                 let expected: Vec<_> = events
                     .into_iter()
                     .filter_map(|(visit, name, kind)| {

@@ -1,0 +1,25 @@
+[package]
+name = "bald-resolve-group-growing"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-script-name = { path = "../bald-script-name" }
+bald-input-name = { path = "../bald-input-name" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+hashbrown.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-resolve-queries = { path = "../bald-resolve-queries" }
+
+[lints]
+workspace = true
