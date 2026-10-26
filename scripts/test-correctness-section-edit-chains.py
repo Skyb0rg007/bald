@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from correctness_section_support import digest, facts, tool_records, valid_loads, write_report
+from correctness_section_support import digest, facts, tool_records, valid_loads, execute_consumer, write_report
 
 
 def scenarios(mode, route):
@@ -37,6 +37,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--bald', type=Path, required=True)
     ap.add_argument('--lld', type=Path, required=True)
+    ap.add_argument('--qemu-i386', type=Path)
     ap.add_argument('--source', required=True)
     ap.add_argument('--output', type=Path, required=True)
     ap.add_argument('--bits', nargs='+', type=int, default=[32, 64])
@@ -105,9 +106,8 @@ def main():
                                                 assert want[key] == got[key], (row, label, section, key)
                                         if scenario == 'empty-overlay':
                                             assert reference['symbols']['marker']['value'] == image['symbols']['marker']['value'], (row, result)
-                                    if bits == 64:
-                                        result['native'] = run([out])
-                                        assert result['native']['status'] == 7, (row, result)
+                                    result['native'] = execute_consumer(out, bits, a.qemu_i386, run)
+                                    assert result['native']['status'] == 7, (row, result)
                                 elif label == 'retained':
                                     assert not out.exists() or out.read_bytes() == previous, (row, result)
                                     result['publication'] = 'previous-valid-preserved' if out.exists() else 'removed'
@@ -124,7 +124,7 @@ def main():
                                     assert first == cached.read_bytes(), row
                                     row['restored_original_identical'] = True
                             rows.append(row)
-    report = dict(source=a.source, candidate_sha256=digest(a.bald), references=tool_records(refs),
+    report = dict(source=a.source, candidate_sha256=digest(a.bald), references=tool_records(refs, a.qemu_i386),
                   steps=len(rows), failures=0, rows=rows)
     write_report(a.output, report)
     print(dict(steps=len(rows), failures=0))

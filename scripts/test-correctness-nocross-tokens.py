@@ -8,12 +8,13 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from correctness_section_support import digest, facts, write_report, tool_records, valid_loads
+from correctness_section_support import digest, facts, write_report, tool_records, valid_loads, execute_consumer
 
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--bald',type=Path,required=True);ap.add_argument('--lld',type=Path,required=True)
+    ap.add_argument('--qemu-i386', type=Path)
     ap.add_argument('--source',required=True);ap.add_argument('--output',type=Path,required=True)
     ap.add_argument('--bits',nargs='+',type=int,default=[32,64]);ap.add_argument('--routes',nargs='+',default=['direct','include','positional'])
     ap.add_argument('--retained',action='store_true');ap.add_argument('--partial',action='store_true')
@@ -49,8 +50,8 @@ def main():
                                     assert out.exists()==valid[label],(row,result)
                                     if valid[label]:
                                         result['sha256']=digest(out);result['facts']=facts(out);valid_loads(result['facts'])
-                                        if bits==64 and not a.partial:
-                                            result['native']=run([out]);assert result['native']['status']==7,(row,result)
+                                        if not a.partial:
+                                            result['native']=execute_consumer(out, bits, a.qemu_i386, run);assert result['native']['status']==7,(row,result)
                                     else:assert result['stderr'],(row,result)
                                     row[label]=result
                                 row['matches']=valid['reference']==valid['candidate']
@@ -71,7 +72,7 @@ def main():
                                     row['retained']=result
                                 rows.append(row)
     mismatches=[{k:r[k] for k in ['bits','route','mode','caller','callee','restriction']} for r in rows if not r['matches']]
-    report=dict(source=a.source,candidate_sha256=digest(a.bald),references=tool_records(refs),pairs=len(rows),mismatches=mismatches,rows=rows)
+    report=dict(source=a.source,candidate_sha256=digest(a.bald),references=tool_records(refs, a.qemu_i386),pairs=len(rows),mismatches=mismatches,rows=rows)
     write_report(a.output, report)
     print(dict(pairs=len(rows),mismatches=len(mismatches)));assert not mismatches,mismatches[:20]
 

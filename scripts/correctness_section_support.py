@@ -65,7 +65,7 @@ def write_report(path, report):
             text.write('\n')
 
 
-def tool_records(references):
+def tool_records(references, emulator=None):
     import shutil
     import subprocess
     from pathlib import Path
@@ -75,7 +75,17 @@ def tool_records(references):
     compiler = Path(shutil.which('clang')).resolve()
     records['compiler'] = {'path': str(compiler), 'sha256': digest(compiler),
                            'version': subprocess.check_output([str(compiler), '--version'], text=True)}
+    if emulator is not None:
+        records['elf32_executor'] = {'path': str(emulator), 'sha256': digest(emulator),
+                                    'version': subprocess.check_output([str(emulator), '--version'], text=True)}
     return records
+
+
+def execute_consumer(path, bits, emulator, run):
+    command = [emulator, path] if bits == 32 and emulator is not None else [path]
+    result = run(command)
+    result['executor'] = 'qemu-i386' if bits == 32 and emulator is not None else 'host'
+    return result
 
 
 def valid_loads(image):

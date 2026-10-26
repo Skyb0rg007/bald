@@ -8,13 +8,14 @@ import struct
 from pathlib import Path
 import subprocess
 import tempfile
-from correctness_section_support import digest, facts, write_report, tool_records, valid_loads
+from correctness_section_support import digest, facts, write_report, tool_records, valid_loads, execute_consumer
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--bald', type=Path, required=True)
     ap.add_argument('--lld', type=Path, required=True)
+    ap.add_argument('--qemu-i386', type=Path)
     ap.add_argument('--source', required=True)
     ap.add_argument('--output', type=Path, required=True)
     ap.add_argument('--bits', type=int, nargs='+', default=[32, 64])
@@ -106,17 +107,16 @@ def main():
                                             symbolic=result['facts']['symbols'].get(symbol,{'value':0})['value'] & 0xffffffff
                                             assert immediate==symbolic,(row,result)
                                             result['relocated_immediate']=immediate
-                                        if bits==64 and kind=='final':
-                                            result['native']=run([out]);assert result['native']['status'] in [7,9],(row,result)
+                                        if kind=='final':
+                                            result['native']=execute_consumer(out, bits, a.qemu_i386, run);assert result['native']['status'] in [7,9],(row,result)
                                         if kind=='partial' and use=='hidden-provide-after':
                                             # Re-link through the independent reference: localizing
                                             # a script symbol must remap every relocation index.
                                             final=work/(label+'-roundtrip')
                                             result['roundtrip']=run([ref,'-m','elf_x86_64' if bits==64 else 'elf_i386','-e','_start',out,'-o',final])
                                             assert result['roundtrip']['status']==0,(row,result)
-                                            if bits==64:
-                                                result['roundtrip_native']=run([final])
-                                                assert result['roundtrip_native']['status']==7,(row,result)
+                                            result['roundtrip_native']=execute_consumer(final, bits, a.qemu_i386, run)
+                                            assert result['roundtrip_native']['status']==7,(row,result)
                                     else:assert result['stderr'],(row,result)
                                     row[label]=result
                                 row['matches']=valid['candidate']==valid['reference']
@@ -129,7 +129,7 @@ def main():
                                             w=(want['value'],want['index']==0,want['index']==0xfff1,want['binding'],want['visibility']) if want else None
                                             g=(got['value'],got['index']==0,got['index']==0xfff1,got['binding'],got['visibility']) if got else None
                                             if w!=g:row['matches']=False;row.setdefault('symbol_differences',[]).append(dict(name=name,reference=want,candidate=got))
-                                    if bits==64 and kind=='final':row['matches'] &= row['reference']['native']['status']==row['candidate']['native']['status']
+                                    if kind=='final':row['matches'] &= row['reference']['native']['status']==row['candidate']['native']['status']
                                 if a.retained:
                                     fresh=(work/'candidate').read_bytes() if valid['candidate'] else None
                                     result=run([links[mode],'--no-fork','--threads=1',*(['--incremental'] if kind=='final' else []),*common,'candidate'],str(work/'cache'))
@@ -141,7 +141,7 @@ def main():
                                     row['retained']=result
                                 if not row['matches']:mismatches.append(dict(bits=bits,kind=kind,use=use,symbol=symbol,mode=mode,route=route))
                                 rows.append(row)
-    report=dict(source=a.source,candidate_sha256=digest(a.bald),references=tool_records(refs),pairs=len(rows),mismatches=mismatches,rows=rows)
+    report=dict(source=a.source,candidate_sha256=digest(a.bald),references=tool_records(refs, a.qemu_i386),pairs=len(rows),mismatches=mismatches,rows=rows)
     write_report(a.output, report)
     print(dict(pairs=len(rows),mismatches=len(mismatches)))
     assert not mismatches,mismatches[:20]

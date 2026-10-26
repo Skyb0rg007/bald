@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 
-from correctness_section_support import digest, facts, write_report, tool_records, valid_loads
+from correctness_section_support import digest, facts, write_report, tool_records, valid_loads, execute_consumer
 
 
 def scripts():
@@ -65,6 +65,7 @@ def main():
     ap.add_argument('--parser', type=Path)
     ap.add_argument('--lld', type=Path, required=True)
     ap.add_argument('--output', type=Path, required=True)
+    ap.add_argument('--qemu-i386', type=Path)
     ap.add_argument('--source', required=True)
     ap.add_argument('--bits', type=int, nargs='+', default=[64])
     ap.add_argument('--routes', nargs='+', default=['direct'])
@@ -131,8 +132,8 @@ def main():
                                             assert want[key] == got[key], (row,section,key)
                                 if name.startswith('empty-'):
                                     assert row['reference_facts']['symbols']['marker']['value'] == row['candidate_facts']['symbols']['marker']['value'], row
-                                if bits == 64 and not a.partial:
-                                    row['reference_native'] = run([work/'reference']); row['candidate_native'] = run([work/'candidate'])
+                                if not a.partial:
+                                    row['reference_native'] = execute_consumer(work/'reference', bits, a.qemu_i386, run); row['candidate_native'] = execute_consumer(work/'candidate', bits, a.qemu_i386, run)
                                     assert row['reference_native']['status'] == row['candidate_native']['status'] == 7, row
                         if a.bald and a.retained:
                             fresh = (work/'candidate').read_bytes() if (work/'candidate').exists() else None
@@ -145,7 +146,7 @@ def main():
                                 assert not (work/'candidate').exists(), row
                         row['matches'] = valid == (row['candidate']['status'] == 0)
                         rows.append(row)
-        report = dict(source=a.source, candidate_sha256=digest(a.bald or a.parser), references=tool_records(tools), cases=len(rows), discrepancies=sum(not r['matches'] for r in rows), rows=rows)
+        report = dict(source=a.source, candidate_sha256=digest(a.bald or a.parser), references=tool_records(tools, a.qemu_i386), cases=len(rows), discrepancies=sum(not r['matches'] for r in rows), rows=rows)
     write_report(a.output, report)
     print({k:report[k] for k in ['cases','discrepancies']})
     assert report['discrepancies']==0
