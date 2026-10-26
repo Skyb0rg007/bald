@@ -22,6 +22,7 @@ ap.add_argument('--shared', action='store_true')
 ap.add_argument('--positional', action='store_true')
 a = ap.parse_args()
 report = []
+mismatches = []
 link_flags = (['-m', 'elf_i386'] if a.elf32 else []) + (['-r'] if a.partial else []) + (['-shared'] if a.shared else [])
 script_flags = ['layout.ld'] if a.positional else ['-T', 'layout.ld']
 compile_flags = ['-target', 'i386-linux-gnu'] if a.elf32 else []
@@ -77,6 +78,7 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
     all_cases.append(('sanitized-collision', base,
                       'OVERLAY 0x500000 : AT(0x600000) { .o.ne { BYTE(1) } .one { BYTE(2) } }',
                       'check = __load_start_one;'))
+    all_cases.append(('empty-dot-absent', base, '', 'marker = .; .after : { BYTE(11) }'))
     all_cases += [('empty-dot', '.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n',
                    'OVERLAY 0x500000 : AT(0x900000) {}', 'marker = .; .after : { BYTE(11) }')]
     for members in ('', '.one { BYTE(1) }'):
@@ -117,7 +119,8 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                     else:
                         assert not out.exists(), (label, dialect, side, p.stderr)
                     records.append(record)
-                assert records[0] == records[1], (label, route, dialect, records)
+                if records[0] != records[1]:
+                    mismatches.append(dict(case=label, route=route, dialect=dialect, reference=records[0], candidate=records[1]))
                 report.append(dict(case=label, route=route, dialect=dialect, result=records[1]))
     # Warm/fresh links after grammar, group shape and symbol-use edits at one pathname.
     for dialect in ('gnu', 'lld'):
@@ -153,11 +156,15 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                 assert outputs[0] == outputs[1], (dialect, overlay, 'raw bytes')
                 report.append(dict(case='raw-' + overlay, dialect=dialect,
                                    size=len(outputs[1]), sha256=hashlib.sha256(outputs[1]).hexdigest()))
-print(f'{len(report)} reference/native pairs and 8 retained/fresh edits passed')
+print(f'{len(report)} reference pairs, {len(mismatches)} mismatches; 8 retained/fresh edits passed')
+for mismatch in mismatches:
+    print(mismatch)
 if a.output:
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(dict(
         binary=str(a.bald.resolve()), binary_sha256=hashlib.sha256(a.bald.read_bytes()).hexdigest(),
         source=run(['git', 'rev-parse', 'HEAD'], Path(__file__).resolve().parent.parent).stdout.decode().strip(),
-        link_flags=link_flags, script_flags=script_flags, rows=report, retained_pairs=8,
+        link_flags=link_flags, script_flags=script_flags, rows=report, mismatches=mismatches, retained_pairs=8,
     ), indent=2) + '\n')
+
+raise SystemExit(bool(mismatches))
