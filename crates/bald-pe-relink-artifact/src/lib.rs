@@ -211,16 +211,16 @@ pub fn record<'a>(
     paths: &[PathBuf],
     maps: &[PathBuf],
     output: &Path,
-) {
+) -> anyhow::Result<()> {
     if !context.cache_read().is_enabled() || paths.is_empty() {
-        return;
+        return Ok(());
     }
     let Some(path) = proof_path(cache.read()) else {
-        return;
+        return Ok(());
     };
     if std::fs::remove_file(&path).is_err() && path.exists() {
         bald_input_cache_state::veto_null(context.cache_recorder());
-        return;
+        return Ok(());
     }
     let (paths, output) = (paths.to_vec(), output.to_owned());
     let _ = maps;
@@ -248,5 +248,5 @@ pub fn record<'a>(
         if record().is_none() {
             let _ = std::fs::remove_file(&path);
         }
-    });
+    })
 }
