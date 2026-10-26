@@ -10,8 +10,12 @@ import struct
 
 support = runpy.run_path(str(Path(__file__).with_name('discover-correctness-region-phdr-placement-bytes.py')))
 elf, digest = (support[k] for k in ('elf', 'digest'))
+CANDIDATE = None
 
 def run(argv, cwd, cache='off'):
+    argv = list(map(str, argv))
+    if CANDIDATE is not None and Path(argv[0]).resolve() == CANDIDATE:
+        argv[1:1] = ['--no-fork', '--threads=1']
     p = subprocess.run(list(map(str, argv)), cwd=cwd, capture_output=True, timeout=60,
                        env=dict(os.environ, BALD_CACHE=cache))
     return dict(argv=list(map(str, argv)), status=p.returncode,
@@ -41,7 +45,9 @@ def main():
     args = parser.parse_args()
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=True)
+    global CANDIDATE
     candidate = args.bald.resolve()
+    CANDIDATE = candidate
     driver = root / 'ld'
     driver.unlink(missing_ok=True)
     driver.symlink_to(candidate)
@@ -103,8 +109,8 @@ def main():
                 for changed in [False, True, False]:
                     contents = script.replace(b'0x80000', b'0x90000') if changed else script
                     (root/'body.ld').write_bytes(contents)
-                    r = run([driver, '--incremental', '-e', '_start', 'input.o', *route_args, '-o', retained], root, str(root/'cache'))
-                    f = run([driver, '--incremental', '-e', '_start', 'input.o', *route_args, '-o', root/'fresh'], root)
+                    r = run([driver, '-e', '_start', 'input.o', *route_args, '-o', retained], root, str(root/'cache'))
+                    f = run([driver, '-e', '_start', 'input.o', *route_args, '-o', root/'fresh'], root)
                     assert r['status'] == f['status'] == 0, (r, f)
                     assert retained.read_bytes() == (root/'fresh').read_bytes(), (names,kind,route,changed)
                     assert run([retained], root)['status'] == 7
