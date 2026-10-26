@@ -541,6 +541,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             let mut set_dot = |id: AssignId, dot: u64| -> Option<u64> {
                 let (name, expression) = body_assignments.get(&id)?;
                 let environment = LayoutEnv {
+                    relocatable: inputs.relocatable,
                     assignment: name.as_deref(),
                     dot_section: None,
                     sc: inputs.layout.sections,
@@ -809,6 +810,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         section: Option<&SectionRef>,
     ) -> Result<(u64, SymbolSection)> {
         let environment = LayoutEnv {
+            relocatable: self.inputs.relocatable,
             assignment,
             dot_section: self.dot_sections.previous.or(self.empty.next_section),
             sc: self.inputs.layout.sections,

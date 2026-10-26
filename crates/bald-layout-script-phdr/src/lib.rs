@@ -307,6 +307,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             lma_end = lma_end.max(u128::from(paddr) + u128::from(head_len - back));
         }
         let env = LayoutEnv {
+            relocatable: false,
             assignment: None,
             dot_section: None,
             sc,

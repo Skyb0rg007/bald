@@ -49,6 +49,7 @@ fn forward_zero_defers_but_settled_zero_remains_an_error() {
     let empty = EmptySections::default();
     let outputs = [output];
     let mut env = LayoutEnv {
+        relocatable: false,
         assignment: Some(b"chosen"),
         sc: &sections,
         dot: 0x400000,

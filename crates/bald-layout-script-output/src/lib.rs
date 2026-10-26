@@ -16,6 +16,7 @@ use bald_script_sections::{Command, DataCommand, SecCommand, Sections};
 
 /// Evaluate the script's data commands where binning put them: the bytes a
 /// `LONG(_start)` contributes cannot be known until `_start` has an address.
+#[inline]
 pub fn data_writes(
     sc: &Sections,
     outsecs: &[OutputSection],
@@ -23,6 +24,24 @@ pub fn data_writes(
     objsyms: &FxHashMap<Vec<u8>, ObjSym>,
     sites: &[ScriptDataSite],
     (page, headers_size, empty): (u64, u64, &EmptySections),
+) -> Result<Vec<ScriptWrite>> {
+    data_writes_for(
+        sc,
+        outsecs,
+        syms,
+        objsyms,
+        sites,
+        (page, headers_size, empty, false),
+    )
+}
+
+fn data_writes_for(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    syms: ScriptSymbols<'_>,
+    objsyms: &FxHashMap<Vec<u8>, ObjSym>,
+    sites: &[ScriptDataSite],
+    (page, headers_size, empty, relocatable): (u64, u64, &EmptySections, bool),
 ) -> Result<Vec<ScriptWrite>> {
     if sites.is_empty() {
         return Ok(Vec::new());
@@ -66,6 +85,7 @@ pub fn data_writes(
             )));
         }
         let env = LayoutEnv {
+            relocatable,
             assignment: None,
             dot_section: Some(section_index),
             sc,
@@ -150,13 +170,13 @@ pub fn write_relocatable_bytes(
         values: &values,
         sections: &sections,
     });
-    let data = data_writes(
+    let data = data_writes_for(
         sc,
         outsecs,
         symbols,
         objects,
         sites,
-        (page, 0, &EmptySections::default()),
+        (page, 0, &EmptySections::default(), true),
     )?;
     let fills = fills.iter().map(|write| (write, false));
     for (write, value) in fills.chain(data.iter().map(|write| (write, true))) {

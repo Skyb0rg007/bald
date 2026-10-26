@@ -14,6 +14,7 @@ fn dso_definition_has_presence_without_numeric_value() {
         (b"absolute".to_vec(), ObjSym::Abs(7)),
     ]);
     let env = LayoutEnv {
+        relocatable: false,
         assignment: None,
         sc: &sections,
         dot: 0,

@@ -49,7 +49,6 @@ impl EmptySections {
             ..Self::default()
         }
     }
-
     /// The always-made sections of `arch` (GNU ld 2.42's x86 backends).
     pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
         match arch {
@@ -76,6 +75,8 @@ impl EmptySections {
     }
 }
 pub struct LayoutEnv<'a> {
+    /// LLD partial LOADADDR observes the walk VMA, ignoring AT/AT> clauses.
+    pub relocatable: bool,
     pub assignment: Option<&'a [u8]>,
     pub sc: &'a Sections,
     pub dot: u64,
@@ -422,6 +423,9 @@ impl Env for LayoutEnv<'_> {
             || self.empty.made_align(name).is_some()
     }
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
+        if self.relocatable && self.sc.lld {
+            return self.section(name).map(|(address, _)| address);
+        }
         self.placed_section(name)
             .map(|o| o.lma)
             .or_else(|| self.empty.load_addresses.get(name).copied())
@@ -848,7 +852,6 @@ impl PassInputs<'_> {
         outputs[index].flags & bald_elf_types::SHF_ALLOC == 0
             && !outputs[index].allocated_script_inputs()
     }
-
     #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
         assignment.provide
@@ -873,7 +876,6 @@ impl PassInputs<'_> {
         };
         index.filter(|&index| self.stripped_empty_section(index, &outsecs[index]))
     }
-
     pub fn update_output_size(
         &self,
         plan: &ScriptSecPlan,
@@ -891,7 +893,6 @@ impl PassInputs<'_> {
             replay.synthetic_padding,
         );
     }
-
     pub fn empty_backend_orphan(&self, output: &OutputSection) -> bool {
         !self.lld
             && output.size == 0
@@ -903,7 +904,6 @@ impl PassInputs<'_> {
                 .iter()
                 .any(|&(name, _)| name == output.name.as_ref())
     }
-
     pub fn restore_empty_cursor(
         &self,
         section: usize,
