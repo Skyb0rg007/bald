@@ -163,6 +163,12 @@ pub struct CandidateIds {
 }
 
 impl CandidateIds {
+    /// Whether the section survived eligibility and the coarse prefilter.
+    #[inline]
+    pub fn contains(&self, section: InputSectionId) -> bool {
+        self.get(section).is_some()
+    }
+
     #[inline]
     fn get(&self, section: InputSectionId) -> Option<CandidateId> {
         let start = *self.starts.get(section.file().index())?;
@@ -186,6 +192,8 @@ pub type LsdaIndex<'link> = (FxHashMap<&'link [u8], SectionId>, bool);
 pub struct CandidateLocations<'link> {
     pub ids: CandidateIds,
     pub order: Vec<InputSectionId>,
+    /// Retained candidate count per file, for bounded unwind-index reservation.
+    pub counts: Vec<usize>,
     /// Prefilter fingerprints in retained order, or empty when unpriced.
     pub fingerprints: Vec<u64>,
     /// Per file: its exception tables (see `LsdaIndex`).
@@ -302,10 +310,12 @@ pub fn collect_candidates<'link>(
     // Number candidates in file order; fill each file's dense slots in parallel.
     let mut starts = Vec::with_capacity(files.len());
     let mut first_ids = Vec::with_capacity(files.len());
+    let mut counts = Vec::with_capacity(files.len());
     let (mut slots, mut candidates) = (0usize, 0usize);
     for (obj, secs) in files.iter().zip(&per_file) {
         starts.push(slots);
         first_ids.push(candidates);
+        counts.push(secs.len());
         slots += obj.sections.len();
         candidates += secs.len();
     }
@@ -340,6 +350,7 @@ pub fn collect_candidates<'link>(
     CandidateLocations {
         ids: CandidateIds { starts, ids },
         order,
+        counts,
         fingerprints,
         lsda_indexes,
         eh_frames,

@@ -7,13 +7,43 @@ use bald_reloc_records::Relocations;
 use rustc_hash::FxHashMap;
 
 /// A file's FDEs grouped by the section they describe, in record order.
-/// One sorted table replaces a small vector allocation per function.
+/// Dense section offsets locate ranges without searching per candidate.
 pub struct FdeIndex {
-    sections: Vec<u32>,
+    offsets: Vec<u32>,
     fdes: Vec<FdeRef>,
     normalized: Vec<(SectionId, Vec<Rela>)>,
 }
 impl FdeIndex {
+    fn new(
+        section_count: usize,
+        mut map: Vec<(u32, FdeRef)>,
+        normalized: Vec<(SectionId, Vec<Rela>)>,
+    ) -> Option<Self> {
+        // Stable: each section keeps its original FDE record order.
+        map.sort_by_key(|&(section, _)| section);
+        let total = u32::try_from(map.len()).ok()?;
+        let mut offsets = Vec::new();
+        if !map.is_empty() {
+            offsets.reserve_exact(section_count.checked_add(1)?);
+            for (index, &(section, _)) in map.iter().enumerate() {
+                let section = section as usize;
+                if section >= section_count {
+                    return None;
+                }
+                if offsets.len() <= section {
+                    offsets.resize(section + 1, index as u32);
+                }
+            }
+            offsets.resize(section_count + 1, total);
+        }
+        let fdes = map.into_iter().map(|(_, record)| record).collect();
+        Some(Self {
+            offsets,
+            fdes,
+            normalized,
+        })
+    }
+
     /// The same stable relocation order used when recording FDE/CIE ranges.
     /// Already sorted sections keep their original borrowed representation.
     #[inline]
@@ -35,10 +65,17 @@ impl FdeIndex {
     /// Record range for a section, retaining the table's stable FDE order.
     #[inline]
     pub fn span(&self, section: SectionId) -> std::ops::Range<u32> {
-        let key = section.index() as u32;
-        let start = self.sections.partition_point(|&s| s < key);
-        let end = start + self.sections[start..].partition_point(|&s| s == key);
-        start as u32..end as u32
+        match self
+            .offsets
+            .get(section.index()..)
+            .and_then(|tail| tail.get(..2))
+        {
+            Some(pair) => pair[0]..pair[1],
+            None => {
+                let end = self.fdes.len() as u32;
+                end..end
+            }
+        }
     }
     /// Resolve a range obtained from this index.
     #[inline]
@@ -51,7 +88,12 @@ impl FdeIndex {
 /// resolved to its target section. None when .eh_frame does not parse
 /// cleanly — an FDE we cannot attribute could belong to any section, so the
 /// whole file is then ineligible.
-pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> {
+pub fn fde_index(
+    obj: &ObjectFile,
+    eh_frames: &[SectionId],
+    candidate_count: usize,
+    keep: impl Fn(SectionId) -> bool,
+) -> Option<FdeIndex> {
     let mut map: Vec<(u32, FdeRef)> = Vec::new();
     let mut normalized = Vec::new();
     for &section in eh_frames {
@@ -116,6 +158,14 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
                     return None;
                 }
                 let target = obj.sym_real_section(si)?;
+                // Validate every record above, including non-candidates: an
+                // unattributable FDE still makes the whole file ineligible.
+                if !keep(target) {
+                    continue;
+                }
+                if map.is_empty() {
+                    map.reserve(candidate_count.min(4096));
+                }
                 map.push((
                     target.index() as u32,
                     FdeRef {
@@ -135,13 +185,8 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
             normalized.push((section, records));
         }
     }
-    // Stable: each section keeps its FDEs in record order.
-    map.sort_by_key(|&(section, _)| section);
-    u32::try_from(map.len()).ok()?;
-    let (sections, fdes) = map.into_iter().unzip();
-    Some(FdeIndex {
-        sections,
-        fdes,
-        normalized,
-    })
+    FdeIndex::new(obj.sections.len(), map, normalized)
 }
+
+#[cfg(test)]
+mod tests;

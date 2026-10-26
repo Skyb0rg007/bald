@@ -95,7 +95,18 @@ pub fn compute(
     let fde_indexes: Vec<_> = files
         .par_iter()
         .zip(&locations.eh_frames)
-        .map(|(obj, eh_frames)| fde_index(obj, eh_frames))
+        .enumerate()
+        .map(|(file, (obj, eh_frames))| {
+            let count = locations.counts[file];
+            if count == 0 {
+                return None;
+            }
+            fde_index(obj, eh_frames, count, |section| {
+                locations
+                    .ids
+                    .contains(InputSectionId::from_usize_unchecked(file, section.index()))
+            })
+        })
         .collect();
     let globals = GlobalTargets::new(resolution.globals.len());
     let merges = bald_icf_merge_targets::MergeTargets::new(files.len(), policy.merge_prescan);
