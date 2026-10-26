@@ -139,7 +139,7 @@ fn cross_reference_names_preserve_frontend_comma_tokens() {
         );
     }
     let lld = parse_linking_for("NOCROSSREFS_TO(, .other .text)", None, false, true).unwrap();
-    assert!(lld.no_cross_refs[0].sections[0].is_empty());
+    assert_eq!(lld.no_cross_refs[0].sections[0].as_bytes(), b",");
 }
 
 #[test]
