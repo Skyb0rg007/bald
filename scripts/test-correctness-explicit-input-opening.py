@@ -53,7 +53,7 @@ def main():
                                 (work/'tag.s').write_text(f'.section .tag,"a"\n.byte {value}\n')
                                 target = work/directory/os.fsdecode(a)
                                 assert run(['clang', '-c', 'tag.s', '-o', target], work)['status'] == 0
-                            if scenario == 'input-lib':
+                            if scenario == 'input-lib' and generation != 1:
                                 (work/os.fsdecode(a)).unlink()
                             # The exact exclusion distinguishes cwd, dot, subdirectory,
                             # and -L opening names; generation two also edits spelling.
@@ -68,6 +68,11 @@ def main():
                                 if scenario == 'include-sub':
                                     location = work/'sub'
                                 (location/os.fsdecode(child)).write_bytes(body)
+                                if scenario == 'include-lib':
+                                    cwd_child = work/os.fsdecode(child)
+                                    cwd_child.unlink(missing_ok=True)
+                                    if generation == 1:
+                                        cwd_child.write_bytes(body)
                                 # A distinct parent-local decoy proves INCLUDE searches
                                 # cwd/-L independently from the outer script directory.
                                 if scenario == 'include-cwd':
