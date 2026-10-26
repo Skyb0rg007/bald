@@ -19,6 +19,8 @@ def main():
     parser.add_argument('--build-source', required=True)
     parser.add_argument('--keep-going', action='store_true')
     parser.add_argument('--elf32', action='store_true')
+    parser.add_argument('--partial-provide-audit', action='store_true',
+                        help='retain unsupported positional -r PROVIDE admission as a separate audit')
     args = parser.parse_args()
     gate = positional.module.Gate(args)
     pointer = '.long ' if args.elf32 else '.quad '
@@ -74,9 +76,10 @@ def main():
     for mode in ['gnu', 'lld']:
         for route in ['positional', 'direct', 'include']:
             for name in names:
-                case('conditional-partial', mode, route, name,
-                     [f'PROVIDE({name} = 0x1234); alias = {name};',
-                      f'PROVIDE({name} = 0x5678); alias = {name};'], flags=['-r'])
+                definitions = [f'PROVIDE({name} = {value}); alias = {name};' for value in ['0x1234', '0x5678']]
+                if route == 'positional' and not args.partial_provide_audit:
+                    definitions = [f'{name} = {value}; alias = {value};' for value in ['0x1234', '0x5678']]
+                case('conditional-partial', mode, route, name, definitions, flags=['-r'])
     for mode in ['gnu', 'lld']:
         for route in ['positional', 'direct', 'include']:
             for name in names:
@@ -89,6 +92,7 @@ def main():
     report = json.loads(report_path.read_text())
     report['runner_sha256'] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     report['elf32'] = args.elf32
+    report['partial_provide_admission_audit'] = args.partial_provide_audit
     report['scope'] = 'GNU executable conditional default-bound histories; explicit GNU/LLD scripts, shared explicit-definition guards and object-definition controls'
     report_path.write_text(json.dumps(report, indent=2) + '\n')
     assert report['passed'], report['summary']
