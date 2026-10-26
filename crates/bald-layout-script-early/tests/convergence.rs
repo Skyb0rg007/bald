@@ -1,6 +1,7 @@
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_script_state::{EmptySections, LayoutEnv, ObjSym, SectionSnapshot};
+use bald_layout_script_state::{EmptySections, LayoutEnv, ObjSym};
 use bald_script_expr::Expr;
+use bald_script_symbol_types::snapshots::SectionSnapshot;
 use std::cell::{Cell, RefCell};
 
 fn arithmetic_error() -> bald_error::Error {

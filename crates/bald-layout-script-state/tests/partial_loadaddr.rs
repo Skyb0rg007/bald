@@ -1,7 +1,8 @@
 use bald_layout_merge_types::OutputSection;
-use bald_layout_script_state::{EmptySections, LayoutEnv, SectionSnapshot};
+use bald_layout_script_state::{EmptySections, LayoutEnv};
 use bald_script_expr::Env;
 use bald_script_sections::Sections;
+use bald_script_symbol_types::snapshots::SectionSnapshot;
 use std::cell::Cell;
 
 #[test]

@@ -9,8 +9,8 @@ use bald_layout_script_order::events::events;
 use bald_layout_script_output::is_tbss;
 use bald_layout_script_regions::RegionChecks;
 use bald_layout_script_state::{
-    DotSections, EmptySections, Event, LayoutEnv, Overlay, PassInputs, PassResult, Region,
-    RelroBounds, Replayed, declared_region, layout_regions, region_index,
+    EmptySections, Event, LayoutEnv, PassInputs, PassResult, RelroBounds, Replayed,
+    declared_region, layout_regions, region_index,
 };
 use bald_layout_script_types::{
     LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, ScriptSecPlan, region_slot,
@@ -18,6 +18,8 @@ use bald_layout_script_types::{
 use bald_script_eval_reuse::eval_in_section;
 use bald_script_expr::{AssignId, Expr, SectionRef, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
+use bald_script_symbol_types::offsets::{DotSections, capture, dot_in};
+use bald_script_symbol_types::snapshots::{Overlay, Region};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 pub struct Walker<'pass, 'script, 'out, 'link> {
@@ -196,7 +198,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.place_section(index, command)?;
                 }
                 if self.inputs.resumes_counter(index, self.outsecs) {
-                    self.section_resume = Some(before);
+                    if self.inputs.lld {
+                        self.dot = before;
+                    } else {
+                        self.section_resume = Some(before);
+                    }
                 }
                 self.note_section(index);
                 Ok(())
@@ -440,7 +446,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = start;
             vma_region = None;
         } else if self.inputs.relocatable {
-            self.dot = 0;
+            if !self.inputs.lld {
+                self.dot = 0;
+            }
             vma_region = None;
         } else if script.default_precedes && self.regions.is_empty() {
             self.dot = self.outsecs[section].addr;
@@ -851,49 +859,25 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         ) {
             (Some(index), _) => self.dot_section(name, Some(&SectionRef::Output(index as u32))),
             (None, SymbolSection::Dot) => self.dot_section(name, context),
-            (None, section) => section,
+            (None, section) => capture(
+                section,
+                self.outsecs,
+                &self.placed,
+                self.inputs.relocatable && self.inputs.lld,
+            ),
         };
         self.symbols.insert(name.to_vec(), value);
         self.symbol_sections.insert(name.to_vec(), section);
     }
     fn dot_section(&mut self, name: &[u8], context: Option<&SectionRef>) -> SymbolSection {
-        if let Some(section) = context.and_then(|context| {
-            if let SectionRef::Output(index) = context {
-                return (self.outsecs[*index as usize].flags & (SHF_ALLOC | SHF_TLS) == SHF_ALLOC)
-                    .then_some(*index as usize);
-            }
-            self.outsecs.iter().position(|o| {
-                matches!(context, SectionRef::Name(name) if o.name.as_ref() == name.as_bytes())
-                    && o.flags & SHF_ALLOC != 0
-                    && o.flags & SHF_TLS == 0
-            })
-        }) {
-            if !self
-                .inputs
-                .stripped_empty_section(section, &self.outsecs[section])
-            {
-                return self.dot_in(section);
-            }
-            if let Some(previous) =
-                self.inputs
-                    .empty_predecessor(section, self.outsecs, self.dot_sections.previous)
-            {
-                return self.dot_in(previous);
-            }
-            self.dot_sections.pending.push(name.to_vec());
-            return SymbolSection::Dot;
-        }
-        let dots = &mut self.dot_sections;
-        match dots.previous {
-            Some(previous) if !dots.prefer_next || dots.found_end => self.dot_in(previous),
-            _ => {
-                dots.pending.push(name.to_vec());
-                SymbolSection::Dot
-            }
-        }
-    }
-    fn dot_in(&self, section: usize) -> SymbolSection {
-        SymbolSection::DotIn(SectionRef::Output(section as u32))
+        let (inputs, outputs) = (self.inputs, &*self.outsecs);
+        self.dot_sections.bind(
+            name,
+            context,
+            outputs,
+            |index| inputs.stripped_empty_section(index, &outputs[index]),
+            |index, previous| inputs.empty_predecessor(index, outputs, previous),
+        )
     }
     fn note_section(&mut self, section: usize) {
         let output = &self.outsecs[section];
@@ -901,7 +885,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if output.flags & SHF_ALLOC == 0 || output.flags & SHF_TLS != 0 || stripped {
             return;
         }
-        let owner = self.dot_in(section);
+        let owner = dot_in(section);
         for name in std::mem::take(&mut self.dot_sections.pending) {
             self.symbol_sections.insert(name, owner.clone());
         }
@@ -911,7 +895,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn finish(mut self) -> Result<PassResult> {
         std::mem::take(&mut self.region_checks).finish(&self.regions)?;
         if let Some(previous) = self.dot_sections.previous {
-            let owner = self.dot_in(previous);
+            let owner = dot_in(previous);
             for name in std::mem::take(&mut self.dot_sections.pending) {
                 self.symbol_sections.insert(name, owner.clone());
             }
@@ -974,6 +958,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (Vec::new(), 0, 0, None)
         };
         bald_layout_script_output::place_absorbed(self.outsecs, absorbed);
+        self.empty.memory_cursor = Some(self.dot);
         replayed.empty = self.empty;
         Ok(PassResult {
             segments,

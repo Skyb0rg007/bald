@@ -1,0 +1,119 @@
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
+use bald_script_sections::Command;
+use std::num::NonZeroU32;
+
+// LLD's ByteCommand evaluates expressions after assignAddresses, whereas an
+// outside assignment reads the live dot before the following orphan events.
+#[test]
+fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
+    for partial in [false, true] {
+        for (orphans, info) in [(false, false), (true, false), (false, true)] {
+            let text = format!(
+                "MEMORY {{ FLASH : ORIGIN = ALIGN(4096), LENGTH = ALIGN(16) + 64 RAM : ORIGIN = 0x400000, LENGTH = 0x1000000 }} SECTIONS {{ .text 0x400000 : {{ *(.text) }} >RAM .query 0x401000 : {{ QUAD(ORIGIN(FLASH)); }} >RAM . = 0x509123; {} }} late_origin = ORIGIN(FLASH);",
+                if info {
+                    ".note 0x880123 (INFO) : { BYTE(7) }"
+                } else {
+                    ""
+                }
+            );
+            let script = bald_script_parse::parse_linking_for(&text, None, false, true)
+                .unwrap()
+                .sections
+                .unwrap();
+            let names: &[(&[u8], u64, u64)] = if orphans {
+                &[
+                    (b".text", 12, 6),
+                    (b".query", 8, 2),
+                    (b".data", 0, 3),
+                    (b".bss", 0, 3),
+                ]
+            } else if info {
+                &[(b".text", 12, 6), (b".query", 8, 2), (b".note", 1, 0)]
+            } else {
+                &[(b".text", 12, 6), (b".query", 8, 2)]
+            };
+            let mut outputs: Vec<_> = names
+                .iter()
+                .map(|&(name, size, flags)| {
+                    let command = script.commands.iter().position(
+                    |command| matches!(command, Command::Output(section) if section.name == name),
+                );
+                    OutputSection {
+                        name: name.to_vec().into_boxed_slice(),
+                        flags,
+                        sh_type: 1,
+                        script_command: command.and_then(|n| NonZeroU32::new(n as u32 + 1)),
+                        align: 1,
+                        size,
+                        entsize: 0,
+                        addr: 0,
+                        lma: 0,
+                        offset: 0,
+                        rank: 0,
+                        inputs: if name == b".note" { 0 } else { 1 },
+                        script_name_primary: true,
+                        backend_metadata: 0,
+                        script_input_policy: 0,
+                    }
+                })
+                .collect();
+            let order: Vec<_> = (0..outputs.len())
+                .map(|n| OutputSectionId::from_u32(n as u32))
+                .collect();
+            let anchors: Vec<_> = outputs
+                .iter()
+                .map(|output| {
+                    output
+                        .script_index()
+                        .map_or(script.commands.len() as i64 - 1, |n| n as i64)
+                })
+                .collect();
+            let result = bald_layout_script_walk::one_pass(
+                &mut outputs,
+                &mut [],
+                &PassInputs {
+                    reuse: None,
+                    layout: ScriptLayoutInputs {
+                        early_defined: None,
+                        sections: &script,
+                        order: &order,
+                        script_dots: &[],
+                        object_symbols: &Default::default(),
+                        provided_symbols: &Default::default(),
+                        base: 0,
+                        page: 4096,
+                        separate_code: false,
+                        headerless: true,
+                        load_headers: false,
+                        always_made: &[],
+                    },
+                    plans: &[],
+                    anchors: &anchors,
+                    dots: &Default::default(),
+                    previous_sections: &Default::default(),
+                    previous_relro_len: None,
+                    previous_symbols: None,
+                    headers_size: 64,
+                    assign_addresses: true,
+                    relocatable: partial,
+                    lld: true,
+                    injected_tails: &[],
+                    linker_made: &[],
+                },
+            )
+            .unwrap();
+            let expected = if orphans && !partial {
+                0x401008
+            } else {
+                0x509123
+            };
+            assert_eq!(
+                result.replayed.empty.memory_cursor,
+                Some(expected),
+                "partial={partial}, orphans={orphans}, info={info}"
+            );
+            assert_eq!(result.symbols[b"late_origin".as_slice()], 0x50a000);
+        }
+    }
+}

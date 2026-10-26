@@ -29,7 +29,7 @@ pub struct SegmentPolicy<'a> {
     /// lays out a segment (offset = p_offset + lma - p_paddr).
     pub script: &'a Sections,
     /// The `MEMORY` regions: ld starts a new segment where the region changes.
-    pub regions: &'a [bald_layout_script_state::Region],
+    pub regions: &'a [bald_script_symbol_types::snapshots::Region],
 }
 
 fn is_tbss(o: &OutputSection) -> bool {

@@ -1,6 +1,6 @@
 //! Collect MEMORY exhaustion diagnostics through the whole layout walk.
 use anyhow::Result;
-use bald_layout_script_state::Region;
+use bald_script_symbol_types::snapshots::Region;
 
 #[derive(Default)]
 pub struct RegionChecks {
@@ -86,7 +86,7 @@ pub fn missing(section: &[u8]) -> Result<()> {
 /// The first MEMORY filter matching an allocated or memory-eligible output.
 pub fn implicit_region(
     script: &bald_script_sections::Sections,
-    regions: &[bald_layout_script_state::Region],
+    regions: &[Region],
     output: &bald_layout_merge_types::OutputSection,
     memory_eligible: bool,
 ) -> anyhow::Result<Option<usize>> {

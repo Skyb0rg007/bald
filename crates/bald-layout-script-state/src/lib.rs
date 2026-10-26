@@ -11,29 +11,14 @@ use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
 use bald_script_expr::{AssignId, Env, SectionRef};
 use bald_script_sections::Sections;
+use bald_script_symbol_types::snapshots::{Region, SectionSnapshot};
 use rustc_hash::FxHashMap;
-/// One output section's addresses from the previous convergence pass.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SectionSnapshot {
-    address: u64,
-    load_address: u64,
-    size: u64,
-}
-impl SectionSnapshot {
-    pub const fn new(address: u64, load_address: u64, size: u64) -> Self {
-        Self {
-            address,
-            load_address,
-            size,
-        }
-    }
-}
-const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
 /// GNU empty sections leave dot unchanged; ADDR/ALIGNOF retain their measured positions.
 #[derive(Default)]
 pub struct EmptySections {
     pub next_section: Option<usize>,
+    /// Final raw traversal cursor, distinct from a data command's own address.
+    pub memory_cursor: Option<u64>,
     /// Always-made backend sections and their alignments, listed or absent.
     pub made: &'static [(&'static [u8], u64)],
     /// Unemitted listed sections by name: measured (address, alignment).
@@ -47,25 +32,9 @@ impl EmptySections {
             ..Self::default()
         }
     }
-    /// The always-made sections of `arch` (GNU ld 2.42's x86 backends).
+    /// The always-made backend sections for the target.
     pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
-        match arch {
-            bald_elf_types::Arch::X86_64 => &[
-                (b".got", 8),
-                (b".got.plt", 8),
-                (b".igot.plt", 8),
-                (b".iplt", 1),
-                (b".rela.dyn", 8),
-            ],
-            bald_elf_types::Arch::X86 => &[
-                (b".got", 4),
-                (b".got.plt", 4),
-                (b".igot.plt", 4),
-                (b".iplt", 1),
-                (b".rel.dyn", 4),
-            ],
-            _ => &[],
-        }
+        bald_script_symbol_types::snapshots::made_sections(arch)
     }
     fn made_align(&self, name: &[u8]) -> Option<u64> {
         let made = self.made.iter().find(|(made, _)| *made == name);
@@ -218,14 +187,6 @@ pub fn refresh_objsyms(objsyms: &mut FxHashMap<Vec<u8>, ObjSym>, placements: &[&
         }
     }
 }
-/// A `MEMORY` region while the walk is spending it.
-pub struct Region {
-    pub name: bald_script_name::Name,
-    pub origin: u64,
-    pub length: u64,
-    /// Next free address; overflow is a placement error.
-    pub cursor: u64,
-}
 /// Resolve a layout pass's MEMORY dependencies.
 pub fn layout_regions(inputs: &ScriptLayoutInputs<'_>) -> Result<Vec<Region>> {
     evaluate_memory_regions(inputs.sections, inputs.page, inputs.object_symbols)
@@ -262,6 +223,43 @@ pub fn evaluate_memory_regions(
         .collect())
 }
 impl LayoutEnv<'_> {
+    fn region_field(&self, name: &[u8], origin: bool) -> Option<u64> {
+        if !self.sc.lld || self.empty.memory_cursor.is_some() {
+            return self
+                .region(name)
+                .map(|(start, length)| if origin { start } else { length });
+        }
+        bald_script_memory::field_at(
+            self.sc,
+            self.page,
+            self.dot,
+            name,
+            origin,
+            &|name| {
+                self.body.get(name).map(|&(value, _)| value).or_else(|| {
+                    bald_script_symbol_types::offsets::Lookup {
+                        current: self.syms,
+                        previous: self.previous.map(|symbols| symbols.values),
+                        assignment: self.assignment,
+                    }
+                    .value(name, || match self.objsyms.get(name) {
+                        Some(ObjSym::Abs(value)) => Some(*value),
+                        _ => None,
+                    })
+                })
+            },
+            &|name| {
+                self.body.contains_key(name)
+                    || self.syms.contains_key(name)
+                    || self
+                        .objsyms
+                        .get(name)
+                        .is_some_and(|symbol| !matches!(symbol, ObjSym::Undefined(_)))
+            },
+        )
+        .ok()
+        .flatten()
+    }
     fn placed_section(&self, name: &[u8]) -> Option<&OutputSection> {
         self.outsecs
             .iter()
@@ -305,22 +303,32 @@ impl Env for LayoutEnv<'_> {
             None => true,
         }
     }
+    fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
+        let section = self.dot_section();
+        let offset = self.relocatable
+            && self.sc.lld
+            && section.as_ref().is_some_and(|owner| {
+                bald_script_symbol_types::offsets::unplaced(owner, self.outsecs, self.placed)
+            });
+        (section, offset)
+    }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         // A script assignment outranks an object's definition, as in ld.
         if let Some((v, _)) = self.body.get(name) {
             return Some(*v);
         }
-        self.syms
-            .get(name)
-            .copied()
-            .or_else(|| {
-                (self.assignment != Some(name))
-                    .then(|| self.previous?.values.get(name).copied())
-                    .flatten()
-            })
-            .or_else(|| self.objsyms.get(name).and_then(|s| s.value(self.outsecs)))
-            .or_else(|| self.previous?.values.get(name).copied())
+        bald_script_symbol_types::offsets::Lookup {
+            current: self.syms,
+            previous: self.previous.map(|symbols| symbols.values),
+            assignment: self.assignment,
+        }
+        .value(name, || {
+            self.objsyms
+                .get(name)
+                .and_then(|symbol| symbol.value(self.outsecs))
+        })
     }
+
     fn defined(&self, name: &[u8]) -> bool {
         self.body.contains_key(name)
             || self.syms.contains_key(name)
@@ -330,19 +338,29 @@ impl Env for LayoutEnv<'_> {
         self.symbol_provenance(name).0
     }
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
-        self.symbol_provenance(name).1
+        self.symbol_provenance(name).1 != bald_script_expr::SymbolOrigin::Ordinary
     }
-    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, bool) {
+    fn symbol_provenance(
+        &self,
+        name: &[u8],
+    ) -> (Option<SectionRef>, bald_script_expr::SymbolOrigin) {
+        use bald_script_expr::SymbolOrigin;
         let relative = |section: &SymbolSection| match section {
-            SymbolSection::Section(name) => (Some(name.clone()), false),
-            SymbolSection::BodyDot(name) => (Some(name.clone()), true),
-            _ => (None, false),
+            SymbolSection::Section(name) => (Some(name.clone()), SymbolOrigin::Ordinary),
+            SymbolSection::BodyDot(name) => (Some(name.clone()), SymbolOrigin::Dot),
+            SymbolSection::DotIn(name) if self.relocatable && self.sc.lld => {
+                (Some(name.clone()), SymbolOrigin::Offset)
+            }
+            _ => (None, SymbolOrigin::Ordinary),
         };
         if let Some((_, section)) = self.body.get(name) {
             return relative(section);
         }
         if self.syms.contains_key(name) {
-            return self.sym_sections.get(name).map_or((None, false), relative);
+            return self
+                .sym_sections
+                .get(name)
+                .map_or((None, SymbolOrigin::Ordinary), relative);
         }
         if self.assignment != Some(name)
             && let Some(section) = self.previous.and_then(|p| p.sections.get(name))
@@ -360,11 +378,11 @@ impl Env for LayoutEnv<'_> {
                     Some(SectionRef::Output(sec.index() as u32))
                 }
             };
-            return (section, false);
+            return (section, SymbolOrigin::Ordinary);
         }
         self.previous
             .and_then(|p| p.sections.get(name))
-            .map_or((None, false), relative)
+            .map_or((None, SymbolOrigin::Ordinary), relative)
     }
     fn sane_expr(&self) -> bool {
         self.sc.sane_expr()
@@ -454,6 +472,12 @@ impl Env for LayoutEnv<'_> {
     }
     fn relro_adjustment(&self) -> Option<bald_script_relro_types::RelroAdjustment> {
         self.prev_relro_len
+    }
+    fn region_origin(&self, name: &[u8]) -> Option<u64> {
+        self.region_field(name, true)
+    }
+    fn region_length(&self, name: &[u8]) -> Option<u64> {
+        self.region_field(name, false)
     }
     fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
         let name = self.sc.region_of(name);
@@ -796,27 +820,6 @@ pub fn declared_region(
     let name = output.region.as_deref().or(load);
     name.map(|name| region_index(sections, regions, name))
         .transpose()
-}
-/// section_for_dot uses the previous allocated section, or the next after a
-/// dot assignment prepares its address; symbols past _end are excluded.
-#[derive(Default)]
-pub struct DotSections {
-    pub previous: Option<usize>,
-    pub prefer_next: bool,
-    pub found_end: bool,
-    pub pending: Vec<Vec<u8>>,
-}
-#[derive(Default)]
-pub struct Overlay {
-    pub group: Option<u32>,
-    pub vma: u64,
-    pub lma: u64,
-    pub end: u64,
-}
-impl Overlay {
-    pub fn continuation_lma(&self, address: u64, gnu_relocatable: bool) -> u64 {
-        if gnu_relocatable { address } else { self.lma }
-    }
 }
 /// Backend symbols follow their storage while a script's addresses converge.
 #[cold]

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-layout-script-defaults = { path = "../bald-layout-script-defaults" }
 bald-layout-script-phdr = { path = "../bald-layout-script-phdr" }
 bald-arithmetic = { path = "../bald-arithmetic" }

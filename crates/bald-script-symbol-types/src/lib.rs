@@ -10,6 +10,8 @@
 //! two such symbols or a number.
 
 mod condition;
+pub mod offsets;
+pub mod snapshots;
 mod visibility;
 
 use bald_elf_types::{STT_NOTYPE, STT_OBJECT};

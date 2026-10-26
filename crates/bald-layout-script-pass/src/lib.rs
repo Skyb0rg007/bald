@@ -7,6 +7,7 @@
 mod relro;
 
 use anyhow::{Context, Result};
+use bald_script_symbol_types::snapshots::SectionSnapshot;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf_types::SHF_ALLOC;
@@ -17,7 +18,7 @@ use bald_layout_script_phdr::{DeclaredPhdrInputs, apply_at_padding, declared_phd
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_state::{
     EmptySections, ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs,
-    ScriptSymbols, SectionSnapshot, refresh_common_symbols, refresh_objsyms,
+    ScriptSymbols, refresh_common_symbols, refresh_objsyms,
 };
 use bald_layout_script_types::{ScriptDot, ScriptItem, ScriptSecPlan};
 use bald_script_expr::AssignId;

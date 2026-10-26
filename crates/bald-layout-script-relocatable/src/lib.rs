@@ -8,15 +8,17 @@ use anyhow::Result;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_order::{anchors, fed_sections, order_keys};
-use bald_layout_script_state::{PassInputs, ScriptLayoutInputs, ScriptSymbols, SectionSnapshot};
+use bald_layout_script_state::{PassInputs, ScriptLayoutInputs, ScriptSymbols};
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
+use bald_script_symbol_types::snapshots::SectionSnapshot;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// What the script assigned: each symbol's address, and the section ld
 /// gives it.
 pub struct Symbols {
+    pub memory_cursor: u64,
     pub warnings: Vec<String>,
     pub values: FxHashMap<Vec<u8>, u64>,
     pub sections: FxHashMap<Vec<u8>, SymbolSection>,
@@ -240,6 +242,7 @@ pub fn assign_reusing(
                 bin.script_aux.set_order(Vec::new());
             }
             return Ok(Symbols {
+                memory_cursor: pass.replayed.empty.memory_cursor.unwrap_or(0),
                 warnings,
                 values,
                 sections: pass.symbol_sections,
@@ -247,6 +250,7 @@ pub fn assign_reusing(
             });
         }
         previous = Some(Symbols {
+            memory_cursor: pass.replayed.empty.memory_cursor.unwrap_or(0),
             warnings: Vec::new(),
             values: pass.symbols,
             sections: pass.symbol_sections,

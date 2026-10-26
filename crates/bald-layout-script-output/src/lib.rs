@@ -1,5 +1,6 @@
 //! Script-declared program headers and synthetic data writes.
 
+use bald_script_symbol_types::snapshots::Region;
 use std::cell::Cell;
 
 use anyhow::{Context, Result};
@@ -8,7 +9,7 @@ use rustc_hash::FxHashMap;
 use bald_elf_types::SHT_NOBITS;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{
-    EmptySections, LayoutEnv, ObjSym, Region, ScriptSymbols, evaluate_memory_regions,
+    EmptySections, LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions,
 };
 use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
 use bald_script_expr::DataCommandId;
@@ -340,7 +341,7 @@ pub fn place_absorbed(
 /// Advance ordinary/OVERLAY location counters after placing one section.
 #[inline]
 pub fn advance_dot(
-    overlay: &mut bald_layout_script_state::Overlay,
+    overlay: &mut bald_script_symbol_types::snapshots::Overlay,
     dot: &mut u64,
     overlay_group: Option<u32>,
     address: u64,

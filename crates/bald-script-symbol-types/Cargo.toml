@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-name = { path = "../bald-script-name" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-operators = { path = "../bald-script-operators" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }

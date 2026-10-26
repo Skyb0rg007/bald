@@ -4,10 +4,11 @@
 use crate::OwnerInputs;
 use anyhow::Result;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_script_state::{Region, ScriptSymbols};
+use bald_layout_script_state::ScriptSymbols;
 use bald_resolve_types::{CrossRefOwners, CrossRefTarget, Definition, Resolution, SCRIPT_ABSOLUTE};
 use bald_script_expr::{Env, SectionRef, eval::SymbolSection};
 use bald_script_sections::{Command, Sections};
+use bald_script_symbol_types::snapshots::Region;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 type Values = FxHashMap<Vec<u8>, (u64, SymbolSection)>;
