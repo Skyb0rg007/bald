@@ -84,6 +84,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub aux_hash: &'a mut u64,
     pub aux_files: &'a mut Vec<PathBuf>,
     pub targets: &'a mut Vec<String>,
+    pub format_events: &'a mut Vec<bald_script_types::OutputFormatEvent>,
     pub output_arch: &'a mut Option<String>,
     pub output: &'a mut Option<PathBuf>,
     pub startup: &'a mut Option<PathBuf>,
@@ -209,11 +210,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     if script.invalid_input_target {
         bail!("{path}: INPUT uses an unsupported TARGET");
     }
-    if let Some(name) = script
-        .invalid_target
-        .as_ref()
-        .or(script.invalid_output_format.as_ref())
-    {
+    if let Some(name) = script.invalid_target.as_ref() {
         bail!("{path}: unsupported script target `{name}`");
     }
     let mut includes = texts.take();
@@ -302,11 +299,18 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     if state.lld && script.output.is_some() {
         return Ok(ScriptInputs::WholeScript);
     }
-    Ok(match (has_sections, script.inputs.is_empty()) {
+    let inputs = match (has_sections, script.inputs.is_empty()) {
         (_, true) => ScriptInputs::None,
         (false, false) => ScriptInputs::WholeScript,
         (true, false) => ScriptInputs::Entries(script.inputs),
-    })
+    };
+    if !state.lld || !matches!(&inputs, ScriptInputs::WholeScript) {
+        for mut event in script.output_formats {
+            event.before_input += state.inputs.len();
+            state.format_events.push(event);
+        }
+    }
+    Ok(inputs)
 }
 
 /// Move each INSERT's commands into the SECTIONS of the script after
@@ -609,6 +613,7 @@ pub fn implicit_script_args<'arg>(
         return Ok(None);
     }
     let (mut common, mut elf) = (args.common.clone(), args.elf.clone());
+    bald_args_implicit_directives::prepare_formats(&mut elf, scripts);
     apply_implicit_scripts(&mut common, &mut elf, std::mem::take(scripts))?;
     Ok(Some((common, elf)))
 }

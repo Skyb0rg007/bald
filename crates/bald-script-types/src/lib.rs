@@ -23,17 +23,57 @@ pub struct NoCrossRefs {
 /// Callback used to load a file named by an `INCLUDE` command.
 pub type IncludeLoader<'a> = dyn Fn(&std::path::Path) -> bald_error::Result<Vec<u8>> + 'a;
 
+/// One parsed OUTPUT_FORMAT, retaining all alternatives and exact name bytes.
+#[derive(Debug, Clone)]
+pub struct OutputFormat {
+    pub names: Vec<bald_script_name::Name>,
+}
+impl OutputFormat {
+    pub fn uniform(&self) -> bool {
+        self.names.iter().all(|name| name == &self.names[0])
+    }
+    pub fn selected(&self, big: Option<bool>) -> &bald_script_name::Name {
+        &self.names[if self.names.len() == 3 {
+            match big {
+                Some(true) => 1,
+                Some(false) => 2,
+                None => 0,
+            }
+        } else {
+            0
+        }]
+    }
+    pub fn selected_text(&self, big: Option<bool>) -> bald_error::Result<&str> {
+        let bytes = self.selected(big).as_bytes();
+        std::str::from_utf8(bytes).map_err(|_| {
+            bald_error::categorize(
+                bald_error::ErrorKind::InvalidInvocation,
+                bald_error::invalid_invocation(format!(
+                    "unknown output format `{}`",
+                    bytes.escape_ascii()
+                )),
+            )
+        })
+    }
+}
+/// An explicit script's format at a boundary in the top-level input list.
+#[derive(Debug, Clone)]
+pub struct OutputFormatEvent {
+    pub before_input: usize,
+    pub format: OutputFormat,
+}
+
 /// A parsed linker script.
 #[derive(Debug, Default)]
 pub struct Script {
     /// `ENTRY(symbol)`.
     pub entry: Option<bald_script_name::Name>,
-    /// `OUTPUT_FORMAT(...)` and `OUTPUT_ARCH(...)`: target constraints the
-    /// eventual input architecture must satisfy. Keep every declaration — a
-    /// later included script cannot silently weaken an earlier constraint.
-    /// A three-name `OUTPUT_FORMAT(default, big, little)` is one entry,
-    /// "default,big,little"; the link picks by its endianness.
+    /// Legacy text view used during initial argument processing, including
+    /// Bald raw-image extensions. `output_formats` retains typed names and
+    /// actual encounter positions for first-declaration ELF semantics.
+    /// A three-name form is encoded here as "default,big,little".
     pub target_constraints: Vec<String>,
+    pub output_formats: Vec<OutputFormatEvent>,
     /// Final GNU OUTPUT_ARCH, separate from OUTPUT_FORMAT.
     pub output_arch: Option<String>,
     /// Unknown GNU TARGET name, diagnosed only for explicitly applied scripts.

@@ -9,10 +9,20 @@ pub fn apply(
     elf: &mut ElfArgs,
     script: &mut ImplicitScript,
 ) -> Result<()> {
-    if elf.linking.ld_lld {
-        elf.script
-            .script_targets
-            .append(&mut script.target_constraints);
+    if elf.linking.ld_lld
+        && elf.script.script_targets.is_empty()
+        && let Some((explicit, format)) = script.output_format.take()
+    {
+        let name = format
+            .selected_text(elf.optimization.big_endian)
+            .map_err(|error| error.into_anyhow())?;
+        // Existing Bald raw-format extensions were applied during argument parsing.
+        if !(explicit
+            && format.uniform()
+            && bald_args_elf_formats::RawFormat::from_name(name).is_some())
+        {
+            elf.script.script_targets.push(name.to_owned());
+        }
     }
     if let Some(output) = script.output.take()
         && elf.linking.ld_lld
@@ -61,4 +71,11 @@ pub fn apply(
         }
     }
     Ok(())
+}
+
+/// Explicit and positional format records are interleaved by input expansion.
+pub fn prepare_formats(elf: &mut ElfArgs, scripts: &[ImplicitScript]) {
+    if elf.linking.ld_lld && scripts.iter().any(|script| script.output_format.is_some()) {
+        elf.script.script_targets.clear();
+    }
 }

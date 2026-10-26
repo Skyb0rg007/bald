@@ -285,6 +285,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             aux_hash: &mut state.common.aux_hash,
             aux_files: &mut state.common.aux_files,
             targets: &mut state.script.script_targets,
+            format_events: &mut state.script.format_events,
             output_arch: &mut state.script.script_output_arch,
             output: &mut state.script.output_from_script,
             startup: &mut state.script.startup_file,

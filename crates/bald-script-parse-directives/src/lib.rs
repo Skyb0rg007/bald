@@ -38,33 +38,43 @@ pub fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()>
         names.push(format_name(parser)?);
         parser.expect(")")?;
     }
+    acc.script
+        .output_formats
+        .push(bald_script_types::OutputFormatEvent {
+            before_input: acc.script.inputs.len(),
+            format: bald_script_types::OutputFormat {
+                names: names.clone(),
+            },
+        });
     if names.len() != 3 || names.iter().all(|name| *name == names[0]) {
         names.truncate(1);
     }
-    if let Some(name) = names.iter().find(|name| name.contains(',')) {
+    if let Some(name) = names.iter().find(|name| name.as_bytes().contains(&b',')) {
         acc.script
             .invalid_output_format
-            .get_or_insert_with(|| name.clone());
-    } else {
-        acc.script.target_constraints.push(names.join(","));
+            .get_or_insert_with(|| name.to_string());
     }
+    acc.script.target_constraints.push(
+        names
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+    );
     Ok(())
 }
 
 // GNU's script-mode lexer retains commas inside unquoted names. Only a
 // separate comma token can delimit the three-name production.
-fn format_name(parser: &mut Parser<'_>) -> Result<String> {
+fn format_name(parser: &mut Parser<'_>) -> Result<bald_script_name::Name> {
     if parser.peek() == Some(b',') {
         return Err("OUTPUT_FORMAT: expected format name".into());
     }
     let name = if parser.st.lld {
-        parser.word()?
+        parser.word_bytes()?
     } else {
-        parser.section_name()?
+        parser.section_bytes()?
     };
-    if parser.st.lld && name.contains(',') {
-        return Err("OUTPUT_FORMAT: unknown output format name".into());
-    }
     Ok(name)
 }
 

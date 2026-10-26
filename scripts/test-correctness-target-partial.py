@@ -67,6 +67,10 @@ def main():
                 f'OUTPUT_FORMAT(elf{bits}-little)'.encode(),
                 f'OUTPUT_FORMAT({other_format})'.encode(),
                 f'OUTPUT_FORMAT({fmt}-junk)'.encode(),
+                f'OUTPUT_FORMAT({fmt} , {fmt} , {fmt})'.encode(),
+                f'OUTPUT_FORMAT(elf{bits}-little , elf{bits}-big , {fmt})'.encode(),
+                f'OUTPUT_FORMAT({fmt}) OUTPUT_FORMAT(elf{bits}-little)'.encode(),
+                f'OUTPUT_FORMAT(elf{bits}-little) OUTPUT_FORMAT({fmt})'.encode(),
                 f'OUTPUT_ARCH({architecture})'.encode(),
                 f'OUTPUT_ARCH({architecture}:intel)'.encode(),
                 f'OUTPUT_ARCH({foreign})'.encode(),
@@ -77,6 +81,8 @@ def main():
                 f'OUTPUT_ARCH({foreign}) OUTPUT_ARCH({architecture})'.encode(),
                 f'OUTPUT_ARCH({architecture}) OUTPUT_ARCH({foreign})'.encode(),
             ]
+            directives = [(directive, []) for directive in directives]
+            directives.append((f'OUTPUT_FORMAT(elf{bits}-little , elf{bits}-big , {fmt})'.encode(), ['-EL']))
             for mode, reference in references.items():
                 for partial in [False, True]:
                     layout = (b'SECTIONS { . = 0; .text : { *(.text) } }' if partial else
@@ -84,16 +90,16 @@ def main():
                     for route in ['explicit', 'include', 'positional']:
                         retained = work / 'retained'
                         retained.unlink(missing_ok=True)
-                        for directive in directives:
+                        for directive, format_flags in directives:
                             body = directive + b'\n' + layout
                             (work / 'body.ld').write_bytes(body)
                             script = b'INCLUDE body.ld' if route == 'include' else body
                             (work / 'layout.ld').write_bytes(script)
-                            options = ['-m', 'elf_i386' if bits == 32 else 'elf_x86_64']
+                            options = ['-m', 'elf_i386' if bits == 32 else 'elf_x86_64', *format_flags]
                             options += ['-r'] if partial else []
                             options += ['layout.ld'] if route == 'positional' else ['-T', 'layout.ld']
                             row = dict(bits=bits, mode=mode, partial=partial, route=route,
-                                       script_hex=script.hex(), body_hex=body.hex(), assembly=assembly,
+                                       script_hex=script.hex(), body_hex=body.hex(), assembly=assembly, format_flags=format_flags,
                                        unsupported_bfd_conversion=directive == f'OUTPUT_FORMAT({other_format})'.encode())
                             before = digest(retained) if retained.exists() else None
                             for label, tool in [('reference', reference), ('fresh', drivers[mode]),

@@ -11,7 +11,6 @@ use bald_layout_options::{
     DynamicOptions, ImageOptions, Options, ScriptOptions, SectionOptions, SymbolOptions,
     TargetOptions, Tuning,
 };
-use bald_script_targets::select_format as script_target;
 
 pub struct LinkOptionsInputs<'a> {
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
@@ -286,14 +285,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             arch,
         ));
     }
-    // Validate complete format identities, then apply the first declaration.
-    for (index, want) in args.elf.script.script_targets.iter().enumerate() {
-        let want = script_target(want, args.elf.optimization.big_endian);
+    // Events select the first declaration and its endian alternative before validation.
+    if let Some(want) = args.elf.script.script_targets.first() {
         let matches = bald_script_targets::format_matches(want, arch, args.elf.linking.ld_lld)
             .ok_or_else(|| {
                 bald_error::invalid_invocation(format!("unknown output format `{want}`"))
             })?;
-        if index == 0 && !matches {
+        if !matches {
             return Err(bald_error::invalid_invocation(format!(
                 "the linker script is written for {want}, but this link is {arch:?}"
             )));
@@ -726,7 +724,7 @@ fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::script_target;
+    use bald_script_targets::select_format as script_target;
 
     #[test]
     fn three_name_output_format_picks_by_endianness() {

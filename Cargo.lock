@@ -257,6 +257,7 @@ dependencies = [
  "bald-layout-control",
  "bald-script-name",
  "bald-script-sections",
+ "bald-script-types",
  "bald-symbol-pattern",
  "bald-version-script",
 ]
@@ -272,7 +273,9 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-elf",
+ "bald-args-elf-formats",
  "bald-input-script",
+ "bald-script-types",
  "bald-version-script",
 ]
 
@@ -536,6 +539,7 @@ dependencies = [
  "bald-layout-control",
  "bald-script-name",
  "bald-script-sections",
+ "bald-script-types",
  "bald-version-script",
 ]
 
@@ -2475,7 +2479,11 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-ar",
+ "bald-args",
  "bald-args-common",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-args-script",
  "bald-binary-read",
  "bald-dynamic",
  "bald-elf-abi",
@@ -2501,7 +2509,9 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-script-text",
+ "bald-script-types",
  "bytemuck",
+ "tempfile",
 ]
 
 [[package]]
@@ -11824,10 +11834,12 @@ version = "1.0.0"
 dependencies = [
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-name",
  "bald-script-operators",
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-targets",
+ "bald-script-types",
 ]
 
 [[package]]

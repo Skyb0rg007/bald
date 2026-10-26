@@ -15,7 +15,7 @@ use bald_script_types::{IncludeLoader, Script};
 #[derive(Default)]
 pub struct ImplicitScript {
     pub output: Option<std::path::PathBuf>,
-    pub target_constraints: Vec<String>,
+    pub output_format: Option<(bool, bald_script_types::OutputFormat)>,
     pub startup: Option<std::path::PathBuf>,
     pub version: Vec<Vec<u8>>,
     pub no_cross_refs: Vec<bald_script_types::NoCrossRefs>,
@@ -37,7 +37,7 @@ pub struct ImplicitScript {
 
 impl ImplicitScript {
     pub fn has_directives(&self) -> bool {
-        !self.target_constraints.is_empty()
+        self.output_format.is_some()
             || self.entry.is_some()
             || !self.externs.is_empty()
             || !self.assignments.is_empty()
@@ -118,7 +118,10 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
     };
     Ok(ImplicitScript {
         output: script.output.take(),
-        target_constraints: std::mem::take(&mut script.target_constraints),
+        output_format: script
+            .output_formats
+            .first()
+            .map(|event| (false, event.format.clone())),
         startup: script.startup.take(),
         version: std::mem::take(&mut script.version),
         no_cross_refs: std::mem::take(&mut script.no_cross_refs),
@@ -212,4 +215,35 @@ mod tests {
             assert!(parse(data, None).unwrap().is_none());
         }
     }
+}
+
+/// Replay already parsed target metadata without reopening an explicit script.
+pub fn push_format_events<I: Iterator<Item = bald_script_types::OutputFormatEvent>>(
+    events: &mut std::iter::Peekable<I>,
+    before_input: usize,
+    explicit: bool,
+    scripts: &mut Vec<ImplicitScript>,
+) {
+    while events
+        .peek()
+        .is_some_and(|event| event.before_input == before_input)
+    {
+        let event = events.next().unwrap();
+        scripts.push(ImplicitScript {
+            output_format: Some((explicit, event.format)),
+            ..Default::default()
+        });
+    }
+}
+
+/// The next output or format directive among a script's INPUT/GROUP entries.
+pub fn next_directive<I: Iterator<Item = bald_script_types::OutputFormatEvent>>(
+    events: &mut std::iter::Peekable<I>,
+    output: bool,
+    output_after: usize,
+) -> usize {
+    events
+        .peek()
+        .map_or(usize::MAX, |event| event.before_input)
+        .min(if output { output_after } else { usize::MAX })
 }

@@ -326,7 +326,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     ) {
         bald_script_sort_section::apply(sections, *order == SectionOrder::SortByAlignment);
     }
-    state.finish_output_format();
+    state.finish_output_format()?;
     // ld builds `.eh_frame_hdr` only when asked (gcc asks for dynamic
     // links), and a replacing script lays out what ld's would.
     if !state.elf_layout.eh_frame_hdr_explicit
@@ -651,6 +651,7 @@ fn build_elf_args(
     let ScriptState {
         script_sections,
         script_targets,
+        format_events,
         script_output_arch,
         startup_file,
         output_from_script: _,
@@ -835,6 +836,7 @@ fn build_elf_args(
             startup_declared: startup_file.is_some(),
             script_sections: script_sections.map(std::sync::Arc::new),
             script_targets,
+            format_events,
             script_output_arch,
             force_group_allocation,
             defsyms_only,

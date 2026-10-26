@@ -585,6 +585,7 @@ pub struct DiagnosticsState {
 pub struct ScriptState {
     pub script_sections: Option<bald_script_sections::Sections>,
     pub script_targets: Vec<String>,
+    pub format_events: Vec<bald_script_types::OutputFormatEvent>,
     pub script_output_arch: Option<String>,
     pub startup_file: Option<PathBuf>,
     pub output_from_script: Option<PathBuf>,
@@ -636,20 +637,40 @@ impl ParseState<'_> {
         }
     }
 
-    /// `OUTPUT_FORMAT(binary)` and the other raw formats choose the image
-    /// unless `--oformat` was given; they name no ELF target to check. A raw
-    /// image is not ELF, so ld makes its NOLOAD sections unallocated rather
-    /// than `.bss`-like (ldlang.c's noload_section): they take no addresses.
-    pub fn finish_output_format(&mut self) {
+    /// Apply raw-image mode and select GNU's first native ELF target constraint.
+    pub fn finish_output_format(&mut self) -> anyhow::Result<()> {
         use bald_args_elf_formats::RawFormat;
         let targets = &mut self.script.script_targets;
         let raw = targets.iter().find_map(|name| RawFormat::from_name(name));
         targets.retain(|name| RawFormat::from_name(name).is_none());
+        if !self.common.lld && !self.script.format_events.is_empty() {
+            let big = self.optimization.big_endian;
+            let first = self.script.format_events.iter().find(|event| {
+                !event.format.uniform()
+                    || event
+                        .format
+                        .selected_text(big)
+                        .ok()
+                        .and_then(RawFormat::from_name)
+                        .is_none()
+            });
+            *targets = match first {
+                Some(event) => vec![
+                    event
+                        .format
+                        .selected_text(big)
+                        .map_err(|error| error.into_anyhow())?
+                        .to_owned(),
+                ],
+                None => Vec::new(),
+            };
+        }
+
         if !self.optimization.oformat_explicit {
             self.optimization.oformat = raw;
         }
         if self.optimization.oformat.is_none() {
-            return;
+            return Ok(());
         }
         let sections = self.script.script_sections.iter_mut();
         for command in sections.flat_map(|sections| sections.commands.iter_mut()) {
@@ -660,6 +681,7 @@ impl ParseState<'_> {
                 output.nonalloc = true;
             }
         }
+        Ok(())
     }
 }
 

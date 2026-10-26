@@ -50,6 +50,7 @@ pub fn expand_inputs<'arg: 'link, 'link>(
         static_mode,
         false,
         Some(base),
+        &[],
     )
     .map(|expanded| expanded.units)
     .with_kind(ErrorKind::MalformedInput)
@@ -61,8 +62,16 @@ pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
-    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, None)
-        .with_kind(ErrorKind::MalformedInput)
+    expand_inputs_mode(
+        input_context,
+        inputs,
+        lib_dirs,
+        static_mode,
+        false,
+        None,
+        &[],
+    )
+    .with_kind(ErrorKind::MalformedInput)
 }
 /// Known-length expansion variant that also retains routing statistics.
 pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
@@ -71,8 +80,37 @@ pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
-    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, None)
-        .with_kind(ErrorKind::MalformedInput)
+    expand_inputs_mode(
+        input_context,
+        inputs,
+        lib_dirs,
+        static_mode,
+        true,
+        None,
+        &[],
+    )
+    .with_kind(ErrorKind::MalformedInput)
+}
+
+/// ELF's opt-in cold format records; ordinary expansion keeps the empty path.
+pub fn expand_inputs_with_format_events<'arg: 'link, 'link>(
+    input_context: &InputContext<'link>,
+    inputs: &[Input<'arg>],
+    lib_dirs: &[PathBuf],
+    static_mode: bool,
+    known_lengths: bool,
+    events: &[bald_script_types::OutputFormatEvent],
+) -> bald_error::Result<ExpandedInputs<'link>> {
+    expand_inputs_mode(
+        input_context,
+        inputs,
+        lib_dirs,
+        static_mode,
+        known_lengths,
+        None,
+        events,
+    )
+    .with_kind(ErrorKind::MalformedInput)
 }
 
 #[derive(Clone, Copy)]
@@ -146,10 +184,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     static_mode: bool,
     prefer_known_len: bool,
     after: Option<u32>,
+    format_events: &[bald_script_types::OutputFormatEvent],
 ) -> Result<ExpandedInputs<'link>> {
     let collect_stats = after.is_none();
     let mut ranks = bald_input_rank::scan_ranks(inputs, after.unwrap_or(0));
-    // Resolve and expand in parallel; report errors in command-line order.
 
     let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
     let context = ExpansionContext {
@@ -248,7 +286,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     let storage = input_context.storage();
     // Move later inputs past any ranks consumed by a script's entries.
     let mut renumber = bald_input_rank::Renumber::default();
-    for (g, slot) in groups.into_iter().zip(&mut ranks) {
+    let mut push = |g: Result<RawGroup<'link>>,
+                    slot: &mut u32,
+                    scripts: &mut Vec<ImplicitScript>|
+     -> Result<()> {
         let rank = *slot;
         *slot = u32::try_from(out.len()).context("too many expanded inputs")?;
         let g = g?;
@@ -258,7 +299,29 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             None => None,
         };
         g.context("too many inputs to order")?
-            .push_into(&mut out, &mut scripts);
+            .push_into(&mut out, scripts);
+        Ok(())
+    };
+    if format_events.is_empty() {
+        for (g, slot) in groups.into_iter().zip(&mut ranks) {
+            push(g, slot, &mut scripts)?;
+        }
+    } else {
+        let mut events = format_events.iter().cloned().peekable();
+        let mut groups = groups.into_iter().zip(&mut ranks).enumerate().peekable();
+        while let Some(before) = events.peek().map(|event| event.before_input) {
+            if before > inputs.len() {
+                bail!("script format event exceeds input list");
+            }
+            while groups.peek().is_some_and(|(index, _)| *index < before) {
+                let (_, (g, slot)) = groups.next().unwrap();
+                push(g, slot, &mut scripts)?;
+            }
+            bald_input_script::push_format_events(&mut events, before, true, &mut scripts);
+        }
+        for (_, (g, slot)) in groups {
+            push(g, slot, &mut scripts)?;
+        }
     }
     let removed = bald_input_dedup::repeated_members_positioned(&mut out, object_bytes, &mut ranks);
     Ok(ExpandedInputs {
@@ -672,6 +735,15 @@ fn expand_input_script<'link>(
     // directive separate from the script's already-applied layout options.
     let mut output = context.input.lld().then(|| script.output.take()).flatten();
     let output_after = script.output_after_inputs;
+    let input_count = script.inputs.len();
+    let formats = if context.input.lld() {
+        std::mem::take(&mut script.output_formats)
+    } else {
+        Vec::new()
+    };
+    let mut formats = formats.into_iter().peekable();
+    let mut next_directive =
+        bald_input_script::next_directive(&mut formats, output.is_some(), output_after);
     let mut scripts = if input.script_applied {
         Vec::new()
     } else {
@@ -703,8 +775,18 @@ fn expand_input_script<'link>(
     // INPUT entries take ranks in turn; a GROUP shares one rank.
     let mut last = 0;
     for (index, entry) in script.inputs.into_iter().enumerate() {
-        if index == output_after {
-            push_output_directive(&mut scripts, &mut output);
+        if index == next_directive {
+            if index == output_after {
+                push_output_directive(&mut scripts, &mut output);
+            }
+            bald_input_script::push_format_events(
+                &mut formats,
+                index,
+                input.script_applied,
+                &mut scripts,
+            );
+            next_directive =
+                bald_input_script::next_directive(&mut formats, output.is_some(), output_after);
         }
         let previous = std::mem::replace(&mut last, entry.group);
         if !grouped && (entry.group == 0 || entry.group != previous) {
@@ -770,6 +852,12 @@ fn expand_input_script<'link>(
         group.push_into(&mut units, &mut scripts);
     }
     push_output_directive(&mut scripts, &mut output);
+    bald_input_script::push_format_events(
+        &mut formats,
+        input_count,
+        input.script_applied,
+        &mut scripts,
+    );
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
 }
 
