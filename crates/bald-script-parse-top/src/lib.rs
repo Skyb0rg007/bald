@@ -639,6 +639,11 @@ impl<'a> TopParser for Parser<'a> {
                 _ => return Err(format!("unexpected `{w}` before the body of {}", sec.name).into()),
             };
             if stage <= header_stage {
+                if w == "ALIGN" && sec.align_with_input
+                    || w == "ALIGN_WITH_INPUT" && sec.align.is_some()
+                {
+                    return Err("ALIGN_WITH_INPUT and ALIGN(...) cannot be combined".into());
+                }
                 return Err(format!("repeated or misordered output-section option `{w}`").into());
             }
             header_stage = stage;
