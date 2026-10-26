@@ -44,6 +44,7 @@ pub(crate) fn permits(
     };
     if state.uuid != snapshot.uuid
         || PRODUCTION.incremental_patch_pays(data.len() as u64, state.object_bytes)
+        || bald_macho_incr_data::pays(data)
     {
         return true;
     }

@@ -28,6 +28,8 @@ pub enum Fixup {
 pub struct Relocated {
     /// Each placed atom's new bytes, by file offset.
     pub writes: Vec<(u64, Vec<u8>)>,
+    /// Raw inspected data, guarded again before publication.
+    pub borrowed: Vec<(u64, &'static [u8])>,
     /// The fixups in the changed objects' atoms, by address.
     pub fixups: Vec<(u64, Fixup)>,
     /// The changed objects' relocated `__eh_frame` atoms, by address.
@@ -38,6 +40,7 @@ pub fn relocate(
     mini: &Mini,
     image: &OutputImage,
     optimize_hints: bool,
+    borrowed_inputs: &[&'static [u8]],
 ) -> Result<Relocated, String> {
     let len = usize::try_from(image.file_len).map_err(|_| "the output is too large")?;
     let mut buffer = memmap2::MmapMut::map_anon(len).map_err(|error| error.to_string())?;
@@ -48,9 +51,22 @@ pub fn relocate(
         let section = &mini.out_secs[placement.out_sec.index()];
         (!section.zerofill).then(|| section.offset as usize + placement.offset as usize)
     };
+    let borrowed_atoms: FxHashMap<_, _> = mini
+        .placed
+        .iter()
+        .filter_map(|&(object, atom, _)| {
+            Some((
+                (object, atom),
+                crate::source::bytes(&mini.objects[object], atom, borrowed_inputs)?,
+            ))
+        })
+        .collect();
     // Atoms without relocations are copied here; the relocation pass copies
     // the others again before patching them.
     for &(object, atom, _) in &mini.placed {
+        if borrowed_atoms.contains_key(&(object, atom)) {
+            continue;
+        }
         if let Some(at) = file_offset(object, atom) {
             let objects = &mini.objects;
             let bytes = objects[object].section_bytes(&objects[object].sections[atom]);
@@ -106,8 +122,13 @@ pub fn relocate(
         ));
     }
     let mut frames = Vec::new();
+    let mut borrowed = Vec::new();
     for &(object, atom, state) in &mini.placed {
         if let Some(at) = file_offset(object, atom) {
+            if let Some(&bytes) = borrowed_atoms.get(&(object, atom)) {
+                borrowed.push((at as u64, bytes));
+                continue;
+            }
             let bytes = buffer[at..at + state.size as usize].to_vec();
             if mini.objects[object].sections[atom].sectname == "__eh_frame" {
                 frames.push((state.addr, bytes.clone()));
@@ -208,6 +229,7 @@ pub fn relocate(
     fixups.sort_unstable_by_key(|&(at, _)| at);
     Ok(Relocated {
         writes,
+        borrowed,
         fixups,
         frames,
     })

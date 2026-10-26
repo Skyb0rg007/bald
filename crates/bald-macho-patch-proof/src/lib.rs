@@ -22,6 +22,7 @@ pub struct Plan<'input> {
     pub writes: Vec<(usize, std::borrow::Cow<'input, [u8]>)>,
     pub uuid: [u8; 16],
     pub code_limit: usize,
+    pub zeros: Vec<(u64, u64)>,
     /// Incremental state also records names; byte-only callers cannot refresh those.
     pub renamed: bool,
 }
@@ -116,7 +117,11 @@ pub fn prove<'link>(
             }
         }
     }
-    let (writes, uuid) = pages
+    let image::Signed {
+        writes,
+        uuid,
+        zeros,
+    } = pages
         .sign(&image)
         .ok_or_else(|| String::from("the output's signature cannot be updated"))?;
     Ok(Plan {
@@ -125,6 +130,7 @@ pub fn prove<'link>(
         writes,
         uuid,
         code_limit: image.code_limit,
+        zeros,
         renamed: !renamed.is_empty() || !member_renames.is_empty(),
     })
 }

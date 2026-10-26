@@ -149,12 +149,17 @@ fn oversized_structural_growth_declines_before_patch_loading_but_small_growth_pa
     for size in [64 << 10, 17 << 20] {
         let t = Md::new();
         std::fs::create_dir(t.path("fresh")).unwrap();
+        let anchor = t.cc_for(
+            "arm64-apple-macos11",
+            "anchor.s",
+            ".text\n.globl _anchor\n_anchor: ret\n.subsections_via_symbols\n",
+        );
         let stage = |extra: usize, value: u8| {
             t.cc_for(
                 "arm64-apple-macos11",
                 "grow.s",
                 &format!(
-                    ".data\n.globl _payload\n_payload: .fill {},1,{value}\n.subsections_via_symbols\n",
+                    ".data\n.globl _payload\n_payload: .quad _anchor\n.fill {},1,{value}\n.subsections_via_symbols\n",
                     size + extra
                 ),
             )
@@ -176,6 +181,7 @@ fn oversized_structural_growth_declines_before_patch_loading_but_small_growth_pa
                     "-install_name",
                     "/grow",
                 ])
+                .arg(&anchor)
                 .arg(input)
                 .arg("-o")
                 .arg(t.path(if cold { "fresh/out" } else { "out" }))

@@ -24,3 +24,21 @@ pub fn changed_hash_slots(
     fresh.dedup();
     fresh
 }
+
+/// Whole signed pages known to contain zeros. These may remain holes when
+/// publishing to an empty inode; partial final pages are never included.
+pub fn zero_ranges(hashes: &[[u8; 32]], limit: u64) -> Vec<(u64, u64)> {
+    let zero = bald_sha256::sha256(&[0; PAGE as usize]);
+    let mut ranges: Vec<(u64, u64)> = Vec::new();
+    for (index, hash) in hashes.iter().take((limit / PAGE) as usize).enumerate() {
+        if *hash != zero {
+            continue;
+        }
+        let at = index as u64 * PAGE;
+        match ranges.last_mut() {
+            Some((_, end)) if *end == at => *end += PAGE,
+            _ => ranges.push((at, at + PAGE)),
+        }
+    }
+    ranges
+}
