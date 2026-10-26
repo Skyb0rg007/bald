@@ -79,6 +79,12 @@ def main():
             case(f'conditional-object-{label}', 'gnu', 'positional', name,
                  [f'PROVIDE({name} = 0x1234); alias = {name};'], object_definition=definition)
     for name in names:
+        case('conditional-ineligible-expression', 'gnu', 'positional', name,
+             [f'PROVIDE({name} = expression_not_defined); alias = {name};',
+              f'PROVIDE({name} = obj / 0); alias = {name};',
+              f'PROVIDE({name} = 1 / 0); alias = {name};',
+              f'PROVIDE({name} = 0x1234); alias = {name};'])
+    for name in names:
         case('conditional-unused', 'gnu', 'positional', name,
              [f'PROVIDE({name} = 0x1234); alias = DEFINED({name});',
               f'PROVIDE({name} = 0x5678); alias = DEFINED({name}) ? {name} : 0;',
