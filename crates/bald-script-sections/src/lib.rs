@@ -4,7 +4,6 @@ use bald_script_expr::{Assign, Expr};
 use bald_script_file_match::FilePattern;
 use bald_script_spec_index::{SpecAt, SpecIndex, name_bit, pattern_bits};
 use bald_symbol_pattern::Pattern;
-
 bald_id::define_u32_id! {
     /// Document-order identity of an input-section specification.
     pub struct InputSpecId;
@@ -235,8 +234,8 @@ pub struct OutputSection {
     pub noload: bool,
     /// `(READONLY)`: clear SHF_WRITE even for writable inputs.
     pub readonly: bool,
-    /// `(TYPE = ...)`: requested ELF output section type.
     pub sh_type: Option<u32>,
+    pub type_expression: Option<Box<Expr>>,
     /// INFO, COPY, DSECT and OVERLAY output sections are not allocated.
     pub nonalloc: bool,
     /// `> region`: the memory region the section's addresses come from.
@@ -358,20 +357,17 @@ fn command_bloom(cmd: &Command) -> u64 {
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
     pub lld: bool,
+    pub has_deferred_types: bool,
     pub commands: Vec<Command>,
-    /// Per-spec flags: KEEP, section order and file order.
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
     pub inserts: Vec<Insert>,
     regions: Vec<MemoryRegion>,
     /// REGION_ALIAS names share the same MEMORY cursor.
     aliases: Vec<(String, String)>,
-    /// Declared program headers, in script order.
     phdrs: Vec<PhdrDecl>,
-    /// `--orphan-handling=discard`.
     discard_orphans: bool,
     sane_expr: bool,
-    /// `-z common-page-size` for constants and data-segment expressions.
     common_page_size: u64,
     /// GNU ld's `-z norelro`: the DATA_SEGMENT commands make no RELRO region.
     pub norelro: bool,
@@ -461,7 +457,11 @@ impl Sections {
         let constrained = commands
             .iter()
             .any(|c| matches!(c, Command::Output(os) if os.only_if_write.is_some()));
+        let has_deferred_types = commands
+            .iter()
+            .any(|c| matches!(c, Command::Output(output) if output.type_expression.is_some()));
         Self {
+            has_deferred_types,
             commands,
             spec_flags,
             inserts,

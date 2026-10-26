@@ -1,4 +1,4 @@
-use bald_script_expr::{Assign, AssignId, ConstEnv, DataCommandId, Expr, eval};
+use bald_script_expr::{Assign, AssignId, DataCommandId, Expr};
 use bald_script_file_match::FilePattern;
 use bald_script_fold::fold_constants_for;
 use bald_script_operators::{BinOp, ConstantKind};
@@ -397,57 +397,18 @@ impl<'a> ExprParser for Parser<'a> {
     }
 
     fn fill_value(&mut self) -> Result<Fill> {
-        self.skip_ws();
-        let start = self.pos;
-        let mut open = 0;
-        while self.eat("(") || self.eat("+") {
-            open += usize::from(self.src[self.pos - 1] == b'(');
+        if let Some(fill) = bald_script_fill_eval::lexical(self)? {
+            return Ok(fill);
         }
-        let literal = self.pos;
-        let text = &self.src[literal..];
-        if text.starts_with(b"0x") || text.starts_with(b"0X") {
-            let digits = text[2..]
-                .iter()
-                .take_while(|b| b.is_ascii_hexdigit())
-                .count();
-            self.pos += 2 + digits;
-            let closed = (0..open).all(|_| self.eat(")"));
-            self.skip_ws();
-            let suffix = self
-                .src
-                .get(self.pos)
-                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
-            if !self.st.lld
-                && digits > 0
-                && closed
-                && self.peek_binop().is_none()
-                && self.peek() != Some(b'?')
-                && (!suffix || self.pos > literal + 2 + digits)
-            {
-                let hex = &self.src[literal + 2..literal + 2 + digits];
-                let mut bytes = Vec::with_capacity(digits.div_ceil(2));
-                let digit = |b: u8| (b as char).to_digit(16).unwrap() as u8;
-                if digits % 2 != 0 {
-                    bytes.push(digit(hex[0]));
-                }
-                bytes.extend(
-                    hex[digits % 2..]
-                        .as_chunks::<2>()
-                        .0
-                        .iter()
-                        .map(|pair| digit(pair[0]) * 16 + digit(pair[1])),
-                );
-                return Ok(Fill { bytes });
-            }
-        }
-        self.pos = start;
         let e = self.expr()?;
-        let value = eval(
-            &e,
-            &ConstEnv {
+        let value = bald_script_fill_eval::evaluate(
+            e,
+            &bald_script_fill_eval::FillEnv {
                 lld: self.st.lld,
-                max_page_size: 0x1000,
-                common_page_size: 0x1000,
+                pages: self.st.pages,
+                regions: &self.st.fill_regions,
+                aliases: &self.st.fill_aliases,
+                depth: std::cell::Cell::new(0),
             },
         )
         .map_err(|m| format!("fill value: {m}"))?;

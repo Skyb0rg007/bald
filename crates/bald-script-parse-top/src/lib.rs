@@ -554,12 +554,23 @@ impl<'a> TopParser for Parser<'a> {
                     } else {
                         self.pos = type_start;
                         let expression = self.expr()?;
+                        sec.type_expression = Some(Box::new(expression.clone()));
                         let value = bald_script_expr::eval(
                             &expression,
                             &bald_script_expr::ConstEnv {
                                 lld: self.st.lld,
-                                max_page_size: 0x1000,
-                                common_page_size: 0x1000,
+                                max_page_size: self
+                                    .st
+                                    .pages
+                                    .0
+                                    .unwrap_or(self.st.default_max_page_size.max(0x1000))
+                                    .max(self.st.pages.1.unwrap_or(0x1000)),
+                                common_page_size: self
+                                    .st
+                                    .pages
+                                    .1
+                                    .unwrap_or(0x1000)
+                                    .min(self.st.pages.0.unwrap_or(u64::MAX)),
                             },
                         )?;
                         u32::try_from(value).map_err(|_| "section TYPE exceeds u32")?
@@ -802,6 +813,9 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
             .aliases
             .get(region.name.as_str())
             .map_or(region.name.as_str(), |target| target.as_ref());
+        let mut snapshot = region.clone();
+        snapshot.name = target.to_owned();
+        parser.st.fill_regions.push(snapshot);
         match acc.regions.iter_mut().find(|r| r.name == target) {
             Some(earlier) => {
                 (acc.script.warnings)
@@ -883,7 +897,10 @@ fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     let target = parser.word()?;
     parser.expect(")")?;
     parser.eat(";");
-    acc.region_alias(alias, target)
+    acc.region_alias(alias.clone(), target)?;
+    let target = acc.aliases.get(alias.as_str()).unwrap().to_string();
+    parser.st.fill_aliases.push((alias, target));
+    Ok(())
 }
 
 fn parse_top_assignment(

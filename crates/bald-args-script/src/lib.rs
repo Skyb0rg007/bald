@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind, NamedFilePosition};
 use bald_args_defsym_order::append_assignments;
-use bald_args_values::{fnv1a, parse_remap_bytes};
+use bald_args_values::fnv1a;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -47,16 +47,9 @@ pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) ->
     file
 }
 
-/// ld.lld's reading of `--retain-symbols-file`: a version script exporting
-/// the listed names and localizing every other symbol.
 pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
-    let quoted = names
-        .iter()
-        .map(|n| format!("\"{}\";", String::from_utf8_lossy(n)));
-    format!("{{ global: {} local: *; }};", quoted.collect::<String>())
+    bald_args_script_files::retain_symbols_version_script(names)
 }
-
-/// Read LLD line-based symbol/section lists, or GNU retain-file tokens.
 pub fn read_symbol_list(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,
@@ -64,34 +57,8 @@ pub fn read_symbol_list(
     aux_hash: &mut u64,
     gnu_tokens: bool,
 ) -> Result<Vec<Vec<u8>>> {
-    aux_files.push(path.into());
-    let text =
-        std::fs::read(chroot(root, path)).with_context(|| format!("reading symbol list {path}"))?;
-    // The null-link fast path must relink when the content changes.
-    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&text);
-    let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
-    if gnu_tokens {
-        return Ok(text
-            .split(space)
-            .filter(|name| !name.is_empty())
-            .map(<[u8]>::to_vec)
-            .collect());
-    }
-    Ok(text
-        .split(|&b| b == b'\n')
-        .map(|line| {
-            line.iter()
-                .position(|b| !space(b))
-                .map_or(&line[..0], |start| {
-                    let end = line.iter().rposition(|b| !space(b)).unwrap();
-                    &line[start..=end]
-                })
-        })
-        .filter(|name| !name.is_empty() && !name.starts_with(b"#"))
-        .map(<[u8]>::to_vec)
-        .collect())
+    bald_args_script_files::read_symbol_list(aux_files, root, path, aux_hash, gnu_tokens)
 }
-
 pub fn read_remap_file(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,
@@ -99,27 +66,12 @@ pub fn read_remap_file(
     rules: &mut Vec<(Vec<u8>, PathBuf)>,
     aux_hash: &mut u64,
 ) -> Result<()> {
-    aux_files.push(path.into());
-    let text = std::fs::read(chroot(root, path)).with_context(|| format!("cannot read {path}"))?;
-    *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(&text);
-    for line in text.split(|b| *b == b'\n') {
-        // LLD trims ASCII separators and recognizes only whole-line comments.
-        // Hashes and Unicode whitespace within a rule are filename bytes.
-        let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
-        let start = line.iter().position(|b| !space(b)).unwrap_or(line.len());
-        let end = line
-            .iter()
-            .rposition(|b| !space(b))
-            .map_or(start, |i| i + 1);
-        let line = &line[start..end];
-        if !line.is_empty() && !line.starts_with(b"#") {
-            rules.push(parse_remap_bytes(line)?);
-        }
-    }
-    Ok(())
+    bald_args_script_files::read_remap_file(aux_files, root, path, rules, aux_hash)
 }
 
 pub struct LinkerScriptState<'a, 'arg> {
+    pub pages: (Option<u64>, Option<u64>),
+    pub default_max_page_size: u64,
     pub lld: bool,
     pub sections: &'a mut Option<bald_script_sections::Sections>,
     /// The INSERT scripts `sections` came from, which another joins.
@@ -248,9 +200,15 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         texts.borrow_mut().push(text.clone());
         Ok(text)
     };
-    let mut script =
-        bald_script::parse_linking_bytes_for(&text, Some(&load), state.linker_version, state.lld)
-            .with_context(|| format!("failed to parse linker script {path}"))?;
+    let mut script = bald_script::parse_linking_bytes_with_pages(
+        &text,
+        Some(&load),
+        state.linker_version,
+        state.lld,
+        state.pages,
+        state.default_max_page_size,
+    )
+    .with_context(|| format!("failed to parse linker script {path}"))?;
     if let Some(name) = &script.invalid_target {
         bail!("{path}: TARGET({name}): unsupported input format");
     }
@@ -280,11 +238,13 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         text = [earlier.text, vec![b'\n'], text].concat();
         includes = [earlier.includes, includes].concat();
         *replay.borrow_mut() = includes.clone().into_iter();
-        let joined = bald_script::parse_linking_bytes_for(
+        let joined = bald_script::parse_linking_bytes_with_pages(
             &text,
             Some(&load),
             state.linker_version,
             state.lld,
+            state.pages,
+            state.default_max_page_size,
         )
         .with_context(|| format!("failed to parse linker script {path}"))?;
         script.sections = joined.sections;

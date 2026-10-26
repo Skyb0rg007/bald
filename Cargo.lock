@@ -452,6 +452,7 @@ dependencies = [
  "bald-args-implicit-directives",
  "bald-args-script-aliases",
  "bald-args-startup",
+ "bald-args-script-files",
  "bald-args-state",
  "bald-args-values",
  "bald-chroot",
@@ -478,6 +479,15 @@ dependencies = [
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-args-script-files"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-values",
+ "bald-chroot",
 ]
 
 [[package]]
@@ -11433,6 +11443,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-fill-eval"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-script-decls",
+ "bald-script-expr",
+ "bald-script-operators",
+ "bald-script-parse-state",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-script-fold"
 version = "1.0.0"
 dependencies = [
@@ -11471,6 +11493,7 @@ dependencies = [
  "bald-error",
  "bald-input-origin",
  "bald-script-expr",
+ "bald-script-fill-eval",
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-parse-top",
@@ -11495,6 +11518,7 @@ version = "1.0.0"
 dependencies = [
  "bald-script-expr",
  "bald-script-file-match",
+ "bald-script-fill-eval",
  "bald-script-fold",
  "bald-script-number",
  "bald-script-operators",

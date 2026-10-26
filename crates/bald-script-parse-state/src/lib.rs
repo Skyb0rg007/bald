@@ -310,6 +310,12 @@ pub struct Parser<'a> {
 
 #[derive(Default)]
 pub struct State {
+    /// Page options in force when the script is read; unset fill constants are zero.
+    pub pages: (Option<u64>, Option<u64>),
+    /// Effective target default used by section TYPE, which evaluates after options.
+    pub default_max_page_size: u64,
+    pub fill_regions: Vec<MemoryRegion>,
+    pub fill_aliases: Vec<(String, String)>,
     pub lld: bool,
     /// Deferred scanner error, checked even when a caller reaches EOF.
     pub lex_error: Option<bald_error::Diagnostic>,

@@ -1,0 +1,171 @@
+use bald_script_parse::parse_linking_bytes_with_pages;
+use bald_script_sections::SecCommand;
+
+fn fill(
+    expression: &str,
+    lld: bool,
+    trailer: bool,
+    pages: (Option<u64>, Option<u64>),
+) -> Result<Vec<u8>, String> {
+    let body = if trailer {
+        format!(".probe : {{ BYTE(1) . += 8; }} = {expression}")
+    } else {
+        format!(".probe : {{ BYTE(1) FILL({expression}) . += 8; }}")
+    };
+    let text = format!("MEMORY {{ R : ORIGIN = 0x400000, LENGTH = 65536 }} SECTIONS {{ {body} }}");
+    let script = parse_linking_bytes_with_pages(text.as_bytes(), None, false, lld, pages, 4096)
+        .map_err(|e| e.to_string())?;
+    let sections = script.sections.unwrap();
+    let output = sections.output(b".probe").unwrap();
+    if trailer {
+        return Ok(output.fill.as_ref().unwrap().bytes.clone());
+    }
+    Ok(output
+        .body
+        .iter()
+        .find_map(|command| match command {
+            SecCommand::Fill(fill) => Some(fill.bytes.clone()),
+            _ => None,
+        })
+        .unwrap())
+}
+
+#[test]
+fn lexical_width_survives_absolute_wrappers() {
+    for trailer in [false, true] {
+        for (expression, bytes) in [
+            ("ABSOLUTE(0x1234)", vec![0x12, 0x34]),
+            (
+                "(ABSOLUTE((ABSOLUTE(0x0012345678))))",
+                vec![0, 0x12, 0x34, 0x56, 0x78],
+            ),
+        ] {
+            assert_eq!(
+                fill(expression, false, trailer, (None, None)).unwrap(),
+                bytes
+            );
+        }
+        assert_eq!(
+            fill("ABSOLUTE(0x1234)", true, trailer, (None, None)).unwrap(),
+            [0, 0, 0x12, 0x34]
+        );
+        assert_eq!(
+            fill("ABSOLUTE(0x1234) + 0", false, trailer, (None, None)).unwrap(),
+            [0, 0, 0x12, 0x34]
+        );
+    }
+}
+
+#[test]
+fn fill_frontend_context_is_distinct_from_layout() {
+    for trailer in [false, true] {
+        for expression in [
+            "SIZEOF(.probe)",
+            "SIZEOF(.absent)",
+            "ALIGNOF(.probe)",
+            "SIZEOF_HEADERS + 7",
+            "ALIGN(16)",
+        ] {
+            assert!(
+                fill(expression, false, trailer, (None, None)).is_err(),
+                "{expression}"
+            );
+        }
+        for (expression, value) in [
+            ("ALIGN(17,16)", 17),
+            ("ALIGN(16)", 0),
+            ("ADDR(.absent)", 0),
+            ("ALIGNOF(.absent)", 1),
+        ] {
+            assert_eq!(
+                fill(expression, true, trailer, (None, None)).unwrap(),
+                u32::to_be_bytes(value)
+            );
+        }
+        assert_eq!(
+            fill("ORIGIN(R)", false, trailer, (None, None)).unwrap(),
+            [0; 4]
+        );
+        assert_eq!(
+            fill("LENGTH(R)", false, trailer, (None, None)).unwrap(),
+            [255; 4]
+        );
+        assert_eq!(
+            fill("ORIGIN(R)", true, trailer, (None, None)).unwrap(),
+            [0, 0x40, 0, 0]
+        );
+        assert_eq!(
+            fill("LENGTH(R)", true, trailer, (None, None)).unwrap(),
+            [0, 1, 0, 0]
+        );
+        assert!(fill("ORIGIN(unknown)", true, trailer, (None, None)).is_err());
+    }
+}
+
+#[test]
+fn page_constants_use_consumer_phase() {
+    for trailer in [false, true] {
+        assert_eq!(
+            fill("CONSTANT(MAXPAGESIZE)", false, trailer, (None, None)).unwrap(),
+            [0; 4]
+        );
+        assert_eq!(
+            fill("CONSTANT(MAXPAGESIZE)", false, trailer, (Some(8192), None)).unwrap(),
+            [0, 0, 32, 0]
+        );
+        assert_eq!(
+            fill(
+                "CONSTANT(COMMONPAGESIZE)",
+                false,
+                trailer,
+                (None, Some(8192))
+            )
+            .unwrap(),
+            [0, 0, 32, 0]
+        );
+        assert_eq!(
+            fill("CONSTANT(MAXPAGESIZE)", true, trailer, (Some(8192), None)).unwrap(),
+            [0; 4]
+        );
+        assert!(
+            fill(
+                "CONSTANT(COMMONPAGESIZE)",
+                true,
+                trailer,
+                (None, Some(8192))
+            )
+            .is_err()
+        );
+    }
+    for pages in [(None, None), (Some(65536), None), (None, Some(8192))] {
+        let script = parse_linking_bytes_with_pages(
+            b"SECTIONS { .custom (TYPE = 0x70000000 + CONSTANT(MAXPAGESIZE)) : { BYTE(1) } }",
+            None,
+            false,
+            false,
+            pages,
+            4096,
+        )
+        .unwrap();
+        assert_eq!(
+            script.sections.unwrap().output(b".custom").unwrap().sh_type,
+            Some(0x70000000 + pages.0.unwrap_or(4096).max(pages.1.unwrap_or(4096)) as u32)
+        );
+    }
+}
+
+#[test]
+fn section_type_can_be_resolved_after_target_and_options() {
+    let script = parse_linking_bytes_with_pages(b"SECTIONS { .custom (TYPE = 0x70000000 + CONSTANT(MAXPAGESIZE) + CONSTANT(COMMONPAGESIZE)) : { BYTE(1) } }", None, false, false, (None,None), 4096).unwrap();
+    let mut sections = script.sections.unwrap();
+    bald_script_fill_eval::resolve_types(&mut sections, 65536, 8192).unwrap();
+    assert_eq!(
+        sections.output(b".custom").unwrap().sh_type,
+        Some(0x70012000)
+    );
+    bald_script_fill_eval::resolve_types(&mut sections, 4096, 4096).unwrap();
+    assert_eq!(
+        sections.output(b".custom").unwrap().sh_type,
+        Some(0x70002000)
+    );
+}

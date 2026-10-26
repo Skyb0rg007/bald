@@ -1,0 +1,262 @@
+//! The expression environment available while a fill is parsed.
+use bald_script_decls::MemoryRegion;
+use bald_script_expr::{Env, Expr};
+use bald_script_operators::{BinOp, ConstantKind};
+use std::cell::Cell;
+
+pub struct FillEnv<'a> {
+    pub lld: bool,
+    pub pages: (Option<u64>, Option<u64>),
+    pub regions: &'a [MemoryRegion],
+    pub aliases: &'a [(String, String)],
+    pub depth: Cell<usize>,
+}
+impl FillEnv<'_> {
+    fn region(&self, name: &str, origin: bool) -> Option<u64> {
+        if !self.lld {
+            return Some(if origin { 0 } else { u64::MAX });
+        }
+        let name = self
+            .aliases
+            .iter()
+            .find(|(alias, _)| alias == name)
+            .map_or(name, |(_, target)| target.as_str());
+        let region = self
+            .regions
+            .iter()
+            .rev()
+            .find(|region| region.name == name)?;
+        let depth = self.depth.get();
+        if depth >= 256 {
+            return None;
+        }
+        self.depth.set(depth + 1);
+        let value = bald_script_expr::eval(
+            if origin {
+                &region.origin
+            } else {
+                &region.length
+            },
+            self,
+        )
+        .ok();
+        self.depth.set(depth);
+        value
+    }
+}
+impl Env for FillEnv<'_> {
+    fn lld(&self) -> bool {
+        self.lld
+    }
+    fn dot(&self) -> u64 {
+        0
+    }
+    fn symbol(&self, _: &str) -> Option<u64> {
+        None
+    }
+    fn section(&self, _: &str) -> Option<(u64, u64)> {
+        Some((0, 0))
+    }
+    fn headers_size(&self) -> u64 {
+        0
+    }
+    fn section_align(&self, _: &str) -> Option<u64> {
+        Some(1)
+    }
+    fn region_origin(&self, name: &str) -> Option<u64> {
+        self.region(name, true)
+    }
+    fn region_length(&self, name: &str) -> Option<u64> {
+        self.region(name, false)
+    }
+    fn max_page_size(&self) -> u64 {
+        if self.lld {
+            0
+        } else {
+            self.pages.0.unwrap_or(0)
+        }
+    }
+    fn common_page_size(&self) -> u64 {
+        self.pages.1.unwrap_or(0)
+    }
+}
+
+/// Rewrite only parse-stage consumers; layout expressions keep their usual rules.
+pub fn evaluate(mut expression: Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<u64> {
+    prepare(&mut expression, env)?;
+    bald_script_expr::eval(&expression, env).map_err(|error| error.to_string().into())
+}
+fn prepare(e: &mut Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<()> {
+    let lld = env.lld;
+    match e {
+        Expr::Constant(ConstantKind::CommonPageSize) if lld => {
+            return Err("unable to calculate page size".into());
+        }
+        Expr::SizeOf(_)
+        | Expr::AlignOf(_)
+        | Expr::Addr(_)
+        | Expr::LoadAddr(_)
+        | Expr::SizeOfHeaders
+            if !lld =>
+        {
+            return Err("nonconstant expression for fill value".into());
+        }
+        Expr::Dot if lld => return Err("unable to get location counter value".into()),
+        Expr::Align(None, _) if !lld => return Err("nonconstant expression for fill value".into()),
+        Expr::Align(Some(first), second) => {
+            prepare(first, env)?;
+            prepare(second, env)?;
+            if lld {
+                *e = *first.clone();
+            }
+        }
+        Expr::Align(None, a) => {
+            prepare(a, env)?;
+            *e = Expr::Num(0);
+        }
+        Expr::Neg(a)
+        | Expr::Not(a)
+        | Expr::LogicalNot(a)
+        | Expr::Log2Ceil(a)
+        | Expr::Absolute(a)
+        | Expr::DataSegmentEnd(a)
+        | Expr::SegmentStart(_, a)
+        | Expr::Assert(a, _) => prepare(a, env)?,
+        Expr::Bin(op @ (BinOp::AndAnd | BinOp::OrOr), a, b) if lld => {
+            prepare(a, env)?;
+            let value = bald_script_expr::eval(a, env).map_err(|error| error.to_string())?;
+            if (*op == BinOp::AndAnd && value == 0) || (*op == BinOp::OrOr && value != 0) {
+                *e = Expr::Num(u64::from(value != 0));
+            } else {
+                prepare(b, env)?;
+            }
+        }
+        Expr::Bin(_, a, b)
+        | Expr::Max(a, b)
+        | Expr::Min(a, b)
+        | Expr::DataSegmentAlign(a, b)
+        | Expr::DataSegmentRelroEnd(a, b) => {
+            prepare(a, env)?;
+            prepare(b, env)?;
+        }
+        Expr::Cond(c, a, b) => {
+            prepare(c, env)?;
+            let selected =
+                if bald_script_expr::eval(c, env).map_err(|error| error.to_string())? != 0 {
+                    a
+                } else {
+                    b
+                };
+            prepare(selected, env)?;
+            *e = *selected.clone();
+        }
+        Expr::Chain(first, rest) => {
+            prepare(first, env)?;
+            for (_, child) in rest {
+                prepare(child, env)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// GNU retains the written hexadecimal byte width through parentheses,
+/// unary plus and ABSOLUTE, unless an operator makes it a numeric value.
+pub fn lexical(
+    parser: &mut bald_script_parse_state::Parser<'_>,
+) -> bald_script_parse_state::Result<Option<bald_script_sections::Fill>> {
+    parser.skip_ws();
+    let start = parser.pos;
+    let mut open = 0;
+    loop {
+        if parser.eat("(") {
+            open += 1;
+        } else if parser.eat("+") {
+        } else if !parser.st.lld && parser.eat("ABSOLUTE") {
+            parser.expect("(")?;
+            open += 1;
+        } else {
+            break;
+        }
+    }
+    let literal = parser.pos;
+    let text = &parser.src[literal..];
+    if text.starts_with(b"0x") || text.starts_with(b"0X") {
+        let digits = text[2..]
+            .iter()
+            .take_while(|b| b.is_ascii_hexdigit())
+            .count();
+        parser.pos += 2 + digits;
+        let closed = (0..open).all(|_| parser.eat(")"));
+        parser.skip_ws();
+        let suffix = parser
+            .src
+            .get(parser.pos)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+        if !parser.st.lld
+            && digits > 0
+            && closed
+            && !parser.src.get(parser.pos).is_some_and(|b| {
+                matches!(
+                    b,
+                    b'+' | b'-'
+                        | b'*'
+                        | b'/'
+                        | b'%'
+                        | b'<'
+                        | b'>'
+                        | b'&'
+                        | b'|'
+                        | b'^'
+                        | b'='
+                        | b'!'
+                )
+            })
+            && parser.peek() != Some(b'?')
+            && (!suffix || parser.pos > literal + 2 + digits)
+        {
+            let hex = &parser.src[literal + 2..literal + 2 + digits];
+            let mut bytes = Vec::with_capacity(digits.div_ceil(2));
+            let digit = |b: u8| (b as char).to_digit(16).unwrap() as u8;
+            if digits % 2 != 0 {
+                bytes.push(digit(hex[0]));
+            }
+            bytes.extend(
+                hex[digits % 2..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| digit(pair[0]) * 16 + digit(pair[1])),
+            );
+            return Ok(Some(bald_script_sections::Fill { bytes }));
+        }
+    }
+    parser.pos = start;
+    Ok(None)
+}
+
+/// Re-evaluate GNU TYPE after the effective target and all page options are known.
+/// Callers pass the same normalized page sizes used by layout. Fills deliberately
+/// retain the values seen at their earlier parser phase.
+pub fn resolve_types(
+    sections: &mut bald_script_sections::Sections,
+    max_page_size: u64,
+    common_page_size: u64,
+) -> bald_script_parse_state::Result<()> {
+    let env = bald_script_expr::ConstEnv {
+        lld: sections.lld,
+        max_page_size,
+        common_page_size,
+    };
+    for command in &mut sections.commands {
+        if let bald_script_sections::Command::Output(output) = command
+            && let Some(expression) = output.type_expression.as_deref()
+        {
+            let value =
+                bald_script_expr::eval(expression, &env).map_err(|error| error.to_string())?;
+            output.sh_type = Some(u32::try_from(value).map_err(|_| "section TYPE exceeds u32")?);
+        }
+    }
+    Ok(())
+}
