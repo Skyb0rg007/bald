@@ -510,7 +510,7 @@ pub fn check_no_cross_refs<'link, 'names>(
                     let target_section = match mapped_global(file_globals, obj.first_global, si) {
                         Some(g) => match resolution.globals[g.index()].def {
                             Definition::Section(r) => target(r.file.index(), r.sym.index()),
-                            Definition::LinkerDefined => resolution
+                            Definition::LinkerDefined | Definition::Common { .. } => resolution
                                 .crossref_sections
                                 .as_deref()
                                 .and_then(|sections| sections.get(&g))

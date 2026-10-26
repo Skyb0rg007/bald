@@ -72,7 +72,45 @@ obj: .long 7
                         flags = ['-r', *flags]
                     gate.link('crossref-ownership', mode, directory, edit,
                               flags, inspect, execute)
+    audit_allocations(gate, args)
     gate.finish()
+
+
+def audit_allocations(gate, args):
+    """COMMON allocations and generated boundaries, with exact override controls."""
+    code = (b'.text\n.globl _start\n_start: mov $7,%ebx\nmov $1,%eax\nint $0x80\n'
+            if args.elf32 else b'.text\n.globl _start\n_start: mov $7,%edi\nmov $60,%eax\nsyscall\n')
+    pointer = b'.long ' if args.elf32 else b'.quad '
+    cases = [('common', b'target', b'.comm target,4,4\n', '.bss', '*(COMMON)', '')]
+    for marker in ['__start_data', '__stop_data']:
+        for label, override, data in [
+            ('generated', '', b'.section data,"aw"\n.long 7\n'),
+            ('script-absolute', f'{marker} = ABSOLUTE(ADDR(data));', b'.section data,"aw"\n.long 7\n'),
+            ('object', '', f'.section data,"aw"\n.globl {marker}\n{marker}: .long 7\n'.encode()),
+        ]:
+            cases.append((marker + '-' + label, marker.encode(), data, 'data', '*(data)', override))
+    for mode in ['gnu', 'lld']:
+        for route in ['direct', 'include', 'positional']:
+            for name, symbol, body, section, inputs, override in cases:
+                directory = gate.directory(f'allocation-{mode}-{route}-{name}', code + pointer + symbol + b'\n' + body)
+                if args.elf32:
+                    gate_module.checked([gate.assembler, '-m32', '-c', directory / 'input.s', '-o', directory / 'input.o'])
+                for edit, rule in enumerate(['', f'NOCROSSREFS(.text {section})',
+                        f'NOCROSSREFS_TO({section} .text)', f'NOCROSSREFS_TO(.text {section})', '']):
+                    script = directory / 'script.ld'
+                    script.write_text(f'{rule}\nENTRY(_start) SECTIONS {{ .text 0x400000 : {{ *(.text) }} '
+                                      f'{section} ALIGN(0x1000) : {{ {inputs} }} {override} }}\n')
+                    flags = [script] if route == 'positional' else ['-T', script]
+                    if route == 'include':
+                        wrapper = directory / 'include.ld'
+                        wrapper.write_text(f'INCLUDE {script}\n')
+                        flags = ['-T', wrapper]
+                    if args.elf32:
+                        flags = ['-m', 'elf_i386', *flags]
+                    if args.relocatable:
+                        flags = ['-r', *flags]
+                    gate.link('allocation-ownership', mode, directory, edit, flags,
+                              metadata, None if args.elf32 or args.relocatable else native)
 
 
 def metadata(image):

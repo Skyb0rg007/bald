@@ -306,6 +306,7 @@ pub fn assign_addresses<'link>(
         bulk_copy_records(&mut global_records, resolution, &resolve_context, copies);
     }
     drop(resolve_context);
+    resolution.crossref_sections = None;
     // Cross-reference ownership and dynamic symbol ownership share evaluator
     // provenance. LLD deliberately exempts dot-derived assignments from
     // NOCROSSREFS, even though their emitted symbols are section-relative.
@@ -355,6 +356,55 @@ pub fn assign_addresses<'link>(
         let exported = layout.synthetic.dyn_info.is_some().then(|| indices(true));
         resolution.crossref_sections = crossrefs.filter(|map| !map.is_empty()).map(Box::new);
         resolution.script_sections = exported.filter(|map| !map.is_empty()).map(Box::new);
+    }
+
+    if options.sections.no_cross_refs {
+        let mut owners = resolution.crossref_sections.take().unwrap_or_default();
+        // COMMON has a real allocation owner, including TLS COMMON. A boundary
+        // marker belongs to the output section whose exact name requested it.
+        for &(global, _) in &symbols.common_offsets {
+            let section =
+                if resolution.globals[global.index()].tls & bald_resolve_types::TLS_COMMON != 0 {
+                    symbols.tls_common_sec
+                } else {
+                    symbols.common_sec
+                };
+            if let Some(section) = section {
+                owners.insert(global, section.index() as u32);
+            }
+        }
+        for (index, global) in resolution.globals.iter().enumerate() {
+            if !matches!(global.def, Definition::LinkerDefined)
+                || symbols.script_syms.contains_key(global.name)
+            {
+                continue;
+            }
+            let name = global
+                .name
+                .strip_prefix(b"__start_")
+                .or_else(|| global.name.strip_prefix(b"__stop_"));
+            if let Some(section) = name.and_then(|name| symbols.by_name.get(name)) {
+                owners.insert(
+                    bald_input_types::GlobalId::from_usize_unchecked(index),
+                    section.index() as u32,
+                );
+            }
+        }
+        // Command-line aliases are already ordered target before user.
+        for &(alias, target) in &resolution.linker_aliases {
+            if symbols.script_syms.contains_key(alias) {
+                continue;
+            }
+            if let Some(section) = resolution
+                .lookup_idx(target)
+                .and_then(|target| owners.get(&target))
+                .copied()
+                && let Some(alias) = resolution.lookup_idx(alias)
+            {
+                owners.insert(alias, section);
+            }
+        }
+        resolution.crossref_sections = (!owners.is_empty()).then_some(owners);
     }
 
     if let Some(copies) = bulk_copies {
