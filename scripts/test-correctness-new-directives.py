@@ -65,12 +65,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', type=Path)
     parser.add_argument('--source', default='unspecified')
+    parser.add_argument('--serial', action='store_true', help='Use candidate --no-fork --threads=1 and LLD --threads=1')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     candidate = args.candidate.resolve()
     references = {'gnu': Path('/usr/bin/ld'), 'lld': Path(reference_lld('ld.lld'))}
     report = {'source': args.source, 'candidate': str(candidate),
-              'candidate_sha256': digest(candidate), 'rows': [],
+              'candidate_sha256': digest(candidate), 'serial': args.serial, 'rows': [],
               'references': {mode: {'path': str(path), 'sha256': digest(path),
                                    'version': subprocess.run([path, '--version'], capture_output=True,
                                                              text=True).stdout.splitlines()[0]}
@@ -111,10 +112,12 @@ def main():
             row = {'family': family, 'label': label, 'mode': mode, 'route': route,
                    'directive_hex': directive.hex(), 'script_hex': (text + b'\n' + suffix).hex()}
             fresh_image = None
+            candidate_flags = ['--no-fork', '--threads=1'] if args.serial else []
+            reference_flags = ['--threads=1'] if args.serial and mode == 'lld' else []
             for name, linker in [('reference', references[mode]), ('candidate', drivers[mode])]:
                 image = cwd / (name + '-out')
                 image.unlink(missing_ok=True)
-                record = run([linker, entry, *flags, *script_args, *inputs, '-o', image], cwd)
+                record = run([linker, *(candidate_flags if name == 'candidate' else reference_flags), entry, *flags, *script_args, *inputs, '-o', image], cwd)
                 record['published'] = image.exists()
                 if record['status'] == 0:
                     record['native_exit'] = run([image], cwd)['status']
@@ -140,7 +143,7 @@ def main():
                         assert row['candidate']['root_extracted'] == wanted, row
             retained_image = cwd / (family + '-retained')
             before = retained_image.read_bytes() if retained_image.exists() else None
-            retained = run([drivers[mode], entry, *flags, *script_args, *inputs, '-o', retained_image], cwd, None)
+            retained = run([drivers[mode], *candidate_flags, entry, *flags, *script_args, *inputs, '-o', retained_image], cwd, None)
             assert (retained['status'] == 0) == (row['candidate']['status'] == 0), row | {'retained': retained}
             if retained['status'] == 0:
                 assert retained_image.read_bytes() == fresh_image, row
@@ -257,7 +260,7 @@ def main():
             elif kind == 'archive':
                 assert run(['ar', 'rcs', keyword, provider], cwd)['status'] == 0
             else:
-                assert run([references['lld'], '-shared', '-soname', 'libkeyword.so', provider, '-o', keyword], cwd)['status'] == 0
+                assert run([references['lld'], *(['--threads=1'] if args.serial else []), '-shared', '-soname', 'libkeyword.so', provider, '-o', keyword], cwd)['status'] == 0
                 (cwd / 'libkeyword.so').symlink_to(keyword.name)
             flags = ['--dynamic-linker', '/lib64/ld-linux-x86-64.so.2', '-rpath', cwd] if kind == 'dso' else []
             suffix = b'SECTIONS { } INSERT AFTER .text;' if kind == 'dso' else LAYOUT
@@ -280,7 +283,7 @@ def main():
                 elif kind == 'archive':
                     assert run(['ar', 'rcs', keyword, provider], cwd)['status'] == 0
                 else:
-                    assert run([references['lld'], '-shared', '-soname', 'libkeyword.so', provider, '-o', keyword], cwd)['status'] == 0
+                    assert run([references['lld'], *(['--threads=1'] if args.serial else []), '-shared', '-soname', 'libkeyword.so', provider, '-o', keyword], cwd)['status'] == 0
                 for mode, route in modes_routes:
                     pair('keyword-filename-' + kind, f'provider-edit-{value}', b'INPUT("AS_NEEDED")',
                          mode, route, entry=caller, cwd=cwd, suffix=suffix, flags=flags, accepted=True)

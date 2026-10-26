@@ -58,6 +58,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bald', type=Path)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--source', help='Source commit used to build the frozen candidate')
     args = parser.parse_args()
     binary = args.bald.resolve()
     refs = {'gnu': Path('/usr/bin/ld'), 'lld': Path(reference_lld('ld.lld'))}
@@ -139,7 +140,7 @@ def main():
                             if family == 'flags' and mode == 'gnu' and 'unrecognized INPUT_SECTION_FLAG' in ref['stderr']:
                                 row['matches'] &= all('unrecognized INPUT_SECTION_FLAG' in record['stderr'] for record in [fresh, retained])
                             rows.append(row)
-    report = {'source': run(['git', 'rev-parse', 'HEAD'])['stdout'].strip(), 'binary_sha256': digest(binary),
+    report = {'source': args.source or run(['git', 'rev-parse', 'HEAD'])['stdout'].strip(), 'binary_sha256': digest(binary),
               'cases': len(rows), 'links': len(rows) * 3, 'mismatches': sum(not row['matches'] for row in rows), 'rows': rows}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + '\n')

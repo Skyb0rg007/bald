@@ -207,3 +207,44 @@ fn unused_gnu_load_starts_after_the_program_header_table() {
         (176, 0, 0)
     );
 }
+
+#[test]
+fn default_prefix_joins_later_load_tags_only_when_they_are_referenced() {
+    for extra in [false, true] {
+        let text = format!(
+            "PHDRS {{ text PT_LOAD FLAGS(5); other PT_LOAD FLAGS(7); }} SECTIONS {{ .text : {{ }} :text {} }}",
+            if extra {
+                ".extra 0x601000 : { BYTE(31) } :other"
+            } else {
+                ""
+            },
+        );
+        let mut sections = bald_script_parse::parse(&text).unwrap().sections.unwrap();
+        sections.default_precedes = true;
+        let mut prefix = output(4096);
+        prefix.addr = 0x401000;
+        prefix.lma = prefix.addr;
+        prefix.script_command = None;
+        let mut outputs = vec![prefix];
+        if extra {
+            let mut appended = output(8192);
+            appended.name = b".extra".to_vec().into_boxed_slice();
+            appended.size = 1;
+            appended.addr = 0x601000;
+            appended.lma = appended.addr;
+            appended.script_command = std::num::NonZeroU32::new(2);
+            outputs.push(appended);
+        }
+        let order: Vec<_> = (0..outputs.len())
+            .map(OutputSectionId::from_usize_unchecked)
+            .collect();
+        assert_eq!(
+            phdr_members(&sections, &outputs, &order).unwrap(),
+            if extra {
+                vec![vec![0], vec![0, 1]]
+            } else {
+                vec![vec![0], vec![]]
+            }
+        );
+    }
+}
