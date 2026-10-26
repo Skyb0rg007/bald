@@ -267,7 +267,7 @@ pub fn build(
     }
     // Large native members can retain the original mapping. Small archives
     // keep their existing owned route; conversions append lazily to a copy.
-    let (owned, shared) = if data.len() > 4 << 20 {
+    let (owned, shared) = if data.len() > bald_input_patch_bytes::MAP_ABOVE_BYTES {
         (None, Some(Arc::new(data)))
     } else {
         (Some(data), None)

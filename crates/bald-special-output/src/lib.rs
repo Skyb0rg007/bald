@@ -191,6 +191,20 @@ impl OutputFile {
             && self.is(input)
     }
 
+    /// The same-output test when the caller already has a path identity.
+    pub fn is_metadata(&self, input: &Path, metadata: &std::fs::Metadata) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            (metadata.dev(), metadata.ino()) == self.identity && self.is(input)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            self.is_named_like(input)
+        }
+    }
+
     /// Whether the open `file`, the input found at `input`, is this output
     /// file. Its identity rules out every other file without a path lookup
     /// (`metadata` when the caller has it, else one `fstat`); the real path
@@ -203,7 +217,6 @@ impl OutputFile {
     ) -> bool {
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt as _;
             let fetched;
             let metadata = match metadata {
                 Some(metadata) => metadata,
@@ -215,7 +228,7 @@ impl OutputFile {
                     Err(_) => return false,
                 },
             };
-            (metadata.dev(), metadata.ino()) == self.identity && self.is(input)
+            self.is_metadata(input, metadata)
         }
         #[cfg(not(unix))]
         {

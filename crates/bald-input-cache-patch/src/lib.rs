@@ -313,7 +313,7 @@ pub fn rejects_ordinary_resize(
     path: &str,
     data: &[u8],
 ) -> bool {
-    data.len() > 4 << 20 && rejects_ordinary_geometry(loaded, path, data)
+    rejects_ordinary_geometry(loaded, path, data)
 }
 
 /// Refusal-only geometry check; callers bound their own input scan.
