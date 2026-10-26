@@ -803,6 +803,9 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         snapshot.name = target.into();
         parser.st.fill_regions.push(snapshot);
         match acc.regions.iter_mut().find(|r| r.name == target) {
+            Some(_) if parser.st.lld => {
+                return Err(format!("memory region `{}` already defined", region.name).into());
+            }
             Some(earlier) => {
                 (acc.script.warnings)
                     .push(format!("redeclaration of memory region `{}`", region.name));

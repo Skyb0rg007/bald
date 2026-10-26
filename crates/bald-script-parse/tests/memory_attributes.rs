@@ -92,3 +92,26 @@ fn automatic_region_selection_uses_frontend_capabilities_and_toggle_state() {
         );
     }
 }
+
+#[test]
+fn duplicate_region_attributes_follow_frontend_redeclaration_policy() {
+    let text = "MEMORY { first (r) : ORIGIN = 0x500000, LENGTH = 0x10000 first (w) : ORIGIN = 0x600000, LENGTH = 0x20000 }";
+    assert!(parse_linking_for(text, None, false, true).is_err());
+    let sections = parse_linking_for(text, None, false, false)
+        .unwrap()
+        .sections
+        .unwrap();
+    assert_eq!(sections.regions().len(), 1);
+    assert_eq!(
+        sections.regions()[0].origin,
+        bald_script_expr::Expr::Num(0x600000)
+    );
+    assert_eq!(
+        sections.implicit_region(false, true, false, true),
+        Some(b"first".as_slice())
+    );
+    assert_eq!(
+        sections.implicit_region(true, true, false, true),
+        Some(b"first".as_slice())
+    );
+}
