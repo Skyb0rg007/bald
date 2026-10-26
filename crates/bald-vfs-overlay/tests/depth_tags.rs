@@ -49,7 +49,7 @@ fn verbatim_tags_reject_without_rejecting_shorthand_or_literal_tag_text() {
         "!<foo1>",
         "!<foo%3Abar>",
     ] {
-        for text in [
+        for (index, text) in [
             format!("version: {tag} 0\nroots: []"),
             format!(
                 "version: 0\nroots: [{{type: file, name: {tag} entry.obj, external-contents: actual.obj}}]"
@@ -59,11 +59,15 @@ fn verbatim_tags_reject_without_rejecting_shorthand_or_literal_tag_text() {
             ),
             format!("version: 0\nroots: {tag} []"),
             format!("{tag} {{version: 0, roots: []}}"),
-        ] {
-            assert!(
-                Overlay::parse(&text, Path::new("overlay.yaml")).is_err(),
-                "{text}"
-            );
+        ].into_iter().enumerate() {
+            let parsed = Overlay::parse(&text, Path::new("overlay.yaml"));
+            if index == 1 || index == 2 {
+                // The first same-line flow root is never published by LLVM's
+                // lazy sequence reader. Existing physical files still fall through.
+                let overlay = parsed.unwrap();
+                let query = std::env::current_dir().unwrap().join("entry.obj");
+                assert_eq!(overlay.resolve(&query, |_| true), query);
+            } else { assert!(parsed.is_err(), "{text}"); }
         }
     }
     for version in [
@@ -104,5 +108,54 @@ fn verbatim_validation_stops_after_first_document_and_uses_character_offsets() {
             Path::new("overlay.yaml")
         )
         .is_err()
+    );
+}
+
+#[test]
+fn partial_flow_roots_keep_only_published_prefix_and_settings() {
+    let cwd = std::env::current_dir().unwrap();
+    let good = "{type: file, name: Before.obj, external-contents: actual.obj}";
+    let bad = "{type: file, name: !<foo1> bad.obj, external-contents: absent.obj}";
+    let after = "{type: file, name: after.obj, external-contents: absent.obj}";
+    for text in [
+        format!("version: 0\nroots: [{good}, {bad}, {after}]\ncase-sensitive: false"),
+        format!("version: 0\nroots: [\n{good},\n{bad},\n{after}\n]\ncase-sensitive: false"),
+        format!("{{version: 0, roots: [{good}, {bad}, {after}], case-sensitive: false}}"),
+        format!("version: 0\nroots:\n - {good}\n - {bad}\n - {after}\ncase-sensitive: false"),
+    ] {
+        let overlay = Overlay::parse(&text, Path::new("overlay.yaml")).unwrap();
+        assert_eq!(
+            overlay.resolve(&cwd.join("Before.obj"), |_| true),
+            cwd.join("actual.obj")
+        );
+        for name in ["before.obj", "bad.obj", "after.obj"] {
+            let query = cwd.join(name);
+            assert_eq!(overlay.resolve(&query, |_| true), query, "{text}");
+        }
+    }
+    assert!(
+        Overlay::parse(
+            &format!("roots: [{good}, {bad}]\nversion: 0"),
+            Path::new("overlay.yaml")
+        )
+        .is_err()
+    );
+    let multiline = bad.replace("name:", "\n name:");
+    assert!(
+        Overlay::parse(
+            &format!("version: 0\nroots: [{good}, {multiline}]"),
+            Path::new("overlay.yaml")
+        )
+        .is_err()
+    );
+    let nested = format!("{{type: directory,name: dir,contents: [{good},{bad},{after}]}}");
+    let overlay = Overlay::parse(
+        &format!("version: 0\nroots: [{good},{nested},{after}]"),
+        Path::new("overlay.yaml"),
+    )
+    .unwrap();
+    assert_eq!(
+        overlay.resolve(&cwd.join("dir/Before.obj"), |_| true),
+        cwd.join("dir/Before.obj")
     );
 }

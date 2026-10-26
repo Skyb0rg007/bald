@@ -31,7 +31,7 @@ def main():
     args = ap.parse_args()
     bald = args.bald.resolve()
     lld = reference_lld('lld-link')
-    report = {'bald_sha256': hashlib.sha256(bald.read_bytes()).hexdigest(), 'cases': [], 'reference_splits': []}
+    report = {'bald_sha256': hashlib.sha256(bald.read_bytes()).hexdigest(), 'cases': []}
     with tempfile.TemporaryDirectory(prefix='bald-vfs-repair-') as td:
         root = Path(td)
         candidate = root / 'lld-link'
@@ -62,7 +62,17 @@ def main():
                     text = base.replace(json.dumps(field) + ': ' + token, json.dumps(field) + ': ' + tag + ' ' + token)
                     variants.append((field + '-' + tag, text, root / 'virtual.obj', tag in ['!!str', '!!int', '!<str>', '!<foo:bar>', '!<http://foo>', '!<tag:yaml.org,ABCD:str>', '!<!>']))
             unused = '{type: file, name: !<tag:yaml.org,2002:str> unused.obj, external-contents: absent.obj}'
-            variants.append(('unused-verbatim-tag', 'version: 0\nroots: [' + json.dumps(mapping) + ', ' + unused + ']', root / 'virtual.obj', False))
+            variants.append(('unused-verbatim-tag', 'version: 0\nroots: [' + json.dumps(mapping) + ', ' + unused + ']', root / 'virtual.obj', True))
+            after = dict(mapping, name='after.obj')
+            truncated = 'version: 0\nroots: [' + json.dumps(mapping) + ', ' + unused + ', ' + json.dumps(after) + ']'
+            variants.append(('partial-drops-later-root', truncated, root / 'after.obj', False))
+            variants.append(('partial-multiline-entry-rejects', truncated.replace('name: !<', '\n name: !<'), root / 'virtual.obj', False))
+            variants.append(('partial-flow-list-newlines', truncated.replace('roots: [', 'roots: [\n').replace(', {', ',\n{'), root / 'virtual.obj', True))
+            variants.append(('partial-block-list', 'version: 0\nroots:\n - ' + json.dumps(mapping) + '\n - ' + unused + '\n - ' + json.dumps(after), root / 'virtual.obj', True))
+            variants.append(('partial-missing-earlier-version', truncated.replace('version: 0\n', '') + '\nversion: 0', root / 'virtual.obj', False))
+            variants.append(('partial-ignores-later-setting', truncated + '\ncase-sensitive: false', root / 'VIRTUAL.OBJ', False))
+            variants.append(('partial-preserves-earlier-setting', 'case-sensitive: false\n' + truncated, root / 'VIRTUAL.OBJ', True))
+            variants.append(('partial-empty-first-root', 'version: 0\nroots: [' + unused + ', ' + json.dumps(mapping) + ']', root / 'virtual.obj', False))
             archive = root / (arch + '.lib')
             assert run(['llvm-ar', 'rcs', archive, obj])['rc'] == 0
             node = dict(type='file', name='entry.lib', **{'external-contents': str(archive)})
@@ -82,7 +92,7 @@ def main():
                         output.unlink(missing_ok=True)
                     previous = output.read_bytes() if output.exists() else None
                     result = run([linker, *options, '/out:' + str(output)])
-                    expected_success = succeeds or (label == 'unused-verbatim-tag' and who == 'reference')
+                    expected_success = succeeds
                     assert (result['rc'] == 0) == expected_success, (case, who, result)
                     if expected_success:
                         result['entry'] = entry_code(output, len(bytes.fromhex(expected)))
@@ -93,10 +103,10 @@ def main():
                 if succeeds:
                     # PE output differs only by output-independent image content.
                     assert (root / 'fresh.exe').read_bytes() == (root / 'retained.exe').read_bytes(), case
-                report['reference_splits' if label == 'unused-verbatim-tag' else 'cases'].append(case)
+                report['cases'].append(case)
     if args.out:
         args.out.write_text(json.dumps(report, indent=2) + '\n')
-    print(f'{len(report["cases"])} VFS full CLI/reference/retained triples pass; {len(report["reference_splits"])} bounded LLVM partial-parse splits retained')
+    print(f'{len(report["cases"])} VFS full CLI/reference/retained triples pass')
 
 
 if __name__ == '__main__':

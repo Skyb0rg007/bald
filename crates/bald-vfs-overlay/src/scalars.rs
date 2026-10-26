@@ -27,7 +27,7 @@ impl MarkedEventReceiver for Scalars {
 }
 
 pub(super) fn load(text: &str) -> Result<YamlLoader> {
-    super::tags::validate(text)?;
+    let text = super::tags::prepare(text)?;
     let mut receiver = Scalars::default();
     // Iterate parser events: Parser::load recursively traverses containers.
     let mut parser = Parser::new(text.chars());
