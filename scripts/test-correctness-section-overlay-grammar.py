@@ -51,7 +51,7 @@ def scripts():
         yield 'overlay-end-' + tail, prefix + memory + 'SECTIONS { .text : { *(.text) } >ram :text /DISCARD/ : { *(.data .bss .probe .ov2) } OVERLAY 0x500000 : { .one { *(.ov1) } } ' + tail + ' marker = .; }', ['.one']
     for address in ['0x500000', '0x800000']:
         for at in ['', 'AT(0x900000)']:
-            yield 'empty-' + address + at, overlay_base + '. = 0x401000; OVERLAY ' + address + ' : ' + at + ' {} marker = .; .after ALIGN(0x1000) : { BYTE(0x42) } }', ['.after']
+            yield 'empty-' + address + at, overlay_base + '. = 0x401000; OVERLAY ' + address + ' : ' + at + ' {} marker = .; .after marker : { BYTE(0x42) } }', ['.after']
     lists = ['', ',', ',,', ',.missing', ', .missing', '.text,.missing', '.text, .missing', '.text , .missing',
              '.text ,, .missing', '.text , , .missing', '.text ,', '.text,,.missing', '".text," .missing', '"" .missing']
     for command in ['NOCROSSREFS', 'NOCROSSREFS_TO']:
@@ -103,7 +103,6 @@ def main():
                         if a.partial and mode == 'lld':
                             for address in ['0x400000', '0x401000', '0x500000', '0x800000', '0x900000']:
                                 script = script.replace(address, '0')
-                            script = script.replace('ALIGN(0x1000)', '0')
                         (work / 'fragment.ld').write_text(script)
                         (work / 'layout.ld').write_text('INCLUDE fragment.ld\n' if route == 'include' else script)
                         opts = ['-m', 'elf_x86_64' if bits == 64 else 'elf_i386'] + (['-r'] if a.partial else [])
