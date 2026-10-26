@@ -117,6 +117,41 @@ exv: .quad 5
 }
 
 #[test]
+fn lld_shared_excluded_definition_becomes_an_import() {
+    let t = TestDir::new();
+    let input = object(
+        &t,
+        "import.s",
+        ".text\n.globl read_exv\nread_exv: mov exv@GOTPCREL(%rip), %rax\nret\n\
+         .section .exs,\"ae\",@progbits\n.globl exv\nexv: .quad 42\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+    );
+    // The ordinary final-link diagnostic remains authoritative for GNU and
+    // for an LLD shared link that forbids undefined symbols.
+    for (lld, flags) in [
+        (false, &["-shared"][..]),
+        (true, &["-shared", "--no-undefined"]),
+    ] {
+        let out = link(&t, lld, &[&input], flags);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("discarded section"));
+    }
+    success(&link(&t, true, &[&input], &["-shared"]));
+    let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("image"));
+    let imported = symbols
+        .lines()
+        .find(|line| line.split_whitespace().last() == Some("exv"))
+        .unwrap();
+    assert!(
+        imported.split_whitespace().any(|word| word == "UND"),
+        "{symbols}"
+    );
+    let relocations = readelf_stdout(&["-rW"], &t.path("image"));
+    assert!(relocations.contains("R_X86_64_GLOB_DAT"), "{relocations}");
+    assert!(relocations.contains("exv"), "{relocations}");
+}
+
+#[test]
 fn ld_lld_ignores_an_executable_stack_note() {
     let t = TestDir::new();
     let xs = object(
