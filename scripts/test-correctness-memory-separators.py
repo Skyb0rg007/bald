@@ -36,6 +36,7 @@ def main():
     parser.add_argument('--bald', required=True, type=Path)
     parser.add_argument('--lld', required=True, type=Path)
     parser.add_argument('--work', required=True, type=Path)
+    parser.add_argument('--build-source', help='Revision used to build supplied candidate')
     args = parser.parse_args()
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -78,7 +79,12 @@ def main():
                     for name, body in cases.items():
                         text = ('ENTRY(_start) MEMORY { ' + body + ' } SECTIONS { '
                                 '. = 0x400000; .text : { *(.text) } ' +
-                                ('>ram' if 'ram :' in body else '') + ' }\n')
+                                ('>ram' if 'ram :' in body else '') +
+                                ' /DISCARD/ : { *(.data) *(.bss) } }\n')
+                        # LLD -r ignores nonzero output VMAs. Use a zero
+                        # origin to isolate grammar from that separate policy.
+                        address = '0' if partial else '0x400000'
+                        text = text.replace('0x400000', address)
                         (work / 'body.ld').write_text(text)
                         (work / 'outer.ld').write_text('INCLUDE body.ld\n')
                         script = 'outer.ld' if route == 'include' else 'body.ld'
@@ -86,6 +92,10 @@ def main():
                         if partial:
                             common += ['-r']
                         common += ([script] if route == 'positional' else ['-T', script])
+                        if route == 'positional':
+                            # Bound this grammar check independently of GNU's
+                            # default-script augmentation address policy.
+                            common += ['--section-start=.text=' + address]
                         common += ['start.o']
                         accepted = name in ['empty', 'one', 'adjacent'] or (name == 'comma-between' and mode == 'gnu')
                         facts = []
@@ -95,7 +105,8 @@ def main():
                             output = work / (label + '.out')
                             output.unlink(missing_ok=True)
                             record = run([binary, *common, '-o', output], cache)
-                            record.update(bits=bits, mode=mode, partial=partial, route=route, case=name, tool=label)
+                            record.update(bits=bits, mode=mode, partial=partial, route=route,
+                                          case=name, tool=label, script=text, assembly=assembly)
                             assert (record['status'] == 0) == accepted, record
                             assert output.exists() == accepted, record
                             if accepted:
@@ -112,6 +123,7 @@ def main():
                             assert all(fact == facts[0] for fact in facts), (mode, route, partial, name, facts)
                             assert rows[-1]['sha256'] == rows[-2]['sha256'], rows[-3:]
     result = dict(source=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+                  build_source=args.build_source,
                   tools={str(p): hashlib.sha256(p.read_bytes()).hexdigest()
                          for p in [bald, *binaries.values()]}, rows=rows)
     (work / 'results.json').write_text(json.dumps(result, indent=2) + '\n')
