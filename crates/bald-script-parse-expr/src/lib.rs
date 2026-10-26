@@ -211,14 +211,19 @@ impl<'a> ExprParser for Parser<'a> {
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
+            let mut quoted = self.peek() == Some(b'"');
             let mut w = self.wild_bytes()?;
             while matches!(w.as_ref(), b"INPUT_SECTION_FLAGS" | b"EXCLUDE_FILE") {
                 if w == "EXCLUDE_FILE" {
                     let exclude = self.input_exclusions()?;
-                    spec.exclude.extend(exclude);
+                    if !self.st.lld {
+                        spec.exclude.extend(exclude);
+                    }
                 } else {
                     self.input_flags(&mut spec)?;
                 }
+                self.skip_ws();
+                quoted = self.peek() == Some(b'"');
                 w = self.wild_bytes()?;
             }
             if is_sort_keyword(std::str::from_utf8(&w).unwrap_or("")) && self.peek() == Some(b'(') {
@@ -245,7 +250,7 @@ impl<'a> ExprParser for Parser<'a> {
                 spec.file_sort = file_sort_of(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
             } else {
-                spec.file = FilePattern::parse_bytes(&w);
+                spec.file = FilePattern::parse_bytes_for(&w, self.st.lld && quoted);
             }
         }
         if !self.eat("(") {
@@ -323,7 +328,11 @@ impl<'a> ExprParser for Parser<'a> {
                 return Ok(exclude);
             }
             if !self.eat(",") {
-                exclude.push(FilePattern::parse_bytes(&self.wild_bytes()?));
+                let quoted = self.peek() == Some(b'"');
+                exclude.push(FilePattern::parse_bytes_for(
+                    &self.wild_bytes()?,
+                    self.st.lld && quoted,
+                ));
             }
         }
     }

@@ -15,15 +15,19 @@ impl FilePattern {
         Self::parse_bytes(text.as_bytes())
     }
     pub fn parse_bytes(bytes: &[u8]) -> Self {
-        if bytes == b"*" {
+        Self::parse_bytes_for(bytes, false)
+    }
+    /// LLD quoted file patterns remain literal, including wildcard bytes.
+    pub fn parse_bytes_for(bytes: &[u8], literal: bool) -> Self {
+        if !literal && bytes == b"*" {
             return Self::Name(Pattern::Any);
         }
         match archive_separator(bytes) {
             Some(at) => Self::Archive(Box::new((
-                file_name_pattern(&bytes[..at]),
-                file_name_pattern(&bytes[at + 1..]),
+                file_name_pattern(&bytes[..at], literal),
+                file_name_pattern(&bytes[at + 1..], literal),
             ))),
-            None => Self::Name(file_name_pattern(bytes)),
+            None => Self::Name(file_name_pattern(bytes, literal)),
         }
     }
 
@@ -153,8 +157,8 @@ fn archive_separator(bytes: &[u8]) -> Option<usize> {
 // Non-wildcard file components use literal spelling; only wildcard components
 // interpret backslash escapes, as GNU's literal loading and selector matching do.
 // An escaped wildcard (`file\?.o`) stays a glob: GNU matches it, never loads it.
-fn file_name_pattern(bytes: &[u8]) -> Pattern {
-    if !bytes.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
+fn file_name_pattern(bytes: &[u8], literal: bool) -> Pattern {
+    if literal || !bytes.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
         return Pattern::exact_bytes(bytes);
     }
     let pattern = Pattern::parse_bytes(bytes, false).expect("GNU file glob accepts byte patterns");

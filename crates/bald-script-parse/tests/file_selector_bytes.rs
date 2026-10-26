@@ -23,11 +23,20 @@ fn raw_file_selectors_and_exclusions_do_not_match_utf8_decoys() {
                 bald_input_origin::native::register(&display, b"raw-\xff.o".to_vec(), 0);
             let raw = Origin::default().with_native(true).source(&display);
             let chosen = |file| matches!(sections.place(file, b".text", 0), Some(Place::Into { name, .. }) if name == b".chosen");
-            assert_eq!(chosen(raw), expected);
+            let outer_lld = lld && selector.starts_with(b"EXCLUDE_FILE");
+            let quoted_glob_lld = lld && selector.contains(&b'?');
+            let raw_expected = if outer_lld {
+                true
+            } else if quoted_glob_lld {
+                false
+            } else {
+                expected
+            };
+            assert_eq!(chosen(raw), raw_expected);
             // This pattern has a wildcard, so the actual replacement character
             // legitimately matches '?' only according to the byte glob grammar.
             if !selector.contains(&b'?') {
-                assert_eq!(chosen("raw-�.o".into()), !expected);
+                assert_eq!(chosen("raw-�.o".into()), outer_lld || !expected);
             }
         }
     }
@@ -92,4 +101,25 @@ fn filename_wrappers_are_gnu_only_and_raw_names_remain_named_inputs() {
         )
         .is_ok()
     );
+}
+
+#[test]
+fn lld_quoted_file_globs_are_literal_and_outer_exclusions_are_consumed() {
+    for lld in [false, true] {
+        for (body, expected) in [
+            ("\"*.o\"(.text)", !lld),
+            ("*(EXCLUDE_FILE(\"*.o\") .text)", lld),
+            ("EXCLUDE_FILE(a.o) *(.text)", lld),
+            ("EXCLUDE_FILE(a.o) EXCLUDE_FILE(b.o) *(.text)", lld),
+            ("EXCLUDE_FILE(a.o) a.o(.text)", lld),
+        ] {
+            let script = format!("SECTIONS {{ .chosen : {{ {body} }} .other : {{ *(.text) }} }}");
+            let sections = parse_linking_bytes_for(script.as_bytes(), None, false, lld)
+                .unwrap()
+                .sections
+                .unwrap();
+            let chosen = matches!(sections.place("a.o", b".text", 0), Some(Place::Into { name, .. }) if name == b".chosen");
+            assert_eq!(chosen, expected, "lld={lld}, {body}");
+        }
+    }
 }
