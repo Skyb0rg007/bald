@@ -706,22 +706,33 @@ fn replace_layout(
         eprintln!("bald: warning: {path} contains output sections; did you forget -T?");
     }
     let previous = elf.script.script_sections.take();
+    let explicit = previous.is_some() && !elf.script.defsyms_only;
     if let Some(previous) = previous {
-        if !elf.script.defsyms_only {
-            bail!("{path}: a second linker script with a SECTIONS command");
+        let previous = std::sync::Arc::unwrap_or_clone(previous);
+        if explicit {
+            if elf.linking.ld_lld {
+                bail!("{path}: a second linker script with a SECTIONS command");
+            }
+            layout = bald_script_append::append(previous, layout);
+        } else {
+            let assigns = previous
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    Command::Assign(assign) => Some(assign.clone()),
+                    _ => None,
+                })
+                .collect();
+            let mut wrapped = Some(layout);
+            append_assignments(&mut wrapped, assigns);
+            layout = wrapped.unwrap_or_else(|| unreachable!());
         }
-        let assigns = (previous.commands.iter())
-            .filter_map(|command| match command {
-                Command::Assign(assign) => Some(assign.clone()),
-                _ => None,
-            })
-            .collect();
-        let mut wrapped = Some(layout);
-        append_assignments(&mut wrapped, assigns);
-        layout = wrapped.unwrap_or_else(|| unreachable!());
     }
     elf.script.defsyms_only = false;
-    if layout.inserts.is_empty() && only_adds_sections(&layout) {
+    if !elf.linking.ld_lld && !explicit {
+        layout.default_precedes = true;
+    }
+    if layout.inserts.is_empty() && (layout.default_precedes || only_adds_sections(&layout)) {
         layout.inserts.push(bald_script_decls::Insert {
             after: true,
             section: Default::default(),

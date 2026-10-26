@@ -95,7 +95,7 @@ fn insert_rebuilt(
         };
         let key = group.keys[from];
         let source = source_order(key, files);
-        let rank = bald_script_sections::LINKER_MADE
+        let rank = bald_script_linker_made::LINKER_MADE
             .iter()
             .position(|(name, _)| *name == input.name)
             .unwrap_or(usize::MAX);
@@ -138,7 +138,7 @@ fn insert_rebuilt(
             .then_with(|| source.cmp(&other_source))
             .then_with(|| match candidate {
                 ScriptInputKey::Synthetic(name) => rank.cmp(
-                    &bald_script_sections::LINKER_MADE
+                    &bald_script_linker_made::LINKER_MADE
                         .iter()
                         .position(|(n, _)| n == name)
                         .unwrap_or(usize::MAX),

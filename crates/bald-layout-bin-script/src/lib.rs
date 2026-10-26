@@ -387,7 +387,7 @@ pub fn apply_script_order(
     // Which pattern claims each section the linker makes, if one does.
     // A description of a linker-made section's own name holds its contents
     // where its pattern for them stands, too.
-    let linker_made: Vec<(&'static [u8], InputSpecId)> = bald_script_sections::LINKER_MADE
+    let linker_made: Vec<(&'static [u8], InputSpecId)> = bald_script_linker_made::LINKER_MADE
         .iter()
         .filter_map(|&(name, flags)| match sc.claim_linker_made(name).or_else(|| {
             sc.place(sc.linker_file(), name, flags).filter(|p| {
@@ -402,7 +402,7 @@ pub fn apply_script_order(
     let mut own_orphans: Vec<&(&'static [u8], u64)> = if relocatable || sc.insert().is_some() {
         Vec::new()
     } else {
-        (bald_script_sections::LINKER_MADE.iter())
+        (bald_script_linker_made::LINKER_MADE.iter())
             .filter(|&&(name, flags)| sc.place(sc.linker_file(), name, flags).is_none())
             .collect()
     };
@@ -486,7 +486,7 @@ pub fn apply_script_order(
                 let claimed: Vec<&(&[u8], u64)> = claims
                     .flat_map(|rank| linker_made.iter().filter(move |(_, r)| *r == rank))
                     .filter_map(|(name, _)| {
-                        bald_script_sections::LINKER_MADE
+                        bald_script_linker_made::LINKER_MADE
                             .iter()
                             .find(|(n, _)| n == name)
                     })
@@ -805,14 +805,14 @@ fn fill_item(bytes: &[u8]) -> ScriptItem {
 }
 
 pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
-    let mut candidates = Vec::with_capacity(bald_script_sections::LINKER_MADE.len());
+    let mut candidates = Vec::with_capacity(bald_script_linker_made::LINKER_MADE.len());
     candidates.extend(
         outsecs
             .iter()
             .enumerate()
             .filter(|(_, section)| section.backend_metadata != 0),
     );
-    bald_script_sections::LINKER_MADE
+    bald_script_linker_made::LINKER_MADE
         .iter()
         .filter_map(|&(name, _)| {
             let &(id, section) = candidates.iter().find(|(_, o)| o.name.as_ref() == name)?;

@@ -593,7 +593,7 @@ fn add_empty_inputs(
         if made.iter().any(|input| input.name == name) {
             continue;
         }
-        if let Some(&(_, flags)) = bald_script_sections::LINKER_MADE
+        if let Some(&(_, flags)) = bald_script_linker_made::LINKER_MADE
             .iter()
             .find(|&&(n, _)| n == name)
         {
