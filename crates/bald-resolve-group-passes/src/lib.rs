@@ -2,6 +2,7 @@
 mod dense;
 mod prepared;
 pub mod tracking;
+use bald_input_name::{NameHashKeys, name_confirm};
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
@@ -9,10 +10,27 @@ use bald_resolve_scan_order::{ScanOrder, Visit};
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 
+// The borrowed name plus its cached identity fits the former Cow's space.
+#[derive(Clone, Copy, Default)]
+struct EagerName<'link> {
+    bytes: &'link [u8],
+    confirm: u64,
+}
+
+#[cfg(test)]
+impl<'link> EagerName<'link> {
+    fn hashed(keys: &NameHashKeys, bytes: &'link [u8]) -> Self {
+        Self {
+            bytes,
+            confirm: name_confirm(keys, bytes),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct GroupPasses<'link> {
     seen: FxHashSet<Cow<'link, [u8]>>,
-    eager: Vec<(Visit, Cow<'link, [u8]>, u8)>,
+    eager: Vec<(Visit, EagerName<'link>, u8)>,
     defined: FxHashSet<Cow<'link, [u8]>>,
     read: usize,
     changed: FxHashSet<(u32, u32)>,
@@ -24,6 +42,7 @@ impl<'link> GroupPasses<'link> {
         files: &[T],
         order: &ScanOrder,
         roots: &[bald_script_name::Name],
+        keys: Option<&NameHashKeys>,
         rename: &R,
     ) {
         self.seen.extend(
@@ -32,44 +51,64 @@ impl<'link> GroupPasses<'link> {
                 .map(|root| Cow::Owned(root.as_bytes().to_vec())),
         );
         for (index, file) in files.iter().enumerate() {
-            let mut add = |name: &'link [u8], kind| {
-                let name = if kind == 0 || kind == 3 {
-                    rename(name).unwrap_or(name)
+            let mut add = |name: &'link [u8], kind, cached: Option<u64>| {
+                let renamed = if kind == 0 || kind == 3 {
+                    rename(name)
                 } else {
-                    name
+                    None
                 };
-                self.eager
-                    .push((order.read(index), Cow::Borrowed(name), kind))
+                let name = renamed.unwrap_or(name);
+                let confirm = keys.map_or(0, |keys| {
+                    cached
+                        .filter(|_| renamed.is_none())
+                        .unwrap_or_else(|| name_confirm(keys, name))
+                });
+                self.eager.push((
+                    order.read(index),
+                    EagerName {
+                        bytes: name,
+                        confirm,
+                    },
+                    kind,
+                ))
             };
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
-                    for symbol in &object.symbols[object.first_global..] {
-                        if !symbol.is_undef() {
-                            add(
-                                object.sym_name(symbol),
-                                if symbol.is_common() { 1 } else { 2 },
-                            );
+                    for (index, symbol) in
+                        object.symbols.iter().enumerate().skip(object.first_global)
+                    {
+                        let (name, cached) = match keys {
+                            Some(keys) => {
+                                let (name, _, confirm) = object.sym_name_hashed2_at(keys, index);
+                                (name, Some(confirm))
+                            }
+                            None => (object.sym_name(symbol), None),
+                        };
+                        let kind = if symbol.is_undef() {
+                            if symbol.binding() == bald_elf_types::STB_WEAK {
+                                3
+                            } else {
+                                0
+                            }
                         } else {
-                            add(
-                                object.sym_name(symbol),
-                                if symbol.binding() == bald_elf_types::STB_WEAK {
-                                    3
-                                } else {
-                                    0
-                                },
-                            );
-                        }
+                            if symbol.is_common() { 1 } else { 2 }
+                        };
+                        add(name, kind, cached);
                     }
                 }
                 ExtractionView::Summary {
-                    syms, lazy: false, ..
+                    syms,
+                    meta,
+                    lazy: false,
+                    ..
                 } => {
-                    for symbol in syms {
+                    for (index, symbol) in syms.iter().enumerate() {
+                        let cached = meta.get(index).map(|meta| meta.c);
                         match symbol {
-                            LazySym::StrongUndef(name) => add(name, 0),
-                            LazySym::WeakUndef(name) => add(name, 3),
-                            LazySym::Common(name) => add(name, 1),
-                            LazySym::Def(name) | LazySym::StrongDef(name) => add(name, 2),
+                            LazySym::StrongUndef(name) => add(name, 0, cached),
+                            LazySym::WeakUndef(name) => add(name, 3, cached),
+                            LazySym::Common(name) => add(name, 1, cached),
+                            LazySym::Def(name) | LazySym::StrongDef(name) => add(name, 2, cached),
                         }
                     }
                 }
@@ -82,10 +121,11 @@ impl<'link> GroupPasses<'link> {
                             } else {
                                 3
                             },
+                            None,
                         );
                     }
                     for &name in dso.defs.keys() {
-                        add(name, 2);
+                        add(name, 2, None);
                     }
                 }
                 ExtractionView::Summary { lazy: true, .. } => {}
@@ -100,9 +140,10 @@ impl<'link> GroupPasses<'link> {
                 break;
             }
             if *kind == 2 {
-                self.defined.insert(std::mem::take(name));
-            } else if !self.defined.contains(name.as_ref())
-                && self.seen.insert(std::mem::take(name))
+                self.defined
+                    .insert(Cow::Borrowed(std::mem::take(name).bytes));
+            } else if !self.defined.contains(name.bytes)
+                && self.seen.insert(Cow::Borrowed(std::mem::take(name).bytes))
                 && *kind != 3
             {
                 self.changed.insert(at.group_pass());
@@ -159,9 +200,15 @@ mod tests {
 
     #[test]
     fn eager_events_keep_borrowed_input_spellings() {
-        let definition = Cow::Borrowed(b"definition".as_slice());
-        let reference = Cow::Borrowed(b"reference".as_slice());
-        let pointers = [definition.as_ptr(), reference.as_ptr()];
+        let definition = EagerName {
+            bytes: b"definition",
+            confirm: 0,
+        };
+        let reference = EagerName {
+            bytes: b"reference",
+            confirm: 0,
+        };
+        let pointers = [definition.bytes.as_ptr(), reference.bytes.as_ptr()];
         let mut passes = GroupPasses {
             eager: vec![
                 (Visit::default(), definition, 2),
@@ -186,7 +233,12 @@ mod tests {
         assert!(passes.allows(Visit::default()));
         assert_eq!(passes.defined.len(), 1);
         assert_eq!(passes.seen.len(), 1);
-        assert!(passes.eager.iter().all(|(_, name, _)| name.is_empty()));
+        assert!(
+            passes
+                .eager
+                .iter()
+                .all(|(_, name, _)| name.bytes.is_empty())
+        );
     }
 
     #[test]

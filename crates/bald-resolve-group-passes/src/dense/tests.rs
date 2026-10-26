@@ -55,7 +55,7 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
     let order = ScanOrder::new(&[Input("one(a)"), Input("two(b)")]);
     for root in [None, Some("a"), Some("c")] {
         let roots: Vec<_> = root.into_iter().map(bald_script_name::Name::from).collect();
-        let eager = vec![(order.read(0), Cow::Borrowed(names[0]), 2)];
+        let eager = vec![(order.read(0), crate::EagerName::hashed(keys, names[0]), 2)];
         let mut original = GroupPasses {
             eager: eager.clone(),
             ..Default::default()
@@ -143,7 +143,11 @@ fn parallel_eager_lookup_preserves_equal_visit_event_order() {
                 let events: Vec<_> = (0..20_000)
                     .map(|i| {
                         let name: &[u8] = if i % 4 == 3 { b"absent" } else { names[i % 4] };
-                        (order.read(i / 10_000), Cow::Borrowed(name), (i % 3) as u8)
+                        (
+                            order.read(i / 10_000),
+                            crate::EagerName::hashed(keys, name),
+                            (i % 3) as u8,
+                        )
                     })
                     .collect();
                 let dense = DensePasses::new(keys, query_names(keys, names), events.clone(), &[]);
@@ -151,7 +155,7 @@ fn parallel_eager_lookup_preserves_equal_visit_event_order() {
                     .into_iter()
                     .filter_map(|(visit, name, kind)| {
                         dense
-                            .find(name_confirm(keys, &name), &name)
+                            .find(name_confirm(keys, name.bytes), name.bytes)
                             .map(|id| (visit, id, kind))
                     })
                     .collect();
