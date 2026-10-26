@@ -84,3 +84,22 @@ pub fn sysroot_tail(input: &std::path::Path) -> Option<&std::path::Path> {
     let name = unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(tail) };
     Some(std::path::Path::new(name))
 }
+
+/// A script's directory spelling without normalizing interior `.` components.
+/// The reference linkers retain those bytes in opened INPUT filenames.
+pub fn script_parent(script: &std::path::Path) -> &std::path::Path {
+    let bytes = script.as_os_str().as_encoded_bytes();
+    let parent = bytes
+        .iter()
+        .rposition(|&byte| byte == b'/' || cfg!(windows) && byte == b'\\')
+        .map_or(&bytes[..0], |at| {
+            let end = at
+                + usize::from(
+                    at == 0 || cfg!(windows) && bytes.get(at.wrapping_sub(1)) == Some(&b':'),
+                );
+            &bytes[..end]
+        });
+    // SAFETY: as_encoded_bytes is split only at an ASCII directory separator.
+    let parent = unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(parent) };
+    std::path::Path::new(parent)
+}

@@ -670,7 +670,7 @@ fn expand_input_script<'link>(
         checks_entries,
         ..
     } = input;
-    let parent = path.as_path().parent().unwrap_or_else(|| Path::new("."));
+    let parent = bald_script_text::script_parent(path.as_path());
     // GNU keeps the implicit script's directory spelling in INPUT names.
     // A script in the working directory opens `./a.o`, which deliberately
     // differs from `a.o` for exact file selectors and EXCLUDE_FILE.
@@ -691,7 +691,7 @@ fn expand_input_script<'link>(
             .find_map(|candidate| probe(context.input, candidate).ok())
             .unwrap_or_else(|| PathBuf::from(name));
         included.borrow_mut().insert(
-            name.to_path_buf(),
+            name.as_os_str().to_owned(),
             std::sync::Arc::<Path>::from(found.as_path()),
         );
         let text = mmap_input(context.input, &found)
@@ -781,9 +781,9 @@ fn expand_input_script<'link>(
                     .include
                     .as_ref()
                     .filter(|_| context.input.lld())
-                    .and_then(|name| included.borrow().get(name.as_ref()).cloned());
+                    .and_then(|name| included.borrow().get(name.as_os_str()).cloned());
                 let parent = if let Some(included) = &included {
-                    included.parent().unwrap_or(Path::new(""))
+                    bald_script_text::script_parent(included)
                 } else if registered.get(index) == Some(&true) {
                     Path::new("")
                 } else {

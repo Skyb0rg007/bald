@@ -89,7 +89,7 @@ pub fn script_input_path(
         return input;
     }
     if lld {
-        let local = script.parent().unwrap_or(Path::new("")).join(&input);
+        let local = bald_script_text::script_parent(script).join(&input);
         if exists(&local) {
             return local;
         }

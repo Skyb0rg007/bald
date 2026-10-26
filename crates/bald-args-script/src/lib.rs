@@ -161,8 +161,10 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     // Replay earlier INCLUDEs in source order when joining INSERT scripts.
     let replay = std::cell::RefCell::new(Vec::<Vec<u8>>::new().into_iter());
     let texts = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
-    let included_files =
-        std::cell::RefCell::new(std::collections::BTreeMap::<PathBuf, std::sync::Arc<Path>>::new());
+    let included_files = std::cell::RefCell::new(std::collections::BTreeMap::<
+        std::ffi::OsString,
+        std::sync::Arc<Path>,
+    >::new());
     let include_hash = std::cell::Cell::new(*state.aux_hash);
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         if let Some(text) = replay.borrow_mut().next() {
@@ -177,9 +179,10 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 .find(|p| chroot(root, p).exists())
                 .unwrap_or_else(|| PathBuf::from(name))
         };
-        included_files
-            .borrow_mut()
-            .insert(name.to_path_buf(), std::sync::Arc::from(found.as_path()));
+        included_files.borrow_mut().insert(
+            name.as_os_str().to_owned(),
+            std::sync::Arc::from(found.as_path()),
+        );
         let bytes = std::fs::read(chroot(root, &found))
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
@@ -315,7 +318,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         (true, false) => {
             for input in &mut script.inputs {
                 if let Some(name) = &input.include {
-                    input.include = included_files.borrow().get(name.as_ref()).cloned();
+                    input.include = included_files.borrow().get(name.as_os_str()).cloned();
                 }
             }
             ScriptInputs::Entries(script.inputs, path.to_owned())
