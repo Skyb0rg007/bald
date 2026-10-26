@@ -331,3 +331,34 @@ fn load_memory_extent_follows_physical_group_order() {
     );
     assert_eq!(headers[0].p_memsz, 4108);
 }
+
+#[test]
+fn physical_load_holes_survive_independent_virtual_region_placement() {
+    for nobits in [false, true] {
+        let sections = bald_script_parse::parse(
+            "PHDRS { text PT_LOAD FLAGS(5); aux PT_NULL; } MEMORY { ram (rwx) : ORIGIN = 0x400000, LENGTH = 0x200000 rom : ORIGIN = 0x800000, LENGTH = 0x200000 } SECTIONS { .text : { *(.text) } >ram :text /DISCARD/ : { *(.data .bss .ov1 .ov2) } .probe 0x500000 : { *(.probe) } AT>rom }",
+        ).unwrap().sections.unwrap();
+        let text = output(4096);
+        let mut probe = output(0x401000);
+        probe.name = b".probe".to_vec().into_boxed_slice();
+        probe.flags = 3;
+        probe.size = 1;
+        probe.align = 1;
+        probe.addr = 0x500000;
+        probe.lma = 0x800000;
+        probe.sh_type = if nobits { 8 } else { 1 };
+        probe.script_command = std::num::NonZeroU32::new(3);
+        let mut segment = load(4096);
+        segment.last = 1;
+        segment.filesz = if nobits { 12 } else { 0x400001 };
+        segment.memsz = 0x100001;
+        let headers = headers_for(
+            &sections,
+            &[text, probe],
+            &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)],
+            &[segment],
+        );
+        assert_eq!(headers[0].p_memsz, 0x400001, "nobits={nobits}");
+        assert!(headers[0].p_filesz <= headers[0].p_memsz);
+    }
+}

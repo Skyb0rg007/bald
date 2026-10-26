@@ -259,12 +259,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         let mut offset: Option<u64> = None;
         let mut file_end = 0u64;
         let mut mem_end = 0u64;
-        // A LOAD's memory size runs by load address, as its file layout
-        // does (ld's p_memsz): OVERLAY members at one address take a share
-        // each. A member whose load address falls inside the ones before it
-        // starts after them instead, as BFD moves it ("lma adjusted"): a
-        // NOBITS one never advances its LMA region, so one after another
-        // shares its load address.
+        // LOAD memory extents follow physical placement, including LMA holes.
         let mut lma_end = 0u128;
         // Flags and alignment come from the sections that land in the
         // segment; an empty one carries neither, as ld's does.
@@ -279,7 +274,6 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             let tbss = o.flags & SHF_TLS != 0 && o.is_nobits();
             if !tbss || d.p_type == PT_TLS {
                 mem_end = mem_end.max(o.addr + o.size);
-                lma_end = u128::from(o.lma).max(lma_end) + u128::from(o.size);
             }
             if !o.is_nobits() {
                 offset = Some(offset.map_or(o.offset, |current| current.min(o.offset)));
@@ -296,9 +290,17 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 .map(|section| segment.offset + (section.lma - segment.paddr))
                 .min();
             file_end = segment.offset + segment.filesz;
-            // Placement has already folded this LOAD in physical-address order.
-            // Script order may move backwards (notably a positional prefix).
-            lma_end = u128::from(segment.paddr) + u128::from(segment.memsz);
+            let (_, group) = groups
+                .iter()
+                .find(|(index, _)| *index == di)
+                .context("PHDRS LOAD has no physical placement group")?;
+            lma_end = group
+                .iter()
+                .map(|&(_, index)| &outsecs[index])
+                .filter(|section| section.flags & SHF_TLS == 0 || !section.is_nobits())
+                .fold(0, |end, section| {
+                    u128::from(section.lma).max(end) + u128::from(section.size)
+                });
         }
         let mut vaddr = vaddr.unwrap_or(0);
         let mut paddr = paddr.unwrap_or(0);
