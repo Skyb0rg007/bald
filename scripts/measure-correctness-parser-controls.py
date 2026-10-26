@@ -40,6 +40,7 @@ def main():
     parser.add_argument('--valgrind', type=Path, default=Path('/workspace/tooling/valgrind/usr/bin/valgrind'))
     parser.add_argument('--pairs', type=int, default=2)
     parser.add_argument('--compress-profiles', action='store_true', help='Compress raw Callgrind traces after reading their counts')
+    parser.add_argument('--immutable-binary-root', type=Path, help='Reuse a pre-frozen base/cand image pair without changing executable identity during concurrent measurements')
     args = parser.parse_args()
     core_names = ('ordinary', 'gnu-memory', 'lld-memory', 'gnu-phdr', 'lld-phdr')
     available = core_names + (ALL_OPEN_NAMES if args.suite == 'all-open' else ())
@@ -60,6 +61,7 @@ def main():
     report = {'binary_sha256': {}, 'fixture_objects': {}, 'cases': [], 'notes': __doc__, 'provider_sha256': digest(Path(__file__).with_name('correctness_parser_controls.py')),
               'binary_sources': {'baseline': str(args.baseline.resolve()), 'candidate': str(args.candidate.resolve())},
               'compressed_profiles': args.compress_profiles,
+              'immutable_binary_root': str(args.immutable_binary_root.resolve()) if args.immutable_binary_root else None,
               'production_source': {'baseline': args.baseline_source, 'candidate': args.candidate_source},
               'scope': args.comparison_scope,
               'instruction_increase_budget_percent': 0.1, 'pairs': args.pairs,
@@ -73,11 +75,15 @@ def main():
     binaries = {}
     tags = {'baseline': 'base', 'candidate': 'cand'}
     for arm, source in [('baseline', args.baseline), ('candidate', args.candidate)]:
-        directory = root / tags[arm]
-        directory.mkdir()
+        directory = (args.immutable_binary_root.resolve() if args.immutable_binary_root else root) / tags[arm]
         binary = directory / 'ld.lld'
-        shutil.copy2(source, binary)
-        binary.with_name('ld').symlink_to(binary)
+        if args.immutable_binary_root:
+            assert digest(binary) == digest(source), (arm, binary, source)
+            assert binary.with_name('ld').resolve() == binary.resolve()
+        else:
+            directory.mkdir()
+            shutil.copy2(source, binary)
+            binary.with_name('ld').symlink_to(binary)
         binaries[arm] = binary
         report['binary_sha256'][arm] = digest(binary)
 
