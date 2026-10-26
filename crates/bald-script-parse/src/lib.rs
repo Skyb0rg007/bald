@@ -27,6 +27,15 @@ pub fn parse_linking_for(
     linker_version: bool,
     lld: bool,
 ) -> bald_error::Result<Script> {
+    parse_linking_bytes_for(text.as_bytes(), load, linker_version, lld)
+}
+
+pub fn parse_linking_bytes_for(
+    text: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+    lld: bool,
+) -> bald_error::Result<Script> {
     parse_with_inner(text, load, linker_version, lld).map_err(|diagnostic| {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
     })
@@ -64,7 +73,7 @@ pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_sc
 }
 
 fn parse_with_inner(
-    text: &str,
+    text: &[u8],
     load: Option<&IncludeLoader<'_>>,
     linker_version: bool,
     lld: bool,
@@ -77,7 +86,7 @@ fn parse_with_inner(
     let mut acc = Acc::default();
     {
         let mut parser = Parser {
-            src: text.as_bytes(),
+            src: text,
             pos: 0,
             st: &mut state,
             load,
@@ -98,7 +107,7 @@ mod tests {
 
     #[test]
     fn include_loader_category_survives_parser_context() {
-        let load = |_path: &str| {
+        let load = |_path: &std::path::Path| {
             Err(bald_error::message(
                 ErrorKind::Environment,
                 "include storage unavailable",

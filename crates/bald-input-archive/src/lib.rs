@@ -37,7 +37,7 @@ pub fn parse_archive<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false>(context, archive_path, data, thin, true, false)
+    parse_archive_impl::<false>(context, archive_path, data, thin, true, false, None)
         .map(|archive| archive.members)
 }
 
@@ -52,7 +52,19 @@ pub fn parse_archive_with_stats<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<ExpandedArchive<'link>> {
-    parse_archive_impl::<false>(context, archive_path, data, thin, true, true)
+    parse_archive_impl::<false>(context, archive_path, data, thin, true, true, None)
+}
+
+/// Expand an archive opened through a native script path. The textual name
+/// is diagnostic only; thin members resolve against the original native path.
+pub fn parse_archive_at_path_with_stats<'link>(
+    context: &InputContext<'link>,
+    name: &'link str,
+    path: &Path,
+    data: &'link [u8],
+    thin: bool,
+) -> Result<ExpandedArchive<'link>> {
+    parse_archive_impl::<false>(context, name, data, thin, true, true, Some(path))
 }
 
 /// Include the member-header offset in each name. LLVM module identifiers and
@@ -64,7 +76,7 @@ pub fn parse_archive_with_unique_names<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, true, false)
+    parse_archive_impl::<true>(context, archive_path, data, thin, true, false, None)
         .map(|archive| archive.members)
 }
 
@@ -77,7 +89,7 @@ pub fn parse_archive_with_unique_names_serial<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, false, false)
+    parse_archive_impl::<true>(context, archive_path, data, thin, false, false, None)
         .map(|archive| archive.members)
 }
 
@@ -88,6 +100,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
     thin: bool,
     allow_parallel: bool,
     joined_thin_names: bool,
+    source_path: Option<&Path>,
 ) -> Result<ExpandedArchive<'link>> {
     // A library-search input was charged a nominal size during pool selection.
     if data.len() >= 16 << 20 {
@@ -168,6 +181,12 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
         };
     }
 
+    let archive_path =
+        thin.then(|| context.remap_path(source_path.unwrap_or_else(|| Path::new(archive_name))));
+    let archive_parent = archive_path
+        .as_deref()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new("."));
     let one = |&(pos, size): &(usize, usize)| -> Result<Member<'link>> {
         let hdr = &data[pos..pos + 60];
         let body_start = pos
@@ -199,14 +218,11 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             // relative to the archive's directory. mmap_input_meta so the
             // member lands in the null-link ledger — thin members are real
             // files that can change independently of the archive's header.
-            let member_path = Path::new(archive_name)
-                .parent()
-                .unwrap_or_else(|| Path::new("."))
-                .join(&*name);
+            let member_path = archive_parent.join(&*name);
             let data = match nested_origin(&hdr[..16]) {
                 Some(origin) => nested_member(context, &member_path, origin, archive_name)?,
                 None => {
-                    bald_input_load::mmap_input_meta_hinted(context, &member_path, size)
+                    bald_input_load::mmap_archive_member(context, &member_path, Some(size))
                         .with_context(|| format!("{archive_name}: thin archive member"))?
                         .0
                 }
@@ -278,7 +294,7 @@ fn nested_member<'link>(
     origin: usize,
     archive_name: &str,
 ) -> Result<&'link [u8]> {
-    let nested = bald_input_load::mmap_input_meta(context, path)
+    let nested = bald_input_load::mmap_archive_member(context, path, None)
         .with_context(|| format!("{archive_name}: thin archive member"))?
         .0;
     if !nested.starts_with(ARCHIVE_MAGIC) {

@@ -1,9 +1,7 @@
 //! Script values and relocation bases: GNU numbers, absolute addresses, and
 //! section offsets follow ldexp.c; LLD arithmetic differences use the dialect flag.
-
 use crate::{ConstantKind, Env, Expr, SectionRef};
 use bald_script_operators::BinOp;
-
 /// What a value is relative to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Base {
@@ -12,13 +10,11 @@ enum Base {
     Absolute,
     Section(SectionRef),
 }
-
 #[derive(Clone, Debug)]
 struct Val {
     value: u64,
     base: Base,
 }
-
 /// The section GNU ld gives a symbol a script assigns.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SymbolSection {
@@ -31,9 +27,7 @@ pub enum SymbolSection {
     /// Relative to this output section.
     Section(SectionRef),
 }
-
 type Error = bald_error::Diagnostic;
-
 struct Evaluator<'a> {
     env: &'a dyn Env,
     /// The output section whose body the expression stands in; None for
@@ -45,7 +39,6 @@ struct Evaluator<'a> {
     /// The value came from `.`-like operands (ld's `rel_from_abs`).
     from_dot: bool,
 }
-
 /// GNU ld's rounding, which takes any alignment, not only powers of two,
 /// in its wrapping arithmetic.
 pub fn align_n(value: u64, align: u64) -> u64 {
@@ -54,7 +47,6 @@ pub fn align_n(value: u64, align: u64) -> u64 {
     }
     (value.wrapping_add(align - 1) / align).wrapping_mul(align)
 }
-
 impl Evaluator<'_> {
     fn vma(&self, section: &SectionRef) -> u64 {
         self.env.section_ref(section).map_or(0, |(addr, _)| addr)
@@ -68,6 +60,16 @@ impl Evaluator<'_> {
             Base::Absolute => v.value,
             Base::Section(s) => v.value.wrapping_add(self.vma(s)),
         }
+    }
+    fn scalar(&self, v: &Val) -> u64 {
+        if self.lld { self.absolute(v) } else { v.value }
+    }
+    fn alignment(&self, v: &Val) -> Result<u64, Error> {
+        let value = self.scalar(v);
+        if self.lld && value != 0 && !value.is_power_of_two() {
+            return Err("alignment must be power of 2".into());
+        }
+        Ok(value)
     }
     fn make_abs(&mut self, v: Val) -> Val {
         self.from_dot = false;
@@ -119,7 +121,6 @@ impl Evaluator<'_> {
             },
         }
     }
-
     /// Bring two operands to one section the way ld's `fold_binary` does:
     /// from different sections, both become absolute; beside a plain
     /// number, the other operand's section becomes the result's, and the
@@ -135,7 +136,6 @@ impl Evaluator<'_> {
         }
         (l, r)
     }
-
     fn binary_right(&mut self, op: BinOp, l: Val, rhs: &Expr) -> Result<Val, Error> {
         let skip = self.lld
             && match op {
@@ -150,7 +150,6 @@ impl Evaluator<'_> {
         };
         self.binary(op, l, r)
     }
-
     /// One binary operator, applied the way ld's `fold_binary` does.
     fn binary(&mut self, op: BinOp, l: Val, r: Val) -> Result<Val, Error> {
         if !self.lld {
@@ -216,7 +215,6 @@ impl Evaluator<'_> {
         };
         Ok(Val { value, base })
     }
-
     /// Leaf operands, separated to keep temporaries out of recursive eval frames.
     #[inline(never)]
     fn leaf(&mut self, e: &Expr) -> Result<Val, Error> {
@@ -340,16 +338,19 @@ impl Evaluator<'_> {
                 l
             }
             Expr::Cond(c, a, b) => {
-                let condition = self.eval(c)?;
-                if condition.value != 0 {
-                    self.eval(a)?
+                let condition = if self.lld && matches!(c.as_ref(), Expr::Dot) {
+                    // Dot is already absolute; retain its evaluator state without rebasing.
+                    self.from_dot = true;
+                    env.dot() != 0
                 } else {
-                    self.eval(b)?
-                }
+                    let condition = self.eval(c)?;
+                    self.scalar(&condition) != 0
+                };
+                self.eval(if condition { a } else { b })?
             }
             Expr::Align(None, a) => {
-                let a = self.eval(a)?.value;
-                let value = align_n(env.dot(), a);
+                let a = self.eval(a)?;
+                let value = align_n(env.dot(), self.alignment(&a)?);
                 if self.lld {
                     self.number(value)
                 } else {
@@ -359,7 +360,7 @@ impl Evaluator<'_> {
             Expr::Align(Some(v), a) => {
                 let (v, a) = (self.eval(v)?, self.eval(a)?);
                 if self.lld {
-                    let value = align_n(self.absolute(&v), self.absolute(&a));
+                    let value = align_n(self.absolute(&v), self.alignment(&a)?);
                     let offset = if let Base::Section(ref section) = v.base {
                         self.vma(section)
                     } else {
@@ -400,7 +401,7 @@ impl Evaluator<'_> {
             }
             Expr::Log2Ceil(a) => {
                 let v = self.eval(a)?;
-                let v = if self.lld { self.absolute(&v) } else { v.value };
+                let v = self.scalar(&v);
                 self.plain(match v {
                     0 | 1 => 0,
                     v => u64::from(64 - (v - 1).leading_zeros()),
@@ -420,7 +421,7 @@ impl Evaluator<'_> {
             Expr::DataSegmentEnd(e) => self.eval(e)?,
             Expr::Assert(cond, msg) => {
                 let v = self.eval(cond)?;
-                if v.value == 0 && env.note_assert(msg) {
+                if self.scalar(&v) == 0 && env.note_assert(msg) {
                     return Err(msg.clone().into());
                 }
                 v

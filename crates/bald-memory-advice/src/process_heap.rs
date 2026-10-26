@@ -18,7 +18,7 @@ pub fn install(adviser: fn()) {
     let _ = ADVISER.set(adviser);
 }
 
-/// A small two-file link can defer advice before creating its worker pool.
+/// A small fully priced link can defer advice before creating its worker pool.
 pub fn defer() {
     if !RESTORE_REQUESTED.load(Ordering::Acquire)
         && let Some(deferrer) = DEFERRER.get()

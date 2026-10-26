@@ -1,6 +1,9 @@
 //! Defined-name checks and duplicate-assignment warnings for version scripts.
 use bald_resolve_types::{Definition, Resolution};
-use bald_symbol_pattern::Pattern;
+use bstr::{BStr, ByteSlice};
+fn label(name: Option<&BStr>) -> &BStr {
+    name.unwrap_or_else(|| b"<global>".as_bstr())
+}
 use bald_version_script::{ExportVersion, VersionNode, VersionScript};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -26,9 +29,8 @@ fn versioned_local(
     has: &dyn Fn(&[u8]) -> bool,
 ) -> bool {
     let named = |n: &VersionNode, at: &[u8]| {
-        n.name
-            .as_deref()
-            .is_some_and(|v| has(&[name, at, v.as_bytes()].concat()))
+        n.name()
+            .is_some_and(|v| has(&[name, at, v.as_ref()].concat()))
     };
     named(node, b"@") || script.nodes.iter().any(|n| named(n, b"@@"))
 }
@@ -51,14 +53,14 @@ pub fn check(
                 diagnostics.warn(format_args!(
                     "attempt to reassign symbol '{}' of version '{}' to version '{}'",
                     String::from_utf8_lossy(name),
-                    script.first_exact_version(name).unwrap_or("<global>"),
-                    version.unwrap_or("<global>")
+                    label(script.first_exact_version(name)),
+                    label(version)
                 ));
             }
             continue;
         }
         let versioned = |separator: &[u8]| {
-            version.is_some_and(|version| has(&[name, separator, version.as_bytes()].concat()))
+            version.is_some_and(|version| has(&[name, separator, version.as_ref()].concat()))
         };
         if strict && !(assigned && has(name)) && !versioned(b"@") && !versioned(b"@@") {
             return Err(missing(name));
@@ -70,10 +72,10 @@ pub fn check(
         node.patterns(true, false)
             .iter()
             .chain(node.patterns(true, true))
-            .any(|p| matches!(p, Pattern::Exact(_)))
+            .any(|p| p.exact_name().is_some())
     });
     let mut all_cpp = FxHashSet::default();
-    let mut assigned_cpp: Vec<FxHashSet<String>> = (0..if cpp { script.nodes.len() } else { 0 })
+    let mut assigned_cpp: Vec<FxHashSet<Vec<u8>>> = (0..if cpp { script.nodes.len() } else { 0 })
         .map(|_| FxHashSet::default())
         .collect();
     if cpp {
@@ -81,7 +83,7 @@ pub fn check(
             .nodes
             .iter()
             .enumerate()
-            .filter_map(|(i, n)| n.name.as_deref().map(|name| (name.as_bytes(), i)))
+            .filter_map(|(i, n)| n.name().map(|name| (name.as_ref(), i)))
             .collect();
         for (index, global) in resolution
             .globals
@@ -98,7 +100,7 @@ pub fn check(
             } else {
                 bald_itanium_demangle::demangle(base)
             })
-            .unwrap_or_else(|| String::from_utf8_lossy(base).into_owned());
+            .map_or_else(|| base.to_vec(), String::into_bytes);
             let node = if let Some(at) = at {
                 let version = &global.name[at..];
                 let start = version
@@ -122,31 +124,30 @@ pub fn check(
     let mut first_cpp = FxHashMap::default();
     for (index, node) in script.nodes.iter().enumerate() {
         for pattern in node.patterns(true, false) {
-            let Pattern::Exact(name) = pattern else {
+            let Some(name) = pattern.exact_name() else {
                 continue;
             };
-            let first = *first_cpp.entry(name.as_str()).or_insert(index);
+            let first = *first_cpp.entry(name).or_insert(index);
             if script.lld && first != index && all_cpp.contains(name) {
                 if let Some(diagnostics) = diagnostics {
                     diagnostics.warn(format_args!(
                         "attempt to reassign symbol '{}' of version '{}' to version '{}'",
-                        name,
-                        script.nodes[first].name.as_deref().unwrap_or("<global>"),
-                        node.name.as_deref().unwrap_or("<global>")
+                        String::from_utf8_lossy(name),
+                        label(script.nodes[first].name()),
+                        label(node.name())
                     ));
                 }
                 continue;
             }
             if strict && !assigned_cpp[index].contains(name) {
-                return Err(missing(name.as_bytes()));
+                return Err(missing(name));
             }
         }
         if script.lld {
             for pattern in node.patterns(false, true) {
-                let Pattern::Exact(name) = pattern else {
+                let Some(name) = pattern.exact_name() else {
                     continue;
                 };
-                let name = name.as_bytes();
                 // LLD assigns exact names in node order, warning about the
                 // later of a `global:` and a `local:` naming one symbol.
                 if let Some(global) = script.exact_global_node(name)
@@ -154,7 +155,7 @@ pub fn check(
                     && has(name)
                     && let Some(diagnostics) = diagnostics
                 {
-                    let version = script.nodes[global].name.as_deref().unwrap_or("<global>");
+                    let version = label(script.nodes[global].name());
                     let version = format!("version '{version}'");
                     let (from, to) = if global <= index {
                         (version.as_str(), "VER_NDX_LOCAL")
@@ -173,10 +174,10 @@ pub fn check(
         }
         if script.lld && strict {
             for pattern in node.patterns(true, true) {
-                if let Pattern::Exact(name) = pattern
+                if let Some(name) = pattern.exact_name()
                     && !all_cpp.contains(name)
                 {
-                    return Err(missing(name.as_bytes()));
+                    return Err(missing(name));
                 }
             }
         }

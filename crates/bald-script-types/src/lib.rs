@@ -3,7 +3,7 @@ use bald_script_sections::Sections;
 /// One `INPUT(...)`/`GROUP(...)` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptInput {
-    pub path: String,
+    pub path: std::path::PathBuf,
     pub as_needed: bool,
     /// Which of the script's `GROUP`s lists it (from one); zero for `INPUT`.
     pub group: u32,
@@ -21,7 +21,7 @@ pub struct NoCrossRefs {
 }
 
 /// Callback used to load a file named by an `INCLUDE` command.
-pub type IncludeLoader<'a> = dyn Fn(&str) -> bald_error::Result<String> + 'a;
+pub type IncludeLoader<'a> = dyn Fn(&std::path::Path) -> bald_error::Result<Vec<u8>> + 'a;
 
 /// A parsed linker script.
 #[derive(Debug, Default)]
@@ -55,7 +55,7 @@ pub struct Script {
     /// `INPUT`/`GROUP` file lists, in order.
     pub inputs: Vec<ScriptInput>,
     /// `SEARCH_DIR(...)` paths.
-    pub search_dirs: Vec<String>,
+    pub search_dirs: Vec<std::path::PathBuf>,
     pub sections: Option<Sections>,
     /// What the script does that GNU ld warns about, for the caller to
     /// report.

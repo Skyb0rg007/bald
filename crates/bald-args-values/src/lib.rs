@@ -545,13 +545,29 @@ pub fn check_emulation(emu: &str) -> Result<Option<bald_elf_types::Arch>> {
     }
 }
 
-/// `--remap-inputs=<glob>=<file>`. The pattern may itself contain `=` only
-/// before the last one, which is the separator ld and lld both use.
-pub fn parse_remap_rule(rule: &str) -> Result<(String, String)> {
-    match rule.rsplit_once('=') {
-        Some((from, to)) if !from.is_empty() => Ok((from.to_string(), to.to_string())),
-        _ => bail!("--remap-inputs needs <glob>=<file>, not {rule:?}"),
-    }
+/// `--remap-inputs=<glob>=<file>` contains exactly one separator.
+pub fn parse_remap_rule(rule: &str) -> Result<(Vec<u8>, PathBuf)> {
+    parse_remap_bytes(rule.as_bytes())
+}
+
+pub fn parse_remap_bytes(rule: &[u8]) -> Result<(Vec<u8>, PathBuf)> {
+    let mut parts = rule.split(|b| *b == b'=');
+    let from = parts.next().unwrap();
+    let to = parts.next();
+    let Some(to) = to.filter(|to| !to.is_empty() && parts.next().is_none()) else {
+        bail!(
+            "--remap-inputs needs <glob>=<file>, not {:?}",
+            String::from_utf8_lossy(rule)
+        );
+    };
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(to))
+    };
+    #[cfg(not(unix))]
+    let path = PathBuf::from(std::str::from_utf8(to)?);
+    Ok((from.to_vec(), path))
 }
 
 pub fn parse_hash_style(style: &str) -> Result<HashStyle> {

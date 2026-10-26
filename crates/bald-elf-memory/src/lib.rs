@@ -11,6 +11,18 @@ use bald_output_prepopulate::LayoutPrepopulate;
 use bald_pool_policy::PRODUCTION as POOL_POLICY;
 use rayon::prelude::*;
 
+/// Short, fully priced direct-file links can defer initial-arena advice
+/// before worker startup. Large or unpriced fan-in keeps its existing policy.
+#[inline]
+pub fn may_defer_initial_heap(inputs: &[Input<'_>], estimate: InputEstimate) -> bool {
+    let short_direct = estimate.two_direct_files
+        || (inputs.len() == 3
+            && inputs
+                .iter()
+                .all(|input| matches!(input.kind, InputKind::File(_))));
+    short_direct && estimate.bytes.is_some_and(|bytes| bytes <= 8 << 20)
+}
+
 /// Many input mappings take the process's mmap write lock; concurrent
 /// output faults need its read lock. Compact hosts leave that phase alone
 /// and hide output preparation under the later extraction and layout.

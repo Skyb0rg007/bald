@@ -395,6 +395,24 @@ impl RoutingPolicy {
         (workers > current_workers).then_some(workers)
     }
 
+    /// A small archive pair can hide many objects behind two file operands.
+    /// Above one MiB it repays the minimum pool instead of the two-file lane.
+    #[inline]
+    pub fn archive_pair_workers(
+        self,
+        current: usize,
+        bytes: Option<u64>,
+        capacity: usize,
+    ) -> Option<usize> {
+        if current != 2
+            || !bytes.is_some_and(|bytes| bytes > 1 << 20 && bytes < self.pre.small_link_bytes / 2)
+        {
+            return None;
+        }
+        let workers = self.widths.minimum.min(capacity);
+        (workers > current).then_some(workers)
+    }
+
     /// A complete input census can repay one pool from the start, avoiding
     /// bootstrap/post transitions chosen from a short prefix.
     #[inline]

@@ -14,7 +14,7 @@ use bald_pe_write_types::OutputSectionId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 struct Entry<'a> {
-    import: &'a str,
+    import: &'a [u8],
     out: OutputSectionId,
     offset: u64,
     bits: u32,
@@ -55,11 +55,11 @@ pub fn reserve<'a>(
             })
         })
         .collect();
-    let mut imported: FxHashMap<&[u8], &str> = opts
+    let mut imported: FxHashMap<&[u8], &[u8]> = opts
         .auto_import_symbols
         .iter()
-        .filter(|name| !defined.contains(name.as_bytes()))
-        .map(|name| (name.as_bytes(), name.as_str()))
+        .filter(|name| !defined.contains(name.as_slice()))
+        .map(|name| (name.as_slice(), name.as_slice()))
         .collect();
     loop {
         let before = imported.len();
@@ -110,6 +110,7 @@ pub fn reserve<'a>(
                 let Some(&import) = imported.get(object.symbol_name(symbol)) else {
                     continue;
                 };
+                let display = bstr::BStr::new(import);
                 // i386's absolute and relative words.
                 let i386 = matches!(
                     reloc.rtype,
@@ -119,7 +120,7 @@ pub fn reserve<'a>(
                     (_, 0) => continue,
                     _ if prepared.i386 && i386 => 32,
                     _ if prepared.i386 => bail!(
-                        "{}: auto-import of `{import}` uses unsupported i386 relocation type {:#x}",
+                        "{}: auto-import of `{display}` uses unsupported i386 relocation type {:#x}",
                         object.name,
                         reloc.rtype
                     ),
@@ -130,7 +131,7 @@ pub fn reserve<'a>(
                     )
                     | (true, IMAGE_REL_ARM64_ADDR32 | IMAGE_REL_ARM64_REL32) => 32,
                     _ => bail!(
-                        "{}: auto-import of `{import}` uses unsupported runtime pseudo-relocation type {:#x}; use __declspec(dllimport) or a compiler-generated reference pointer",
+                        "{}: auto-import of `{display}` uses unsupported runtime pseudo-relocation type {:#x}; use __declspec(dllimport) or a compiler-generated reference pointer",
                         object.name,
                         reloc.rtype
                     ),
@@ -149,7 +150,7 @@ pub fn reserve<'a>(
                             && !prepared.arm64
                             && reloc.rtype == IMAGE_REL_AMD64_ADDR64
                             && object.section_data(section)[off..off + 8] == [0; 8],
-                        "auto-import of `{import}` requires runtime pseudo-relocations; remove --disable-runtime-pseudo-reloc"
+                        "auto-import of `{display}` requires runtime pseudo-relocations; remove --disable-runtime-pseudo-reloc"
                     );
                     table.loader.get_or_insert_with(Default::default).push(
                         import,
@@ -257,13 +258,16 @@ impl Table<'_> {
             .context("runtime pseudo-relocation table extends past image")?;
         bytes[..12].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
         for (entry, bytes) in self.entries.iter().zip(bytes[12..].as_chunks_mut::<12>().0) {
-            let indirect = format!("__imp_{}", entry.import);
+            let indirect = [b"__imp_".as_slice(), entry.import].concat();
             let iat = symbols
                 .definitions
-                .get(indirect.as_bytes())
+                .get(indirect.as_slice())
                 .map(|d| d.rva)
-                .or_else(|| imports.slots.get(entry.import.as_bytes()).copied())
-                .with_context(|| format!("auto-import `{}` has no IAT slot", entry.import))?;
+                .or_else(|| imports.slots.get(entry.import).copied())
+                .with_context(|| {
+                    let name = bstr::BStr::new(entry.import);
+                    format!("auto-import `{name}` has no IAT slot")
+                })?;
             let site = prepared.outsecs[entry.out.index()].rva + entry.offset;
             for (dst, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([
                 u32::try_from(iat)?,

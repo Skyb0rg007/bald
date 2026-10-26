@@ -20,6 +20,8 @@ impl Wildcards {
         let mut star_globs = 0;
         for pattern in patterns {
             match pattern {
+                Pattern::Raw(raw) if raw.exact => {}
+                Pattern::Raw(_) => filter.other = true,
                 Pattern::Exact(_) => {}
                 Pattern::Any => filter.star = true,
                 Pattern::Prefix(prefix) => match prefix.as_bytes() {
@@ -66,7 +68,9 @@ impl Wildcards {
         (
             possible
                 && patterns.iter().any(|pattern| {
-                    !matches!(pattern, Pattern::Exact(_) | Pattern::Any) && pattern.matches(name)
+                    pattern.is_wildcard()
+                        && !matches!(pattern, Pattern::Any)
+                        && pattern.matches(name)
                 }),
             self.star,
         )

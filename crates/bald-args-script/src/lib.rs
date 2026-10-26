@@ -1,15 +1,13 @@
-use std::path::{Path, PathBuf};
-
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind, NamedFilePosition};
 use bald_args_defsym_order::append_assignments;
-use bald_args_values::{fnv1a, parse_remap_rule};
+use bald_args_values::{fnv1a, parse_remap_bytes};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
+use std::path::{Path, PathBuf};
 
-/// Where a named file is read: under the `--chroot` root when it is absolute.
-/// The logical name is what the aux-file record and diagnostics keep.
+/// Resolve absolute files under `--chroot`, retaining logical names for records.
 fn chroot<'p, P: AsRef<Path> + ?Sized>(
     root: Option<&Path>,
     path: &'p P,
@@ -98,19 +96,24 @@ pub fn read_remap_file(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,
     path: &str,
-    rules: &mut Vec<(String, String)>,
+    rules: &mut Vec<(Vec<u8>, PathBuf)>,
     aux_hash: &mut u64,
 ) -> Result<()> {
     aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(root, path))
-        .with_context(|| format!("cannot read {path}"))?;
-    *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
-    for line in text.lines() {
+    let text = std::fs::read(chroot(root, path)).with_context(|| format!("cannot read {path}"))?;
+    *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(&text);
+    for line in text.split(|b| *b == b'\n') {
         // LLD trims ASCII separators and recognizes only whole-line comments.
         // Hashes and Unicode whitespace within a rule are filename bytes.
-        let line = line.trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
-        if !line.is_empty() && !line.starts_with('#') {
-            rules.push(parse_remap_rule(line)?);
+        let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
+        let start = line.iter().position(|b| !space(b)).unwrap_or(line.len());
+        let end = line
+            .iter()
+            .rposition(|b| !space(b))
+            .map_or(start, |i| i + 1);
+        let line = &line[start..end];
+        if !line.is_empty() && !line.starts_with(b"#") {
+            rules.push(parse_remap_bytes(line)?);
         }
     }
     Ok(())
@@ -138,7 +141,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     /// `--enable-linker-version` came before the script.
     pub linker_version: bool,
     pub inhibit_common: &'a mut bool,
-    pub version_text: &'a mut Vec<String>,
+    pub version_text: &'a mut Vec<Vec<u8>>,
     pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>)>,
     pub inputs: &'a mut Vec<Input<'arg>>,
     /// The link's `--chroot`, under which absolute names are read.
@@ -172,9 +175,7 @@ pub fn apply_linker_script(
 ) -> Result<()> {
     match load_linker_script(path, &mut state)? {
         ScriptInputs::None => {}
-        // A file list and nothing else: hand the script itself to the input
-        // expansion, which resolves the entries the way GNU ld does (script
-        // directory, then the search path) and keeps AS_NEEDED scoped.
+        // Input expansion resolves list-only scripts and scopes AS_NEEDED.
         ScriptInputs::WholeScript => state.inputs.push(Input {
             kind: InputKind::File(path.to_owned().into()),
             direct: false,
@@ -214,10 +215,10 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let found = find_command_file(root, path, state.lib_dirs, state.aux_hash);
     let path = found.as_str();
     state.aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(root, path))
+    let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read linker script {path}"))?;
-    // The null-link fast path must relink when the content changes.
-    *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+    *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
+    let text = bytes;
     // `INCLUDE "file"` resolves against the including script's directory,
     // then the -L search path, as GNU ld resolves it. Included content is
     // folded into the aux hash too, so editing one re-links.
@@ -226,12 +227,12 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         .unwrap_or(Path::new("."))
         .to_path_buf();
     let dirs = state.lib_dirs.clone();
-    // Read again with a later script, an earlier script's INCLUDEs take the
-    // text found next to it: `replay` serves those, in the order read.
-    let replay = std::cell::RefCell::new(Vec::<String>::new().into_iter());
-    let texts = std::cell::RefCell::new(Vec::<String>::new());
+    // Replay earlier INCLUDEs in source order when joining INSERT scripts.
+    let replay = std::cell::RefCell::new(Vec::<Vec<u8>>::new().into_iter());
+    let texts = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
     let included_files = std::cell::RefCell::new(Vec::<PathBuf>::new());
-    let load = |name: &str| -> bald_error::Result<String> {
+    let include_hash = std::cell::Cell::new(*state.aux_hash);
+    let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         if let Some(text) = replay.borrow_mut().next() {
             return Ok(text);
         }
@@ -245,21 +246,21 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 .unwrap_or_else(|| PathBuf::from(name))
         };
         included_files.borrow_mut().push(found.clone());
-        let text = std::fs::read_to_string(chroot(root, &found))
+        let bytes = std::fs::read(chroot(root, &found))
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
+        include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
+        let text = bytes;
         texts.borrow_mut().push(text.clone());
         Ok(text)
     };
     let mut script =
-        bald_script::parse_linking_for(&text, Some(&load), state.linker_version, state.lld)
+        bald_script::parse_linking_bytes_for(&text, Some(&load), state.linker_version, state.lld)
             .with_context(|| format!("failed to parse linker script {path}"))?;
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
     state.aux_files.extend(included_files.take());
-    for text in &includes {
-        *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
-    }
+    *state.aux_hash = include_hash.get();
     let inserting = |sections: &bald_script_sections::Sections| {
         sections
             .insert()
@@ -279,12 +280,16 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         // as one, each INSERT moving the commands since the last, into
         // the built-in layout or into the SECTIONS of a script after them.
         let earlier = std::mem::take(state.insert_text);
-        text = format!("{}\n{text}", earlier.text);
+        text = [earlier.text, vec![b'\n'], text].concat();
         includes = [earlier.includes, includes].concat();
         *replay.borrow_mut() = includes.clone().into_iter();
-        let joined =
-            bald_script::parse_linking_for(&text, Some(&load), state.linker_version, state.lld)
-                .with_context(|| format!("failed to parse linker script {path}"))?;
+        let joined = bald_script::parse_linking_bytes_for(
+            &text,
+            Some(&load),
+            state.linker_version,
+            state.lld,
+        )
+        .with_context(|| format!("failed to parse linker script {path}"))?;
         script.sections = joined.sections;
         if full && let Some(sections) = script.sections.as_mut() {
             splice_inserts(sections).with_context(|| format!("linker script {path}"))?;
@@ -304,7 +309,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     for dir in script.search_dirs {
         state.lib_dirs.push(PathBuf::from(&dir));
-        state.search_dirs.0.push(PathBuf::from(dir));
+        state.search_dirs.0.push(dir);
     }
     state.targets.extend(script.target_constraints);
     if let Some(o) = script.output {
@@ -324,7 +329,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         // Same grammar as --version-script, and it merges with one.
         bald_version_script::VersionScript::check_syntax(&text)
             .with_context(|| format!("{path}: VERSION"))?;
-        state.version_text.push(text);
+        state.version_text.push(text.into_bytes());
     }
     if let Some(file) = script.startup {
         state.startup.get_or_insert(file);
@@ -389,9 +394,6 @@ fn insert_position(commands: &[Command], insert: &bald_script_decls::Insert) -> 
     Ok(commands.len())
 }
 
-/// Turn a script's INPUT/GROUP entries into inputs. A `-lfoo` entry searches
-/// like any other -l; a relative name resolves against the script's own
-/// directory first, as GNU ld resolves it.
 fn push_script_inputs<'arg>(
     entries: Vec<bald_script_types::ScriptInput>,
     script_path: &str,
@@ -408,16 +410,19 @@ fn push_script_inputs<'arg>(
     };
     for e in entries {
         let group = bald_args_common::script_entry_group(mode.group, base, e.group);
-        let kind = match e.path.strip_prefix("-l") {
+        let kind = match e.path.to_str().and_then(|path| path.strip_prefix("-l")) {
             Some(lib) => InputKind::Lib(lib.to_string()),
             None => {
                 let local = dir.join(&e.path);
                 let path = if chroot(root, &local).exists() {
-                    local.to_string_lossy().into_owned()
+                    local
                 } else {
                     e.path
                 };
-                InputKind::File(path.into())
+                match path.into_os_string().into_string() {
+                    Ok(path) => InputKind::File(path.into()),
+                    Err(path) => InputKind::NativeFile(path.into()),
+                }
             }
         };
         inputs.push(Input {
@@ -444,21 +449,22 @@ pub fn load_version_script(
     aux_files: &mut Vec<PathBuf>,
     (root, lib_dirs): (Option<&Path>, &[PathBuf]),
     path: &str,
-    text_out: &mut Vec<String>,
+    text_out: &mut Vec<Vec<u8>>,
     aux_hash: &mut u64,
 ) -> Result<()> {
     let found = find_command_file(root, path, lib_dirs, aux_hash);
     let path = found.as_str();
     aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(root, path))
+    let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read version script {path}"))?;
-    // The null-link fast path must relink when the content changes.
-    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
+
     // Parsed here only to report a syntax error against the file it came
     // from; the accumulated text is parsed and validated as one script
     // later, so a node may inherit from another file's, as in ld and lld.
-    bald_version_script::VersionScript::check_syntax(&text).with_context(|| path.to_string())?;
-    text_out.push(text);
+    bald_version_script::VersionScript::check_syntax_bytes(&bytes)
+        .with_context(|| path.to_string())?;
+    text_out.push(bytes);
     Ok(())
 }
 
@@ -473,12 +479,12 @@ pub fn load_dynamic_list(
     let found = find_command_file(root, path, lib_dirs, aux_hash);
     let path = found.as_str();
     aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(root, path))
+    let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read dynamic list {path}"))?;
-    // The null-link fast path must relink when the content changes.
-    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
+
     list.get_or_insert_with(Default::default)
-        .add_file_for(&text, lld)
+        .add_bytes_for(&bytes, lld)
         .with_context(|| path.to_string())?;
     Ok(())
 }

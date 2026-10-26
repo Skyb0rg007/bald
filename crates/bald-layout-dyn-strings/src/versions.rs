@@ -64,7 +64,7 @@ pub fn build_definitions(
                 script
                     .nodes
                     .iter()
-                    .filter_map(|node| node.name.as_ref().map(String::len)),
+                    .filter_map(|node| node.name.as_ref().map(|name| name.len())),
             )
         });
     crate::base::validate_dynstr_growth(dynstr.len(), definition_names, "version definition")?;
@@ -87,9 +87,9 @@ pub fn build_definitions(
             for node in &script.nodes {
                 match &node.name {
                     Some(name) => {
-                        let offset = append_string(dynstr, name.as_bytes());
-                        name_offsets.insert(name.as_str(), offset);
-                        version_by_name.insert(name.clone().into_bytes(), next);
+                        let offset = append_string(dynstr, name.as_slice());
+                        name_offsets.insert(name.as_slice(), offset);
+                        version_by_name.insert(name.as_slice().to_vec(), next);
                         node_indices.push(next);
                         next += 1;
                     }
@@ -104,14 +104,14 @@ pub fn build_definitions(
                 }
             }
             for (index, node) in script.nodes.iter().enumerate() {
-                let Some(name) = node.name.as_deref() else {
+                let Some(name) = node.name() else {
                     continue;
                 };
                 records.push(VerDef {
                     ndx: node_indices[index],
                     flags: 0,
-                    name_off: name_offsets[name],
-                    hash: elf_hash(name.as_bytes()),
+                    name_off: name_offsets[name.as_ref() as &[u8]],
+                    hash: elf_hash(name.as_ref()),
                     parent_name_offsets: node
                         .parents
                         .iter()
@@ -119,7 +119,7 @@ pub fn build_definitions(
                         // does not serialize them into version definitions.
                         .filter(|_| !script.lld)
                         .rev()
-                        .filter_map(|parent| name_offsets.get(parent.as_str()).copied())
+                        .filter_map(|parent| name_offsets.get(parent.as_slice()).copied())
                         .collect(),
                 });
             }

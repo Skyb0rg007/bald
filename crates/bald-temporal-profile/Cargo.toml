@@ -12,6 +12,7 @@ anyhow.workspace = true
 rustc-hash.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 miniz_oxide.workspace = true
+bald-temporal-text = { path = "../bald-temporal-text" }
 
 [[bench]]
 name = "raw_profile"

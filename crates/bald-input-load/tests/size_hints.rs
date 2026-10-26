@@ -1,5 +1,5 @@
 use bald_input_cache_state as cache;
-use bald_input_load::{InputContext, mmap_input_meta_hinted};
+use bald_input_load::{InputContext, mmap_archive_member};
 use bald_input_storage::LinkStorage;
 
 #[test]
@@ -18,7 +18,7 @@ fn size_hints_never_change_the_bytes_read() {
         let bytes: Vec<u8> = (0..len).map(|i| (i * 7 + len) as u8).collect();
         std::fs::write(&path, &bytes).unwrap();
         for hint in [0, len / 2, len, len + 1, 2 * len + 10, 200_000] {
-            let (data, _) = mmap_input_meta_hinted(&context, &path, hint).unwrap();
+            let (data, _) = mmap_archive_member(&context, &path, Some(hint)).unwrap();
             assert_eq!(data, bytes.as_slice(), "len {len} hint {hint}");
         }
     }

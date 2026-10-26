@@ -19,7 +19,7 @@ use bald_input_load::{InputContext, mmap_input};
 use bald_layout_dyn_common::needed::{Found, NeededLibraries};
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Where a DT_NEEDED entry came from: a library on the line or one loaded.
 #[derive(Clone, Copy)]
@@ -42,7 +42,7 @@ enum Probe<'link> {
 /// A library the search found: a new one, or one loaded already, which
 /// GNU ld recognizes as the same file and does not load again.
 enum Hit<'link> {
-    New(Box<SharedObject<'link>>, bool),
+    New(Box<SharedObject<'link>>, bool, PathBuf),
     Loaded(usize),
 }
 
@@ -58,12 +58,12 @@ struct Search<'s, 'link> {
     /// The scripts' `SEARCH_DIR`s in the order GNU ld adds them: the `-T`
     /// scripts', the default script's unless one replaced it, then those
     /// of the scripts read as inputs. `-L` directories are not searched.
-    search_dirs: Vec<String>,
-    ld_so_conf: Option<Option<String>>,
-    probes: FxHashMap<String, Probe<'link>>,
+    search_dirs: Vec<PathBuf>,
+    ld_so_conf: Option<Vec<PathBuf>>,
+    probes: FxHashMap<PathBuf, Probe<'link>>,
     /// Whether each directory a failed probe was in exists: a missing
     /// one is not probed again.
-    dirs: FxHashMap<String, bool>,
+    dirs: FxHashMap<PathBuf, bool>,
 }
 
 /// Load what the shared libraries `dsos` need, transitively, when GNU ld
@@ -149,8 +149,8 @@ fn search<'link>(
         rpath,
         environment,
         search_dirs: (args.elf.script.search_dirs.iter())
-            .map(|dir| dir.to_string_lossy().into_owned())
-            .chain(default_dirs)
+            .cloned()
+            .chain(default_dirs.into_iter().map(PathBuf::from))
             .chain(input_context.search_dirs())
             .collect(),
         sysroot,
@@ -176,22 +176,30 @@ fn search<'link>(
         .filter(|(_, dso)| seed(dso))
         .flat_map(|(index, dso)| dso.needed.iter().map(move |&name| (name, By::Line(index))))
         .collect();
-    let mut seen: FxHashMap<(&[u8], String), Found> = FxHashMap::default();
+    let mut loaded_paths: Vec<PathBuf> = Vec::new();
+    let mut seen = FxHashMap::default();
     while let Some((name, by)) = queue.pop_front() {
         let parent = match by {
             By::Line(index) => dsos[index],
             By::Loaded(index) => &out.libraries[index],
         };
+        let native_parent = input_context
+            .native_sources()
+            .get(parent.source_identity(), &parent.name);
+        let parent_path = match by {
+            By::Line(_) => native_parent.as_deref().unwrap_or(Path::new(&parent.name)),
+            By::Loaded(index) => &loaded_paths[index],
+        };
         let runpath: Vec<String> = (parent.runpath.iter())
             .map(|entry| String::from_utf8_lossy(entry).into_owned())
             .collect();
         let runpath = runpath.join(":");
-        let place = if speculative {
-            let dir = parent.name.rsplit_once('/').map_or("", |(dir, _)| dir);
-            format!("{dir}\0{runpath}")
-        } else {
-            String::new()
-        };
+        let place = speculative.then(|| {
+            (
+                parent_path.parent().unwrap_or(Path::new("")).to_path_buf(),
+                runpath.clone(),
+            )
+        });
         let found = match seen.get(&(name, place.clone())) {
             Some(&found) => found,
             // One a library on the line answers to (by soname, or by the
@@ -206,18 +214,18 @@ fn search<'link>(
                 if input_context.verbose() {
                     eprintln!("bald: {text} needed by {}", parent.name);
                 }
-                match search.find(&text, &parent.name, &runpath)? {
+                match search.find(&text, parent_path, &runpath)? {
                     Some(Hit::Loaded(index)) => Found::Loaded(index),
-                    Some(Hit::New(library, compatible)) => {
+                    Some(Hit::New(library, compatible, path)) => {
                         if input_context.verbose() {
                             eprintln!("bald: found {text} at {}", library.name);
                         }
                         let index = out.libraries.len();
-                        (search.probes)
-                            .insert(library.name.clone(), Probe::Loaded(index, compatible));
+                        (search.probes).insert(path.clone(), Probe::Loaded(index, compatible));
                         queue.extend(library.needed.iter().map(|&next| (next, By::Loaded(index))));
                         out.loaded.push(Vec::with_capacity(library.needed.len()));
                         out.libraries.push(*library);
+                        loaded_paths.push(path);
                         Found::Loaded(index)
                     }
                     None => Found::Missing,
@@ -240,7 +248,7 @@ impl<'link> Search<'_, 'link> {
     /// GNU ld's search for one entry: twice, the first time passing over a
     /// library that looks built against other versions of the libraries on
     /// the line.
-    fn find(&mut self, name: &str, by: &str, runpath: &str) -> Result<Option<Hit<'link>>> {
+    fn find(&mut self, name: &str, by: &Path, runpath: &str) -> Result<Option<Hit<'link>>> {
         for force in [false, true] {
             let mut lists = vec![self.rpath_link.clone(), self.rpath.clone()];
             lists.extend(self.environment.iter().cloned());
@@ -251,15 +259,16 @@ impl<'link> Search<'_, 'link> {
                 }
             }
             if self.ld_so_conf.is_none() {
-                self.ld_so_conf = Some(paths::ld_so_conf(self.input_context, &self.sysroot));
+                self.ld_so_conf = Some(paths::ld_so_conf(self.input_context, &self.sysroot)?);
             }
-            if let Some(Some(conf)) = self.ld_so_conf.clone()
-                && let Some(found) = self.search_list(&conf, name, by, force)?
-            {
-                return Ok(Some(found));
+            // Borrowed search lists cannot survive the mutable probe update.
+            for dir in self.ld_so_conf.clone().unwrap_or_default() {
+                if let Some(found) = self.search_dir(&dir, name, by, force)? {
+                    return Ok(Some(found));
+                }
             }
             for dir in self.search_dirs.clone() {
-                if let Some(found) = self.try_in(&dir, &format!("{dir}/{name}"), force)? {
+                if let Some(found) = self.search_dir(&dir, name, by, force)? {
                     return Ok(Some(found));
                 }
             }
@@ -274,58 +283,67 @@ impl<'link> Search<'_, 'link> {
         &mut self,
         list: &str,
         name: &str,
-        by: &str,
+        by: &Path,
         force: bool,
     ) -> Result<Option<Hit<'link>>> {
         if name.starts_with('/') {
-            return self.try_in("", name, force);
+            return self.try_in(Path::new(""), Path::new(name), force);
         }
         if list.is_empty() {
             return Ok(None);
         }
-        let origin = || {
-            let path = if by.starts_with('/') {
-                by.to_string()
-            } else {
-                let cwd = std::env::current_dir().unwrap_or_default();
-                format!("{}/{by}", cwd.display())
-            };
-            path.rsplit_once('/')
-                .map_or(path.clone(), |(dir, _)| dir.to_string())
-        };
         for dir in list.split(':') {
-            let file = if dir.is_empty() {
-                name.to_string()
-            } else {
-                format!("{dir}/{name}")
-            };
-            let file = paths::expand_tokens(&file, &origin, self.lib);
-            let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
-            if let Some(found) = self.try_in(&dir, &file, force)? {
+            if let Some(found) = self.search_dir(Path::new(dir), name, by, force)? {
                 return Ok(Some(found));
             }
         }
         Ok(None)
     }
 
+    fn search_dir(
+        &mut self,
+        dir: &Path,
+        name: &str,
+        by: &Path,
+        force: bool,
+    ) -> Result<Option<Hit<'link>>> {
+        let file = paths::expand_native(
+            dir.join(name),
+            || {
+                let path = if by.is_absolute() {
+                    by.to_owned()
+                } else {
+                    std::env::current_dir().unwrap_or_default().join(by)
+                };
+                path.parent().unwrap_or(Path::new("")).to_owned()
+            },
+            self.lib,
+        )?;
+        self.try_in(file.parent().unwrap_or(Path::new("")), &file, force)
+    }
+
     /// `ldelf_try_needed`: a shared library for the output's target, which
     /// the first pass takes only if `compatible`.
-    fn try_in(&mut self, dir: &str, file: &str, force: bool) -> Result<Option<Hit<'link>>> {
+    fn try_in(&mut self, dir: &Path, file: &Path, force: bool) -> Result<Option<Hit<'link>>> {
         match self.probes.remove(file) {
             Some(Probe::Unusable) => {
-                self.probes.insert(file.to_string(), Probe::Unusable);
+                self.probes.insert(file.to_owned(), Probe::Unusable);
                 return Ok(None);
             }
             Some(Probe::Loaded(index, compatible)) => {
                 self.probes
-                    .insert(file.to_string(), Probe::Loaded(index, compatible));
+                    .insert(file.to_owned(), Probe::Loaded(index, compatible));
                 return Ok((force || compatible).then_some(Hit::Loaded(index)));
             }
             Some(Probe::Deferred(library)) if force => {
-                return Ok(Some(Hit::New(self.accept(library, file), false)));
+                return Ok(Some(Hit::New(
+                    self.accept(library, file),
+                    false,
+                    file.to_owned(),
+                )));
             }
             Some(deferred) => {
-                self.probes.insert(file.to_string(), deferred);
+                self.probes.insert(file.to_owned(), deferred);
                 return Ok(None);
             }
             None => {}
@@ -334,50 +352,63 @@ impl<'link> Search<'_, 'link> {
             return Ok(None);
         }
         let context = self.input_context;
-        let Ok(data) = mmap_input(context, Path::new(file)) else {
+        paths::note_native(context, file);
+        let Ok(data) = mmap_input(context, file) else {
             // A library that appears here later changes what the link reads.
-            bald_input_cache_state::note_miss(context.cache_recorder(), Path::new(file));
-            if !dir.is_empty() && !self.dirs.contains_key(dir) {
-                let exists = context.resolve(Path::new(dir)).is_dir();
+            bald_input_cache_state::note_miss(context.cache_recorder(), file);
+            if !dir.as_os_str().is_empty() && !self.dirs.contains_key(dir) {
+                let exists = context.resolve(dir).is_dir();
                 if !exists {
-                    bald_input_cache_state::note_miss(context.cache_recorder(), Path::new(dir));
+                    bald_input_cache_state::note_miss(context.cache_recorder(), dir);
                 }
-                self.dirs.insert(dir.to_string(), exists);
+                self.dirs.insert(dir.to_owned(), exists);
             }
-            self.probes.insert(file.to_string(), Probe::Unusable);
+            self.probes.insert(file.to_owned(), Probe::Unusable);
             return Ok(None);
         };
         let data = if bald_input_elf32::needs_transcoding(data) {
-            match bald_input_elf32::transcode(context.storage(), file, data) {
+            match bald_input_elf32::transcode(context.storage(), &file.to_string_lossy(), data) {
                 Ok(data) => data,
                 Err(_) => return Ok(self.unusable(file)),
             }
         } else {
             data
         };
-        let basename = file.rsplit('/').next().unwrap_or(file);
-        let parsed =
-            SharedObject::parse(context.storage(), file.to_string(), basename, data, false);
+        let label = file.to_string_lossy();
+        let basename = file.file_name().unwrap_or_default().to_string_lossy();
+        let parsed = SharedObject::parse(
+            context.storage(),
+            label.into_owned(),
+            &basename,
+            data,
+            false,
+        );
         let Ok(library) = parsed else {
             return Ok(self.unusable(file));
         };
         if (library.e_machine, library.elf32, library.big_endian) != self.target {
             return Ok(self.unusable(file));
         }
+        if file.to_str().is_none() {
+            context
+                .native_sources()
+                .note(library.source_identity(), &library.name, file);
+        }
         let compatible = self.compatible(&library);
         if !force && !compatible {
             self.probes
-                .insert(file.to_string(), Probe::Deferred(Box::new(library)));
+                .insert(file.to_owned(), Probe::Deferred(Box::new(library)));
             return Ok(None);
         }
         Ok(Some(Hit::New(
             self.accept(Box::new(library), file),
             compatible,
+            file.to_owned(),
         )))
     }
 
-    fn unusable(&mut self, file: &str) -> Option<Hit<'link>> {
-        self.probes.insert(file.to_string(), Probe::Unusable);
+    fn unusable(&mut self, file: &Path) -> Option<Hit<'link>> {
+        self.probes.insert(file.to_owned(), Probe::Unusable);
         None
     }
 
@@ -385,9 +416,13 @@ impl<'link> Search<'_, 'link> {
     fn accept(
         &self,
         mut library: Box<SharedObject<'link>>,
-        file: &str,
+        file: &Path,
     ) -> Box<SharedObject<'link>> {
-        library.soname = file.rsplit('/').next().unwrap_or(file).as_bytes().to_vec();
+        library.soname = file
+            .file_name()
+            .unwrap_or_default()
+            .as_encoded_bytes()
+            .to_vec();
         library
     }
 

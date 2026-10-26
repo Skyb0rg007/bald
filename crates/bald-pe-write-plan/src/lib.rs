@@ -223,7 +223,7 @@ pub struct PeOptions {
     /// `/IGNORE:4217`: no LNK4217 warning for a locally defined import.
     pub ignore_local_imports: bool,
     pub runtime_pseudo_reloc: bool,
-    pub auto_import_symbols: Vec<String>,
+    pub auto_import_symbols: Vec<Vec<u8>>,
     pub incremental: bool,
     pub incremental_record: bool,
     pub incremental_generation: [u8; 16],

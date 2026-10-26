@@ -50,6 +50,15 @@ pub fn parse_linking_for(
     bald_script_parse::parse_linking_for(text, load, linker_version, lld)
 }
 
+pub fn parse_linking_bytes_for(
+    text: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+    lld: bool,
+) -> bald_error::Result<Script> {
+    bald_script_parse::parse_linking_bytes_for(text, load, linker_version, lld)
+}
+
 pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_script_expr::Expr> {
     bald_script_parse::parse_expression_for(text, lld)
 }

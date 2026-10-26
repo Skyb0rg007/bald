@@ -27,11 +27,8 @@ use bald_input_load::InputTime;
 use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 
 use bald_args_common::{Input, InputKind};
-use bald_elf_abi::{Ehdr, Shdr, Sym};
-use bald_elf_types::{
-    ELF_MAGIC, ET_DYN, ET_REL, EV_CURRENT, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_PROGBITS, SHT_STRTAB,
-    SHT_SYMTAB, STB_GLOBAL, STT_NOTYPE,
-};
+use bald_elf_types::{ELF_MAGIC, ET_DYN, ET_REL};
+use bald_input_binary_object::binary_object;
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
 /// driver interpose an LTO claim pass between expansion and parsing.
@@ -79,8 +76,37 @@ pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
 }
 
 #[derive(Clone, Copy)]
+enum FilePath<'a> {
+    Text(&'a str),
+    Native(&'a Path),
+}
+impl<'a> FilePath<'a> {
+    fn as_path(self) -> &'a Path {
+        match self {
+            Self::Text(path) => Path::new(path),
+            Self::Native(path) => path,
+        }
+    }
+    fn name(self, storage: &'a LinkStorage) -> &'a str {
+        match self {
+            Self::Text(path) => path,
+            Self::Native(path) => retain_string(storage, format!("{path:?}")),
+        }
+    }
+    fn native(self) -> bool {
+        matches!(self, Self::Native(_))
+    }
+}
+fn retain_file_path(storage: &LinkStorage, path: PathBuf) -> FilePath<'_> {
+    match path.into_os_string().into_string() {
+        Ok(path) => FilePath::Text(retain_string(storage, path)),
+        Err(path) => FilePath::Native(storage.retain(PathBuf::from(path)).as_path()),
+    }
+}
+
+#[derive(Clone, Copy)]
 struct ExpansionPath<'link> {
-    path: &'link str,
+    path: FilePath<'link>,
     dso_name: Option<&'link str>,
     as_needed: bool,
     /// Under `--copy-dt-needed-entries`.
@@ -135,15 +161,16 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         // -Bstatic region; a directly-named file is taken as given
         // (borrowed — no clone, no revalidation). Resolved library paths
         // (a handful per link) are retained by this link's storage.
-        let (p, dso_name): (&'link str, Option<&'link str>) = match &input.kind {
-            InputKind::File(Cow::Borrowed(p)) => (*p, None),
-            InputKind::NativeFile(path) => bail!(
-                "{}: non-UTF-8 filelist paths require a Mach-O link",
-                path.display()
+        let (p, dso_name): (FilePath<'link>, Option<&'link str>) = match &input.kind {
+            InputKind::File(Cow::Borrowed(p)) => (FilePath::Text(p), None),
+            InputKind::NativeFile(path) => (
+                FilePath::Native(input_context.storage().retain(path.clone())),
+                None,
             ),
-            InputKind::File(Cow::Owned(p)) => {
-                (retain_string(input_context.storage(), p.clone()), None)
-            }
+            InputKind::File(Cow::Owned(p)) => (
+                FilePath::Text(retain_string(input_context.storage(), p.clone())),
+                None,
+            ),
             InputKind::Lib(name) => {
                 let resolved =
                     libraries.find(input_context, name, static_mode || input.link_static)?;
@@ -196,8 +223,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 ..context
             };
             if input.binary {
-                input_context
-                    .note_dependency_order(Path::new(input.path), context.dependency_group);
+                input_context.note_dependency_order(input.path.as_path(), context.dependency_group);
                 return binary_input(input_context, input.path, input.rank);
             }
             expand_path(input, &context, 0, &mut { input.rank })
@@ -333,7 +359,7 @@ fn searched_library<'link>(
     storage: &'link LinkStorage,
     name: &str,
     resolved: PathBuf,
-) -> (&'link str, Option<&'link str>) {
+) -> (FilePath<'link>, Option<&'link str>) {
     let identity = name.strip_prefix(':').map_or_else(
         || {
             resolved
@@ -344,7 +370,7 @@ fn searched_library<'link>(
         str::to_string,
     );
     (
-        retain_path(storage, resolved),
+        retain_file_path(storage, resolved),
         Some(retain_string(storage, identity)),
     )
 }
@@ -353,13 +379,6 @@ fn retain_string(storage: &LinkStorage, value: String) -> &str {
     storage.retain(value).as_str()
 }
 
-fn retain_path(storage: &LinkStorage, path: PathBuf) -> &str {
-    let value = path
-        .into_os_string()
-        .into_string()
-        .unwrap_or_else(|os| os.to_string_lossy().into_owned());
-    retain_string(storage, value)
-}
 /// An LTO unit for bitcode `scan` describes.
 fn lto_unit<'link>(
     storage: &'link LinkStorage,
@@ -456,20 +475,6 @@ fn lazy_object<'link>(
     ))
 }
 
-/// One `-b binary` input: the file's bytes, wrapped in an object.
-fn binary_input<'link>(
-    input_context: &InputContext<'link>,
-    path: &'link str,
-    rank: u32,
-) -> Result<RawGroup<'link>> {
-    let data = mmap_input(input_context, Path::new(path))?;
-    let storage = input_context.storage();
-    let obj = binary_object(storage, path, data);
-    let object = parse_object(storage, path, obj)?;
-    object.origin = object.origin.with_rank(rank);
-    Ok(RawGroup::One(RawInput::Object(object), obj.len() as u64))
-}
-
 /// The object `-b binary` makes of a data file.
 ///
 /// A build that wants a blob in its image — a firmware payload, a font, a
@@ -481,176 +486,18 @@ fn binary_input<'link>(
 /// `e_machine` is left at zero: the bytes have no architecture, and saying
 /// so keeps the file usable in a cross link, where claiming the host's
 /// would be a mismatch.
-fn binary_object<'link>(storage: &'link LinkStorage, path: &str, data: &[u8]) -> &'link [u8] {
-    // ld's name mangling: the path as written, with everything that is not
-    // alphanumeric turned into an underscore.
-    let stem: String = path
-        .bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() {
-                b as char
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let names = [
-        format!("_binary_{stem}_start"),
-        format!("_binary_{stem}_end"),
-        format!("_binary_{stem}_size"),
-    ];
-
-    let mut strtab = vec![0u8];
-    let mut name_offs = Vec::new();
-    for n in &names {
-        name_offs.push(strtab.len() as u32);
-        strtab.extend_from_slice(n.as_bytes());
-        strtab.push(0);
-    }
-    let mut shstrtab = vec![0u8];
-    let mut sh_name = |text: &str| -> u32 {
-        let off = shstrtab.len() as u32;
-        shstrtab.extend_from_slice(text.as_bytes());
-        shstrtab.push(0);
-        off
-    };
-    let (n_data, n_symtab, n_strtab, n_shstrtab) = (
-        sh_name(".data"),
-        sh_name(".symtab"),
-        sh_name(".strtab"),
-        sh_name(".shstrtab"),
-    );
-
-    let size = data.len() as u64;
-    // start and end bracket the content; size is the length itself, an
-    // absolute symbol — which is why reading it takes the ADDRESS of
-    // `_binary_..._size`, not its contents.
-    let syms = [
-        Sym {
-            st_name: 0,
-            st_info: 0,
-            st_other: 0,
-            st_shndx: 0,
-            st_value: 0,
-            st_size: 0,
-        },
-        Sym {
-            st_name: name_offs[0],
-            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-            st_other: 0,
-            st_shndx: 1,
-            st_value: 0,
-            st_size: 0,
-        },
-        Sym {
-            st_name: name_offs[1],
-            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-            st_other: 0,
-            st_shndx: 1,
-            st_value: size,
-            st_size: 0,
-        },
-        Sym {
-            st_name: name_offs[2],
-            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-            st_other: 0,
-            st_shndx: SHN_ABS,
-            st_value: size,
-            st_size: 0,
-        },
-    ];
-
-    let ehdr_size = std::mem::size_of::<Ehdr>() as u64;
-    let shdr_size = std::mem::size_of::<Shdr>() as u64;
-    let align8 = |v: u64| (v + 7) & !7;
-    let data_off = ehdr_size;
-    let symtab_off = align8(data_off + size);
-    let symtab_size = (syms.len() * std::mem::size_of::<Sym>()) as u64;
-    let strtab_off = symtab_off + symtab_size;
-    let shstrtab_off = strtab_off + strtab.len() as u64;
-    let shoff = align8(shstrtab_off + shstrtab.len() as u64);
-
-    let mut ident = [0u8; 16];
-    ident[..4].copy_from_slice(b"\x7fELF");
-    ident[4] = 2; // ELFCLASS64
-    ident[5] = 1; // ELFDATA2LSB
-    ident[6] = EV_CURRENT;
-    let ehdr = Ehdr {
-        e_ident: ident,
-        e_type: ET_REL,
-        e_machine: 0,
-        e_version: 1,
-        e_entry: 0,
-        e_phoff: 0,
-        e_shoff: shoff,
-        e_flags: 0,
-        e_ehsize: ehdr_size as u16,
-        e_phentsize: 0,
-        e_phnum: 0,
-        e_shentsize: shdr_size as u16,
-        e_shnum: 5,
-        e_shstrndx: 4,
-    };
-    let empty = Shdr {
-        sh_name: 0,
-        sh_type: 0,
-        sh_flags: 0,
-        sh_addr: 0,
-        sh_offset: 0,
-        sh_size: 0,
-        sh_link: 0,
-        sh_info: 0,
-        sh_addralign: 0,
-        sh_entsize: 0,
-    };
-    let shdrs = [
-        empty,
-        Shdr {
-            sh_name: n_data,
-            sh_type: SHT_PROGBITS,
-            sh_flags: SHF_ALLOC | SHF_WRITE,
-            sh_offset: data_off,
-            sh_size: size,
-            sh_addralign: 1,
-            ..empty
-        },
-        Shdr {
-            sh_name: n_symtab,
-            sh_type: SHT_SYMTAB,
-            sh_offset: symtab_off,
-            sh_size: symtab_size,
-            sh_link: 3,
-            sh_info: 1, // one local (the null entry)
-            sh_addralign: 8,
-            sh_entsize: std::mem::size_of::<Sym>() as u64,
-            ..empty
-        },
-        Shdr {
-            sh_name: n_strtab,
-            sh_type: SHT_STRTAB,
-            sh_offset: strtab_off,
-            sh_size: strtab.len() as u64,
-            sh_addralign: 1,
-            ..empty
-        },
-        Shdr {
-            sh_name: n_shstrtab,
-            sh_type: SHT_STRTAB,
-            sh_offset: shstrtab_off,
-            sh_size: shstrtab.len() as u64,
-            sh_addralign: 1,
-            ..empty
-        },
-    ];
-
-    let mut out = vec![0u8; (shoff + shdrs.len() as u64 * shdr_size) as usize];
-    out[..ehdr_size as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
-    out[data_off as usize..][..data.len()].copy_from_slice(data);
-    out[symtab_off as usize..][..symtab_size as usize].copy_from_slice(bytemuck::cast_slice(&syms));
-    out[strtab_off as usize..][..strtab.len()].copy_from_slice(&strtab);
-    out[shstrtab_off as usize..][..shstrtab.len()].copy_from_slice(&shstrtab);
-    out[shoff as usize..].copy_from_slice(bytemuck::cast_slice(&shdrs));
-    storage.retain(out).as_slice()
+fn binary_input<'link>(
+    input_context: &InputContext<'link>,
+    path: FilePath<'link>,
+    rank: u32,
+) -> Result<RawGroup<'link>> {
+    let data = mmap_input(input_context, path.as_path())?;
+    let storage = input_context.storage();
+    let obj = binary_object(storage, path.as_path(), data);
+    let path = path.name(storage);
+    let object = parse_object(storage, path, obj)?;
+    object.origin = object.origin.with_rank(rank);
+    Ok(RawGroup::One(RawInput::Object(object), obj.len() as u64))
 }
 
 fn expand_object<'link>(
@@ -659,9 +506,10 @@ fn expand_object<'link>(
     data: &'link [u8],
     time: InputTime,
     rank: u32,
+    cacheable: bool,
 ) -> Result<RawGroup<'link>> {
     let recorder = input_context.cache_recorder();
-    let key = recorder.is_enabled().then_some(Key {
+    let key = (cacheable && recorder.is_enabled()).then_some(Key {
         path,
         mtime_ns: time.time.mtime_ns,
         stamp: time.time.stamp,
@@ -685,12 +533,13 @@ fn expand_archive<'link>(
     thin: bool,
     whole_archive: bool,
     rank: u32,
+    source_path: &Path,
 ) -> Result<RawGroup<'link>> {
     let storage = input_context.storage();
     let archive::ExpandedArchive {
         members,
         member_bytes,
-    } = archive::parse_archive_with_stats(input_context, path, data, thin)?;
+    } = archive::parse_archive_at_path_with_stats(input_context, path, source_path, data, thin)?;
     let min_len = bald_performance_policy::extraction::PRODUCTION.archive_expansion_min_len(
         thin,
         members.len(),
@@ -737,14 +586,16 @@ fn expand_archive<'link>(
         .map(|units| RawGroup::Many(units, member_bytes))
 }
 fn expand_shared_object<'link>(
-    storage: &'link LinkStorage,
-    path: &'link str,
-    dso_name: Option<&'link str>,
+    context: &InputContext<'link>,
+    path: (&'link str, Option<&'link Path>),
+    dso_name: Option<&'link [u8]>,
     (as_needed, copy_needed): (bool, bool),
     data: &'link [u8],
     static_mode: bool,
     (rank, grouped): (u32, bool),
 ) -> Result<RawGroup<'link>> {
+    let (path, native) = path;
+    let storage = context.storage();
     if static_mode {
         bail!("attempted static link of dynamic object `{path}`");
     }
@@ -753,15 +604,20 @@ fn expand_shared_object<'link>(
     } else {
         data
     };
-    let mut dso = bald_dynamic::SharedObject::parse(
+    let mut dso = bald_dynamic::SharedObject::parse_with_soname_bytes(
         storage,
         path.to_string(),
-        dso_name.unwrap_or(path),
+        dso_name.unwrap_or(path.as_bytes()),
         data,
         as_needed,
     )?;
     dso.copy_needed = copy_needed;
     (dso.rank, dso.grouped) = (rank, grouped);
+    if let Some(native) = native {
+        context
+            .native_sources()
+            .note(dso.source_identity(), &dso.name, native);
+    }
     Ok(RawGroup::One(RawInput::Dso(Box::new(dso)), 0))
 }
 
@@ -785,29 +641,32 @@ fn expand_input_script<'link>(
         checks_entries,
         ..
     } = input;
-    let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
+    let parent = path.as_path().parent().unwrap_or_else(|| Path::new("."));
     // `INCLUDE "file"`: next to the script, then in the -L directories, as
     // a `-T` script's; the file read is an input of the relink cache.
-    let load = |name: &str| -> bald_error::Result<String> {
+    let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         let found = std::iter::once(parent.join(name))
             .chain(context.libraries.dirs().iter().map(|dir| dir.join(name)))
             .find_map(|candidate| probe(context.input, candidate).ok())
             .unwrap_or_else(|| PathBuf::from(name));
         let text = mmap_input(context.input, &found)
-            .and_then(|data| Ok(std::str::from_utf8(data)?.to_owned()))
+            .map(|data| data.to_vec())
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
         Ok(text)
     };
     let Some(mut script) = bald_input_script::parse_for(data, Some(&load), context.input.lld())
-        .with_context(|| format!("{path}: invalid linker script"))?
+        .with_context(|| format!("{}: invalid linker script", path.as_path().display()))?
     else {
-        bail!("{path}: unrecognized file type");
+        bail!("{}: unrecognized file type", path.as_path().display());
     };
     let mut scripts = if input.script_applied {
         Vec::new()
     } else {
-        vec![bald_input_script::directives(path, &mut script)?]
+        vec![bald_input_script::directives(
+            path.name(context.input.storage()),
+            &mut script,
+        )?]
     };
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
@@ -840,14 +699,15 @@ fn expand_input_script<'link>(
         let storage = context.input.storage();
         // A script's -l is searched like the command line's, under the
         // -Bstatic in force where the script was read.
-        let (resolved, dso_name) = if let Some(lib) = entry.path.strip_prefix("-l") {
+        let (resolved, dso_name) = if let Some(lib) =
+            entry.path.to_str().and_then(|path| path.strip_prefix("-l"))
+        {
             let found =
                 (context.libraries).find(context.input, lib, context.static_mode || link_static)?;
-            searched_library(storage, lib, found)
+            let (path, identity) = searched_library(storage, lib, found);
+            (path, identity)
         } else {
-            let direct = context
-                .input
-                .script_input_path(Path::new(path), Path::new(&entry.path));
+            let direct = context.input.script_input_path(path.as_path(), &entry.path);
             // A relative entry: next to the script, then in the working
             // directory, then on the -L path, as GNU ld and lld search.
             let resolved = if direct.is_absolute() {
@@ -866,9 +726,11 @@ fn expand_input_script<'link>(
                     })
             };
             if checks_entries {
-                context.input.check_not_output(&entry.path, &resolved)?;
+                context
+                    .input
+                    .check_not_output(&entry.path.to_string_lossy(), &resolved)?;
             }
-            (retain_path(storage, resolved), None)
+            (retain_file_path(storage, resolved), None)
         };
         let group = expand_path(
             ExpansionPath {
@@ -903,7 +765,7 @@ fn expand_path<'link>(
 ) -> Result<RawGroup<'link>> {
     context
         .input
-        .note_dependency_order(Path::new(input.path), context.dependency_group);
+        .note_dependency_order(input.path.as_path(), context.dependency_group);
     let ExpansionPath {
         path,
         dso_name,
@@ -916,7 +778,10 @@ fn expand_path<'link>(
         ..
     } = input;
     if depth > 8 {
-        bail!("{path}: linker scripts nested too deeply");
+        bail!(
+            "{}: linker scripts nested too deeply",
+            path.as_path().display()
+        );
     }
     // A script's entry under `TARGET(binary)`.
     if input.binary {
@@ -928,21 +793,43 @@ fn expand_path<'link>(
     let named = depth == 0 && dso_name.is_none();
     let (data, time) = mmap_input_meta_mode(
         context.input,
-        Path::new(path),
+        path.as_path(),
         context.prefer_known_len,
         named,
     )?;
+    let file_path = path;
+    let path = path.name(context.input.storage());
     match detect_kind(data) {
         Kind::Object | Kind::Bitcode if lazy => {
             lazy_object(context.input.storage(), path, data, rank)
         }
-        Kind::Object => expand_object(context.input, path, data, time, rank),
-        Kind::Archive => expand_archive(context.input, path, data, false, whole_archive, rank),
-        Kind::ThinArchive => expand_archive(context.input, path, data, true, whole_archive, rank),
-        Kind::SharedObject => expand_shared_object(
-            context.input.storage(),
+        Kind::Object => expand_object(context.input, path, data, time, rank, !file_path.native()),
+        Kind::Archive => expand_archive(
+            context.input,
             path,
-            dso_name,
+            data,
+            false,
+            whole_archive,
+            rank,
+            file_path.as_path(),
+        ),
+        Kind::ThinArchive => expand_archive(
+            context.input,
+            path,
+            data,
+            true,
+            whole_archive,
+            rank,
+            file_path.as_path(),
+        ),
+        Kind::SharedObject => expand_shared_object(
+            context.input,
+            (path, file_path.native().then_some(file_path.as_path())),
+            Some(
+                dso_name
+                    .map(str::as_bytes)
+                    .unwrap_or_else(|| file_path.as_path().as_os_str().as_encoded_bytes()),
+            ),
             (as_needed, copy_needed),
             data,
             context.static_mode || link_static,

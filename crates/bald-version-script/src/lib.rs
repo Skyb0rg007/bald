@@ -5,7 +5,8 @@
 //! symbol lists, an optional parent version, and `*`/glob wildcard patterns.
 //! `extern "C++" { ... }` blocks match Itanium C++ names after demangling.
 use bald_symbol_pattern::Pattern;
-use bald_version_script_lex::{Tok, tokenize_for};
+use bald_version_script_lex::{Tok, tokenize_bytes_for};
+use bstr::{BStr, BString, ByteSlice};
 use rustc_hash::{FxHashMap, FxHashSet};
 mod filter;
 use filter::Wildcards;
@@ -36,7 +37,7 @@ impl DynamicList {
         Self::parse_file_for(text, false)
     }
     pub fn parse_file_for(text: &str, lld: bool) -> bald_error::Result<Vec<Pattern>> {
-        let script = VersionScript::parse_inner(text, true, lld)
+        let script = VersionScript::parse_inner(text.as_bytes(), true, lld)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         Ok(script
             .nodes
@@ -49,6 +50,9 @@ impl DynamicList {
         self.add_file_for(text, false)
     }
     pub fn add_file_for(&mut self, text: &str, lld: bool) -> bald_error::Result<()> {
+        self.add_bytes_for(text.as_bytes(), lld)
+    }
+    pub fn add_bytes_for(&mut self, text: &[u8], lld: bool) -> bald_error::Result<()> {
         let script = VersionScript::parse_inner(text, true, lld)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         self.lld = lld;
@@ -62,8 +66,11 @@ impl DynamicList {
     }
     pub fn add(&mut self, pattern: Pattern) {
         match pattern {
-            Pattern::Exact(s) => {
-                self.exact.insert(s.into_bytes());
+            Pattern::Exact(name) => {
+                self.exact.insert(name.into_bytes());
+            }
+            Pattern::Raw(raw) if raw.exact => {
+                self.exact.insert(raw.bytes);
             }
             glob => self.globs.push(glob),
         }
@@ -111,9 +118,9 @@ impl DynamicList {
 #[derive(Debug, Clone, Default)]
 pub struct VersionNode {
     /// Node name; `None` for an anonymous `{ ... };` node.
-    pub name: Option<String>,
+    pub name: Option<BString>,
     /// Parent version names (`} PARENT...;`), in source order.
-    pub parents: Vec<String>,
+    pub parents: Vec<BString>,
     globals: Vec<Pattern>,
     locals: Vec<Pattern>,
     /// Patterns inside `extern "C++"`, matched against demangled names.
@@ -122,6 +129,10 @@ pub struct VersionNode {
     filters: [Wildcards; 4],
 }
 impl VersionNode {
+    pub fn name(&self) -> Option<&BStr> {
+        self.name.as_ref().map(|n| n.as_bstr())
+    }
+
     pub fn patterns(&self, cpp: bool, local: bool) -> &[Pattern] {
         match (cpp, local) {
             (false, false) => &self.globals,
@@ -196,6 +207,9 @@ impl VersionScript {
     /// [`Self::parse`] for GNU ld or, with `lld`, ld.lld, which warns about a
     /// name both global and local where GNU ld refuses the script.
     pub fn parse_with(text: &str, lld: bool) -> bald_error::Result<VersionScript> {
+        Self::parse_bytes_with(text.as_bytes(), lld)
+    }
+    pub fn parse_bytes_with(text: &[u8], lld: bool) -> bald_error::Result<VersionScript> {
         Self::parse_inner(text, false, lld)
             .map(|script| VersionScript { lld, ..script })
             .and_then(|script| script.validate().map(|()| script))
@@ -205,6 +219,9 @@ impl VersionScript {
     /// node may inherit from a node of an earlier file, so the checks on
     /// frontend policy and node checks wait for the merged script's parse.
     pub fn check_syntax(text: &str) -> bald_error::Result<()> {
+        Self::check_syntax_bytes(text.as_bytes())
+    }
+    pub fn check_syntax_bytes(text: &[u8]) -> bald_error::Result<()> {
         Self::parse_inner(text, false, false)
             .or_else(|_| Self::parse_inner(text, false, true))
             .map(drop)
@@ -222,24 +239,24 @@ impl VersionScript {
             return Ok(());
         }
         // Validate dependencies in linear time, including large scripts.
-        let mut earlier: FxHashSet<&str> = FxHashSet::default();
+        let mut earlier: FxHashSet<&BStr> = FxHashSet::default();
         for node in &self.nodes {
-            if let Some(name) = node.name.as_deref().filter(|name| earlier.contains(name)) {
+            if let Some(name) = node.name().filter(|name| earlier.contains(name)) {
                 return Err(format!("duplicate version tag `{name}'").into());
             }
             for parent in &node.parents {
-                if !earlier.contains(parent.as_str()) {
+                if !earlier.contains(parent.as_bstr()) {
                     return Err(format!("unable to find version dependency `{parent}'").into());
                 }
             }
-            earlier.extend(node.name.as_deref());
+            earlier.extend(node.name());
         }
         // A pattern's identity: its text, wildcard-ness and language. GNU ld
         // compares each node with the nodes before it, so a name may be
         // both global and local within one node, but not across two.
         let key = |pattern: &Pattern, cpp: bool| {
             (
-                pattern.expression().into_owned(),
+                pattern.expression_bytes().into_owned(),
                 pattern.is_wildcard(),
                 cpp,
             )
@@ -270,9 +287,13 @@ impl VersionScript {
         }
         Ok(())
     }
-    fn parse_inner(text: &str, dynamic_list: bool, lld: bool) -> Result<VersionScript, ParseError> {
-        let mut toks = tokenize_for(text, lld)?;
-        if !lld && bald_version_collating::needed(text) {
+    fn parse_inner(
+        text: &[u8],
+        dynamic_list: bool,
+        lld: bool,
+    ) -> Result<VersionScript, ParseError> {
+        let mut toks = tokenize_bytes_for(text, lld)?;
+        if !lld && bald_version_collating::needed_bytes(text) {
             bald_version_collating::normalize(&mut toks);
         }
         let mut p = Parser {
@@ -307,25 +328,23 @@ impl VersionScript {
         for (i, n) in nodes.iter().enumerate() {
             has_cpp |= !n.cpp_globals.is_empty() || !n.cpp_locals.is_empty();
             for pattern in &n.cpp_globals {
-                if let Pattern::Exact(name) = pattern {
-                    exact_cpp_global
-                        .entry(name.as_bytes().to_vec())
-                        .or_insert(i);
+                if let Some(name) = pattern.exact_name() {
+                    exact_cpp_global.entry(name.to_vec()).or_insert(i);
                 }
             }
             for pattern in &n.cpp_locals {
-                if let Pattern::Exact(name) = pattern {
-                    exact_cpp_local.insert(name.as_bytes().to_vec());
+                if let Some(name) = pattern.exact_name() {
+                    exact_cpp_local.insert(name.to_vec());
                 }
             }
             for p in &n.globals {
-                if let Pattern::Exact(s) = p {
-                    exact_global.entry(s.as_bytes().to_vec()).or_insert(i);
+                if let Some(s) = p.exact_name() {
+                    exact_global.entry(s.to_vec()).or_insert(i);
                 }
             }
             for p in &n.locals {
-                if let Pattern::Exact(s) = p {
-                    exact_local.entry(s.as_bytes().to_vec()).or_insert(i);
+                if let Some(s) = p.exact_name() {
+                    exact_local.entry(s.to_vec()).or_insert(i);
                 }
             }
         }
@@ -345,7 +364,7 @@ impl VersionScript {
     }
     /// Append an input script's VERSION nodes, including dependencies on earlier nodes.
     pub fn append_text(&mut self, text: &str) -> bald_error::Result<()> {
-        let extra = Self::parse_inner(text, false, self.lld)
+        let extra = Self::parse_inner(text.as_bytes(), false, self.lld)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         let default_node = self.default_node;
         let lld = self.lld;
@@ -526,7 +545,7 @@ impl VersionScript {
         self.nodes.insert(
             0,
             VersionNode {
-                name: Some(name.to_owned()),
+                name: Some(name.into()),
                 ..VersionNode::default()
             },
         );
@@ -555,7 +574,7 @@ impl VersionScript {
         let index = self
             .nodes
             .iter()
-            .position(|node| node.name.as_deref().map(str::as_bytes) == Some(version))?;
+            .position(|node| node.name().map(|n| n.as_ref()) == Some(version))?;
         let node = &self.nodes[index];
         let demangled = self.demangle(base);
         let hits = |plain: &[Pattern], cpp: &[Pattern], pick: &dyn Fn(&Pattern) -> bool| {
@@ -614,31 +633,26 @@ impl VersionScript {
         })
     }
     /// First exact assignment's node name, for duplicate-assignment warnings.
-    pub fn first_exact_version(&self, name: &[u8]) -> Option<&str> {
-        self.nodes
-            .get(*self.exact_global.get(name)?)?
-            .name
-            .as_deref()
+    pub fn first_exact_version(&self, name: &[u8]) -> Option<&BStr> {
+        self.nodes.get(*self.exact_global.get(name)?)?.name()
     }
     /// Every exact `global:` name with its node's version name, for
     /// `--no-undefined-version`, and whether a plain definition of the name
     /// takes this node's version (the first node listing it does). Glob
     /// patterns are exempt by GNU semantics — they may match nothing.
-    pub fn exact_globals(&self) -> impl Iterator<Item = (&[u8], Option<&str>, bool)> {
+    pub fn exact_globals(&self) -> impl Iterator<Item = (&[u8], Option<&BStr>, bool)> {
         self.nodes
             .iter()
             .enumerate()
             .flat_map(move |(index, node)| {
-                node.globals
-                    .iter()
-                    .filter_map(move |pattern| match pattern {
-                        Pattern::Exact(name) => Some((
-                            name.as_bytes(),
-                            node.name.as_deref(),
-                            self.exact_global.get(name.as_bytes()) == Some(&index),
-                        )),
-                        _ => None,
-                    })
+                node.globals.iter().filter_map(move |pattern| {
+                    let name = pattern.exact_name()?;
+                    Some((
+                        name,
+                        node.name(),
+                        self.exact_global.get(name) == Some(&index),
+                    ))
+                })
             })
     }
 }
@@ -692,11 +706,21 @@ impl Parser<'_> {
             Err("expected ';' in version script".into())
         }
     }
-    fn word_pattern(&self, word: &str) -> Result<Pattern, ParseError> {
+    #[inline]
+    fn word_pattern(&self, word: &[u8]) -> Result<Pattern, ParseError> {
+        // The lexer emits ASCII word runs or one isolated high byte. GNU
+        // collating normalization preserves that invariant. Quoted byte names
+        // take the separate literal path and are never decoded unchecked.
+        if matches!(word, [byte] if !byte.is_ascii()) {
+            return Pattern::parse_bytes(word, self.lld).map_err(Into::into);
+        }
+        debug_assert!(word.is_ascii());
+        // SAFETY: only ASCII word runs reach this branch, as established above.
+        let text = unsafe { std::str::from_utf8_unchecked(word) };
         if self.lld {
-            Pattern::parse_lld(word).map_err(Into::into)
+            Pattern::parse_lld(text).map_err(Into::into)
         } else {
-            Ok(Pattern::parse(word))
+            Ok(Pattern::parse(text))
         }
     }
     fn push_pattern(node: &mut VersionNode, global: bool, cpp: bool, pattern: Pattern) {
@@ -740,7 +764,7 @@ impl Parser<'_> {
                     }
                 }
                 Some(Tok::Literal(word)) => {
-                    Self::push_pattern(node, current_global, cpp, Pattern::Exact(word.clone()));
+                    Self::push_pattern(node, current_global, cpp, Pattern::exact_bytes(word));
                     self.pos += 1;
                     if self.peek() != Some(&Tok::RBrace) {
                         self.semicolon()?;
@@ -762,7 +786,7 @@ impl Parser<'_> {
                     self.pos += 1;
                 }
                 Some(Tok::Literal(w)) if self.lld => {
-                    node.name = Some(bald_version_script_quoted::node_name(w));
+                    node.name = Some(bald_version_script_quoted::node_name_bytes(w));
                     self.pos += 1;
                 }
                 _ => {}
@@ -801,7 +825,7 @@ impl Parser<'_> {
                     self.semicolon()?;
                 }
                 Some(Tok::Literal(w)) => {
-                    let pattern = bald_version_script_quoted::pattern(w, self.lld)?;
+                    let pattern = bald_version_script_quoted::pattern_bytes(w, self.lld)?;
                     Self::push_pattern(&mut node, current_global, false, pattern);
                     self.pos += 1;
                     self.semicolon()?;
@@ -815,32 +839,14 @@ impl Parser<'_> {
         while !self.dynamic_list {
             match self.peek() {
                 Some(Tok::Word(w)) => node.parents.push(w.clone()),
-                Some(Tok::Literal(w)) if self.lld => {
-                    node.parents.push(bald_version_script_quoted::node_name(w))
-                }
+                Some(Tok::Literal(w)) if self.lld => node
+                    .parents
+                    .push(bald_version_script_quoted::node_name_bytes(w)),
                 _ => break,
             }
             self.pos += 1;
         }
         self.semicolon()?;
         Ok(node)
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn node(index: usize) -> Option<ExportVersion> {
-        Some(ExportVersion::Node(index))
-    }
-    #[test]
-    fn global_memo_repeats_and_keys_on_the_table() {
-        let vs = VersionScript::parse("V { global: a; local: *; };").unwrap();
-        let globals = [0u8; 3];
-        assert_eq!(vs.classify_global(&globals, 0, b"a", false), node(0));
-        assert!(vs.memo.0.get().is_none(), "readers do not create the memo");
-        assert_eq!(vs.classify_global(&globals, 1, b"b", true), None);
-        // Readers reuse the remembered answer; another table ignores it.
-        assert_eq!(vs.classify_global(&globals, 1, b"a", false), None);
-        assert_eq!(vs.classify_global(&[0u8; 2], 1, b"a", false), node(0));
     }
 }

@@ -657,12 +657,9 @@ pub struct OptimizationArgs {
     /// `--call-graph-ordering-file=FILE`: the same graph, given as
     /// `<caller> <callee> <count>` lines instead of measured sections.
     pub call_graph_order: Vec<NamedCallGraphEdge>,
-    /// `--remap-inputs=<glob>=<file>` and `--remap-inputs-file=<file>`:
-    /// rewrite an input path just before it is opened, so a link can be
-    /// re-run against files that have moved.
-    pub remap_inputs: Vec<(String, String)>,
-    /// Bare `--unique`: every ORPHAN input section — one no linker script
-    /// names — gets an output section of its own.
+    /// Ordered byte-preserving input path rewrites, applied before opening.
+    pub remap_inputs: Vec<(Vec<u8>, PathBuf)>,
+    /// Bare `--unique` gives each orphan input section its own output section.
     pub unique_orphans: bool,
     /// riscv64 linker relaxation (`--no-relax` turns it off), and its
     /// gp-relative half on its own (`--no-relax-gp`). Both on by default, as
@@ -688,18 +685,14 @@ pub struct OptimizationArgs {
     pub arm_be8: Option<bool>,
     /// Explicit ELF emulation: constrains machine, class and byte order.
     pub emulation: Option<bald_elf_types::Arch>,
-    /// `--oformat binary|ihex|srec` (or a script's `OUTPUT_FORMAT`):
-    /// write the loadable image itself rather than an ELF around it, laid
-    /// out as GNU ld lays out such an image, with no headers to load.
+    /// Raw output format, including script `OUTPUT_FORMAT`.
     pub oformat: Option<bald_args_elf_formats::RawFormat>,
     /// `--print-memory-usage`: report how much of each MEMORY region the
     /// link spent.
     pub print_memory_usage: bool,
-    /// `--emit-relocs`/`-q`: keep the relocations in the output, rewritten
-    /// against the output's sections and symbols.
+    /// `--emit-relocs`/`-q`: emit rewritten relocation tables.
     pub emit_relocs: bool,
-    /// `--check-sections`: refuse an image whose allocated sections overlap.
-    /// On by default, as in GNU ld.
+    /// Reject overlapping allocated sections (default, as in GNU ld).
     pub check_sections: bool,
 }
 
@@ -707,22 +700,30 @@ pub struct OptimizationArgs {
 pub type InputRemap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
 
 impl OptimizationArgs {
-    /// The `--remap-inputs` rules as a rewrite, matched with the version
-    /// scripts' glob matcher; `None` without rules.
     pub fn input_remap(&self) -> Option<InputRemap> {
         if self.remap_inputs.is_empty() {
             return None;
         }
-        let rules: Vec<(bald_symbol_pattern::Pattern, PathBuf)> = self
+        let rules: Vec<_> = self
             .remap_inputs
             .iter()
-            .map(|(from, to)| (bald_symbol_pattern::Pattern::parse(from), to.into()))
+            .map(|(from, to)| {
+                let pattern = std::str::from_utf8(from)
+                    .map(bald_symbol_pattern::Pattern::parse)
+                    .map_err(|_| from.clone());
+                (pattern, to.clone())
+            })
             .collect();
         Some(Box::new(move |path: &Path| {
-            let name = path.to_string_lossy();
+            let name = path.as_os_str().as_encoded_bytes();
             rules
                 .iter()
-                .find(|(from, _)| from.matches(name.as_bytes()))
+                .find(|(pattern, _)| {
+                    pattern.as_ref().map_or_else(
+                        |raw| bald_symbol_pattern::matches_wildcard_bytes(raw, name),
+                        |pattern| pattern.matches(name),
+                    )
+                })
                 .map(|(_, to)| to.clone())
         }))
     }

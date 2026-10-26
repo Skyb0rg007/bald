@@ -67,6 +67,7 @@ impl Acc {
             return Err(error);
         }
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
+        self.script.warnings.append(&mut st.lex_warnings);
         if let Some(entry) = st.entry.take() {
             self.script.entry = Some(entry);
         }
@@ -312,6 +313,7 @@ pub struct State {
     pub lld: bool,
     /// Deferred scanner error, checked even when a caller reaches EOF.
     pub lex_error: Option<bald_error::Diagnostic>,
+    pub lex_warnings: Vec<String>,
     /// Active INCLUDE nesting, shared by nested parsers.
     pub include_depth: usize,
     /// `TARGET(binary)` is in force: the files INPUT and GROUP name next
@@ -521,8 +523,15 @@ impl<'a> Parser<'a> {
 
     /// A quoted string, or a run of bytes `accept` allows.
     fn token(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<String> {
+        self.token_bytes(accept, what).and_then(|bytes| {
+            std::str::from_utf8(bytes)
+                .map(str::to_owned)
+                .map_err(|_| "non-UTF-8 symbol or string in linker script".into())
+        })
+    }
+    fn token_bytes(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<&'a [u8]> {
         if self.peek() == Some(b'"') {
-            return self.string();
+            return self.quoted_bytes();
         }
         let start = self.pos;
         let mut scan_classes = true;
@@ -543,16 +552,60 @@ impl<'a> Parser<'a> {
         if self.pos == start {
             return Err(self.expected(what));
         }
-        Ok(String::from_utf8_lossy(&self.src[start..self.pos]).into_owned())
+        Ok(&self.src[start..self.pos])
+    }
+
+    pub fn file_words(&mut self) -> Result<Vec<std::path::PathBuf>> {
+        self.expect("(")?;
+        let mut paths = Vec::new();
+        while !self.eat(")") {
+            if !self.eat(",") {
+                paths.push(self.file_word()?);
+            }
+        }
+        Ok(paths)
+    }
+
+    pub fn skip_file_noise(&mut self) {
+        self.skip_ws();
+        while !self.st.lld && self.src.get(self.pos).is_some_and(|byte| !byte.is_ascii()) {
+            self.st.lex_warnings.push(format!(
+                "ignoring invalid filename byte 0x{:02x}",
+                self.src[self.pos]
+            ));
+            self.pos += 1;
+            self.skip_ws();
+        }
+    }
+    pub fn file_word(&mut self) -> Result<std::path::PathBuf> {
+        self.skip_file_noise();
+        let bytes = if self.st.lld && self.src.get(self.pos).is_some_and(|byte| !byte.is_ascii()) {
+            let start = self.pos;
+            self.pos += 1;
+            &self.src[start..self.pos]
+        } else {
+            self.token_bytes(
+                |b| b.is_ascii() && (pattern_char(b) || b == b':'),
+                "a filename",
+            )?
+        };
+        bald_script_text::native_path(bytes).map_err(Into::into)
     }
 
     pub fn string(&mut self) -> Result<String> {
+        self.quoted_bytes().and_then(|bytes| {
+            std::str::from_utf8(bytes)
+                .map(str::to_owned)
+                .map_err(|_| "non-UTF-8 symbol or string in linker script".into())
+        })
+    }
+    fn quoted_bytes(&mut self) -> Result<&'a [u8]> {
         self.expect("\"")?;
         let start = self.pos;
         while self.pos < self.src.len() && self.src[self.pos] != b'"' {
             self.pos += 1;
         }
-        let s = String::from_utf8_lossy(&self.src[start..self.pos]).into_owned();
+        let s = &self.src[start..self.pos];
         self.expect("\"")?;
         Ok(s)
     }

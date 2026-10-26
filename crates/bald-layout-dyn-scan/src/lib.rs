@@ -433,7 +433,7 @@ pub fn scan_prepare(
             version.is_empty()
                 || version_script.is_some_and(|script| {
                     (script.nodes.iter())
-                        .any(|node| node.name.as_deref().map(str::as_bytes) == Some(version))
+                        .any(|node| node.name().map(|name| name.as_ref()) == Some(version))
                 })
         };
         if let Some(&global) = (explicit_ver.iter())
@@ -471,9 +471,8 @@ pub fn scan_prepare(
     {
         for node in &script.nodes {
             if let Some(id) = node
-                .name
-                .as_deref()
-                .and_then(|name| resolution.lookup_idx(name.as_bytes()))
+                .name()
+                .and_then(|name| resolution.lookup_idx(name.as_ref()))
                 && matches!(
                     resolution.globals[id.index()].def,
                     Definition::Absolute {
