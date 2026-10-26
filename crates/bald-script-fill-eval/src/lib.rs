@@ -54,13 +54,13 @@ impl Env for FillEnv<'_> {
     fn symbol(&self, _: &str) -> Option<u64> {
         None
     }
-    fn section(&self, _: &str) -> Option<(u64, u64)> {
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         Some((0, 0))
     }
     fn headers_size(&self) -> u64 {
         0
     }
-    fn section_align(&self, _: &str) -> Option<u64> {
+    fn section_align(&self, _: &[u8]) -> Option<u64> {
         Some(1)
     }
     fn region_origin(&self, name: &str) -> Option<u64> {
