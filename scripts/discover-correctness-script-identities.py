@@ -47,6 +47,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bald', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--source-commit', help='revision used to build --bald')
     parser.add_argument('--family', choices=['sections', 'symbols'], required=True)
     args = parser.parse_args()
     out = args.out.resolve()
@@ -112,7 +113,8 @@ def main():
                               'stderr': linked.stderr.decode(errors='replace'), 'output_exists': image.exists()}
                     if linked.returncode == 0:
                         sections, symbols = decode(image)
-                        record.update(sha256=digest(image), exit=run([image]).returncode)
+                        record.update(sha256=digest(image), exit=run([image]).returncode,
+                                      entry=struct.unpack_from('<Q', image.read_bytes(), 24)[0])
                         assert record['exit'] == 7, record
                         expected_section = section if route in ['output', 'sizeof', 'addr'] else b'.selected'
                         if args.family == 'sections':
@@ -123,6 +125,8 @@ def main():
                         for name in [symbol, made, b'chosen']:
                             if name.hex() in symbols:
                                 record.setdefault('symbols', {})[name.hex()] = symbols[name.hex()]
+                        if route == 'entry':
+                            assert record['entry'] == symbols[symbol.hex()]['value']
                         if route in ['assignment', 'provide', 'defined', 'sizeof']:
                             expected = 17 if route in ['assignment', 'provide'] else 1
                             assert symbols[b'chosen'.hex()]['value'] == expected
@@ -141,7 +145,8 @@ def main():
             rows.append({'route': route, 'suffix_hex': suffix.hex(), 'mismatch': raw,
                          'compile_command': list(map(str, compile_command)), 'script_hex': script.read_bytes().hex(),
                          'results': results})
-    metadata = {'source_commit': run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
+    metadata = {'source_commit': args.source_commit or run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
+                'checkout_commit': run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
                 'family': args.family, 'candidate_sha256': digest(bald),
                 'reproducer_sha256': digest(Path(__file__)), 'references': {
                     k: {'path': str(v.resolve()), 'sha256': digest(v),
