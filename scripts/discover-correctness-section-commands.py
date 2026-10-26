@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record complete-link SQUAD personality differences; no shipping claims."""
+"""Record complete-link section-command personality differences; no shipping claims."""
 import argparse
 import hashlib
 import json
@@ -49,6 +49,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bald', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--family', choices=('squad', 'fill'), default='squad')
+    p.add_argument('--source', help='commit used to build the supplied binary')
     args = p.parse_args()
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -68,6 +70,17 @@ def main():
         'quad-control': 'QUAD(7)', 'long-control': 'LONG(7)',
         'byte-control': 'BYTE(7)', 'empty-control': '',
     }
+    if args.family == 'fill':
+        cases = {name: 'FILL(0x1234) . += 4; ' + command + ' . += 4;'
+                 for name, command in {
+                     'constructors': 'CONSTRUCTORS',
+                     'sorted-constructors': 'SORT(CONSTRUCTORS)',
+                     'named-constructors': 'SORT_BY_NAME(CONSTRUCTORS)',
+                     'create-symbols': 'CREATE_OBJECT_SYMBOLS',
+                     'absent-control': '',
+                     'refill-control': 'CONSTRUCTORS FILL(0x1234)',
+                 }.items()}
+        cases['no-fill-control'] = '. += 4; CONSTRUCTORS . += 4;'
     for bits in (32, 64):
         obj = root / f'input-{bits}.o'
         asm = root / f'input-{bits}.s'
@@ -104,7 +117,7 @@ def main():
                 row['mismatch'] = ((ref['status'] == 0) != (cand['status'] == 0) or
                                    ref.get('elf') != cand.get('elf'))
                 rows.append(row)
-    metadata = {'source': run(['git', 'rev-parse', 'HEAD'])['stdout'].strip(),
+    metadata = {'source': args.source or run(['git', 'rev-parse', 'HEAD'])['stdout'].strip(),
                 'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
                 'tools': {t: run([t, '--version'])['stdout'].splitlines()[0]
                           for t in ('ld', 'ld.lld', 'clang')},
