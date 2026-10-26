@@ -268,6 +268,27 @@ pub fn write_relocatable_bytes(
     (page, big_endian, memory_cursor): (u64, bool, u64),
     out: &mut [u8],
 ) -> Result<()> {
+    let data = relocatable_data_writes(
+        sc,
+        outsecs,
+        (symbols, objects),
+        sites,
+        (page, memory_cursor),
+    )?;
+    apply_relocatable_bytes(outsecs, (&data, fills), starts, big_endian, out)
+}
+
+/// Resolve partial-link data before opening or mutating the destination file.
+pub fn relocatable_data_writes(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    (symbols, objects): (Option<ScriptSymbols<'_>>, &FxHashMap<Vec<u8>, ObjSym>),
+    sites: &[ScriptDataSite],
+    (page, memory_cursor): (u64, u64),
+) -> Result<Vec<ScriptWrite>> {
+    if sites.is_empty() {
+        return Ok(Vec::new());
+    }
     let (values, sections) = Default::default();
     let symbols = symbols.unwrap_or(ScriptSymbols {
         values: &values,
@@ -277,14 +298,24 @@ pub fn write_relocatable_bytes(
         memory_cursor: Some(memory_cursor),
         ..Default::default()
     };
-    let data = data_writes_for(
+    data_writes_for(
         sc,
         outsecs,
         symbols,
         objects,
         sites,
         (page, 0, &empty, true),
-    )?;
+    )
+}
+
+/// Apply prepared partial-link data and fills without reevaluating expressions.
+pub fn apply_relocatable_bytes(
+    outsecs: &[OutputSection],
+    (data, fills): (&[ScriptWrite], &[ScriptWrite]),
+    starts: &[u64],
+    big_endian: bool,
+    out: &mut [u8],
+) -> Result<()> {
     let fills = fills.iter().map(|write| (write, false));
     for (write, value) in fills.chain(data.iter().map(|write| (write, true))) {
         let index = write.out_sec.index();
