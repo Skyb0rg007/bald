@@ -68,6 +68,7 @@ fn debug_section<'a>(image: &'a [u8], name: &[u8]) -> Result<Option<Cow<'a, [u8]
 }
 
 mod names;
+mod rust;
 
 /// Whether completed-image debug transformations were requested.
 pub fn requested(args: &bald_args_elf::ElfArgs) -> bool {
@@ -82,6 +83,7 @@ fn build_gdb_index<'a>(
     input_pubs: Option<&InputPubs<'a>>,
     size_hint: &(dyn Fn(usize) + Sync),
     reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
+    image: &[u8],
 ) -> Result<Option<bald_output_gdb_reuse::Payload<'a>>> {
     let [
         info,
@@ -115,16 +117,28 @@ fn build_gdb_index<'a>(
         Some(input) => input.is_empty(),
         None => sections.pubnames.is_empty() && sections.pubtypes.is_empty(),
     };
+    let missing = bald_output_gdb_index::coverage::missing(&sections, input_pubs)?;
+    let mut declined = String::new();
+    if !missing.is_empty() {
+        match rust::supplement(&sections, &missing, image, input_pubs, size_hint)? {
+            rust::Supplement::Complete(bytes) => {
+                return Ok(Some(bald_output_gdb_reuse::Payload::Owned(bytes)));
+            }
+            rust::Supplement::Declined(reason) => {
+                declined = format!("; name discovery declined: {reason}")
+            }
+        }
+    }
     if no_pubs {
         diagnostics.warn(format_args!(
             "--gdb-index: the inputs have no .debug_gnu_pubnames \
-             (compile with -ggnu-pubnames); the index has no symbol table"
+             (compile with -ggnu-pubnames); the index has no symbol table{declined}"
         ));
-    } else if !bald_output_gdb_index::coverage::complete(&sections, input_pubs)? {
+    } else if !missing.is_empty() {
         diagnostics.warn(format_args!(
             "--gdb-index: some compilation units lack GNU pubnames/pubtypes \
              (compile all sources with -ggnu-pubnames); omitting the incomplete \
-             index so GDB can read the full DWARF"
+             index so GDB can read the full DWARF{declined}"
         ));
         return Ok(None);
     }
@@ -209,6 +223,7 @@ fn add_gdb_index_in_place(
         input_pubs,
         &size_hint,
         reuse,
+        &image,
     );
     // The prepared pages stay in the page cache; the index is written to
     // them through the tail mapping below.
@@ -397,6 +412,7 @@ pub fn post_process_debug(
             input_pubs,
             &|_| {},
             reuse,
+            &image,
         )?
         .map(bald_output_gdb_reuse::Payload::into_vec)
     {

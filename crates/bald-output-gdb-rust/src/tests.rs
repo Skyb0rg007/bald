@@ -1,0 +1,181 @@
+use super::{Discovery, Strings, discover};
+use bald_binary_read::endian::Endian;
+use bald_output_gdb_symbols::units::{EncodedUnits, Units};
+use bald_output_gdb_units::{DebugSections, units};
+use std::collections::BTreeMap;
+
+fn word(bytes: &mut Vec<u8>, value: u64, width: usize, endian: Endian) {
+    match endian {
+        Endian::Little => bytes.extend_from_slice(&value.to_le_bytes()[..width]),
+        Endian::Big => bytes.extend_from_slice(&value.to_be_bytes()[8 - width..]),
+    }
+}
+
+fn fixture(version: u16, wide: bool, endian: Endian) -> (Vec<u8>, Vec<u8>, usize) {
+    let width = if wide { 8 } else { 4 };
+    let mut body = Vec::new();
+    word(&mut body, u64::from(version), 2, endian);
+    if version == 5 {
+        body.extend([1, 8]);
+        word(&mut body, 0, width, endian);
+    } else {
+        word(&mut body, 0, width, endian);
+        body.push(8);
+    }
+    body.push(1); // Rust compile unit.
+    word(&mut body, 0x1c, 2, endian);
+    body.push(2);
+    body.extend_from_slice(b"fixture\0");
+    body.push(3);
+    body.extend_from_slice(b"Widget\0");
+    body.push(5); // Forward reference to a later abstract subprogram.
+    let reference = body.len();
+    body.extend([0; 4]);
+    let target = body.len() + if wide { 12 } else { 4 };
+    body.push(4);
+    body.extend_from_slice(b"probe\0\x01_Rprobe\0");
+    body.push(6);
+    body.extend_from_slice(b"STATIC\0\x00");
+    body.extend([0, 0]);
+    let mut patch = Vec::new();
+    word(&mut patch, target as u64, 4, endian);
+    body[reference..reference + 4].copy_from_slice(&patch);
+    let mut info = Vec::new();
+    if wide {
+        word(&mut info, u64::from(u32::MAX), 4, endian)
+    }
+    word(&mut info, body.len() as u64, width, endian);
+    let reference = info.len() + reference;
+    info.extend(body);
+    let abbrev = vec![
+        1, 0x11, 1, 0x13, 0x05, 0, 0, // compile unit, language:data2
+        2, 0x39, 1, 3, 8, 0, 0, // namespace, name:string
+        3, 0x13, 0, 3, 8, 0, 0, // structure type, name:string
+        4, 0x2e, 0, 3, 8, 0x3f, 0x0c, 0x6e, 8, 0, 0, // subprogram, name,external,linkage
+        5, 0x2e, 0, 0x31, 0x13, 0, 0, // subprogram, abstract_origin:ref4
+        6, 0x34, 0, 3, 8, 0x3f, 0x0c, 0, 0, // variable, name,external
+        0,
+    ];
+    (info, abbrev, reference)
+}
+
+fn decoded(info: &[u8], abbrev: &[u8], endian: Endian) -> Option<BTreeMap<Vec<u8>, u8>> {
+    let sections = DebugSections {
+        endian,
+        info,
+        abbrev,
+        ..DebugSections::default()
+    };
+    let missing = units(info, false, endian).unwrap();
+    let strings = Strings {
+        strings: &[],
+        offsets: &[],
+        line_strings: &[],
+        lines: &[],
+    };
+    let Discovery::Complete(contributions) = discover(&sections, &strings, &missing).unwrap()
+    else {
+        return None;
+    };
+    let mut names = BTreeMap::new();
+    for contribution in &contributions {
+        let chunks = [
+            (&contribution.names[..], Some(contribution.unit_offset)),
+            (&contribution.types[..], Some(contribution.unit_offset)),
+        ];
+        let encoded = EncodedUnits {
+            units: &chunks,
+            endian,
+        };
+        for index in 0..encoded.count() {
+            encoded
+                .read(index, |entry| {
+                    names.insert(entry.name.to_vec(), entry.flags);
+                })
+                .unwrap();
+        }
+    }
+    Some(names)
+}
+
+#[test]
+fn qualified_types_forward_origins_and_visibility_survive_all_encodings() {
+    for version in [2, 4, 5] {
+        for wide in [false, true] {
+            for endian in [Endian::Little, Endian::Big] {
+                let (info, abbrev, _) = fixture(version, wide, endian);
+                let names = decoded(&info, &abbrev, endian).unwrap();
+                assert_eq!(names.get(b"fixture".as_slice()), Some(&0x10));
+                for (name, flags) in [
+                    (b"fixture::Widget".as_slice(), 0x90),
+                    (b"fixture::probe", 0x30),
+                    (b"_Rprobe", 0x30),
+                    (b"fixture::STATIC", 0xa0),
+                ] {
+                    assert_eq!(names.get(name), Some(&flags));
+                }
+                assert_eq!(names.len(), 8);
+            }
+        }
+    }
+}
+
+#[test]
+fn unresolved_and_cyclic_origins_decline_the_whole_supplement() {
+    let endian = Endian::Little;
+    for target in [u32::MAX, 0] {
+        let (mut info, abbrev, reference) = fixture(4, false, endian);
+        let target = if target == 0 {
+            (reference - 1) as u32
+        } else {
+            target
+        };
+        info[reference..reference + 4].copy_from_slice(&target.to_le_bytes());
+        assert!(decoded(&info, &abbrev, endian).is_none());
+    }
+}
+
+#[test]
+fn other_languages_imports_and_split_units_remain_uncovered() {
+    let endian = Endian::Little;
+    let (info, abbrev, _) = fixture(4, false, endian);
+    let mut other = info.clone();
+    other[12..14].copy_from_slice(&4u16.to_le_bytes());
+    assert!(decoded(&other, &abbrev, endian).is_none());
+    let mut imported = abbrev.clone();
+    imported[15] = 0x08;
+    assert!(decoded(&info, &imported, endian).is_none());
+    let (mut split, abbrev, _) = fixture(5, false, endian);
+    split[6] = 5;
+    assert!(decoded(&split, &abbrev, endian).is_none());
+}
+
+#[test]
+fn deep_function_lexical_blocks_do_not_enter_the_global_name_index() {
+    let (mut info, mut abbrev, _) = fixture(4, false, Endian::Little);
+    let function = abbrev
+        .windows(3)
+        .position(|bytes| bytes == [4, 0x2e, 0])
+        .unwrap();
+    abbrev[function + 2] = 1;
+    abbrev.pop();
+    abbrev.extend([7, 0x0b, 1, 0, 0, 0]); // Lexical block, then abbrev terminator.
+    let at = info
+        .windows(8)
+        .position(|bytes| bytes == b"\x06STATIC\0")
+        .unwrap();
+    let mut nested = vec![7; 256];
+    nested.extend_from_slice(b"\x06local\0\0");
+    nested.extend(std::iter::repeat_n(0, 257)); // Blocks and function.
+    info.splice(at..at, nested);
+    let length = (info.len() - 4) as u32;
+    info[..4].copy_from_slice(&length.to_le_bytes());
+    let names = decoded(&info, &abbrev, Endian::Little).unwrap();
+    assert!(names.contains_key(b"fixture::probe".as_slice()));
+    assert!(names.contains_key(b"fixture::STATIC".as_slice()));
+    assert!(
+        !names
+            .keys()
+            .any(|name| name.windows(5).any(|part| part == b"local"))
+    );
+}
