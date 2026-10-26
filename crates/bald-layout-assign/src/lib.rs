@@ -128,6 +128,7 @@ pub fn assign_addresses<'link>(
         &mut sections.merge_writes,
     )?;
     let prep = prepare_globals(GlobalPrepRequest {
+        crossrefs: options.sections.no_cross_refs,
         vaddr: symbols.vaddr,
         base: layout.image.base,
         outsecs: &layout.sections.outsecs,
@@ -383,7 +384,14 @@ pub fn assign_addresses<'link>(
                 .name
                 .strip_prefix(b"__start_")
                 .or_else(|| global.name.strip_prefix(b"__stop_"));
-            if let Some(section) = name.and_then(|name| symbols.by_name.get(name)) {
+            let section = match global.name {
+                b"_end" | b"end" => prep.crossref_bounds[0],
+                b"_edata" | b"edata" => prep.crossref_bounds[1],
+                b"__bss_start" => prep.crossref_bounds[2],
+                b"etext" | b"_etext" | b"__etext" => prep.crossref_bounds[3],
+                _ => name.and_then(|name| symbols.by_name.get(name)).copied(),
+            };
+            if let Some(section) = section {
                 owners.insert(
                     bald_input_types::GlobalId::from_usize_unchecked(index),
                     section.index() as u32,
