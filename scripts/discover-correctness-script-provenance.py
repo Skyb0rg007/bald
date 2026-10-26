@@ -43,7 +43,7 @@ def main():
     p.add_argument('--bald', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--source-commit', help='revision used to build --bald (defaults to checkout HEAD)')
-    p.add_argument('--family', choices=['dot', 'subtraction'], default='dot')
+    p.add_argument('--family', choices=['dot', 'subtraction', 'dot-builtins'], default='dot')
     args = p.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -82,6 +82,15 @@ def main():
             ('ABSOLUTE(ABSOLUTE(start) - 2)', False),
             ('start - 2', False), ('start - start', False),
         ]
+    if args.family == 'dot-builtins':
+        expressions = [
+            ('ALIGN(.,1)', True), ('ALIGN(.,16)', True),
+            ('SEGMENT_START("unused",. + 3)', True),
+            ('ALIGN(ABSOLUTE(.),16)', False), ('ALIGN(start,16)', False),
+            ('SEGMENT_START("unused",.)', False),
+            ('SEGMENT_START("unused",ABSOLUTE(.))', False),
+            ('SEGMENT_START("unused",start)', False),
+        ]
     for vma in [0x400000, 0x800000]:
         for after_data in [False, True]:
             for expression, mismatch in expressions:
@@ -95,7 +104,7 @@ def main():
                 script.write_text(text + '\n')
                 results = {}
                 linkers = [('reference', reference_driver), ('candidate', candidate)]
-                if args.family == 'subtraction':
+                if args.family in ('subtraction', 'dot-builtins'):
                     linkers += [('gnu_reference', Path('/usr/bin/ld')), ('gnu_candidate', gnu_candidate)]
                 for label, linker in linkers:
                     image = case / label
@@ -115,7 +124,7 @@ def main():
                 a, b = (results[k] for k in ['reference', 'candidate'])
                 differs = (a['ok'], a.get('chosen')) != (b['ok'], b.get('chosen'))
                 assert differs == mismatch, (expression, after_data, results)
-                if args.family == 'subtraction':
+                if args.family in ('subtraction', 'dot-builtins'):
                     assert results['gnu_reference']['ok'] and results['gnu_candidate']['ok']
                     assert results['gnu_reference']['chosen'] == results['gnu_candidate']['chosen'], results
                 cases.append({'expression': expression, 'vma': vma, 'after_data': after_data,
