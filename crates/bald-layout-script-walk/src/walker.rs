@@ -362,7 +362,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn place_vma(
         &mut self,
         section: usize,
-        command: Option<usize>,
+        cmd: Option<usize>,
     ) -> Result<(u64, Option<usize>, u64)> {
         let script = self.inputs.layout.sections;
         let mut align = self.outsecs[section].align.max(1);
@@ -377,8 +377,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .script_name_primary
             .then(|| script.overrides().section(&self.outsecs[section].name))
             .flatten();
-        if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
-        {
+        if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands.get(index)) {
             let fixed_address = output.addr.is_some() || start.is_some();
             let explicit_region = declared_region(script, &self.regions, output)?;
             let implicit_region = if explicit_region.is_none()
@@ -450,7 +449,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = self.regions[index].cursor;
             }
         }
-        if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
+        if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands.get(index))
             && (output.addr.is_some()
                 || start.is_some()
                 || (output.overlay.is_some() && self.overlay.group == output.overlay))
@@ -680,6 +679,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let overlay_group = output.and_then(|output| output.overlay);
         let in_overlay = overlay_group.is_some() && overlay_group == self.overlay.group;
         let at = output.and_then(|output| output.at.as_ref());
+        let at_value = at.map(|e| self.eval(e, address)).transpose()?;
         let declared = match output {
             Some(output) => declared_region(script, &self.regions, output)?,
             None => self.orphan_region(section)?,
@@ -705,8 +705,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             address
         } else if in_overlay {
             self.overlay.lma
-        } else if let Some(expression) = at {
-            self.eval(expression, address)?
+        } else if let Some(value) = at_value {
+            value
         } else if let Some(index) = lma_region {
             let cursor = self.regions[index].cursor;
             if output.is_some_and(|output| output.align_with_input)
