@@ -79,11 +79,23 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                       'check = __load_start_one;'))
     all_cases += [('empty-dot', '.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n',
                    'OVERLAY 0x500000 : AT(0x900000) {}', 'marker = .; .after : { BYTE(11) }')]
+    for members in ('', '.one { BYTE(1) }'):
+        for number, (at, trailer) in enumerate([
+            ('', '>RAM'), ('AT(0x900000)', '>RAM'), ('', 'AT>ROM'),
+            ('', '>RAM AT>ROM'), ('', ':text'), ('', '=0x90'),
+            ('AT(0x900000)', 'AT>ROM'),
+        ]):
+            all_cases.append((f'trailer-{bool(members)}-{number}', base,
+                              f'OVERLAY 0x500000 : {at} {{ {members} }} {trailer}',
+                              'marker = .; .after : { BYTE(11) } >RAM :text'))
     for label, assembly, overlay, suffix in all_cases:
         (work / 'entry.s').write_text(assembly_for_target(assembly))
         p = run(['clang', *compile_flags, '-c', 'entry.s', '-o', 'entry.o'], work)
         assert p.returncode == 0, p.stderr
-        content = 'SECTIONS { .text 0x400000 : { *(.text) } ' + overlay + ' ' + suffix + ' }\n'
+        memory = label.startswith('trailer-')
+        prefix = ('MEMORY { RAM : ORIGIN = 0x400000, LENGTH = 0x10000000 ROM : ORIGIN = 0x900000, LENGTH = 0x10000 } PHDRS { text PT_LOAD FLAGS(5); } ' if memory else '')
+        text_trailer = ' >RAM :text ' if memory else ' '
+        content = prefix + 'SECTIONS { .text 0x400000 : { *(.text) }' + text_trailer + overlay + ' ' + suffix + ' }\n'
         for route in ('direct', 'include'):
             (work / 'child.ld').write_text(content)
             (work / 'layout.ld').write_text(content if route == 'direct' else 'INCLUDE child.ld\n')
