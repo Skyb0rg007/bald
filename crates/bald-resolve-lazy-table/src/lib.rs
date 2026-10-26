@@ -146,6 +146,17 @@ impl LazyTable {
         self.queries.as_ref().is_none_or(|q| q.may_contain(confirm))
     }
 
+    pub fn has_common_queries(&self) -> bool {
+        self.queries.as_ref().is_none_or(NameQueries::has_commons)
+    }
+
+    #[inline]
+    pub fn may_query_common(&self, confirm: u64) -> bool {
+        self.queries
+            .as_ref()
+            .is_none_or(|q| q.may_contain_common(confirm))
+    }
+
     #[inline]
     pub fn definition_is_unused(&self, meta: &GsymMeta) -> bool {
         self.queries.as_ref().is_some_and(|q| !q.relevant(meta))

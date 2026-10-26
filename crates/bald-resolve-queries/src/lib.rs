@@ -8,11 +8,13 @@ const WORDS: usize = 1 << 14;
 const MASK: usize = WORDS * 64 - 1;
 pub struct NameQueries {
     words: Vec<u64>,
+    commons: [u64; 4],
 }
 impl NameQueries {
     fn new() -> Self {
         Self {
             words: vec![0; WORDS],
+            commons: [0; 4],
         }
     }
     fn insert(&mut self, confirm: u64) {
@@ -35,6 +37,16 @@ impl NameQueries {
         [confirm as usize & MASK, (confirm >> 32) as usize & MASK]
             .into_iter()
             .all(|bit| self.words[bit / 64] & (1 << (bit % 64)) != 0)
+    }
+    /// COMMON references use their literal spelling, without --wrap mapping.
+    #[inline]
+    pub fn may_contain_common(&self, confirm: u64) -> bool {
+        [confirm as usize & 255, (confirm >> 32) as usize & 255]
+            .into_iter()
+            .all(|bit| self.commons[bit / 64] & (1 << (bit % 64)) != 0)
+    }
+    pub fn has_commons(&self) -> bool {
+        self.commons.iter().any(|&word| word != 0)
     }
     pub fn collect_if_worthwhile<'link, T, R>(
         keys: &NameHashKeys,
@@ -85,6 +97,9 @@ impl NameQueries {
                 for (left, right) in a.words.iter_mut().zip(b.words) {
                     *left |= right;
                 }
+                for (left, right) in a.commons.iter_mut().zip(b.commons) {
+                    *left |= right;
+                }
                 a
             });
         for name in roots {
@@ -100,10 +115,16 @@ impl NameQueries {
     ) {
         if !file.extraction_queries_complete() {
             self.words.fill(u64::MAX);
+            self.commons.fill(u64::MAX);
             return;
         }
-        let mut reference = |name: &[u8], confirm| {
+        let mut reference = |name: &[u8], confirm, common| {
             self.insert(confirm);
+            if common {
+                for bit in [confirm as usize & 255, (confirm >> 32) as usize & 255] {
+                    self.commons[bit / 64] |= 1 << (bit % 64);
+                }
+            }
             if let Some(renamed) = rename(name) {
                 self.name(keys, renamed);
             }
@@ -112,12 +133,13 @@ impl NameQueries {
             ExtractionView::Summary { syms, meta, .. } => {
                 if syms.len() != meta.len() {
                     self.words.fill(u64::MAX);
+                    self.commons.fill(u64::MAX);
                     return;
                 }
                 for (symbol, meta) in syms.iter().zip(meta) {
                     match symbol {
-                        LazySym::StrongUndef(name) => reference(name, meta.c),
-                        LazySym::Common(_) => reference(symbol_name(symbol), meta.c),
+                        LazySym::StrongUndef(name) => reference(name, meta.c, false),
+                        LazySym::Common(_) => reference(symbol_name(symbol), meta.c, true),
                         LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => {}
                     }
                 }
@@ -127,13 +149,14 @@ impl NameQueries {
                 let meta = object.gsym_meta_all();
                 if symbols.len() != meta.len() {
                     self.words.fill(u64::MAX);
+                    self.commons.fill(u64::MAX);
                     return;
                 }
                 for (symbol, meta) in symbols.iter().zip(meta) {
                     if symbol.is_common()
                         || (symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK)
                     {
-                        reference(object.sym_name(symbol), meta.c);
+                        reference(object.sym_name(symbol), meta.c, symbol.is_common());
                     }
                 }
             }

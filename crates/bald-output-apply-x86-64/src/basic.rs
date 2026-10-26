@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
+use bald_output_apply_util::{check_i32, pc32_value, write32_at_off, write64_at_off};
 
 use bald_input_types::{InputSymbolId, SymbolId};
 
@@ -99,10 +99,9 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     }
                 }
             }
-            let v = sv.wrapping_add(a).wrapping_sub(p);
-            check_i32(v)
+            let v = pc32_value(sv, a, p)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
-            unsafe { write32_at_off(dst, off, v as u32) };
+            unsafe { write32_at_off(dst, off, v) };
         }
         // GNU ld's bitfield check also accepts -2^16..-2^15 (and wraps
         // PC16 within it, Y6-5); lld takes the signed or unsigned range.

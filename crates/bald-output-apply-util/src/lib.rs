@@ -133,6 +133,14 @@ pub fn check_i32(v: i64) -> std::result::Result<(), I32Overflow> {
     }
 }
 
+/// Field bits for S + A - P in the target's wrapping 64-bit arithmetic.
+#[inline(always)]
+pub fn pc32_value(symbol: i64, addend: i64, place: i64) -> std::result::Result<u32, I32Overflow> {
+    let value = symbol.wrapping_add(addend).wrapping_sub(place);
+    check_i32(value)?;
+    Ok(value as u32)
+}
+
 /// Whether the relocation field fits without wrapping its offset.
 #[inline(always)]
 pub fn field_fits(dst: &[u8], off: usize, rtype: u32) -> bool {
@@ -180,3 +188,5 @@ mod tests {
 
 #[cfg(test)]
 mod bounds;
+#[cfg(test)]
+mod pc32_tests;
