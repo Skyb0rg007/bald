@@ -277,8 +277,43 @@ pub fn cursor(
     }
 }
 
+/// Resolve an empty body's section identity from the surrounding output order.
+/// A differently typed predecessor cannot own the body; a following orphan
+/// with the body's attributes can, including a nonallocated one.
+pub fn empty_owner(
+    name: &[u8],
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &[OutputSection],
+    previous: Option<usize>,
+) -> Option<usize> {
+    use bald_elf_types::{SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
+    if !inputs.layout.sections.default_precedes || inputs.lld {
+        return previous;
+    }
+    let mask = SHF_WRITE | SHF_EXECINSTR;
+    let flags = outputs
+        .iter()
+        .find(|o| o.script_name_primary && o.name.as_ref() == name)
+        .map_or(0, |o| o.flags & mask);
+    let compatible = |index: usize| outputs[index].flags & mask == flags;
+    if previous.is_some_and(compatible) {
+        return previous;
+    }
+    let order = inputs.layout.order;
+    let start = previous
+        .and_then(|index| order.iter().position(|id| id.index() == index))
+        .map_or(0, |at| at + 1);
+    order[start..]
+        .iter()
+        .map(|id| id.index())
+        .find(|&index| {
+            outputs[index].size != 0 && outputs[index].flags & SHF_TLS == 0 && compatible(index)
+        })
+        .or(previous)
+}
+
 /// An unmaterialized duplicate description uses its measured body base, while
-/// its relative symbols belong to the preceding real allocated section.
+/// its relative symbols retain the surrounding real output section's identity.
 pub fn empty_body(
     (value, mut section): (u64, SymbolSection),
     context: &bald_script_expr::SectionRef,

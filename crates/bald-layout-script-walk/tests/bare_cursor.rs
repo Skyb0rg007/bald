@@ -23,6 +23,8 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
             0x405000,
         ),
         (".data : { target = .; } . = 0x500000; after = .;", 0x404010),
+        (".extra : { target = .; }", 0x404010),
+        (".marker 0x404010 : { target = .; }", 0x404010),
     ] {
         let mut script = bald_script_parse::parse(&format!("SECTIONS {{ {program} }}"))
             .unwrap()
@@ -53,6 +55,14 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
             outputs.secs[id.index()].size = size;
             order.push(id);
         }
+        let owner = if program.contains(".extra") || program.contains(".marker") {
+            let probe = outputs.add_unique(b".probe", 0, SHT_PROGBITS);
+            outputs.secs[probe.index()].size = 16;
+            order.push(probe);
+            probe
+        } else {
+            order[2]
+        };
         let pass = bald_layout_script_walk::one_pass(
             &mut outputs.secs,
             &mut [],
@@ -89,15 +99,15 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
         )
         .unwrap();
         assert_eq!(pass.symbols[b"target".as_slice()], expected, "{program}");
-        let owner = match &pass.symbol_sections[b"target".as_slice()] {
+        let actual_owner = match &pass.symbol_sections[b"target".as_slice()] {
             SymbolSection::BodyDot(owner)
             | SymbolSection::Section(owner)
             | SymbolSection::DotIn(owner) => Some(owner),
             _ => None,
         };
         assert_eq!(
-            owner,
-            Some(&SectionRef::Output(order[2].index() as u32)),
+            actual_owner,
+            Some(&SectionRef::Output(owner.index() as u32)),
             "{program}"
         );
         if program.starts_with("before") {
