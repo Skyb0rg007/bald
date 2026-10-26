@@ -81,7 +81,7 @@ def main():
                                     out = retained if cache else root / name
                                     if not cache:
                                         out.unlink(missing_ok=True)
-                                    record = run([linker, *arguments_order, root / 'entry.o', '-o', out], cache)
+                                    record = run([linker, *(['--no-fork'] if name != 'reference' else []), *arguments_order, root / 'entry.o', '-o', out], cache)
                                     if record['rc'] == 0:
                                         record['probe'] = probe(out)
                                         record['native_rc'] = run([out])['rc']
