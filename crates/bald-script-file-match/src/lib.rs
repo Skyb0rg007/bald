@@ -188,13 +188,44 @@ fn matches_name(pattern: &Pattern, name: &str) -> bool {
     let name = bald_input_file_name::decode(name);
     let locale = match pattern {
         Pattern::Raw(raw) => !raw.exact,
-        Pattern::Glob(text) => !name.is_ascii() || text.as_bytes().contains(&b'['),
+        Pattern::Glob(text) => {
+            !name.is_ascii()
+                || text.as_bytes().contains(&b'[') && !literal_ascii_classes(text.as_bytes())
+        }
         _ => false,
     };
     if locale && let Some(result) = locale_glob::matches(&pattern.expression_bytes(), &name) {
         return result;
     }
     pattern.matches(&name)
+}
+
+// Positive literal ASCII classes have identical byte/character semantics on
+// ASCII names. Keep ranges, negation, collation, escapes and Unicode on fnmatch.
+fn literal_ascii_classes(pattern: &[u8]) -> bool {
+    if !pattern.is_ascii() || pattern.contains(&b'\\') {
+        return false;
+    }
+    let mut at = 0;
+    while at < pattern.len() {
+        if pattern[at] != b'[' {
+            at += 1;
+            continue;
+        }
+        let start = at + 1;
+        at = start;
+        while pattern
+            .get(at)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            at += 1;
+        }
+        if at == start || pattern.get(at) != Some(&b']') {
+            return false;
+        }
+        at += 1;
+    }
+    true
 }
 
 const _: () = assert!(std::mem::size_of::<FilePattern>() == std::mem::size_of::<Pattern>());
@@ -389,6 +420,36 @@ mod frontend_tests {
             !FilePattern::parse_bytes_for(b"a?.o", true, false)
                 .unwrap()
                 .matches("a\u{fffd}.o".into())
+        );
+    }
+}
+
+#[cfg(test)]
+mod literal_class_tests {
+    #[test]
+    fn ascii_literal_file_classes_do_not_create_locale_cache_dependencies() {
+        const CHILD: &str = "BALD_TEST_LITERAL_FILE_CLASS_CHILD";
+        let Some(case) = std::env::var_os(CHILD) else {
+            for case in ["literal", "range", "unicode", "collation"] {
+                let status = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "literal_class_tests::ascii_literal_file_classes_do_not_create_locale_cache_dependencies"])
+                    .env(CHILD, case).status().unwrap();
+                assert!(status.success(), "{case}");
+            }
+            return;
+        };
+        let (pattern, name) = match case.to_str().unwrap() {
+            "literal" => ("*.[o]", "input.o"),
+            "range" => ("*.[a-z]", "input.o"),
+            "unicode" => ("*.[o]", "entrée.o"),
+            _ => ("*.[[=o=]]", "input.o"),
+        };
+        let pattern = super::FilePattern::parse(pattern);
+        assert!(pattern.matches(name.into()));
+        assert!(!pattern.matches("input.X".into()));
+        assert_eq!(
+            super::observed_locale_dependency().is_none(),
+            case == "literal"
         );
     }
 }
