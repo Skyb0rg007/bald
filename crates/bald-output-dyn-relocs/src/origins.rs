@@ -1,5 +1,5 @@
 //! Match cold object provenance to the cache file a warm patch edits.
-use bald_input_cache_state::Note;
+use bald_input_cache_types::note::Note;
 use rustc_hash::FxHashMap;
 
 type Data<'a> = FxHashMap<(usize, usize), Option<&'a str>>;
@@ -61,7 +61,7 @@ impl<'a> Origins<'a> {
 #[cfg(test)]
 mod tests {
     use super::Origins;
-    use bald_input_cache_state::Note;
+    use bald_input_cache_types::note::Note;
     fn note<'a>(path: &str, data: &'a [u8]) -> Note<'a> {
         Note {
             path: path.to_owned(),
@@ -72,7 +72,7 @@ mod tests {
             },
             racy: false,
             data,
-            content_hash: None,
+            content_hash: Default::default(),
         }
     }
     #[test]

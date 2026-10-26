@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHT_NOBITS};
 use bald_error::InternalErrorExt as _;
 use bald_input_cache_state as cache;
@@ -7,7 +7,7 @@ use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::prefetch_job_source;
-use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, RelocationLayout};
+use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
 use bald_output_bytes::{copy_bytes, copy_bytes_unchecked};
 use bald_output_digest::DIGEST_CHUNK;
 use bald_parallel_write::SharedMut;
@@ -16,55 +16,12 @@ use rayon::prelude::*;
 use std::sync::Mutex;
 
 use crate::digest::{EarlyChunks, hash_and_discard_chunks, hash_missing_chunks};
-use crate::validate::{validate_jobs, validate_reused_gaps, validate_spans};
+use crate::validate::{ValidatedOutput, validate_jobs, validate_reused_gaps, validate_spans};
 use crate::{CopyRequest, EarlyDigest};
-
-/// Proof from the copy preflight that the layout's content fits the mapped
-/// output, for the fresh jobs and merge writes the retained plan omits.
-#[derive(Clone, Copy)]
-pub(super) struct ValidatedOutput {
-    len: usize,
-}
-
-impl ValidatedOutput {
-    #[inline]
-    fn new(len: usize, content_end: u64) -> Result<Self> {
-        let content_end =
-            usize::try_from(content_end).context("output content end exceeds address space")?;
-        if content_end > len {
-            return Err(bald_error::internal(
-                "internal error: output content extends past the mapped image",
-            ));
-        }
-        Ok(Self { len })
-    }
-
-    #[inline]
-    fn range(self, start: u64, len: u64) -> Result<OutputRange> {
-        let start = usize::try_from(start).context("copy-job offset exceeds address space")?;
-        let len = usize::try_from(len).context("copy-job size exceeds address space")?;
-        let end = start
-            .checked_add(len)
-            .internal_context("internal error: copy-job output range overflows")?;
-        if end > self.len {
-            return Err(bald_error::internal(
-                "internal error: copy job extends past the output image",
-            ));
-        }
-        // SAFETY: the checked addition above proved this ordered range lies
-        // inside the mapped output.
-        Ok(unsafe { OutputRange::new_unchecked(start, len) })
-    }
-
-    #[inline]
-    fn offset(self, offset: u64) -> usize {
-        debug_assert!(offset <= self.len as u64);
-        offset as usize
-    }
-}
 
 struct JobWriter<'a, 'link> {
     reuse: Option<&'a bald_elf_reuse::Reuse>,
+    cache: cache::CacheRecorder<'link>,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     layout: RelocationLayout<'a, 'link>,
@@ -136,7 +93,7 @@ impl<'link> JobWriter<'_, 'link> {
             // SAFETY: the caller proved the job length. Immutable deletion
             // ranges and checked totals preserve it when materializing bytes.
             unsafe {
-                copy_section_bytes(destination, &relaxed);
+                copy_section_bytes(destination, &relaxed, self.cache);
             }
             apply_relocations(
                 job,
@@ -171,7 +128,14 @@ impl<'link> JobWriter<'_, 'link> {
 
 /// # Safety
 /// Source and destination must have equal lengths.
-unsafe fn copy_section_bytes(destination: &mut [u8], source: &[u8]) {
+unsafe fn copy_section_bytes(
+    destination: &mut [u8],
+    source: &[u8],
+    cache: cache::CacheRecorder<'_>,
+) {
+    if bald_output_content_tables::input_hash::copy(cache, source, destination) {
+        return;
+    }
     let workers = rayon::current_num_threads();
     let Some(chunk) =
         bald_output_policy::output::PRODUCTION.large_section_copy_chunk(source.len(), workers)
@@ -397,6 +361,7 @@ pub(super) fn run<'a>(
     let layout = request.inputs.layout;
     let writer = JobWriter {
         reuse: request.inputs.reuse,
+        cache: request.inputs.cache,
         files: request.inputs.files,
         resolution: request.inputs.resolution,
         layout: layout.relocation,

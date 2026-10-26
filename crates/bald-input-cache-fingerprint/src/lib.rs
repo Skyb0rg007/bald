@@ -588,6 +588,10 @@ impl PatchBlobView<'_> {
             .then(|| self.sym_size_off + symbol.index() * std::mem::size_of::<u32>())
     }
 
+    pub fn symbol_slots_offset(&self) -> usize {
+        (self.sym_size_off + self.sym_sizes.len() * 4).next_multiple_of(8)
+    }
+
     pub fn section_sizes_offset(&self) -> usize {
         self.sizes_off
     }

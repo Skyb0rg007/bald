@@ -12,6 +12,44 @@ use bald_resolve_types::{
     WrappedOccurrence, name_confirm,
 };
 
+/// Rebuilding empty shards, or one heavily repeated name, costs less than
+/// proving and loading a serialized table with one slot per occurrence.
+pub fn reuse_key(
+    session: Option<&Session>,
+    files: &[FileRef<'_>],
+    per_file: &[FileOccurrences<'_>],
+    wrapped: &[Vec<WrappedOccurrence<'_>>],
+    discarded: &[Option<Vec<bool>>],
+    shard: usize,
+    options: [bool; 3],
+) -> Option<[u8; 16]> {
+    session?;
+    let count: usize = per_file
+        .iter()
+        .map(|(_, off)| (off[shard + 1] - off[shard]) as usize)
+        .sum();
+    let confirmations = per_file.iter().enumerate().flat_map(|(file, (occs, off))| {
+        occs[off[shard] as usize..off[shard + 1] as usize]
+            .iter()
+            .map(move |occ| match occ.name() {
+                OccName::Wrapped { index } => wrapped[file][index].confirm,
+                OccName::Original { confirm, .. } => confirm,
+            })
+    });
+    worthwhile(count, confirmations)
+        .then(|| key(files, per_file, wrapped, discarded, shard, options))
+}
+fn worthwhile(count: usize, mut confirmations: impl Iterator<Item = u64>) -> bool {
+    if count == 0 {
+        return false;
+    }
+    if count < 64 {
+        return true;
+    }
+    let first = confirmations.next();
+    confirmations.any(|next| Some(next) != first)
+}
+
 pub fn key(
     files: &[FileRef<'_>],
     per_file: &[FileOccurrences<'_>],
@@ -327,4 +365,19 @@ pub fn load<'link>(
         undefined,
         tls_candidates,
     })
+}
+
+#[cfg(test)]
+mod cost_tests {
+    use super::worthwhile;
+    #[test]
+    fn absent_work_and_large_single_name_tables_rebuild_directly() {
+        assert!(!worthwhile(0, std::iter::empty()));
+        assert!(worthwhile(2, [1, 1].into_iter()));
+        assert!(!worthwhile(160, std::iter::repeat_n(1, 160)));
+        assert!(worthwhile(
+            160,
+            (0..160).map(|i| if i == 159 { 2 } else { 1 })
+        ));
+    }
 }

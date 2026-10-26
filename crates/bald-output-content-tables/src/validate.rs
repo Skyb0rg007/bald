@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use bald_error::InternalErrorExt as _;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
-use bald_output_apply_types::{Job, JobGap, JobSpan, prefetch_job_source};
+use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, prefetch_job_source};
 use rayon::prelude::*;
 
 pub fn validate_jobs(
@@ -157,4 +157,48 @@ pub fn validate_reused_gaps(
         }
     }
     Ok(())
+}
+
+/// Proof from the copy preflight that the layout's content fits the mapped
+/// output, for the fresh jobs and merge writes the retained plan omits.
+#[derive(Clone, Copy)]
+pub struct ValidatedOutput {
+    len: usize,
+}
+
+impl ValidatedOutput {
+    #[inline]
+    pub fn new(len: usize, content_end: u64) -> Result<Self> {
+        let content_end =
+            usize::try_from(content_end).context("output content end exceeds address space")?;
+        if content_end > len {
+            return Err(bald_error::internal(
+                "internal error: output content extends past the mapped image",
+            ));
+        }
+        Ok(Self { len })
+    }
+
+    #[inline]
+    pub fn range(self, start: u64, len: u64) -> Result<OutputRange> {
+        let start = usize::try_from(start).context("copy-job offset exceeds address space")?;
+        let len = usize::try_from(len).context("copy-job size exceeds address space")?;
+        let end = start
+            .checked_add(len)
+            .internal_context("internal error: copy-job output range overflows")?;
+        if end > self.len {
+            return Err(bald_error::internal(
+                "internal error: copy job extends past the output image",
+            ));
+        }
+        // SAFETY: the checked addition above proved this ordered range lies
+        // inside the mapped output.
+        Ok(unsafe { OutputRange::new_unchecked(start, len) })
+    }
+
+    #[inline]
+    pub fn offset(self, offset: u64) -> usize {
+        debug_assert!(offset <= self.len as u64);
+        offset as usize
+    }
 }

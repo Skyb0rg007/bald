@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-copy-hash = { path = "../bald-input-copy-hash" }
+bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 
 [lints]
