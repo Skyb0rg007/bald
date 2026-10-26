@@ -833,33 +833,21 @@ fn parse_memory_region(
     name: String,
     attributes: Option<MemoryAttributes>,
 ) -> Result<MemoryRegion> {
-    let mut origin = None;
-    let mut length = None;
-    loop {
-        parser.skip_ws();
-        if parser.eat(",") {
-            continue;
-        }
-        let save = parser.pos;
-        let Ok(key) = parser.ident() else { break };
-        match key.as_str() {
-            "ORIGIN" | "org" | "o" => {
-                parser.expect("=")?;
-                origin = Some(parser.expr()?);
-            }
-            "LENGTH" | "len" | "l" => {
-                parser.expect("=")?;
-                length = Some(parser.expr()?);
-            }
-            _ => {
-                parser.pos = save;
-                break;
-            }
-        }
+    if !matches!(parser.ident()?.as_str(), "ORIGIN" | "org" | "o") {
+        return Err(format!("memory region `{name}` expects ORIGIN before LENGTH").into());
     }
-    let (Some(origin), Some(length)) = (origin, length) else {
-        return Err(format!("memory region `{name}` needs both ORIGIN and LENGTH").into());
-    };
+    parser.expect("=")?;
+    let origin = parser.expr()?;
+    if parser.st.lld {
+        parser.expect(",")?;
+    } else {
+        parser.eat(",");
+    }
+    if !matches!(parser.ident()?.as_str(), "LENGTH" | "len" | "l") {
+        return Err(format!("memory region `{name}` expects LENGTH after ORIGIN").into());
+    }
+    parser.expect("=")?;
+    let length = parser.expr()?;
     Ok(MemoryRegion {
         command_index: 0,
         name,
