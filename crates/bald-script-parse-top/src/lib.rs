@@ -643,7 +643,7 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
     loop {
         p.skip_ws();
         if p.eat(">") {
-            sec.region = Some(p.word()?);
+            sec.region = Some(p.word_bytes()?);
         } else if p.eat("=") {
             sec.fill = Some(p.fill_value_for(true)?);
         } else if p.eat(":") {
@@ -651,7 +651,7 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
         } else {
             let save = p.pos;
             match p.optional_ident()? {
-                Some(w) if w == "AT" && p.eat(">") => sec.lma_region = Some(p.word()?),
+                Some(w) if w == "AT" && p.eat(">") => sec.lma_region = Some(p.word_bytes()?),
                 _ => {
                     p.pos = save;
                     break;
@@ -763,8 +763,9 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         if parser.eat(";") || parser.eat(",") {
             continue;
         }
-        let name = parser.word()?;
-        if name == "INCLUDE" {
+        let quoted = parser.peek() == Some(b'"');
+        let name = parser.declaration_name()?;
+        if !quoted && name == "INCLUDE" {
             let path = parser.file_word()?;
             parser.eat(";");
             parser.include(&path, |p, acc| memory_regions(p, acc, true), acc)?;
@@ -783,10 +784,10 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         // also when the new declaration names it through a REGION_ALIAS.
         let target = acc
             .aliases
-            .get(region.name.as_str())
-            .map_or(region.name.as_str(), |target| target.as_ref());
+            .get(region.name.as_bytes())
+            .map_or(region.name.as_bytes(), |target| target.as_ref());
         let mut snapshot = region.clone();
-        snapshot.name = target.to_owned();
+        snapshot.name = target.into();
         parser.st.fill_regions.push(snapshot);
         match acc.regions.iter_mut().find(|r| r.name == target) {
             Some(earlier) => {
@@ -816,7 +817,7 @@ fn parse_memory_attributes(parser: &mut Parser<'_>) -> Result<MemoryAttributes> 
 
 fn parse_memory_region(
     parser: &mut Parser<'_>,
-    name: String,
+    name: bald_script_name::Name,
     attributes: Option<MemoryAttributes>,
 ) -> Result<MemoryRegion> {
     if !matches!(parser.ident()?.as_str(), "ORIGIN" | "org" | "o") {
@@ -854,13 +855,13 @@ fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 // out boards by naming the same region through an alias.
 fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
-    let alias = parser.word()?;
+    let alias = parser.word_bytes()?;
     parser.expect(",")?;
-    let target = parser.word()?;
+    let target = parser.word_bytes()?;
     parser.expect(")")?;
     parser.eat(";");
     acc.region_alias(alias.clone(), target)?;
-    let target = acc.aliases.get(alias.as_str()).unwrap().to_string();
+    let target = acc.aliases.get(alias.as_bytes()).unwrap().as_ref().into();
     parser.st.fill_aliases.push((alias, target));
     Ok(())
 }

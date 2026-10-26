@@ -25,22 +25,22 @@ fn main() {
                 "symbol" | "dynamic" => Expr::Sym("external".into()),
                 "hot" if i == 0 => Expr::Sym("external".into()),
                 _ if i == 0 => Expr::Num(4096),
-                "once" => Expr::Origin(previous),
+                "once" => Expr::Origin(previous.into()),
                 "burst" => Expr::Chain(
-                    Box::new(Expr::Origin(previous.clone())),
+                    Box::new(Expr::Origin(previous.clone().into())),
                     (0..7)
-                        .map(|_| (BinOp::Add, Expr::Length(previous.clone())))
+                        .map(|_| (BinOp::Add, Expr::Length(previous.clone().into())))
                         .collect(),
                 ),
                 _ => Expr::Bin(
                     BinOp::Add,
-                    Box::new(Expr::Origin(previous.clone())),
-                    Box::new(Expr::Length(previous)),
+                    Box::new(Expr::Origin(previous.clone().into())),
+                    Box::new(Expr::Length(previous.into())),
                 ),
             };
             MemoryRegion {
                 command_index: usize::MAX,
-                name: format!("R{i}"),
+                name: format!("R{i}").into(),
                 attributes: None,
                 origin,
                 length: if matches!(shape, "dynamic" | "hot") {

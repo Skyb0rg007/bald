@@ -705,7 +705,7 @@ impl<'a> ExprParser for Parser<'a> {
                     self.expect(")")?;
                     return Ok(Expr::Defined(arg));
                 }
-                let arg = self.section_name()?;
+                let arg = self.section_bytes()?;
                 self.expect(")")?;
                 Ok(match name.as_str() {
                     "ORIGIN" => Expr::Origin(arg),

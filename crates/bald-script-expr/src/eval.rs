@@ -258,7 +258,7 @@ impl<'a> Evaluator<'a> {
             },
             Expr::Origin(name) => {
                 let origin = env
-                    .region_origin(name)
+                    .region_origin(name.as_bytes())
                     .ok_or_else(|| format!("ORIGIN({name}): no such memory region"))?;
                 if self.lld {
                     self.number(origin)
@@ -267,7 +267,7 @@ impl<'a> Evaluator<'a> {
                 }
             }
             Expr::Length(name) => self.plain(
-                env.region_length(name)
+                env.region_length(name.as_bytes())
                     .ok_or_else(|| format!("LENGTH({name}): no such memory region"))?,
             ),
             Expr::SizeOf(name) => {

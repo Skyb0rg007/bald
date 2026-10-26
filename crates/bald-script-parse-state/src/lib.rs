@@ -36,27 +36,31 @@ pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 impl Acc {
     /// Bind aliases immediately: MEMORY redeclarations must see the same
     /// canonical region as the final layout, regardless of chain length.
-    pub fn region_alias(&mut self, alias: String, target: String) -> Result<()> {
+    pub fn region_alias(
+        &mut self,
+        alias: bald_script_name::Name,
+        target: bald_script_name::Name,
+    ) -> Result<()> {
         if self.regions.iter().any(|region| region.name == alias) {
             return Err(format!("REGION_ALIAS: redefinition of memory region `{alias}`").into());
         }
         let canonical = if self.regions.iter().any(|region| region.name == target) {
-            target.into_boxed_str()
-        } else if let Some(region) = self.aliases.get(target.as_str()) {
+            target.into_bytes().into_boxed_slice()
+        } else if let Some(region) = self.aliases.get(target.as_bytes()) {
             region.clone()
         } else {
             return Err(
                 format!("REGION_ALIAS: no memory region `{target}` for alias `{alias}`").into(),
             );
         };
-        match self.aliases.entry(alias.into_boxed_str()) {
+        match self.aliases.entry(alias.into_bytes().into_boxed_slice()) {
             std::collections::hash_map::Entry::Vacant(slot) => {
                 slot.insert(canonical);
                 Ok(())
             }
             std::collections::hash_map::Entry::Occupied(slot) => Err(format!(
                 "REGION_ALIAS: redefinition of memory region `{}`",
-                slot.key()
+                String::from_utf8_lossy(slot.key())
             )
             .into()),
         }
@@ -132,7 +136,7 @@ impl Acc {
                 self.regions,
                 self.aliases
                     .into_iter()
-                    .map(|(alias, target)| (alias.into_string(), target.into_string()))
+                    .map(|(alias, target)| (alias.into_vec().into(), target.into_vec().into()))
                     .collect(),
                 self.phdrs,
             );
@@ -317,7 +321,7 @@ pub struct State {
     /// Effective target default used by section TYPE, which evaluates after options.
     pub default_max_page_size: u64,
     pub fill_regions: Vec<MemoryRegion>,
-    pub fill_aliases: Vec<(String, String)>,
+    pub fill_aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
     /// An arithmetic operator needs the reference pre-placement diagnostic pass.
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
@@ -359,7 +363,7 @@ pub struct Acc {
     pub regions: Vec<MemoryRegion>,
     pub phdrs: Vec<PhdrDecl>,
     /// `REGION_ALIAS("alias", "region")` pairs.
-    pub aliases: FxHashMap<Box<str>, Box<str>>,
+    pub aliases: FxHashMap<Box<[u8]>, Box<[u8]>>,
     pub saw_sections: bool,
     /// `LD_FEATURE("SANE_EXPR")`.
     pub sane_expr: bool,

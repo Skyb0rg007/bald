@@ -223,7 +223,7 @@ pub fn refresh_objsyms(objsyms: &mut FxHashMap<Vec<u8>, ObjSym>, placements: &[&
 }
 /// A `MEMORY` region while the walk is spending it.
 pub struct Region {
-    pub name: String,
+    pub name: bald_script_name::Name,
     pub origin: u64,
     pub length: u64,
     /// Next free address; the section that does not fit is an error, not an
@@ -440,7 +440,7 @@ impl Env for LayoutEnv<'_> {
     fn relro_adjustment(&self) -> Option<bald_script_relro_types::RelroAdjustment> {
         self.prev_relro_len
     }
-    fn region(&self, name: &str) -> Option<(u64, u64)> {
+    fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
         let name = self.sc.region_of(name);
         self.regions
             .iter()
@@ -767,12 +767,17 @@ pub fn object_symbols(
         })
         .collect()
 }
-pub fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Result<usize> {
+pub fn region_index(sections: &Sections, regions: &[Region], name: &[u8]) -> Result<usize> {
     let resolved = sections.region_of(name);
     regions
         .iter()
         .position(|region| region.name == resolved)
-        .ok_or_else(|| anyhow::anyhow!("linker script: no memory region `{name}`"))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "linker script: no memory region `{}`",
+                String::from_utf8_lossy(name)
+            )
+        })
 }
 /// The region a description names, as ld's parser records it: its `>`
 /// region or, with neither that nor an address, its `AT>` region, which then

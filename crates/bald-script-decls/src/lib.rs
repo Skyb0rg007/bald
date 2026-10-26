@@ -100,7 +100,7 @@ impl MemoryAttributes {
 pub struct MemoryRegion {
     /// Number of section commands preceding this declaration (DEFINED visibility).
     pub command_index: usize,
-    pub name: String,
+    pub name: bald_script_name::Name,
     pub attributes: Option<MemoryAttributes>,
     pub origin: Expr,
     pub length: Expr,

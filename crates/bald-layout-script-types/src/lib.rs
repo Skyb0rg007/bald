@@ -84,7 +84,7 @@ const _: [(); std::mem::size_of::<(DataCommandId, OutputSectionId, u64, u8)>()] 
 #[repr(C)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemoryRegionUsage {
-    pub name: String,
+    pub name: bald_script_name::Name,
     pub origin: u64,
     pub length: u64,
     pub used: u64,

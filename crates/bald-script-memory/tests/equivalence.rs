@@ -27,7 +27,11 @@ fn check(regions: Vec<MemoryRegion>, aliases: Vec<(String, String)>, commands: V
             vec![],
             vec![],
             regions.clone(),
-            aliases.clone(),
+            aliases
+                .iter()
+                .cloned()
+                .map(|(a, t)| (a.into(), t.into()))
+                .collect(),
             vec![],
         );
         sections.lld = lld;

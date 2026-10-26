@@ -232,9 +232,9 @@ pub struct OutputSection {
     /// INFO, COPY, DSECT and OVERLAY output sections are not allocated.
     pub nonalloc: bool,
     /// `> region`: the memory region the section's addresses come from.
-    pub region: Option<String>,
+    pub region: Option<bald_script_name::Name>,
     /// `AT > region`: the region its LOAD address comes from.
-    pub lma_region: Option<String>,
+    pub lma_region: Option<bald_script_name::Name>,
     /// `AT(expr)`: an explicit load address.
     pub at: Option<Expr>,
     /// `ALIGN_WITH_INPUT`: the load address takes the same alignment padding
@@ -358,7 +358,7 @@ pub struct Sections {
     pub inserts: Vec<Insert>,
     regions: Vec<MemoryRegion>,
     /// REGION_ALIAS names share the same MEMORY cursor.
-    aliases: Vec<(String, String)>,
+    aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
     phdrs: Vec<PhdrDecl>,
     discard_orphans: bool,
     sane_expr: bool,
@@ -442,7 +442,7 @@ impl Sections {
         spec_flags: Vec<(bool, SortKind, FileSort)>,
         inserts: Vec<Insert>,
         regions: Vec<MemoryRegion>,
-        aliases: Vec<(String, String)>,
+        aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
         let bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
@@ -922,24 +922,24 @@ impl Sections {
         allocatable: bool,
         executable: bool,
         initialized: bool,
-    ) -> Option<&str> {
+    ) -> Option<&[u8]> {
         self.regions.iter().find_map(|region| {
             region
                 .attributes
                 .filter(|attributes| {
                     attributes.matches(writable, allocatable, executable, initialized)
                 })
-                .map(|_| region.name.as_str())
+                .map(|_| region.name.as_bytes())
         })
     }
 
     /// The region a name refers to, following `REGION_ALIAS`.
-    pub fn region_of<'a>(&'a self, name: &'a str) -> &'a str {
+    pub fn region_of<'a>(&'a self, name: &'a [u8]) -> &'a [u8] {
         let mut name = name;
         // Aliases of aliases are legal; the chain is a handful long at most.
         for _ in 0..8 {
-            match self.aliases.iter().find(|(a, _)| a == name) {
-                Some((_, target)) => name = target,
+            match self.aliases.iter().find(|(a, _)| a.as_bytes() == name) {
+                Some((_, target)) => name = target.as_bytes(),
                 None => break,
             }
         }

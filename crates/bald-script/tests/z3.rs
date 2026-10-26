@@ -11,7 +11,7 @@ fn region_alias_chains_resolve_to_the_original_region() {
     .unwrap();
     let sections = script.sections.unwrap();
     for name in ["first", "second", "third"] {
-        assert_eq!(sections.region_of(name), "ram");
+        assert_eq!(sections.region_of(name.as_bytes()), b"ram");
     }
     assert!(parse("REGION_ALIAS(\"a\", b) REGION_ALIAS(\"b\", a) SECTIONS {}").is_err());
 }
@@ -47,7 +47,7 @@ fn redeclaration_through_long_region_alias_chains_updates_the_original() {
         assert_eq!(sections.regions()[0].name, "ram");
         assert_eq!(sections.regions()[0].origin, Expr::Num(0x2000));
         assert_eq!(sections.regions()[0].length, Expr::Num(0x3000));
-        assert_eq!(sections.region_of(&target), "ram");
+        assert_eq!(sections.region_of(target.as_bytes()), b"ram");
         assert_eq!(script.warnings.len(), 1);
     }
 }
