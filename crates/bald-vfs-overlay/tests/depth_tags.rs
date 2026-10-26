@@ -118,10 +118,18 @@ fn partial_flow_roots_keep_only_published_prefix_and_settings() {
     let bad = "{type: file, name: !<foo1> bad.obj, external-contents: absent.obj}";
     let after = "{type: file, name: after.obj, external-contents: absent.obj}";
     for text in [
-        format!("version: 0\nroots: [{good}, {bad}, {after}]\ncase-sensitive: false"),
-        format!("version: 0\nroots: [\n{good},\n{bad},\n{after}\n]\ncase-sensitive: false"),
-        format!("{{version: 0, roots: [{good}, {bad}, {after}], case-sensitive: false}}"),
-        format!("version: 0\nroots:\n - {good}\n - {bad}\n - {after}\ncase-sensitive: false"),
+        format!(
+            "version: 0\ncase-sensitive: true\nroots: [{good}, {bad}, {after}]\ncase-sensitive: false"
+        ),
+        format!(
+            "version: 0\ncase-sensitive: true\nroots: [\n{good},\n{bad},\n{after}\n]\ncase-sensitive: false"
+        ),
+        format!(
+            "{{version: 0, case-sensitive: true, roots: [{good}, {bad}, {after}], case-sensitive: false}}"
+        ),
+        format!(
+            "version: 0\ncase-sensitive: true\nroots:\n - {good}\n - {bad}\n - {after}\ncase-sensitive: false"
+        ),
     ] {
         let overlay = Overlay::parse(&text, Path::new("overlay.yaml")).unwrap();
         assert_eq!(

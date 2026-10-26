@@ -70,7 +70,7 @@ def main():
             variants.append(('partial-flow-list-newlines', truncated.replace('roots: [', 'roots: [\n').replace(', {', ',\n{'), root / 'virtual.obj', True))
             variants.append(('partial-block-list', 'version: 0\nroots:\n - ' + json.dumps(mapping) + '\n - ' + unused + '\n - ' + json.dumps(after), root / 'virtual.obj', True))
             variants.append(('partial-missing-earlier-version', truncated.replace('version: 0\n', '') + '\nversion: 0', root / 'virtual.obj', False))
-            variants.append(('partial-ignores-later-setting', truncated + '\ncase-sensitive: false', root / 'VIRTUAL.OBJ', False))
+            variants.append(('partial-ignores-later-setting', 'case-sensitive: true\n' + truncated + '\ncase-sensitive: false', root / 'VIRTUAL.OBJ', False))
             variants.append(('partial-preserves-earlier-setting', 'case-sensitive: false\n' + truncated, root / 'VIRTUAL.OBJ', True))
             variants.append(('partial-empty-first-root', 'version: 0\nroots: [' + unused + ', ' + json.dumps(mapping) + ']', root / 'virtual.obj', False))
             archive = root / (arch + '.lib')
