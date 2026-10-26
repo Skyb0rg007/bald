@@ -164,7 +164,14 @@ impl Env for Phase<'_> {
                 "bald: warning: memory region `{}` not declared",
                 String::from_utf8_lossy(name)
             );
-            Some((0, u64::MAX))
+            Some((
+                0,
+                if self.elf_header_size == 52 {
+                    u64::from(u32::MAX)
+                } else {
+                    u64::MAX
+                },
+            ))
         })
     }
     fn headers_size(&self) -> u64 {
@@ -280,6 +287,11 @@ mod tests {
         assert_eq!(value("ORIGIN(missing)", false, true).unwrap(), 0);
         assert_eq!(value("LENGTH(missing)", false, false).unwrap(), u64::MAX);
         assert!(value("ORIGIN(missing)", true, true).is_err());
+        let length = bald_script_parse::parse_expression("LENGTH(missing)").unwrap();
+        assert_eq!(
+            evaluate(&length, &Inputs(false), false, 52, None).unwrap(),
+            u64::from(u32::MAX)
+        );
     }
     #[test]
     fn lld_flags_region_fields_use_early_values_independently() {

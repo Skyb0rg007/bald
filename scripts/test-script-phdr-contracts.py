@@ -59,12 +59,23 @@ def decode(path):
     strings = data[names[4]:names[4] + names[5]]
     text = next(h for h in sections if strings[h[0]:].split(b'\0', 1)[0] == b'.text')
     loads = []
+    raw_load_hashes = []
+    # Section-table location/count/index are non-allocated metadata choices.
+    # Preserve raw hashes separately; PHDR fields and all code/data stay exact.
+    ignored_header_bytes = [(40, 48), (60, 64)] if elf64 else [(32, 36), (48, 52)]
     for header in headers:
         if header['type'] != 1:
             continue
         payload = data[header['offset']:header['offset'] + header['filesz']]
         assert len(payload) == header['filesz'], header
-        loads.append({'header': header, 'file_bytes_sha256': hashlib.sha256(payload).hexdigest(),
+        raw_load_hashes.append(hashlib.sha256(payload).hexdigest())
+        overlaps = any(max(start, header['offset']) < min(end, header['offset'] + header['filesz'])
+                       for start, end in ignored_header_bytes)
+        compared_payload = bytearray(payload) if overlaps else payload
+        for start, end in ignored_header_bytes:
+            for position in range(max(start, header['offset']), min(end, header['offset'] + header['filesz'])):
+                compared_payload[position - header['offset']] = 0
+        loads.append({'header': header, 'file_bytes_sha256': hashlib.sha256(compared_payload).hexdigest(),
                       'all_zero': not any(payload)})
     mapped = next((h for h in reversed(headers) if h['type'] == 1 and h['vaddr'] <= entry < h['vaddr'] + h['filesz']), None)
     entry_bytes = None
@@ -73,7 +84,7 @@ def decode(path):
         entry_bytes = data[at:at + 12].hex()
     return {'class': data[4], 'type_machine': list(struct.unpack_from('<HH', data, 16)),
             'entry': entry, 'ehsize': ehsize, 'phentsize': phsize, 'phnum': phnum,
-            'headers': headers, 'loads': loads, 'entry_bytes': entry_bytes,
+            'headers': headers, 'loads': loads, 'raw_load_hashes': raw_load_hashes, 'entry_bytes': entry_bytes,
             'text_addr': text[3], 'text_bytes': data[text[4]:text[4] + text[5]].hex()}
 
 
@@ -240,6 +251,12 @@ def execute(linker, image, script, obj, bits, cache=True, route="direct", fronte
     return record
 
 
+def comparable_elf(elf):
+    if elf is None:
+        return None
+    return {key: value for key, value in elf.items() if key != 'raw_load_hashes'}
+
+
 def comparison(reference, candidate):
     if reference['status'] is None or candidate['status'] is None:
         return False
@@ -250,7 +267,7 @@ def comparison(reference, candidate):
     if reference['status'] != 0:
         return not reference['output_exists'] and (not candidate['output_exists'] or candidate.get('stale_preserved', False))
     return (reference.get('input_code_matches') and candidate.get('input_code_matches') and
-            reference.get('elf') == candidate.get('elf') and
+            comparable_elf(reference.get('elf')) == comparable_elf(candidate.get('elf')) and
             reference.get('native', {}).get('status') is not None and
             reference.get('native', {}).get('status') == candidate.get('native', {}).get('status'))
 
