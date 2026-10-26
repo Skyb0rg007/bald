@@ -66,7 +66,6 @@ pub fn read_remap_file(
 ) -> Result<()> {
     bald_args_script_files::read_remap_file(aux_files, root, path, rules, aux_hash)
 }
-
 pub struct LinkerScriptState<'a, 'arg> {
     pub pages: (Option<u64>, Option<u64>),
     pub default_max_page_size: u64,
@@ -100,7 +99,6 @@ pub struct LinkerScriptState<'a, 'arg> {
     /// Warnings the scripts raised, reported once the command line is read.
     pub warnings: &'a mut Vec<String>,
 }
-
 /// Positional input flags in effect where the script appeared.
 #[derive(Clone, Copy)]
 pub struct ScriptInputMode {
@@ -115,7 +113,6 @@ pub struct ScriptInputMode {
     /// as in lld.
     pub lazy: bool,
 }
-
 /// Read a `-T` linker script and apply all of it: the SECTIONS command and
 /// ENTRY/SEARCH_DIR here, its INPUT/GROUP entries into the input list at the
 /// position the option appeared.
@@ -139,13 +136,10 @@ pub fn apply_linker_script(
             lazy: mode.lazy,
             group: mode.group,
         }),
-        ScriptInputs::Entries(entries) => {
-            push_script_inputs(entries, path, state.inputs, state.root, mode)
-        }
+        ScriptInputs::Entries(entries) => push_script_inputs(entries, path, &mut state, mode),
     }
     Ok(())
 }
-
 /// What a `-T` script asks of the input list.
 enum ScriptInputs {
     None,
@@ -153,7 +147,6 @@ enum ScriptInputs {
     /// Files from a script whose non-input directives were already applied.
     Entries(Vec<bald_script_types::ScriptInput>),
 }
-
 /// Read `-T`, applying its layout, entry and search-path directives.
 fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Result<ScriptInputs> {
     let root = state.root;
@@ -164,21 +157,18 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         .with_context(|| format!("cannot read linker script {path}"))?;
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     let text = bytes;
-    let dir = Path::new(path)
-        .parent()
-        .unwrap_or(Path::new("."))
-        .to_path_buf();
     let dirs = state.lib_dirs.clone();
     // Replay earlier INCLUDEs in source order when joining INSERT scripts.
     let replay = std::cell::RefCell::new(Vec::<Vec<u8>>::new().into_iter());
     let texts = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
-    let included_files = std::cell::RefCell::new(Vec::<PathBuf>::new());
+    let included_files =
+        std::cell::RefCell::new(std::collections::BTreeMap::<PathBuf, PathBuf>::new());
     let include_hash = std::cell::Cell::new(*state.aux_hash);
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         if let Some(text) = replay.borrow_mut().next() {
             return Ok(text);
         }
-        let direct = dir.join(name);
+        let direct = name.to_path_buf();
         let found = if chroot(root, &direct).exists() {
             direct
         } else {
@@ -187,7 +177,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 .find(|p| chroot(root, p).exists())
                 .unwrap_or_else(|| PathBuf::from(name))
         };
-        included_files.borrow_mut().push(found.clone());
+        included_files
+            .borrow_mut()
+            .insert(name.to_path_buf(), found.clone());
         let bytes = std::fs::read(chroot(root, &found))
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
@@ -217,7 +209,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
-    state.aux_files.extend(included_files.take());
+    state
+        .aux_files
+        .extend(included_files.borrow().values().cloned());
     *state.aux_hash = include_hash.get();
     let inserting = |sections: &bald_script_sections::Sections| {
         sections
@@ -304,10 +298,20 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     Ok(match (has_sections, script.inputs.is_empty()) {
         (_, true) => ScriptInputs::None,
         (false, false) => ScriptInputs::WholeScript,
-        (true, false) => ScriptInputs::Entries(script.inputs),
+        (true, false) => {
+            for input in &mut script.inputs {
+                input.include = Some(
+                    input
+                        .include
+                        .as_ref()
+                        .and_then(|name| included_files.borrow().get(name).cloned())
+                        .unwrap_or_else(|| PathBuf::from(path)),
+                );
+            }
+            ScriptInputs::Entries(script.inputs)
+        }
     })
 }
-
 /// Move each INSERT's commands into the SECTIONS of the script after
 /// them, which `sections` holds from the last INSERT on, as GNU ld does.
 fn splice_inserts(sections: &mut Sections) -> Result<()> {
@@ -325,7 +329,6 @@ fn splice_inserts(sections: &mut Sections) -> Result<()> {
     sections.replace_commands(base);
     Ok(())
 }
-
 /// Where GNU ld puts an INSERT's commands: after the named description, or
 /// after the one before it for BEFORE; past the symbol assignments there,
 /// but ahead of a `.` assignment, which positions what follows it.
@@ -360,15 +363,12 @@ fn insert_position(commands: &[Command], insert: &bald_script_decls::Insert) -> 
     }
     Ok(commands.len())
 }
-
 fn push_script_inputs<'arg>(
     entries: Vec<bald_script_types::ScriptInput>,
     script_path: &str,
-    inputs: &mut Vec<Input<'arg>>,
-    root: Option<&Path>,
+    state: &mut LinkerScriptState<'_, 'arg>,
     mode: ScriptInputMode,
 ) {
-    let dir = Path::new(script_path).parent().unwrap_or(Path::new("."));
     let groups = entries.iter().map(|e| e.group).max().unwrap_or(0);
     let base = if groups != 0 && mode.group == 0 {
         bald_args_common::fresh_groups(groups)
@@ -380,19 +380,20 @@ fn push_script_inputs<'arg>(
         let kind = match e.path.to_str().and_then(|path| path.strip_prefix("-l")) {
             Some(lib) => InputKind::Lib(lib.to_string()),
             None => {
-                let local = dir.join(&e.path);
-                let path = if chroot(root, &local).exists() {
-                    local
-                } else {
-                    e.path
-                };
+                let path = bald_args_script_files::script_input_path(
+                    state.root,
+                    e.include.as_deref().unwrap_or(Path::new(script_path)),
+                    e.path,
+                    state.lib_dirs,
+                    state.lld,
+                );
                 match path.into_os_string().into_string() {
                     Ok(path) => InputKind::File(path.into()),
                     Err(path) => InputKind::NativeFile(path.into()),
                 }
             }
         };
-        inputs.push(Input {
+        state.inputs.push(Input {
             kind,
             direct: false,
             script_applied: false,

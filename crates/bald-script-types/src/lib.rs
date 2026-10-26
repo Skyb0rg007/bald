@@ -4,6 +4,8 @@ use bald_script_sections::Sections;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptInput {
     pub path: std::path::PathBuf,
+    /// The INCLUDE containing this entry; None means the outer script.
+    pub include: Option<std::path::PathBuf>,
     pub as_needed: bool,
     /// Which of the script's `GROUP`s lists it (from one); zero for `INPUT`.
     pub group: u32,

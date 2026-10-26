@@ -74,3 +74,27 @@ pub fn read_remap_file(
     }
     Ok(())
 }
+
+/// INPUT opening names: GNU uses cwd/-L, LLD first tries its containing script.
+pub fn script_input_path(
+    root: Option<&Path>,
+    script: &Path,
+    input: PathBuf,
+    dirs: &[PathBuf],
+    lld: bool,
+) -> PathBuf {
+    let exists = |path: &Path| bald_chroot::resolve(root, path).is_file();
+    if input.is_absolute() {
+        return input;
+    }
+    if lld {
+        let local = script.parent().unwrap_or(Path::new("")).join(&input);
+        if exists(&local) {
+            return local;
+        }
+    }
+    std::iter::once(input.clone())
+        .chain(dirs.iter().map(|dir| dir.join(&input)))
+        .find(|path| exists(path))
+        .unwrap_or(input)
+}

@@ -648,16 +648,22 @@ fn expand_input_script<'link>(
     let input_parent =
         if !input.script_applied && !context.input.lld() && parent.as_os_str().is_empty() {
             Path::new(".")
+        } else if input.script_applied && !context.input.lld() {
+            Path::new("")
         } else {
             parent
         };
-    // `INCLUDE "file"`: next to the script, then in the -L directories, as
-    // a `-T` script's; the file read is an input of the relink cache.
+    let included = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    // INCLUDE searches cwd then -L; its actual opening path supplies LLD's
+    // INPUT base and is an input of the relink cache.
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
-        let found = std::iter::once(parent.join(name))
+        let found = std::iter::once(name.to_path_buf())
             .chain(context.libraries.dirs().iter().map(|dir| dir.join(name)))
             .find_map(|candidate| probe(context.input, candidate).ok())
             .unwrap_or_else(|| PathBuf::from(name));
+        included
+            .borrow_mut()
+            .insert(name.to_path_buf(), found.clone());
         let text = mmap_input(context.input, &found)
             .map(|data| data.to_vec())
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
@@ -760,7 +766,14 @@ fn expand_input_script<'link>(
             let resolved = if direct.is_absolute() {
                 probe(context.input, direct).unwrap_or_else(|path| path)
             } else {
-                let parent = if registered.get(index) == Some(&true) {
+                let included = entry
+                    .include
+                    .as_ref()
+                    .filter(|_| context.input.lld())
+                    .and_then(|name| included.borrow().get(name).cloned());
+                let parent = if let Some(included) = &included {
+                    included.parent().unwrap_or(Path::new(""))
+                } else if registered.get(index) == Some(&true) {
                     Path::new("")
                 } else {
                     input_parent

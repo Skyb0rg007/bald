@@ -28,7 +28,13 @@ fn script_input_kinds_keep_utf8_on_the_existing_route() {
             .concat();
             std::fs::write(&include, body).unwrap();
             std::fs::write(&top, b"INCLUDE \"include\xff.ld\"").unwrap();
-            let options = ["-T", top.to_str().unwrap(), "entry.o"];
+            let options = [
+                "-L",
+                dir.to_str().unwrap(),
+                "-T",
+                top.to_str().unwrap(),
+                "entry.o",
+            ];
             let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
                 options.into_iter(),

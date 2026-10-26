@@ -182,6 +182,7 @@ impl<'a> TopParser for Parser<'a> {
             .into());
         }
         let text = load(path)?;
+        let first = acc.script.inputs.len();
         self.st.include_depth += 1;
         let mut sub = Parser {
             src: &text,
@@ -201,6 +202,11 @@ impl<'a> TopParser for Parser<'a> {
                     .at_if_missing(sub.pos)
                     .context(format_args!("in {}", path.display()))
             });
+        for input in &mut acc.script.inputs[first..] {
+            if input.include.is_none() {
+                input.include = Some(path.to_path_buf());
+            }
+        }
         self.st.include_depth -= 1;
         result
     }
@@ -277,6 +283,7 @@ impl<'a> TopParser for Parser<'a> {
             self.st.unsupported_target_used |= self.st.unsupported_target;
             out.push(ScriptInput {
                 path: w,
+                include: None,
                 as_needed,
                 group: 0,
                 binary: self.st.binary_inputs,

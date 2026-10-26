@@ -881,18 +881,21 @@ mod tests {
             [
                 ScriptInput {
                     path: "libc.a".into(),
+                    include: None,
                     as_needed: false,
                     group: 1,
                     binary: false,
                 },
                 ScriptInput {
                     path: "libm.so".into(),
+                    include: None,
                     as_needed: true,
                     group: 1,
                     binary: false,
                 },
                 ScriptInput {
                     path: "crt0.o".into(),
+                    include: None,
                     as_needed: false,
                     group: 0,
                     binary: false,
