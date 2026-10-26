@@ -158,7 +158,7 @@ pub fn record<'link>(
     use bald_script_expr::{SectionRef, eval::SymbolSection};
     let mut owners = rustc_hash::FxHashMap::default();
     let early = match (input.lld, input.script, input.symbols) {
-        (true, Some(script), Some(symbols)) => {
+        (true, Some(script), Some(symbols)) if !symbols.values.is_empty() => {
             Some(early::sections(script, symbols, &input, resolution)?)
         }
         _ => None,
