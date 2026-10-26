@@ -163,6 +163,12 @@ pub struct ForeignChanges {
     pub files: Vec<ChangedInput>,
 }
 
+/// A format-specific early refusal before hashing a resized candidate.
+/// Returning true only permits the normal proof; it never accepts a patch.
+pub trait ResizeProof: Sync {
+    fn permits(&self, path: &str, data: &[u8]) -> bool;
+}
+
 /// An input whose bytes changed since the cached link.
 pub struct ChangedInput {
     /// Where the input is now.

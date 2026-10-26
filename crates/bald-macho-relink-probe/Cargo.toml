@@ -1,0 +1,25 @@
+[package]
+name = "bald-macho-relink-probe"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-ar = { path = "../bald-ar" }
+bald-args-common = { path = "../bald-args-common" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
+
+bald-output-retain = { path = "../bald-output-retain" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+bald-macho-types = { path = "../bald-macho-types" }

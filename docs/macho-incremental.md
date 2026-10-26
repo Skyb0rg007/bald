@@ -36,6 +36,12 @@ Without `--incremental`, a relink can still patch edits that keep every
 section's size, symbols and relocations (see `bald-macho-patch`): those
 copy new bytes in place and are byte-identical to a full link.
 
+For ordinary links, a bounded preflight can refuse a resized archive before
+hashing its contents when a selected member's known structure changed. It is
+limited to small snapshots and a few large members. Unselected members, unknown
+geometry, and member transformations retain the authoritative normal proof;
+this preflight never accepts a patch or vetoes incremental growth.
+
 Large byte-only edits with `--incremental` first try the same read-only proof.
 When names, section shapes, symbols, relocation windows and loading metadata
 remain unchanged, only affected output pages and signature hashes are written.
