@@ -30,10 +30,11 @@ def main():
     layout = 'ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) *(COMMON) } }\n'
 
     def case(family, mode, route, name, definitions, *, flags=(), object_definition='', storage='.long 7', bss='.space 8', references=True):
+        marker = f'obj: {storage}' if storage else '.set obj, 0x7654'
         target = name if references else 'alias'
         wanted = [name, 'alias', 'obj'] if references else ['alias', 'obj']
         path = gate.directory(f'{family}-{mode}-{route}-{name}-' + '-'.join(str(f).replace('/', '_') for f in flags),
-                              f'.text\n.globl _start\n_start: {exit_code}\n{pointer}{target},alias\n.data\n.globl obj\nobj: {storage}\n.bss\n{bss}\n.data\n{object_definition}\n'.encode())
+                              f'.text\n.globl _start\n_start: {exit_code}\n{pointer}{target},alias\n.data\n.globl obj\n{marker}\n.bss\n{bss}\n.data\n{object_definition}\n'.encode())
         if args.elf32:
             positional.module.checked([gate.assembler, '-m32', '-c', path / 'input.s', '-o', path / 'input.o'])
         for edit, definition in enumerate(definitions):
@@ -89,6 +90,12 @@ def main():
                 if route == 'positional' and not args.partial_provide_audit:
                     definitions = [f'{name} = {value}; alias = {value};' for value in ['0x1234', '0x5678']]
                 case('conditional-partial', mode, route, name, definitions, flags=['-r'])
+    for name in names:
+        case('conditional-shared-history', 'gnu', 'positional', name,
+             [f'PROVIDE({name} = 0x1234); alias = {name};',
+              f'alias = {name}; PROVIDE({name} = 0x5678);',
+              f'{name} = 0x9abc; PROVIDE({name} = 0x1234); alias = {name};',
+              f'PROVIDE({name} = 0x1234); alias = {name};'], flags=['-shared', '-Bsymbolic'])
     for mode in ['gnu', 'lld']:
         for route in ['positional', 'direct', 'include']:
             for name in names:

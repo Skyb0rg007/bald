@@ -11,7 +11,7 @@ pub fn initial(
     let mut values = FxHashMap::default();
     let mut sections = FxHashMap::default();
     let script = inputs.layout.sections;
-    if let Some(cursor) = cursor.filter(|_| script.default_overrides(b"_end")) {
+    if let Some(cursor) = cursor {
         let value_refs = script.value_refs();
         let demanded = |name: &[u8]| {
             value_refs.contains(&name)
@@ -21,17 +21,18 @@ pub fn initial(
         };
         let assigned = script
             .effective_assignments()
-            .filter(|a| {
-                script.default_overrides(&a.name) || inputs.layout.provided_symbols.contains(&a.id)
-            })
+            .filter(|a| inputs.layout.provided_symbols.contains(&a.id))
             .map(|a| a.name.as_bytes());
         for name in script.symbol_refs().into_iter().chain(assigned) {
             let Some(binding) = cursor.binding(name, true) else {
                 continue;
             };
+            if !demanded(name) {
+                continue;
+            }
             if !script.default_overrides(name)
-                && (!demanded(name)
-                    || explicit(script, name)
+                && (explicit(script, name)
+                    || user_provided(script, name)
                     || inputs
                         .layout
                         .object_symbols
@@ -51,13 +52,30 @@ pub(crate) fn explicit(script: &Sections, name: &[u8]) -> bool {
         .effective_assignments()
         .any(|a| a.name.as_bytes() == name && !a.provide)
 }
+/// A reference preceding PROVIDE activates that user definition before the
+/// default script's conditional definition can establish its initial binding.
+pub(crate) fn user_provided(script: &Sections, name: &[u8]) -> bool {
+    let mut referenced = false;
+    for assignment in script.effective_assignments() {
+        if assignment.name.as_bytes() == name && assignment.provide {
+            return referenced;
+        }
+        if !assignment.provide {
+            let mut refs = Vec::new();
+            assignment.expr.value_refs(&mut refs);
+            referenced |= refs.contains(&name);
+        }
+    }
+    false
+}
 impl DefaultCursor {
     /// PROVIDE cannot replace a default definition or a strong input/user one.
     /// The separate initial and final bindings keep earlier aliases observable.
     pub fn provided(&self, assignment: &Assign, script: &Sections) -> bool {
         assignment.provide
-            && script.default_overrides(b"_end")
             && self.binding(&assignment.name, true).is_some()
+            && (script.default_overrides(&assignment.name)
+                || !user_provided(script, &assignment.name))
     }
     pub(crate) fn binding(&self, name: &[u8], early: bool) -> Option<Binding> {
         Some(match name {

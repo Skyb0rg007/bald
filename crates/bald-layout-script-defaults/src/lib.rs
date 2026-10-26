@@ -307,7 +307,7 @@ pub fn apply(
     (arch, page, separate_code): (bald_elf_types::Arch, u64, bool),
     pass: &mut PassResult,
 ) {
-    if !script.default_overrides(b"_end") {
+    if !script.default_precedes || script.lld {
         return;
     }
     let cursor = cursor(outputs, order, (arch, page, separate_code));
@@ -321,7 +321,9 @@ pub fn apply(
         b"etext",
         b"__etext",
     ] {
-        if !script.default_overrides(name) && provide::explicit(script, name) {
+        if !script.default_overrides(name)
+            && (provide::explicit(script, name) || provide::user_provided(script, name))
+        {
             continue;
         }
         if let Some(slot) = pass.symbols.get_mut(name) {
