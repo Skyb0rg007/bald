@@ -15,13 +15,22 @@ struct Record {
 pub struct Proof<'ctx, 'a> {
     context: &'ctx bald_icf_candidates::CandidateContext<'a>,
     count: usize,
+    fingerprinted: bool,
 }
 impl<'ctx, 'a> Proof<'ctx, 'a> {
-    pub fn new(context: &'ctx bald_icf_candidates::CandidateContext<'a>, count: usize) -> Self {
-        Self { context, count }
+    pub fn new(
+        context: &'ctx bald_icf_candidates::CandidateContext<'a>,
+        count: usize,
+        fingerprinted: bool,
+    ) -> Self {
+        Self {
+            context,
+            count,
+            fingerprinted,
+        }
     }
     pub fn key(&self, section: InputSectionId) -> Option<[u8; 16]> {
-        proof::key(self.context, section)
+        proof::key(self.context, section, self.fingerprinted)
     }
     pub fn load(
         &self,

@@ -74,10 +74,11 @@ fn repeated(hashes: &[u64]) -> Vec<bool> {
 /// Preserve order while pruning uniquely fingerprinted, nontrivial sections.
 /// Tiny sections remain on the original path: they are cheap to analyze and
 /// common short instruction sequences are especially likely to repeat.
-pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch) {
+/// Return fingerprints in surviving order, or empty when the filter is off.
+pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch) -> Vec<u64> {
     let count: usize = per_file.iter().map(Vec::len).sum();
     if count < 65_536 {
-        return;
+        return Vec::new();
     }
     let mut starts = Vec::with_capacity(per_file.len());
     let mut total = 0;
@@ -99,7 +100,7 @@ pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch
             })
             .collect(),
     );
-    let hashes: Vec<_> = sections
+    let mut hashes: Vec<_> = sections
         .par_iter()
         .map(|section| {
             let object = files[section.file().index()];
@@ -127,6 +128,15 @@ pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch
                 keep
             });
         });
+    // Compact in the same file/section order as the retained candidate list.
+    // Zero remains an unpriced entry and takes the original hashing path.
+    let mut position = 0;
+    hashes.retain(|_| {
+        let retained = keep[position];
+        position += 1;
+        retained
+    });
+    hashes
 }
 
 #[cfg(test)]

@@ -115,19 +115,25 @@ pub fn compute(
         fde_indexes: &fde_indexes,
         lsda_indexes: &locations.lsda_indexes,
     };
-    let proof = policy
-        .reuse
-        .map(|_| bald_icf_reuse::Proof::new(&context, locations.order.len()));
+    let proof = policy.reuse.map(|_| {
+        bald_icf_reuse::Proof::new(
+            &context,
+            locations.order.len(),
+            !locations.fingerprints.is_empty(),
+        )
+    });
     let candidates: Vec<Option<Cand>> = locations
         .order
         .par_iter()
-        .map(|&section| {
+        .enumerate()
+        .map(|(index, &section)| {
             if let Some((session, proof)) = policy.reuse.zip(proof.as_ref())
                 && let Some(candidate) = proof.load(session, section, files)
             {
                 return candidate;
             }
-            let candidate = build_candidate(&context, section);
+            let fingerprint = locations.fingerprints.get(index).copied().unwrap_or(0);
+            let candidate = build_candidate(&context, section, fingerprint);
             if let Some((session, proof)) = policy.reuse.zip(proof.as_ref()) {
                 proof.record(session, section, candidate.as_ref());
             }

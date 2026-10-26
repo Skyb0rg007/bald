@@ -6,9 +6,14 @@ use bald_input_types::{InputSectionId, SectionId};
 use bald_relink_reuse::Key;
 use std::collections::BTreeSet;
 
-pub fn key(context: &CandidateContext<'_>, section: InputSectionId) -> Option<[u8; 16]> {
+pub fn key(
+    context: &CandidateContext<'_>,
+    section: InputSectionId,
+    fingerprinted: bool,
+) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.bytes(b"icf-candidate-inputs-v7");
+    key.bytes(b"icf-candidate-inputs-v8");
+    key.word(u64::from(fingerprinted));
     key.word(context.relocations.arch as u64);
     key.word(section.file().get() as u64);
     key.word(section.section().get() as u64);

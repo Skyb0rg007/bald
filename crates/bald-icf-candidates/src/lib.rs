@@ -186,6 +186,8 @@ pub type LsdaIndex<'link> = (FxHashMap<&'link [u8], SectionId>, bool);
 pub struct CandidateLocations<'link> {
     pub ids: CandidateIds,
     pub order: Vec<InputSectionId>,
+    /// Prefilter fingerprints in retained order, or empty when unpriced.
+    pub fingerprints: Vec<u64>,
     /// Per file: its exception tables (see `LsdaIndex`).
     pub lsda_indexes: Vec<LsdaIndex<'link>>,
     /// Per file: its `.eh_frame` sections, for `fde_index`.
@@ -296,7 +298,7 @@ pub fn collect_candidates<'link>(
         lsda_indexes.push(scan.lsda);
         eh_frames.push(scan.eh_frames);
     }
-    bald_icf_prefilter::retain(files, &mut per_file, arch);
+    let fingerprints = bald_icf_prefilter::retain(files, &mut per_file, arch);
     // Number candidates in file order; fill each file's dense slots in parallel.
     let mut starts = Vec::with_capacity(files.len());
     let mut first_ids = Vec::with_capacity(files.len());
@@ -338,6 +340,7 @@ pub fn collect_candidates<'link>(
     CandidateLocations {
         ids: CandidateIds { starts, ids },
         order,
+        fingerprints,
         lsda_indexes,
         eh_frames,
     }
@@ -623,25 +626,58 @@ fn hash_relocation_stream(
     file: FileId,
     obj: &ObjectFile,
     section: SectionId,
+    fingerprint: u64,
+    seed: &mut u64,
+    targets: &mut TargetBuilder<'_>,
+) -> Option<()> {
+    if fingerprint == 0 {
+        hash_stream::<false>(context, file, obj, section, fingerprint, seed, targets)
+    } else {
+        hash_stream::<true>(context, file, obj, section, fingerprint, seed, targets)
+    }
+}
+
+fn hash_stream<const PRICED: bool>(
+    context: &RelocationContext<'_>,
+    file: FileId,
+    obj: &ObjectFile,
+    section: SectionId,
+    fingerprint: u64,
     seed: &mut u64,
     targets: &mut TargetBuilder<'_>,
 ) -> Option<()> {
     let bytes = obj.section_bytes(section.index()).ok()?;
     let relas = obj.relas_for(section.index()).ok()?;
-    *seed = h(*seed, bytes.len() as u64);
+    // The fingerprint covers length, unchanged bytes, offsets and types.
+    // Preserved instruction bits and exact relocation targets still join
+    // the seed below; equality/refinement remain authoritative.
+    *seed = h(
+        *seed,
+        if PRICED {
+            fingerprint
+        } else {
+            bytes.len() as u64
+        },
+    );
     let mut position = 0usize;
     targets.reserve(relas.len());
     for rela in relas {
         let offset = rela.r_offset as usize;
         let end = offset.min(bytes.len());
-        hash_bytes(seed, &bytes[position.min(end)..end]);
+        if !PRICED {
+            hash_bytes(seed, &bytes[position.min(end)..end]);
+            position = position.max(offset + field(context.arch, rela.rtype()).0);
+        }
         *seed = h(*seed, preserved(context.arch, rela.rtype(), bytes, offset));
-        position = position.max(offset + field(context.arch, rela.rtype()).0);
-        *seed = h(*seed, rela.r_offset);
-        *seed = h(*seed, rela.rtype() as u64);
+        if !PRICED {
+            *seed = h(*seed, rela.r_offset);
+            *seed = h(*seed, rela.rtype() as u64);
+        }
         targets.push(relocation_target(context, file, obj, section, &rela)?);
     }
-    hash_bytes(seed, &bytes[position.min(bytes.len())..]);
+    if !PRICED {
+        hash_bytes(seed, &bytes[position.min(bytes.len())..]);
+    }
     Some(())
 }
 
@@ -766,7 +802,11 @@ fn hash_cfi(
     Some(lsda)
 }
 
-pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) -> Option<Cand> {
+pub fn build_candidate(
+    context: &CandidateContext<'_>,
+    section: InputSectionId,
+    fingerprint: u64,
+) -> Option<Cand> {
     let relocations = &context.relocations;
     let file = section.file();
     let input = section.section();
@@ -789,7 +829,15 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
         obj.relocation_count(input.index()),
         relocations.target_context,
     );
-    hash_relocation_stream(relocations, file, obj, input, &mut seed, &mut targets)?;
+    hash_relocation_stream(
+        relocations,
+        file,
+        obj,
+        input,
+        fingerprint,
+        &mut seed,
+        &mut targets,
+    )?;
     let find_lsda = !lsdas.is_empty() || *has_bare_lsda;
     let lsda = hash_cfi(
         relocations,
@@ -801,7 +849,7 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
         &mut targets,
     )?;
     if let Some(lsda) = lsda {
-        hash_relocation_stream(relocations, file, obj, lsda, &mut seed, &mut targets)?;
+        hash_relocation_stream(relocations, file, obj, lsda, 0, &mut seed, &mut targets)?;
     }
     // Bucket by static relocation identities too, so many equal instruction
     // streams calling distinct external symbols do not require pairwise scans.
