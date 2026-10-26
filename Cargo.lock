@@ -1640,6 +1640,7 @@ dependencies = [
  "bald-layout-dyn-common",
  "bald-layout-options",
  "bald-script-early",
+ "bald-script-targets",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -11648,6 +11649,7 @@ dependencies = [
  "bald-script-operators",
  "bald-script-parse-expr",
  "bald-script-parse-state",
+ "bald-script-targets",
 ]
 
 [[package]]
@@ -11773,6 +11775,13 @@ dependencies = [
  "bald-script-operators",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-targets"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
 ]
 
 [[package]]

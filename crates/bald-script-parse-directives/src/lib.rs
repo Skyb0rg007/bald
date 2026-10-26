@@ -295,3 +295,21 @@ pub fn parse_extern(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     }
     Ok(())
 }
+
+/// LLD ignores OUTPUT_ARCH; GNU validates every name and keeps the last one.
+pub fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
+    parser.expect("(")?;
+    if parser.st.lld {
+        while !parser.eat(")") {
+            parser.section_name()?;
+        }
+    } else {
+        let name = parser.section_name()?;
+        parser.expect(")")?;
+        if bald_script_targets::architecture(&name).is_none() {
+            return Err(format!("OUTPUT_ARCH: cannot represent machine `{name}`").into());
+        }
+        acc.script.output_arch = Some(name);
+    }
+    Ok(())
+}

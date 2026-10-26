@@ -2,7 +2,7 @@ use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_operators::BinOp;
 use bald_script_parse_directives::{
-    parse_extern, parse_ld_feature, parse_output_format, parse_phdrs, parse_target,
+    parse_extern, parse_ld_feature, parse_output_arch, parse_output_format, parse_phdrs, parse_target,
 };
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result};
@@ -704,27 +704,6 @@ fn section_items(
         p.pos = save;
         p.section_body_commands(body)?;
     }
-}
-
-fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
-    parser.expect("(")?;
-    parser.skip_ws();
-    let start = parser.pos;
-    while parser.pos < parser.src.len() && parser.src[parser.pos] != b')' {
-        parser.pos += 1;
-    }
-    if parser.pos == parser.src.len() {
-        return Err("unterminated OUTPUT_ARCH".into());
-    }
-    let value = String::from_utf8_lossy(&parser.src[start..parser.pos])
-        .trim()
-        .to_string();
-    parser.expect(")")?;
-    if value.is_empty() {
-        return Err("OUTPUT_ARCH requires an architecture".into());
-    }
-    acc.script.target_constraints.push(value);
-    Ok(())
 }
 
 // NOCROSSREFS(.a .b): none of these output sections may reference another.

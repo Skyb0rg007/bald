@@ -9,6 +9,11 @@ pub fn apply(
     elf: &mut ElfArgs,
     script: &mut ImplicitScript,
 ) -> Result<()> {
+    if elf.linking.ld_lld {
+        elf.script
+            .script_targets
+            .append(&mut script.target_constraints);
+    }
     if let Some(output) = script.output.take()
         && elf.linking.ld_lld
         && !common.output_explicit
