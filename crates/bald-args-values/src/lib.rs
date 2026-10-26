@@ -352,7 +352,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
             if !v.is_power_of_two() {
                 bail!("-z common-page-size={v:#x}: must be a power of two");
             }
-            z.common_page_size = Some(v);
+            z.flags.common_page_size = Some(v);
         }
         // GNU ld and lld warn and go on; a newer compiler driver may pass
         // keywords this linker predates.

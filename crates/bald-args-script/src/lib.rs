@@ -253,6 +253,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         }
         *state.sections = None;
     }
+    let initial_output = script.take_initial_output(state.lld, !state.inputs.is_empty());
     let has_sections = script.sections.is_some();
     if let Some(new) = script.sections {
         if state.sections.is_some() {
@@ -269,7 +270,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.search_dirs.0.push(dir);
     }
     state.targets.extend(script.target_constraints);
-    if let Some(o) = script.take_initial_output(state.lld, !state.inputs.is_empty()) {
+    if let Some(o) = initial_output {
         state.output.get_or_insert(o);
     }
     state.externs.extend(script.externs);

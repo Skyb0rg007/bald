@@ -929,7 +929,6 @@ pub struct ZOptions {
     pub no_undefined: bool,
     pub allow_multiple_def: bool,
     pub max_page_size: Option<u64>,
-    pub common_page_size: Option<u64>,
     pub no_section_headers: bool,
     /// `-z relro`/`-z norelro` was given: `--section-order` turns RELRO
     /// off only when neither was.
@@ -951,7 +950,6 @@ impl Default for ZOptions {
             no_undefined: false,
             allow_multiple_def: false,
             max_page_size: None,
-            common_page_size: None,
             no_section_headers: false,
             relro_explicit: false,
             keep_text_section_prefix: false,

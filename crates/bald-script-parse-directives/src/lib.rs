@@ -74,13 +74,13 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
                 Expr::Sym(name) => phdr_type(&name)
                     .ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?,
                 mut expression => {
-                    phdr_constant(&mut expression)?;
+                    phdr_constant(&mut expression, parser.st.pages)?;
                     bald_script_expr::eval(
                         &expression,
                         &ConstEnv {
                             lld: false,
-                            max_page_size: 0,
-                            common_page_size: 0,
+                            max_page_size: parser.st.pages.0.unwrap_or(0),
+                            common_page_size: parser.st.pages.1.unwrap_or(0),
                         },
                     )? as u32
                 }
@@ -101,18 +101,18 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 
 // Layout-dependent leaves are unavailable at PHDRS parsing time. Represent
 // their failure as an unresolved value so eval keeps GNU short-circuiting.
-fn phdr_value(expression: &Expr) -> Result<u64> {
+fn phdr_value(expression: &Expr, pages: (Option<u64>, Option<u64>)) -> Result<u64> {
     bald_script_expr::eval(
         expression,
         &ConstEnv {
             lld: false,
-            max_page_size: 0,
-            common_page_size: 0,
+            max_page_size: pages.0.unwrap_or(0),
+            common_page_size: pages.1.unwrap_or(0),
         },
     )
     .map_err(Into::into)
 }
-fn phdr_constant(expression: &mut Expr) -> Result<()> {
+fn phdr_constant(expression: &mut Expr, pages: (Option<u64>, Option<u64>)) -> Result<()> {
     match expression {
         Expr::Dot
         | Expr::SizeOfHeaders
@@ -132,37 +132,37 @@ fn phdr_constant(expression: &mut Expr) -> Result<()> {
         | Expr::Absolute(a)
         | Expr::Log2Ceil(a)
         | Expr::SegmentStart(_, a)
-        | Expr::Assert(a, _) => phdr_constant(a)?,
+        | Expr::Assert(a, _) => phdr_constant(a, pages)?,
         Expr::Bin(op @ (BinOp::AndAnd | BinOp::OrOr), a, b) => {
-            phdr_constant(a)?;
-            let x = phdr_value(a)?;
+            phdr_constant(a, pages)?;
+            let x = phdr_value(a, pages)?;
             let skip = matches!(op, BinOp::AndAnd) && x == 0 || matches!(op, BinOp::OrOr) && x != 0;
             let y = if skip {
                 0
             } else {
-                phdr_constant(b)?;
-                phdr_value(b)?
+                phdr_constant(b, pages)?;
+                phdr_value(b, pages)?
             };
             *expression = Expr::Num(bald_script_operators::eval(*op, x, y, false)?);
         }
         Expr::Bin(_, a, b) | Expr::Max(a, b) | Expr::Min(a, b) | Expr::Align(Some(a), b) => {
-            phdr_constant(a)?;
-            phdr_constant(b)?;
+            phdr_constant(a, pages)?;
+            phdr_constant(b, pages)?;
         }
         Expr::Cond(c, a, b) => {
-            phdr_constant(c)?;
-            phdr_constant(if phdr_value(c)? != 0 { a } else { b })?;
+            phdr_constant(c, pages)?;
+            phdr_constant(if phdr_value(c, pages)? != 0 { a } else { b }, pages)?;
         }
         Expr::Chain(first, rest) => {
-            phdr_constant(first)?;
-            let mut x = phdr_value(first)?;
+            phdr_constant(first, pages)?;
+            let mut x = phdr_value(first, pages)?;
             for (op, value) in rest {
                 let skip = *op == BinOp::AndAnd && x == 0 || *op == BinOp::OrOr && x != 0;
                 let y = if skip {
                     0
                 } else {
-                    phdr_constant(value)?;
-                    phdr_value(value)?
+                    phdr_constant(value, pages)?;
+                    phdr_value(value, pages)?
                 };
                 x = bald_script_operators::eval(*op, x, y, false)?;
             }

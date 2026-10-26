@@ -46,6 +46,11 @@ pub fn finish_link_expanded<'link>(
         mut layout_prepopulate,
         write_workers: link_write_workers,
     } = prepared;
+    let typed = bald_script_page_types::resolve(args.elf, &files, &dsos)?;
+    let args = &LinkArgs {
+        common: args.common,
+        elf: typed.as_deref().unwrap_or(args.elf),
+    };
     // Prove compact-ID bounds after extraction, before unchecked hot loops.
     u32::try_from(files.len()).context("too many regular input files")?;
     u32::try_from(dsos.len()).context("too many shared-object inputs")?;
@@ -83,10 +88,6 @@ pub fn finish_link_expanded<'link>(
         && bald_output_policy::memory::PRODUCTION
             .sparse_prepopulate_candidate(files.len(), total_file_bytes);
     let sparse_workers = rayon::current_num_threads().div_ceil(2).min(4);
-    // Dedup live COMDATs before resolution to avoid duplicate GNU_UNIQUE reports.
-    // Dedup, phase 1 (which ignores discard masks), and GC precompute (which
-    // reads relocations, not COMDAT verdicts) are independent. Wide archive
-    // links prepared most GC pieces during extraction; smaller links do so here.
     let serial = rayon::current_num_threads() == 1;
     let ((discarded, phase1), gc_work) = bald_join::join(
         serial,

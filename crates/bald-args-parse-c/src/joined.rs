@@ -271,12 +271,9 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
         LinkerScriptState {
             pages: (
                 state.elf_link.z.max_page_size,
-                state.elf_link.z.common_page_size,
+                state.elf_link.z.flags.common_page_size,
             ),
-            default_max_page_size: state
-                .optimization
-                .emulation
-                .map_or(0x1000, |arch| arch.default_max_page_size()),
+            default_max_page_size: 0x1000,
             lld: state.common.lld,
             sections: &mut state.script.script_sections,
             insert_text: &mut state.script.insert_text,

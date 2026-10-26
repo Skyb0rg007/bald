@@ -934,10 +934,10 @@ pub struct SymbolPolicy {
     pub weak_unresolved: bool,
 }
 
-/// The `-z` requests that are not simple booleans: bits for the loader and
-/// the stack size.
+/// Additional `-z` requests.
 #[derive(Clone, Default)]
 pub struct ZFlags {
+    pub common_page_size: Option<u64>,
     /// Reject links that require a COPY relocation.
     pub no_copy_reloc: bool,
     /// DT_FLAGS_1 bits asked for by name (`-z nodelete`, `-z interpose`, ...).

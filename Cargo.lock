@@ -1364,6 +1364,7 @@ dependencies = [
  "bald-resolve-comdat",
  "bald-resolve-shards",
  "bald-resolve-types",
+ "bald-script-page-types",
  "bald-script-sections",
  "bald-symbol-pattern",
  "bald-timing",
@@ -11517,6 +11518,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-page-types"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-script-fill-eval",
+]
+
+[[package]]
 name = "bald-script-parse"
 version = "1.0.0"
 dependencies = [
@@ -11581,6 +11594,7 @@ dependencies = [
  "bald-error",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-fill-eval",
  "bald-script-name",
  "bald-script-operators",
  "bald-script-parse-directives",

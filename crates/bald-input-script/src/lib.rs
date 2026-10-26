@@ -65,12 +65,21 @@ pub fn parse_for(
     load: Option<&IncludeLoader<'_>>,
     lld: bool,
 ) -> Result<Option<Script>> {
+    parse_with_pages(data, load, lld, (None, None))
+}
+
+pub fn parse_with_pages(
+    data: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    lld: bool,
+    pages: (Option<u64>, Option<u64>),
+) -> Result<Option<Script>> {
     // File size does not distinguish a script from binary data: generated
     // command lists and comments can legitimately exceed a megabyte.
     if data.contains(&0) || data.starts_with(b"\x7fELF") {
         return Ok(None);
     }
-    let script = bald_script::parse_linking_bytes_for(data, load, false, lld)
+    let script = bald_script::parse_linking_bytes_with_pages(data, load, false, lld, pages, 0x1000)
         .map_err(bald_error::Error::into_anyhow)?;
     // A script can expose large inputs outside the initial file-size estimate.
     bald_memory_advice::process_heap::advise();

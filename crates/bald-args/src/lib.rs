@@ -320,7 +320,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     }
     bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
     if let (Some(size), Some(sections)) = (
-        state.elf_link.z.common_page_size,
+        state.elf_link.z.flags.common_page_size,
         state.script.script_sections.as_mut(),
     ) {
         sections.set_common_page_size(size);

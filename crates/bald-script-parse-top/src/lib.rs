@@ -552,26 +552,14 @@ impl<'a> TopParser for Parser<'a> {
                     } else {
                         self.pos = type_start;
                         let expression = self.expr()?;
-                        sec.type_expression = Some(Box::new(expression.clone()));
-                        let value = bald_script_expr::eval(
+                        let (value, deferred) = bald_script_fill_eval::type_preview(
                             &expression,
-                            &bald_script_expr::ConstEnv {
-                                lld: self.st.lld,
-                                max_page_size: self
-                                    .st
-                                    .pages
-                                    .0
-                                    .unwrap_or(self.st.default_max_page_size.max(0x1000))
-                                    .max(self.st.pages.1.unwrap_or(0x1000)),
-                                common_page_size: self
-                                    .st
-                                    .pages
-                                    .1
-                                    .unwrap_or(0x1000)
-                                    .min(self.st.pages.0.unwrap_or(u64::MAX)),
-                            },
+                            self.st.lld,
+                            self.st.pages,
+                            self.st.default_max_page_size,
                         )?;
-                        u32::try_from(value).map_err(|_| "section TYPE exceeds u32")?
+                        sec.type_expression = deferred.then(|| Box::new(expression));
+                        value
                     };
                     sec.sh_type = Some(value);
                     self.expect(")")?;

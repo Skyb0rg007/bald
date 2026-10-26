@@ -313,3 +313,58 @@ pub fn resolve_types(
     }
     Ok(())
 }
+
+/// TYPE has a later page-constant phase than FILL. Its parser preview must
+/// not reject a value that final options can make valid.
+pub fn type_preview(
+    expression: &Expr,
+    lld: bool,
+    pages: (Option<u64>, Option<u64>),
+    default_max: u64,
+) -> bald_script_parse_state::Result<(u32, bool)> {
+    let deferred = contains_pages(expression);
+    let env = bald_script_expr::ConstEnv {
+        lld,
+        max_page_size: pages
+            .0
+            .unwrap_or(default_max.max(4096))
+            .max(pages.1.unwrap_or(4096)),
+        common_page_size: pages.1.unwrap_or(4096).min(pages.0.unwrap_or(u64::MAX)),
+    };
+    let value = bald_script_expr::eval(expression, &env)
+        .map_err(|error| error.to_string().into())
+        .and_then(|value| {
+            u32::try_from(value)
+                .map_err(|_| bald_error::Diagnostic::from("section TYPE exceeds u32"))
+        });
+    match value {
+        Ok(value) => Ok((value, deferred)),
+        Err(_) if deferred => Ok((0, true)),
+        Err(error) => Err(error),
+    }
+}
+fn contains_pages(e: &Expr) -> bool {
+    match e {
+        Expr::Constant(_) => true,
+        Expr::Neg(a)
+        | Expr::Not(a)
+        | Expr::LogicalNot(a)
+        | Expr::Log2Ceil(a)
+        | Expr::Absolute(a)
+        | Expr::DataSegmentEnd(a)
+        | Expr::SegmentStart(_, a)
+        | Expr::Assert(a, _)
+        | Expr::Align(None, a) => contains_pages(a),
+        Expr::Bin(_, a, b)
+        | Expr::Max(a, b)
+        | Expr::Min(a, b)
+        | Expr::DataSegmentAlign(a, b)
+        | Expr::DataSegmentRelroEnd(a, b)
+        | Expr::Align(Some(a), b) => contains_pages(a) || contains_pages(b),
+        Expr::Cond(c, a, b) => contains_pages(c) || contains_pages(a) || contains_pages(b),
+        Expr::Chain(first, rest) => {
+            contains_pages(first) || rest.iter().any(|(_, child)| contains_pages(child))
+        }
+        _ => false,
+    }
+}

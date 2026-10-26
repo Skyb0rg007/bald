@@ -8,7 +8,6 @@ bald_id::define_u32_id! {
     /// Document-order identity of an input-section specification.
     pub struct InputSpecId;
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKind {
     /// Input order (command line, then section index).

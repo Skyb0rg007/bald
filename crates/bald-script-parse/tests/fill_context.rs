@@ -198,3 +198,48 @@ fn conditional_fill_values_keep_phase_specific_validation() {
         );
     }
 }
+
+#[test]
+fn phdr_page_constants_follow_parser_phase_including_guards() {
+    for (pages, maximum, common) in [
+        ((None, None), 0, 0),
+        ((Some(8192), None), 8192, 0),
+        ((None, Some(16384)), 0, 16384),
+    ] {
+        let script = parse_linking_bytes_with_pages(b"PHDRS { maximum CONSTANT(MAXPAGESIZE); common CONSTANT(COMMONPAGESIZE); guarded (CONSTANT(MAXPAGESIZE) ? 1 : 2); } SECTIONS { .text : { BYTE(1) } }",None,false,false,pages,4096).unwrap();
+        let sections = script.sections.unwrap();
+        assert_eq!(sections.phdrs()[0].p_type, maximum);
+        assert_eq!(sections.phdrs()[1].p_type, common);
+        assert_eq!(sections.phdrs()[2].p_type, if maximum == 0 { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn type_preview_does_not_reject_valid_final_page_options() {
+    let script = parse_linking_bytes_with_pages(
+        b"SECTIONS { .custom (TYPE = 0xfffffffe + CONSTANT(MAXPAGESIZE)) : { BYTE(1) } }",
+        None,
+        false,
+        false,
+        (None, None),
+        4096,
+    )
+    .unwrap();
+    let mut sections = script.sections.unwrap();
+    assert!(sections.has_deferred_types);
+    bald_script_fill_eval::resolve_types(&mut sections, 1, 1).unwrap();
+    assert_eq!(sections.output(b".custom").unwrap().sh_type, Some(u32::MAX));
+    assert!(bald_script_fill_eval::resolve_types(&mut sections, 4096, 4096).is_err());
+    let script = parse_linking_bytes_with_pages(
+        b"SECTIONS { .custom (TYPE = 1 / (CONSTANT(MAXPAGESIZE) - 4096)) : { BYTE(1) } }",
+        None,
+        false,
+        false,
+        (None, None),
+        4096,
+    )
+    .unwrap();
+    let mut sections = script.sections.unwrap();
+    bald_script_fill_eval::resolve_types(&mut sections, 8192, 4096).unwrap();
+    assert_eq!(sections.output(b".custom").unwrap().sh_type, Some(0));
+}
