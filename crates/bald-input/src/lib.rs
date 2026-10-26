@@ -1,6 +1,4 @@
-//! Input file loading and zero-copy object file parsing.
-//!
-//! Mappings live in [`LinkStorage`]: until CLI exit, or until library views die.
+//! Input loading and borrowed parsing with mappings retained in [`LinkStorage`].
 
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
@@ -321,8 +319,14 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         group_ends.after(inputs[index].group, before, out.len());
     }
     group_ends.assign(inputs, &mut scripts);
+    // Literal registrations can distinguish equal-named lazy candidates.
+    let dedup_bytes = if literal_bindings.is_some() {
+        0
+    } else {
+        object_bytes
+    };
     let removed =
-        bald_input_expansion_group::deduplicate(&mut out, object_bytes, &mut ranks, &mut scripts);
+        bald_input_expansion_group::deduplicate(&mut out, dedup_bytes, &mut ranks, &mut scripts);
     if let Some(bindings) = literal_bindings {
         scripts.push(ImplicitScript {
             bindings: Some(bindings),
