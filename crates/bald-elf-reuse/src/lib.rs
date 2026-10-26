@@ -88,11 +88,19 @@ impl Reuse {
         }
         let mut key = Key::default();
         key.bytes(b"elf-section-transform-v6");
-        if bald_elf_reuse_sparse::ranges(job, layout).is_some() {
-            key.bytes(b"sparse-absolute-words-v1");
-        }
         key.word(layout.arch as u64);
-        key.byte_pair(source, relaxed);
+        if let Some(ranges) = bald_elf_reuse_sparse::ranges(job, layout) {
+            // Replay copies all other bytes from this invocation's source.
+            // Only these input words can affect the cached transformation.
+            key.bytes(b"sparse-absolute-words-v2");
+            key.word(source.len() as u64);
+            key.word(relaxed.len() as u64);
+            for range in ranges {
+                key.byte_pair(source.get(range.clone())?, relaxed.get(range)?);
+            }
+        } else {
+            key.byte_pair(source, relaxed);
+        }
         key.word(job.output.len() as u64);
         key.bytes(object.section_name(header));
         key.bytes(output_name);

@@ -565,8 +565,9 @@ fn drain_pre(graph: GcGraphView<'_, '_>, live: &Live, worklist: &mut Vec<InputSe
         live: &'sc Live,
         mut batch: Vec<InputSectionId>,
     ) {
+        let mut found = Vec::new();
         loop {
-            let mut found = Vec::new();
+            found.clear();
             // Each section's edge bounds, then its edges, then the global
             // targets they name are prefetched ahead of its expansion.
             for (index, &section) in batch.iter().enumerate() {
@@ -587,7 +588,7 @@ fn drain_pre(graph: GcGraphView<'_, '_>, live: &Live, worklist: &mut Vec<InputSe
                 let tail = found.split_off(found.len() - BATCH);
                 sc.spawn(move |sc| go(sc, graph, live, tail));
             }
-            batch = found;
+            std::mem::swap(&mut batch, &mut found);
         }
     }
     let seed = std::mem::take(worklist);

@@ -556,6 +556,17 @@ pub fn patch_output_mode(
                 // Validated windows are sorted and disjoint. Leaving them
                 // in place also preserves preceding original-byte repairs.
                 let output = patch.output().as_range();
+                // As in the full writer, batch writable PTE faults for a
+                // large copy. Bounds/proofs and transaction staging precede
+                // this optional advice; older kernels use ordinary faults.
+                #[cfg(target_os = "linux")]
+                if output.len() >= 4 << 20 {
+                    let _ = map.advise_range(
+                        memmap2::Advice::PopulateWrite,
+                        output.start,
+                        output.len(),
+                    );
+                }
                 let mut at = output.start;
                 for window in patch.windows() {
                     let end = window.as_range().start;
