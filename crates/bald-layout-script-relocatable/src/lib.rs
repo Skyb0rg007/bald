@@ -144,7 +144,7 @@ pub fn assign_reusing(
     for _ in 0..8 {
         bald_layout_script_state::refresh_objsyms(&mut object_symbols, &bin.placements);
         bald_layout_script_state::refresh_common_symbols(&mut object_symbols, common_block);
-        let pass = bald_layout_script_walk::one_pass(
+        let (pass, _) = bald_layout_script_walk::one_pass(
             outsecs,
             &mut bin.placements,
             &PassInputs {

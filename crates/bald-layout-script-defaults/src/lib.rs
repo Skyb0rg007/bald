@@ -20,6 +20,7 @@ pub struct DefaultCursor {
     pub image: Binding,
     pub tail: Binding,
     entry: EntryPlan,
+    pub queries: bald_script_early::defaults::Queries,
 }
 #[derive(Default)]
 struct EntryPlan {
@@ -143,6 +144,11 @@ pub fn for_pass(
         (arch, layout.page, layout.separate_code),
     );
     if let Some(cursor) = cursor.as_mut() {
+        cursor.queries = bald_script_early::defaults::Queries::new(
+            layout.sections,
+            layout.early_defined,
+            |id| layout.provided_symbols.contains(&id),
+        );
         cursor.entry.owners = owners::BodyOwners::prepare(inputs, outputs);
     }
     cursor
@@ -283,6 +289,7 @@ pub fn cursor(
     });
     DefaultCursor {
         entry: EntryPlan::default(),
+        queries: Default::default(),
         exec: Binding {
             value: exec.map_or(0, end),
             owner: exec,
@@ -340,26 +347,32 @@ pub fn apply(
     order: &[OutputSectionId],
     (arch, page, separate_code): (bald_elf_types::Arch, u64, bool),
     pass: &mut PassResult,
-    early_defined: Option<&Vec<bald_script_early::Defined>>,
+    queries: Option<&bald_script_early::defaults::Queries>,
 ) {
     if !script.default_precedes || script.lld {
         return;
     }
+    if !bald_script_early::defaults::NAMES
+        .iter()
+        .any(|name| pass.symbols.contains_key(*name))
+    {
+        return;
+    }
+    let fallback;
+    let queries = match queries {
+        Some(queries) => queries,
+        None => {
+            fallback = bald_script_early::defaults::Queries::new(script, None, |_| false);
+            &fallback
+        }
+    };
     let cursor = cursor(outputs, order, (arch, page, separate_code));
-    for name in [
-        b"_end".as_slice(),
-        b"_edata",
-        b"__bss_start",
-        b"end",
-        b"edata",
-        b"_etext",
-        b"etext",
-        b"__etext",
-    ] {
+    for name in bald_script_early::defaults::NAMES {
+        if !pass.symbols.contains_key(name) {
+            continue;
+        }
         if !script.default_overrides(name)
-            && (provide::explicit(script, name)
-                || provide::user_provided(script, name, early_defined)
-                || bald_script_early::name_provided(early_defined, name))
+            && (queries.explicit(name) || queries.user(name) || queries.input(name))
         {
             continue;
         }

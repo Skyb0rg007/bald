@@ -260,7 +260,7 @@ pub fn assign(
         let objsyms_view = &objsyms;
         let phnum = declared.unwrap_or(nseg + extras);
         let headers_size = ehdr_size(arch) + phnum * phdr_size(arch);
-        let mut pass = bald_layout_script_walk::one_pass(
+        let (mut pass, queries) = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
             &PassInputs {
@@ -303,7 +303,7 @@ pub fn assign(
             order,
             (arch, page, separate_code),
             &mut pass,
-            early_defined,
+            Some(&queries),
         );
         if sc.default_precedes && relro_phdr && pass.relro.is_none() {
             pass.relro = default_relro.map(|(start, end)| RelroBounds {
@@ -529,7 +529,7 @@ pub fn symbols(
                     .and_then(|pass| pass.replayed.bases.commons),
             );
         }
-        let mut pass = bald_layout_script_walk::one_pass(
+        let (mut pass, queries) = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
             &PassInputs {
@@ -562,7 +562,7 @@ pub fn symbols(
             inputs.order,
             (arch, inputs.page, inputs.separate_code),
             &mut pass,
-            inputs.early_defined,
+            Some(&queries),
         );
         let next = replay_nonallocated.then(|| snapshots(outsecs));
         let repeated = previous.as_ref().is_some_and(|last| {

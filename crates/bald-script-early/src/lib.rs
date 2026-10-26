@@ -1,6 +1,7 @@
 //! The references diagnose assignment arithmetic before final placement.
 //! This pass leaves unknown object/region values deferred and only propagates
 //! arithmetic diagnostics. It runs only for scripts containing division.
+pub mod defaults;
 use bald_script_expr::{Assign, Env, Expr, SectionRef, eval::eval_in_section};
 use bald_script_operators::BinOp;
 use bald_script_sections::{Command, SecCommand};

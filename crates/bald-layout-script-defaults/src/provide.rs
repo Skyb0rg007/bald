@@ -12,66 +12,30 @@ pub fn initial(
     let mut sections = FxHashMap::default();
     let script = inputs.layout.sections;
     if let Some(cursor) = cursor {
-        let value_refs = script.value_refs();
-        let demanded = |name: &[u8]| {
-            value_refs.contains(&name)
-                || script.effective_assignments().any(|a| {
-                    a.name.as_bytes() == name && inputs.layout.provided_symbols.contains(&a.id)
-                })
-        };
-        let assigned = script
-            .effective_assignments()
-            .filter(|a| inputs.layout.provided_symbols.contains(&a.id))
-            .map(|a| a.name.as_bytes());
-        for name in script.symbol_refs().into_iter().chain(assigned) {
-            let Some(binding) = cursor.binding(name, true) else {
-                continue;
-            };
-            if !demanded(name) {
+        for name in bald_script_early::defaults::NAMES {
+            if !cursor.queries.demanded(name) {
                 continue;
             }
             if !script.default_overrides(name)
-                && (explicit(script, name)
-                    || user_provided(script, name, inputs.layout.early_defined)
-                    || bald_script_early::name_provided(inputs.layout.early_defined, name)
+                && (cursor.queries.explicit(name)
+                    || cursor.queries.user(name)
+                    || cursor.queries.input(name)
                     || inputs
                         .layout
                         .object_symbols
                         .get(name)
-                        .is_some_and(|s| !matches!(s, ObjSym::Bound(_))))
+                        .is_some_and(|symbol| !matches!(symbol, ObjSym::Bound(_))))
             {
                 continue;
             }
-            values.insert(name.to_vec(), binding.value);
+            values.insert(
+                name.to_vec(),
+                cursor.binding(name, true).expect("default bound").value,
+            );
             sections.insert(name.to_vec(), SymbolSection::Absolute);
         }
     }
     (values, sections)
-}
-pub(crate) fn explicit(script: &Sections, name: &[u8]) -> bool {
-    script
-        .effective_assignments()
-        .any(|a| a.name.as_bytes() == name && !a.provide)
-}
-/// A reference preceding PROVIDE activates that user definition before the
-/// default script's conditional definition can establish its initial binding.
-pub(crate) fn user_provided(
-    script: &Sections,
-    name: &[u8],
-    facts: Option<&Vec<bald_script_early::Defined>>,
-) -> bool {
-    let mut referenced = false;
-    for assignment in script.effective_assignments() {
-        if assignment.name.as_bytes() == name && assignment.provide {
-            return referenced && !bald_script_early::default_provided(facts, assignment.id);
-        }
-        if !assignment.provide {
-            let mut refs = Vec::new();
-            assignment.expr.value_refs(&mut refs);
-            referenced |= refs.contains(&name);
-        }
-    }
-    false
 }
 impl DefaultCursor {
     /// PROVIDE cannot replace a default definition or a strong input/user one.
@@ -81,8 +45,7 @@ impl DefaultCursor {
         assignment.provide
             && !bald_script_early::input_provided(inputs.layout.early_defined, assignment.id)
             && self.binding(&assignment.name, true).is_some()
-            && (script.default_overrides(&assignment.name)
-                || !user_provided(script, &assignment.name, inputs.layout.early_defined))
+            && (script.default_overrides(&assignment.name) || !self.queries.user(&assignment.name))
     }
     pub(crate) fn binding(&self, name: &[u8], early: bool) -> Option<Binding> {
         Some(match name {
@@ -131,9 +94,9 @@ pub fn enter(
         let name = fact.name.as_slice();
         if !script.default_overrides(name)
             && (!values.contains_key(name)
-                || explicit(script, name)
-                || user_provided(script, name, Some(facts))
-                || bald_script_early::name_provided(Some(facts), name)
+                || cursor.queries.explicit(name)
+                || cursor.queries.user(name)
+                || cursor.queries.input(name)
                 || inputs
                     .layout
                     .object_symbols
@@ -171,10 +134,9 @@ pub fn address(
             continue;
         };
         if saved.iter().any(|(prior, _, _)| prior == name)
-            || explicit(script, name)
+            || cursor.queries.explicit(name)
             || !script.default_overrides(name)
-                && (user_provided(script, name, inputs.layout.early_defined)
-                    || bald_script_early::name_provided(inputs.layout.early_defined, name))
+                && (cursor.queries.user(name) || cursor.queries.input(name))
         {
             continue;
         }

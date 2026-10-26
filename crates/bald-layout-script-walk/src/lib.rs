@@ -5,7 +5,13 @@ pub fn one_pass(
     placements: &mut [&mut [bald_layout_placement::Placement]],
     inputs: &PassInputs<'_>,
     arch: bald_elf_types::Arch,
-) -> anyhow::Result<PassResult> {
+) -> anyhow::Result<(PassResult, bald_script_early::defaults::Queries)> {
     let cursor = bald_layout_script_defaults::for_pass(inputs, outsecs, arch);
-    walker::Walker::new(outsecs, placements, inputs, cursor)?.run()
+    let queries = cursor
+        .as_ref()
+        .map_or_else(Default::default, |cursor| cursor.queries);
+    Ok((
+        walker::Walker::new(outsecs, placements, inputs, cursor)?.run()?,
+        queries,
+    ))
 }

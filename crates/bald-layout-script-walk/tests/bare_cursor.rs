@@ -63,7 +63,7 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
         } else {
             order[2]
         };
-        let pass = bald_layout_script_walk::one_pass(
+        let (pass, _) = bald_layout_script_walk::one_pass(
             &mut outputs.secs,
             &mut [],
             &PassInputs {
