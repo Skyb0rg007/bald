@@ -212,7 +212,10 @@ def flags(gate, width=64):
                  b'KEEP(*(INPUT_SECTION_FLAGS(SHF_ALLOC) .one))',
                  b'*(SORT_BY_NAME(INPUT_SECTION_FLAGS(SHF_ALLOC) .one))',
                  b'KEEP(INPUT_SECTION_FLAGS(SHF_ALLOC) *(.one .two))',
-                 b'INPUT_SECTION_FLAGS(SHF_ALLOC) *(EXCLUDE_FILE(none.o) .one .two)']:
+                 b'INPUT_SECTION_FLAGS(SHF_ALLOC) *(EXCLUDE_FILE(none.o) .one .two)',
+                 b'INPUT_SECTION_FLAGS(!SHF_WRITE) *(.one) INPUT_SECTION_FLAGS(SHF_WRITE) *(.two)',
+                 b'*(.one) INPUT_SECTION_FLAGS(SHF_WRITE) *(.two)',
+                 b'*(.one) *(.two INPUT_SECTION_FLAGS(SHF_WRITE))']:
         cases.append((body.decode(), b'.chosen 0x401000 : { ' + body + b' }', []))
     gate.variants('flags', root, cases, inputs, width, partial=width == 64)
 
@@ -223,6 +226,8 @@ def sorts(gate):
     code += b'.section .data.b,"aw"\n.balign 16\n.globl v_b\nv_b: .byte 2\n.section .data.a,"aw"\n.globl v_a\nv_a: .byte 1\n.section .data.c,"aw"\n.balign 4\n.globl v_c\nv_c: .byte 3\n'
     code += b'.section .data.10,"aw"\n.globl v_10\nv_10: .byte 10\n.section .data.5,"aw"\n.globl v_5\nv_5: .byte 5\n'
     inputs = [gate.assemble(root, 'input', code)]
+    other = b'.section .data.a,"aw"\n.globl v_a_second\nv_a_second: .byte 41\n.section .data.b,"aw"\n.balign 16\n.globl v_b_second\nv_b_second: .byte 42\n.section .data.5,"aw"\n.globl v_5_second\nv_5_second: .byte 45\n'
+    inputs.append(gate.assemble(root, 'second', other))
     wrappers = ['SORT', 'SORT_BY_NAME', 'SORT_BY_ALIGNMENT', 'SORT_BY_INIT_PRIORITY', 'SORT_NONE', 'REVERSE']
     expressions = ['.data.*'] + [word + '(.data.*)' for word in wrappers]
     expressions += [outer + '(' + inner + '(.data.*))' for outer, inner in itertools.product(wrappers, repeat=2)]
