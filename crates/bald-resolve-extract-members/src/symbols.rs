@@ -30,7 +30,7 @@ pub fn raise_and_record_definitions<'table>(
 #[inline]
 fn raise_with<'table>(
     lazy: &'table LazyTable,
-    (symbols, _, resolved): MemberSymbols<'_, '_, 'table>,
+    (symbols, metadata, resolved): MemberSymbols<'_, '_, 'table>,
     mut observe: impl FnMut(EntryRef<'table>, u8),
 ) -> Result<()> {
     for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
@@ -43,7 +43,15 @@ fn raise_with<'table>(
             LazySym::StrongDef(_) => REAL_DEF,
             LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
         };
-        let entry = entry.ok_or_else(missing_lazy_definition)?;
+        let Some(entry) = entry else {
+            if metadata
+                .get(index)
+                .is_some_and(|meta| lazy.definition_is_unused(meta))
+            {
+                continue;
+            }
+            return Err(missing_lazy_definition());
+        };
         raise_definition_state(entry.state(lazy), state);
         observe(entry, state);
     }
