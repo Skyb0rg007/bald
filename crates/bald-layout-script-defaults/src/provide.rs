@@ -1,7 +1,6 @@
 use crate::{Binding, DefaultCursor};
 use bald_layout_script_state::{ObjSym, PassInputs};
 use bald_script_expr::{Assign, eval::SymbolSection};
-use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 /// Values established by the default script before appended assignments run.
 pub fn initial(

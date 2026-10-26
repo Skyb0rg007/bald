@@ -173,6 +173,7 @@ fn positional_entry_distinguishes_early_tail_and_leading_command_phases() {
     };
     let mut cursor = super::DefaultCursor {
         entry: Default::default(),
+        queries: Default::default(),
         exec: binding,
         file: binding,
         bss: binding,
