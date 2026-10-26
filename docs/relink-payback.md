@@ -1,0 +1,57 @@
+# Automatic relink payback policy
+
+Incremental linking permits cold execution when preparing the next cache is
+unlikely to repay its cost. The current implementation is deliberately narrow:
+ordinary ELF final links with at least 129 cached loose objects, no section GC,
+ICF, linker script, input remapping, output compression, or explicit LTO plugin.
+Other links retain the existing null, patch, structural-replan and full-link
+routing. This is not a general promise that incremental linking always wins.
+
+`bald-relink-cost` separates execution cost from cache-refresh cost. A bounded
+64-outcome window estimates the probability of a future fast relink, with a
+Laplace prior so an unseen fast link remains possible. Full execution, fast
+execution and teardown refresh are measured in wall and process CPU time and
+normalized by input bytes plus 4 KiB per file. The policy requires at least
+eight full observations. It charges the estimated lost fast-link saving,
+including a recovery full link, unchanged input work, inspection cost, a 5%
+execution uncertainty allowance, and 25% of refresh cost plus 50 microseconds.
+Both wall and CPU must predict a saving. Foreground recording savings are not
+credited, making the initial model conservative.
+
+Only a potentially profitable prediction triggers another input inspection.
+This bounded pass reads file metadata and 20-byte ELF headers, never payloads.
+More than 128 objects must have changed size. Unchanged work is limited to
+64 KiB including file weights; merge-scan data, archives, DSOs, bitcode and
+unknown replacements abstain. Workloads whose size changed by more than a
+factor of two also abstain. An unprofitable inspection has an eight-link
+cooldown. No inspection result ever authorizes output or table reuse.
+
+A cold choice invalidates both loaded-cache argument keys before constructing
+the input context with disabled cache handles. If invalidation fails, ordinary
+recording remains enabled. Lookup, derived recording and refresh are omitted
+throughout the cold invocation; the old cache cannot claim the new output.
+The next invocation always prepares again. This bounds the missed fast
+opportunity when a full-heavy workload suddenly changes to null/local edits.
+After a fast episode ends in a full rebuild, old full-heavy history is reset.
+Repeated fast links do no policy-file I/O, census or timing syscalls.
+
+The advisory file `<cache>.relink-policy` is a fixed 160-byte, checksummed,
+versioned record scoped to the linker binary and strict argument identity.
+It is replaced atomically and never affects correctness proofs. Missing,
+corrupt, stale or incompatible advice defaults to preparing. `BALD_CACHE=0`
+never reads or writes it. Observations are committed only after a successful
+link and cache-recording finalization. The ordinary cache remains the sole
+source of correctness metadata.
+
+With `--stats`, an automatic cold choice reports:
+
+```
+relink strategy: cold execution; cache preparation deferred (measured payback policy)
+```
+
+`scripts/bench-relink-payback.py` measures whole sequences while retaining
+naturally learned history, checks every input/output across cached baseline,
+automatic candidate and cache-disabled roles, and includes the training period
+in its totals. `--sequence=phase-shift` checks broad edits followed by null and
+localized changes. The existing isolated-relink harness clears cache files
+between roles and therefore cannot evaluate this adaptive policy.

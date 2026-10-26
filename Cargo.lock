@@ -70,6 +70,7 @@ dependencies = [
  "bald-pe-incr-pseudo-state",
  "bald-pe-incr-state",
  "bald-pe-lib",
+ "bald-relink-cost",
  "bald-test-support-base",
  "bald-test-support-dynamic",
  "bald-test-support-elf",
@@ -6974,6 +6975,7 @@ dependencies = [
  "bald-process-lifetime",
  "bald-rayon",
  "bald-relink-args",
+ "bald-relink-strategy",
  "bald-special-output",
  "bald-subprocess",
  "bald-timing",
@@ -10888,6 +10890,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-relink-cost"
+version = "1.0.0"
+
+[[package]]
 name = "bald-relink-frontier"
 version = "1.0.0"
 dependencies = [
@@ -10936,6 +10942,23 @@ dependencies = [
  "memmap2",
  "tempfile",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-relink-strategy"
+version = "1.0.0"
+dependencies = [
+ "bald-args-types",
+ "bald-cache-metadata-types",
+ "bald-input-cache-format",
+ "bald-input-cache-notes",
+ "bald-input-cache-state",
+ "bald-input-cache-store",
+ "bald-input-format",
+ "bald-input-load",
+ "bald-relink-cost",
+ "bald-timing",
+ "tempfile",
 ]
 
 [[package]]
