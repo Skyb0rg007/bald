@@ -382,7 +382,12 @@ impl Env for LayoutEnv<'_> {
     fn section_ref(&self, section: &bald_script_expr::SectionRef) -> Option<(u64, u64)> {
         match section {
             bald_script_expr::SectionRef::Undefined => Some((0, 0)),
-            bald_script_expr::SectionRef::Name(name) => self.section(name),
+            bald_script_expr::SectionRef::Name(name) => self
+                .empty
+                .listed
+                .get(name.as_bytes())
+                .map(|&(address, _)| (address, 0))
+                .or_else(|| self.section(name)),
             bald_script_expr::SectionRef::Output(index) => {
                 self.outsecs.get(*index as usize).map(|output| {
                     if output.size != 0 {

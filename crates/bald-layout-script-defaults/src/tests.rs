@@ -167,7 +167,8 @@ fn positional_entry_distinguishes_early_tail_and_leading_command_phases() {
         value: 0x402008,
         owner: None,
     };
-    let cursor = super::DefaultCursor {
+    let mut cursor = super::DefaultCursor {
+        entry: Default::default(),
         exec: binding,
         file: binding,
         bss: binding,
@@ -209,10 +210,11 @@ fn positional_entry_distinguishes_early_tail_and_leading_command_phases() {
             .unwrap()
             .sections
             .unwrap();
+        cursor.prepare(&script);
         let mut pending = true;
         let mut dots = DotSections::default();
         let actual: Vec<_> = (0..script.commands.len())
-            .map(|index| cursor.enter(Event::Command(index), &script, &mut dots, &mut pending))
+            .map(|index| cursor.enter(Event::Command(index), &mut dots, &mut pending))
             .collect();
         assert_eq!(actual, expected, "{body}");
     }

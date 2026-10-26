@@ -133,9 +133,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
     fn handle_event(&mut self, event: Event) -> Result<()> {
         let script = self.inputs.layout.sections;
-        if let Some(dot) = self.default_cursor.as_ref().and_then(|cursor| {
-            cursor.enter(event, script, &mut self.dot_sections, &mut self.reset_dot)
-        }) {
+        if let Some(dot) = self
+            .default_cursor
+            .as_ref()
+            .and_then(|cursor| cursor.enter(event, &mut self.dot_sections, &mut self.reset_dot))
+        {
             self.dot = dot;
             self.section_resume = None;
         }
@@ -304,9 +306,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     )?;
                     let result = bald_layout_script_defaults::empty_body(
                         result,
-                        (&section, body_dot),
+                        &section,
                         inputs,
-                        self.outsecs,
                         self.dot_sections.previous,
                     );
                     self.define(&assignment.name, result, Some(&section));

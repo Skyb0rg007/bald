@@ -18,17 +18,56 @@ pub struct DefaultCursor {
     pub bss: Binding,
     pub image: Binding,
     pub tail: Binding,
+    entry: EntryPlan,
+}
+#[derive(Default)]
+struct EntryPlan {
+    has_output: bool,
+    commands: Vec<EntryCommand>,
+}
+#[derive(Clone, Copy)]
+enum EntryCommand {
+    Leading,
+    Dot,
+    Output { zero: bool, unobserved: bool },
 }
 impl DefaultCursor {
-    /// Enter appended commands with the cursor and owner from the built-in walk.
+    fn prepare(&mut self, script: &Sections) {
+        use bald_script_sections::{Command, SecCommand};
+        let mut leading = false;
+        self.entry.commands = script
+            .commands
+            .iter()
+            .map(|command| match command {
+                Command::Output(output) => {
+                    self.entry.has_output = true;
+                    EntryCommand::Output {
+                        zero: leading || output.addr.is_some(),
+                        unobserved: output.addr.is_none()
+                            && output
+                                .body
+                                .iter()
+                                .all(|c| matches!(c, SecCommand::Input(_))),
+                    }
+                }
+                Command::Assign(a) if a.is_dot() => {
+                    leading = true;
+                    EntryCommand::Dot
+                }
+                _ => {
+                    leading = true;
+                    EntryCommand::Leading
+                }
+            })
+            .collect();
+    }
+    /// Enter appended commands using a plan prepared once for the whole pass.
     pub fn enter(
         &self,
         event: bald_layout_script_state::Event,
-        script: &Sections,
         dots: &mut bald_layout_script_state::DotSections,
         pending: &mut bool,
     ) -> Option<u64> {
-        use bald_script_sections::Command;
         if !*pending {
             return None;
         }
@@ -37,39 +76,22 @@ impl DefaultCursor {
             | bald_layout_script_state::Event::Section(_, Some(index)) => index,
             _ => return None,
         };
-        let has_output = script
-            .commands
-            .iter()
-            .any(|c| matches!(c, Command::Output(_)));
-        if !has_output {
+        if !self.entry.has_output {
             *pending = false;
             return Some(0);
         }
         dots.previous = self.tail.owner.map(OutputSectionId::index);
-        Some(match &script.commands[index] {
-            Command::Output(output) => {
-                let leading = script.commands[..index]
-                    .iter()
-                    .any(|c| !matches!(c, Command::Output(_)));
-                // Input-only duplicates disappear before address evaluation.
-                // Their unobserved cursor cannot seed a later explicit address.
-                *pending = output.addr.is_none()
-                    && !matches!(event, bald_layout_script_state::Event::Section(..))
-                    && output
-                        .body
-                        .iter()
-                        .all(|c| matches!(c, bald_script_sections::SecCommand::Input(_)));
-                if leading || output.addr.is_some() {
-                    0
-                } else {
-                    self.tail.value
-                }
+        Some(match self.entry.commands[index] {
+            EntryCommand::Output { zero, unobserved } => {
+                *pending =
+                    unobserved && !matches!(event, bald_layout_script_state::Event::Section(..));
+                if zero { 0 } else { self.tail.value }
             }
-            Command::Assign(a) if a.is_dot() => {
+            EntryCommand::Dot => {
                 *pending = false;
                 0
             }
-            _ => self.image.value,
+            EntryCommand::Leading => self.image.value,
         })
     }
 }
@@ -97,7 +119,11 @@ pub fn positional(
     order: &[OutputSectionId],
     options: (bald_elf_types::Arch, u64, bool),
 ) -> Option<DefaultCursor> {
-    (script.default_precedes && !script.lld).then(|| cursor(outputs, order, options))
+    (script.default_precedes && !script.lld).then(|| {
+        let mut cursor = cursor(outputs, order, options);
+        cursor.prepare(script);
+        cursor
+    })
 }
 /// Replay the allocated default-script tail, including empty large sections.
 pub fn cursor(
@@ -176,6 +202,7 @@ pub fn cursor(
             && outputs[id.index()].size != 0
     });
     DefaultCursor {
+        entry: EntryPlan::default(),
         exec: Binding {
             value: exec.map_or(0, end),
             owner: exec,
@@ -207,23 +234,15 @@ pub fn cursor(
 /// An unmaterialized duplicate description uses its measured body base, while
 /// its relative symbols belong to the preceding real allocated section.
 pub fn empty_body(
-    (mut value, mut section): (u64, SymbolSection),
-    (context, dot): (&bald_script_expr::SectionRef, u64),
+    (value, mut section): (u64, SymbolSection),
+    context: &bald_script_expr::SectionRef,
     inputs: &bald_layout_script_state::PassInputs<'_>,
-    outputs: &[OutputSection],
     previous: Option<usize>,
 ) -> (u64, SymbolSection) {
     use bald_script_expr::SectionRef;
     if inputs.layout.sections.default_precedes && !inputs.lld {
         let body = matches!(&section, SymbolSection::BodyDot(reference) | SymbolSection::Section(reference) if reference == context);
         if body {
-            if let (SymbolSection::Section(_), SectionRef::Name(name)) = (&section, context) {
-                let base = outputs
-                    .iter()
-                    .find(|o| o.name.as_ref() == name.as_bytes())
-                    .map_or(dot, |o| o.addr);
-                value = value.wrapping_add(dot.wrapping_sub(base));
-            }
             section = previous.map_or(SymbolSection::Absolute, |index| {
                 SymbolSection::BodyDot(SectionRef::Output(index as u32))
             });
