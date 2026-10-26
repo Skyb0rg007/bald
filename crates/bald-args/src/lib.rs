@@ -315,7 +315,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         }
         _ => {}
     }
-    bald_args_script::load_script_named_files(state);
+    bald_args_script::load_script_named_files(state)?;
     // RELR records only word-aligned places; R_X86_64_32 fields need not be.
     if state.elf_link.z.flags.no_reloc_overflow && state.elf_link.z.pack_relative_relocs {
         bail!("-z noreloc-overflow cannot be combined with -z pack-relative-relocs");

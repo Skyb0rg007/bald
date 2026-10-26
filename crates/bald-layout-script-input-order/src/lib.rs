@@ -61,10 +61,22 @@ pub fn compare_file_sources(
     if sort == FileSort::None {
         return std::cmp::Ordering::Equal;
     }
-    fn split<'link>(file: Option<FileRef<'link>>) -> (&'link str, Option<&'link str>) {
-        file.map_or(("", None), |file| file.origin.file_names(file.name))
+    let a_native = a.and_then(|file| file.origin.native(file.name));
+    let b_native = b.and_then(|file| file.origin.native(file.name));
+    fn split<'link>(file: Option<FileRef<'link>>) -> (&'link [u8], Option<&'link [u8]>) {
+        file.map_or((b"".as_slice(), None), |file| {
+            let (name, member) = file.origin.file_names(file.name);
+            (name.as_bytes(), member.map(str::as_bytes))
+        })
     }
-    let ((an, am), (bn, bm)) = (split(a), split(b));
+    let ((an, am), (bn, bm)) = (
+        a_native
+            .as_deref()
+            .map_or_else(|| split(a), |native| native.parts()),
+        b_native
+            .as_deref()
+            .map_or_else(|| split(b), |native| native.parts()),
+    );
     let order = an.cmp(bn).then_with(|| {
         if am.is_none() && bm.is_none() {
             std::cmp::Ordering::Equal

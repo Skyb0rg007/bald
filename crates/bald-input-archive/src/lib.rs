@@ -201,14 +201,15 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             .strip_prefix(b"#1/")
             .and_then(dec_field)
             .unwrap_or(0);
-        let name = if bsd_name_len > 0 {
+        let raw_name = if bsd_name_len > 0 {
             let raw = member_body(data, body_start, bsd_name_len.min(size), archive_name)?;
             let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-            field_str(&raw[..end])
+            &raw[..end]
         } else {
-            member_name(&hdr[..16], long_names)
-                .with_context(|| format!("{archive_name}: bad member name at offset {pos}"))?
+            bald_ar::gnu_member_name(&hdr[..16], long_names)
+                .ok_or_else(|| anyhow!("{archive_name}: bad member name at offset {pos}"))?
         };
+        let name = field_str(raw_name);
         let body_start = body_start
             .checked_add(bsd_name_len)
             .ok_or_else(|| anyhow!("{archive_name}: member offset overflow"))?;
@@ -218,7 +219,8 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             // relative to the archive's directory. mmap_input_meta so the
             // member lands in the null-link ledger — thin members are real
             // files that can change independently of the archive's header.
-            let member_path = archive_parent.join(&*name);
+            let member_path = archive_parent
+                .join(bald_script_text::native_path(raw_name).map_err(|e| anyhow!(e))?);
             let data = match nested_origin(&hdr[..16]) {
                 Some(origin) => nested_member(context, &member_path, origin, archive_name)?,
                 None => {
@@ -238,15 +240,34 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             // alignment); realignment happens in the parallel parse stage.
             (member_body(data, body_start, size, archive_name)?, name)
         };
-        Ok(Member {
-            name: join_member_name(
-                context.storage(),
-                archive_name,
-                &name,
-                UNIQUE_NAMES.then_some(pos),
-            ),
-            data,
-        })
+        let name = join_member_name(
+            context.storage(),
+            archive_name,
+            &name,
+            UNIQUE_NAMES.then_some(pos),
+        );
+        let archive_bytes = source_path.map_or(archive_name.as_bytes(), |path| {
+            path.as_os_str().as_encoded_bytes()
+        });
+        if std::str::from_utf8(raw_name).is_err() || std::str::from_utf8(archive_bytes).is_err() {
+            let member_bytes = if thin && joined_thin_names {
+                archive_parent
+                    .join(bald_script_text::native_path(raw_name).map_err(|e| anyhow!(e))?)
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .to_vec()
+            } else {
+                raw_name.to_vec()
+            };
+            let mut bytes = archive_bytes.to_vec();
+            bytes.push(b'(');
+            bytes.extend_from_slice(&member_bytes);
+            bytes.push(b')');
+            context
+                .storage()
+                .note_native_name(name, bytes, archive_bytes.len());
+        }
+        Ok(Member { name, data })
     };
 
     // Small archives are not worth a fan-out; a thin one is worth it sooner
@@ -410,6 +431,7 @@ fn field_str(bytes: &[u8]) -> Cow<'_, str> {
     }
 }
 
+#[cfg(test)]
 fn member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Result<Cow<'a, str>> {
     bald_ar::gnu_member_name(field, long_names)
         .map(field_str)

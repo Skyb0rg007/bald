@@ -1,0 +1,53 @@
+//! Link-owned registration for cold native names. Keys are stable name addresses,
+//! never diagnostic spelling: replacement-character decoys stay independent.
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+#[derive(Debug)]
+pub struct NativeName {
+    pub bytes: Vec<u8>,
+    pub archive_len: usize,
+}
+impl NativeName {
+    pub fn parts(&self) -> (&[u8], Option<&[u8]>) {
+        if self.archive_len == 0 {
+            return (&self.bytes, None);
+        }
+        (
+            &self.bytes[..self.archive_len],
+            Some(&self.bytes[self.archive_len + 1..self.bytes.len() - 1]),
+        )
+    }
+}
+fn table() -> &'static Mutex<HashMap<(usize, usize), Arc<NativeName>>> {
+    static TABLE: OnceLock<Mutex<HashMap<(usize, usize), Arc<NativeName>>>> = OnceLock::new();
+    TABLE.get_or_init(Default::default)
+}
+pub struct Registration((usize, usize), Arc<NativeName>);
+pub fn register(name: &str, bytes: Vec<u8>, archive_len: usize) -> Registration {
+    let key = (name.as_ptr() as usize, name.len());
+    let value = Arc::new(NativeName { bytes, archive_len });
+    table()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, value.clone());
+    Registration(key, value)
+}
+pub fn get(name: &str) -> Option<Arc<NativeName>> {
+    table()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&(name.as_ptr() as usize, name.len()))
+        .cloned()
+}
+impl Drop for Registration {
+    fn drop(&mut self) {
+        let mut table = table().lock().unwrap_or_else(|e| e.into_inner());
+        if table
+            .get(&self.0)
+            .is_some_and(|value| Arc::ptr_eq(value, &self.1))
+        {
+            table.remove(&self.0);
+        }
+    }
+}

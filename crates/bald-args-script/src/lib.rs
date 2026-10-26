@@ -776,14 +776,14 @@ fn only_adds_sections(layout: &Sections) -> bool {
 }
 
 /// Load the files the `-T` script's input descriptions name literally.
-pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) {
+pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> Result<()> {
     if state.common.lld {
-        return;
+        return Ok(());
     }
     let Some(sections) =
         (state.script.script_sections.as_mut()).filter(|_| !state.script.defsyms_only)
     else {
-        return;
+        return Ok(());
     };
     let position = state
         .input
@@ -799,7 +799,7 @@ pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) {
         &mut state.input.inputs,
         search,
         &mut state.common.aux_hash,
-    );
+    )
 }
 
 /// ld loads the inputs in its statement walk's order: a `-T` script ahead
@@ -817,13 +817,15 @@ fn load_named_files_first(
     inputs: &mut Vec<Input<'_>>,
     search: NamedFileSearch<'_>,
     aux_hash: &mut u64,
-) {
+) -> Result<()> {
     let mut next = position.index;
     let mut found_elsewhere = Vec::new();
-    for name in sections.named_files() {
-        let found = inputs.iter().position(
-            |input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == name),
-        );
+    for name in sections.named_files_bytes() {
+        let found = inputs.iter().position(|input| match &input.kind {
+            InputKind::File(path) => path.as_bytes() == name,
+            InputKind::NativeFile(path) => path.as_os_str().as_encoded_bytes() == name,
+            _ => false,
+        });
         if let Some(found) = found {
             if found < next {
                 continue;
@@ -836,27 +838,31 @@ fn load_named_files_first(
             // Found by an earlier spec's search.
             continue;
         } else {
-            let found = std::iter::once(PathBuf::from(name))
+            let named_path = bald_script_text::native_path(name).map_err(anyhow::Error::msg)?;
+            let found = std::iter::once(named_path.clone())
                 .chain(search.lib_dirs.iter().map(|dir| {
-                    bald_args_values::expand_sysroot_path(dir, search.sysroot).join(name)
+                    bald_args_values::expand_sysroot_path(dir, search.sysroot).join(&named_path)
                 }))
                 .find(|path| chroot(search.root, path).is_file());
             let resolution = found
                 .as_deref()
                 .map_or(0, |path| fnv1a(path.as_os_str().as_encoded_bytes()) | 1);
-            *aux_hash = aux_hash.rotate_left(11) ^ fnv1a(name.as_bytes()) ^ resolution;
+            *aux_hash = aux_hash.rotate_left(11) ^ fnv1a(name) ^ resolution;
             let path = match found {
-                Some(path) if path.as_os_str() != name => {
-                    let path = path.to_string_lossy().into_owned();
+                Some(path) if path != named_path => {
+                    let path = path.to_owned();
                     found_elsewhere.push((name.to_owned(), path.clone()));
                     path
                 }
-                _ => name.to_owned(),
+                _ => named_path,
             };
             inputs.insert(
                 next,
                 Input {
-                    kind: InputKind::File(path.into()),
+                    kind: match path.into_os_string().into_string() {
+                        Ok(path) => InputKind::File(path.into()),
+                        Err(path) => InputKind::NativeFile(path.into()),
+                    },
                     direct: false,
                     script_applied: false,
                     as_needed: position.as_needed,
@@ -873,8 +879,9 @@ fn load_named_files_first(
         next += 1;
     }
     for (name, path) in found_elsewhere {
-        retarget_named_file(sections, &name, &path);
+        retarget_named_file(sections, &name, path.as_os_str().as_encoded_bytes());
     }
+    Ok(())
 }
 
 /// Where a script-named file not on the command line is searched for.
@@ -887,10 +894,10 @@ struct NamedFileSearch<'a> {
 
 /// ld's spec names the input statement it created for `name`, whichever
 /// path the search opened it by; bald's selectors match the opened path.
-fn retarget_named_file(sections: &mut Sections, name: &str, path: &str) {
+fn retarget_named_file(sections: &mut Sections, name: &[u8], path: &[u8]) {
     let mut retarget = |spec: &mut bald_script_sections::InputSpec| {
-        if spec.file.named_file() == Some(name) {
-            spec.file.rename_named_file(path);
+        if spec.file.named_file_bytes() == Some(name) {
+            spec.file.rename_named_file_bytes(path);
         }
     };
     for command in &mut sections.commands {

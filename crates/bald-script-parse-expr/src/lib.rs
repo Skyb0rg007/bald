@@ -211,20 +211,27 @@ impl<'a> ExprParser for Parser<'a> {
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
-            let mut w = self.wild_word()?;
-            while matches!(w.as_str(), "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
+            let mut w = self.wild_bytes()?;
+            while matches!(w.as_ref(), b"INPUT_SECTION_FLAGS" | b"EXCLUDE_FILE") {
                 if w == "EXCLUDE_FILE" {
                     let exclude = self.input_exclusions()?;
                     spec.exclude.extend(exclude);
                 } else {
                     self.input_flags(&mut spec)?;
                 }
-                w = self.wild_word()?;
+                w = self.wild_bytes()?;
             }
-            if is_sort_keyword(&w) && self.peek() == Some(b'(') {
+            if is_sort_keyword(std::str::from_utf8(&w).unwrap_or("")) && self.peek() == Some(b'(') {
                 // SORT_BY_NAME(file)(sections): the files are put in order,
                 // and the section order applies within each one.
-                let (chain, names) = sort_group(self, w)?;
+                if self.st.lld {
+                    return Err(format!(
+                        "filename sorting wrappers are unsupported in LLD mode {}",
+                        self.here()
+                    )
+                    .into());
+                }
+                let (chain, names) = sort_group(self, std::str::from_utf8(&w).unwrap().to_owned())?;
                 let [(pattern, exclude)] = names.as_slice() else {
                     return Err(format!(
                         "{} around a file name takes exactly one pattern {}",
@@ -233,14 +240,12 @@ impl<'a> ExprParser for Parser<'a> {
                     )
                     .into());
                 };
-                spec.file = FilePattern::parse(
-                    std::str::from_utf8(pattern).map_err(|_| "non-UTF-8 file pattern")?,
-                );
+                spec.file = FilePattern::parse_bytes(pattern);
                 spec.exclude.extend(exclude.iter().cloned());
                 spec.file_sort = file_sort_of(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
             } else {
-                spec.file = FilePattern::parse(&w);
+                spec.file = FilePattern::parse_bytes(&w);
             }
         }
         if !self.eat("(") {
@@ -318,7 +323,7 @@ impl<'a> ExprParser for Parser<'a> {
                 return Ok(exclude);
             }
             if !self.eat(",") {
-                exclude.push(FilePattern::parse(&self.wild_word()?));
+                exclude.push(FilePattern::parse_bytes(&self.wild_bytes()?));
             }
         }
     }

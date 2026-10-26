@@ -2475,6 +2475,7 @@ dependencies = [
  "bald-memory-advice",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-script-text",
 ]
 
 [[package]]
@@ -2869,6 +2870,7 @@ dependencies = [
  "bald-input-elf32",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-origin",
  "bald-input-relocations",
  "bald-input-scan",
  "bald-input-storage",
@@ -3012,6 +3014,7 @@ dependencies = [
  "anyhow",
  "bald-arena-core",
  "bald-arena-counter",
+ "bald-input-origin",
  "bald-rayon",
  "bytemuck",
  "windows-sys",

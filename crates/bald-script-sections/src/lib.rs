@@ -325,6 +325,16 @@ impl Sections {
     /// The files input specs name literally (`crt0.o(.text)`), in script
     /// order. ld loads each when its statement walk reaches the spec, so
     /// one named by a script ahead of it on the command line loads first.
+    pub fn named_files_bytes(&self) -> Vec<&[u8]> {
+        if !self.file_sensitive {
+            return Vec::new();
+        }
+        self.commands
+            .iter()
+            .flat_map(Command::input_specs)
+            .filter_map(|spec| spec.file.named_file_bytes())
+            .collect()
+    }
     pub fn named_files(&self) -> Vec<&str> {
         if !self.file_sensitive {
             return Vec::new();
