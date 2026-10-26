@@ -627,7 +627,7 @@ impl<'a> Parser<'a> {
                 Some(b',' | b'=' | b':' | b';' | b'{' | b'}' | b'[' | b']')
             )
         {
-            return Err(self.expected("a directory name"));
+            return Err(self.expected("a filename"));
         }
         if self.st.lld && matches!(first, Some(b',' | b';' | b'{' | b'}')) {
             self.pos += 1;
@@ -640,7 +640,7 @@ impl<'a> Parser<'a> {
         let lld = self.st.lld;
         let bytes = self.token_bytes(
             |b| b.is_ascii() && (pattern_char(b) || matches!(b, b':' | b'=') || !lld && b == b','),
-            "a directory name",
+            "a filename",
         )?;
         bald_script_text::native_path(bytes).map_err(Into::into)
     }
