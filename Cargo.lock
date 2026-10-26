@@ -1877,7 +1877,6 @@ version = "1.0.0"
 dependencies = [
  "bald-comdat-twins",
  "bald-elf-ppc64",
- "bald-elf-reuse-sparse",
  "bald-elf-types",
  "bald-got-types",
  "bald-input-cache-state",
@@ -1892,15 +1891,6 @@ dependencies = [
  "bald-reloc-records",
  "bald-resolve-types",
  "bytemuck",
-]
-
-[[package]]
-name = "bald-elf-reuse-sparse"
-version = "1.0.0"
-dependencies = [
- "bald-elf-types",
- "bald-output-apply-types",
- "bald-relink-reuse",
 ]
 
 [[package]]
@@ -5243,20 +5233,24 @@ name = "bald-macho-driver-dylibs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-cache-codec",
  "bald-error",
  "bald-input-load",
  "bald-input-probe",
  "bald-input-storage",
  "bald-macho-core",
  "bald-macho-dylib",
+ "bald-macho-dylib-directives",
  "bald-macho-dylib-merge",
  "bald-macho-input",
  "bald-macho-load-types",
+ "bald-macho-tbd-cache",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
  "bald-name-table",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-sha256",
  "bald-symbol-pattern",
  "hashbrown 0.15.5",
  "rustc-hash",
@@ -5370,6 +5364,14 @@ dependencies = [
  "bytemuck",
  "memchr",
  "serde_json",
+]
+
+[[package]]
+name = "bald-macho-dylib-directives"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-dylib",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -5777,6 +5779,7 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-driver-dylibs",
  "bald-macho-dylib",
+ "bald-macho-dylib-directives",
  "bald-macho-ids",
  "bald-macho-incr-image",
  "bald-macho-incr-objc",
@@ -6517,6 +6520,21 @@ dependencies = [
  "bald-relink-reuse",
  "rustc-hash",
  "serde_json",
+]
+
+[[package]]
+name = "bald-macho-tbd-cache"
+version = "1.0.0"
+dependencies = [
+ "bald-atomic-write",
+ "bald-cache-codec",
+ "bald-error",
+ "bald-input-cache-format",
+ "bald-input-load",
+ "bald-macho-dylib",
+ "bald-output-retain",
+ "bald-sha256",
+ "tempfile",
 ]
 
 [[package]]

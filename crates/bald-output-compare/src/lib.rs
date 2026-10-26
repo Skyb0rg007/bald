@@ -119,12 +119,12 @@ pub unsafe fn run<F>(
     F: Fn(&Job, (JobGap, Option<Arch>)) + Sync,
 {
     let (all_jobs, spans, gaps) = plan;
-    // Eight 1MiB buffers fit in half of the selected class's smallest LLC.
-    // Only large reused images have enough debug content to amortize them.
-    // The existing routing retains fresh, partial-affinity and wider hosts.
+    // Large reused images have enough relocated metadata to amortize 1MiB
+    // buffers on the existing eight/sixteen-worker comparison routes.
+    // Scratch stays bounded at 16MiB across all workers.
     let metadata_limit = if context.reuse.is_none()
         && output.len() >= 1 << 30
-        && rayon::current_num_threads() == 8
+        && matches!(rayon::current_num_threads(), 8 | 16)
         && bald_output_compare_policy::enabled(output.len(), true)
     {
         scratch::METADATA_LIMIT

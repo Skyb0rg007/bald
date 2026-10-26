@@ -1,5 +1,5 @@
 [package]
-name = "bald-elf-reuse-sparse"
+name = "bald-macho-dylib-directives"
 include.workspace = true
 license.workspace = true
 license-file.workspace = true
@@ -8,9 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-types = { path = "../bald-elf-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-macho-dylib = { path = "../bald-macho-dylib" }
+rustc-hash.workspace = true
 
 [lints]
 workspace = true
