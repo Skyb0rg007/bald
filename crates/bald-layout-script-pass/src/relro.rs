@@ -2,7 +2,7 @@
 use bald_elf_types::{SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::RelroBounds;
-use bald_script_expr::RelroAdjustment;
+use bald_script_relro_types::RelroAdjustment;
 
 struct Attempt {
     original: u64,

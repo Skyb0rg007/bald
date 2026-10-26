@@ -14,7 +14,7 @@ use bald_script_types::{IncludeLoader, Script};
 /// What an implicit script asks of the link besides its files.
 #[derive(Default)]
 pub struct ImplicitScript {
-    pub output: Option<String>,
+    pub output: Option<std::path::PathBuf>,
     pub startup: Option<String>,
     pub version: Vec<String>,
     pub no_cross_refs: Vec<bald_script_types::NoCrossRefs>,
@@ -65,9 +65,9 @@ pub fn parse_for(
     load: Option<&IncludeLoader<'_>>,
     lld: bool,
 ) -> Result<Option<Script>> {
-    // Scripts are text and small; the bound keeps a stray binary (NUL bytes
-    // included) out of the parser rather than describing any real script.
-    if data.len() > (1 << 20) || data.contains(&0) || data.starts_with(b"\x7fELF") {
+    // File size does not distinguish a script from binary data: generated
+    // command lists and comments can legitimately exceed a megabyte.
+    if data.contains(&0) || data.starts_with(b"\x7fELF") {
         return Ok(None);
     }
     let script = bald_script::parse_linking_bytes_for(data, load, false, lld)

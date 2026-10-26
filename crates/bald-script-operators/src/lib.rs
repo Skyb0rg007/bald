@@ -1,6 +1,20 @@
 //! Binary linker-script arithmetic, independent of section provenance.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConstantKind {
+    MaxPageSize,
+    CommonPageSize,
+}
+
+/// GNU alignment accepts arbitrary multiples and wraps its arithmetic.
+pub fn align_n(value: u64, align: u64) -> u64 {
+    if align <= 1 {
+        return value;
+    }
+    (value.wrapping_add(align - 1) / align).wrapping_mul(align)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
     Add,
     Sub,

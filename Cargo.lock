@@ -4290,6 +4290,7 @@ dependencies = [
  "bald-layout-script-walk",
  "bald-relink-reuse",
  "bald-script-expr",
+ "bald-script-relro-types",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -4340,6 +4341,7 @@ dependencies = [
  "bald-layout-script-flags",
  "bald-layout-script-types",
  "bald-script-expr",
+ "bald-script-operators",
 ]
 
 [[package]]
@@ -4372,6 +4374,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-expr",
  "bald-script-memory",
+ "bald-script-relro-types",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -11377,6 +11380,7 @@ dependencies = [
  "bald-relink-reuse",
  "bald-script-expr",
  "bald-script-operators",
+ "bald-script-relro-types",
  "serde",
  "serde_json",
 ]
@@ -11389,6 +11393,7 @@ dependencies = [
  "bald-error",
  "bald-id",
  "bald-script-operators",
+ "bald-script-relro-types",
  "serde",
 ]
 
@@ -11510,6 +11515,13 @@ dependencies = [
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-relro-types"
+version = "1.0.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

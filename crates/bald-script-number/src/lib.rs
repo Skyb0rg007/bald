@@ -100,8 +100,8 @@ pub fn scan(src: &[u8]) -> Result<Option<(u64, usize)>, String> {
     }
     let text = &src[start..end];
     let value = if radix == 10 && text.len() > 1 && text[0] == b'0' {
-        digits(&text[1..], 8)
-            .map_err(|_| format!("malformed octal number `{}`", String::from_utf8_lossy(text)))?
+        let valid = text.iter().take_while(|&&byte| is_digit(byte, 8)).count();
+        digits(&text[..valid], 8)?
     } else {
         digits(text, radix)?
     };

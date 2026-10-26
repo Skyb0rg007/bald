@@ -59,6 +59,9 @@ impl Env for Trace<'_> {
     fn dot(&self) -> u64 {
         self.read(0, None, None, self.env.dot())
     }
+    fn dot_section(&self) -> Option<SectionRef> {
+        self.read(21, None, None, self.env.dot_section())
+    }
     fn symbol(&self, name: &str) -> Option<u64> {
         self.read(1, Some(name), None, self.env.symbol(name))
     }
@@ -92,7 +95,7 @@ impl Env for Trace<'_> {
     fn data_segment_page_size(&self) -> u64 {
         self.read(11, None, None, self.env.data_segment_page_size())
     }
-    fn relro_adjustment(&self) -> Option<bald_script_expr::RelroAdjustment> {
+    fn relro_adjustment(&self) -> Option<bald_script_relro_types::RelroAdjustment> {
         self.read(12, None, None, self.env.relro_adjustment())
     }
     fn defers(&self, name: &str) -> bool {
@@ -155,6 +158,7 @@ fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
         18 => serde_json::to_value(env.section_align(read.name.as_deref()?)).ok()?,
         19 => serde_json::to_value(env.relro_enabled()).ok()?,
         20 => serde_json::to_value(env.lld()).ok()?,
+        21 => serde_json::to_value(env.dot_section()).ok()?,
         _ => return None,
     };
     Some(value == read.value)
