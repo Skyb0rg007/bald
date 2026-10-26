@@ -1,5 +1,5 @@
 //! GNU built-in ELF script cursors and symbol bindings.
-mod provide;
+pub mod provide;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::PassResult;
 use bald_script_expr::eval::SymbolSection;
@@ -190,12 +190,7 @@ pub fn apply(
         b"etext",
         b"__etext",
     ] {
-        let conditional = script
-            .effective_assignments()
-            .filter(|a| a.name.as_bytes() == name)
-            .last()
-            .is_some_and(|a| a.provide);
-        if !script.default_overrides(name) && !conditional {
+        if !script.default_overrides(name) && provide::explicit(script, name) {
             continue;
         }
         if let Some(slot) = pass.symbols.get_mut(name) {

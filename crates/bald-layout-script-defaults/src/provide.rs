@@ -1,18 +1,49 @@
 use crate::{Binding, DefaultCursor};
+use bald_layout_script_state::{ObjSym, PassInputs};
 use bald_script_expr::{Assign, eval::SymbolSection};
 use bald_script_sections::Sections;
-impl DefaultCursor {
-    /// Built-in definitions already exist when a positional PROVIDE is reached.
-    /// Keep its early absolute binding distinct from the final section-relative
-    /// definition. Unconditional user assignments still run in their own order.
-    pub fn provided(&self, assignment: &Assign, script: &Sections) -> Option<(u64, SymbolSection)> {
-        if !assignment.provide || !script.default_overrides(b"_end") {
-            return None;
+use rustc_hash::FxHashMap;
+/// Values established by the default script before appended assignments run.
+pub fn initial(
+    inputs: &PassInputs<'_>,
+    cursor: Option<&DefaultCursor>,
+) -> (FxHashMap<Vec<u8>, u64>, FxHashMap<Vec<u8>, SymbolSection>) {
+    let mut values = FxHashMap::default();
+    let mut sections = FxHashMap::default();
+    let script = inputs.layout.sections;
+    if let Some(cursor) = cursor.filter(|_| script.default_overrides(b"_end")) {
+        for name in script.symbol_refs() {
+            let Some(binding) = cursor.binding(name, true) else {
+                continue;
+            };
+            if !script.default_overrides(name)
+                && (explicit(script, name)
+                    || inputs
+                        .layout
+                        .object_symbols
+                        .get(name)
+                        .is_some_and(|s| !matches!(s, ObjSym::Bound(_))))
+            {
+                continue;
+            }
+            values.insert(name.to_vec(), binding.value);
+            sections.insert(name.to_vec(), SymbolSection::Absolute);
         }
-        Some((
-            self.binding(&assignment.name, true)?.value,
-            SymbolSection::Absolute,
-        ))
+    }
+    (values, sections)
+}
+pub(crate) fn explicit(script: &Sections, name: &[u8]) -> bool {
+    script
+        .symbol_assignments()
+        .any(|a| a.name.as_bytes() == name && !a.provide)
+}
+impl DefaultCursor {
+    /// PROVIDE cannot replace a default definition or a strong input/user one.
+    /// The separate initial and final bindings keep earlier aliases observable.
+    pub fn provided(&self, assignment: &Assign, script: &Sections) -> bool {
+        assignment.provide
+            && script.default_overrides(b"_end")
+            && self.binding(&assignment.name, true).is_some()
     }
     pub(crate) fn binding(&self, name: &[u8], early: bool) -> Option<Binding> {
         Some(match name {

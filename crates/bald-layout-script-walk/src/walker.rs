@@ -61,6 +61,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let sections = inputs.layout.sections;
         let body = bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;
         let regions = layout_regions(&inputs.layout)?;
+        let (symbols, symbol_sections) =
+            bald_layout_script_defaults::provide::initial(inputs, default_cursor.as_ref());
         Ok(Self {
             loads: LoadTracking::new(regions.len()),
             regions,
@@ -70,8 +72,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 inputs.plans.iter().map(|p| p.out_sec.index()),
                 outsecs.len(),
             ),
-            symbols: FxHashMap::default(),
-            symbol_sections: FxHashMap::default(),
+            symbols,
+            symbol_sections,
             dot_sections: DotSections::default(),
             reset_dot: default_cursor.is_some(),
             default_cursor,
@@ -234,22 +236,20 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         match &self.inputs.layout.sections.commands[index] {
             Command::Assign(assignment) => {
-                if self.inputs.unused_provide(assignment) {
+                if self.inputs.unused_provide(assignment)
+                    || self
+                        .default_cursor
+                        .as_ref()
+                        .is_some_and(|c| c.provided(assignment, script))
+                {
                     return Ok(());
                 }
                 if !assignment.is_dot() && assignment.name.strip_leading(b'_') == b"end" {
                     self.dot_sections.found_end = true;
                 }
-                let result = match self
-                    .default_cursor
-                    .as_ref()
-                    .and_then(|c| c.provided(assignment, script))
-                {
-                    Some(value) => value,
-                    None => self
-                        .eval_in((&assignment.expr, Some(&assignment.name)), self.dot, None)
-                        .with_context(|| format!("the assignment to `{}`", assignment.name))?,
-                };
+                let result = self
+                    .eval_in((&assignment.expr, Some(&assignment.name)), self.dot, None)
+                    .with_context(|| format!("the assignment to `{}`", assignment.name))?;
                 if assignment.is_dot() {
                     self.dot_sections.prefer_next = result.0 != self.dot;
                     self.dot = result.0;
@@ -768,38 +768,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 (!is_tbss(&self.outsecs[section]), overlay_group.is_some()),
             )?;
         }
-        self.advance_dot(overlay_group, address, lma, size, section);
+        bald_layout_script_output::advance_cursor(
+            &mut self.overlay,
+            &mut self.dot,
+            overlay_group,
+            (address, lma, size),
+            !is_tbss(&self.outsecs[section]),
+        );
         Ok(())
-    }
-    fn advance_dot(
-        &mut self,
-        overlay_group: Option<u32>,
-        address: u64,
-        lma: u64,
-        size: u64,
-        section: usize,
-    ) {
-        let advances = !is_tbss(&self.outsecs[section]);
-        match overlay_group {
-            Some(group) => {
-                if self.overlay.group != Some(group) {
-                    self.overlay.group = Some(group);
-                    self.overlay.vma = address;
-                    self.overlay.end = address;
-                }
-                self.overlay.lma = lma + size;
-                self.overlay.end = self.overlay.end.max(address + size);
-                if advances {
-                    self.dot = self.overlay.end;
-                }
-            }
-            None => {
-                self.overlay.group = None;
-                if advances {
-                    self.dot = address + size;
-                }
-            }
-        }
     }
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
         self.eval_in((expression, None), dot, None)

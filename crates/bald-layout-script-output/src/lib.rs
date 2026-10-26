@@ -210,3 +210,33 @@ pub fn place_absorbed(
         synthetic.offset = file + offset;
     }
 }
+
+/// Advance an output's VMA cursor while keeping overlay members at one base.
+pub fn advance_cursor(
+    overlay: &mut bald_layout_script_state::Overlay,
+    dot: &mut u64,
+    group: Option<u32>,
+    (address, lma, size): (u64, u64, u64),
+    advances: bool,
+) {
+    match group {
+        Some(group) => {
+            if overlay.group != Some(group) {
+                overlay.group = Some(group);
+                overlay.vma = address;
+                overlay.end = address;
+            }
+            overlay.lma = lma + size;
+            overlay.end = overlay.end.max(address + size);
+            if advances {
+                *dot = overlay.end;
+            }
+        }
+        None => {
+            overlay.group = None;
+            if advances {
+                *dot = address + size;
+            }
+        }
+    }
+}
