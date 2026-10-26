@@ -7490,6 +7490,7 @@ dependencies = [
  "bald-binary-read",
  "bald-output-gdb-symbols",
  "bald-output-gdb-units",
+ "bald-rayon",
  "gimli",
  "rustc-hash",
 ]

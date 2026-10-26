@@ -13,6 +13,7 @@ gimli.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 bald-output-gdb-units = { path = "../bald-output-gdb-units" }
 rustc-hash.workspace = true
+rayon.workspace = true
 
 [dev-dependencies]
 bald-output-gdb-symbols = { path = "../bald-output-gdb-symbols" }
