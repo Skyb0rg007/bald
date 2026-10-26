@@ -533,42 +533,38 @@ pub fn classify_gotpcrel(
     if addend != -4 {
         return GotUse::Slot;
     }
-    let off = r_offset as usize;
-    if off < 2 || off + 4 > sec.len() {
+    let Ok(off) = usize::try_from(r_offset) else {
+        return GotUse::Slot;
+    };
+    let Some(prefix) = sec.get(..off) else {
+        return GotUse::Slot;
+    };
+    if sec.len() - off < 4 {
         return GotUse::Slot;
     }
-    // REX.W prefix + 8b /r (mov r64, m64) with RIP-relative modrm.
-    let rex_mov = || {
-        off >= 3
-            && (0x48..=0x4f).contains(&sec[off - 3])
-            && sec[off - 2] == 0x8b
-            && sec[off - 1] & 0xc7 == 0x05
-    };
-    // ff /2 (call m64) with RIP-relative modrm.
-    let indirect_call = || sec[off - 2] == 0xff && sec[off - 1] == 0x15;
-    match rtype {
-        R_X86_64_REX_GOTPCRELX if rex_mov() => GotUse::RelaxMovToLea,
-        // APX: REX2 (d5, payload) + 8b /r with RIP-relative modrm, and the
-        // payload's W bit set so `lea` keeps the full 64-bit address.
-        R_X86_64_CODE_4_GOTPCRELX
-            if off >= 4
-                && sec[off - 4] == 0xd5
-                && sec[off - 3] & 0x08 != 0
-                && sec[off - 2] == 0x8b
-                && sec[off - 1] & 0xc7 == 0x05 =>
+    // Match suffixes of one checked prefix. This proves every instruction
+    // byte is in bounds without repeating bounds checks for individual bytes.
+    match (rtype, prefix) {
+        (R_X86_64_REX_GOTPCRELX, [.., 0x48..=0x4f, 0x8b, modrm]) if modrm & 0xc7 == 0x05 => {
+            GotUse::RelaxMovToLea
+        }
+        // APX REX2 carries W in its payload and needs the complete prefix.
+        (R_X86_64_CODE_4_GOTPCRELX, [.., 0xd5, payload, 0x8b, modrm])
+            if payload & 0x08 != 0 && modrm & 0xc7 == 0x05 =>
         {
             GotUse::RelaxMovToLea
         }
-        R_X86_64_GOTPCRELX if indirect_call() => GotUse::RelaxCallToDirect,
-        R_X86_64_GOTPCRELX if sec[off - 2..off] == [0xff, 0x25] => GotUse::RelaxJumpToDirect,
-        // Rust's current x86-64 codegen uses legacy GOTPCREL for -fno-plt
-        // indirect calls and address loads, even when the final target binds
-        // locally. The relocation's opcode is not an assembler promise as it
-        // is for GOTPCRELX, so inspect the complete instruction form before
-        // applying the same length-preserving rewrites. The caller separately
-        // proves the symbol is non-preemptible and has a concrete address.
-        R_X86_64_GOTPCREL if executable && indirect_call() => GotUse::RelaxCallToDirect,
-        R_X86_64_GOTPCREL if executable && rex_mov() => GotUse::RelaxMovToLea,
+        (R_X86_64_GOTPCRELX, [.., 0xff, 0x15]) => GotUse::RelaxCallToDirect,
+        (R_X86_64_GOTPCRELX, [.., 0xff, 0x25]) => GotUse::RelaxJumpToDirect,
+        // Legacy GOTPCREL has no assembler relaxation promise. Only accept
+        // the same complete instruction forms in executable sections; callers
+        // separately prove local binding and a concrete symbol address.
+        (R_X86_64_GOTPCREL, [.., 0xff, 0x15]) if executable => GotUse::RelaxCallToDirect,
+        (R_X86_64_GOTPCREL, [.., 0x48..=0x4f, 0x8b, modrm])
+            if executable && modrm & 0xc7 == 0x05 =>
+        {
+            GotUse::RelaxMovToLea
+        }
         _ => GotUse::Slot,
     }
 }
