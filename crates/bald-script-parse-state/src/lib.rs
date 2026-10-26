@@ -72,6 +72,7 @@ impl Acc {
             return Err(error);
         }
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
+        self.script.has_invalid_characters = !st.lex_warnings.is_empty();
         self.script.warnings.append(&mut st.lex_warnings);
         if let Some(entry) = st.entry.take() {
             self.script.entry = Some(entry);
