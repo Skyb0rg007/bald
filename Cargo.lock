@@ -1205,6 +1205,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-types",
+ "bald-layout-common-storage",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-bounds",

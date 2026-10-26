@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-common-storage = { path = "../bald-layout-common-storage" }
 bald-script-memory = { path = "../bald-script-memory" }
 bald-script-sections = { path = "../bald-script-sections" }
 rustc-hash.workspace = true

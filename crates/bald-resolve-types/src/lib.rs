@@ -395,6 +395,19 @@ impl RejectedSymbols {
     }
 }
 
+/// Cold ownership metadata created only for requested cross-reference checks.
+pub enum CrossRefTarget {
+    Output(u32),
+    Named(Box<[u8]>),
+}
+#[derive(Default)]
+pub struct CrossRefOwners {
+    pub symbols: FxHashMap<GlobalId, u32>,
+    pub named: FxHashMap<GlobalId, Box<[u8]>>,
+    pub common: Option<CrossRefTarget>,
+    pub tls_common: Option<CrossRefTarget>,
+}
+
 pub struct Resolution<'link> {
     /// Key material shared with parse-time metadata and this link's cache.
     pub name_hash_keys: &'link NameHashKeys,
@@ -453,7 +466,7 @@ pub struct Resolution<'link> {
     /// Explicit output section identities for exported script assignments. Absent on ordinary links.
     pub script_sections: Option<Box<FxHashMap<GlobalId, u32>>>,
     /// Exact non-object owners for requested NOCROSSREFS checks; absent otherwise.
-    pub cross_ref_sections: Option<Box<FxHashMap<GlobalId, u32>>>,
+    pub cross_ref_sections: Option<Box<CrossRefOwners>>,
 }
 
 impl<'link> Resolution<'link> {

@@ -1,15 +1,22 @@
 //! Final typed target ownership for opt-in output-section cross references.
+mod common;
 mod early;
 use anyhow::{Result, bail};
 use bald_input_types::{FileRef, GlobalId, SymbolId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
-use bald_resolve_types::{Definition, Resolution, SCRIPT_ABSOLUTE};
+use bald_resolve_types::{CrossRefOwners, CrossRefTarget, Definition, Resolution, SCRIPT_ABSOLUTE};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BoundPolicy {
     Final,
     Deferred,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TargetSection<'a> {
+    Output(OutputSectionId),
+    Named(&'a [u8]),
 }
 
 fn mapped_global(globals: &[GlobalId], first: usize, symbol: usize) -> Option<GlobalId> {
@@ -66,20 +73,29 @@ pub fn check<'link>(
                                 .and_then(|section| {
                                     placements[reference.file.index()].get(section.index())
                                 })
-                                .and_then(|placement| placement.out_sec.output_section()),
-                            _ => {
-                                owner(files, resolution, placements, outsecs, base, bounds, global)
-                            }
+                                .and_then(|placement| placement.out_sec.output_section())
+                                .map(TargetSection::Output),
+                            _ => target_section(
+                                files, resolution, placements, outsecs, base, bounds, global,
+                            ),
                         },
                         None => obj
                             .sym_real_section(si)
                             .and_then(|s| placements[fi].get(s.index()))
-                            .and_then(|p| p.out_sec.output_section()),
+                            .and_then(|p| p.out_sec.output_section())
+                            .map(TargetSection::Output),
                     };
                     let Some(target_section) = target_section else {
                         continue;
                     };
-                    let Some(to) = member(target_section) else {
+                    let target_name = match target_section {
+                        TargetSection::Output(section) => outsec_name(section),
+                        TargetSection::Named(name) => name,
+                    };
+                    let Some(to) = sections
+                        .iter()
+                        .position(|name| name.as_slice() == target_name)
+                    else {
                         continue;
                     };
                     if to == from || (*to_only && to != 0) {
@@ -95,7 +111,7 @@ pub fn check<'link>(
                         obj.name,
                         String::from_utf8_lossy(obj.section_name(&obj.sections[shndx])),
                         String::from_utf8_lossy(outsec_name(from_section)),
-                        String::from_utf8_lossy(outsec_name(target_section)),
+                        String::from_utf8_lossy(target_name),
                     );
                 }
             }
@@ -104,29 +120,47 @@ pub fn check<'link>(
     Ok(())
 }
 
-fn owner(
+/// Typed destination for a requested diagnostic, including unallocated COMMON
+/// names whose output description has no physical output section yet.
+pub fn target_section<'a>(
     files: &[FileRef<'_>],
-    resolution: &Resolution<'_>,
+    resolution: &'a Resolution<'_>,
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
     base: u64,
     bounds: BoundPolicy,
     mut global: GlobalId,
-) -> Option<OutputSectionId> {
+) -> Option<TargetSection<'a>> {
     for _ in 0..=resolution.linker_aliases.len() {
         let symbol = &resolution.globals[global.index()];
         if let Definition::Section(reference) = symbol.def {
             return files[reference.file.index()]
                 .sym_real_section(reference.sym.index())
                 .and_then(|s| placements[reference.file.index()].get(s.index()))
-                .and_then(|p| p.out_sec.output_section());
+                .and_then(|p| p.out_sec.output_section())
+                .map(TargetSection::Output);
         }
-        if let Some(&section) = resolution
-            .cross_ref_sections
-            .as_ref()
-            .and_then(|map| map.get(&global))
-        {
-            return (section != SCRIPT_ABSOLUTE).then(|| OutputSectionId::from_u32(section));
+        if let Some(owners) = resolution.cross_ref_sections.as_ref() {
+            if let Some(&section) = owners.symbols.get(&global) {
+                return (section != SCRIPT_ABSOLUTE)
+                    .then(|| TargetSection::Output(OutputSectionId::from_u32(section)));
+            }
+            if let Some(name) = owners.named.get(&global) {
+                return Some(TargetSection::Named(name));
+            }
+            if matches!(symbol.def, Definition::Common { .. }) {
+                let target = if symbol.tls & bald_resolve_types::TLS_COMMON != 0 {
+                    &owners.tls_common
+                } else {
+                    &owners.common
+                };
+                return target.as_ref().map(|target| match target {
+                    CrossRefTarget::Output(section) => {
+                        TargetSection::Output(OutputSectionId::from_u32(*section))
+                    }
+                    CrossRefTarget::Named(name) => TargetSection::Named(name),
+                });
+            }
         }
         if let Some(&(_, target)) = resolution
             .linker_aliases
@@ -140,7 +174,8 @@ fn owner(
             return None;
         }
         return bald_layout_script_bounds::bound(symbol.name, outsecs, base)
-            .and_then(|bound| bound.section(outsecs));
+            .and_then(|bound| bound.section(outsecs))
+            .map(TargetSection::Output);
     }
     None
 }
@@ -166,11 +201,12 @@ pub fn record<'link>(
     input: OwnerInputs<'_, 'link>,
 ) -> Result<()> {
     use bald_script_expr::{SectionRef, eval::SymbolSection};
-    let mut owners = rustc_hash::FxHashMap::default();
+    let mut owners = CrossRefOwners::default();
+    common::record(&input, resolution, &mut owners);
     let early = match (input.lld, input.script, input.symbols) {
-        (true, Some(script), Some(symbols)) if !symbols.values.is_empty() => {
-            Some(early::sections(script, symbols, &input, resolution)?)
-        }
+        (true, Some(script), Some(symbols)) if !symbols.values.is_empty() => Some(early::sections(
+            script, symbols, &input, resolution, &owners,
+        )?),
         _ => None,
     };
     if let Some(symbols) = input.symbols.filter(|symbols| !symbols.values.is_empty()) {
@@ -199,28 +235,28 @@ pub fn record<'link>(
                 Some(SymbolSection::DotIn(section)) if !input.lld => Some(section),
                 _ => None,
             };
-            let section = match reference {
-                Some(SectionRef::Output(index)) => Some(*index),
-                Some(SectionRef::Name(name)) => named.get(name.as_bytes()).copied(),
-                Some(SectionRef::Undefined) | None => None,
-            };
-            owners.insert(global, section.unwrap_or(SCRIPT_ABSOLUTE));
-        }
-    }
-    for &(global, _) in input.commons {
-        let definition = &resolution.globals[global.index()];
-        if matches!(definition.def, Definition::Common { .. }) {
-            let section = if definition.tls & bald_resolve_types::TLS_COMMON != 0 {
-                input.tls_common
-            } else {
-                input.common
-            };
-            if let Some(section) = section {
-                owners.insert(global, section.get());
+            match reference {
+                Some(SectionRef::Output(index)) => {
+                    owners.symbols.insert(global, *index);
+                }
+                Some(SectionRef::Name(name)) => {
+                    if let Some(&index) = named.get(name.as_bytes()) {
+                        owners.symbols.insert(global, index);
+                    } else {
+                        owners.named.insert(global, name.as_bytes().into());
+                    }
+                }
+                Some(SectionRef::Undefined) | None => {
+                    owners.symbols.insert(global, SCRIPT_ABSOLUTE);
+                }
             }
         }
     }
-    resolution.cross_ref_sections = (!owners.is_empty()).then(|| Box::new(owners));
+    let present = !owners.symbols.is_empty()
+        || !owners.named.is_empty()
+        || owners.common.is_some()
+        || owners.tls_common.is_some();
+    resolution.cross_ref_sections = present.then(|| Box::new(owners));
     Ok(())
 }
 
@@ -267,6 +303,3 @@ pub fn partial<'link>(
         BoundPolicy::Deferred,
     )
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,5 +1,8 @@
-use super::*;
+use bald_elf_cross_refs::{BoundPolicy, OwnerInputs, TargetSection, record, target_section};
 use bald_input_name::{NameHashContext, NameHashKeys};
+use bald_input_types::GlobalId;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_resolve_types::{Definition, Resolution};
 use bald_resolve_types::{Global, NSHARDS, RejectedSymbols, Shard, intern_extra};
 use bald_script_expr::{SectionRef, eval::SymbolSection};
 use rustc_hash::FxHashMap;
@@ -135,7 +138,7 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
         )
         .unwrap();
         assert_eq!(
-            owner(
+            target_section(
                 &[],
                 &resolution,
                 &[],
@@ -144,10 +147,10 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
                 BoundPolicy::Final,
                 ids[0]
             ),
-            Some(OutputSectionId::from_u32(1))
+            Some(TargetSection::Output(OutputSectionId::from_u32(1)))
         );
         assert_eq!(
-            owner(
+            target_section(
                 &[],
                 &resolution,
                 &[],
@@ -159,7 +162,7 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
             None
         );
         assert_eq!(
-            owner(
+            target_section(
                 &[],
                 &resolution,
                 &[],
@@ -168,11 +171,11 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
                 BoundPolicy::Final,
                 ids[2]
             ),
-            (!lld).then_some(OutputSectionId::from_u32(1))
+            (!lld).then_some(TargetSection::Output(OutputSectionId::from_u32(1)))
         );
         // Explicit ABSOLUTE also overrides a same-spelled synthetic bound.
         assert_eq!(
-            owner(
+            target_section(
                 &[],
                 &resolution,
                 &[],
@@ -218,7 +221,7 @@ fn allocated_common_and_linker_bounds_have_explicit_owners() {
     )
     .unwrap();
     assert_eq!(
-        owner(
+        target_section(
             &[],
             &resolution,
             &[],
@@ -227,10 +230,10 @@ fn allocated_common_and_linker_bounds_have_explicit_owners() {
             BoundPolicy::Deferred,
             GlobalId::from_u32(0)
         ),
-        Some(OutputSectionId::from_u32(0))
+        Some(TargetSection::Output(OutputSectionId::from_u32(0)))
     );
     assert_eq!(
-        owner(
+        target_section(
             &[],
             &resolution,
             &[],
@@ -243,7 +246,7 @@ fn allocated_common_and_linker_bounds_have_explicit_owners() {
     );
     for id in [0, 1] {
         assert_eq!(
-            owner(
+            target_section(
                 &[],
                 &resolution,
                 &[],
@@ -252,7 +255,7 @@ fn allocated_common_and_linker_bounds_have_explicit_owners() {
                 BoundPolicy::Final,
                 GlobalId::from_u32(id)
             ),
-            Some(OutputSectionId::from_u32(0))
+            Some(TargetSection::Output(OutputSectionId::from_u32(0)))
         );
     }
 }
@@ -321,12 +324,120 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
     )
     .unwrap();
     for (index, id) in ids.into_iter().enumerate() {
-        let expected = matches!(index, 3 | 5 | 8).then_some(OutputSectionId::from_u32(0));
+        let expected = matches!(index, 3 | 5 | 8)
+            .then_some(TargetSection::Output(OutputSectionId::from_u32(0)));
         assert_eq!(
-            owner(&[], &resolution, &[], &outputs, 0, BoundPolicy::Final, id),
+            target_section(&[], &resolution, &[], &outputs, 0, BoundPolicy::Final, id),
             expected,
             "{}",
             String::from_utf8_lossy(names[index])
         );
+    }
+}
+
+#[test]
+fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
+    for physical in [false, true] {
+        for absolute in [false, true] {
+            let context = NameHashContext::default();
+            let keys = context.keys();
+            let storage = bald_input_storage::LinkStorage::new();
+            let mut resolution = resolution(keys, Vec::new());
+            resolution.shards = (0..NSHARDS)
+                .map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage)))
+                .collect();
+            let obj = intern_extra(
+                &mut resolution.shards,
+                &mut resolution.globals,
+                keys,
+                b"obj",
+            );
+            resolution.globals[obj.index()].def = Definition::Common { size: 8, align: 8 };
+            resolution.has_common = true;
+            let alias = intern_extra(
+                &mut resolution.shards,
+                &mut resolution.globals,
+                keys,
+                b"target",
+            );
+            resolution.globals[alias.index()].def = Definition::LinkerDefined;
+            let expression = if absolute { "ABSOLUTE(obj)" } else { "obj" };
+            let script = bald_script_parse::parse_linking_for(
+                &format!("SECTIONS {{ .to : {{ target = {expression}; *(COMMON) }} }}"),
+                None,
+                false,
+                true,
+            )
+            .unwrap()
+            .sections
+            .unwrap();
+            let mut outputs = vec![section(b".from", 3, 1, 8, 8, 0x400000)];
+            if physical {
+                outputs.push(section(b".to", 3, 1, 0, 8, 0x800000));
+            }
+            let values = [(b"target".to_vec(), 0)].into_iter().collect();
+            let sections = [(b"target".to_vec(), SymbolSection::Absolute)]
+                .into_iter()
+                .collect();
+            record(
+                &mut resolution,
+                OwnerInputs {
+                    files: &[],
+                    placements: &[],
+                    script: Some(&script),
+                    page: 0x1000,
+                    header_size: 0,
+                    symbols: Some(bald_layout_script_state::ScriptSymbols {
+                        values: &values,
+                        sections: &sections,
+                    }),
+                    sections: &outputs,
+                    commons: &[],
+                    common: None,
+                    tls_common: None,
+                    lld: true,
+                },
+            )
+            .unwrap();
+            let expected = if physical {
+                TargetSection::Output(OutputSectionId::from_u32(1))
+            } else {
+                TargetSection::Named(b".to")
+            };
+            assert_eq!(
+                target_section(
+                    &[],
+                    &resolution,
+                    &[],
+                    &outputs,
+                    0,
+                    BoundPolicy::Deferred,
+                    obj
+                ),
+                Some(expected)
+            );
+            let actual = target_section(
+                &[],
+                &resolution,
+                &[],
+                &outputs,
+                0,
+                BoundPolicy::Deferred,
+                alias,
+            );
+            if absolute {
+                assert_eq!(actual, None);
+            } else {
+                assert_eq!(
+                    actual,
+                    if physical {
+                        Some(TargetSection::Output(OutputSectionId::from_u32(1)))
+                    } else {
+                        Some(TargetSection::Named(b".to"))
+                    }
+                );
+            }
+            assert_eq!(values[b"target".as_slice()], 0);
+        }
     }
 }

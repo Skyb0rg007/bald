@@ -5,7 +5,7 @@ use crate::OwnerInputs;
 use anyhow::Result;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::{Region, ScriptSymbols};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::{CrossRefOwners, CrossRefTarget, Definition, Resolution, SCRIPT_ABSOLUTE};
 use bald_script_expr::{Env, SectionRef, eval::SymbolSection};
 use bald_script_sections::{Command, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -17,6 +17,7 @@ pub(super) fn sections<'link>(
     final_symbols: ScriptSymbols<'_>,
     input: &OwnerInputs<'_, 'link>,
     resolution: &Resolution<'link>,
+    owners: &CrossRefOwners,
 ) -> Result<FxHashMap<Vec<u8>, SymbolSection>> {
     let assignments: Vec<_> = script
         .effective_assignments()
@@ -60,6 +61,7 @@ pub(super) fn sections<'link>(
         input,
         resolution,
         common_offsets: std::cell::OnceCell::new(),
+        owners,
     };
     let regions = if script.regions().is_empty() {
         Vec::new()
@@ -216,6 +218,7 @@ struct Source<'a, 'link> {
     input: &'a OwnerInputs<'a, 'link>,
     resolution: &'a Resolution<'link>,
     common_offsets: std::cell::OnceCell<FxHashMap<bald_input_types::GlobalId, u64>>,
+    owners: &'a CrossRefOwners,
 }
 
 impl Source<'_, '_> {
@@ -250,10 +253,20 @@ impl Source<'_, '_> {
                 }
             }
             Definition::Common { .. } => {
-                let section = if symbol.tls & bald_resolve_types::TLS_COMMON != 0 {
-                    self.input.tls_common
+                let default = if symbol.tls & bald_resolve_types::TLS_COMMON != 0 {
+                    &self.owners.tls_common
                 } else {
-                    self.input.common
+                    &self.owners.common
+                };
+                let section = if let Some(&section) = self.owners.symbols.get(&id) {
+                    (section != SCRIPT_ABSOLUTE).then_some(SectionRef::Output(section))
+                } else if let Some(name) = self.owners.named.get(&id) {
+                    Some(SectionRef::Name(name.as_ref().into()))
+                } else {
+                    default.as_ref().map(|target| match target {
+                        CrossRefTarget::Output(section) => SectionRef::Output(*section),
+                        CrossRefTarget::Named(name) => SectionRef::Name(name.as_ref().into()),
+                    })
                 };
                 let offset = self
                     .common_offsets
@@ -261,10 +274,7 @@ impl Source<'_, '_> {
                     .get(&id)
                     .copied()
                     .unwrap_or(0);
-                (
-                    offset,
-                    section.map(|section| SectionRef::Output(section.get())),
-                )
+                (offset, section)
             }
             Definition::LinkerDefined => {
                 if let Some(&(_, target)) = self
