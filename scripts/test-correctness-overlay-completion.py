@@ -94,6 +94,7 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                                        '.one {BYTE(1)}, .two {BYTE(2)}')):
         all_cases.append((f'member-{number}', base,
                           f'OVERLAY 0x500000 : AT(0x600000) {{ {members} }}', ''))
+    all_cases.append(('trailer-absent', base, '', 'marker = .; .after : { BYTE(11) } >RAM :text'))
     for label, assembly, overlay, suffix in all_cases:
         (work / 'entry.s').write_text(assembly_for_target(assembly))
         p = run(['clang', *compile_flags, '-c', 'entry.s', '-o', 'entry.o'], work)
@@ -156,7 +157,43 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                 assert outputs[0] == outputs[1], (dialect, overlay, 'raw bytes')
                 report.append(dict(case='raw-' + overlay, dialect=dialect,
                                    size=len(outputs[1]), sha256=hashlib.sha256(outputs[1]).hexdigest()))
-print(f'{len(report)} reference pairs, {len(mismatches)} mismatches; 8 retained/fresh edits passed')
+# Preserve every full mismatch. Baseline placement defects are classified only
+# when the identical field deltas reproduce with no OVERLAY in a matching fixture.
+controls = {(m['case'], m['dialect'], m['route']): m for m in mismatches
+            if m['case'] in ('empty-dot-absent', 'trailer-absent')}
+baseline_mismatches = []
+owned_mismatches = []
+
+def delta_fields(mismatch):
+    sides = []
+    for key in ('reference', 'candidate'):
+        record = mismatch[key]
+        if not record['ok']:
+            return None
+        record = dict(record, sections=dict(record['sections']), symbols=dict(record['symbols']))
+        after = record['sections'].pop('.after', None)
+        marker = record['symbols'].pop('marker', None)
+        if after is None or marker is None:
+            return None
+        sides.append((record, after, marker))
+    ref, cand = sides
+    if ref[0] != cand[0] or ref[1][1:] != cand[1][1:]:
+        return None
+    return cand[1][0] - ref[1][0], cand[2] - ref[2]
+
+for mismatch in mismatches:
+    name = mismatch['case']
+    control_name = 'trailer-absent' if name.startswith('trailer-') else 'empty-dot-absent'
+    control = controls.get((control_name, mismatch['dialect'], mismatch['route']))
+    known_baseline = ((a.shared or a.positional) and mismatch['dialect'] == 'gnu'
+                      and (name == 'empty-dot' or name.startswith('trailer-')
+                           or name == 'empty-dot-absent')
+                      and control is not None
+                      and delta_fields(mismatch) is not None
+                      and delta_fields(mismatch) == delta_fields(control))
+    (baseline_mismatches if known_baseline else owned_mismatches).append(mismatch)
+print(f'{len(report)} reference pairs, {len(owned_mismatches)} owned-contract mismatches, '
+      f'{len(baseline_mismatches)} explicit no-OVERLAY baseline mismatches; 8 retained/fresh edits passed')
 for mismatch in mismatches:
     print(mismatch)
 if a.output:
@@ -164,7 +201,7 @@ if a.output:
     a.output.write_text(json.dumps(dict(
         binary=str(a.bald.resolve()), binary_sha256=hashlib.sha256(a.bald.read_bytes()).hexdigest(),
         source=run(['git', 'rev-parse', 'HEAD'], Path(__file__).resolve().parent.parent).stdout.decode().strip(),
-        link_flags=link_flags, script_flags=script_flags, rows=report, mismatches=mismatches, retained_pairs=8,
+        link_flags=link_flags, script_flags=script_flags, rows=report, mismatches=mismatches, owned_mismatches=owned_mismatches, baseline_mismatches=baseline_mismatches, retained_pairs=8,
     ), indent=2) + '\n')
 
-raise SystemExit(bool(mismatches))
+raise SystemExit(bool(owned_mismatches))
