@@ -67,3 +67,21 @@ fn gnu_comma_may_precede_an_empty_include() {
     assert!(parse_linking_for(&text, Some(&load), false, false).is_ok());
     assert!(parse_linking_for(&text, Some(&load), false, true).is_err());
 }
+
+#[test]
+fn gnu_comma_may_follow_an_include_declaration() {
+    for contents in ["", RAM] {
+        let load = |_: &std::path::Path| Ok(contents.as_bytes().to_vec());
+        for lld in [false, true] {
+            let text = format!("MEMORY {{ INCLUDE regions.ld , /* gap */ {OTHER} }}");
+            assert_eq!(
+                parse_linking_for(&text, Some(&load), false, lld).is_ok(),
+                !lld
+            );
+            assert!(
+                parse_linking_for("MEMORY { INCLUDE regions.ld , }", Some(&load), false, lld)
+                    .is_err()
+            );
+        }
+    }
+}

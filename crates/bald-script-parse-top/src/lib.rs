@@ -794,6 +794,7 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         if !quoted && name == "INCLUDE" {
             let path = parser.file_word()?;
             parser.include(&path, |p, acc| memory_regions(p, acc, true), acc)?;
+            memory_separator(parser)?;
             continue;
         }
         let attributes = if parser.peek() == Some(b'(') {
@@ -831,16 +832,20 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
             }
             None => acc.regions.push(region),
         }
-        // GNU permits a comma only between declarations; INCLUDE is itself
-        // a declaration, even when its file is empty. An included list has
-        // its own end boundary, so its trailing comma cannot escape to here.
-        if !parser.st.lld && parser.eat(",") {
-            parser.skip_ws();
-            if parser.pos == parser.src.len() || parser.peek() == Some(b'}') {
-                return Err("expected MEMORY declaration after comma".into());
-            }
+        memory_separator(parser)?;
+    }
+}
+
+// INCLUDE is itself a declaration, even when its file is empty. Each source
+// has its own end boundary: a trailing comma cannot escape an included list.
+fn memory_separator(parser: &mut Parser<'_>) -> Result<()> {
+    if !parser.st.lld && parser.eat(",") {
+        parser.skip_ws();
+        if parser.pos == parser.src.len() || parser.peek() == Some(b'}') {
+            return Err("expected MEMORY declaration after comma".into());
         }
     }
+    Ok(())
 }
 
 fn parse_memory_attributes(parser: &mut Parser<'_>) -> Result<MemoryAttributes> {

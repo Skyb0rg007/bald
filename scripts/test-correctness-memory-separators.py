@@ -61,7 +61,20 @@ def main():
     region = 'ram : ORIGIN = 0x400000, LENGTH = 0x10000'
     second = 'other : ORIGIN = 0x800000, LENGTH = 0x10000'
     cases = {'empty': '', 'one': region, 'adjacent': region + ' /* gap */ ' + second,
-             'comma-between': region + ' , /* gap */ ' + second}
+             'comma-between': region + ' , /* gap */ ' + second,
+             'include-empty': 'INCLUDE empty-regions.ld',
+             'include-one': 'INCLUDE regions.ld',
+             'include-nested': 'INCLUDE nested-regions.ld',
+             'include-comma-before-empty': region + ', INCLUDE empty-regions.ld',
+             'include-comma-after-empty': 'INCLUDE empty-regions.ld , ' + region,
+             'include-comma-after-one': 'INCLUDE regions.ld , ' + second,
+             'include-trailing-comma': 'INCLUDE regions.ld ,',
+             'include-double-comma': 'INCLUDE regions.ld ,, ' + second,
+             'include-semicolon': 'INCLUDE regions.ld ; ' + second,
+             'include-file-trailing-comma': 'INCLUDE bad-regions.ld ' + second}
+    controls = {'empty', 'one', 'adjacent', 'include-empty', 'include-one', 'include-nested'}
+    gnu_comma = {'comma-between', 'include-comma-before-empty',
+                 'include-comma-after-empty', 'include-comma-after-one'}
     for token in [';', ',']:
         for name, body in [('empty', token), ('leading', token + region),
                            ('trailing', region + token),
@@ -85,6 +98,12 @@ def main():
                         # origin to isolate grammar from that separate policy.
                         address = '0' if partial else '0x400000'
                         text = text.replace('0x400000', address)
+                        include_region = region.replace('ram :', 'ram (rwx) :').replace('0x400000', address)
+                        includes = {'regions.ld': include_region, 'empty-regions.ld': '',
+                                    'nested-regions.ld': 'INCLUDE regions.ld',
+                                    'bad-regions.ld': include_region + ','}
+                        for filename, content in includes.items():
+                            (work / filename).write_text(content)
                         (work / 'body.ld').write_text(text)
                         (work / 'outer.ld').write_text('INCLUDE body.ld\n')
                         script = 'outer.ld' if route == 'include' else 'body.ld'
@@ -97,7 +116,7 @@ def main():
                             # default-script augmentation address policy.
                             common += ['--section-start=.text=' + address]
                         common += ['start.o']
-                        accepted = name in ['empty', 'one', 'adjacent'] or (name == 'comma-between' and mode == 'gnu')
+                        accepted = name in controls or (name in gnu_comma and mode == 'gnu')
                         facts = []
                         for label, binary, cache in [('reference', reference, 'off'),
                                                      ('fresh', candidates[mode], 'off'),
@@ -106,7 +125,7 @@ def main():
                             output.unlink(missing_ok=True)
                             record = run([binary, *common, '-o', output], cache)
                             record.update(bits=bits, mode=mode, partial=partial, route=route,
-                                          case=name, tool=label, script=text, assembly=assembly)
+                                          case=name, tool=label, script=text, assembly=assembly, includes=includes)
                             assert (record['status'] == 0) == accepted, record
                             assert output.exists() == accepted, record
                             if accepted:
