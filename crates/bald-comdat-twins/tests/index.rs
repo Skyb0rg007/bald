@@ -20,7 +20,7 @@ fn lazy_queries_match_eager_twins_for_mixed_groups_and_legacy_sections() {
         } else {
             ".section .text.alias,\"axG\",@progbits,alias,comdat\n"
         };
-        let source = format!(
+        let mut source = format!(
             ".section .text.sig,\"axG\",@progbits,sig,comdat\n.globl sig\nsig: ret\n\
              .section .same,\"G\",@{kind},sig,comdat\n.zero {size}\n\
              .section .debug_aux,\"G\",@progbits,sig,comdat\n.quad 42\n\
@@ -30,6 +30,13 @@ fn lazy_queries_match_eager_twins_for_mixed_groups_and_legacy_sections() {
              .section .debug_other,\"G\",@progbits,other_sig,comdat\n.quad 9\n\
              {alias}.weak alias\nalias: ret\n"
         );
+        // Dense discarded groups must preserve the same eager/lazy answers
+        // under concurrent queries, including mismatched member sizes.
+        for member in 0..64 {
+            source.push_str(&format!(
+                ".section .debug_dense_{member},\"G\",@progbits,sig,comdat\n.zero {size}\n"
+            ));
+        }
         let input = temp.path().join(format!("{index}.s"));
         let output = temp.path().join(format!("{index}.o"));
         fs::write(&input, source).unwrap();
