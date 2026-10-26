@@ -105,6 +105,26 @@ def main():
                         flags = [f'-{kind}', *flags]
                     link('assignment-history', 'lld', path, edit, flags)
 
+    for route in ['positional', 'include', 'direct']:
+        for scenario in ['forward-alias', 'self-update']:
+            path = directory(f'{scenario}-{route}')
+            script = path / 'script.ld'
+            for edit, value in enumerate([0x1234, 0x2468, 0x1234]):
+                if scenario == 'forward-alias':
+                    script.write_text(f'x = {value}; b = a; c = x;\n')
+                    before, after = ['--defsym=a=x'], ['--defsym=x=0x5678']
+                else:
+                    script.write_text(f'x = {value}; a = x; b = a; c = b;\n')
+                    before, after = [], ['--defsym=x=(x+1)', '--defsym=x=(x+2)']
+                flags = [script]
+                if route == 'include':
+                    wrapper = path / 'wrapper.ld'
+                    wrapper.write_text(f'INCLUDE {script}\n')
+                    flags = [wrapper]
+                elif route == 'direct':
+                    flags = ['-T', script]
+                link('forward-and-self-history', 'lld', path, edit, [*before, *flags, *after])
+
     for route in ['positional', 'include', 'library', 'group', 'mixed-direct']:
         path = directory(f'multiple-{route}')
         first, second = path / 'first.ld', path / 'second.ld'
