@@ -2,6 +2,7 @@
 """F324: reference/fresh/retained ownership edits, including address-range traps."""
 import argparse
 import importlib.util
+import struct
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location('byte_gate', Path(__file__).with_name('test-correctness-version-byte-repairs.py'))
@@ -16,6 +17,8 @@ def main():
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--build-source', required=True)
     ap.add_argument('--keep-going', action='store_true')
+    ap.add_argument('--elf32', action='store_true', help='decode IA32 outputs without native execution')
+    ap.add_argument('--relocatable', action='store_true', help='exercise partial links')
     args = ap.parse_args()
     gate = gate_module.Gate(args)
     assembly = b'''.text
@@ -27,6 +30,8 @@ syscall
 .globl obj
 obj: .long 7
 '''
+    if args.elf32:
+        assembly = b'.text\n.globl _start\n_start: mov target, %ebx\nmov $1, %eax\nint $0x80\n.data\n.globl obj\nobj: .long 7\n'
     definitions = [
         'target = obj;', 'target = ADDR(.data);', 'target = .;',
         'PROVIDE(target = obj);', 'HIDDEN(target = .);',
@@ -44,6 +49,8 @@ obj: .long 7
                 'NOCROSSREFS_TO(.text .data)', '',
             ]):
                 directory = gate.directory(f'{mode}-{route}-{rule_index}', assembly)
+                if args.elf32:
+                    gate_module.checked([gate.assembler, '-m32', '-c', directory / 'input.s', '-o', directory / 'input.o'])
                 for edit, definition in enumerate(definitions):
                     text = (f'{rule}\nENTRY(_start) SECTIONS {{ . = 0x400000; '
                             '.text : { *(.text) } .data ALIGN(0x1000) : { '
@@ -56,15 +63,41 @@ obj: .long 7
                         wrapper.write_text(f'INCLUDE {script}\n')
                         flags = ['-T', wrapper]
                     def inspect(image):
-                        sections = gate_module.sections(image)
-                        syms = gate_module.symbols(image)
-                        return dict(payload={k.decode(): sections[k].hex() for k in [b'.text', b'.data']},
-                                    values={k.decode(): syms[k] for k in [b'obj', b'target']})
+                        return metadata(image)
                     # Address-outside-owner controls test enforcement only.
-                    execute = None if '+ 0x1000' in definition else native
+                    execute = None if args.elf32 or args.relocatable or '+ 0x1000' in definition else native
+                    if args.elf32:
+                        flags = ['-m', 'elf_i386', *flags]
+                    if args.relocatable:
+                        flags = ['-r', *flags]
                     gate.link('crossref-ownership', mode, directory, edit,
                               flags, inspect, execute)
     gate.finish()
+
+
+def metadata(image):
+    data = image.read_bytes()
+    wide = data[4] == 2
+    off = struct.unpack_from('<Q' if wide else '<I', data, 40 if wide else 32)[0]
+    size, count, names = struct.unpack_from('<HHH', data, 58 if wide else 46)
+    headers = [struct.unpack_from('<IIQQQQIIQQ' if wide else '<IIIIIIIIII', data, off + i * size) for i in range(count)]
+    strings = headers[names]
+    names = data[strings[4]:strings[4] + strings[5]]
+    payload = {}
+    values = {}
+    for h in headers:
+        name = names[h[0]:].split(b'\0', 1)[0]
+        if name in [b'.text', b'.data']:
+            payload[name.decode()] = data[h[4]:h[4] + h[5]].hex()
+        if h[1] == 2:
+            strings = headers[h[6]]
+            table = data[strings[4]:strings[4] + strings[5]]
+            for at in range(h[4], h[4] + h[5], h[9]):
+                fields = struct.unpack_from('<IBBHQQ' if wide else '<IIIBBH', data, at)
+                sym = table[fields[0]:].split(b'\0', 1)[0]
+                if sym in [b'obj', b'target']:
+                    values[sym.decode()] = fields[4] if wide else fields[1]
+    return dict(payload=payload, values=values)
 
 
 def native(image):
