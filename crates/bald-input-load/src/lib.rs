@@ -58,6 +58,8 @@ pub struct InputContext<'a> {
     #[cfg(target_os = "linux")]
     mapped_inputs: [Mutex<Vec<&'a Mmap>>; LOAD_SHARDS],
     #[cfg(target_os = "linux")]
+    has_mapped_inputs: AtomicBool,
+    #[cfg(target_os = "linux")]
     shared_mappings: [Mutex<FxHashMap<MappingKey, SharedMapping<'a>>>; LOAD_SHARDS],
     read_medium_windows_inputs: AtomicBool,
     /// Known-length inputs up to this size are read instead of mapped.
@@ -94,6 +96,8 @@ impl<'a> InputContext<'a> {
             cleanup_pool: Mutex::new(None),
             #[cfg(target_os = "linux")]
             mapped_inputs: std::array::from_fn(|_| Mutex::new(Vec::new())),
+            #[cfg(target_os = "linux")]
+            has_mapped_inputs: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
             shared_mappings: std::array::from_fn(|_| Mutex::new(FxHashMap::default())),
             read_medium_windows_inputs: AtomicBool::new(false),
@@ -277,6 +281,9 @@ impl<'a> InputContext<'a> {
     /// small for parallel discard to beat ordinary teardown.
     #[cfg(target_os = "linux")]
     fn input_page_chunks(&self) -> (Vec<(usize, usize)>, usize) {
+        if !self.has_mapped_inputs.load(Ordering::Acquire) {
+            return (Vec::new(), 0);
+        }
         let mappings: Vec<&Mmap> = self
             .mapped_inputs
             .iter()
@@ -813,6 +820,12 @@ fn map_large<'link>(
     // MADV_RANDOM more so: each call takes mmap_lock for write, and with
     // uncached inputs it turns every fault into a synchronous 4 KiB read.
     // Demand paging plus the kernel's normal readahead wins.
+    // Publish presence before retaining or sharing any mapping, including
+    // forced small maps. Once true, loaders only read this shared cache line.
+    #[cfg(target_os = "linux")]
+    if !context.has_mapped_inputs.load(Ordering::Acquire) {
+        context.has_mapped_inputs.store(true, Ordering::Release);
+    }
     let mmap = context.storage().retain(mmap);
     #[cfg(target_os = "linux")]
     if mmap.len() >= 64 << 10 {
