@@ -1,7 +1,7 @@
 //! Object-wide facts collected while the parser already visits section names.
 
 use bald_elf_abi::Shdr;
-use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE};
+use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHF_LINK_ORDER};
 
 use crate::SectionClass;
 
@@ -9,16 +9,32 @@ const GNU: u8 = 1;
 const LLD: u8 = 2;
 const SPLIT_STACK: u8 = 4;
 const LINKONCE: u8 = 8;
-const NAME_COMPLETE: u8 = 128;
+const NAME_GROUPS: u8 = 7;
+const HAS_ROOT_NAME: u8 = 8;
+
+/// Parse-local facts. Only completion publishes them into SectionFeatures.
+#[derive(Clone, Copy, Default)]
+pub struct NameFacts(u8);
+
+impl NameFacts {
+    #[inline]
+    pub fn observe(&mut self, header: &Shdr, name: &[u8]) {
+        let group = name_group(name);
+        self.0 |= group;
+        if group != 0 && header.sh_flags & (SHF_ALLOC | SHF_LINK_ORDER) == SHF_ALLOC {
+            self.0 |= HAS_ROOT_NAME;
+        }
+    }
+}
 
 /// Three alphabet ranges conservatively group identifier prefixes. A hit
 /// still needs an exact name match; unknown synthetic objects never reject.
 #[inline]
 fn name_group(name: &[u8]) -> u8 {
     match name.first() {
-        Some(b'a'..=b'i' | b'A'..=b'I' | b'_') => 16,
-        Some(b'j'..=b'r' | b'J'..=b'R') => 32,
-        Some(b's'..=b'z' | b'S'..=b'Z') => 64,
+        Some(b'a'..=b'i' | b'A'..=b'I' | b'_') => 1,
+        Some(b'j'..=b'r' | b'J'..=b'R') => 2,
+        Some(b's'..=b'z' | b'S'..=b'Z') => 4,
         _ => 0,
     }
 }
@@ -32,7 +48,6 @@ impl SectionFeatures {
     /// `tail` starts at sh_name and includes the remaining string table.
     #[inline]
     pub fn observe(&mut self, header: &Shdr, tail: &[u8]) {
-        self.0 |= name_group(tail);
         self.0 |= excluded_modes(header, tail);
         if tail.starts_with(b".note.GNU-split-stack\0") {
             self.0 |= SPLIT_STACK;
@@ -43,13 +58,26 @@ impl SectionFeatures {
     }
 
     /// Call only after observing every header, including lazy-name types.
-    pub fn finish_names(&mut self) {
-        self.0 |= NAME_COMPLETE;
+    pub fn finish_names(&mut self, names: NameFacts) {
+        // Four high bits encode unknown (0), known empty (8), or one of
+        // seven nonempty prefix masks with a root-presence bit. Empty with
+        // roots is impossible, leaving its code available for known empty.
+        let facts = if names.0 == 0 { HAS_ROOT_NAME } else { names.0 };
+        self.0 = (self.0 & 15) | (facts << 4);
     }
 
     #[inline]
     pub fn may_have_identifier(self, name: &[u8]) -> bool {
-        self.0 & NAME_COMPLETE == 0 || self.0 & name_group(name) != 0
+        let facts = self.0 >> 4;
+        facts == 0 || facts & name_group(name) != 0
+    }
+
+    /// Allocated identifier sections without SHF_LINK_ORDER can be implicit
+    /// marker roots. Prefix collisions may admit extra work, never omit it.
+    #[inline]
+    pub fn may_have_root_identifier(self, name: &[u8]) -> bool {
+        let facts = self.0 >> 4;
+        facts == 0 || (facts & HAS_ROOT_NAME != 0 && facts & NAME_GROUPS & name_group(name) != 0)
     }
 
     #[inline]
@@ -113,9 +141,9 @@ fn excluded_modes(header: &Shdr, tail: &[u8]) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{SectionFeatures, excluded};
+    use super::{NameFacts, SectionFeatures, excluded};
     use bald_elf_abi::Shdr;
-    use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHT_PROGBITS, SHT_RELA};
+    use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHF_LINK_ORDER, SHT_PROGBITS, SHT_RELA};
     use bytemuck::Zeroable;
 
     #[test]
@@ -194,24 +222,83 @@ mod tests {
             let name = [byte, 0];
             let mut facts = SectionFeatures::default();
             assert!(facts.may_have_identifier(&name));
-            facts.observe(&header, &name); // Include lazy and non-allocated names.
-            facts.finish_names();
+            let mut names = NameFacts::default();
+            names.observe(&header, &name); // Include lazy and non-allocated names.
+            facts.finish_names(names);
             assert_eq!(
                 facts.may_have_identifier(&name),
                 byte.is_ascii_alphabetic() || byte == b'_'
             );
         }
         let mut facts = SectionFeatures::default();
-        facts.observe(&header, b"xylophone\0");
+        let mut names = NameFacts::default();
+        names.observe(&header, b"xylophone\0");
         assert!(facts.may_have_identifier(b"parrot")); // Incomplete remains conservative.
-        facts.finish_names();
+        facts.finish_names(names);
         assert!(!facts.may_have_identifier(b"parrot"));
         assert!(!facts.may_have_identifier(b"lemon"));
         assert!(facts.may_have_identifier(b"zebra")); // Allowed collision.
-        facts.observe(&header, b"parrot\0");
+        names.observe(&header, b"parrot\0");
+        facts.finish_names(names);
         assert!(facts.may_have_identifier(b"Parrot"));
         let mut empty = SectionFeatures::default();
-        empty.finish_names();
+        empty.finish_names(NameFacts::default());
         assert!(!empty.may_have_identifier(b"_empty"));
+    }
+
+    #[test]
+    fn completed_prefix_and_root_masks_preserve_existing_flags() {
+        let names = [b"apple".as_slice(), b"mango", b"zebra"];
+        for mask in 0..8u8 {
+            for roots in 0..8u8 {
+                if roots & !mask != 0 {
+                    continue;
+                }
+                let mut summary = SectionFeatures::default();
+                let mut facts = NameFacts::default();
+                let mut header = Shdr {
+                    sh_type: SHT_PROGBITS,
+                    sh_flags: SHF_ALLOC | SHF_EXCLUDE,
+                    ..Shdr::zeroed()
+                };
+                summary.observe(&header, b".gnu.linkonce.x\0");
+                summary.observe(&header, b".note.GNU-split-stack\0");
+                for (i, name) in names.iter().enumerate() {
+                    if mask & (1 << i) == 0 {
+                        continue;
+                    }
+                    header.sh_flags = SHF_ALLOC
+                        | if roots & (1 << i) == 0 {
+                            SHF_LINK_ORDER
+                        } else {
+                            0
+                        };
+                    facts.observe(&header, name);
+                }
+                summary.finish_names(facts);
+                assert!(summary.has_split_stack() && summary.has_linkonce());
+                assert!(summary.has_excluded(false) && summary.has_excluded(true));
+                for (i, name) in names.iter().enumerate() {
+                    assert_eq!(summary.may_have_identifier(name), mask & (1 << i) != 0);
+                    assert_eq!(
+                        summary.may_have_root_identifier(name),
+                        roots != 0 && mask & (1 << i) != 0
+                    );
+                }
+            }
+        }
+        let mut nonalloc = NameFacts::default();
+        nonalloc.observe(
+            &Shdr {
+                sh_type: SHT_RELA,
+                ..Shdr::zeroed()
+            },
+            b"apple",
+        );
+        let mut summary = SectionFeatures::default();
+        assert!(summary.may_have_root_identifier(b"apple"));
+        summary.finish_names(nonalloc);
+        assert!(summary.may_have_identifier(b"apple"));
+        assert!(!summary.may_have_root_identifier(b"apple"));
     }
 }

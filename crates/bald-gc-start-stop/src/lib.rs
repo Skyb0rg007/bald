@@ -13,6 +13,7 @@ use bald_gc_pre::GcPre;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, ObjectFile};
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, DynamicSource, Resolution};
+use bald_section_class::names::identifier_prefix;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -287,6 +288,15 @@ fn name_lengths(names: &[&[u8]]) -> u64 {
         .fold(0, |bits, name| bits | 1u64 << name.len().min(63))
 }
 
+fn may_select(object: &ObjectFile<'_>, name: &[u8], link_order: bool) -> bool {
+    !name.first().is_some_and(identifier_prefix)
+        || if link_order {
+            object.section_features.may_have_identifier(name)
+        } else {
+            object.section_features.may_have_root_identifier(name)
+        }
+}
+
 fn surviving_names(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
@@ -303,16 +313,21 @@ fn surviving_names(
         }
         return live;
     }
-    let all = if names.len() == 64 {
-        u64::MAX
-    } else {
-        (1u64 << names.len()) - 1
-    };
     let lengths = name_lengths(names);
     let live = files
         .par_iter()
         .enumerate()
         .map(|(fi, obj)| {
+            let possible = names.iter().enumerate().fold(0, |bits, (index, name)| {
+                bits | if may_select(obj, name, true) {
+                    1u64 << index
+                } else {
+                    0
+                }
+            });
+            if possible == 0 {
+                return 0;
+            }
             let mut live = 0u64;
             for (name, section) in selected_file(fi, obj, names, true, lengths) {
                 if !discarded[fi]
@@ -320,7 +335,7 @@ fn surviving_names(
                     .is_some_and(|mask| mask[section.section().index()])
                 {
                     live |= 1u64 << name;
-                    if live == all {
+                    if live == possible {
                         break;
                     }
                 }
@@ -341,6 +356,7 @@ fn selected(files: &[FileRef], names: &[&[u8]], link_order: bool) -> Vec<(usize,
     files
         .par_iter()
         .enumerate()
+        .filter(|(_, obj)| names.iter().any(|name| may_select(obj, name, link_order)))
         .flat_map_iter(|(fi, obj)| selected_file(fi, obj, names, link_order, lengths))
         .collect()
 }

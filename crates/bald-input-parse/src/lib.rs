@@ -81,6 +81,7 @@ struct SectionScan<'link> {
     has_compressed: bool,
     has_lto: bool,
     section_features: bald_section_class::features::SectionFeatures,
+    name_facts: bald_section_class::features::NameFacts,
     has_cg_profile: bool,
     has_deplibs: bool,
     attributes_section: Option<NonZeroU32>,
@@ -210,6 +211,7 @@ fn scan_sections<'link>(
         has_compressed: false,
         has_lto: false,
         section_features: Default::default(),
+        name_facts: Default::default(),
         has_cg_profile: false,
         has_deplibs: false,
         attributes_section: None,
@@ -235,6 +237,7 @@ fn scan_sections<'link>(
         // the file), stop immediately — the bits are the plugin's problem.
         let nm = name_at(headers.shstrtab, shdr.sh_name);
         scan.section_features.observe(shdr, nm);
+        scan.name_facts.observe(shdr, nm);
         // Prehashed globals can also come from a declined LTO archive
         // member. Reusing hashes must not bypass slim-LTO rejection.
         if nm.starts_with(b".gnu.lto_") {
@@ -287,7 +290,7 @@ fn scan_sections<'link>(
             );
         }
     }
-    scan.section_features.finish_names();
+    scan.section_features.finish_names(scan.name_facts);
     Ok(Some(scan))
 }
 

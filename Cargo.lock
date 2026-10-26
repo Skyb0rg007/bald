@@ -2094,6 +2094,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-section-class",
  "bald-version-script",
  "rustc-hash",
 ]
