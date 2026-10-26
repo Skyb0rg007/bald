@@ -1,5 +1,25 @@
 //! GNU's assumed-script mode turns otherwise ignored version bytes into errors.
 
+// Bits identify token starts and continuations in tag/body lexer states.
+const WORD: [u8; 256] = {
+    let mut table = [0; 256];
+    let mut at = 0;
+    while at < 256 {
+        let byte = at as u8;
+        table[at] = if byte.is_ascii_alphabetic() || matches!(byte, b'.' | b'$' | b'_') {
+            15
+        } else if byte.is_ascii_digit() {
+            12
+        } else if matches!(byte, b'*' | b'?' | b'[' | b']' | b'-' | b'!' | b'^' | b'\\') {
+            10
+        } else {
+            0
+        };
+        at += 1;
+    }
+    table
+};
+
 /// Whether GNU's version lexer can consume every byte without an invalid-byte
 /// warning. An explicit script may ignore such bytes, while a positional script
 /// is rejected as an unrecognized object format (binutils 2.44 ldlex.l).
@@ -45,10 +65,14 @@ pub fn valid_gnu_version_bytes(bytes: &[u8]) -> bool {
                 }
                 at += 1;
             }
-            byte if identifier_start(byte, depth == 0) => {
+            _ => {
+                let (start, continuation) = if depth == 0 { (1, 4) } else { (2, 8) };
+                if WORD[byte as usize] & start == 0 {
+                    return false;
+                }
                 at += 1;
                 while let Some(&byte) = bytes.get(at) {
-                    if identifier_start(byte, depth == 0) || byte.is_ascii_digit() {
+                    if WORD[byte as usize] & continuation != 0 {
                         at += 1;
                     } else if depth != 0 && bytes[at..].starts_with(b"::") {
                         at += 2;
@@ -57,14 +81,7 @@ pub fn valid_gnu_version_bytes(bytes: &[u8]) -> bool {
                     }
                 }
             }
-            _ => return false,
         }
     }
     true
-}
-
-fn identifier_start(byte: u8, tag: bool) -> bool {
-    byte.is_ascii_alphabetic()
-        || matches!(byte, b'.' | b'$' | b'_')
-        || (!tag && matches!(byte, b'*' | b'?' | b'[' | b']' | b'-' | b'!' | b'^' | b'\\'))
 }
