@@ -166,3 +166,139 @@ fn missing_and_invalid_field_diagnostics_deduplicate_by_raw_identity_and_kind() 
     );
     assert!(lld.lazy_warnings.take().is_empty());
 }
+
+#[test]
+fn lld_fields_reject_selected_dot_but_implicit_align_and_prefix_dot_symbols_are_zero() {
+    let mut direct = script(vec![region(b"R", Expr::Dot, Expr::Num(1))], vec![]);
+    direct.lld = true;
+    assert!(
+        bald_script_memory::evaluate(&direct, 4096, &|_| None)
+            .unwrap_err()
+            .to_string()
+            .contains("location counter")
+    );
+    let mut lazy = script(
+        vec![region(
+            b"R",
+            Expr::Cond(
+                Box::new(Expr::Num(1)),
+                Box::new(align()),
+                Box::new(Expr::Dot),
+            ),
+            Expr::Num(1),
+        )],
+        vec![],
+    );
+    lazy.lld = true;
+    assert_eq!(
+        bald_script_memory::evaluate(&lazy, 4096, &|_| None).unwrap(),
+        vec![(0, 1)]
+    );
+    let mut prefix = script(
+        vec![region(
+            b"R",
+            Expr::Sym("base".into()),
+            Expr::Sym("alias".into()),
+        )],
+        vec![
+            assignment("base", Expr::Dot, 0),
+            assignment("alias", Expr::Sym("base".into()), 1),
+        ],
+    );
+    prefix.lld = true;
+    assert_eq!(
+        bald_script_memory::evaluate(&prefix, 4096, &|_| None).unwrap(),
+        vec![(0, 0)]
+    );
+    assert!(prefix.lazy_warnings.take().is_empty());
+}
+
+#[test]
+fn lld_explicit_field_cursor_preserves_early_and_late_phases() {
+    let length = Expr::Bin(
+        BinOp::Add,
+        Box::new(Expr::Align(None, Box::new(Expr::Num(16)))),
+        Box::new(Expr::Num(64)),
+    );
+    let mut sections = script(vec![region(b"R", align(), length)], vec![]);
+    sections.lld = true;
+    for (cursor, expected) in [
+        (0, (0, 64)),
+        (0x401030, (0x402000, 0x401070)),
+        (0x509123, (0x50a000, 0x509170)),
+        (0x403002, (0x404000, 0x403050)),
+    ] {
+        assert_eq!(
+            bald_script_memory::evaluate_defined_at(&sections, 4096, cursor, &|_| None, &|_| false)
+                .unwrap(),
+            vec![expected]
+        );
+    }
+    let mut prefix = script(
+        vec![region(
+            b"R",
+            Expr::Sym("base".into()),
+            Expr::Sym("alias".into()),
+        )],
+        vec![
+            assignment("base", Expr::Dot, 0),
+            assignment("alias", Expr::Sym("base".into()), 1),
+        ],
+    );
+    prefix.lld = true;
+    assert_eq!(
+        bald_script_memory::evaluate_defined_at(&prefix, 4096, 0x509123, &|_| None, &|_| false)
+            .unwrap(),
+        vec![(0, 0)]
+    );
+    assert_eq!(
+        bald_script_memory::evaluate_defined_at(
+            &prefix,
+            4096,
+            0x509123,
+            &|name| (name == b"base").then_some(4096),
+            &|_| true
+        )
+        .unwrap(),
+        vec![(4096, 4096)]
+    );
+}
+
+#[test]
+fn literal_field_query_does_not_evaluate_other_dynamic_fields() {
+    let mut sections = Sections::from_parsed(
+        vec![],
+        vec![],
+        vec![],
+        vec![region(b"R", Expr::Num(8), Expr::Sym("unavailable".into()))],
+        vec![("alias".into(), "R".into())],
+        vec![],
+    );
+    sections.lld = true;
+    assert_eq!(
+        bald_script_memory::field_at(
+            &sections,
+            4096,
+            0x509123,
+            b"alias",
+            true,
+            &|_| panic!("literal field must not evaluate a symbol"),
+            &|_| false
+        )
+        .unwrap(),
+        Some(8)
+    );
+    assert_eq!(
+        bald_script_memory::field_at(
+            &sections,
+            4096,
+            0x509123,
+            b"absent",
+            true,
+            &|_| panic!("absent field must not evaluate a symbol"),
+            &|_| false
+        )
+        .unwrap(),
+        None
+    );
+}

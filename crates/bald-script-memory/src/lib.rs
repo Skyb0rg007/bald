@@ -25,6 +25,7 @@ struct MemoryEnv<'a> {
     last_region: Cell<usize>,
     symbol_position: Cell<Option<usize>>,
     implicit_align: Cell<bool>,
+    cursor: u64,
     invalid_symbols: RefCell<FxHashSet<&'a [u8]>>,
 }
 impl<'a> MemoryEnv<'a> {
@@ -66,11 +67,22 @@ impl<'a> MemoryEnv<'a> {
         let previous_align = self.implicit_align.replace(false);
         let mut result = expression
             .ok_or_else(|| anyhow!("undefined symbol in MEMORY expression"))
-            .and_then(|expression| fold::evaluate(expression, self));
+            .and_then(|expression| {
+                fold::evaluate(
+                    expression,
+                    self,
+                    matches!(node, Node::Symbol(_)),
+                    self.cursor,
+                )
+            });
         self.symbol_position.set(previous);
         self.active.borrow_mut().remove(&node);
         let invalid = self.implicit_align.replace(previous_align);
-        if invalid && !self.sections.lld {
+        if invalid && self.sections.lld {
+            result = Err(anyhow!(
+                "location counter is unavailable in MEMORY expressions"
+            ));
+        } else if invalid {
             match node {
                 Node::Symbol(name) => {
                     self.invalid_symbols.borrow_mut().insert(name);
@@ -160,9 +172,7 @@ impl Env for MemoryEnv<'_> {
         0
     }
     fn dot(&self) -> u64 {
-        if !self.sections.lld {
-            self.implicit_align.set(true);
-        }
+        self.implicit_align.set(true);
         self.constants.dot()
     }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
@@ -225,6 +235,49 @@ pub fn evaluate_defined(
     symbols: &dyn Fn(&[u8]) -> Option<u64>,
     definitions: &dyn Fn(&[u8]) -> bool,
 ) -> Result<Vec<(u64, u64)>> {
+    evaluate_defined_at(sections, page, 0, symbols, definitions)
+}
+
+/// Read one field at its consumer cursor, with no graph/allocation for literals.
+pub fn field_at(
+    sections: &Sections,
+    page: u64,
+    cursor: u64,
+    name: &[u8],
+    origin: bool,
+    symbols: &dyn Fn(&[u8]) -> Option<u64>,
+    definitions: &dyn Fn(&[u8]) -> bool,
+) -> Result<Option<u64>> {
+    let name = sections.region_of(name);
+    let Some(index) = sections
+        .regions()
+        .iter()
+        .position(|region| region.name == name)
+    else {
+        return Ok(None);
+    };
+    let region = &sections.regions()[index];
+    if let Expr::Num(value) = if origin {
+        &region.origin
+    } else {
+        &region.length
+    } {
+        return Ok(Some(*value));
+    }
+    let values = evaluate_defined_at(sections, page, cursor, symbols, definitions)?;
+    Ok(values
+        .get(index)
+        .map(|&(start, length)| if origin { start } else { length }))
+}
+
+/// Evaluate fields at a specific consumer cursor; early MEMORY/PHDR phases use0.
+pub fn evaluate_defined_at(
+    sections: &Sections,
+    page: u64,
+    cursor: u64,
+    symbols: &dyn Fn(&[u8]) -> Option<u64>,
+    definitions: &dyn Fn(&[u8]) -> bool,
+) -> Result<Vec<(u64, u64)>> {
     if sections.regions().is_empty() {
         return Ok(Vec::new());
     }
@@ -279,6 +332,7 @@ pub fn evaluate_defined(
         last_region: Cell::new(usize::MAX),
         symbol_position: Cell::new(None),
         implicit_align: Cell::new(false),
+        cursor,
         invalid_symbols: RefCell::default(),
     };
     sections
