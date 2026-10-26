@@ -46,7 +46,7 @@ impl<'a> ExprParser for Parser<'a> {
                 return Ok(SecCommand::Input(spec));
             }
             "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
-                let a = self.provide_call(&w)?;
+                let a = self.provide_call(w)?;
                 self.eat(";");
                 return Ok(SecCommand::Assign(a));
             }
