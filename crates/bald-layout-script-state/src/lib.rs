@@ -138,6 +138,7 @@ pub enum ObjSym {
     /// Defined by a DSO, without an available numeric script value.
     DefinedOnly,
 }
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ObjSym>() == 32);
 impl ObjSym {
     fn value(&self, outsecs: &[OutputSection]) -> Option<u64> {
@@ -798,7 +799,6 @@ pub struct DotSections {
     pub previous: Option<usize>,
     pub prefer_next: bool,
     pub found_end: bool,
-    /// Symbols waiting for the next allocated section.
     pub pending: Vec<Vec<u8>>,
 }
 #[derive(Default)]
