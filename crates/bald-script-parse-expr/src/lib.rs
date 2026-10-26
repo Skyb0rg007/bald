@@ -3,7 +3,7 @@ use bald_script_file_match::FilePattern;
 use bald_script_fold::fold_constants_for;
 use bald_script_name::Name;
 use bald_script_operators::{BinOp, ConstantKind};
-use bald_script_parse_state::{Parser, Result, section_flag};
+use bald_script_parse_state::{Parser, Result, ident_char, section_flag};
 use bald_script_sections::{
     DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
 };
@@ -592,6 +592,11 @@ impl<'a> ExprParser for Parser<'a> {
             return Ok(e);
         }
         match self.peek() {
+            Some(b'.') if self.src.get(self.pos + 1).is_none_or(|&b| !ident_char(b)) => {
+                self.pos += 1;
+                return Ok(Expr::Dot);
+            }
+            Some(b'"') => return Ok(Expr::Sym(self.symbol_name()?)),
             Some(b) if b.is_ascii_digit() => return self.number(),
             Some(b'$')
                 if bald_script_number::scan_for(&self.src[self.pos..], self.st.lld)?.is_some() =>
@@ -600,11 +605,6 @@ impl<'a> ExprParser for Parser<'a> {
             }
             None => return Err("expected an expression, found end of script".into()),
             _ => {}
-        }
-        // Quoting selects a symbol even when its spelling is a builtin,
-        // a numeric suffix literal, or the location counter.
-        if self.peek() == Some(b'"') {
-            return Ok(Expr::Sym(self.symbol_name()?));
         }
         let name = self.ident()?;
         if name == "." {

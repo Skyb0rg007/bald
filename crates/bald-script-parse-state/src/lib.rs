@@ -290,7 +290,7 @@ fn pattern_char(b: u8) -> bool {
 
 /// Characters an *expression* identifier may contain. `-` and `*` are
 /// operators here, which is the whole reason the scanner has two modes.
-fn ident_char(b: u8) -> bool {
+pub fn ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'\\')
 }
 
