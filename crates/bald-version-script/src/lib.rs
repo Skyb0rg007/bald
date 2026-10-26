@@ -735,18 +735,17 @@ impl Parser<'_> {
         if self.next() != Some(&Tok::LBrace) {
             return Err("expected '{' after extern language".into());
         }
-        let mut items = 0;
+        let start = self.pos;
         loop {
             match self.peek() {
                 Some(Tok::RBrace) => {
-                    if items == 0 && !self.lld {
+                    if self.pos == start && !self.lld {
                         return Err("empty extern version-script block".into());
                     }
                     self.pos += 1;
                     break;
                 }
                 Some(Tok::Word(word)) => {
-                    items += 1;
                     Self::push_pattern(node, current_global, cpp, self.word_pattern(word)?);
                     self.pos += 1;
                     if self.peek() != Some(&Tok::RBrace) {
@@ -754,7 +753,6 @@ impl Parser<'_> {
                     }
                 }
                 Some(Tok::Literal(word)) => {
-                    items += 1;
                     Self::push_pattern(node, current_global, cpp, Pattern::exact_bytes(word));
                     self.pos += 1;
                     if self.peek() != Some(&Tok::RBrace) {
