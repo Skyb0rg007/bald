@@ -10,6 +10,26 @@ import bench_host
 
 
 class CompilerGuardTests(unittest.TestCase):
+    def test_pending_output_must_leave_the_fraction_reserve(self):
+        gib = 1 << 30
+        space = SimpleNamespace(f_bavail=53*gib, f_frsize=1, f_blocks=464*gib)
+        with patch.object(bench_host.os, "statvfs", return_value=space):
+            bench_host.assert_output_space(Path("/output"))
+            with self.assertRaisesRegex(RuntimeError, "after writing 10 GiB"):
+                bench_host.assert_output_space(Path("/output"), pending_bytes=10*gib)
+            space.f_bavail = 57*gib
+            result = bench_host.assert_output_space(Path("/output"), pending_bytes=10*gib)
+            self.assertEqual(result["pending_bytes"], 10*gib)
+
+    def test_pending_output_must_leave_the_byte_reserve(self):
+        gib = 1 << 30
+        space = SimpleNamespace(f_bavail=22*gib, f_frsize=1, f_blocks=100*gib)
+        with patch.object(bench_host.os, "statvfs", return_value=space):
+            with self.assertRaises(RuntimeError):
+                bench_host.assert_output_space(Path("/output"), pending_bytes=3*gib)
+            with self.assertRaises(ValueError):
+                bench_host.assert_output_space(Path("/output"), pending_bytes=-1)
+
     def test_smaller_byte_reserve_keeps_the_fraction_guard(self):
         gib = 1 << 30
         space = SimpleNamespace(f_bavail=2*gib, f_frsize=1, f_blocks=10*gib)

@@ -115,7 +115,9 @@ in their runbooks under [scripts/](scripts/README.md).
   tmpfs`). Scorecard runs before 2026-10-07 wrote to tmpfs.
 - Do not time outputs on a nearly full disk: at 94% full, fresh-output writes
   on the i9 slowed 20-40%. The harnesses refuse to run with less than 10% or
-  20 GiB free on the output filesystem.
+  20 GiB free on the output filesystem. That reserve must remain after the
+  output is written; reserve its reference/warm-up size before accepting
+  samples, and record actual output sizes.
 - State the fork mode. Match it across arms: both linkers use their
   fork-enabled defaults, or both get `--no-fork`.
 - Wall, CPU, completion and memory accounting start at the same pre-exec
