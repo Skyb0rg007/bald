@@ -27,10 +27,9 @@ pub struct LinkOptionsInputs<'a> {
     pub rpath: Option<&'a str>,
 }
 
-/// GNU's x86 emulations have no big-endian output target; -EB only warns.
+/// Native x86 has no big-endian output target; both frontends retain its order.
 pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
     elf.optimization.big_endian == Some(true)
-        && !elf.linking.ld_lld
         && matches!(arch, Arch::X86 | Arch::X86_64)
 }
 
