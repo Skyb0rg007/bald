@@ -54,7 +54,7 @@ fn input_definition_state_does_not_require_absolute_values() {
     for lld in [false, true] {
         let sections = sections(lld, 0, Expr::Defined("input".into()), vec![]);
         assert_eq!(
-            bald_script_memory::evaluate_defined(&sections, 4096, &|_| None, &|n| n == "input")
+            bald_script_memory::evaluate_defined(&sections, 4096, &|_| None, &|n| n == b"input")
                 .unwrap(),
             vec![(1, 4096)]
         );
