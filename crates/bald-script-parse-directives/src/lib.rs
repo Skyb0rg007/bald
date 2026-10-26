@@ -78,6 +78,9 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
         }
         let name = parser.declaration_name()?;
         let p_type = if parser.st.lld {
+            if parser.peek() == Some(b'"') {
+                return Err("PHDRS: expected unquoted segment type".into());
+            }
             let name = parser.word()?;
             phdr_type(&name).ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?
         } else {
@@ -192,7 +195,11 @@ fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()
         if parser.eat(";") {
             return Ok(());
         }
+        let quoted = parser.peek() == Some(b'"');
         let option = parser.word()?;
+        if quoted && (parser.st.lld || option == "AT") {
+            return Err(format!("PHDRS: unexpected quoted attribute `{option}`").into());
+        }
         match option.as_str() {
             "FILEHDR" => decl.filehdr = true,
             "PHDRS" => decl.phdrs = true,
