@@ -124,6 +124,11 @@ fn bulk_link_restores_initial_heap_advice_unless_explicitly_disabled() {
         "large-pair",
         "small",
         "script",
+        "small-three",
+        "script-three",
+        "dense-three",
+        "late-dense-three",
+        "large-three",
     ] {
         for forced in [
             None,
@@ -141,16 +146,36 @@ fn bulk_link_restores_initial_heap_advice_unless_explicitly_disabled() {
                 .args(["-f", "-e", "trace=madvise,clone,clone3", "-o"])
                 .arg(&trace)
                 .arg(bald_executable());
-            if kind == "dense" {
+            if kind.ends_with("three") || matches!(kind, "small" | "script") {
+                command.arg("--threads=4");
+            }
+            if kind == "dense" || kind == "dense-three" {
                 command.arg(t.path("dense.o")).arg(t.path("pad.o"));
+                if kind == "dense-three" {
+                    command.arg(t.path("tiny.o"));
+                }
+            } else if kind == "late-dense-three" {
+                command
+                    .arg(t.path("tiny.o"))
+                    .arg(t.path("pad.o"))
+                    .arg(t.path("dense.o"));
             } else {
                 command.arg(t.path("start.o"));
                 // A fully priced fan-in over 16 MiB exercises the existing large-link census.
-                if kind == "small" || kind == "script" {
-                    command.arg("--threads=4");
-                    command.arg(t.path(if kind == "small" { "pad.o" } else { "input.ld" }));
-                } else if kind == "large-pair" {
+                if kind.starts_with("small") || kind.starts_with("script") {
+                    command.arg(t.path(if kind.starts_with("small") {
+                        "pad.o"
+                    } else {
+                        "input.ld"
+                    }));
+                    if kind.ends_with("three") {
+                        command.arg(t.path("tiny.o"));
+                    }
+                } else if kind == "large-pair" || kind == "large-three" {
                     command.arg(t.path("big.o"));
+                    if kind == "large-three" {
+                        command.arg(t.path("tiny.o"));
+                    }
                 } else if kind == "library" {
                     command.arg("-L").arg(t.path("")).arg("-lbulk");
                 } else {
@@ -189,7 +214,10 @@ fn bulk_link_restores_initial_heap_advice_unless_explicitly_disabled() {
             assert!(output.status.success(), "{error}");
             assert_eq!(Command::new(&binary).status().unwrap().code(), Some(42));
             let advice = std::fs::read_to_string(&trace).unwrap();
-            let deferred = matches!(kind, "small" | "script") && forced.is_none();
+            let deferred = matches!(
+                kind,
+                "small" | "script" | "small-three" | "script-three" | "late-dense-three"
+            ) && forced.is_none();
             assert_eq!(
                 advice.contains("1071644672, MADV_NOHUGEPAGE"),
                 deferred,
@@ -201,8 +229,12 @@ fn bulk_link_restores_initial_heap_advice_unless_explicitly_disabled() {
                 "{advice}"
             );
             let restored = advice.matches("1073741824, MADV_HUGEPAGE").count() >= 2;
-            assert_eq!(restored, kind == "script" && forced.is_none(), "{advice}");
-            if kind == "small" && deferred {
+            assert_eq!(
+                restored,
+                matches!(kind, "script" | "script-three" | "late-dense-three") && forced.is_none(),
+                "{advice}"
+            );
+            if kind.starts_with("small") && deferred {
                 let policy = advice.find("1071644672, MADV_NOHUGEPAGE").unwrap();
                 let worker = advice.find("CLONE_VM").expect("create a worker");
                 assert!(policy < worker, "defer before worker startup: {advice}");
