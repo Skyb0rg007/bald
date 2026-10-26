@@ -392,13 +392,21 @@ pub fn init_priority_of(name: &[u8]) -> Option<u32> {
         .filter(|&v| v != 0 && v <= i32::MAX as u32)
 }
 
-fn lld_priority(name: &[u8]) -> u64 {
-    name.iter()
-        .rposition(|&b| b == b'.')
-        .and_then(|at| std::str::from_utf8(&name[at + 1..]).ok())
-        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(u64::MAX)
+fn lld_priority(name: &[u8]) -> i64 {
+    let Some(dot) = name.iter().rposition(|&b| b == b'.') else {
+        return 65536;
+    };
+    let Some(value) = std::str::from_utf8(&name[dot + 1..])
+        .ok()
+        .and_then(|s| s.parse::<i32>().ok())
+    else {
+        return 65536;
+    };
+    if dot == 6 && (name.starts_with(b".ctors") || name.starts_with(b".dtors")) {
+        65535 - i64::from(value)
+    } else {
+        i64::from(value)
+    }
 }
 fn reverses_input(kind: SortKind) -> bool {
     matches!(kind, SortKind::Lld { outer, inner }

@@ -69,6 +69,10 @@ _start: movzbl head(%rip), %edi; mov $60, %eax; syscall
 .section .data.b,"aw"
 .balign 4
 .byte 4
+.section .data.0,"aw"
+.byte 8
+.section .data.70000,"aw"
+.byte 9
 .section .note.GNU-stack,"",@progbits
 ''')
     for name in ['start', 'more']:
@@ -76,6 +80,9 @@ _start: movzbl head(%rip), %edi; mov $60, %eax; syscall
         assert result['status'] == 0, result
 
     expressions = ['.data.*', 'REVERSE(.data.*)', 'SORT_BY_NAME(.data.*)',
+                   'SORT_BY_INIT_PRIORITY(.data.*)',
+                   'REVERSE(SORT_BY_INIT_PRIORITY(.data.*))',
+                   'SORT_BY_INIT_PRIORITY(REVERSE(.data.*))',
                    'SORT_BY_NAME(REVERSE(.data.*))', 'REVERSE(SORT_BY_NAME(.data.*))',
                    'REVERSE(SORT_BY_ALIGNMENT(.data.*))',
                    'SORT_BY_ALIGNMENT(REVERSE(.data.*))',
