@@ -17,7 +17,7 @@ pub trait TopParser {
         parse: impl FnOnce(&mut Parser<'_>, &mut Acc) -> Result<()>,
         acc: &mut Acc,
     ) -> Result<()>;
-    fn braced_text(&mut self) -> Result<String>;
+    fn braced_text(&mut self) -> Result<Vec<u8>>;
     fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<()>;
     fn sections_body_until_eof(&mut self, out: &mut Vec<Command>) -> Result<()>;
     fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<()>;
@@ -209,7 +209,7 @@ impl<'a> TopParser for Parser<'a> {
     }
     /// The text between a matching pair of braces, brace-counted, for the
     /// commands whose bodies another parser reads.
-    fn braced_text(&mut self) -> Result<String> {
+    fn braced_text(&mut self) -> Result<Vec<u8>> {
         self.expect("{")?;
         let start = self.pos;
         let mut depth = 1usize;
@@ -229,13 +229,12 @@ impl<'a> TopParser for Parser<'a> {
                     self.pos += 1;
                 }
                 Some(b'"') => {
-                    self.string()?;
+                    self.quoted_bytes()?;
                 }
                 Some(_) => self.pos += 1,
             }
         }
-        bald_script_text::decode(self.src[start..self.pos - 1].to_vec())
-            .map_err(|_| "non-UTF-8 identity in VERSION block".into())
+        Ok(self.src[start..self.pos - 1].to_vec())
     }
     fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<()> {
         self.expect("(")?;

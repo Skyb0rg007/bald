@@ -154,12 +154,12 @@ impl<'a> ExprParser for Parser<'a> {
                 self.eat(";");
             }
             "ASCIZ" => {
-                let text = self.word()?;
+                let text = self.word_bytes()?;
                 self.eat(";");
                 if self.st.lld {
                     return Ok(());
                 }
-                let mut bytes = unescape(text.as_bytes());
+                let mut bytes = unescape(&text);
                 bytes.push(0);
                 self.string_bytes(&bytes, out);
             }
@@ -890,6 +890,9 @@ fn unescape(text: &[u8]) -> Vec<u8> {
     let mut i = 0;
     while i < text.len() {
         let b = text[i];
+        if b == 0 {
+            break;
+        }
         i += 1;
         if b != b'\\' {
             out.push(b);

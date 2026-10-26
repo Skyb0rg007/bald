@@ -57,7 +57,7 @@ pub struct Script {
     /// that lives in a script.
     pub inhibit_common: bool,
     /// The bodies of `VERSION { ... }` commands.
-    pub version: Vec<String>,
+    pub version: Vec<Vec<u8>>,
     /// `NOCROSSREFS` groups the link must check.
     pub no_cross_refs: Vec<NoCrossRefs>,
     /// `INPUT`/`GROUP` file lists, in order.

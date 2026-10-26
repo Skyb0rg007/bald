@@ -16,7 +16,7 @@ use bald_script_types::{IncludeLoader, Script};
 pub struct ImplicitScript {
     pub output: Option<std::path::PathBuf>,
     pub startup: Option<std::path::PathBuf>,
-    pub version: Vec<String>,
+    pub version: Vec<Vec<u8>>,
     pub no_cross_refs: Vec<bald_script_types::NoCrossRefs>,
     pub force_common: bool,
     pub inhibit_common: bool,

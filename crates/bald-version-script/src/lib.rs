@@ -364,7 +364,10 @@ impl VersionScript {
     }
     /// Append an input script's VERSION nodes, including dependencies on earlier nodes.
     pub fn append_text(&mut self, text: &str) -> bald_error::Result<()> {
-        let extra = Self::parse_inner(text.as_bytes(), false, self.lld)
+        self.append_bytes(text.as_bytes())
+    }
+    pub fn append_bytes(&mut self, text: &[u8]) -> bald_error::Result<()> {
+        let extra = Self::parse_inner(text, false, self.lld)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         let default_node = self.default_node;
         let lld = self.lld;
@@ -750,13 +753,18 @@ impl Parser<'_> {
         if self.next() != Some(&Tok::LBrace) {
             return Err("expected '{' after extern language".into());
         }
+        let mut items = 0;
         loop {
             match self.peek() {
                 Some(Tok::RBrace) => {
+                    if items == 0 && !self.lld {
+                        return Err("empty extern version-script block".into());
+                    }
                     self.pos += 1;
                     break;
                 }
                 Some(Tok::Word(word)) => {
+                    items += 1;
                     Self::push_pattern(node, current_global, cpp, self.word_pattern(word)?);
                     self.pos += 1;
                     if self.peek() != Some(&Tok::RBrace) {
@@ -764,13 +772,14 @@ impl Parser<'_> {
                     }
                 }
                 Some(Tok::Literal(word)) => {
+                    items += 1;
                     Self::push_pattern(node, current_global, cpp, Pattern::exact_bytes(word));
                     self.pos += 1;
                     if self.peek() != Some(&Tok::RBrace) {
                         self.semicolon()?;
                     }
                 }
-                Some(Tok::Semi) => self.pos += 1,
+                Some(Tok::Semi) if self.lld => self.pos += 1,
                 _ => return Err("unexpected token in extern version-script block".into()),
             }
         }
@@ -797,9 +806,16 @@ impl Parser<'_> {
             _ => return Err("expected '{' in version script".into()),
         }
         let mut current_global = true;
+        // GNU permits one global list followed by one local list, or one
+        // unscoped list. LLD permits empty, repeated and reordered scopes.
+        let mut scope = 0;
+        let mut scope_items = 0;
         loop {
             match self.peek() {
                 Some(Tok::RBrace) => {
+                    if !self.lld && scope >= 2 && scope_items == 0 {
+                        return Err("empty version-script scope".into());
+                    }
                     self.pos += 1;
                     break;
                 }
@@ -812,10 +828,21 @@ impl Parser<'_> {
                                 "syntax error in dynamic list: scope labels are not allowed".into(),
                             );
                         }
+                        let next_scope = if w == "global" { 2 } else { 3 };
+                        if !self.lld
+                            && (scope != 0 && (scope != 2 || next_scope != 3)
+                                || scope != 0 && scope_items == 0)
+                        {
+                            return Err("invalid version-script scope order".into());
+                        }
+                        scope = next_scope;
+                        scope_items = 0;
                         current_global = w == "global";
                         self.pos += 2; // word + colon
                         continue;
                     }
+                    scope = scope.max(1);
+                    scope_items += 1;
                     if w == "extern" && self.toks.get(self.pos + 1) != Some(&Tok::Semi) {
                         self.extern_block(&mut node, current_global)?;
                         continue;
@@ -825,13 +852,12 @@ impl Parser<'_> {
                     self.semicolon()?;
                 }
                 Some(Tok::Literal(w)) => {
+                    scope = scope.max(1);
+                    scope_items += 1;
                     let pattern = bald_version_script_quoted::pattern_bytes(w, self.lld)?;
                     Self::push_pattern(&mut node, current_global, false, pattern);
                     self.pos += 1;
                     self.semicolon()?;
-                }
-                Some(Tok::Semi) => {
-                    self.pos += 1;
                 }
                 _ => return Err("unexpected token in version node body".into()),
             }

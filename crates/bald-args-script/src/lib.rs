@@ -287,9 +287,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     for text in script.version {
         // Same grammar as --version-script, and it merges with one.
-        bald_version_script::VersionScript::check_syntax(&text)
+        bald_version_script::VersionScript::check_syntax_bytes(&text)
             .with_context(|| format!("{path}: VERSION"))?;
-        state.version_text.push(text.into_bytes());
+        state.version_text.push(text);
     }
     if let Some(file) = script.startup {
         bald_args_startup::declare(state.startup, file)?;

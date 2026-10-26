@@ -700,8 +700,8 @@ mod tests {
         // The VERSION body is handed on verbatim — it is the same grammar
         // --version-script reads.
         assert_eq!(s.version.len(), 1);
-        assert!(s.version[0].contains("MYLIB_1.0"));
-        assert!(bald_version_script::VersionScript::parse(&s.version[0]).is_ok());
+        assert!(s.version[0].windows(9).any(|word| word == b"MYLIB_1.0"));
+        assert!(bald_version_script::VersionScript::parse_bytes_with(&s.version[0], false).is_ok());
         // Both the standalone command and the one an OVERLAY implies.
         assert_eq!(s.no_cross_refs.len(), 2);
         assert_eq!(s.no_cross_refs[0].sections, [".a", ".b"]);
