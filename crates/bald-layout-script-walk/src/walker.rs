@@ -289,7 +289,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let address = output
                     .addr
                     .as_ref()
-                    .map_or(Ok(start), |address| self.eval(address, start));
+                    .map_or(Ok(start), |address| self.eval_address(address, start));
                 let align = output
                     .align
                     .as_ref()
@@ -427,7 +427,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = start;
                 vma_region = explicit_region;
             } else if let Some(address) = output.addr.as_ref().filter(|_| fixed_address) {
-                self.dot = self.eval(address, self.dot)?;
+                self.dot = self.eval_address(address, self.dot)?;
                 vma_region = explicit_region.or(implicit_region);
             } else if output.overlay.is_some() && self.overlay.group == output.overlay {
                 self.dot = self.overlay.vma;
@@ -445,7 +445,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = 0;
             }
             if !fixed_address && let Some(address) = &output.addr {
-                self.dot = self.eval(address, self.dot)?;
+                self.dot = self.eval_address(address, self.dot)?;
             }
             if let Some(expression) = &output.align {
                 declared_align =
@@ -507,25 +507,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             && kept
     }
     fn orphan_region(&self, section: usize) -> Result<Option<usize>> {
-        let script = self.inputs.layout.sections;
-        let Some(&anchor) = self.inputs.anchors.get(section) else {
-            return Ok(self.current_region);
-        };
-        let Ok(anchor) = usize::try_from(anchor) else {
-            return Ok(None);
-        };
-        let declared = script.commands[..=anchor.min(script.commands.len() - 1)]
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(index, command)| match command {
-                Command::Output(output) if !script.dropped(index) => Some(output),
-                _ => None,
-            });
-        Ok(declared
-            .map(|output| declared_region(script, &self.regions, output))
-            .transpose()?
-            .flatten())
+        bald_layout_script_regions::orphan_region(
+            self.inputs.layout.sections,
+            &self.regions,
+            self.inputs.anchors.get(section).copied(),
+            self.current_region,
+        )
     }
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
         bald_layout_script_regions::implicit_region(
@@ -790,6 +777,22 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             !is_tbss(&self.outsecs[section]),
         );
         Ok(())
+    }
+    fn eval_address(&mut self, expression: &Expr, dot: u64) -> Result<u64> {
+        let saved = bald_layout_script_defaults::provide::address(
+            self.default_cursor.as_ref(),
+            self.inputs,
+            expression,
+            &mut self.symbols,
+            &mut self.symbol_sections,
+        );
+        let result = self.eval(expression, dot);
+        bald_layout_script_defaults::provide::restore(
+            saved,
+            &mut self.symbols,
+            &mut self.symbol_sections,
+        );
+        result
     }
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
         self.eval_in((expression, None), dot, None)

@@ -148,3 +148,55 @@ pub fn enter(
         }
     }
 }
+
+type SavedBindings = Vec<(Vec<u8>, u64, Option<SymbolSection>)>;
+/// Output VMA expressions run in the early sizing environment; AT and body
+/// expressions keep the source's ordinary binding environment.
+pub fn address(
+    cursor: Option<&DefaultCursor>,
+    inputs: &PassInputs<'_>,
+    expression: &bald_script_expr::Expr,
+    values: &mut FxHashMap<Vec<u8>, u64>,
+    sections: &mut FxHashMap<Vec<u8>, SymbolSection>,
+) -> SavedBindings {
+    let mut saved = Vec::new();
+    let Some(cursor) = cursor else {
+        return saved;
+    };
+    let script = inputs.layout.sections;
+    let mut names = Vec::new();
+    expression.value_refs(&mut names);
+    for name in names {
+        let Some(binding) = cursor.binding(name, true) else {
+            continue;
+        };
+        if saved.iter().any(|(prior, _, _)| prior == name)
+            || explicit(script, name)
+            || !script.default_overrides(name)
+                && (user_provided(script, name, inputs.layout.early_defined)
+                    || bald_script_early::name_provided(inputs.layout.early_defined, name))
+        {
+            continue;
+        }
+        if let Some(&value) = values.get(name) {
+            let old = sections.insert(name.to_vec(), SymbolSection::Absolute);
+            saved.push((name.to_vec(), value, old));
+            values.insert(name.to_vec(), binding.value);
+        }
+    }
+    saved
+}
+pub fn restore(
+    saved: SavedBindings,
+    values: &mut FxHashMap<Vec<u8>, u64>,
+    sections: &mut FxHashMap<Vec<u8>, SymbolSection>,
+) {
+    for (name, value, section) in saved {
+        if let Some(section) = section {
+            sections.insert(name.clone(), section);
+        } else {
+            sections.remove(&name);
+        }
+        values.insert(name, value);
+    }
+}

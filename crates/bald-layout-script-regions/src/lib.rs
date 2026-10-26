@@ -104,3 +104,30 @@ pub fn implicit_region(
     };
     bald_layout_script_state::region_index(script, regions, name).map(Some)
 }
+
+/// Find an orphan's preceding declared output region in script order.
+pub fn orphan_region(
+    script: &bald_script_sections::Sections,
+    regions: &[Region],
+    anchor: Option<i64>,
+    current: Option<usize>,
+) -> Result<Option<usize>> {
+    let Some(anchor) = anchor else {
+        return Ok(current);
+    };
+    let Ok(anchor) = usize::try_from(anchor) else {
+        return Ok(None);
+    };
+    let declared = script.commands[..=anchor.min(script.commands.len() - 1)]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, command)| match command {
+            bald_script_sections::Command::Output(output) if !script.dropped(index) => Some(output),
+            _ => None,
+        });
+    Ok(declared
+        .map(|output| bald_layout_script_state::declared_region(script, regions, output))
+        .transpose()?
+        .flatten())
+}

@@ -108,11 +108,32 @@ impl DefaultCursor {
 /// Compute a pass's built-in cursor without extending the shared pass state.
 pub fn for_pass(
     inputs: &bald_layout_script_state::PassInputs<'_>,
-    outputs: &[OutputSection],
+    outputs: &mut [OutputSection],
     arch: bald_elf_types::Arch,
 ) -> Option<DefaultCursor> {
-    if inputs.relocatable {
+    if inputs.relocatable || !inputs.layout.sections.default_precedes || inputs.layout.sections.lld
+    {
         return None;
+    }
+    if matches!(
+        arch,
+        bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+    ) {
+        for output in outputs.iter_mut().filter(|output| {
+            output.name.as_ref() == b".bss"
+                && output.script_index().is_none()
+                && output.size != 0
+                && output.is_nobits()
+                && output.flags & bald_elf_types::SHF_ALLOC != 0
+        }) {
+            if let Some(end) = output
+                .addr
+                .checked_add(output.size)
+                .and_then(|end| end.checked_add(arch.word_size() - 1))
+            {
+                output.size = (end & !(arch.word_size() - 1)) - output.addr;
+            }
+        }
     }
     let layout = &inputs.layout;
     let mut cursor = positional(
