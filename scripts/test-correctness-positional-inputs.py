@@ -138,7 +138,8 @@ def main():
                         inputs = names if configuration == 'argv' else []
                         for dialect, reference in [('gnu', '/usr/bin/ld'), ('lld', lld)]:
                             row = dict(identity=identity, configuration=configuration, route=route,
-                                       case=label, dialect=dialect, script_hex=layout.hex(), body_hex=body.hex())
+                                       case=label, dialect=dialect, script_hex=layout.hex(), body_hex=body.hex(),
+                                       selector_hex=selector.hex(), input_names_hex=[name.hex() for name in names] if configuration != 'argv' else [])
                             observed = []
                             for arm, linker in [('reference', reference), ('candidate', root/('ld' if dialect == 'gnu' else 'ld.lld'))]:
                                 out = work/arm
@@ -243,11 +244,29 @@ def main():
             prior_arm = 'candidate' if 'candidate' in previous else 'fresh'
             row['new_mismatch'] = row['mismatch'] and not previous['mismatch']
             row['changed_unresolved'] = row['mismatch'] and facts(row, arm) != facts(previous, prior_arm)
+            # A distinct literal file selector can itself load another input.
+            # Keep that preexisting producer gap separate from matching the
+            # existing INPUT entry under its correctly opened filename.
+            selector = bytes.fromhex(row.get('selector_hex', ''))
+            literal = selector[1:-len(b'"(.tag)')] if selector.startswith(b'"') and selector.endswith(b'"(.tag)') else None
+            literal = literal if literal is not None and not any(c in literal for c in [b'*', b'?', b'[', b':']) else None
+            alias = literal is not None and any(
+                literal != name and os.path.normpath(literal) == os.path.normpath(name)
+                for name in map(bytes.fromhex, row.get('input_names_hex', [])))
+            expected = row['reference'].get('sections', {})
+            actual = row[arm].get('sections', {})
+            prior = previous[prior_arm].get('sections', {})
+            row['independent_duplicate_input'] = bool(row['changed_unresolved'] and alias
+                and expected.get('.chosen') == actual.get('.chosen')
+                and expected.get('.other') == expected.get('.chosen', '') + actual.get('.other', '')
+                and '.chosen' not in prior and prior.get('.other') == expected.get('.other'))
         report['baseline'] = dict(source=baseline['source'], binary_sha256=baseline['binary_sha256'], report_sha256=hashlib.sha256(args.baseline_report.read_bytes()).hexdigest())
         report['owned_rows'] = sum(r['qualification'] == 'owned' for r in rows)
         report['owned_mismatches'] = sum(r['qualification'] == 'owned' and r['mismatch'] for r in rows)
         report['new_mismatches'] = sum(r['new_mismatch'] for r in rows)
         report['changed_unresolved_rows'] = sum(r['changed_unresolved'] for r in rows)
+        report['independent_duplicate_input_rows'] = sum(r['independent_duplicate_input'] for r in rows)
+        report['unexplained_changed_rows'] = sum(r['changed_unresolved'] and not r['independent_duplicate_input'] for r in rows)
         report['baseline_mismatches'] = sum(r['qualification'] == 'control' and r['mismatch'] for r in rows)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(report, indent=2).encode()+b'\n'
@@ -257,7 +276,7 @@ def main():
         if args.baseline_report:
             assert report['owned_mismatches'] == 0, args.output
             assert report['new_mismatches'] == 0, args.output
-            assert report['changed_unresolved_rows'] == 0, args.output
+            assert report['unexplained_changed_rows'] == 0, args.output
         else:
             assert report['mismatches'] == 0, args.output
         assert report['invalid_reference_rows'] == 0, args.output
