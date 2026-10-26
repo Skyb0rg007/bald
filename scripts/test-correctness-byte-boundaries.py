@@ -16,7 +16,11 @@ def labels(gate):
            b'.globl decoy\n.type decoy,@function\ndecoy: mov $11,%eax; ret\n'
            b'.section .note.GNU-stack,"",@progbits\n')
     cases = [('ascii', b'VER_ASCII'), ('ff', b'VER_\xff'), ('c3', b'VER_\xc3'),
-             ('unicode', 'VER_é'.encode()), ('replacement', 'VER_\ufffd'.encode())]
+             ('unicode', 'VER_é'.encode()), ('replacement', 'VER_\ufffd'.encode()),
+             ('dollar-first', b'$FIRST'), ('dollar-single', b'$'),
+             ('dollar-middle', b'A$B'), ('dollar-double', b'$$DOUBLE'),
+             ('dollar-after-dot', b'A.$B'), ('ascii-underscore', b'A_B'),
+             ('ascii-dot', b'A.B')]
     for mode in ['gnu', 'lld']:
         for route in ['standalone', 'direct', 'include', 'positional']:
             for label, name in cases:
