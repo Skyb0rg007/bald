@@ -22,8 +22,8 @@ pub enum Expr {
     /// `LOADADDR(section)`: the load address.
     LoadAddr(bald_script_name::Name),
     /// `ORIGIN(region)` / `LENGTH(region)`.
-    Origin(String),
-    Length(String),
+    Origin(bald_script_name::Name),
+    Length(bald_script_name::Name),
     /// `SIZEOF(section)`.
     SizeOf(bald_script_name::Name),
     /// `ALIGNOF(section)`.
@@ -133,13 +133,13 @@ pub trait Env {
         self.section(name).map(|(addr, _)| addr)
     }
     /// A memory region's origin and length.
-    fn region(&self, _name: &str) -> Option<(u64, u64)> {
+    fn region(&self, _name: &[u8]) -> Option<(u64, u64)> {
         None
     }
-    fn region_origin(&self, name: &str) -> Option<u64> {
+    fn region_origin(&self, name: &[u8]) -> Option<u64> {
         self.region(name).map(|region| region.0)
     }
-    fn region_length(&self, name: &str) -> Option<u64> {
+    fn region_length(&self, name: &[u8]) -> Option<u64> {
         self.region(name).map(|region| region.1)
     }
     /// Record the raw and rounded ends of the RELRO prefix.

@@ -27,7 +27,7 @@ impl Env for Context {
     fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
         (name == b".data").then_some((0x20000, 8))
     }
-    fn region(&self, _: &str) -> Option<(u64, u64)> {
+    fn region(&self, _: &[u8]) -> Option<(u64, u64)> {
         Some((0x1000, 0x100000))
     }
     fn segment_start(&self, _: &str) -> Option<u64> {

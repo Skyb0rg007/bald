@@ -89,8 +89,8 @@ impl Env for Trace<'_> {
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.read(9, Some(name), None, self.env.section_lma(name))
     }
-    fn region(&self, name: &str) -> Option<(u64, u64)> {
-        self.read(10, Some(name.as_bytes()), None, self.env.region(name))
+    fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
+        self.read(10, Some(name), None, self.env.region(name))
     }
     fn data_segment_page_size(&self) -> u64 {
         self.read(11, None, None, self.env.data_segment_page_size())
@@ -152,8 +152,7 @@ fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
         7 => serde_json::to_value(env.section_ref(read.section.as_ref()?)).ok()?,
         8 => serde_json::to_value(env.section_exists(read.name.as_deref()?)).ok()?,
         9 => serde_json::to_value(env.section_lma(read.name.as_deref()?)).ok()?,
-        10 => serde_json::to_value(env.region(std::str::from_utf8(read.name.as_deref()?).ok()?))
-            .ok()?,
+        10 => serde_json::to_value(env.region(read.name.as_deref()?)).ok()?,
         11 => serde_json::to_value(env.data_segment_page_size()).ok()?,
         12 => serde_json::to_value(env.relro_adjustment()).ok()?,
         13 => serde_json::to_value(env.defers(read.name.as_deref()?)).ok()?,

@@ -2,7 +2,8 @@ use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_operators::BinOp;
 use bald_script_parse_directives::{
-    parse_extern, parse_ld_feature, parse_output_format, parse_phdrs, parse_target,
+    parse_extern, parse_ld_feature, parse_output_arch, parse_output_format, parse_phdrs,
+    parse_target,
 };
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result};
@@ -17,7 +18,7 @@ pub trait TopParser {
         parse: impl FnOnce(&mut Parser<'_>, &mut Acc) -> Result<()>,
         acc: &mut Acc,
     ) -> Result<()>;
-    fn braced_text(&mut self) -> Result<String>;
+    fn braced_text(&mut self) -> Result<Vec<u8>>;
     fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<()>;
     fn sections_body_until_eof(&mut self, out: &mut Vec<Command>) -> Result<()>;
     fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<()>;
@@ -37,12 +38,8 @@ impl<'a> TopParser for Parser<'a> {
             let save = self.pos;
             let quoted = self.peek() == Some(b'"');
             let raw_command = self.word_bytes()?;
-            let command = if quoted {
-                ""
-            } else {
-                std::str::from_utf8(&raw_command).unwrap_or("")
-            };
-            match command {
+            let command = std::str::from_utf8(&raw_command).unwrap_or("");
+            match if quoted { "" } else { command } {
                 "SECTIONS" => {
                     self.expect("{")?;
                     acc.saw_sections = true;
@@ -209,7 +206,7 @@ impl<'a> TopParser for Parser<'a> {
     }
     /// The text between a matching pair of braces, brace-counted, for the
     /// commands whose bodies another parser reads.
-    fn braced_text(&mut self) -> Result<String> {
+    fn braced_text(&mut self) -> Result<Vec<u8>> {
         self.expect("{")?;
         let start = self.pos;
         let mut depth = 1usize;
@@ -229,13 +226,12 @@ impl<'a> TopParser for Parser<'a> {
                     self.pos += 1;
                 }
                 Some(b'"') => {
-                    self.string()?;
+                    self.quoted_bytes()?;
                 }
                 Some(_) => self.pos += 1,
             }
         }
-        bald_script_text::decode(self.src[start..self.pos - 1].to_vec())
-            .map_err(|_| "non-UTF-8 identity in VERSION block".into())
+        Ok(self.src[start..self.pos - 1].to_vec())
     }
     fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<()> {
         self.expect("(")?;
@@ -644,7 +640,7 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
     loop {
         p.skip_ws();
         if p.eat(">") {
-            sec.region = Some(p.word()?);
+            sec.region = Some(p.word_bytes()?);
         } else if p.eat("=") {
             sec.fill = Some(p.fill_value_for(true)?);
         } else if p.eat(":") {
@@ -652,7 +648,7 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
         } else {
             let save = p.pos;
             match p.optional_ident()? {
-                Some(w) if w == "AT" && p.eat(">") => sec.lma_region = Some(p.word()?),
+                Some(w) if w == "AT" && p.eat(">") => sec.lma_region = Some(p.word_bytes()?),
                 _ => {
                     p.pos = save;
                     break;
@@ -705,27 +701,6 @@ fn section_items(
         p.pos = save;
         p.section_body_commands(body)?;
     }
-}
-
-fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
-    parser.expect("(")?;
-    parser.skip_ws();
-    let start = parser.pos;
-    while parser.pos < parser.src.len() && parser.src[parser.pos] != b')' {
-        parser.pos += 1;
-    }
-    if parser.pos == parser.src.len() {
-        return Err("unterminated OUTPUT_ARCH".into());
-    }
-    let value = String::from_utf8_lossy(&parser.src[start..parser.pos])
-        .trim()
-        .to_string();
-    parser.expect(")")?;
-    if value.is_empty() {
-        return Err("OUTPUT_ARCH requires an architecture".into());
-    }
-    acc.script.target_constraints.push(value);
-    Ok(())
 }
 
 // NOCROSSREFS(.a .b): none of these output sections may reference another.
@@ -785,8 +760,9 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         if parser.eat(";") || parser.eat(",") {
             continue;
         }
-        let name = parser.word()?;
-        if name == "INCLUDE" {
+        let quoted = parser.peek() == Some(b'"');
+        let name = parser.declaration_name()?;
+        if !quoted && name == "INCLUDE" {
             let path = parser.file_word()?;
             parser.eat(";");
             parser.include(&path, |p, acc| memory_regions(p, acc, true), acc)?;
@@ -805,10 +781,10 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         // also when the new declaration names it through a REGION_ALIAS.
         let target = acc
             .aliases
-            .get(region.name.as_str())
-            .map_or(region.name.as_str(), |target| target.as_ref());
+            .get(region.name.as_bytes())
+            .map_or(region.name.as_bytes(), |target| target.as_ref());
         let mut snapshot = region.clone();
-        snapshot.name = target.to_owned();
+        snapshot.name = target.into();
         parser.st.fill_regions.push(snapshot);
         match acc.regions.iter_mut().find(|r| r.name == target) {
             Some(earlier) => {
@@ -838,7 +814,7 @@ fn parse_memory_attributes(parser: &mut Parser<'_>) -> Result<MemoryAttributes> 
 
 fn parse_memory_region(
     parser: &mut Parser<'_>,
-    name: String,
+    name: bald_script_name::Name,
     attributes: Option<MemoryAttributes>,
 ) -> Result<MemoryRegion> {
     if !matches!(parser.ident()?.as_str(), "ORIGIN" | "org" | "o") {
@@ -876,13 +852,13 @@ fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 // out boards by naming the same region through an alias.
 fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
-    let alias = parser.word()?;
+    let alias = parser.word_bytes()?;
     parser.expect(",")?;
-    let target = parser.word()?;
+    let target = parser.word_bytes()?;
     parser.expect(")")?;
     parser.eat(";");
     acc.region_alias(alias.clone(), target)?;
-    let target = acc.aliases.get(alias.as_str()).unwrap().to_string();
+    let target = acc.aliases.get(alias.as_bytes()).unwrap().as_ref().into();
     parser.st.fill_aliases.push((alias, target));
     Ok(())
 }

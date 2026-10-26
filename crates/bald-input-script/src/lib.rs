@@ -15,8 +15,9 @@ use bald_script_types::{IncludeLoader, Script};
 #[derive(Default)]
 pub struct ImplicitScript {
     pub output: Option<std::path::PathBuf>,
+    pub target_constraints: Vec<String>,
     pub startup: Option<std::path::PathBuf>,
-    pub version: Vec<String>,
+    pub version: Vec<Vec<u8>>,
     pub no_cross_refs: Vec<bald_script_types::NoCrossRefs>,
     pub force_common: bool,
     pub inhibit_common: bool,
@@ -36,7 +37,8 @@ pub struct ImplicitScript {
 
 impl ImplicitScript {
     pub fn has_directives(&self) -> bool {
-        self.entry.is_some()
+        !self.target_constraints.is_empty()
+            || self.entry.is_some()
             || !self.externs.is_empty()
             || !self.assignments.is_empty()
             || self.sections.is_some()
@@ -108,6 +110,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
     };
     Ok(ImplicitScript {
         output: script.output.take(),
+        target_constraints: std::mem::take(&mut script.target_constraints),
         startup: script.startup.take(),
         version: std::mem::take(&mut script.version),
         no_cross_refs: std::mem::take(&mut script.no_cross_refs),

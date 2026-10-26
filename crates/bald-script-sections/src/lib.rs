@@ -38,7 +38,6 @@ pub enum FileSort {
     ByName,
     ByNameReverse,
 }
-
 /// One `*(...)` input section description.
 #[derive(Clone, Debug)]
 pub struct InputSpec {
@@ -69,7 +68,6 @@ pub struct InputSpec {
     pub want_flags: u64,
     pub reject_flags: u64,
 }
-
 impl InputSpec {
     pub fn matches(&self, file: Source<'_>, section: &[u8], flags: u64) -> bool {
         if self.file.scopes().is_none() {
@@ -98,11 +96,9 @@ impl InputSpec {
         }
         self.file.matches(file)
     }
-
     pub fn matches_flags(&self, flags: u64) -> bool {
         flags & self.want_flags == self.want_flags && flags & self.reject_flags == 0
     }
-
     pub fn add_section(&mut self, name: &str, exclusions: Vec<FilePattern>) {
         let pattern = Pattern::parse(name);
         self.add_pattern(pattern, exclusions);
@@ -119,7 +115,6 @@ impl InputSpec {
         self.sections.push(pattern);
         self.pattern_sorts.push((SortKind::None, false));
     }
-
     pub fn add_common(&mut self, exclusions: Vec<FilePattern>) {
         if !exclusions.is_empty() || self.file.scopes().is_some() {
             self.file.scopes_mut().add_common(self.common, exclusions);
@@ -237,9 +232,9 @@ pub struct OutputSection {
     /// INFO, COPY, DSECT and OVERLAY output sections are not allocated.
     pub nonalloc: bool,
     /// `> region`: the memory region the section's addresses come from.
-    pub region: Option<String>,
+    pub region: Option<bald_script_name::Name>,
     /// `AT > region`: the region its LOAD address comes from.
-    pub lma_region: Option<String>,
+    pub lma_region: Option<bald_script_name::Name>,
     /// `AT(expr)`: an explicit load address.
     pub at: Option<Expr>,
     /// `ALIGN_WITH_INPUT`: the load address takes the same alignment padding
@@ -363,7 +358,7 @@ pub struct Sections {
     pub inserts: Vec<Insert>,
     regions: Vec<MemoryRegion>,
     /// REGION_ALIAS names share the same MEMORY cursor.
-    aliases: Vec<(String, String)>,
+    aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
     phdrs: Vec<PhdrDecl>,
     discard_orphans: bool,
     sane_expr: bool,
@@ -447,7 +442,7 @@ impl Sections {
         spec_flags: Vec<(bool, SortKind, FileSort)>,
         inserts: Vec<Insert>,
         regions: Vec<MemoryRegion>,
-        aliases: Vec<(String, String)>,
+        aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
         let bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
@@ -861,6 +856,11 @@ impl Sections {
 
     pub fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a [u8]>) + Copy) -> Vec<&'a [u8]> {
         let mut out = Vec::new();
+        for phdr in &self.phdrs {
+            for expression in phdr.at.iter().chain(&phdr.flags) {
+                f(expression, &mut out);
+            }
+        }
         for region in &self.regions {
             f(&region.origin, &mut out);
             f(&region.length, &mut out);
@@ -922,24 +922,24 @@ impl Sections {
         allocatable: bool,
         executable: bool,
         initialized: bool,
-    ) -> Option<&str> {
+    ) -> Option<&[u8]> {
         self.regions.iter().find_map(|region| {
             region
                 .attributes
                 .filter(|attributes| {
                     attributes.matches(writable, allocatable, executable, initialized)
                 })
-                .map(|_| region.name.as_str())
+                .map(|_| region.name.as_bytes())
         })
     }
 
     /// The region a name refers to, following `REGION_ALIAS`.
-    pub fn region_of<'a>(&'a self, name: &'a str) -> &'a str {
+    pub fn region_of<'a>(&'a self, name: &'a [u8]) -> &'a [u8] {
         let mut name = name;
         // Aliases of aliases are legal; the chain is a handful long at most.
         for _ in 0..8 {
-            match self.aliases.iter().find(|(a, _)| a == name) {
-                Some((_, target)) => name = target,
+            match self.aliases.iter().find(|(a, _)| a.as_bytes() == name) {
+                Some((_, target)) => name = target.as_bytes(),
                 None => break,
             }
         }

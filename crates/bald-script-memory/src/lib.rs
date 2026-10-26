@@ -73,7 +73,7 @@ impl<'a> MemoryEnv<'a> {
             })
             .ok()
     }
-    fn region_node(&self, name: &str, origin: bool) -> Option<u64> {
+    fn region_node(&self, name: &[u8], origin: bool) -> Option<u64> {
         let name = self.sections.region_of(name);
         let regions = self.sections.regions();
         // Keep short searches direct; cache the index of longer lookups.
@@ -156,10 +156,10 @@ impl Env for MemoryEnv<'_> {
     fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.constants.section(name)
     }
-    fn region_origin(&self, name: &str) -> Option<u64> {
+    fn region_origin(&self, name: &[u8]) -> Option<u64> {
         self.region_node(name, true)
     }
-    fn region_length(&self, name: &str) -> Option<u64> {
+    fn region_length(&self, name: &[u8]) -> Option<u64> {
         self.region_node(name, false)
     }
     fn max_page_size(&self) -> u64 {

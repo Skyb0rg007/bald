@@ -154,12 +154,12 @@ impl<'a> ExprParser for Parser<'a> {
                 self.eat(";");
             }
             "ASCIZ" => {
-                let text = self.word()?;
+                let text = self.word_bytes()?;
                 self.eat(";");
                 if self.st.lld {
                     return Ok(());
                 }
-                let mut bytes = unescape(text.as_bytes());
+                let mut bytes = unescape(&text);
                 bytes.push(0);
                 self.string_bytes(&bytes, out);
             }
@@ -330,24 +330,56 @@ impl<'a> ExprParser for Parser<'a> {
     fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()> {
         self.expect("(")?;
         loop {
-            self.skip_ws();
+            let token = self.flag_word()?;
+            let (negated, bytes) = match token.as_bytes().strip_prefix(b"!") {
+                Some(bytes) => (true, bytes),
+                None => (false, token.as_bytes()),
+            };
+            let name = std::str::from_utf8(bytes).ok();
+            let named = name
+                .and_then(section_flag)
+                .filter(|_| self.st.lld || name != Some("SHF_COMPRESSED"));
+            let bit = named.or_else(|| {
+                let numeric = self.st.lld
+                    && (bytes.first().is_some_and(u8::is_ascii_digit)
+                        || bytes.len() > 1 && matches!(bytes.last(), Some(b'h' | b'H')));
+                if !numeric {
+                    return None;
+                }
+                bald_script_number::scan_for(bytes, true)
+                    .ok()
+                    .flatten()
+                    .filter(|(_, length)| *length > 0 && *length == bytes.len())
+                    .map(|(value, _)| value)
+            });
+            if let Some(bit) = bit {
+                if negated {
+                    spec.reject_flags |= bit;
+                } else {
+                    spec.want_flags |= bit;
+                }
+            } else if self.st.lld {
+                return Err(format!(
+                    "INPUT_SECTION_FLAGS: unknown flag `{}`",
+                    String::from_utf8_lossy(bytes)
+                )
+                .into());
+            } else {
+                self.st.lex_warnings.push(format!(
+                    "unrecognized INPUT_SECTION_FLAG {}",
+                    String::from_utf8_lossy(bytes)
+                ));
+                // An impossible existing-bit predicate also rejects negated unknowns.
+                spec.want_flags |= 1;
+                spec.reject_flags |= 1;
+            }
             if self.eat(")") {
                 return Ok(());
             }
-            if self.eat("&") {
-                continue;
-            }
-            let negated = self.eat("!");
-            let name = self.word()?;
-            let bit = section_flag(&name)
-                .ok_or_else(|| format!("INPUT_SECTION_FLAGS: unknown flag `{name}`"))?;
-            if negated {
-                spec.reject_flags |= bit;
-            } else {
-                spec.want_flags |= bit;
-            }
+            self.expect("&")?;
         }
     }
+
     /// Parse the `= expr;` half of an assignment. Returns None (leaving the
     /// cursor where it was) when what follows is not an assignment operator,
     /// which is how an output section description is told from a symbol.
@@ -673,7 +705,7 @@ impl<'a> ExprParser for Parser<'a> {
                     self.expect(")")?;
                     return Ok(Expr::Defined(arg));
                 }
-                let arg = self.section_name()?;
+                let arg = self.section_bytes()?;
                 self.expect(")")?;
                 Ok(match name.as_str() {
                     "ORIGIN" => Expr::Origin(arg),
@@ -890,6 +922,9 @@ fn unescape(text: &[u8]) -> Vec<u8> {
     let mut i = 0;
     while i < text.len() {
         let b = text[i];
+        if b == 0 {
+            break;
+        }
         i += 1;
         if b != b'\\' {
             out.push(b);

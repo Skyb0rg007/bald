@@ -12,8 +12,11 @@ pub fn parse_ld_feature(parser: &mut Parser<'_>) -> Result<bool> {
     parser.expect(")")?;
     parser.eat(";");
     let mut requested = false;
-    for feature in text.split([',', ' ']).filter(|f| !f.is_empty()) {
-        if feature != "SANE_EXPR" {
+    for feature in text
+        .split(|ch: char| ch == ',' || ch.is_ascii_whitespace() || ch == '\u{b}')
+        .filter(|f| !f.is_empty())
+    {
+        if !feature.eq_ignore_ascii_case("SANE_EXPR") {
             return Err(format!("LD_FEATURE: unknown feature `{feature}`").into());
         }
         requested = true;
@@ -292,6 +295,24 @@ pub fn parse_extern(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
             parser.eat(",");
             acc.script.externs.push(parser.word_bytes()?);
         }
+    }
+    Ok(())
+}
+
+/// LLD ignores OUTPUT_ARCH; GNU validates every name and keeps the last one.
+pub fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
+    parser.expect("(")?;
+    if parser.st.lld {
+        while !parser.eat(")") {
+            parser.section_name()?;
+        }
+    } else {
+        let name = parser.section_name()?;
+        parser.expect(")")?;
+        if bald_script_targets::architecture(&name).is_none() {
+            return Err(format!("OUTPUT_ARCH: cannot represent machine `{name}`").into());
+        }
+        acc.script.output_arch = Some(name);
     }
     Ok(())
 }

@@ -334,7 +334,7 @@ impl Env for At<'_, '_, '_> {
     // A region's origin and a segment's start are addresses in the image,
     // so they move with it: `__executable_start =
     // SEGMENT_START("text-segment", 0)` needs its RELATIVE in a PIE.
-    fn region(&self, _: &str) -> Option<(u64, u64)> {
+    fn region(&self, _: &[u8]) -> Option<(u64, u64)> {
         Some((self.probe.base, PROBE))
     }
     fn segment_start(&self, _: &str) -> Option<u64> {

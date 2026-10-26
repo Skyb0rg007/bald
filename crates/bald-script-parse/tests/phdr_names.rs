@@ -51,3 +51,13 @@ fn raw_phdr_name_is_distinct_from_replacement_character_decoy() {
     };
     assert_eq!(output.phdrs[0], sections.phdrs()[0].name);
 }
+
+#[test]
+fn phdr_options_collect_value_and_definition_inputs() {
+    let script = bald_script_parse::parse(
+        "PHDRS { text PT_LOAD FLAGS(4 | DEFINED(entry)) AT(physical); } SECTIONS { .text : { BYTE(1) } :text }",
+    ).unwrap();
+    let sections = script.sections.unwrap();
+    assert_eq!(sections.symbol_refs(), [b"physical".as_slice(), b"entry"]);
+    assert_eq!(sections.value_refs(), [b"physical".as_slice()]);
+}

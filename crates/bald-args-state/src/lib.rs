@@ -581,6 +581,7 @@ pub struct DiagnosticsState {
 pub struct ScriptState {
     pub script_sections: Option<bald_script_sections::Sections>,
     pub script_targets: Vec<String>,
+    pub script_output_arch: Option<String>,
     pub startup_file: Option<PathBuf>,
     pub output_from_script: Option<PathBuf>,
     pub script_entry: Option<bald_script_name::Name>,

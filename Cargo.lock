@@ -1640,6 +1640,7 @@ dependencies = [
  "bald-layout-dyn-common",
  "bald-layout-options",
  "bald-script-early",
+ "bald-script-targets",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -4312,11 +4313,9 @@ name = "bald-layout-script-output"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",
- "bald-layout-placement",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-expr",
@@ -4337,6 +4336,7 @@ dependencies = [
  "bald-layout-script-bounds",
  "bald-layout-script-order",
  "bald-layout-script-output",
+ "bald-layout-script-phdr",
  "bald-layout-script-replay",
  "bald-layout-script-state",
  "bald-layout-script-types",
@@ -4345,6 +4345,25 @@ dependencies = [
  "bald-script-early",
  "bald-script-expr",
  "bald-script-relro-types",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-phdr"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-error",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-output",
+ "bald-layout-script-state",
+ "bald-layout-script-types",
+ "bald-script-expr",
+ "bald-script-parse",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -4409,6 +4428,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-output",
+ "bald-layout-script-phdr",
  "bald-layout-script-state",
  "bald-script-sections",
 ]
@@ -4431,6 +4451,7 @@ dependencies = [
  "bald-script-early",
  "bald-script-expr",
  "bald-script-memory",
+ "bald-script-name",
  "bald-script-relro-types",
  "bald-script-sections",
  "rustc-hash",
@@ -4446,6 +4467,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-section-init",
  "bald-script-expr",
+ "bald-script-name",
  "bald-script-sections",
  "hashbrown 0.15.5",
  "rustc-hash",
@@ -11566,6 +11588,7 @@ dependencies = [
  "bald-error",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-name",
  "bald-script-operators",
  "bald-script-parse-state",
  "bald-script-sections",
@@ -11648,6 +11671,7 @@ dependencies = [
  "bald-script-operators",
  "bald-script-parse-expr",
  "bald-script-parse-state",
+ "bald-script-targets",
 ]
 
 [[package]]
@@ -11773,6 +11797,13 @@ dependencies = [
  "bald-script-operators",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-targets"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
 ]
 
 [[package]]

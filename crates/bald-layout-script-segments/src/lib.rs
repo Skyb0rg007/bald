@@ -11,7 +11,8 @@ use anyhow::Result;
 use bald_elf_types::{PF_R, PT_LOAD, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
-use bald_layout_script_output::{congruent, phdr_members};
+use bald_layout_script_output::congruent;
+use bald_layout_script_phdr::phdr_members;
 use bald_script_sections::Sections;
 
 /// How a script's image maps to segments: the page size, and whether code

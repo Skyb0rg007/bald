@@ -616,10 +616,9 @@ pub struct ScriptArgs {
     /// supplies the entry symbol when `-e` did not, SEARCH_DIR() the
     /// library path.
     pub script_sections: Option<std::sync::Arc<bald_script_sections::Sections>>,
-    /// `OUTPUT_FORMAT(...)` and `OUTPUT_ARCH(...)` constraints from every
-    /// `-T` script. Each is checked against the architecture the objects turn
-    /// out to be, so a later script cannot silently weaken an earlier one.
+    /// FORMAT constraints and the final recognized GNU ARCH declaration.
     pub script_targets: Vec<String>,
+    pub script_output_arch: Option<String>,
     /// `--force-group-allocation` or `FORCE_GROUP_ALLOCATION`: a relocatable
     /// output's group members become ordinary sections.
     pub force_group_allocation: bool,
