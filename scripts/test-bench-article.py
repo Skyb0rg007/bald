@@ -34,10 +34,12 @@ def main():
             output.write_bytes(b"deterministic mock image")
             return 1.0, 0, True, ""
 
-        def exercise(destination, candidate_names, *, reference_names=None, base_names=None, identities=None, space_check=None):
+        def exercise(destination, candidate_names, *, reference_names=None, base_names=None, identities=None, space_check=None,
+                     mode="fresh", control_linker="bald", runner=run):
             argv = ["bench-article.py", "--control", str(root / "base"),
                     "--candidate", str(root / "candidate"), "--name", "test",
-                    "--rounds", "3", "--workloads", "fixture", "--modes", "fresh",
+                    "--rounds", "3", "--workloads", "fixture", "--modes", mode,
+                    "--control-linker", control_linker,
                     "--allow-layout-change", "--input-root", str(root),
                     "--output-dir", str(destination)]
             export_sets = [set(names if base_names is None else base_names), set(candidate_names)]
@@ -51,7 +53,7 @@ def main():
                 mock.patch.object(article, "captured_flavor", return_value=("ld", [])),
                 mock.patch.object(article.subprocess, "check_output", return_value="ext4\n"),
                 mock.patch.object(article.subprocess, "run", side_effect=run),
-                mock.patch.object(article, "run", side_effect=run),
+                mock.patch.object(article, "run", side_effect=runner),
                 mock.patch.object(article, "dynamic_exports", side_effect=export_sets),
                 mock.patch.object(article, "elf_identity", return_value={"class": 2, "type": 3, "machine": 62}, side_effect=identities),
                 mock.patch.object(article, "runtime_environment", return_value={}),
@@ -122,6 +124,81 @@ def main():
             assert "ELF identity mismatch" in str(error), error
         else:
             raise AssertionError("a mismatched ELF identity was accepted")
+
+        def replacing_runner(arm):
+            def replace(command, **kwargs):
+                output = Path(command[command.index("-o") + 1])
+                if output.stem == arm and output.exists():
+                    # Allocate while the old inode still exists, so replacement
+                    # cannot accidentally recycle the same inode number.
+                    replacement = output.with_suffix(".replacement")
+                    replacement.write_bytes(b"replacement")
+                    replacement.replace(output)
+                return run(command, **kwargs)
+            return replace
+
+        exercise(root / "rival-reuse", names, mode="reuse", control_linker="mold",
+                 runner=replacing_runner("base"))
+        report = json.loads((root / "rival-reuse/test.json").read_text())
+        cell = report["cells"][0]
+        assert report["complete"] and "incomplete_cell" not in report
+        assert cell["inode_replacements"] == {"base": 3, "candidate": 0}
+        assert cell["inode_retention_required"] == ["candidate"]
+        assert not cell["reuse_inode_check"]  # All-arm retention is not claimed.
+        assert all(s["output_existed_before"] == (s["round"] >= 0) for s in cell["samples"])
+        assert len(report["harness_sha256"]) == 64
+
+        for name, control_linker, arm in [("source-replacement", "bald", "base"),
+                                          ("bald-replacement", "mold", "candidate")]:
+            try:
+                exercise(root / name, names, mode="reuse", control_linker=control_linker,
+                         runner=replacing_runner(arm))
+            except AssertionError as error:
+                assert "output inode was not reused" in str(error), error
+            else:
+                raise AssertionError("Bald unexpectedly replaced a reused output")
+            failed = json.loads((root / name / "test.json").read_text())
+            assert not failed["complete"] and failed["cells"] == []
+            pending = failed["incomplete_cell"]
+            assert pending["validation_pending"] and len(pending["samples"]) >= 3
+            assert pending["samples"][-1]["arm"] == arm
+            assert pending["samples"][-1]["round"] == 0
+            assert pending["last_link"]["output_identity"] != pending["previous_identities"][arm]
+            assert "base_over_candidate" not in pending
+
+        def changing_rival(command, **kwargs):
+            output = Path(command[command.index("-o") + 1])
+            existed = output.exists()
+            result = replacing_runner("base")(command, **kwargs)
+            if output.stem == "base" and existed:
+                output.write_bytes(b"different rival image")
+            return result
+
+        try:
+            exercise(root / "changing-rival", names, mode="reuse", control_linker="mold",
+                     runner=changing_rival)
+        except AssertionError as error:
+            assert "nondeterministic output" in str(error), error
+        else:
+            raise AssertionError("rival replacement bypassed full-image determinism")
+        failed = json.loads((root / "changing-rival/test.json").read_text())
+        assert not failed["complete"] and not failed["cells"]
+
+        def failed_link(command, **kwargs):
+            run(command, **kwargs)
+            return 7.0, 1, False, "expected link failure"
+
+        try:
+            exercise(root / "link-failure", names, runner=failed_link)
+        except AssertionError as error:
+            assert "expected link failure" in str(error), error
+        else:
+            raise AssertionError("a failed linker was accepted")
+        failed = json.loads((root / "link-failure/test.json").read_text())
+        assert not failed["complete"] and not failed["cells"]
+        assert failed["incomplete_cell"]["samples"] == [
+            {"arm": "base", "round": -1, "ms": 7.0, "output_existed_before": False}]
+        assert failed["incomplete_cell"]["last_link"]["exit_code"] == 1
     print("bench-article: exact export checks and compact reports OK")
 
 
