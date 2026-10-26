@@ -84,10 +84,10 @@ pub fn cross_references<'link>(
         &|id| &bin.outsecs.secs[id.index()].name,
         rules,
         &|id| {
-            matches!(
+            (lld && matches!(
                 resolution.globals[id.index()].def,
                 bald_resolve_types::Definition::Common { .. }
-            )
+            ))
             .then_some(common)
             .flatten()
         },
