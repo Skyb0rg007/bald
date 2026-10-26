@@ -361,6 +361,11 @@ fn dependent_library_inputs<'link>(
                         let f = f.to_string_lossy();
                         f == name || f.starts_with(&format!("lib{name}."))
                     }),
+                InputKind::ScriptFile(file) => file
+                    .path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|file| file == name || file.starts_with(&format!("lib{name}."))),
                 _ => false,
             })
         };

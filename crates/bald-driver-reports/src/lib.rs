@@ -119,6 +119,15 @@ fn write_reproduction(
                         .unwrap_or_else(|| source.to_owned()),
                 ))
             }
+            bald_args_common::InputKind::ScriptFile(file) => file.path.to_str().map(|name| {
+                (
+                    name,
+                    remap
+                        .as_ref()
+                        .and_then(|f| f(&file.path))
+                        .unwrap_or_else(|| file.path.clone()),
+                )
+            }),
             _ => None,
         })
         .collect();

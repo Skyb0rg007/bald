@@ -264,17 +264,6 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.lib_dirs.push(PathBuf::from(&dir));
         state.search_dirs.0.push(dir);
     }
-    if !state.lld {
-        bald_args_script_files::named::bind_inputs(
-            script.sections.as_mut(),
-            &script.inputs,
-            bald_args_script_files::named::Search {
-                lib_dirs: state.lib_dirs,
-                sysroot: None,
-                root: state.root,
-            },
-        );
-    }
     let has_sections = script.sections.is_some();
     if let Some(new) = script.sections {
         if state.sections.is_some() {
@@ -405,6 +394,7 @@ fn push_script_inputs<'arg>(
         let kind = match e.path.to_str().and_then(|path| path.strip_prefix("-l")) {
             Some(lib) => InputKind::Lib(lib.to_string()),
             None => {
+                let registration = (!state.lld).then(|| e.path.clone());
                 let path = bald_args_script_files::script_input_path(
                     state.root,
                     e.include.as_deref().unwrap_or(Path::new(script_path)),
@@ -412,9 +402,18 @@ fn push_script_inputs<'arg>(
                     state.lib_dirs,
                     state.lld,
                 );
-                match path.into_os_string().into_string() {
-                    Ok(path) => InputKind::File(path.into()),
-                    Err(path) => InputKind::NativeFile(path.into()),
+                if let Some(registration) = registration {
+                    InputKind::ScriptFile(Box::new(bald_args_common::ScriptFile {
+                        path,
+                        registration,
+                        producer: false,
+                        literal: false,
+                    }))
+                } else {
+                    match path.into_os_string().into_string() {
+                        Ok(path) => InputKind::File(path.into()),
+                        Err(path) => InputKind::NativeFile(path.into()),
+                    }
                 }
             }
         };

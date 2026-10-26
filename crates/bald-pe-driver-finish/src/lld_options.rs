@@ -2,7 +2,6 @@
 use anyhow::{Result, bail};
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
-
 /// `/DISCARD-SECTION`: drop every input section with one of these names.
 pub fn discard_sections(objects: &mut [CoffObject<'_>], names: &[String]) {
     if names.is_empty() {
@@ -175,6 +174,7 @@ pub fn pdb_environment(
         .iter()
         .filter_map(|input| match &input.kind {
             bald_args_common::InputKind::File(path) => Some(path.as_ref()),
+            bald_args_common::InputKind::ScriptFile(file) => file.path.to_str(),
             _ => None,
         })
         .collect();

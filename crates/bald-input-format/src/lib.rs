@@ -273,6 +273,7 @@ fn detect_inner<'input>(
             InputKind::Lib(_) => continue,
             InputKind::File(path) => Path::new(path.as_ref()),
             InputKind::NativeFile(path) => path,
+            InputKind::ScriptFile(file) => &file.path,
         };
         if is_module_definition_input(pe_definitions, path) {
             saw_module_definition = true;
@@ -368,6 +369,9 @@ fn read_headers(
     let read = |input: &Input<'_>| match &input.kind {
         InputKind::NativeFile(path) if !input.binary => {
             Some(read_remapped_header(root, path, remap))
+        }
+        InputKind::ScriptFile(file) if !input.binary => {
+            Some(read_remapped_header(root, &file.path, remap))
         }
         InputKind::File(path) if !input.binary => {
             let path = Path::new(path.as_ref());

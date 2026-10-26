@@ -60,6 +60,7 @@ fn explicit_input_uses_dialect_lookup_and_the_resolved_include_source() {
                     .filter_map(|input| match &input.kind {
                         InputKind::File(path) => Some(PathBuf::from(path.as_ref())),
                         InputKind::NativeFile(path) => Some(path.clone()),
+                        InputKind::ScriptFile(file) => Some(file.path.clone()),
                         _ => None,
                     })
                     .collect();

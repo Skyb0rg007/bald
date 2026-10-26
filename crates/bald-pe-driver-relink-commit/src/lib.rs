@@ -65,6 +65,7 @@ pub fn commit(
             .iter()
             .filter_map(|input| match &input.kind {
                 bald_args_common::InputKind::File(path) => Some(path.as_ref()),
+                bald_args_common::InputKind::ScriptFile(file) => file.path.to_str(),
                 _ => None,
             })
             .collect();

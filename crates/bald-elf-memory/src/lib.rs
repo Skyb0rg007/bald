@@ -19,7 +19,7 @@ pub fn may_defer_initial_heap(inputs: &[Input<'_>], estimate: InputEstimate) -> 
         || (inputs.len() == 3
             && inputs
                 .iter()
-                .all(|input| matches!(input.kind, InputKind::File(_))));
+                .all(|input| matches!(input.kind, InputKind::File(_) | InputKind::ScriptFile(_))));
     short_direct && estimate.bytes.is_some_and(|bytes| bytes <= 8 << 20)
 }
 
@@ -312,17 +312,16 @@ fn compact_layout_prepopulate_mib(
             // Non-GC links are much less predictable: restrict this route to
             // explicit large archives, the common winning shape.
             let archive_bytes = inputs.iter().fold(0u64, |bytes, input| {
-                let InputKind::File(path) = &input.kind else {
-                    return bytes;
+                let path = match &input.kind {
+                    InputKind::File(path) => std::path::Path::new(path.as_ref()),
+                    InputKind::ScriptFile(file) => &file.path,
+                    _ => return bytes,
                 };
-                if !std::path::Path::new(path.as_ref())
-                    .extension()
-                    .is_some_and(|extension| extension == "a")
-                {
+                if !path.extension().is_some_and(|extension| extension == "a") {
                     return bytes;
                 }
                 bytes.saturating_add(
-                    std::fs::metadata(path.as_ref())
+                    std::fs::metadata(path)
                         .map(|metadata| metadata.len())
                         .unwrap_or(0),
                 )

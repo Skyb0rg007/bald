@@ -237,6 +237,7 @@ fn patch(
         .iter()
         .filter_map(|input| match &input.kind {
             bald_args_common::InputKind::File(path) => Some(path.as_ref()),
+            bald_args_common::InputKind::ScriptFile(file) => file.path.to_str(),
             _ => None,
         })
         .map(|path| (bald_input_name::stable_input_name(path).into_owned(), path))
@@ -726,6 +727,14 @@ fn replace(
                             bald_input_name::stable_input_name(path).into_owned(),
                             path.to_string(),
                         )),
+                        bald_args_common::InputKind::ScriptFile(file) => {
+                            file.path.to_str().map(|path| {
+                                (
+                                    bald_input_name::stable_input_name(path).into_owned(),
+                                    path.to_owned(),
+                                )
+                            })
+                        }
                         _ => None,
                     })
                     .collect::<rustc_hash::FxHashMap<_, _>>()

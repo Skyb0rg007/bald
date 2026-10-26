@@ -27,6 +27,7 @@ pub fn apply(state: &mut ParseState<'_>) {
         && let Some(first) = state.input.inputs.iter().find_map(|input| {
             match &input.kind {
                 InputKind::File(path) => Some(PathBuf::from(path.as_ref())),
+                InputKind::ScriptFile(file) => Some(file.path.clone()),
                 _ => None,
             }
             .filter(|path| !state.pe.definitions.contains(path))
