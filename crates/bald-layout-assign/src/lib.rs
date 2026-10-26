@@ -364,12 +364,15 @@ pub fn assign_addresses<'link>(
         // COMMON has a real allocation owner, including TLS COMMON. A boundary
         // marker belongs to the output section whose exact name requested it.
         for &(global, _) in &symbols.common_offsets {
-            let section =
-                if resolution.globals[global.index()].tls & bald_resolve_types::TLS_COMMON != 0 {
-                    symbols.tls_common_sec
-                } else {
-                    symbols.common_sec
-                };
+            let symbol = &resolution.globals[global.index()];
+            if !matches!(symbol.def, Definition::Common { .. }) {
+                continue;
+            }
+            let section = if symbol.tls & bald_resolve_types::TLS_COMMON != 0 {
+                symbols.tls_common_sec
+            } else {
+                symbols.common_sec
+            };
             if let Some(section) = section {
                 owners.insert(global, section.index() as u32);
             }
