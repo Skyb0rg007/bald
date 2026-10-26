@@ -789,14 +789,10 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         if !included && parser.eat("}") {
             return Ok(());
         }
-        if parser.eat(";") || parser.eat(",") {
-            continue;
-        }
         let quoted = parser.peek() == Some(b'"');
         let name = parser.declaration_name()?;
         if !quoted && name == "INCLUDE" {
             let path = parser.file_word()?;
-            parser.eat(";");
             parser.include(&path, |p, acc| memory_regions(p, acc, true), acc)?;
             continue;
         }
@@ -834,6 +830,15 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
                 earlier.length = region.length;
             }
             None => acc.regions.push(region),
+        }
+        // GNU permits a comma only between declarations; INCLUDE is itself
+        // a declaration, even when its file is empty. An included list has
+        // its own end boundary, so its trailing comma cannot escape to here.
+        if !parser.st.lld && parser.eat(",") {
+            parser.skip_ws();
+            if parser.pos == parser.src.len() || parser.peek() == Some(b'}') {
+                return Err("expected MEMORY declaration after comma".into());
+            }
         }
     }
 }
