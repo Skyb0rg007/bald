@@ -527,25 +527,21 @@ impl<'a> ExprParser for Parser<'a> {
         if s.len() >= 2 && matches!(s[0], b'+' | b'-' | b'*' | b'/' | b'&' | b'|') && s[1] == b'=' {
             return None;
         }
-        let one: &[(u8, BinOp, u8)] = &[
-            (b'|', BinOp::Or, 3),
-            (b'^', BinOp::Xor, 4),
-            (b'&', BinOp::And, 5),
-            (b'<', BinOp::Lt, 7),
-            (b'>', BinOp::Gt, 7),
-            (b'+', BinOp::Add, 9),
-            (b'-', BinOp::Sub, 9),
-            (b'*', BinOp::Mul, 10),
-            (b'/', BinOp::Div, 10),
-            (b'%', BinOp::Mod, 10),
-        ];
-        let c = *s.first()?;
-        if c == b'/' && bald_script_parse_state::discard_trailer(s) {
-            return None;
-        }
-        one.iter()
-            .find(|&&(t, ..)| t == c)
-            .map(|&(_, op, p)| (op, p, 1))
+        let (op, precedence) = match *s.first()? {
+            b'|' => (BinOp::Or, 3),
+            b'^' => (BinOp::Xor, 4),
+            b'&' => (BinOp::And, 5),
+            b'<' => (BinOp::Lt, 7),
+            b'>' => (BinOp::Gt, 7),
+            b'+' => (BinOp::Add, 9),
+            b'-' => (BinOp::Sub, 9),
+            b'*' => (BinOp::Mul, 10),
+            b'/' if bald_script_parse_state::discard_trailer(s) => return None,
+            b'/' => (BinOp::Div, 10),
+            b'%' => (BinOp::Mod, 10),
+            _ => return None,
+        };
+        Some((op, precedence, 1))
     }
     /// Every level of nesting — a parenthesis, a function's operand, a
     /// unary operator — passes through here, so this is where the depth is
