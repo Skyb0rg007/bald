@@ -77,7 +77,7 @@ struct SectionScan<'link> {
     symtab: Option<(usize, &'link Shdr)>,
     shndx_ext: Option<&'link Shdr>,
     groups: Vec<SectionId>,
-    has_relocations: bool,
+    relocation_tables: usize,
     has_compressed: bool,
     has_lto: bool,
     section_features: bald_section_class::features::SectionFeatures,
@@ -207,7 +207,7 @@ fn scan_sections<'link>(
         symtab: None,
         shndx_ext: None,
         groups: Vec::new(),
-        has_relocations: false,
+        relocation_tables: 0,
         has_compressed: false,
         has_lto: false,
         section_features: Default::default(),
@@ -264,7 +264,7 @@ fn scan_sections<'link>(
                     scan.shndx_ext = Some(shdr);
                 }
             }
-            SHT_REL | SHT_RELA | SHT_CREL => scan.has_relocations = true,
+            SHT_REL | SHT_RELA | SHT_CREL => scan.relocation_tables += 1,
             SHT_LLVM_CALL_GRAPH_PROFILE => scan.has_cg_profile = true,
             SHT_LLVM_DEPENDENT_LIBRARIES => scan.has_deplibs = true,
             SHT_AARCH64_ATTRIBUTES if scan.attributes_section.is_none() => {
@@ -777,7 +777,7 @@ fn object_parse_impl<'link>(
         headers.data,
         headers.sections,
         (symbols.symbols.len(), scan.symtab.map(|(_, table)| table)),
-        scan.has_relocations,
+        scan.relocation_tables,
     )?;
     let decompressed = parse_compressed_sections(storage, name, headers, scan.has_compressed)?;
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
