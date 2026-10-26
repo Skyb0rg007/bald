@@ -6,7 +6,6 @@ use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
 use bald_macho_patch_snapshot::path_beside;
 use bald_output_io::OutputTransaction;
-#[cfg(not(target_os = "macos"))]
 use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
@@ -21,15 +20,82 @@ pub struct PatchRequest<'a, 'link, 'cache> {
 /// link must run in full. Nothing is written unless every change is proven.
 pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Result<(), String> {
     let cache_path = request.cache.cache_path().ok_or("no relink cache")?;
-    let plan =
-        bald_macho_patch_proof::prove(request.context, cache_path, request.output, changes, false)?;
-    commit(request, changes, plan)
+    #[cfg(target_os = "macos")]
+    {
+        let prepared = std::sync::Mutex::new(None);
+        let plan = {
+            let early = |file: &std::fs::File, writes: &[(usize, &[u8])]| {
+                let Some(ready) = prepare_dense(request, file, writes) else {
+                    return false;
+                };
+                *prepared.lock().unwrap_or_else(|e| e.into_inner()) = Some(ready);
+                true
+            };
+            bald_macho_patch_proof::prove(
+                request.context,
+                cache_path,
+                request.output,
+                changes,
+                false,
+                Some(&early),
+            )?
+        };
+        commit_prepared(
+            request,
+            changes,
+            plan,
+            prepared.into_inner().unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let plan = bald_macho_patch_proof::prove(
+            request.context,
+            cache_path,
+            request.output,
+            changes,
+            false,
+            None,
+        )?;
+        commit(request, changes, plan)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn prepare_dense(
+    request: &PatchRequest<'_, '_, '_>,
+    source: &std::fs::File,
+    writes: &[(usize, &[u8])],
+) -> Option<bald_output_clone::Ready> {
+    // Coarse clocks retain the established output-digest proof and writer.
+    if bald_input_cache_io::output_digest::needed(source) {
+        return None;
+    }
+    let pending =
+        bald_output_io::prepare_signed_patch(request.output, None, request.transaction).ok()??;
+    let ready = pending.finish().ok()??;
+    let ranges: Vec<_> = writes
+        .iter()
+        .map(|&(at, bytes)| (at as u64, bytes))
+        .collect();
+    bald_output_clone::rewrite(ready.file(), source, &ranges, source.metadata().ok()?.len())
+        .ok()?;
+    Some(ready)
 }
 
 pub(crate) fn commit(
     request: &PatchRequest<'_, '_, '_>,
     changes: &ForeignChanges,
     plan: bald_macho_patch_proof::Plan<'_>,
+) -> Result<(), String> {
+    commit_prepared(request, changes, plan, None)
+}
+
+fn commit_prepared(
+    request: &PatchRequest<'_, '_, '_>,
+    changes: &ForeignChanges,
+    plan: bald_macho_patch_proof::Plan<'_>,
+    prepared: Option<bald_output_clone::Ready>,
 ) -> Result<(), String> {
     let snapshot_path = path_beside(request.cache.cache_path().ok_or("no relink cache")?);
     let bald_macho_patch_proof::Plan {
@@ -39,14 +105,21 @@ pub(crate) fn commit(
         uuid,
         code_limit,
         zeros,
+        prewritten,
         ..
     } = plan;
     #[cfg(not(target_os = "macos"))]
-    let _ = zeros;
+    let _ = (zeros, prewritten);
     let dense = cfg!(target_os = "macos")
         && code_limit > 2 << 20
         && writes.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > code_limit / 4;
-    let replacement = if dense {
+    if prepared.is_some() != prewritten.is_some() {
+        return Err("the private body does not match its signed plan".into());
+    }
+    let replacement = if let Some(ready) = prepared {
+        bald_output_io::adopt_prepared_artifact(request.output, ready, request.transaction)
+            .map(Some)
+    } else if dense {
         bald_output_io::fresh_signed_patch(request.output, request.transaction).map(Some)
     } else {
         bald_output_io::stage_signed_patch(request.output, &file, request.transaction)
@@ -58,10 +131,19 @@ pub(crate) fn commit(
     {
         let ranges: Vec<_> = writes
             .iter()
+            .filter(|(at, bytes)| {
+                prewritten.is_none_or(|(start, end)| {
+                    *at >= code_limit || (*at < end && at + bytes.len() > start)
+                })
+            })
             .map(|(at, bytes)| (*at as u64, bytes.as_ref()))
             .collect();
         let len = file.metadata().map_err(|error| error.to_string())?.len();
-        let written = if dense {
+        let written = if prewritten.is_some() {
+            ranges
+                .iter()
+                .try_for_each(|&(at, bytes)| file.write_all_at(bytes, at))
+        } else if dense {
             bald_output_clone::rewrite_with_zeros(
                 file,
                 source,
