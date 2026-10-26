@@ -284,12 +284,16 @@ pub fn check_script_discarded_references(
                     if local_partial && let Some(target) = file.sym_real_section(symbol)
                         && gone[fi].get(target.index()) == Some(&true)
                     {
-                        return Err(bald_error::invalid_invocation(format!(
+                        let text = format!(
                             "`{}' referenced in section `{}' of {}: defined in discarded section `{}'",
                             diagnostics.symbol(file.sym_name(&file.symbols[symbol])),
                             String::from_utf8_lossy(name), file.name,
                             String::from_utf8_lossy(file.section_name(&file.sections[target.index()])),
-                        )));
+                        );
+                        if !report_only {
+                            return Err(bald_error::invalid_invocation(text));
+                        }
+                        reports.push(text);
                     }
                     continue;
                 };
