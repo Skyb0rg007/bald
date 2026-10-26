@@ -243,3 +243,25 @@ fn type_preview_does_not_reject_valid_final_page_options() {
     bald_script_fill_eval::resolve_types(&mut sections, 8192, 4096).unwrap();
     assert_eq!(sections.output(b".custom").unwrap().sh_type, Some(0));
 }
+
+#[test]
+fn lld_type_keeps_its_own_parse_phase() {
+    for pages in [(None, None), (Some(8192), None), (None, Some(8192))] {
+        let script = parse_linking_bytes_with_pages(
+            b"SECTIONS { .custom (TYPE = 0x70000000 + CONSTANT(MAXPAGESIZE)) : { BYTE(1) } }",
+            None,
+            false,
+            true,
+            pages,
+            4096,
+        )
+        .unwrap();
+        let sections = script.sections.unwrap();
+        assert!(!sections.has_deferred_types);
+        assert_eq!(
+            sections.output(b".custom").unwrap().sh_type,
+            Some(0x70000000)
+        );
+        assert!(parse_linking_bytes_with_pages(b"SECTIONS { .custom (TYPE = 0x70000000 + CONSTANT(COMMONPAGESIZE)) : { BYTE(1) } }",None,false,true,pages,4096).is_err());
+    }
+}

@@ -322,6 +322,19 @@ pub fn type_preview(
     pages: (Option<u64>, Option<u64>),
     default_max: u64,
 ) -> bald_script_parse_state::Result<(u32, bool)> {
+    if lld {
+        let env = FillEnv {
+            lld,
+            pages,
+            regions: &[],
+            aliases: &[],
+            depth: Cell::new(0),
+        };
+        let value = evaluate(expression.clone(), &env)?;
+        return u32::try_from(value)
+            .map(|value| (value, false))
+            .map_err(|_| "section TYPE exceeds u32".into());
+    }
     let deferred = contains_pages(expression);
     let env = bald_script_expr::ConstEnv {
         lld,
