@@ -24,13 +24,17 @@ def main():
     parser.add_argument('--baseline', type=Path, required=True)
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--baseline-source', required=True)
+    parser.add_argument('--candidate-source', required=True)
     parser.add_argument('--valgrind', type=Path, default=Path('/workspace/tooling/valgrind/usr/bin/valgrind'))
     parser.add_argument('--pairs', type=int, default=2)
     args = parser.parse_args()
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=False)
     environment = {**os.environ, 'VALGRIND_LIB': '/workspace/tooling/valgrind/usr/libexec/valgrind'}
-    report = {'binary_sha256': {}, 'cases': [], 'notes': __doc__}
+    report = {'binary_sha256': {}, 'cases': [], 'notes': __doc__,
+              'production_source': {'baseline': args.baseline_source, 'candidate': args.candidate_source},
+              'scope': 'Integrated comparison includes concurrent upstream changes; gains are not attributed solely to parser fixes.'}
     binaries = {}
     tags = {'baseline': 'base', 'candidate': 'cand'}
     for arm, source in [('baseline', args.baseline), ('candidate', args.candidate)]:
