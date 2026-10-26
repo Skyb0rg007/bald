@@ -1,8 +1,8 @@
 use bald_elf_types::{Arch, SHF_EXECINSTR, SHF_WRITE};
-use bald_icf_candidates::FdeIndex;
 use bald_icf_relocations::{field, preserved};
 use bald_icf_types::target_record::{CompactTarget, TargetContext};
 use bald_icf_types::{Cand, FdeRef, fde_identity_end, h};
+use bald_icf_unwind::FdeIndex;
 use bald_input_types::{FileRef, ObjectFile, SectionId};
 
 pub fn refine_classes_reusing(
@@ -130,10 +130,10 @@ fn within(
     reason = "both records keep their object, FDE and extent explicit"
 )]
 fn cfi_records_equal(
-    left_object: &ObjectFile,
+    (left_object, left_index): (&ObjectFile, &FdeIndex),
     left_fde: &FdeRef,
     left: (u32, u32),
-    right_object: &ObjectFile,
+    (right_object, right_index): (&ObjectFile, &FdeIndex),
     right_fde: &FdeRef,
     right: (u32, u32),
     is_fde: bool,
@@ -147,11 +147,11 @@ fn cfi_records_equal(
     {
         return true;
     }
-    let (Ok(left_bytes), Ok(left_relas), Ok(right_bytes), Ok(right_relas)) = (
+    let (Ok(left_bytes), Some(left_relas), Ok(right_bytes), Some(right_relas)) = (
         left_object.section_bytes(left_fde.eh_shndx.index()),
-        left_object.relas_for(left_fde.eh_shndx.index()),
+        left_index.relocations(left_object, left_fde.eh_shndx),
         right_object.section_bytes(right_fde.eh_shndx.index()),
-        right_object.relas_for(right_fde.eh_shndx.index()),
+        right_index.relocations(right_object, right_fde.eh_shndx),
     ) else {
         return false;
     };
@@ -159,12 +159,12 @@ fn cfi_records_equal(
     let left_end = (left_start + left.1 as usize).min(left_bytes.len());
     let right_end = (right_start + right.1 as usize).min(right_bytes.len());
     let mut left_fields = within(
-        left_fde.record_relocations(left_relas, !is_fde),
+        left_fde.record_relocations(&left_relas, !is_fde),
         left_start,
         left_end,
     );
     let mut right_fields = within(
-        right_fde.record_relocations(right_relas, !is_fde),
+        right_fde.record_relocations(&right_relas, !is_fde),
         right_start,
         right_end,
     );
@@ -273,19 +273,19 @@ fn candidates_equal(
     }
     for (left_fde, right_fde) in left_fdes.iter().zip(right_fdes) {
         if !cfi_records_equal(
-            left_object,
+            (left_object, left_index),
             left_fde,
             (left_fde.off, left_fde.len),
-            right_object,
+            (right_object, right_index),
             right_fde,
             (right_fde.off, right_fde.len),
             true,
             arch,
         ) || !cfi_records_equal(
-            left_object,
+            (left_object, left_index),
             left_fde,
             (left_fde.cie_off, left_fde.cie_len),
-            right_object,
+            (right_object, right_index),
             right_fde,
             (right_fde.cie_off, right_fde.cie_len),
             false,

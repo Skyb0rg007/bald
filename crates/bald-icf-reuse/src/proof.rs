@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 pub fn key(context: &CandidateContext<'_>, section: InputSectionId) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.bytes(b"icf-candidate-inputs-v6");
+    key.bytes(b"icf-candidate-inputs-v7");
     key.word(context.relocations.arch as u64);
     key.word(section.file().get() as u64);
     key.word(section.section().get() as u64);
@@ -30,21 +30,20 @@ pub fn key(context: &CandidateContext<'_>, section: InputSectionId) -> Option<[u
     if let Some(lsda) = lsda {
         tables.insert(lsda);
     }
-    let fdes = context.fde_indexes[section.file().index()]
-        .as_ref()?
-        .get(section.section());
+    let index = context.fde_indexes[section.file().index()].as_ref()?;
+    let fdes = index.get(section.section());
     key.word(fdes.len() as u64);
     for fde in fdes {
         key.word(fde.eh_shndx.get() as u64);
         let bytes = object.section_bytes(fde.eh_shndx.index()).ok()?;
-        let relas = object.relas_for(fde.eh_shndx.index()).ok()?;
+        let relas = index.relocations(object, fde.eh_shndx)?;
         for (cie, offset, len) in [(false, fde.off, fde.len), (true, fde.cie_off, fde.cie_len)] {
             let start = offset as usize;
             let end = start.checked_add(len as usize)?;
             // FDE lengths and self-relative CIE pointers encode placement,
             // which the candidate builder excludes from fold identity.
             let contents = if cie { start } else { start.checked_add(8)? };
-            let records = fde.record_relocations(relas, cie);
+            let records = fde.record_relocations(&relas, cie);
             let records = records
                 .iter()
                 .filter(|rela| rela.r_offset >= offset as u64 && rela.r_offset < end as u64);

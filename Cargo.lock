@@ -2211,6 +2211,7 @@ dependencies = [
  "bald-icf-refine",
  "bald-icf-reuse",
  "bald-icf-types",
+ "bald-icf-unwind",
  "bald-input-types",
  "bald-layout-bin-merge-dedup",
  "bald-layout-dyn-common",
@@ -2225,13 +2226,13 @@ name = "bald-icf-candidates"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
- "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-icf-merge-targets",
  "bald-icf-prefilter",
  "bald-icf-relocations",
  "bald-icf-types",
+ "bald-icf-unwind",
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-parallel-write",
@@ -2299,11 +2300,11 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
- "bald-icf-candidates",
  "bald-icf-initial",
  "bald-icf-partition",
  "bald-icf-relocations",
  "bald-icf-types",
+ "bald-icf-unwind",
  "bald-input-types",
  "bald-relink-reuse",
  "bald-reloc-records",
@@ -2349,6 +2350,18 @@ dependencies = [
  "bald-elf-abi",
  "bald-input-types",
  "bald-reloc-records",
+]
+
+[[package]]
+name = "bald-icf-unwind"
+version = "1.0.0"
+dependencies = [
+ "bald-eh-frame-read",
+ "bald-elf-abi",
+ "bald-icf-types",
+ "bald-input-types",
+ "bald-reloc-records",
+ "rustc-hash",
 ]
 
 [[package]]
