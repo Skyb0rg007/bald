@@ -42,6 +42,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bald', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--source-commit', help='revision used to build --bald (defaults to checkout HEAD)')
+    p.add_argument('--family', choices=['dot', 'subtraction'], default='dot')
     args = p.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -58,6 +60,9 @@ def main():
     compile_args = ['clang', '-c', source, '-o', obj]
     compiled = run(compile_args)
     assert compiled.returncode == 0, compiled.stderr
+    gnu_candidate = out / 'ld'
+    gnu_candidate.unlink(missing_ok=True)
+    gnu_candidate.symlink_to(bald)
     cases = []
     expressions = [
         ('. + 1', True), ('. - 2', True), ('. | 16', True),
@@ -68,6 +73,15 @@ def main():
         ('ABSOLUTE(.) | 16', False), ('. - start', False),
         ('start + ABSOLUTE(.)', False), ('start + 2', False),
     ]
+    if args.family == 'subtraction':
+        expressions = [
+            ('ABSOLUTE(start) - 2', True),
+            ('ABSOLUTE(start) - 0', True),
+            ('ABSOLUTE(start) - start', True),
+            ('ABSOLUTE(start) + 2', False),
+            ('ABSOLUTE(ABSOLUTE(start) - 2)', False),
+            ('start - 2', False), ('start - start', False),
+        ]
     for vma in [0x400000, 0x800000]:
         for after_data in [False, True]:
             for expression, mismatch in expressions:
@@ -80,7 +94,10 @@ def main():
                 script = case / 'layout.ld'
                 script.write_text(text + '\n')
                 results = {}
-                for label, linker in [('reference', reference_driver), ('candidate', candidate)]:
+                linkers = [('reference', reference_driver), ('candidate', candidate)]
+                if args.family == 'subtraction':
+                    linkers += [('gnu_reference', Path('/usr/bin/ld')), ('gnu_candidate', gnu_candidate)]
+                for label, linker in linkers:
                     image = case / label
                     image.unlink(missing_ok=True)
                     command = [linker, '-T', script, obj, '-o', image]
@@ -98,13 +115,19 @@ def main():
                 a, b = (results[k] for k in ['reference', 'candidate'])
                 differs = (a['ok'], a.get('chosen')) != (b['ok'], b.get('chosen'))
                 assert differs == mismatch, (expression, after_data, results)
+                if args.family == 'subtraction':
+                    assert results['gnu_reference']['ok'] and results['gnu_candidate']['ok']
+                    assert results['gnu_reference']['chosen'] == results['gnu_candidate']['chosen'], results
                 cases.append({'expression': expression, 'vma': vma, 'after_data': after_data,
                               'mismatch': differs, 'results': results})
-    metadata = {'source_commit': run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
+    metadata = {'source_commit': args.source_commit or run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
+                'checkout_commit': run(['git', 'rev-parse', 'HEAD']).stdout.decode().strip(),
+                'reproducer_sha256': digest(Path(__file__)),
                 'candidate': str(bald), 'candidate_sha256': digest(bald),
                 'reference': str(reference), 'reference_sha256': digest(reference),
                 'reference_version': run([reference_driver, '--version']).stdout.decode().strip(),
-                'compile_command': list(map(str, compile_args)), 'cases': cases}
+                'gnu_version': run(['/usr/bin/ld', '--version']).stdout.decode().splitlines()[0],
+                'compile_command': list(map(str, compile_args)), 'family': args.family, 'cases': cases}
     (out / 'results.json').write_text(json.dumps(metadata, indent=2) + '\n')
     print(f'{len(cases)} cases: {sum(c["mismatch"] for c in cases)} mismatches; '
           f'{sum(not c["mismatch"] for c in cases)} controls')
