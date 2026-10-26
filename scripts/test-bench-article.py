@@ -34,7 +34,7 @@ def main():
             output.write_bytes(b"deterministic mock image")
             return 1.0, 0, True, ""
 
-        def exercise(destination, candidate_names, *, reference_names=None, base_names=None, identities=None):
+        def exercise(destination, candidate_names, *, reference_names=None, base_names=None, identities=None, space_check=None):
             argv = ["bench-article.py", "--control", str(root / "base"),
                     "--candidate", str(root / "candidate"), "--name", "test",
                     "--rounds", "3", "--workloads", "fixture", "--modes", "fresh",
@@ -47,6 +47,7 @@ def main():
             with (
                 mock.patch.object(sys, "argv", argv),
                 mock.patch.object(article, "assert_no_compilers"),
+                mock.patch.object(article, "assert_output_space", side_effect=space_check or (lambda *_args, **_kwargs: {})),
                 mock.patch.object(article, "captured_flavor", return_value=("ld", [])),
                 mock.patch.object(article.subprocess, "check_output", return_value="ext4\n"),
                 mock.patch.object(article.subprocess, "run", side_effect=run),
@@ -69,6 +70,7 @@ def main():
         assert validation["base"]["exports"] == validation["candidate"]["exports"]
         assert validation["base"]["exports"]["count"] == len(names)
         assert validation["candidate"]["runtime"]["status"] == "passed"
+        assert cell["output_bytes"] == {"base": 24, "candidate": 24}
         assert report_path.stat().st_size < 10_000
 
         changed = names.copy()
@@ -98,6 +100,20 @@ def main():
         else:
             raise AssertionError("a missing reference-required export was accepted")
         assert len(calls) - calls_before == 3  # Reference plus two warmups; no timed links.
+        calls_before = len(calls)
+
+        def low_space(_path, *, pending_bytes=0):
+            if pending_bytes:
+                raise RuntimeError("pending output would consume the reserve")
+            return {}
+
+        try:
+            exercise(root / "output-reserve", names, reference_names=required, space_check=low_space)
+        except RuntimeError as error:
+            assert "pending output" in str(error), error
+        else:
+            raise AssertionError("the known output size was not reserved")
+        assert len(calls) - calls_before == 1  # Untimed reference only; no warmups or samples.
         try:
             exercise(root / "wrong-identity", names, reference_names=required,
                      identities=[{"class": 2, "type": 3, "machine": 62},

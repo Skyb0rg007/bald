@@ -83,16 +83,20 @@ MIN_FREE_FRACTION = 0.10
 MIN_FREE_BYTES = 20 << 30
 
 
-def assert_output_space(path: Path, minimum_free_bytes=MIN_FREE_BYTES) -> dict:
-    """Require 10% free and the selected byte reserve (20 GiB by default)."""
+def assert_output_space(path: Path, minimum_free_bytes=MIN_FREE_BYTES, *, pending_bytes=0) -> dict:
+    """Keep 10% and the byte reserve free after a pending output is written."""
     space = os.statvfs(path)
     free = space.f_bavail * space.f_frsize
     total = space.f_blocks * space.f_frsize
     if minimum_free_bytes < 0:
         raise ValueError("minimum free space must be nonnegative")
-    if free < minimum_free_bytes or free < total * MIN_FREE_FRACTION:
+    if pending_bytes < 0:
+        raise ValueError("pending output size must be nonnegative")
+    remaining = free - pending_bytes
+    if remaining < minimum_free_bytes or remaining < total * MIN_FREE_FRACTION:
         raise RuntimeError(
             f"{path}: only {free >> 30} GiB of {total >> 30} GiB free; output timings need "
-            f"{MIN_FREE_FRACTION:.0%} and {minimum_free_bytes / (1 << 30):g} GiB free"
+            f"{MIN_FREE_FRACTION:.0%} and {minimum_free_bytes / (1 << 30):g} GiB free "
+            f"after writing {pending_bytes / (1 << 30):g} GiB"
         )
-    return {"free_bytes": free, "total_bytes": total}
+    return {"free_bytes": free, "total_bytes": total, "pending_bytes": pending_bytes}

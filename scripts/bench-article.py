@@ -131,6 +131,7 @@ def main():
                     required_exports = None
                     reference_identity = None
                     reference_validation = None
+                    output_bytes = {}
                     if a.reference:
                         reference_output = root / "reference.out"
                         if fs == "ext4":
@@ -142,6 +143,7 @@ def main():
                         exceptions = optional_reference_exports(workload)
                         required_exports = dynamic_exports(reference_output) - exceptions
                         reference_identity = elf_identity(reference_output)
+                        output_bytes["reference"] = reference_output.stat().st_size
                         reference_validation = {"identity": reference_identity,
                                                 "required_exports": export_receipt(sorted(required_exports)),
                                                 "optional_exports": sorted(exceptions)}
@@ -179,13 +181,19 @@ def main():
                             if mode == "fresh":
                                 out.unlink(missing_ok=True)
                             if fs == "ext4":
-                                assert_output_space(root)
+                                pending = max(output_bytes.values(), default=0) if mode == "fresh" else 0
+                                assert_output_space(root, pending_bytes=pending)
                             assert_no_compilers()
                             ms, code, drained, err = run(
                                 commands[arm], cwd=cwd, environment=env, timeout=300
                             )
                             assert_no_compilers()
                             assert code == 0 and drained, (key, arm, err)
+                            output_bytes[arm] = out.stat().st_size
+                            if fs == "ext4":
+                                # A warm-up also establishes the actual arm's size.
+                                # Reject low reserves before accepting any samples.
+                                assert_output_space(root)
                             if idx == 0:
                                 hashes[arm] = digest(out)
                                 identities[arm] = (out.stat().st_dev, out.stat().st_ino)
@@ -237,6 +245,7 @@ def main():
                     cell = {
                         "key": key,
                         "storage": storage,
+                        "output_bytes": output_bytes,
                         "bald_flavor": {"selected": flavor, "evidence": evidence},
                         "commands": commands,
                         "samples": samples,
