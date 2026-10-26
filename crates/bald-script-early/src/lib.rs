@@ -265,9 +265,16 @@ impl Env for Early<'_> {
     }
 }
 
+/// The phase-specific question an ordered input observation answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FactKind {
+    Defined,
+    Provide,
+}
 /// One input-definition observation before an assignment is processed.
 #[derive(Clone, Debug)]
 pub struct Defined {
+    pub kind: FactKind,
     pub boundary: usize,
     pub assignment: bald_script_expr::AssignId,
     pub name: Vec<u8>,
@@ -331,6 +338,7 @@ pub fn observe_definitions(
                 .is_some_and(|&(_, first)| first < at)
                 || input(&name, boundary);
             facts.push(Defined {
+                kind: FactKind::Defined,
                 boundary,
                 assignment: assignment.id,
                 name,
@@ -358,7 +366,11 @@ pub fn with_dso_definitions(
     }
     let facts = facts?;
     let mut completed: Option<Vec<Defined>> = None;
-    for (index, fact) in facts.iter().enumerate().filter(|(_, fact)| !fact.value) {
+    for (index, fact) in facts
+        .iter()
+        .enumerate()
+        .filter(|(_, fact)| fact.kind == FactKind::Defined && !fact.value)
+    {
         if definitions
             .binary_search_by(|(name, _)| name.cmp(&fact.name))
             .is_ok_and(|at| definitions[at].1 < fact.boundary)
@@ -367,4 +379,24 @@ pub fn with_dso_definitions(
         }
     }
     completed
+}
+
+/// A preceding undefined input has already activated this user PROVIDE.
+pub fn input_provided(
+    facts: Option<&Vec<Defined>>,
+    assignment: bald_script_expr::AssignId,
+) -> bool {
+    facts.is_some_and(|facts| {
+        facts.iter().any(|fact| {
+            fact.kind == FactKind::Provide && fact.assignment == assignment && fact.value
+        })
+    })
+}
+/// Whether an activated user PROVIDE supplies the final conditional name.
+pub fn name_provided(facts: Option<&Vec<Defined>>, name: &[u8]) -> bool {
+    facts.is_some_and(|facts| {
+        facts
+            .iter()
+            .any(|fact| fact.kind == FactKind::Provide && fact.name == name && fact.value)
+    })
 }

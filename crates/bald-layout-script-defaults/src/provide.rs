@@ -33,6 +33,7 @@ pub fn initial(
             if !script.default_overrides(name)
                 && (explicit(script, name)
                     || user_provided(script, name)
+                    || bald_script_early::name_provided(inputs.layout.early_defined, name)
                     || inputs
                         .layout
                         .object_symbols
@@ -71,8 +72,10 @@ pub(crate) fn user_provided(script: &Sections, name: &[u8]) -> bool {
 impl DefaultCursor {
     /// PROVIDE cannot replace a default definition or a strong input/user one.
     /// The separate initial and final bindings keep earlier aliases observable.
-    pub fn provided(&self, assignment: &Assign, script: &Sections) -> bool {
+    pub fn provided(&self, assignment: &Assign, inputs: &PassInputs<'_>) -> bool {
+        let script = inputs.layout.sections;
         assignment.provide
+            && !bald_script_early::input_provided(inputs.layout.early_defined, assignment.id)
             && self.binding(&assignment.name, true).is_some()
             && (script.default_overrides(&assignment.name)
                 || !user_provided(script, &assignment.name))

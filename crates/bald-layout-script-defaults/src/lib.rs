@@ -306,6 +306,7 @@ pub fn apply(
     order: &[OutputSectionId],
     (arch, page, separate_code): (bald_elf_types::Arch, u64, bool),
     pass: &mut PassResult,
+    early_defined: Option<&Vec<bald_script_early::Defined>>,
 ) {
     if !script.default_precedes || script.lld {
         return;
@@ -322,7 +323,9 @@ pub fn apply(
         b"__etext",
     ] {
         if !script.default_overrides(name)
-            && (provide::explicit(script, name) || provide::user_provided(script, name))
+            && (provide::explicit(script, name)
+                || provide::user_provided(script, name)
+                || bald_script_early::name_provided(early_defined, name))
         {
             continue;
         }

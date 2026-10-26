@@ -4383,6 +4383,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-script-state",
  "bald-layout-script-types",
+ "bald-script-early",
  "bald-script-expr",
  "bald-script-parse",
  "bald-script-sections",

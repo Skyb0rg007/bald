@@ -303,6 +303,7 @@ pub fn assign(
             order,
             (arch, page, separate_code),
             &mut pass,
+            early_defined,
         );
         if sc.default_precedes && relro_phdr && pass.relro.is_none() {
             pass.relro = default_relro.map(|(start, end)| RelroBounds {
@@ -561,6 +562,7 @@ pub fn symbols(
             inputs.order,
             (arch, inputs.page, inputs.separate_code),
             &mut pass,
+            inputs.early_defined,
         );
         let next = replay_nonallocated.then(|| snapshots(outsecs));
         let repeated = previous.as_ref().is_some_and(|last| {

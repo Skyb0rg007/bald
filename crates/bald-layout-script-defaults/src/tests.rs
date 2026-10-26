@@ -58,6 +58,7 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
         &order,
         (Arch::X86_64, 0x1000, true),
         &mut pass,
+        None,
     );
     assert_eq!(pass.symbols[b"_end".as_slice()], 0x402010);
     assert_eq!(pass.symbols[b"_edata".as_slice()], 0x402004);
@@ -75,6 +76,7 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
         &order,
         (Arch::X86_64, 0x1000, true),
         &mut pass,
+        None,
     );
     // The default assignment precedes .bss's own fixed-address override.
     assert_eq!(pass.symbols[b"__bss_start".as_slice()], 0x402004);
@@ -92,6 +94,7 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
             &order[..1],
             (Arch::X86_64, page, separate),
             &mut pass,
+            None,
         );
         assert_eq!(pass.symbols[b"_edata".as_slice()], expected);
         assert_eq!(pass.symbols[b"__bss_start".as_slice()], expected);
@@ -108,6 +111,7 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
             &order,
             (Arch::X86_64, 0x1000, true),
             &mut pass,
+            None,
         );
         assert_eq!(pass.symbols[b"_end".as_slice()], 0x1234);
     }
