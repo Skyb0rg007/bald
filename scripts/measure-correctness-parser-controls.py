@@ -34,7 +34,8 @@ def main():
     environment = {**os.environ, 'VALGRIND_LIB': '/workspace/tooling/valgrind/usr/libexec/valgrind'}
     report = {'binary_sha256': {}, 'cases': [], 'notes': __doc__,
               'production_source': {'baseline': args.baseline_source, 'candidate': args.candidate_source},
-              'scope': 'Integrated comparison includes concurrent upstream changes; gains are not attributed solely to parser fixes.'}
+              'scope': 'Integrated comparison includes concurrent upstream changes; gains are not attributed solely to parser fixes.',
+              'instruction_increase_budget_percent': 0.1}
     binaries = {}
     tags = {'baseline': 'base', 'candidate': 'cand'}
     for arm, source in [('baseline', args.baseline), ('candidate', args.candidate)]:
@@ -112,9 +113,14 @@ def main():
                        'instructions': instructions, 'instruction_change_percent': 100 * (medians['candidate'] / medians['baseline'] - 1),
                        'diagnostic_milliseconds': times, 'null_links': nulls,
                        'output_sha256': hashes, 'native_exit': 23}
+                row['passes_instruction_budget'] = row['instruction_change_percent'] <= report['instruction_increase_budget_percent']
                 report['cases'].append(row)
                 (root / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
                 print(count, name, retained, row['instruction_change_percent'], flush=True)
+
+    failures = [row for row in report['cases'] if not row['passes_instruction_budget']]
+    assert not failures, [(row['symbols'], row['control'], row['retained'], row['instruction_change_percent'])
+                          for row in failures]
 
 
 if __name__ == '__main__':
