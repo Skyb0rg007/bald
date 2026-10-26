@@ -603,6 +603,7 @@ fn link_inner(
         )),
         other => other.map(str::to_string),
     };
+    bald_macho_driver_load::attach_signature_reuse(input_context, &mut objects);
     // Open before linking so segment emission overlaps symbol-table construction.
     // Rollback removes the staged image and may restore the previous output.
     #[cfg(unix)]

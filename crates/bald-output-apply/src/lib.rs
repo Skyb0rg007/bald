@@ -10,7 +10,7 @@ use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_riscv64 as riscv64;
 use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
-use bald_output_apply_util::{write32_at_off, write64_at_off};
+use bald_output_apply_util::{pc32_value, write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
 use bald_veneer_routes::calls::{Backend, Visitor};
@@ -301,6 +301,14 @@ fn apply_relocations_loop<
     let symbol_flags = &layout.symbol_flags[job.section.file().index()][..values.len()];
     let tp = layout.tp_addr as i64;
     let shared_dyn = layout.dynamic.as_ref().filter(|dynamic| dynamic.shared);
+    let scalar_pc32 = !A64
+        && !X86
+        && !ARM
+        && !SH4
+        && !S390
+        && !M68K
+        && layout.arch == Arch::X86_64
+        && shared_dyn.is_none();
     // Dynamic executables route undefined weak calls through the PLT.
     // ARM unwind data can also name a personality routine's PLT.
     let weak_calls = layout
@@ -529,6 +537,19 @@ fn apply_relocations_loop<
             continue;
         }
         let p = (job.addr + off as u64) as i64;
+        if scalar_pc32
+            && (rtype == bald_elf_types::R_X86_64_PC32
+                || rtype == bald_elf_types::R_X86_64_PLT32 && s != 0 && branch_routes.is_none())
+        {
+            let field = dst
+                .get_mut(off..)
+                .and_then(|tail| tail.get_mut(..4))
+                .ok_or_else(|| reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"))?;
+            let value = pc32_value(s, a, p)
+                .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
+            field.copy_from_slice(&value.to_le_bytes());
+            continue;
+        }
         if A64
             && shared_dyn.is_some()
             && sym_idx >= obj.first_global

@@ -98,6 +98,23 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                     FileId::from_usize_unchecked(file_idx),
                     SymbolId::from_u32(rela.sym()),
                 );
+                // Fixed images only emit symbolic words here. Reject local
+                // and locally bound targets before the base-relative test,
+                // which otherwise repeats symbol/IFUNC classification for
+                // every absolute word. PIC images also need relative words.
+                if !pic
+                    && symbolic_word_gidx(
+                        object,
+                        resolution,
+                        (preemptible, global_flags),
+                        site.section().index(),
+                        target,
+                        bald_reloc_scan::nopie_weak_words(arch),
+                    )
+                    .is_none()
+                {
+                    continue;
+                }
                 let base_relative = base_relative_site(
                     object,
                     resolution,
@@ -133,15 +150,16 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                     true
                 } else if dynamic_present
                     && !base_relative
-                    && symbolic_word_gidx(
-                        object,
-                        resolution,
-                        (preemptible, global_flags),
-                        site.section().index(),
-                        target,
-                        pic || bald_reloc_scan::nopie_weak_words(arch),
-                    )
-                    .is_some()
+                    && (!pic
+                        || symbolic_word_gidx(
+                            object,
+                            resolution,
+                            (preemptible, global_flags),
+                            site.section().index(),
+                            target,
+                            true,
+                        )
+                        .is_some())
                 {
                     counts.symbolic += 1;
                     true
