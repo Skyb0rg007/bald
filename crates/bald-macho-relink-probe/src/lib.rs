@@ -1,4 +1,5 @@
 //! Mach-O's null-link probe and cheap refusals for resized archives.
+mod incremental;
 use bald_args_common::Input;
 use bald_fast_relink_plan::{ForeignVerdict, ResizeProof};
 use bald_input_cache_state::CacheRead;
@@ -14,18 +15,26 @@ pub fn cached_foreign_relink(
     let check = Check {
         cache,
         snapshot: OnceLock::new(),
+        fixed,
     };
-    bald_fast_relink_probe::cached_foreign_relink(cache, inputs, fixed.then_some(&check))
+    bald_fast_relink_probe::cached_foreign_relink(cache, inputs, Some(&check))
 }
 
 struct Check<'link> {
+    fixed: bool,
     cache: CacheRead<'link>,
     snapshot: OnceLock<Option<Snapshot>>,
 }
 
 impl ResizeProof for Check<'_> {
+    fn fixed_objects(&self) -> bool {
+        self.fixed
+    }
     fn permits(&self, path: &str, data: &[u8]) -> bool {
-        if data.len() < 1 << 20 || !data.starts_with(bald_ar::ARCHIVE_MAGIC) {
+        if data.len() < 1 << 20
+            || (self.fixed && !data.starts_with(bald_ar::ARCHIVE_MAGIC))
+            || (!self.fixed && !incremental::large_object(data))
+        {
             return true;
         }
         let snapshot = self.snapshot.get_or_init(|| {
@@ -41,6 +50,9 @@ impl ResizeProof for Check<'_> {
         else {
             return true;
         };
+        if !self.fixed {
+            return incremental::permits(self.cache, snapshot.as_ref().unwrap(), file, data);
+        }
         // Header parsing must pay for itself: leave archives full of small
         // objects to the ordinary hash/proof path, whose work is parallel.
         if !file.archive

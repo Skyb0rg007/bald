@@ -156,7 +156,7 @@ impl<'link> JobWriter<'_, 'link> {
                 array.reverse(destination);
             }
             if let Some((reuse, identity)) = self.reuse.zip(identity) {
-                reuse.session.record(identity, destination);
+                reuse.record(job, identity, destination, self.layout);
             }
             Ok(())
         })();

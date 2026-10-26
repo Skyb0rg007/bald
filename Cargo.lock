@@ -1853,6 +1853,7 @@ version = "1.0.0"
 dependencies = [
  "bald-comdat-twins",
  "bald-elf-ppc64",
+ "bald-elf-reuse-sparse",
  "bald-elf-types",
  "bald-got-types",
  "bald-input-cache-state",
@@ -1867,6 +1868,15 @@ dependencies = [
  "bald-reloc-records",
  "bald-resolve-types",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-elf-reuse-sparse"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-output-apply-types",
+ "bald-relink-reuse",
 ]
 
 [[package]]
@@ -6326,11 +6336,15 @@ dependencies = [
  "bald-args-common",
  "bald-fast-relink-plan",
  "bald-fast-relink-probe",
+ "bald-input-cache-io",
  "bald-input-cache-state",
+ "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-patch-snapshot",
  "bald-macho-types",
  "bald-output-retain",
+ "bald-performance-policy",
+ "memmap2",
 ]
 
 [[package]]

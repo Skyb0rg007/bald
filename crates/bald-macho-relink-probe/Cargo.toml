@@ -8,6 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-macho-incr-state = { path = "../bald-macho-incr-state" }
+bald-performance-policy = { path = "../bald-performance-policy" }
+memmap2.workspace = true
 bald-ar = { path = "../bald-ar" }
 bald-args-common = { path = "../bald-args-common" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }

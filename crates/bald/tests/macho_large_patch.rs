@@ -87,6 +87,22 @@ fn large_loose_and_archived_patches_preserve_relocations_and_signatures() {
         link(true, &input);
         assert_eq!(patched, std::fs::read(t.path("out")).unwrap());
         link(false, &input);
+        // After an ordinary archive patch the member digest is unknown.
+        // A same-size edit under a relocation must still be refused.
+        let object = t.cc_for("arm64-apple-macos11", "payload.s", &format!(
+            ".data\n.globl _payload\n_payload:\n.quad _anchor+8\n.fill {size},1,4\n.subsections_via_symbols\n"));
+        let input = if archive {
+            std::fs::remove_file(t.path("inputs.a")).unwrap();
+            t.archive("inputs.a", &[&object])
+        } else {
+            object
+        };
+        let log = link(false, &input);
+        assert!(!log.contains("patch-link:"), "{log}");
+        let replanned = std::fs::read(t.path("out")).unwrap();
+        link(true, &input);
+        assert!(replanned == std::fs::read(t.path("out")).unwrap());
+        link(false, &input);
         let input = stage(4, false, true);
         let log = link(false, &input);
         assert!(!log.contains("patch-link:"), "{log}");

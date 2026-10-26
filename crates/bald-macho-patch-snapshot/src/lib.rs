@@ -40,7 +40,8 @@ pub struct MemberRecord {
     /// The member's name inside the archive.
     pub name: String,
     /// A hash of all its bytes, which spares a patch parsing members of a
-    /// changed archive that did not change themselves.
+    /// changed archive that did not change themselves. Zero is unknown:
+    /// the ordinary patcher proved its bytes against the output instead.
     pub content: u64,
     pub loading: loading::Loading,
     /// Sorted definition hashes for an unselected member. They are only a

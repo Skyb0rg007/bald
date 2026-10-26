@@ -21,7 +21,8 @@ pub struct PatchRequest<'a, 'link, 'cache> {
 /// link must run in full. Nothing is written unless every change is proven.
 pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Result<(), String> {
     let cache_path = request.cache.cache_path().ok_or("no relink cache")?;
-    let plan = bald_macho_patch_proof::prove(request.context, cache_path, request.output, changes)?;
+    let plan =
+        bald_macho_patch_proof::prove(request.context, cache_path, request.output, changes, false)?;
     commit(request, changes, plan)
 }
 
