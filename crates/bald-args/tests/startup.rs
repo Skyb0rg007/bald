@@ -48,9 +48,7 @@ fn explicit_startup_search_and_duplicate_declarations() {
     .unwrap() else {
         panic!()
     };
-    assert!(
-        matches!(&args.common.inputs[0].kind, InputKind::NativeFile(path) if path == &obj)
-    );
+    assert!(matches!(&args.common.inputs[0].kind, InputKind::NativeFile(path) if path == &obj));
     assert!(args.elf.script.startup_declared);
     let extra = [
         "-T",
@@ -103,7 +101,5 @@ fn quoted_native_startup_path_survives_search() {
     .unwrap() else {
         panic!()
     };
-    assert!(
-        matches!(&args.common.inputs[0].kind, InputKind::NativeFile(got) if got == &path)
-    );
+    assert!(matches!(&args.common.inputs[0].kind, InputKind::NativeFile(got) if got == &path));
 }
