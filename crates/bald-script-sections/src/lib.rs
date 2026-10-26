@@ -887,9 +887,10 @@ impl Sections {
         &self.regions
     }
 
-    /// Replacing scripts and positional MEMORY own the ordinary address pass.
+    /// Replacing scripts and positional MEMORY/PHDRS own the address pass.
     pub fn owns_addresses(&self) -> bool {
-        self.inserts.is_empty() || self.default_precedes && !self.regions.is_empty()
+        self.inserts.is_empty()
+            || self.default_precedes && (!self.regions.is_empty() || !self.phdrs.is_empty())
     }
     pub fn starting_dot(&self, assign: bool, base: u64, headers: u64) -> Option<u64> {
         bald_script_linker_made::starting_dot(
