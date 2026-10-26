@@ -4,10 +4,12 @@ use bald_test_support_incremental::{checked, compile_asm};
 use std::process::Command;
 #[test]
 fn small_raw_inputs_survive_resize_patch_revert_and_pool_corruption() {
-    exercise(false);
-    exercise(true);
+    for relocations in [1, 513] {
+        exercise(false, relocations);
+        exercise(true, relocations);
+    }
 }
-fn exercise(thin: bool) {
+fn exercise(thin: bool, relocations: usize) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     compile_asm(
@@ -22,7 +24,7 @@ fn exercise(thin: bool) {
             "x86_64-linux-gnu",
             name,
             &format!(
-                ".data\n.local payload\npayload:\n.quad entry\n.fill 32,1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"
+                ".data\n.local payload\npayload:\n.rept {relocations}\n.quad entry\n.endr\n.fill 32,1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"
             ),
         );
     }
@@ -97,8 +99,10 @@ fn exercise(thin: bool) {
         link(false);
     }
     let initial = std::fs::metadata(dir.join("cache.inputs")).unwrap().len();
+    let raw_len = std::fs::metadata(dir.join("base.o")).unwrap().len();
+    let entry_len = std::fs::metadata(dir.join("entry.o")).unwrap().len();
     assert!(
-        initial > 4096 && initial < 16 << 10,
+        initial > raw_len && initial < raw_len + entry_len + 128,
         "identical raw objects share one value"
     );
     for (step, (variant, i)) in [("grown", 0), ("body", 1), ("grown", 2), ("base", 0)]
@@ -108,7 +112,10 @@ fn exercise(thin: bool) {
         stage(variant, i);
         let log = link(false);
         if step == 0 {
-            assert!(std::fs::metadata(dir.join("cache.inputs")).unwrap().len() < initial + 8192);
+            assert!(
+                std::fs::metadata(dir.join("cache.inputs")).unwrap().len()
+                    < initial + raw_len + 128
+            );
         }
         if step == 1 {
             assert!(log.contains("patch-link"), "{log}");

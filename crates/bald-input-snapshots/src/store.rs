@@ -34,7 +34,7 @@ fn linux(
         .iter()
         .zip(hashes)
         .filter(|(n, hash)| {
-            **hash != 0 && n.stable && n.size == n.data.len() as u64 && native(n.data)
+            **hash != 0 && (n.stable || !n.racy) && n.size == n.data.len() as u64 && native(n.data)
         })
         .take(MAX_RECORDS)
         .collect();
