@@ -425,6 +425,7 @@ fn reverses_input(kind: SortKind) -> bool {
         if outer != SectionOrder::None &&
         ((outer == SectionOrder::Reverse) ^ (inner == Some(SectionOrder::Reverse))))
 }
+#[inline(always)]
 fn compare_source_sections(
     kind: SortKind,
     a: (&[u8], u64),
