@@ -136,6 +136,23 @@ with tempfile.TemporaryDirectory(prefix='bald-overlay-completion-') as directory
                 assert p.returncode == 0, (dialect, mode, p.stderr)
                 assert execution(out, work) == (None if a.elf32 or a.partial or a.shared else 7)
             assert (work / 'warm').read_bytes() == (work / 'fresh').read_bytes(), (dialect, overlay)
+    if not (a.partial or a.shared or a.positional):
+        for dialect, reference in [('gnu', '/usr/bin/ld'), ('lld', reference_lld('ld.lld'))]:
+            linker = work / ('ld' if dialect == 'gnu' else 'ld.lld')
+            for overlay in ('', 'OVERLAY 0x500000 : {}',
+                            'OVERLAY 0x600000 : AT(0x900000) {}',
+                            'OVERLAY 0x500000 : { .one { BYTE(4) } }'):
+                (work / 'layout.ld').write_text('SECTIONS { .text 0x400000 : { *(.text) } ' + overlay + ' .after : { BYTE(11) } }')
+                outputs = []
+                for name, tool in [('reference', reference), ('candidate', linker)]:
+                    out = work / ('raw-' + name)
+                    out.unlink(missing_ok=True)
+                    p = run([tool, *link_flags, '--oformat=binary', '-T', 'layout.ld', 'entry.o', '-o', out], work)
+                    assert p.returncode == 0, (dialect, overlay, p.stderr)
+                    outputs.append(out.read_bytes())
+                assert outputs[0] == outputs[1], (dialect, overlay, 'raw bytes')
+                report.append(dict(case='raw-' + overlay, dialect=dialect,
+                                   size=len(outputs[1]), sha256=hashlib.sha256(outputs[1]).hexdigest()))
 print(f'{len(report)} reference/native pairs and 8 retained/fresh edits passed')
 if a.output:
     a.output.parent.mkdir(parents=True, exist_ok=True)
