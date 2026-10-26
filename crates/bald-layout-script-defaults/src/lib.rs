@@ -46,22 +46,30 @@ impl DefaultCursor {
             return Some(0);
         }
         dots.previous = self.tail.owner.map(OutputSectionId::index);
-        let first = script
-            .commands
-            .iter()
-            .position(|command| match command {
-                Command::Assign(a) => a.is_dot(),
-                Command::Output(_) => true,
-                _ => false,
-            })
-            .unwrap();
-        if index < first {
-            return Some(self.image.value);
-        }
-        *pending = false;
-        Some(match &script.commands[first] {
-            Command::Output(output) if first == 0 && output.addr.is_none() => self.tail.value,
-            _ => 0,
+        Some(match &script.commands[index] {
+            Command::Output(output) => {
+                let leading = script.commands[..index]
+                    .iter()
+                    .any(|c| !matches!(c, Command::Output(_)));
+                // Input-only duplicates disappear before address evaluation.
+                // Their unobserved cursor cannot seed a later explicit address.
+                *pending = output.addr.is_none()
+                    && !matches!(event, bald_layout_script_state::Event::Section(..))
+                    && output
+                        .body
+                        .iter()
+                        .all(|c| matches!(c, bald_script_sections::SecCommand::Input(_)));
+                if leading || output.addr.is_some() {
+                    0
+                } else {
+                    self.tail.value
+                }
+            }
+            Command::Assign(a) if a.is_dot() => {
+                *pending = false;
+                0
+            }
+            _ => self.image.value,
         })
     }
 }

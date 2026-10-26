@@ -137,6 +137,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             cursor.enter(event, script, &mut self.dot_sections, &mut self.reset_dot)
         }) {
             self.dot = dot;
+            self.section_resume = None;
         }
         match event {
             Event::Command(index) => {

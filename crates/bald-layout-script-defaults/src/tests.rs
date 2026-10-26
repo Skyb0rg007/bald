@@ -3,7 +3,6 @@ use bald_elf_types::{Arch, SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_script_state::{PassResult, Replayed};
 use bald_layout_script_types::OutSecs;
 use bald_script_expr::{SectionRef, eval::SymbolSection};
-use bald_script_sections::Sections;
 use std::num::NonZeroU32;
 #[test]
 fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
@@ -28,7 +27,10 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
         output.script_command = command;
         order.push(id);
     }
-    let mut script = Sections::default();
+    let mut script = bald_script_parse::parse("end = ABSOLUTE(0x1234);")
+        .unwrap()
+        .sections
+        .unwrap();
     script.default_precedes = true;
     let mut pass = PassResult {
         segments: Vec::new(),
@@ -192,6 +194,14 @@ fn positional_entry_distinguishes_early_tail_and_leading_command_phases() {
         (
             ".data : { target = .; } . = 0x500000;",
             vec![Some(0x404008), None],
+        ),
+        (
+            ".text : { *(.text) } .data ALIGN(0x1000) : { target = .; }",
+            vec![Some(0x404008), Some(0)],
+        ),
+        (
+            ".text : { *(.text) } .data : { target = .; }",
+            vec![Some(0x404008), Some(0x404008)],
         ),
         ("target = .;", vec![Some(0)]),
     ] {
