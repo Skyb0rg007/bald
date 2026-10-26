@@ -3,12 +3,25 @@
 use bald_input_origin::Source;
 use bald_symbol_pattern::{Pattern, character_class_len};
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum FilePattern {
     Name(Pattern),
     Archive(Box<(Pattern, Pattern)>),
     Scoped(Box<(FilePattern, ScopedExclusions)>),
     Registered(Box<(FilePattern, std::sync::Arc<[(usize, usize)]>)>),
+}
+// Registration addresses are invocation-local accelerators. Debug-based stable
+// proofs describe the logical pattern; script/argv/dependency proofs guard its
+// current registration graph.
+impl std::fmt::Debug for FilePattern {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Name(pattern) => f.debug_tuple("Name").field(pattern).finish(),
+            Self::Archive(patterns) => f.debug_tuple("Archive").field(patterns).finish(),
+            Self::Scoped(scoped) => f.debug_tuple("Scoped").field(scoped).finish(),
+            Self::Registered(registered) => std::fmt::Debug::fmt(&registered.0, f),
+        }
+    }
 }
 
 impl FilePattern {
@@ -124,6 +137,8 @@ impl FilePattern {
     pub fn bind_registration(&mut self, sources: std::sync::Arc<[(usize, usize)]>) {
         if let Self::Scoped(scoped) = self {
             scoped.0.bind_registration(sources);
+        } else if let Self::Registered(registered) = self {
+            registered.1 = sources;
         } else {
             let pattern = std::mem::replace(self, Self::Name(Pattern::Any));
             *self = Self::Registered(Box::new((pattern, sources)));
@@ -256,6 +271,22 @@ const _: () = assert!(std::mem::size_of::<FilePattern>() == std::mem::size_of::<
 #[cfg(test)]
 mod tests {
     use super::FilePattern;
+
+    #[test]
+    fn literal_registration_distinguishes_equal_opened_names() {
+        let first = String::from("./a.o");
+        let alias = first.clone();
+        let mut literal = FilePattern::parse("a.o");
+        let logical = format!("{literal:?}");
+        literal.bind_registration(std::sync::Arc::from([(
+            first.as_ptr() as usize,
+            first.len(),
+        )]));
+        assert!(literal.matches(first.as_str().into()));
+        assert!(!literal.matches(alias.as_str().into()));
+        assert!(FilePattern::parse("./a.o").matches(alias.as_str().into()));
+        assert_eq!(format!("{literal:?}"), logical);
+    }
     use bald_input_origin::Origin;
 
     #[test]

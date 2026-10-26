@@ -583,6 +583,7 @@ fn run(
             input_remap,
         )
         .with_lld(parsed.elf.linking.ld_lld)
+        .with_literal_input_mode(parsed.elf.script.literal_input_mode)
         .with_script_pages((
             parsed.elf.layout.max_page_size,
             parsed.elf.linking.z_flags.common_page_size,

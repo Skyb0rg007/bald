@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use bald_input_expansion_group::RawGroup;
+use bald_input_expansion_group::path::{FilePath, retain_file_path};
 use bald_input_expansion_group::registry::Registry;
 use bald_input_libsearch::{LibrarySearch, Target, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
@@ -75,35 +76,6 @@ pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
 ) -> bald_error::Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, None)
         .with_kind(ErrorKind::MalformedInput)
-}
-
-#[derive(Clone, Copy)]
-enum FilePath<'a> {
-    Text(&'a str),
-    Native(&'a Path),
-}
-impl<'a> FilePath<'a> {
-    fn as_path(self) -> &'a Path {
-        match self {
-            Self::Text(path) => Path::new(path),
-            Self::Native(path) => path,
-        }
-    }
-    fn name(self, storage: &'a LinkStorage) -> &'a str {
-        match self {
-            Self::Text(path) => path,
-            Self::Native(path) => retain_string(storage, format!("{path:?}")),
-        }
-    }
-    fn native(self) -> bool {
-        matches!(self, Self::Native(_))
-    }
-}
-fn retain_file_path(storage: &LinkStorage, path: PathBuf) -> FilePath<'_> {
-    match path.into_os_string().into_string() {
-        Ok(path) => FilePath::Text(retain_string(storage, path)),
-        Err(path) => FilePath::Native(storage.retain(PathBuf::from(path)).as_path()),
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -175,6 +147,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                     libraries.find(input_context, name, static_mode || input.link_static)?;
                 searched_library(input_context.storage(), name, resolved)
             }
+            InputKind::ScriptFile(file) => (
+                retain_file_path(input_context.storage(), file.path.clone()),
+                None,
+            ),
             InputKind::Framework(name) => {
                 bail!("-framework {name} is a Mach-O option, but this is an ELF link")
             }
@@ -213,6 +189,16 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         .zip(&ranks)
         .enumerate()
         .map(|(index, input)| {
+            if let InputKind::ScriptFile(file) = &input.0.kind
+                && file.producer
+            {
+                return Ok(RawGroup::producer(
+                    file,
+                    input.0,
+                    libraries.dirs(),
+                    *input.1,
+                ));
+            }
             let input = resolve(input)?;
             let context = ExpansionContext {
                 dependency_group: (context.dependency_group.0, index),
@@ -225,6 +211,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             expand_path(input, &context, 0, &mut { input.rank })
         })
         .collect();
+    let mut literal_bindings = None;
     if let Some(mut registry) = Registry::new(&mut groups, inputs) {
         for (index, group) in groups.iter_mut().enumerate() {
             let Ok(group) = group else {
@@ -250,7 +237,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                         as_needed: mode.as_needed,
                         copy_needed: mode.copy_needed,
                         whole_archive: mode.whole_archive,
-                        binary: false,
+                        binary: mode.binary,
                         lazy: mode.lazy,
                         link_static: mode.link_static,
                         rank,
@@ -264,7 +251,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 )
             })?;
         }
-        registry.finish(&mut groups);
+        literal_bindings = Some(registry.finish(&mut groups));
     }
     let cap = groups
         .iter()
@@ -311,6 +298,12 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         )?;
     }
     let removed = bald_input_dedup::repeated_members_positioned(&mut out, object_bytes, &mut ranks);
+    if let Some(bindings) = literal_bindings {
+        scripts.push(ImplicitScript {
+            bindings: Some(bindings),
+            ..Default::default()
+        });
+    }
     Ok(ExpandedInputs {
         input_positions: ranks,
         units: out,
@@ -328,11 +321,13 @@ fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Opt
         return None;
     }
     inputs.iter().find_map(|input| {
-        let InputKind::File(path) = &input.kind else {
-            return None;
+        let path = match &input.kind {
+            InputKind::File(path) => Path::new(&**path),
+            InputKind::ScriptFile(file) if !file.producer => file.path.as_path(),
+            _ => return None,
         };
         let mut head = [0u8; 20];
-        let mut file = std::fs::File::open(input_context.resolve(Path::new(&**path))).ok()?;
+        let mut file = std::fs::File::open(input_context.resolve(path)).ok()?;
         std::io::Read::read_exact(&mut file, &mut head).ok()?;
         Target::of(&head)
     })
@@ -714,17 +709,23 @@ fn expand_input_script<'link>(
             context.libraries.dirs().to_vec().into()
         },
         literals,
+        opened: None,
         at: 0,
-        mode: bald_input_script::registration::Mode {
-            as_needed,
-            copy_needed: input.copy_needed,
-            whole_archive,
-            lazy,
-            link_static,
-            grouped,
+        mode: bald_input_script::registration::Mode::final_flags(
+            context
+                .input
+                .literal_input_mode()
+                .unwrap_or(bald_args_common::NamedFilePosition {
+                    index: 0,
+                    as_needed: false,
+                    whole_archive: false,
+                    lazy: false,
+                    binary: false,
+                    link_static: false,
+                }),
             rank,
             depth,
-        },
+        ),
     });
     if registrations.is_some() && scripts.is_empty() {
         scripts.push(ImplicitScript::default());

@@ -506,7 +506,6 @@ dependencies = [
  "bald-chroot",
  "bald-script-sections",
  "bald-script-text",
- "bald-script-types",
  "rustc-hash",
 ]
 
@@ -2791,7 +2790,6 @@ dependencies = [
  "bald-input-script",
  "bald-input-storage",
  "bald-input-types",
- "bald-script-sections",
 ]
 
 [[package]]
@@ -2861,6 +2859,7 @@ name = "bald-input-load"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-chroot",
  "bald-env",
  "bald-execution",
@@ -3067,6 +3066,7 @@ name = "bald-input-script"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-error",
  "bald-memory-advice",
  "bald-script",

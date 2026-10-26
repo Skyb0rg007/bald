@@ -1,5 +1,7 @@
 //! GNU registrations retain raw INPUT names separately from opened paths.
+use bald_script_sections::{Command, SecCommand, Sections};
 use bald_script_types::Script;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -12,6 +14,7 @@ pub struct Mode {
     pub whole_archive: bool,
     pub lazy: bool,
     pub link_static: bool,
+    pub binary: bool,
     pub grouped: bool,
     pub rank: u32,
     pub depth: u32,
@@ -26,12 +29,66 @@ pub struct Plan {
     pub dirs: Arc<[PathBuf]>,
     pub mode: Mode,
     pub at: usize,
+    pub opened: Option<PathBuf>,
 }
 pub struct Pending {
     pub path: PathBuf,
+    pub registration: PathBuf,
     pub dirs: Arc<[PathBuf]>,
     pub mode: Mode,
     pub at: usize,
+}
+impl Mode {
+    pub fn final_flags(flags: bald_args_common::NamedFilePosition, rank: u32, depth: u32) -> Self {
+        Self {
+            as_needed: flags.as_needed,
+            copy_needed: false,
+            whole_archive: flags.whole_archive,
+            lazy: flags.lazy,
+            link_static: flags.link_static,
+            binary: flags.binary,
+            grouped: false,
+            rank,
+            depth,
+        }
+    }
+    pub fn input(input: &bald_args_common::Input<'_>, rank: u32) -> Self {
+        Self {
+            as_needed: input.as_needed,
+            copy_needed: input.copy_needed,
+            whole_archive: input.whole_archive,
+            lazy: input.lazy,
+            link_static: input.link_static,
+            binary: input.binary,
+            grouped: input.group != 0,
+            rank,
+            depth: 0,
+        }
+    }
+}
+
+pub type Bindings = BTreeMap<Vec<u8>, Arc<[(usize, usize)]>>;
+pub fn bind_sections(sections: &mut Sections, sources: &Bindings) {
+    for command in &mut sections.commands {
+        let mut bind = |spec: &mut bald_script_sections::InputSpec| {
+            if let Some(ids) = spec
+                .file
+                .named_file_bytes()
+                .and_then(|name| sources.get(name))
+            {
+                spec.file.bind_registration(ids.clone());
+            }
+        };
+        match command {
+            Command::Discard(specs) => specs.iter_mut().for_each(&mut bind),
+            Command::Output(output) => output.body.iter_mut().for_each(|item| {
+                if let SecCommand::Input(spec) = item {
+                    bind(spec);
+                }
+            }),
+            _ => {}
+        }
+    }
 }
 /// Registration occurs before opening any selector-supplied files. Resolving
 /// only after every parsed script is known lets later INPUT share a literal.

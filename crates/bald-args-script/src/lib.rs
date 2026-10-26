@@ -575,8 +575,12 @@ pub fn apply_implicit_scripts(
 ) -> Result<()> {
     let ordered = bald_args_defsym_order::implicit::prepare(elf, &scripts)?;
     let mut assigns = Vec::new();
+    let mut literal_bindings = None;
     let wrap = elf.dynamic.wrap.clone();
     for mut script in scripts {
+        if let Some(bindings) = script.bindings.take() {
+            literal_bindings = Some(bindings);
+        }
         bald_args_implicit_directives::apply(common, elf, &mut script)?;
         bald_script_wrap::rename_implicit(&mut script, &wrap);
         if let Some(layout) = script.sections.take() {
@@ -644,6 +648,12 @@ pub fn apply_implicit_scripts(
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     bald_args_defsym_order::implicit::finish(elf, ordered);
+    if let (Some(bindings), Some(sections)) = (literal_bindings, &mut elf.script.script_sections) {
+        bald_input_script::registration::bind_sections(
+            std::sync::Arc::make_mut(sections),
+            &bindings,
+        );
+    }
     Ok(())
 }
 

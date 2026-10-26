@@ -4,6 +4,7 @@ use bald_input_script::ImplicitScript;
 use bald_input_script::registration::Pending;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
+pub mod path;
 mod registration;
 pub mod registry;
 
@@ -25,7 +26,7 @@ impl<'link> RawGroup<'link> {
         let mut cursor = self.last_rank();
         let mut inserted = 0;
         for pending in self.pending() {
-            let name = pending.path.as_os_str().as_encoded_bytes().to_vec();
+            let name = pending.registration.as_os_str().as_encoded_bytes().to_vec();
             let at = pending.at + inserted;
             let rank = if pending.mode.grouped {
                 pending.mode.rank
@@ -92,18 +93,43 @@ impl<'link> RawGroup<'link> {
         let mut pending = Vec::new();
         for script in scripts {
             if let Some(plan) = &mut script.registration {
-                pending.extend(std::mem::take(&mut plan.literals).into_iter().map(|path| {
-                    Pending {
-                        path,
+                pending.extend(std::mem::take(&mut plan.literals).into_iter().map(
+                    |registration| Pending {
+                        path: plan.opened.clone().unwrap_or_else(|| registration.clone()),
+                        registration,
                         dirs: plan.dirs.clone(),
                         mode: plan.mode,
                         at: plan.at,
-                    }
-                }));
+                    },
+                ));
             }
         }
         pending.sort_by_key(|input| input.at);
         pending
+    }
+    pub fn producer(
+        file: &bald_args_common::ScriptFile,
+        input: &bald_args_common::Input<'_>,
+        dirs: &[std::path::PathBuf],
+        rank: u32,
+    ) -> Self {
+        let plan = bald_input_script::registration::Plan {
+            inputs: Vec::new(),
+            literals: vec![file.registration.clone()],
+            opened: Some(file.path.clone()),
+            dirs: dirs.to_vec().into(),
+            mode: bald_input_script::registration::Mode::input(input, rank),
+            at: 0,
+        };
+        Self::Script(
+            Vec::new(),
+            0,
+            vec![ImplicitScript {
+                registration: Some(Box::new(plan)),
+                ..Default::default()
+            }],
+            rank,
+        )
     }
 
     pub fn insert(&mut self, at: usize, group: Self, last: u32) {

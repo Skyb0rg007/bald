@@ -11,7 +11,6 @@ edition.workspace = true
 bald-args-common = { path = "../bald-args-common" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-script-text = { path = "../bald-script-text" }
-bald-script-types = { path = "../bald-script-types" }
 rustc-hash.workspace = true
 anyhow.workspace = true
 bald-chroot = { path = "../bald-chroot" }

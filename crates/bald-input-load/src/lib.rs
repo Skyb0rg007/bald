@@ -40,6 +40,7 @@ fn load_shard(key: &impl std::hash::Hash) -> usize {
 pub struct InputContext<'a> {
     lld: bool,
     script_pages: Option<Box<(Option<u64>, Option<u64>)>>,
+    literal_input_mode: Option<Box<bald_args_common::NamedFilePosition>>,
     storage: &'a LinkStorage,
     cache: cache::CacheRecorder<'a>,
     dependencies: bald_input_cache_notes::dependencies::Ledger,
@@ -81,6 +82,7 @@ impl<'a> InputContext<'a> {
         Self {
             lld: false,
             script_pages: None,
+            literal_input_mode: None,
             storage,
             cache,
             dependencies: bald_input_cache_notes::dependencies::Ledger::new(record_dependencies),
@@ -194,6 +196,16 @@ impl<'a> InputContext<'a> {
     }
     pub fn lld(&self) -> bool {
         self.lld
+    }
+    pub fn with_literal_input_mode(
+        mut self,
+        mode: Option<bald_args_common::NamedFilePosition>,
+    ) -> Self {
+        self.literal_input_mode = mode.map(Box::new);
+        self
+    }
+    pub fn literal_input_mode(&self) -> Option<bald_args_common::NamedFilePosition> {
+        self.literal_input_mode.as_deref().copied()
     }
     pub fn storage(&self) -> &'a LinkStorage {
         self.storage

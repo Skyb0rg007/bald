@@ -23,6 +23,7 @@ pub struct ImplicitScript {
     pub command_fragment: Option<(usize, Vec<Command>)>,
     pub applied_fragment: bool,
     pub registration: Option<Box<registration::Plan>>,
+    pub bindings: Option<registration::Bindings>,
     pub output: Option<std::path::PathBuf>,
     pub target_constraints: Vec<String>,
     pub startup: Option<std::path::PathBuf>,
@@ -46,7 +47,8 @@ pub struct ImplicitScript {
 
 impl ImplicitScript {
     pub fn has_directives(&self) -> bool {
-        !self.target_constraints.is_empty()
+        self.bindings.is_some()
+            || !self.target_constraints.is_empty()
             || self.entry.is_some()
             || !self.externs.is_empty()
             || !self.assignments.is_empty()
@@ -127,6 +129,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
         command_fragment: None,
         applied_fragment: false,
         registration: None,
+        bindings: None,
         output: script.output.take(),
         target_constraints: std::mem::take(&mut script.target_constraints),
         startup: script.startup.take(),
