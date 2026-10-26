@@ -92,3 +92,27 @@ fn renumbering_reseeds_collision_choices_and_explicit_fallbacks() {
         }
     }
 }
+
+#[test]
+fn merged_parser_seed_avoids_cold_lookahead_after_id_renumbering() {
+    use std::cell::Cell;
+    let group =
+        "SECTIONS { OVERLAY 0x500000 : AT(0x800000) { .one { BYTE(1) } .two { BYTE(2) } } }";
+    let merged = append(
+        parse(group).unwrap().sections.unwrap(),
+        parse(group).unwrap().sections.unwrap(),
+    );
+    let visits = Cell::new(0);
+    let assignments = merged
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Assign(assignment) => Some(assignment),
+            _ => None,
+        })
+        .inspect(|_| visits.set(visits.get() + 1));
+    let count = assignments.clone().count();
+    visits.set(0);
+    assert!(merged.commands.effective(assignments).count() < count);
+    assert_eq!(visits.get(), count);
+}
