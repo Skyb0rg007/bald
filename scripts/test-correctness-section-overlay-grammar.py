@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 
-from correctness_section_support import digest, facts
+from correctness_section_support import digest, facts, write_report, tool_records, valid_loads
 
 
 def scripts():
@@ -29,9 +29,10 @@ def scripts():
                    'ALIGN(16) AT(1)', 'SUBALIGN(8) ALIGN(16)', 'ONLY_IF_RO ALIGN(16)']:
         yield 'header-' + header, base + '.probe 0x500000 : ' + header + ' { *(.probe) } }', ['.probe']
     for before in ['(NOLOAD)', '(NOLOAD) (NOLOAD)', '(READONLY)', '(READONLY) (READONLY)',
-                   '(READONLY (TYPE = 1))', '(TYPE = 1)', '(TYPE = 1) (TYPE = 1)',
+                   '(READONLY (TYPE = 1))', '(TYPE = 1)', '(TYPE = 0x70000001)', '(READONLY (TYPE = 0x70000001))', '(TYPE = 1) (TYPE = 1)',
                    '(NOLOAD) (TYPE = 1)', '(DSECT)', '(COPY)', '(INFO)']:
-        yield 'modifier-' + before, base + '.probe 0x500000 ' + before + ' : { *(.probe) } }', ['.probe']
+        address = '0' if before in ['(COPY)', '(INFO)'] else '0x500000'
+        yield 'modifier-' + before, base + '.probe ' + address + ' ' + before + ' : { *(.probe) } }', ['.probe']
     overlay_atoms = ['NOCROSSREFS', 'AT(0x800000)', 'SUBALIGN(8)']
     overlay_base = 'SECTIONS { . = 0x400000; .text : { *(.text) } /DISCARD/ : { *(.data .bss .probe) } '
     for n in range(4):
@@ -50,12 +51,12 @@ def scripts():
         yield 'overlay-end-' + tail, prefix + memory + 'SECTIONS { .text : { *(.text) } >ram :text /DISCARD/ : { *(.data .bss .probe .ov2) } OVERLAY 0x500000 : { .one { *(.ov1) } } ' + tail + ' marker = .; }', ['.one']
     for address in ['0x500000', '0x800000']:
         for at in ['', 'AT(0x900000)']:
-            yield 'empty-' + address + at, overlay_base + 'OVERLAY ' + address + ' : ' + at + ' {} marker = .; .after ALIGN(0x1000) : { BYTE(0x42) } }', ['.after']
+            yield 'empty-' + address + at, overlay_base + '. = 0x401000; OVERLAY ' + address + ' : ' + at + ' {} marker = .; .after ALIGN(0x1000) : { BYTE(0x42) } }', ['.after']
     lists = ['', ',', ',,', ',.missing', ', .missing', '.text,.missing', '.text, .missing', '.text , .missing',
              '.text ,, .missing', '.text , , .missing', '.text ,', '.text,,.missing', '".text," .missing', '"" .missing']
     for command in ['NOCROSSREFS', 'NOCROSSREFS_TO']:
         for names in lists:
-            yield command + '-' + names, command + '(' + names + ') ' + base + '.probe : { *(.probe) } }', ['.probe']
+            yield command + '-' + names, command + '(' + names + ') ' + base + '.probe 0x500000 : { *(.probe) } }', ['.probe']
 
 
 def main():
@@ -72,7 +73,7 @@ def main():
     a = ap.parse_args()
     assert (a.bald is None) != (a.parser is None)
     rows = []
-    assembly = '.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n.section .probe,"a"\n.byte 0x55\n.section .ov1,"a"\n.byte 1,2,3\n.section .ov2,"a"\n.byte 4,5\n'
+    assembly = '.globl _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n.section .probe,"aw"\n.byte 0x55\n.section .ov1,"a"\n.byte 1,2,3\n.section .ov2,"a"\n.byte 4,5\n'
     with tempfile.TemporaryDirectory(prefix='bald-section-grammar-') as directory:
         work = Path(directory)
         def run(argv, cache='off'):
@@ -92,7 +93,16 @@ def main():
             built = run(['clang', '-m' + str(bits), '-c', 'entry.s', '-o', 'entry.o']); assert built['status'] == 0, built
             for mode, reference in tools.items():
                 for route in a.routes:
-                    for name, script, selected in cases:
+                    for name, original_script, selected in cases:
+                        script = original_script
+                        # LLD -r zeroes output VMAs regardless of script placement.
+                        # This grammar cohort therefore uses explicit zero-VMA
+                        # fixtures there. Final links and GNU partial links retain
+                        # nonzero addresses; no decoded facts are normalized.
+                        if a.partial and mode == 'lld':
+                            for address in ['0x400000', '0x401000', '0x500000', '0x800000', '0x900000']:
+                                script = script.replace(address, '0')
+                            script = script.replace('ALIGN(0x1000)', '0')
                         (work / 'fragment.ld').write_text(script)
                         (work / 'layout.ld').write_text('INCLUDE fragment.ld\n' if route == 'include' else script)
                         opts = ['-m', 'elf_x86_64' if bits == 64 else 'elf_i386'] + (['-r'] if a.partial else [])
@@ -108,13 +118,15 @@ def main():
                         else:
                             opts[-1] = 'candidate'
                             (work / 'candidate').unlink(missing_ok=True)
-                            candidate = run([links[mode], *opts]); row['candidate'] = candidate
+                            candidate = run([links[mode], '--no-fork', '--threads=1', *(['--incremental'] if a.retained and not a.partial else []), *opts]); row['candidate'] = candidate
                             assert (work / 'candidate').exists() == (candidate['status'] == 0), row
                             if candidate['status'] == 0 and valid:
                                 row['reference_facts'], row['candidate_facts'] = facts(work/'reference'), facts(work/'candidate')
+                                valid_loads(row['reference_facts']); valid_loads(row['candidate_facts'])
                                 for section in selected:
-                                    if section in row['reference_facts']['sections']:
-                                        want, got = (row[k]['sections'].get(section) for k in ['reference_facts','candidate_facts'])
+                                    want, got = (row[k]['sections'].get(section) for k in ['reference_facts','candidate_facts'])
+                                    assert (want is None) == (got is None), (row,section)
+                                    if want is not None:
                                         for key in ['type', 'flags', 'address', 'size', 'align', 'bytes']:
                                             assert want[key] == got[key], (row,section,key)
                                 if name.startswith('empty-'):
@@ -124,7 +136,7 @@ def main():
                                     assert row['reference_native']['status'] == row['candidate_native']['status'] == 7, row
                         if a.bald and a.retained:
                             fresh = (work/'candidate').read_bytes() if (work/'candidate').exists() else None
-                            row['retained'] = run([links[mode], '--incremental', *opts], str(work/'cache'))
+                            row['retained'] = run([links[mode], '--no-fork', '--threads=1', *(['--incremental'] if not a.partial else []), *opts], str(work/'cache'))
                             assert (row['retained']['status'] == 0) == valid, row
                             if valid:
                                 assert fresh == (work/'candidate').read_bytes(), row
@@ -133,12 +145,8 @@ def main():
                                 assert not (work/'candidate').exists(), row
                         row['matches'] = valid == (row['candidate']['status'] == 0)
                         rows.append(row)
-        report = dict(source=a.source, candidate_sha256=digest(a.bald or a.parser), references={mode:dict(path=str(p),sha256=digest(p)) for mode,p in tools.items()}, cases=len(rows), discrepancies=sum(not r['matches'] for r in rows), rows=rows)
-    a.output.parent.mkdir(parents=True,exist_ok=True)
-    content=(json.dumps(report,indent=2)+'\n').encode()
-    if a.output.suffix=='.gz':
-        with gzip.GzipFile(filename=str(a.output),mode='wb',mtime=0) as f:f.write(content)
-    else:a.output.write_bytes(content)
+        report = dict(source=a.source, candidate_sha256=digest(a.bald or a.parser), references=tool_records(tools), cases=len(rows), discrepancies=sum(not r['matches'] for r in rows), rows=rows)
+    write_report(a.output, report)
     print({k:report[k] for k in ['cases','discrepancies']})
     assert report['discrepancies']==0
 

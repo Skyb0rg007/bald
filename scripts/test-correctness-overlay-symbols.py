@@ -4,10 +4,11 @@ import argparse
 import gzip
 import json
 import os
+import struct
 from pathlib import Path
 import subprocess
 import tempfile
-from correctness_section_support import digest, facts
+from correctness_section_support import digest, facts, write_report, tool_records, valid_loads
 
 
 def main():
@@ -93,12 +94,29 @@ def main():
                                 valid={}
                                 for label, exe in [('reference',ref),('candidate',links[mode])]:
                                     out=work/label;out.unlink(missing_ok=True)
-                                    result=run([exe,*common,out]);valid[label]=result['status']==0
+                                    result=run([exe,*(['--no-fork','--threads=1'] if label=='candidate' else []),*(['--incremental'] if label=='candidate' and a.retained and kind=='final' else []),*common,out]);valid[label]=result['status']==0
                                     assert out.exists()==valid[label],(row,result)
                                     if valid[label]:
-                                        result['sha256']=digest(out);result['facts']=facts(out)
+                                        result['sha256']=digest(out);result['facts']=facts(out);valid_loads(result['facts'])
+                                        if kind=='final' and use not in ['none','defined-only','script-reference']:
+                                            codebytes=bytes.fromhex(result['facts']['sections']['.text']['bytes'])
+                                            offset=3 if bits==64 else 1
+                                            assert codebytes.startswith(bytes.fromhex('48c7c0') if bits==64 else b'\xb8'),(row,result)
+                                            immediate=struct.unpack_from('<I',codebytes,offset)[0]
+                                            symbolic=result['facts']['symbols'].get(symbol,{'value':0})['value'] & 0xffffffff
+                                            assert immediate==symbolic,(row,result)
+                                            result['relocated_immediate']=immediate
                                         if bits==64 and kind=='final':
                                             result['native']=run([out]);assert result['native']['status'] in [7,9],(row,result)
+                                        if kind=='partial' and use=='hidden-provide-after':
+                                            # Re-link through the independent reference: localizing
+                                            # a script symbol must remap every relocation index.
+                                            final=work/(label+'-roundtrip')
+                                            result['roundtrip']=run([ref,'-m','elf_x86_64' if bits==64 else 'elf_i386','-e','_start',out,'-o',final])
+                                            assert result['roundtrip']['status']==0,(row,result)
+                                            if bits==64:
+                                                result['roundtrip_native']=run([final])
+                                                assert result['roundtrip_native']['status']==7,(row,result)
                                     else:assert result['stderr'],(row,result)
                                     row[label]=result
                                 row['matches']=valid['candidate']==valid['reference']
@@ -108,13 +126,13 @@ def main():
                                         got=row['candidate']['facts']['symbols'].get(name)
                                         # Unused symbols may be omitted by both tools.
                                         if want is not None or got is not None:
-                                            w=(want['value'],want['index']==0,want['index']==0xfff1) if want else None
-                                            g=(got['value'],got['index']==0,got['index']==0xfff1) if got else None
+                                            w=(want['value'],want['index']==0,want['index']==0xfff1,want['binding'],want['visibility']) if want else None
+                                            g=(got['value'],got['index']==0,got['index']==0xfff1,got['binding'],got['visibility']) if got else None
                                             if w!=g:row['matches']=False;row.setdefault('symbol_differences',[]).append(dict(name=name,reference=want,candidate=got))
                                     if bits==64 and kind=='final':row['matches'] &= row['reference']['native']['status']==row['candidate']['native']['status']
                                 if a.retained:
                                     fresh=(work/'candidate').read_bytes() if valid['candidate'] else None
-                                    result=run([links[mode],*(['--incremental'] if kind=='final' else []),*common,'candidate'],str(work/'cache'))
+                                    result=run([links[mode],'--no-fork','--threads=1',*(['--incremental'] if kind=='final' else []),*common,'candidate'],str(work/'cache'))
                                     assert (result['status']==0)==valid['reference'],(row,result)
                                     if valid['reference']:
                                         assert (work/'candidate').read_bytes()==fresh,(row,result)
@@ -123,12 +141,8 @@ def main():
                                     row['retained']=result
                                 if not row['matches']:mismatches.append(dict(bits=bits,kind=kind,use=use,symbol=symbol,mode=mode,route=route))
                                 rows.append(row)
-    report=dict(source=a.source,candidate_sha256=digest(a.bald),references={m:dict(path=str(p),sha256=digest(p)) for m,p in refs.items()},pairs=len(rows),mismatches=mismatches,rows=rows)
-    a.output.parent.mkdir(parents=True,exist_ok=True)
-    content=(json.dumps(report,indent=2)+'\n').encode()
-    if a.output.suffix=='.gz':
-        with gzip.GzipFile(filename=str(a.output),mode='wb',mtime=0) as f:f.write(content)
-    else:a.output.write_bytes(content)
+    report=dict(source=a.source,candidate_sha256=digest(a.bald),references=tool_records(refs),pairs=len(rows),mismatches=mismatches,rows=rows)
+    write_report(a.output, report)
     print(dict(pairs=len(rows),mismatches=len(mismatches)))
     assert not mismatches,mismatches[:20]
 
