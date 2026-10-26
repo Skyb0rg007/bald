@@ -464,14 +464,15 @@ pub fn note_input_with_size<'link>(
     content_hash: Option<u64>,
 ) {
     if let Some(session) = cache.0 {
+        let content_hash =
+            content_hash.or_else(|| racy.then(|| bald_input_fingerprint::probe_hash(data)));
         session.recording.notes.lock_ignoring_poison().push(Note {
             path: path.to_owned(),
             size,
             time,
             racy,
             data,
-            content_hash: content_hash
-                .or_else(|| racy.then(|| bald_input_fingerprint::probe_hash(data))),
+            content_hash,
         });
     }
 }
