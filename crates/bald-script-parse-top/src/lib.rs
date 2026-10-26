@@ -37,12 +37,8 @@ impl<'a> TopParser for Parser<'a> {
             let save = self.pos;
             let quoted = self.peek() == Some(b'"');
             let raw_command = self.word_bytes()?;
-            let command = if quoted {
-                ""
-            } else {
-                std::str::from_utf8(&raw_command).unwrap_or("")
-            };
-            match command {
+            let command = std::str::from_utf8(&raw_command).unwrap_or("");
+            match if quoted { "" } else { command } {
                 "SECTIONS" => {
                     self.expect("{")?;
                     acc.saw_sections = true;
