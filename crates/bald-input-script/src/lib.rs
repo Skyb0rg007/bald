@@ -94,6 +94,9 @@ pub fn parse_with_pages(
     if script.invalid_input_target {
         anyhow::bail!("INPUT uses an unsupported TARGET");
     }
+    if !lld && script.invalid_filename_token {
+        return Ok(None);
+    }
     // A script can expose large inputs outside the initial file-size estimate.
     bald_memory_advice::process_heap::advise();
     Ok(Some(script))
@@ -246,4 +249,19 @@ pub fn next_directive<I: Iterator<Item = bald_script_types::OutputFormatEvent>>(
         .peek()
         .map_or(usize::MAX, |event| event.before_input)
         .min(if output { output_after } else { usize::MAX })
+}
+
+#[cfg(test)]
+mod filename_lexical_tests {
+    use super::parse_for;
+    #[test]
+    fn gnu_implicit_selector_noise_is_not_a_script_but_quoted_bytes_are() {
+        let unquoted = b"SECTIONS { .x : { *(EXCLUDE_FILE(a\xff.o) .pick) } }";
+        assert!(parse_for(unquoted, None, false).unwrap().is_none());
+        assert!(parse_for(unquoted, None, true).unwrap().is_some());
+        let quoted = b"SECTIONS { .x : { *(EXCLUDE_FILE(\"a\xff.o\") .pick) } }";
+        assert!(parse_for(quoted, None, false).unwrap().is_some());
+        let warning = b"SECTIONS { .x : { INPUT_SECTION_FLAGS(UNKNOWN) *(.pick) } }";
+        assert!(parse_for(warning, None, false).unwrap().is_some());
+    }
 }

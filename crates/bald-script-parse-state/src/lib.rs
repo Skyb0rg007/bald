@@ -138,6 +138,7 @@ impl Acc {
     pub fn finish(mut self, mut st: State) -> Result<Script> {
         self.include_implicit_regions(&st);
         self.script.invalid_input_target = st.unsupported_target_used;
+        self.script.invalid_filename_token = st.invalid_filename_token;
         if let Some(error) = st.lex_error.take() {
             return Err(error);
         }
@@ -403,6 +404,7 @@ pub struct State {
     pub lld: bool,
     pub unsupported_target: bool,
     pub unsupported_target_used: bool,
+    pub invalid_filename_token: bool,
     /// Deferred scanner error, checked even when a caller reaches EOF.
     pub lex_error: Option<bald_error::Diagnostic>,
     pub lex_warnings: Vec<String>,
@@ -738,6 +740,7 @@ impl<'a> Parser<'a> {
     pub fn skip_file_noise(&mut self) {
         self.skip_ws();
         while !self.st.lld && self.src.get(self.pos).is_some_and(|byte| !byte.is_ascii()) {
+            self.st.invalid_filename_token = true;
             self.st.lex_warnings.push(format!(
                 "ignoring invalid filename byte 0x{:02x}",
                 self.src[self.pos]
