@@ -57,7 +57,7 @@ def case(suite, label, script, mode='gnu', route='direct', partial=False, assemb
     script = script if isinstance(script, bytes) else script.encode()
     # A relocatable image also retains empty input .data/.bss at address zero.
     if partial:
-        script = script.replace(b'0x400000', b'0')
+        script = script.replace(b'0x400000', b'0').replace(b'.query : ALIGN(4096)', b'.query 0 :')
     return dict(suite=suite, label=label, script=script,
                 mode=mode, route=route, partial=partial, assembly=assembly)
 
@@ -133,6 +133,8 @@ def attributes():
             script = row['script']
             if edge == 'sole':
                 script = script.replace('fallback (a)', 'fallback')
+                at = script.rfind('}')
+                script = script[:at] + '/DISCARD/ : { *(.data .bss) } ' + script[at:]
             elif edge == 'overflow':
                 script = script.replace('LENGTH = 0x10000', 'LENGTH = 0', 1)
             else:
