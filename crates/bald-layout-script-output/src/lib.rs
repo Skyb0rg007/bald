@@ -1,5 +1,7 @@
 //! Script-declared program headers and synthetic data writes.
 
+mod phdr_expr;
+
 use std::cell::Cell;
 
 use anyhow::{Context, Result};
@@ -152,7 +154,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
     let members = phdr_members(sc, outsecs, order)?;
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
-    let regions: Vec<Region> = Vec::new();
+    let regions = evaluate_memory_regions(sc, page, objsyms)?;
     let mut out = Vec::with_capacity(decls.len());
     let mut headers_only = Vec::new();
     for (di, d) in decls.iter().enumerate() {
@@ -269,11 +271,11 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         };
         let load_base = paddr;
         if let Some(e) = &d.at {
-            paddr =
-                bald_script_expr::eval(e, &env).map_err(|m| anyhow::anyhow!("PHDRS AT: {m}"))?;
+            paddr = phdr_expr::evaluate(e, &env, false, ehdr_size(arch))
+                .map_err(|m| anyhow::anyhow!("PHDRS AT: {m}"))?;
         }
         if let Some(e) = &d.flags {
-            flags = bald_script_expr::eval(e, &env)
+            flags = phdr_expr::evaluate(e, &env, true, ehdr_size(arch))
                 .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))? as u32;
         } else if (secs.is_empty() && d.p_type == PT_PHDR) || d.filehdr || d.phdrs {
             // ld's default for the segment that describes the table, and

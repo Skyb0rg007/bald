@@ -38,7 +38,6 @@ pub enum FileSort {
     ByName,
     ByNameReverse,
 }
-
 /// One `*(...)` input section description.
 #[derive(Clone, Debug)]
 pub struct InputSpec {
@@ -69,7 +68,6 @@ pub struct InputSpec {
     pub want_flags: u64,
     pub reject_flags: u64,
 }
-
 impl InputSpec {
     pub fn matches(&self, file: Source<'_>, section: &[u8], flags: u64) -> bool {
         if self.file.scopes().is_none() {
@@ -98,11 +96,9 @@ impl InputSpec {
         }
         self.file.matches(file)
     }
-
     pub fn matches_flags(&self, flags: u64) -> bool {
         flags & self.want_flags == self.want_flags && flags & self.reject_flags == 0
     }
-
     pub fn add_section(&mut self, name: &str, exclusions: Vec<FilePattern>) {
         let pattern = Pattern::parse(name);
         self.add_pattern(pattern, exclusions);
@@ -119,7 +115,6 @@ impl InputSpec {
         self.sections.push(pattern);
         self.pattern_sorts.push((SortKind::None, false));
     }
-
     pub fn add_common(&mut self, exclusions: Vec<FilePattern>) {
         if !exclusions.is_empty() || self.file.scopes().is_some() {
             self.file.scopes_mut().add_common(self.common, exclusions);
@@ -861,6 +856,11 @@ impl Sections {
 
     pub fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a [u8]>) + Copy) -> Vec<&'a [u8]> {
         let mut out = Vec::new();
+        for phdr in &self.phdrs {
+            for expression in phdr.at.iter().chain(&phdr.flags) {
+                f(expression, &mut out);
+            }
+        }
         for region in &self.regions {
             f(&region.origin, &mut out);
             f(&region.length, &mut out);
