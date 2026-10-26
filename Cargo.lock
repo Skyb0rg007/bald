@@ -10918,6 +10918,7 @@ dependencies = [
  "bald-resolve-extract-queue",
  "bald-resolve-extract-types",
  "bald-resolve-extract-waiting",
+ "bald-resolve-lazy-buffers",
  "bald-resolve-lazy-providers",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
@@ -11047,6 +11048,7 @@ name = "bald-resolve-lazy-buffers"
 version = "1.0.0"
 dependencies = [
  "bald-rayon",
+ "rustc-hash",
 ]
 
 [[package]]

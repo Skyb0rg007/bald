@@ -43,9 +43,12 @@ use std::cell::Cell;
 
 use bald_input_types::LazySym;
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provides};
-use bald_resolve_extract_members::symbols::{append_references, raise_definitions};
-use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry};
+use bald_resolve_extract_members::symbols::{
+    append_references, raise_and_record_definitions, raise_definitions,
+};
+use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, WEAK_DEF};
 use bald_resolve_extract_types::WhyReferrer;
+use bald_resolve_lazy_buffers::seen::DefinitionSet;
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_scan_order::Visit;
 
@@ -282,7 +285,8 @@ where
             let stop = segment_end.max(*head + 1).min(end);
             while *head < stop && !chosen.needs_restart() {
                 serial_step::<false, _, _, _>(
-                    lazy, chosen, members, rename, want_why, queue, causes, live, *head, on_extract,
+                    lazy, chosen, members, rename, want_why, queue, causes, live, *head,
+                    on_extract, None,
                 )?;
                 *head += 1;
             }
@@ -347,7 +351,10 @@ where
     // The names the members extracted in the current visit define, as
     // commons too (that another member provides too: a reference to any
     // other is to them).
-    let mut defined: (Visit, FxHashSet<usize>) = Default::default();
+    let mut defined = (
+        Visit::default(),
+        DefinitionSet::new(lazy.name_key_bound(), lazy.is_partitioned()),
+    );
     while let Some((visit, sweep, position)) = pending.pop() {
         if !chosen.group_passes.allows(visit) {
             continue;
@@ -359,7 +366,8 @@ where
             read_definitions,
         );
         if defined.0 != visit {
-            defined = (visit, FxHashSet::default());
+            defined.0 = visit;
+            defined.1.clear();
         }
         let entry = queue[position];
         let (key, archive) = (entry.entry.key(), order.archive_start(entry.target()));
@@ -367,14 +375,24 @@ where
             continue;
         }
         if !entry.upgrade_common
-            && (defined.1.contains(&key)
+            && (defined.1.contains(key)
                 || (entry.entry.dup() && chosen.walked.contains(&(key, archive))))
         {
             continue;
         }
         chosen.visit = visit;
         let extracted = serial_step::<false, _, _, _>(
-            lazy, chosen, members, rename, true, queue, causes, live, position, on_extract,
+            lazy,
+            chosen,
+            members,
+            rename,
+            true,
+            queue,
+            causes,
+            live,
+            position,
+            on_extract,
+            Some(&mut defined.1),
         )?;
         let Some(extracted) = extracted else {
             continue;
@@ -391,22 +409,6 @@ where
                 entries,
                 rename,
             );
-        }
-        for (symbol, entry) in members(extracted)
-            .into_iter()
-            .flat_map(|(s, _, r)| s.iter().zip(r))
-        {
-            if let Some(entry) = entry
-                && !matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_))
-                && (entry.multi() || entry.dup())
-            {
-                defined.1.insert(entry.key());
-                if entry.dup() {
-                    chosen
-                        .walked
-                        .insert((entry.key(), order.archive_start(extracted)));
-                }
-            }
         }
         for (position, entry) in queue.iter_mut().enumerate().skip(*head) {
             let target = entry.target();
@@ -439,6 +441,7 @@ pub(crate) fn serial_step<'a, 'link, 'table, const LLD: bool, M, R, E>(
     live: &mut [bool],
     position: usize,
     on_extract: &mut E,
+    record_definitions: Option<&mut DefinitionSet>,
 ) -> Result<Option<usize>>
 where
     'link: 'a,
@@ -491,10 +494,29 @@ where
     if let Some(symbols) = members(member) {
         if claims {
             chosen.note_lld_definitions(member, symbols);
-            chosen.claim_names(lazy, &entry, member, Chosen::multi_names(lazy, symbols));
+            if record_definitions.is_none() {
+                chosen.claim_names(lazy, &entry, member, Chosen::multi_names(lazy, symbols));
+            }
         }
         if !LLD {
-            raise_definitions(lazy, symbols)?;
+            if let Some(recorded) = record_definitions {
+                let order = lazy.order();
+                let archive = order.archive_start(member);
+                let claim = chosen.ordered_claim(lazy, &entry, member);
+                raise_and_record_definitions(lazy, symbols, |definition, state| {
+                    let key = definition.key();
+                    let duplicate = definition.dup();
+                    if definition.multi() || (duplicate && state == WEAK_DEF) {
+                        chosen.claim_ordered_name(order, member, key, claim);
+                    }
+                    recorded.insert(key);
+                    if duplicate {
+                        chosen.walked.insert((key, archive));
+                    }
+                })?;
+            } else {
+                raise_definitions(lazy, symbols)?;
+            }
         }
         append_references::<LLD, _>(
             lazy, chosen, symbols, rename, want_why, member, live, queue, causes,

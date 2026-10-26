@@ -119,6 +119,7 @@ where
             live,
             position,
             on_extract,
+            None,
         )?;
         if extracted.is_none() {
             continue;

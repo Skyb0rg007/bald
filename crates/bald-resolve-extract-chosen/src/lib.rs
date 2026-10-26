@@ -26,6 +26,10 @@ enum Claim {
     Scan,
 }
 
+/// Immutable claim classification shared by every definition of one member.
+#[derive(Clone, Copy)]
+pub struct OrderedClaim(Claim);
+
 /// The provider chosen for each name more than one archive provides, by
 /// table entry, and how; kept across the drain's rounds.
 #[derive(Default)]
@@ -641,12 +645,45 @@ impl Chosen<'_> {
                 }
             }
 
-            let chosen = *self.providers.entry(key).or_insert((member, claim));
-            // A provider extracted for another name stays either way.
-            if chosen.1 == Claim::Picked && chosen.0 != member && !order.backward(chosen.0, member)
-            {
-                *self.contested.get_mut() = true;
-            }
+            self.claim_name(order, member, claim, key);
+        }
+    }
+
+    /// Ordered extraction has no speculative weak-definer bookkeeping.
+    /// Classify the member once, before sharing its definition-state walk.
+    /// The claim depends on immutable metadata, not definition states.
+    #[inline]
+    pub fn ordered_claim(
+        &self,
+        lazy: &LazyTable,
+        entry: &QueueEntry<'_>,
+        member: usize,
+    ) -> OrderedClaim {
+        debug_assert!(self.in_order());
+        OrderedClaim(if Self::scan_pick(lazy, entry, member) {
+            Claim::Scan
+        } else {
+            Claim::Lld
+        })
+    }
+
+    #[inline]
+    pub fn claim_ordered_name(
+        &mut self,
+        order: &ScanOrder,
+        member: usize,
+        key: usize,
+        claim: OrderedClaim,
+    ) {
+        self.claim_name(order, member, claim.0, key);
+    }
+
+    #[inline]
+    fn claim_name(&mut self, order: &ScanOrder, member: usize, claim: Claim, key: usize) {
+        let chosen = *self.providers.entry(key).or_insert((member, claim));
+        // A provider extracted for another name stays either way.
+        if chosen.1 == Claim::Picked && chosen.0 != member && !order.backward(chosen.0, member) {
+            *self.contested.get_mut() = true;
         }
     }
 

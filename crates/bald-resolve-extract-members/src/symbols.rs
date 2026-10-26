@@ -5,12 +5,33 @@ use bald_input_types::{FileId, GsymMeta, LazySym};
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols};
 use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_types::WhyReferrer;
-use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
+use bald_resolve_lazy_table::{EntryRef, LazyTable, raise_definition_state};
 
 /// Raise every definition state a member contributes.
-pub fn raise_definitions(
-    lazy: &LazyTable,
-    (symbols, _, resolved): MemberSymbols<'_, '_, '_>,
+pub fn raise_definitions(lazy: &LazyTable, symbols: MemberSymbols<'_, '_, '_>) -> Result<()> {
+    raise_with(lazy, symbols, |_, _| {})
+}
+
+/// Record multiply provided definitions during the mandatory state walk.
+/// This bookkeeping is read only by the next ordered queue pop, so it can
+/// share this walk without changing reference processing within the member.
+pub fn raise_and_record_definitions<'table>(
+    lazy: &'table LazyTable,
+    symbols: MemberSymbols<'_, '_, 'table>,
+    mut record: impl FnMut(EntryRef<'table>, u8),
+) -> Result<()> {
+    raise_with(lazy, symbols, |entry, state| {
+        if entry.multi() || entry.dup() {
+            record(entry, state);
+        }
+    })
+}
+
+#[inline]
+fn raise_with<'table>(
+    lazy: &'table LazyTable,
+    (symbols, _, resolved): MemberSymbols<'_, '_, 'table>,
+    mut observe: impl FnMut(EntryRef<'table>, u8),
 ) -> Result<()> {
     for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
         if let Some(Some(ahead)) = resolved.get(index + 8) {
@@ -24,6 +45,7 @@ pub fn raise_definitions(
         };
         let entry = entry.ok_or_else(missing_lazy_definition)?;
         raise_definition_state(entry.state(lazy), state);
+        observe(entry, state);
     }
     Ok(())
 }
