@@ -103,6 +103,7 @@ def main():
                         if a.partial and mode == 'lld':
                             for address in ['0x400000', '0x401000', '0x500000', '0x800000', '0x900000']:
                                 script = script.replace(address, '0')
+                        script += ''.join(f' check_lma_{i} = LOADADDR({section});' for i, section in enumerate(selected))
                         (work / 'fragment.ld').write_text(script)
                         (work / 'layout.ld').write_text('INCLUDE fragment.ld\n' if route == 'include' else script)
                         opts = ['-m', 'elf_x86_64' if bits == 64 else 'elf_i386'] + (['-r'] if a.partial else [])
@@ -129,6 +130,10 @@ def main():
                                     if want is not None:
                                         for key in ['type', 'flags', 'address', 'size', 'align', 'bytes']:
                                             assert want[key] == got[key], (row,section,key)
+                                for i, section in enumerate(selected):
+                                    symbol = 'check_lma_' + str(i)
+                                    want, got = (row[k]['symbols'][symbol] for k in ['reference_facts', 'candidate_facts'])
+                                    assert (want['value'], want['index'] == 0xfff1) == (got['value'], got['index'] == 0xfff1), (row, section, 'load_address')
                                 if name.startswith('empty-'):
                                     assert row['reference_facts']['symbols']['marker']['value'] == row['candidate_facts']['symbols']['marker']['value'], row
                                 if not a.partial:
