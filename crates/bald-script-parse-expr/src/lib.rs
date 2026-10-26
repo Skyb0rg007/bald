@@ -490,9 +490,13 @@ impl<'a> ExprParser for Parser<'a> {
             if prec < min_prec {
                 break;
             }
-            self.st.check_assignment_arithmetic |= matches!(op, BinOp::Div | BinOp::Mod);
             self.pos += len;
             let rhs = self.binary(prec + 1)?;
+            if matches!(op, BinOp::Div | BinOp::Mod)
+                && !matches!(&rhs, Expr::Num(value) if *value != 0)
+            {
+                self.st.check_assignment_arithmetic = true;
+            }
             rest.push((op, rhs));
         }
         Ok(match rest.len() {
