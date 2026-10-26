@@ -166,6 +166,34 @@ pub fn cursor(
     }
 }
 
+/// An unmaterialized duplicate description uses its measured body base, while
+/// its relative symbols belong to the preceding real allocated section.
+pub fn empty_body(
+    (mut value, mut section): (u64, SymbolSection),
+    (context, dot): (&bald_script_expr::SectionRef, u64),
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &[OutputSection],
+    previous: Option<usize>,
+) -> (u64, SymbolSection) {
+    use bald_script_expr::SectionRef;
+    if inputs.layout.sections.default_precedes && !inputs.lld {
+        let body = matches!(&section, SymbolSection::BodyDot(reference) | SymbolSection::Section(reference) if reference == context);
+        if body {
+            if let (SymbolSection::Section(_), SectionRef::Name(name)) = (&section, context) {
+                let base = outputs
+                    .iter()
+                    .find(|o| o.name.as_ref() == name.as_bytes())
+                    .map_or(dot, |o| o.addr);
+                value = value.wrapping_add(dot.wrapping_sub(base));
+            }
+            section = previous.map_or(SymbolSection::Absolute, |index| {
+                SymbolSection::BodyDot(SectionRef::Output(index as u32))
+            });
+        }
+    }
+    (value, section)
+}
+
 /// GNU's default script evaluates these assignments after the input script's
 /// assignments. Preserve earlier values seen by aliases and diagnostics, then
 /// replace only the final value and provenance with the built-in definition.

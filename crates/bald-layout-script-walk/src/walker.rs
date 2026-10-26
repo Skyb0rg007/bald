@@ -304,6 +304,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         body_dot,
                         Some(&section),
                     )?;
+                    let result = bald_layout_script_defaults::empty_body(
+                        result,
+                        (&section, body_dot),
+                        inputs,
+                        self.outsecs,
+                        self.dot_sections.previous,
+                    );
                     self.define(&assignment.name, result, Some(&section));
                 }
                 self.dot = if !has_assignments && inputs.lld {

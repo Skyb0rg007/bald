@@ -110,3 +110,50 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
         assert_eq!(pass.symbols[b"_end".as_slice()], 0x1234);
     }
 }
+
+#[test]
+fn early_tail_walks_empty_large_descriptions_without_changing_owner() {
+    let mut outputs = OutSecs::default();
+    let text = outputs.add_unique(b".text", SHF_ALLOC, SHT_PROGBITS);
+    outputs.secs[text.index()].addr = 0x401000;
+    outputs.secs[text.index()].size = 12;
+    let data = outputs.add_unique(b".data", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    outputs.secs[data.index()].addr = 0x402000;
+    outputs.secs[data.index()].size = 4;
+    for (arch, page, tail) in [
+        (Arch::X86_64, 0x1000, 0x404008),
+        (Arch::X86_64, 0x2000, 0x406008),
+        (Arch::X86, 0x1000, 0x402004),
+    ] {
+        let cursors = super::cursor(&outputs.secs, &[text, data], (arch, page, true));
+        assert_eq!(cursors.tail.value, tail);
+        assert_eq!(cursors.tail.owner, Some(data));
+    }
+    outputs.secs[data.index()].size = 0x1000;
+    assert_eq!(
+        super::cursor(&outputs.secs, &[text, data], (Arch::X86_64, 0x1000, true))
+            .tail
+            .value,
+        0x403000
+    );
+    let bss = outputs.add_unique(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+    outputs.secs[bss.index()].addr = 0x403000;
+    outputs.secs[bss.index()].size = 8;
+    let cursors = super::cursor(
+        &outputs.secs,
+        &[text, data, bss],
+        (Arch::X86_64, 0x1000, true),
+    );
+    assert_eq!(cursors.tail.value, 0x405008);
+    assert_eq!(cursors.tail.owner, Some(bss));
+    let large = outputs.add_unique(b".lrodata", SHF_ALLOC, SHT_PROGBITS);
+    outputs.secs[large.index()].addr = 0x404008;
+    outputs.secs[large.index()].size = 4;
+    let cursors = super::cursor(
+        &outputs.secs,
+        &[text, data, bss, large],
+        (Arch::X86_64, 0x1000, true),
+    );
+    assert_eq!(cursors.tail.value, 0x405010);
+    assert_eq!(cursors.tail.owner, Some(large));
+}
