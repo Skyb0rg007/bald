@@ -89,6 +89,8 @@ def main():
     }
     report = {
         "purpose": "development diagnostic; not scorecard or rival qualification",
+        "harness_sha256": digest(Path(__file__)),
+        "reuse_semantics": "output path exists; Bald retains its inode; rival inode policy is recorded",
         "configuration": {
             k: str(v) if isinstance(v, Path) else v for k, v in configuration.items()
         },
@@ -173,6 +175,8 @@ def main():
                     }
                     for k in bins:
                         (root / (k + ".out")).unlink(missing_ok=True)
+                    inode_replacements = {arm: 0 for arm in bins}
+                    inode_retention_required = ["candidate"] + (["base"] if a.control_linker == "bald" else [])
                     orders = ["AB"] + balanced_pair_orders(a.rounds, key)
                     for idx, order in enumerate(orders):
                         for ch in order:
@@ -180,6 +184,9 @@ def main():
                             out = root / (arm + ".out")
                             if mode == "fresh":
                                 out.unlink(missing_ok=True)
+                            existed = out.exists()
+                            if mode == "reuse" and idx > 0:
+                                assert existed, (key, arm, "reuse output path was missing")
                             if fs == "ext4":
                                 pending = max(output_bytes.values(), default=0) if mode == "fresh" else 0
                                 assert_output_space(root, pending_bytes=pending)
@@ -187,6 +194,18 @@ def main():
                             ms, code, drained, err = run(
                                 commands[arm], cwd=cwd, environment=env, timeout=300
                             )
+                            samples.append({"arm": arm, "round": idx - 1, "ms": ms,
+                                            "output_existed_before": existed})
+                            observed = (out.stat().st_dev, out.stat().st_ino) if out.exists() else None
+                            report["incomplete_cell"] = {
+                                "key": key, "samples": samples, "orders": orders,
+                                "commands": commands, "hashes": hashes,
+                                "validation_pending": True,
+                                "last_link": {"arm": arm, "exit_code": code, "drained": drained,
+                                              "stderr": err, "output_identity": observed},
+                                "previous_identities": identities,
+                            }
+                            (a.output_dir / (a.name + ".json")).write_text(json.dumps(report, indent=2) + "\n")
                             assert_no_compilers()
                             assert code == 0 and drained, (key, arm, err)
                             output_bytes[arm] = out.stat().st_size
@@ -209,11 +228,10 @@ def main():
                                         assert not missing, (key, arm, "required reference exports missing", sorted(missing)[:20])
                                         assert validation[arm]["identity"] == reference_identity, (key, arm, "ELF identity mismatch")
                             elif mode == "reuse":
-                                assert identities[arm] == (
-                                    out.stat().st_dev,
-                                    out.stat().st_ino,
-                                ), (key, arm, "output inode was not reused")
-                            samples.append({"arm": arm, "round": idx - 1, "ms": ms})
+                                if identities[arm] != observed:
+                                    inode_replacements[arm] += 1
+                                    assert arm not in inode_retention_required, (key, arm, "output inode was not reused")
+                                identities[arm] = observed
                             if idx == a.rounds:
                                 assert digest(out) == hashes[arm], (key, arm, "nondeterministic output")
                             if mode == "fresh":
@@ -253,7 +271,9 @@ def main():
                         "hashes": hashes,
                         "validation": validation,
                         "reference_validation": reference_validation,
-                        "reuse_inode_check": mode == "reuse",
+                        "reuse_inode_check": mode == "reuse" and a.control_linker == "bald",
+                        "inode_retention_required": inode_retention_required if mode == "reuse" else [],
+                        "inode_replacements": inode_replacements,
                         "medians_ms": {
                             k: statistics.median(v) for k, v in values.items()
                         },
@@ -262,6 +282,7 @@ def main():
                         ),
                     }
                     report["cells"].append(cell)
+                    report.pop("incomplete_cell", None)
                     (a.output_dir / (a.name + ".json")).write_text(
                         json.dumps(report, indent=2) + "\n"
                     )
