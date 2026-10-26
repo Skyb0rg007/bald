@@ -11,6 +11,7 @@ from correctness_section_support import digest, execute_consumer, facts, tool_re
 CASES = [
     ('no-phdr', 'none', '', '', '', ''),
     ('no-phdr-regions', 'none', '', '', 'AT>rom', 'AT>rom'),
+    ('nonalloc-between', 'none', '', '', 'AT>rom', 'AT>rom'),
     ('one-inherited', 'one', '', '', '', ''),
     ('one-regions', 'one', '', '', 'AT>rom', 'AT>rom'),
     ('one-explicit', 'one', '', '', 'AT(0x800000)', 'AT(0x900000)'),
@@ -47,11 +48,13 @@ def script(case, mode, partial):
         header = at if at.startswith('AT(') else ''
         trailer = at if at.startswith('AT>') else ''
         text += section+' '+address+' : '+header+' { *('+section+') } >ram '+trailer+' '+tag+' '
+        if name == 'nonalloc-between' and section == '.probe':
+            text += '.middle 0x580000 : { *(.middle) } '
     text += '} '+''.join('check_'+section[1:]+' = LOADADDR('+section+'); ' for section in ['.text', '.probe', '.tail'])
     # LLD -r's broader zero-address policy is an independently documented
     # adjacent limit: these are actual zero-VMA/LMA partial control scripts.
     if partial and mode == 'lld':
-        for address in ['0x400000', '0x500000', '0x600000', '0x700000', '0x800000', '0x900000', '0xa00000', '0xb00000']:
+        for address in ['0x580000', '0x400000', '0x500000', '0x600000', '0x700000', '0x800000', '0x900000', '0xa00000', '0xb00000']:
             text = text.replace(address, '0')
     return text
 
@@ -91,6 +94,9 @@ def main():
             (work/'entry.s').write_text(assembly)
             built = run(['clang', '-m'+str(bits), '-c', 'entry.s', '-o', 'entry.o'])
             assert built['status'] == 0, built
+            (work/'middle.s').write_text('.section .middle,""\n.byte 0x22\n')
+            built = run(['clang', '-m'+str(bits), '-c', 'middle.s', '-o', 'middle.o'])
+            assert built['status'] == 0, built
             for mode in a.modes:
                 for phase in a.phases:
                     partial = phase == 'partial'
@@ -108,8 +114,8 @@ def main():
                             (work/'layout.ld').write_text('INCLUDE fragment.ld\n' if route == 'include' else text)
                             common = ['-m', 'elf_x86_64' if bits == 64 else 'elf_i386']+(['-r'] if partial else [])
                             common += ['layout.ld'] if route == 'positional' else ['-T', 'layout.ld']
-                            common += ['entry.o', '-o']
-                            row = dict(case=case[0], mode=mode, phase=phase, route=route, bits=bits, script=text, assembly=assembly)
+                            common += ['entry.o']+(['middle.o'] if case[0] == 'nonalloc-between' else [])+['-o']
+                            row = dict(case=case[0], mode=mode, phase=phase, route=route, bits=bits, script=text, assembly=assembly, auxiliary_nonalloc_assembly='.section .middle,""\n.byte 0x22\n' if case[0] == 'nonalloc-between' else None)
                             arms = ['reference', 'fresh', 'retained', 'null'] if a.bald else ['reference']
                             try:
                                 for arm in arms:
