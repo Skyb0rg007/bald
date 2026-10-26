@@ -81,6 +81,9 @@ pub fn parse_with_pages(
     }
     let script = bald_script::parse_linking_bytes_with_pages(data, load, false, lld, pages, 0x1000)
         .map_err(bald_error::Error::into_anyhow)?;
+    if script.invalid_input_target {
+        anyhow::bail!("INPUT uses an unsupported TARGET");
+    }
     // A script can expose large inputs outside the initial file-size estimate.
     bald_memory_advice::process_heap::advise();
     Ok(Some(script))

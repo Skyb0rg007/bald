@@ -147,9 +147,7 @@ pub fn apply_linker_script(
 
 /// What a `-T` script asks of the input list.
 enum ScriptInputs {
-    /// Nothing: no INPUT/GROUP entries.
     None,
-    /// A file list and nothing else.
     WholeScript,
     /// Files from a script whose non-input directives were already applied.
     Entries(Vec<bald_script_types::ScriptInput>),
@@ -206,6 +204,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.default_max_page_size,
     )
     .with_context(|| format!("failed to parse linker script {path}"))?;
+    if script.invalid_input_target {
+        bail!("{path}: INPUT uses an unsupported TARGET");
+    }
     if let Some(name) = script.invalid_target.as_ref().or(script.invalid_output_format.as_ref()) {
         bail!("{path}: unsupported script target `{name}`");
     }

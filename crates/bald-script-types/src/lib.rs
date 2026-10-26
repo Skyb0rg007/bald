@@ -38,6 +38,8 @@ pub struct Script {
     pub invalid_target: Option<String>,
     /// GNU format names containing commas cannot use the encoded triple.
     pub invalid_output_format: Option<String>,
+    /// INPUT/GROUP consumed an unsupported GNU TARGET before a later reset.
+    pub invalid_input_target: bool,
     /// `OUTPUT("name")`: where to write, when `-o` did not say.
     pub output: Option<std::path::PathBuf>,
     /// Number of preceding INPUT/GROUP entries when the first OUTPUT appeared.

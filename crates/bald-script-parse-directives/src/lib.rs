@@ -209,6 +209,8 @@ pub fn parse_target(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
     let name = parser.word()?;
     parser.expect(")")?;
+    acc.script.invalid_target = None;
+    parser.st.unsupported_target = false;
     parser.st.binary_inputs = match name.as_str() {
         "binary" => true,
         "default" if !parser.st.lld => false,
@@ -228,9 +230,8 @@ pub fn parse_target(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
                         | "verilog"
                 )
             {
-                acc.script
-                    .invalid_target
-                    .get_or_insert_with(|| name.to_owned());
+                acc.script.invalid_target = Some(name.to_owned());
+                parser.st.unsupported_target = true;
             }
             false
         }

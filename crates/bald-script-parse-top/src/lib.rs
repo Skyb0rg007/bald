@@ -265,6 +265,7 @@ impl<'a> TopParser for Parser<'a> {
                 self.pos = save;
                 return Err(format!("unexpected `(` in a file list {}", self.here()).into());
             }
+            self.st.unsupported_target_used |= self.st.unsupported_target;
             out.push(ScriptInput {
                 path: w,
                 as_needed,

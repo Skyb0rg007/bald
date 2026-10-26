@@ -43,6 +43,8 @@ def main():
         (work / 'entry.s').write_text('.global _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n')
         assert run(['clang', '-c', 'entry.s', '-o', 'entry.o'], work)['status'] == 0
         (work / 'blob.bin').write_bytes(b'raw\0data')
+        (work / 'empty.s').write_text('.section .data\n.byte 1\n')
+        assert run(['clang', '-c', 'empty.s', '-o', 'empty.o'], work)['status'] == 0
         layout = 'SECTIONS { . = 0x400000; .text : { *(.text) } }'
         directives = ['OUTPUT_FORMAT("elf64-x86-64")',
                       'OUTPUT_FORMAT("elf64-x86-64","elf64-x86-64","elf64-x86-64")',
@@ -55,6 +57,9 @@ def main():
                       'OUTPUT_FORMAT(elf64-x86-64 , elf64-x86-64 , elf64-x86-64)',
                       'TARGET(elfgarbage)', 'TARGET(garbage)', 'TARGET(default)', 'TARGET(elf64-x86-64)',
                       'TARGET(binary) INPUT(blob.bin) TARGET(elf64-x86-64)',
+                      'TARGET(elfgarbage) INPUT(empty.o)',
+                      'TARGET(elfgarbage) TARGET(elf64-x86-64) INPUT(empty.o)',
+                      'TARGET(elfgarbage) INPUT(empty.o) TARGET(elf64-x86-64)',
                       'OVERWRITE_SECTIONS { .extra : { BYTE(1) } }',
                       'LD_FEATURE("SANE_EXPR")', 'FORCE_COMMON_ALLOCATION',
                       'FORCE_GROUP_ALLOCATION', 'ENTRY(_start)']

@@ -63,6 +63,7 @@ impl Acc {
     }
 
     pub fn finish(mut self, mut st: State) -> Result<Script> {
+        self.script.invalid_input_target = st.unsupported_target_used;
         if let Some(error) = st.lex_error.take() {
             return Err(error);
         }
@@ -320,6 +321,8 @@ pub struct State {
     /// An arithmetic operator needs the reference pre-placement diagnostic pass.
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
+    pub unsupported_target: bool,
+    pub unsupported_target_used: bool,
     /// Deferred scanner error, checked even when a caller reaches EOF.
     pub lex_error: Option<bald_error::Diagnostic>,
     pub lex_warnings: Vec<String>,

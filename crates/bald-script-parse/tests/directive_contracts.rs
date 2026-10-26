@@ -159,3 +159,13 @@ fn gnu_unknown_non_elf_targets_defer_validation_to_explicit_application() {
     );
     assert!(parse_linking_for("TARGET(garbage)", None, false, true).is_err());
 }
+
+#[test]
+fn target_state_tracks_use_and_resets() {
+    let script = parse_for("TARGET(garbage) TARGET(default) INPUT(entry.o)", false);
+    assert!(script.invalid_target.is_none());
+    assert!(!script.invalid_input_target);
+    let script = parse_for("TARGET(garbage) INPUT(entry.o) TARGET(default)", false);
+    assert!(script.invalid_target.is_none());
+    assert!(script.invalid_input_target);
+}
