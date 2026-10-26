@@ -84,11 +84,14 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         &wrap_queries
     };
     let lazy_metadata = collect_lazy_metadata(files, pre);
+    // GNU script definitions can query archive presence without a reference.
+    // Otherwise the same all-input query union also bounds GNU extraction.
+    let filter_queries = ld_lld || (definitions.is_empty() && forced.is_empty() && lto.count == 0);
     let mut lazy = build_lazy_table_query(
         name_hash_keys,
         files,
         &lazy_metadata,
-        ld_lld.then_some({
+        filter_queries.then_some({
             || {
                 bald_resolve_queries::NameQueries::collect_if_worthwhile(
                     name_hash_keys,
