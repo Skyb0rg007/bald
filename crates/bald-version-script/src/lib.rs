@@ -1,6 +1,7 @@
 //! GNU/LLD version-script parsing and symbol matching: named/anonymous nodes,
 //! global/local lists, version parents and wildcard patterns. `extern "C++"`
 //! patterns match demangled Itanium names.
+use bald_error::{ErrorKind, message};
 use bald_symbol_pattern::Pattern;
 use bald_version_script_lex::{Tok, tokenize_bytes_for};
 use bstr::{BStr, BString, ByteSlice};
@@ -29,7 +30,7 @@ impl DynamicList {
     }
     pub fn parse_file_for(text: &str, lld: bool) -> bald_error::Result<Vec<Pattern>> {
         let script = VersionScript::parse_inner(text.as_bytes(), true, lld)
-            .map_err(|error| bald_error::message(error.kind(), error.message()))?;
+            .map_err(|error| message(error.kind(), error.message()))?;
         Ok(script
             .nodes
             .into_iter()
@@ -45,7 +46,7 @@ impl DynamicList {
     }
     pub fn add_bytes_for(&mut self, text: &[u8], lld: bool) -> bald_error::Result<()> {
         let script = VersionScript::parse_inner(text, true, lld)
-            .map_err(|error| bald_error::message(error.kind(), error.message()))?;
+            .map_err(|error| message(error.kind(), error.message()))?;
         self.lld = lld;
         for node in script.nodes {
             node.globals
@@ -71,9 +72,8 @@ impl DynamicList {
     }
     pub fn add_str_for(&mut self, pattern: &str, lld: bool) -> bald_error::Result<()> {
         self.add(if lld {
-            Pattern::parse_lld(pattern).map_err(|error| {
-                bald_error::message(bald_error::ErrorKind::MalformedInput, error)
-            })?
+            Pattern::parse_lld(pattern)
+                .map_err(|error| message(ErrorKind::MalformedInput, error))?
         } else {
             Pattern::parse(pattern)
         });
@@ -200,10 +200,23 @@ impl VersionScript {
         Self::parse_bytes_with(text.as_bytes(), lld)
     }
     pub fn parse_bytes_with(text: &[u8], lld: bool) -> bald_error::Result<VersionScript> {
-        Self::parse_inner(text, false, lld)
+        Self::parse_tokenized(
+            text,
+            tokenize_bytes_for(text, lld)
+                .map_err(|detail| message(ErrorKind::MalformedInput, detail))?,
+            lld,
+        )
+    }
+    /// Reuse tokens checked before an implicit script expands its INPUTs.
+    pub fn parse_tokenized(
+        text: &[u8],
+        tokens: Vec<Tok>,
+        lld: bool,
+    ) -> bald_error::Result<VersionScript> {
+        Self::parse_tokens(text, tokens, false, lld)
             .map(|script| VersionScript { lld, ..script })
             .and_then(|script| script.validate().map(|()| script))
-            .map_err(|error| bald_error::message(error.kind(), error.message()))
+            .map_err(|error| message(error.kind(), error.message()))
     }
     /// Check file grammar before merging; node dependencies and frontend policy
     /// are validated after scripts are combined.
@@ -214,10 +227,9 @@ impl VersionScript {
         Self::parse_inner(text, false, false)
             .or_else(|_| Self::parse_inner(text, false, true))
             .map(drop)
-            .map_err(|error| bald_error::message(error.kind(), error.message()))
+            .map_err(|error| message(error.kind(), error.message()))
     }
-    /// GNU node checks: a sole anonymous node, unique names, preceding parents,
-    /// and names that are never both global and local across nodes.
+    /// GNU checks anonymous nodes, names, preceding parents and pattern scope.
     fn validate(&self) -> Result<(), ParseError> {
         if self.nodes.len() > 1 && self.nodes.iter().any(|node| node.name.is_none()) {
             return Err("anonymous version tag cannot be combined with other version tags".into());
@@ -280,7 +292,14 @@ impl VersionScript {
         dynamic_list: bool,
         lld: bool,
     ) -> Result<VersionScript, ParseError> {
-        let mut toks = tokenize_bytes_for(text, lld)?;
+        Self::parse_tokens(text, tokenize_bytes_for(text, lld)?, dynamic_list, lld)
+    }
+    fn parse_tokens(
+        text: &[u8],
+        mut toks: Vec<Tok>,
+        dynamic_list: bool,
+        lld: bool,
+    ) -> Result<VersionScript, ParseError> {
         if !lld && bald_version_collating::needed_bytes(text) {
             bald_version_collating::normalize(&mut toks);
         }
@@ -355,8 +374,14 @@ impl VersionScript {
         self.append_bytes(text.as_bytes())
     }
     pub fn append_bytes(&mut self, text: &[u8]) -> bald_error::Result<()> {
-        let extra = Self::parse_inner(text, false, self.lld)
-            .map_err(|error| bald_error::message(error.kind(), error.message()))?;
+        let tokens = tokenize_bytes_for(text, self.lld)
+            .map_err(|detail| message(ErrorKind::MalformedInput, detail))?;
+        self.append_tokenized(text, tokens)
+    }
+    /// Append already checked implicit VERSION tokens, preserving merge order.
+    pub fn append_tokenized(&mut self, text: &[u8], tokens: Vec<Tok>) -> bald_error::Result<()> {
+        let extra = Self::parse_tokens(text, tokens, false, self.lld)
+            .map_err(|error| message(error.kind(), error.message()))?;
         let default_node = self.default_node;
         let lld = self.lld;
         self.nodes.extend(extra.nodes);
@@ -364,13 +389,12 @@ impl VersionScript {
         self.default_node = default_node;
         self.lld = lld;
         self.validate()
-            .map_err(|error| bald_error::message(error.kind(), error.message()))
+            .map_err(|error| message(error.kind(), error.message()))
     }
     pub fn has_named_version(&self) -> bool {
         self.nodes.iter().any(|n| n.name.is_some())
     }
-    /// Classify the global's script name, reusing answers for this table's address/length.
-    /// Only `remember` calls create or fill the memo.
+    /// Classify a name, memoizing this table's answers only when `remember`.
     pub fn classify_global<T>(
         &self,
         globals: &[T],
@@ -647,10 +671,10 @@ enum ParseError {
     Unsupported(String),
 }
 impl ParseError {
-    fn kind(&self) -> bald_error::ErrorKind {
+    fn kind(&self) -> ErrorKind {
         match self {
-            Self::Malformed(_) => bald_error::ErrorKind::MalformedInput,
-            Self::Unsupported(_) => bald_error::ErrorKind::UnsupportedFeature,
+            Self::Malformed(_) => ErrorKind::MalformedInput,
+            Self::Unsupported(_) => ErrorKind::UnsupportedFeature,
         }
     }
     fn message(self) -> String {

@@ -1,7 +1,7 @@
 //! GNU's assumed-script mode turns otherwise ignored version bytes into errors.
 
 // Bits identify token starts and continuations in tag/body lexer states.
-const WORD: [u8; 256] = {
+pub(crate) const WORD: [u8; 256] = {
     let mut table = [0; 256];
     let mut at = 0;
     while at < 256 {

@@ -18,6 +18,7 @@ pub struct ImplicitScript {
     pub output_format: Option<(bool, bald_script_types::OutputFormat)>,
     pub startup: Option<std::path::PathBuf>,
     pub version: Vec<Vec<u8>>,
+    pub implicit_version: Option<Box<bald_version_script_lex::ImplicitVersion>>,
     pub no_cross_refs: Vec<bald_script_types::NoCrossRefs>,
     pub force_common: bool,
     pub inhibit_common: bool,
@@ -81,15 +82,18 @@ pub fn parse_with_pages(
     if data.contains(&0) || data.starts_with(b"\x7fELF") {
         return Ok(None);
     }
-    let script = bald_script::parse_linking_bytes_with_pages(data, load, false, lld, pages, 0x1000)
-        .map_err(bald_error::Error::into_anyhow)?;
-    if !lld
-        && script
-            .version
-            .iter()
-            .any(|body| !bald_version_script_lex::implicit::valid_gnu_version_bytes(body))
-    {
-        return Ok(None);
+    let mut script =
+        bald_script::parse_linking_bytes_with_pages(data, load, false, lld, pages, 0x1000)
+            .map_err(bald_error::Error::into_anyhow)?;
+    if !lld && !script.version.is_empty() {
+        let text = script.version.join(&b'\n');
+        let Ok(tokens) = bald_version_script_lex::tokenize_gnu_implicit(&text) else {
+            return Ok(None);
+        };
+        script.implicit_version = Some(Box::new(bald_version_script_lex::ImplicitVersion {
+            text,
+            tokens,
+        }));
     }
     if script.invalid_input_target {
         anyhow::bail!("INPUT uses an unsupported TARGET");
@@ -127,6 +131,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
             .map(|event| (false, event.format.clone())),
         startup: script.startup.take(),
         version: std::mem::take(&mut script.version),
+        implicit_version: script.implicit_version.take(),
         no_cross_refs: std::mem::take(&mut script.no_cross_refs),
         force_common: script.force_common,
         inhibit_common: script.inhibit_common,

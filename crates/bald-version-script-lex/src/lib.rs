@@ -40,13 +40,46 @@ const TAG_SPECIAL: [bool; 256] = {
     }
     table
 };
+const IMPLICIT_SPECIAL: [bool; 256] = {
+    let mut table = [true; 256];
+    let mut at = 0;
+    while at < table.len() {
+        table[at] = implicit::WORD[at] & 8 == 0;
+        at += 1;
+    }
+    table
+};
 pub fn tokenize(text: &str) -> Result<Vec<Tok>, &'static str> {
     tokenize_for(text, false)
 }
 pub fn tokenize_for(text: &str, lld: bool) -> Result<Vec<Tok>, &'static str> {
     tokenize_bytes_for(text.as_bytes(), lld)
 }
+/// A GNU positional VERSION body, checked before input-file expansion.
+#[derive(Debug)]
+pub struct ImplicitVersion {
+    pub text: Vec<u8>,
+    pub tokens: Vec<Tok>,
+}
+
+/// Reuse the ordinary token scan for the common unquoted GNU grammar. Quoted
+/// strings and character classes have distinct token/byte boundaries; retain
+/// the complete lexical validator for those less common bodies.
+pub fn tokenize_gnu_implicit(b: &[u8]) -> Result<Vec<Tok>, &'static str> {
+    if b.contains(&b'"') || b.contains(&b'[') {
+        if !implicit::valid_gnu_version_bytes(b) {
+            return Err("invalid byte in assumed GNU version script");
+        }
+        return tokenize_bytes_for(b, false);
+    }
+    tokenize_inner::<true>(b, false)
+}
+
 pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str> {
+    tokenize_inner::<false>(b, lld)
+}
+
+fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str> {
     let mut toks = Vec::new();
     let mut i = 0;
     let mut depth = 0usize;
@@ -54,6 +87,9 @@ pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str>
     while i < b.len() {
         match b[i] {
             byte if !byte.is_ascii() => {
+                if IMPLICIT {
+                    return Err("invalid byte in assumed GNU version script");
+                }
                 if lld {
                     toks.push(Tok::Word(vec![byte].into()));
                 }
@@ -66,9 +102,17 @@ pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str>
                 && !(byte == b'/' && b.get(i + 1) == Some(&b'*'))
                 && !byte.is_ascii_whitespace() =>
             {
+                if IMPLICIT && byte != b':' {
+                    return Err("invalid byte in assumed GNU version script");
+                }
                 i += 1;
             }
-            b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c => i += 1,
+            b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c => {
+                if IMPLICIT && matches!(b[i], 0x0b | 0x0c) {
+                    return Err("invalid byte in assumed GNU version script");
+                }
+                i += 1;
+            }
             b'#' => {
                 while i < b.len() && b[i] != b'\n' {
                     i += 1;
@@ -118,13 +162,22 @@ pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str>
             _ => {
                 let start = i;
                 let tag = !lld && depth == 0;
+                if IMPLICIT && b[i].is_ascii_digit() {
+                    return Err("invalid byte in assumed GNU version script");
+                }
                 // V_TAG admits '$' only as its first character. Patterns
                 // inside a node continue through the ordinary fast path.
-                if tag {
+                if tag || IMPLICIT && !IMPLICIT_SPECIAL[b[i] as usize] {
                     i += 1;
                 }
                 let mut scan_classes = true;
-                let special = if tag { &TAG_SPECIAL } else { &SPECIAL };
+                let special = if tag {
+                    &TAG_SPECIAL
+                } else if IMPLICIT {
+                    &IMPLICIT_SPECIAL
+                } else {
+                    &SPECIAL
+                };
                 while i < b.len() {
                     if !special[b[i] as usize] {
                         i += 1;
@@ -133,7 +186,7 @@ pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str>
                     if !b[i].is_ascii() || (tag && (b[i] == b'$' || !tag_byte(b[i]))) {
                         break;
                     }
-                    if b[i] == b'[' && scan_classes {
+                    if !IMPLICIT && b[i] == b'[' && scan_classes {
                         let len = if lld {
                             bald_llvm_glob::class_len(&b[i..]).ok().flatten()
                         } else {
@@ -163,6 +216,9 @@ pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str>
                             continue;
                         }
                         break;
+                    }
+                    if IMPLICIT {
+                        return Err("invalid byte in assumed GNU version script");
                     }
                     i += 1;
                 }

@@ -102,6 +102,8 @@ pub struct Script {
     pub inhibit_common: bool,
     /// The bodies of `VERSION { ... }` commands.
     pub version: Vec<Vec<u8>>,
+    /// Checked tokens for GNU positional VERSION, reused after input expansion.
+    pub implicit_version: Option<Box<bald_version_script_lex::ImplicitVersion>>,
     /// `NOCROSSREFS` groups the link must check.
     pub no_cross_refs: Vec<NoCrossRefs>,
     /// `INPUT`/`GROUP` file lists, in order.

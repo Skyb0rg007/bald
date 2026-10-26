@@ -59,13 +59,29 @@ pub fn apply(
         ));
     }
     if !script.version.is_empty() {
-        let text = std::mem::take(&mut script.version).join(&b'\n');
-        match &mut elf.dynamic.version_script {
-            Some(version) => version.append_bytes(&text),
-            None => bald_version_script::VersionScript::parse_bytes_with(&text, elf.linking.ld_lld)
+        let text = std::mem::take(&mut script.version);
+        let checked = script.implicit_version.take();
+        let result = if let Some(checked) = checked {
+            match &mut elf.dynamic.version_script {
+                Some(version) => version.append_tokenized(&checked.text, checked.tokens),
+                None => bald_version_script::VersionScript::parse_tokenized(
+                    &checked.text,
+                    checked.tokens,
+                    elf.linking.ld_lld,
+                )
                 .map(|version| elf.dynamic.version_script = Some(version)),
-        }
-        .with_context(|| format!("{}: VERSION", script.path))?;
+            }
+        } else {
+            let text = text.join(&b'\n');
+            match &mut elf.dynamic.version_script {
+                Some(version) => version.append_bytes(&text),
+                None => {
+                    bald_version_script::VersionScript::parse_bytes_with(&text, elf.linking.ld_lld)
+                        .map(|version| elf.dynamic.version_script = Some(version))
+                }
+            }
+        };
+        result.with_context(|| format!("{}: VERSION", script.path))?;
         if let Some(version) = &mut elf.dynamic.version_script {
             version.lld = elf.linking.ld_lld;
         }
