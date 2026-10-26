@@ -67,7 +67,7 @@ fn changing_dot_section_invalidates_retained_provenance_at_same_address() {
         Box::new(Expr::Num(3)),
     );
     let result = bald_script_expr::eval::eval_in_section(&expr, &trace, None).unwrap();
-    assert_eq!(result, (3, SymbolSection::Section(SectionRef::Output(0))));
+    assert_eq!(result, (3, SymbolSection::BodyDot(SectionRef::Output(0))));
     let record = Record {
         reads: trace.reads.into_inner(),
         effects: trace.effects.into_inner(),
