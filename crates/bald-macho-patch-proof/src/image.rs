@@ -146,12 +146,19 @@ impl<'a, 'input> Pages<'a, 'input> {
             .map(|(_, current)| current.to_mut())
     }
 
-    fn unchanged(&self, index: usize, before: &Option<Vec<u8>>, after: &[u8]) -> bool {
+    fn unchanged(&self, index: usize, page: &Page<'_>) -> bool {
+        let (before, after) = page;
+        // A borrowed whole page was already compared and found different
+        // when inserted. Any later overlay mutation converts it to Owned.
+        // Input identities are checked again before borrowed publication.
+        if matches!(after, Cow::Borrowed(_)) {
+            return false;
+        }
         before.as_deref().or_else(|| {
             self.mapped
                 .as_ref()?
                 .get(index * PAGE..index * PAGE + after.len())
-        }) == Some(after)
+        }) == Some(after.as_ref())
     }
 
     /// Put `bytes` at file offset `at`, which must lie in the signed prefix.
@@ -245,9 +252,7 @@ impl<'a, 'input> Pages<'a, 'input> {
         };
         set_uuid(&mut self.pages, &zero);
         let changed: Vec<(usize, &[u8])> = (self.pages.iter())
-            .filter(|(index, (before, after))| {
-                !self.unchanged(**index, before, after) || uuid_pages.contains(index)
-            })
+            .filter(|(index, page)| !self.unchanged(**index, page) || uuid_pages.contains(index))
             .map(|(&index, (_, bytes))| (index, bytes.as_ref()))
             .collect();
         let hash_pages = || {
@@ -279,13 +284,13 @@ impl<'a, 'input> Pages<'a, 'input> {
         set_uuid(&mut self.pages, &uuid);
         let mut writes = Vec::new();
         for (index, _) in fresh {
-            let (before, after) = self.pages.remove(&index)?;
+            let page = self.pages.remove(&index)?;
             // Only the UUID pages changed since the hashes above were taken.
             if uuid_pages.contains(&index) {
-                hashes[index] = bald_sha256::sha256(&after);
+                hashes[index] = bald_sha256::sha256(&page.1);
             }
-            if !self.unchanged(index, &before, &after) {
-                writes.push((index * PAGE, after));
+            if !self.unchanged(index, &page) {
+                writes.push((index * PAGE, page.1));
             }
         }
         // Adjacent slots share one allocation and write. A dense edit can

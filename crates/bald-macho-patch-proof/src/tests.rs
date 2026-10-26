@@ -31,6 +31,15 @@ fn borrowed_input_pages_accept_overlapping_repairs_and_keep_valid_signatures() {
         overlay.write(page + 7, &[3; 13]).unwrap();
         overlay.write_input(page + 11, &[4; 9]).unwrap();
         overlay.write(7 * page + 3, &[5; 7]).unwrap();
+        // Restoring an initially borrowed page must remove it from the
+        // writes and signature slots; an unchanged input page stays absent.
+        overlay.write_input(3 * page, &input[..page]).unwrap();
+        overlay
+            .write(3 * page, &original[3 * page..4 * page])
+            .unwrap();
+        overlay
+            .write_input(4 * page, &original[4 * page..5 * page])
+            .unwrap();
         let crate::image::Signed { writes, uuid, .. } = overlay.sign(&image).unwrap();
         let slots: Vec<_> = writes
             .iter()
