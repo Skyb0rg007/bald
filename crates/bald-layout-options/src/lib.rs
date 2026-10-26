@@ -20,6 +20,7 @@ impl Default for Tuning {
 pub struct TargetOptions {
     pub aarch64_branch_range: i64,
     pub arch: Arch,
+    pub output_machine: u16,
     pub e_flags: u32,
     pub gnu_osabi: bool,
     pub x86_call_nop: bald_args_elf::CallNop,

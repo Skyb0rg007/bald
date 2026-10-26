@@ -115,6 +115,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         },
         finish: bald_layout_assign_finish::FinishOptions {
             arch: opts.target.arch,
+            output_machine: opts.target.output_machine,
             entry: opts.image.entry,
             thumb_entry: opts.image.thumb_entry,
             entry_warning: opts.image.entry_warning,

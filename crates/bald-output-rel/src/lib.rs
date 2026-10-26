@@ -348,6 +348,7 @@ pub struct RelocatableOutput<'a, 'cache> {
     pub stats: bool,
     pub compression_reuse: bool,
     pub path: &'a Path,
+    pub output_machine: u16,
     /// `--compress-debug-sections`/`--compress-sections`: the
     /// `ELFCOMPRESS_*` type for a section name, if it is to be compressed.
     pub compress: Option<&'a bald_output_rel_compress::Scheme<'a>>,
@@ -443,8 +444,7 @@ fn write_payload_tables(plan: &RelPlan, layout: &OutputLayout, out: &mut Image) 
 fn write_elf_header(
     files: &[FileRef<'_>],
     layout: &OutputLayout,
-    arch: Arch,
-    e_flags: u32,
+    (arch, output_machine, e_flags): (Arch, u16, u32),
     out: &mut Image,
 ) -> Result<()> {
     let mut ident = [0u8; 16];
@@ -462,7 +462,7 @@ fn write_elf_header(
     let header = Ehdr {
         e_ident: ident,
         e_type: ET_REL,
-        e_machine: arch.e_machine(),
+        e_machine: output_machine,
         e_version: 1,
         e_entry: 0,
         e_phoff: 0,
@@ -817,7 +817,7 @@ pub fn write<'link>(
     e_flags: u32,
 ) -> Result<()> {
     let reuse = bald_relink_reuse::Session::open_derived(output.cache.read(), "elf-partial");
-    let stats = output.stats;
+    let (stats, output_machine) = (output.stats, output.output_machine);
     let compression_cache = (output.cache.read(), output.stats, output.compression_reuse);
     let (symbols, options) = (output.script_symbols, output.symbols);
     let mut plan = plan_relocatable(
@@ -886,7 +886,7 @@ pub fn write<'link>(
     }
     bald_output_rel_metadata::write(bin, &layout.sections, note_offsets, arch, &mut output)?;
     write_payload_tables(&plan, &layout, &mut output)?;
-    write_elf_header(files, &layout, arch, e_flags, &mut output)?;
+    write_elf_header(files, &layout, (arch, output_machine, e_flags), &mut output)?;
     write_section_headers(files, bin, &plan, &layout, arch, &mut output)?;
     if arch.big_endian() {
         swap_tables(bin, &plan, &layout, &mut output)?;

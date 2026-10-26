@@ -1331,6 +1331,7 @@ dependencies = [
  "bald-elf-link-options",
  "bald-elf-memory",
  "bald-elf-post",
+ "bald-elf-prepare",
  "bald-elf-replan",
  "bald-elf-reports",
  "bald-elf-section-edits",
@@ -1775,6 +1776,7 @@ dependencies = [
  "bald-input-materialize",
  "bald-input-types",
  "bald-layout-bin-names",
+ "bald-layout-placement",
  "bald-link-lto",
  "bald-link-lto-plugin",
  "bald-llvm-irsymtab",
@@ -1785,6 +1787,7 @@ dependencies = [
  "bald-resolve-extract-demand",
  "bald-script-early",
  "bald-script-name",
+ "bald-script-sections",
  "bald-timing",
  "rustc-hash",
 ]

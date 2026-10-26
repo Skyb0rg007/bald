@@ -44,6 +44,7 @@ pub struct RelroSegment {
 #[derive(Clone, Copy)]
 pub struct ElfHeaderLayout<'a> {
     pub arch: Arch,
+    pub output_machine: u16,
     pub gnu_osabi: bool,
     pub pie: bool,
     /// A GNU-mode PIE executable: ld writes ET_EXEC for one whose lowest
@@ -100,7 +101,7 @@ pub fn write_elf_headers(
         // PIE executables are ET_DYN so the loader relocates them (and ASLR
         // applies); non-PIE stays ET_EXEC.
         e_type: if layout.pie { 3 } else { ET_EXEC },
-        e_machine: layout.arch.e_machine(),
+        e_machine: layout.output_machine,
         e_version: 1,
         e_entry: layout.entry_addr,
         e_phoff: if phnum == 0 { 0 } else { ehdr_len },

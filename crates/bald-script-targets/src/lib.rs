@@ -1,6 +1,42 @@
 //! Complete script target identities; no substring-based machine recognition.
 use bald_elf_types::Arch;
 
+/// Three-name OUTPUT_FORMAT uses the default unless -EB/-EL was supplied.
+/// Input endianness alone does not select an alternate.
+pub fn select_format(want: &str, big_endian: Option<bool>) -> &str {
+    let mut names = want.split(',');
+    match (names.next(), names.next(), names.next()) {
+        (Some(default), Some(big), Some(little)) => match big_endian {
+            Some(true) => big,
+            Some(false) => little,
+            None => default,
+        },
+        _ => want,
+    }
+}
+
+/// Generic GNU BFD targets have no processor identity, even with native inputs.
+/// Keep `arch` unchanged for relocation handling and affect only the ELF header.
+pub fn output_machine(
+    format: Option<&str>,
+    big_endian: Option<bool>,
+    arch: Arch,
+    lld: bool,
+) -> u16 {
+    if !lld
+        && format.is_some_and(|name| {
+            matches!(
+                select_format(name, big_endian),
+                "elf32-little" | "elf32-big" | "elf64-little" | "elf64-big"
+            )
+        })
+    {
+        0
+    } else {
+        arch.e_machine()
+    }
+}
+
 pub fn format_arch(name: &str) -> Option<Arch> {
     Some(match name {
         "elf64-x86-64" | "elf64-x86-64-freebsd" => Arch::X86_64,

@@ -1,6 +1,7 @@
 //! Link preparation after input expansion: the LTO plugin run and archive
 //! extraction.
 
+pub mod capacity;
 mod early;
 mod positions;
 mod registers;

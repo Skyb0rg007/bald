@@ -630,8 +630,10 @@ pub struct OutputRelocationSection {
 }
 
 pub struct TargetLayout {
-    /// Target architecture (drives relocation application and e_machine).
+    /// Target architecture used for input decoding and relocations.
     pub arch: Arch,
+    /// ELF machine identity; generic GNU formats emit EM_NONE.
+    pub output_machine: u16,
     /// Processor-specific ELF header flags to emit (riscv64 float-ABI/RVC).
     pub e_flags: u32,
     /// The output claims the GNU ABI (some input did).

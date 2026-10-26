@@ -24,6 +24,7 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct FinishOptions<'a> {
     pub arch: Arch,
+    pub output_machine: u16,
     pub entry: &'a [u8],
     pub entry_warning: bool,
     pub thumb_entry: bool,
@@ -236,6 +237,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     Ok(Layout {
         target: TargetLayout {
             arch,
+            output_machine: opts.output_machine,
             // GNU ld states the float ABI the merged attributes describe.
             e_flags: match (arch, &metadata.riscv_attributes) {
                 (Arch::Arm | Arch::ArmBe, Some(attributes)) => {

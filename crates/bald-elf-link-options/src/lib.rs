@@ -11,6 +11,7 @@ use bald_layout_options::{
     DynamicOptions, ImageOptions, Options, ScriptOptions, SectionOptions, SymbolOptions,
     TargetOptions, Tuning,
 };
+use bald_script_targets::select_format as script_target;
 
 pub struct LinkOptionsInputs<'a> {
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
@@ -425,6 +426,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
         arch,
+        output_machine: bald_script_targets::output_machine(
+            args.elf.script.script_targets.first().map(String::as_str),
+            args.elf.optimization.big_endian,
+            arch,
+            args.elf.linking.ld_lld,
+        ),
         e_flags,
         gnu_osabi,
         x86_call_nop: args.elf.linking.z_flags.call_nop,
@@ -684,20 +691,6 @@ pub fn join_rpath(paths: &[String], lld: bool) -> Option<String> {
         first = false;
     }
     Some(joined)
-}
-
-/// Three-name OUTPUT_FORMAT uses the default name unless -EB/-EL was
-/// explicitly supplied. Input endianness alone does not select an alternate.
-fn script_target(want: &str, big_endian: Option<bool>) -> &str {
-    let mut names = want.split(',');
-    match (names.next(), names.next(), names.next()) {
-        (Some(default), Some(big), Some(little)) => match big_endian {
-            Some(true) => big,
-            Some(false) => little,
-            None => default,
-        },
-        _ => want,
-    }
 }
 
 /// LLD validates merge-string terminators even if deduplication declines them.
