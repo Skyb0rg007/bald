@@ -642,6 +642,15 @@ fn expand_input_script<'link>(
         ..
     } = input;
     let parent = path.as_path().parent().unwrap_or_else(|| Path::new("."));
+    // GNU keeps the implicit script's directory spelling in INPUT names.
+    // A script in the working directory opens `./a.o`, which deliberately
+    // differs from `a.o` for exact file selectors and EXCLUDE_FILE.
+    let input_parent =
+        if !input.script_applied && !context.input.lld() && parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
     // `INCLUDE "file"`: next to the script, then in the -L directories, as
     // a `-T` script's; the file read is an input of the relink cache.
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
@@ -725,7 +734,7 @@ fn expand_input_script<'link>(
             let resolved = if direct.is_absolute() {
                 probe(context.input, direct).unwrap_or_else(|path| path)
             } else {
-                probe(context.input, parent.join(&entry.path))
+                probe(context.input, input_parent.join(&entry.path))
                     .or_else(|_| probe(context.input, direct.clone()))
                     .unwrap_or_else(|_| {
                         context
