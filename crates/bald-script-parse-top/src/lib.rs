@@ -78,7 +78,7 @@ impl<'a> TopParser for Parser<'a> {
                 "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
                 "OUTPUT" => {
                     self.expect("(")?;
-                    acc.script.output.get_or_insert(self.file_word()?);
+                    acc.script.set_output(self.file_word()?);
                     self.expect(")")?;
                 }
                 "STARTUP" => {

@@ -660,6 +660,10 @@ fn expand_input_script<'link>(
     else {
         bail!("{}: unrecognized file type", path.as_path().display());
     };
+    // LLD walks INPUT scripts before later OUTPUT directives. Keep this
+    // directive separate from the script's already-applied layout options.
+    let mut output = context.input.lld().then(|| script.output.take()).flatten();
+    let output_after = script.output_after_inputs;
     let mut scripts = if input.script_applied {
         Vec::new()
     } else {
@@ -690,7 +694,10 @@ fn expand_input_script<'link>(
     };
     // INPUT entries take ranks in turn; a GROUP shares one rank.
     let mut last = 0;
-    for entry in script.inputs {
+    for (index, entry) in script.inputs.into_iter().enumerate() {
+        if index == output_after {
+            push_output_directive(&mut scripts, &mut output);
+        }
         let previous = std::mem::replace(&mut last, entry.group);
         if !grouped && (entry.group == 0 || entry.group != previous) {
             *cursor = cursor.checked_add(2).context("too many inputs to order")?;
@@ -754,7 +761,20 @@ fn expand_input_script<'link>(
         object_bytes = object_bytes.saturating_add(group.object_bytes());
         group.push_into(&mut units, &mut scripts);
     }
+    push_output_directive(&mut scripts, &mut output);
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
+}
+
+fn push_output_directive(
+    scripts: &mut Vec<bald_input_script::ImplicitScript>,
+    output: &mut Option<PathBuf>,
+) {
+    if let Some(output) = output.take() {
+        scripts.push(bald_input_script::ImplicitScript {
+            output: Some(output),
+            ..Default::default()
+        });
+    }
 }
 
 fn expand_path<'link>(

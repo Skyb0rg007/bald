@@ -175,7 +175,6 @@ pub fn apply_linker_script(
 ) -> Result<()> {
     match load_linker_script(path, &mut state)? {
         ScriptInputs::None => {}
-        // Input expansion resolves list-only scripts and scopes AS_NEEDED.
         ScriptInputs::WholeScript => state.inputs.push(Input {
             kind: InputKind::File(path.to_owned().into()),
             direct: false,
@@ -202,13 +201,11 @@ enum ScriptInputs {
     None,
     /// A file list and nothing else.
     WholeScript,
-    /// A file list alongside a SECTIONS command. The script cannot be an
-    /// input of its own then — reading it as one would reject it for the
-    /// SECTIONS it carries — so its entries join the list directly.
+    /// Files from a script whose non-input directives were already applied.
     Entries(Vec<bald_script_types::ScriptInput>),
 }
 
-/// Apply explicit scripts: SECTIONS, ENTRY, SEARCH_DIR and other directives.
+/// Read `-T`, applying its layout, entry and search-path directives.
 fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Result<ScriptInputs> {
     let root = state.root;
     let found = find_command_file(root, path, state.lib_dirs, state.aux_hash);
@@ -312,7 +309,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.search_dirs.0.push(dir);
     }
     state.targets.extend(script.target_constraints);
-    if let Some(o) = script.output {
+    if !state.lld
+        && let Some(o) = script.output.take()
+    {
         state.output.get_or_insert(o);
     }
     state.externs.extend(script.externs);
@@ -333,6 +332,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     if let Some(file) = script.startup {
         bald_args_startup::declare(state.startup, file)?;
+    }
+    if state.lld && script.output.is_some() {
+        return Ok(ScriptInputs::WholeScript);
     }
     Ok(match (has_sections, script.inputs.is_empty()) {
         (_, true) => ScriptInputs::None,

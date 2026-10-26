@@ -38,6 +38,8 @@ pub struct Script {
     pub invalid_target: Option<String>,
     /// `OUTPUT("name")`: where to write, when `-o` did not say.
     pub output: Option<std::path::PathBuf>,
+    /// Number of preceding INPUT/GROUP entries when the first OUTPUT appeared.
+    pub output_after_inputs: usize,
     /// `STARTUP(file)`: an input file, placed before every other.
     pub startup: Option<std::path::PathBuf>,
     /// `EXTERN(sym ...)`: undefined references the link must satisfy.
@@ -62,4 +64,14 @@ pub struct Script {
     /// What the script does that GNU ld warns about, for the caller to
     /// report.
     pub warnings: Vec<String>,
+}
+
+impl Script {
+    /// Preserve the first destination and its encounter order among input files.
+    pub fn set_output(&mut self, output: std::path::PathBuf) {
+        if self.output.is_none() {
+            self.output = Some(output);
+            self.output_after_inputs = self.inputs.len();
+        }
+    }
 }

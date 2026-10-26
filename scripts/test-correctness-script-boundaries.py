@@ -101,11 +101,6 @@ with tempfile.TemporaryDirectory(prefix='bald-script-boundaries-') as tmp:
             for kind in ['multiple', 'input-before', 'input-after',
                          'include-before', 'include-after']:
                 for override in [False, True]:
-                    # A separately recorded LLD followup: INPUT(inner.ld)
-                    # before this script's OUTPUT has source-order precedence.
-                    # Do not present that known mismatch as a passing repair.
-                    if lld and kind == 'input-before' and not override:
-                        continue
                     cache = str(root/f'cache-{lld}-{explicit}-{kind}-{override}')
                     for reverse in [False, True, False]:
                         first, second = (names[1], names[0]) if reverse else names[:2]
