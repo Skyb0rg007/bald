@@ -22,6 +22,9 @@ pub trait Inputs {
     fn defined(&self, name: &[u8]) -> bool;
     fn max_page_size(&self) -> u64;
     fn common_page_size(&self) -> u64;
+    fn relocatable(&self) -> bool {
+        false
+    }
 }
 
 pub fn check(
@@ -46,7 +49,7 @@ pub fn check(
                         _ => None,
                     }))
             })
-            .filter(|(assignment, _)| used(assignment))
+            .filter(|(assignment, _)| used(assignment) && (!assignment.provide || lld))
     };
     if !assignments().any(|(assignment, _)| divides(&assignment.expr)) {
         return Ok(());
@@ -56,11 +59,12 @@ pub fn check(
         if !divides(&assignment.expr) {
             continue;
         }
-        for zero_symbols in [true, false] {
-            if zero_symbols && !lld {
+        for (zero_symbols, section_address) in [(true, 0), (false, 0), (true, 1), (false, 1)] {
+            if !lld && (zero_symbols || section_address != 0) {
                 continue;
             }
             let env = Early {
+                section_address,
                 zero_symbols,
                 saw_place: Cell::new(false),
                 unknown_sections: Cell::new(0),
@@ -92,6 +96,7 @@ struct Early<'a> {
     lld: bool,
     inputs: Option<&'a dyn Inputs>,
     zero_symbols: bool,
+    section_address: u64,
     saw_place: Cell<bool>,
     unknown_sections: Cell<u32>,
     stack: RefCell<Vec<usize>>,
@@ -148,10 +153,11 @@ impl Env for Early<'_> {
     }
     fn section(&self, _name: &[u8]) -> Option<(u64, u64)> {
         self.saw_place.set(true);
-        if !self.lld {
+        let body = self.assignments[self.cursor.get()].1;
+        if !self.lld && !(body && self.inputs.is_some_and(Inputs::relocatable)) {
             self.unknown_sections.set(self.unknown_sections.get() + 1);
         }
-        Some((0, 0))
+        Some((self.section_address, 0))
     }
     fn section_identity(&self, name: &[u8]) -> SectionRef {
         if !self.lld {
@@ -164,7 +170,14 @@ impl Env for Early<'_> {
         if !self.lld && !matches!(section, SectionRef::Undefined) {
             self.unavailable.set(true);
         }
-        Some((0, 0))
+        Some((
+            if matches!(section, SectionRef::Undefined) {
+                0
+            } else {
+                self.section_address
+            },
+            0,
+        ))
     }
     fn section_exists(&self, _name: &[u8]) -> bool {
         true

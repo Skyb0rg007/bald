@@ -5,8 +5,12 @@ impl bald_script_early::Inputs for Inputs<'_> {
     fn symbol(&self, name: &[u8], body: bool) -> Option<u64> {
         match *self.0.layout.object_symbols.get(name)? {
             ObjSym::Abs(value) | ObjSym::Undefined(value) => Some(value),
-            ObjSym::Sec { val, .. } | ObjSym::Common { val, .. } if self.0.lld || body => Some(val),
-            ObjSym::Output(_) if self.0.lld || body => Some(0),
+            ObjSym::Sec { val, .. } | ObjSym::Common { val, .. }
+                if self.0.layout.sections.lld || body =>
+            {
+                Some(val)
+            }
+            ObjSym::Output(_) if self.0.layout.sections.lld || body => Some(0),
             _ => None,
         }
     }
@@ -19,6 +23,9 @@ impl bald_script_early::Inputs for Inputs<'_> {
     fn common_page_size(&self) -> u64 {
         self.0.layout.sections.common_page_size()
     }
+    fn relocatable(&self) -> bool {
+        self.0.relocatable
+    }
 }
 pub fn check(inputs: &PassInputs<'_>) -> bald_error::Result<()> {
     if !inputs.layout.sections.check_assignment_arithmetic {
@@ -26,7 +33,7 @@ pub fn check(inputs: &PassInputs<'_>) -> bald_error::Result<()> {
     }
     bald_script_early::check(
         inputs.layout.sections,
-        inputs.lld,
+        inputs.layout.sections.lld,
         &|assignment| !inputs.unused_provide(assignment),
         Some(&Inputs(inputs)),
     )
