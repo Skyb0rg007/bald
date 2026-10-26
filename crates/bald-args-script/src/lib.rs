@@ -721,9 +721,6 @@ fn replace_layout(
     if let Some(previous) = previous {
         let previous = std::sync::Arc::unwrap_or_clone(previous);
         if explicit {
-            if elf.linking.ld_lld {
-                bail!("{path}: a second linker script with a SECTIONS command");
-            }
             layout = bald_script_append::append(previous, layout);
         } else {
             let assigns = previous

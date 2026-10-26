@@ -34,6 +34,8 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-version-script = { path = "../bald-version-script" }
 
 [dev-dependencies]
+bald-input-script = { path = "../bald-input-script" }
+bald-script = { path = "../bald-script" }
 bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-layout-control = { path = "../bald-layout-control" }
 

@@ -1,0 +1,87 @@
+use bald_args::parse_with_diagnostics_and_program;
+use bald_args_diagnostics::Diagnostics;
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+#[test]
+fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
+    for program in ["ld", "ld.lld"] {
+        for partial in [false, true] {
+            for first in [
+                "SECTIONS {}",
+                "before = 7; SECTIONS {}",
+                "MEMORY { RAM : ORIGIN = 0x400000, LENGTH = 0x10000 } SECTIONS {}",
+                "SECTIONS { .first : { before = .; BYTE(1); *(.first) } }",
+            ] {
+                let path = std::env::temp_dir().join(format!(
+                    "bald-compose-{}-{}.ld",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                std::fs::write(&path, first).unwrap();
+                let text = path.to_str().unwrap();
+                let mut options = vec!["-T", text, "input.o"];
+                if partial {
+                    options.push("-r");
+                }
+                let result = parse_with_diagnostics_and_program(
+                    &Diagnostics::default(),
+                    options.iter().copied(),
+                    Some(OsStr::new(program)),
+                );
+                std::fs::remove_file(&path).unwrap();
+                let ControlFlow::Continue(mut args) = result.unwrap() else {
+                    panic!("unexpected informational option")
+                };
+                // The ELF runtime sets the personality before input scripts are applied.
+                args.elf.linking.ld_lld = program == "ld.lld";
+                let mut second = bald_script::parse_linking_for(
+                    "SECTIONS { .second : { second = .; QUAD(1); *(.second) } } \
+                     alias = second; PROVIDE(provided = second); HIDDEN(hidden = second);",
+                    None,
+                    false,
+                    program == "ld.lld",
+                )
+                .unwrap();
+                let implicit = bald_input_script::directives("second.ld", &mut second).unwrap();
+                bald_args_script::apply_implicit_scripts(
+                    &mut args.common,
+                    &mut args.elf,
+                    vec![implicit],
+                )
+                .unwrap();
+                let layout = args.elf.script.script_sections.as_ref().unwrap();
+                let names: Vec<_> = layout.names().collect();
+                assert_eq!(names.last().copied(), Some(b".second".as_slice()));
+                assert_eq!(
+                    names.contains(&b".first".as_slice()),
+                    first.contains(".first")
+                );
+                assert_eq!(
+                    layout.regions().len(),
+                    usize::from(first.contains("MEMORY"))
+                );
+                let symbols = layout.symbols();
+                assert!(symbols.contains(&(b"alias".as_slice(), false, false)));
+                assert!(symbols.contains(&(b"provided".as_slice(), true, false)));
+                assert!(symbols.contains(&(b"hidden".as_slice(), false, true)));
+                let identities: Vec<_> = layout.effective_assignments().map(|a| a.id).collect();
+                assert_eq!(
+                    identities.iter().collect::<HashSet<_>>().len(),
+                    identities.len()
+                );
+                let inputs: Vec<_> = layout
+                    .commands
+                    .iter()
+                    .flat_map(|c| c.input_specs())
+                    .map(|s| s.rank)
+                    .collect();
+                assert_eq!(inputs.iter().collect::<HashSet<_>>().len(), inputs.len());
+            }
+        }
+    }
+}
