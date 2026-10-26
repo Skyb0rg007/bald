@@ -18,8 +18,8 @@ fn divides(expr: &Expr) -> bool {
 
 /// Link-time values unavailable to the grammar parser.
 pub trait Inputs {
-    fn symbol(&self, name: &str, body: bool) -> Option<u64>;
-    fn defined(&self, name: &str) -> bool;
+    fn symbol(&self, name: &[u8], body: bool) -> Option<u64>;
+    fn defined(&self, name: &[u8]) -> bool;
     fn max_page_size(&self) -> u64;
     fn common_page_size(&self) -> u64;
 }
@@ -111,7 +111,7 @@ impl Env for Early<'_> {
         self.saw_place.set(true);
         0
     }
-    fn symbol(&self, name: &str) -> Option<u64> {
+    fn symbol(&self, name: &[u8]) -> Option<u64> {
         let prior = self.assignments[..self.cursor.get()]
             .iter()
             .rposition(|(assignment, _)| assignment.name == name);
@@ -199,7 +199,7 @@ impl Env for Early<'_> {
             }
         }
     }
-    fn defined(&self, name: &str) -> bool {
+    fn defined(&self, name: &[u8]) -> bool {
         if self.inputs.is_none() {
             self.unavailable.set(true);
         }

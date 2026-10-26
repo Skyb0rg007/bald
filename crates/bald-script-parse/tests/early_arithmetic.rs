@@ -78,15 +78,15 @@ fn unused_provide_arithmetic_remains_deferred() {
 
 struct LinkInputs(bool);
 impl bald_script_early::Inputs for LinkInputs {
-    fn symbol(&self, name: &str, body: bool) -> Option<u64> {
+    fn symbol(&self, name: &[u8], body: bool) -> Option<u64> {
         match name {
-            "absolute_input" | "defsym_input" => Some(3),
-            "section_input" if body || self.0 => Some(0),
+            b"absolute_input" | b"defsym_input" => Some(3),
+            b"section_input" if body || self.0 => Some(0),
             _ => None,
         }
     }
-    fn defined(&self, name: &str) -> bool {
-        matches!(name, "absolute_input" | "defsym_input" | "section_input")
+    fn defined(&self, name: &[u8]) -> bool {
+        matches!(name, b"absolute_input" | b"defsym_input" | b"section_input")
     }
     fn max_page_size(&self) -> u64 {
         4096

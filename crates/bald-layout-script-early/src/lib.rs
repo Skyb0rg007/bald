@@ -2,16 +2,16 @@
 use bald_layout_script_state::{ObjSym, PassInputs};
 struct Inputs<'a>(&'a PassInputs<'a>);
 impl bald_script_early::Inputs for Inputs<'_> {
-    fn symbol(&self, name: &str, body: bool) -> Option<u64> {
-        match *self.0.layout.object_symbols.get(name.as_bytes())? {
+    fn symbol(&self, name: &[u8], body: bool) -> Option<u64> {
+        match *self.0.layout.object_symbols.get(name)? {
             ObjSym::Abs(value) | ObjSym::Undefined(value) => Some(value),
             ObjSym::Sec { val, .. } | ObjSym::Common { val, .. } if self.0.lld || body => Some(val),
             ObjSym::Output(_) if self.0.lld || body => Some(0),
             _ => None,
         }
     }
-    fn defined(&self, name: &str) -> bool {
-        self.0.layout.object_symbols.contains_key(name.as_bytes())
+    fn defined(&self, name: &[u8]) -> bool {
+        self.0.layout.object_symbols.contains_key(name)
     }
     fn max_page_size(&self) -> u64 {
         self.0.layout.page
