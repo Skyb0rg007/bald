@@ -12,6 +12,7 @@ use bald_script_sections::{Command, Sections};
 use bald_script_types::{IncludeLoader, Script};
 
 pub mod registration;
+pub mod opening;
 pub mod provide;
 
 /// What an implicit script asks of the link besides its files.
@@ -270,12 +271,18 @@ pub struct CommandOrder {
     path: String,
     position: usize,
     applied: bool,
+    fragments: bool,
 }
 
 impl CommandOrder {
     pub fn new(scripts: &mut [ImplicitScript]) -> Option<Self> {
+        Self::for_mode(scripts, true)
+    }
+    pub fn for_mode(scripts: &mut [ImplicitScript], fragments: bool) -> Option<Self> {
         let first = scripts.first_mut()?;
-        if first.input_command_ends.is_empty() {
+        if first.input_command_ends.is_empty()
+            || (!fragments && !first.assignments.iter().any(|a| a.provide))
+        {
             return None;
         }
         let commands = first
@@ -304,13 +311,18 @@ impl CommandOrder {
             path: first.path.clone(),
             position: first.position,
             applied: first.applied_fragment,
+            fragments,
         };
-        first.command_fragment = Some((0, order.commands[..order.ends[0]].to_vec()));
+        if fragments {
+            first.command_fragment = Some((0, order.commands[..order.ends[0]].to_vec()));
+        }
         Some(order)
     }
 
     pub fn push_after(order: &Option<Self>, input: usize, scripts: &mut Vec<ImplicitScript>) {
-        let Some(order) = order else { return };
+        let Some(order) = order.as_ref().filter(|order| order.fragments) else {
+            return;
+        };
         let start = order.ends[input];
         let end = order
             .ends
@@ -325,6 +337,29 @@ impl CommandOrder {
                 command_fragment: Some((start, order.commands[start..end].to_vec())),
                 ..Default::default()
             });
+        }
+    }
+    pub fn load_after(
+        order: &Option<Self>,
+        input: usize,
+        units: usize,
+        scripts: &mut [ImplicitScript],
+    ) {
+        let Some(order) = order.as_ref().filter(|order| !order.fragments) else {
+            return;
+        };
+        let start = order.ends[input];
+        let end = order
+            .ends
+            .get(input + 1)
+            .copied()
+            .unwrap_or(order.commands.len());
+        for command in &order.commands[start..end] {
+            if let Command::Assign(assign) = command
+                && assign.provide
+            {
+                scripts[0].provide_positions.push((assign.id, units));
+            }
         }
     }
 }
@@ -422,7 +457,7 @@ pub fn ordered_directives(
     for script in &mut scripts {
         script.position = position;
     }
-    let order = CommandOrder::new(&mut scripts);
+    let order = CommandOrder::for_mode(&mut scripts, lld);
     Ok((scripts, order))
 }
 

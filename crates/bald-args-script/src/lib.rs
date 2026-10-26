@@ -590,7 +590,7 @@ pub fn apply_implicit_scripts(
                     elf.script.script_sections.as_deref(),
                     elf.script.defsyms_only,
                     &layout,
-                    script.load_position,
+                    &script,
                 );
             }
             replace_layout(elf, common, &script.path, layout)?;
@@ -603,7 +603,7 @@ pub fn apply_implicit_scripts(
         elf.dynamic.undefined.extend(script.externs);
         if !common.relocatable {
             if let Some(capture) = &mut provides {
-                capture.pending(assigns.len(), &script.assignments, script.load_position);
+                capture.pending(assigns.len(), &script);
             }
             assigns.extend(script.assignments);
             continue;

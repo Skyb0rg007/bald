@@ -109,6 +109,7 @@ struct ExpansionContext<'work, 'link> {
     static_mode: bool,
     prefer_known_len: bool,
     dependency_group: (usize, usize),
+    after_default: bool,
 }
 
 fn expand_inputs_mode<'arg: 'link, 'link>(
@@ -130,6 +131,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         static_mode,
         prefer_known_len,
         dependency_group: (input_context.begin_dependency_batch(), 0),
+        after_default: false,
     };
     let resolve = |(input, &rank): (&Input<'arg>, &u32)| -> Result<ExpansionPath<'link>> {
         // Direct files stay borrowed; resolved -l paths use link storage.
@@ -680,6 +682,16 @@ fn expand_input_script<'link>(
         context.input.lld(),
         context.dependency_group.1,
     )?;
+    let after_default = bald_input_script::opening::inherit(
+        &mut scripts,
+        context.after_default,
+        context.input.lld(),
+    );
+    let context = &ExpansionContext {
+        after_default,
+        ..*context
+    };
+    let mut groups = bald_input_script::opening::Groups::default();
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
     // SEARCH_DIR adds to the end of the path, for this script's libraries
@@ -730,6 +742,7 @@ fn expand_input_script<'link>(
     // INPUT entries take ranks in turn; a GROUP shares one rank.
     let mut last = 0;
     for (index, entry) in script.inputs.into_iter().enumerate() {
+        groups.enter(entry.group, units.len(), &mut scripts);
         if index == output_after {
             bald_input_script::push_output_directive(&mut scripts, &mut output);
         }
@@ -827,11 +840,18 @@ fn expand_input_script<'link>(
         object_bytes = object_bytes.saturating_add(group.object_bytes());
         group.push_into(&mut units, &mut scripts);
         bald_input_script::CommandOrder::push_after(&command_order, index, &mut scripts);
+        bald_input_script::CommandOrder::load_after(
+            &command_order,
+            index,
+            units.len(),
+            &mut scripts,
+        );
     }
     if let Some(mut plan) = registrations {
         plan.at = units.len();
         scripts[0].registration = Some(Box::new(plan));
     }
+    groups.finish(units.len(), &mut scripts);
     bald_input_script::push_output_directive(&mut scripts, &mut output);
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
 }

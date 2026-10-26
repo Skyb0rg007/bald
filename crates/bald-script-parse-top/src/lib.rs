@@ -67,11 +67,9 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 "INPUT" => {
                     self.file_group(&mut acc.script.inputs, false)?;
-                    if self.st.lld {
-                        acc.script
-                            .input_command_ends
-                            .resize(acc.script.inputs.len(), acc.commands.len());
-                    }
+                    acc.script
+                        .input_command_ends
+                        .resize(acc.script.inputs.len(), acc.commands.len());
                 }
                 "GROUP" => {
                     let inputs = &mut acc.script.inputs;
@@ -81,11 +79,9 @@ impl<'a> TopParser for Parser<'a> {
                     inputs[start..]
                         .iter_mut()
                         .for_each(|input| input.group = group + 1);
-                    if self.st.lld {
-                        acc.script
-                            .input_command_ends
-                            .resize(acc.script.inputs.len(), acc.commands.len());
-                    }
+                    acc.script
+                        .input_command_ends
+                        .resize(acc.script.inputs.len(), acc.commands.len());
                 }
                 "SEARCH_DIR" => {
                     self.expect("(")?;
