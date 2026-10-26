@@ -544,10 +544,7 @@ pub struct Replayed {
     pub bases: bald_layout_script_types::BlockBases,
 }
 impl Replayed {
-    /// What the pass's replays produced. `absorbed` is (linker-made section,
-    /// section holding it, offset there): a linker-made section described under
-    /// its own name sits at that offset in itself. Notes and `.eh_frame`'s
-    /// writers honor their pattern positions; slot-table writers require zero.
+    /// Absorbed tuples name (input, host, offset); self-named inputs use their own offset, notes/EH honor positions, slots require zero.
     pub fn collect(
         replay: Vec<ReplayOut>,
         outsecs: &[OutputSection],
@@ -848,8 +845,11 @@ impl PassInputs<'_> {
     #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
         assignment.provide
-            && (bald_script_early::default_provided(self.layout.early_defined, assignment.id)
-                || !self.layout.provided_symbols.contains(&assignment.id))
+            && !bald_script_early::provide_used(
+                self.layout.early_defined,
+                assignment.id,
+                self.layout.provided_symbols.contains(&assignment.id),
+            )
     }
     pub fn stripped_reference(
         &self,

@@ -425,3 +425,13 @@ pub fn default_provided(
         })
     })
 }
+
+/// Final default nodes suppress a PROVIDE; an earlier input can activate a
+/// before-default node independently of the merged declaration summary.
+pub fn provide_used(
+    facts: Option<&Vec<Defined>>,
+    assignment: bald_script_expr::AssignId,
+    selected: bool,
+) -> bool {
+    !default_provided(facts, assignment) && (selected || input_provided(facts, assignment))
+}

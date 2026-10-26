@@ -33,13 +33,36 @@ pub(super) fn record(
     else {
         return;
     };
+    let effective: FxHashSet<_> = script
+        .effective_assignments()
+        .filter(|a| a.provide && bound(&a.name))
+        .map(|a| a.id)
+        .collect();
+    let explicit: FxHashSet<_> = script
+        .effective_assignments()
+        .filter(|a| !a.provide && bound(&a.name))
+        .map(|a| a.name.as_bytes())
+        .collect();
     let mut opened = Vec::new();
     if let Some(order) = &args.elf.script.cli_script_order {
-        for opening in order
+        let mut openings: Vec<_> = order
             .gnu_defaults
             .iter()
             .filter(|opening| bound(&opening.name))
-        {
+            .collect();
+        openings.sort_unstable_by_key(|opening| opening.command);
+        let mut phases: FxHashMap<&[u8], DefaultPhase> = FxHashMap::default();
+        for opening in openings {
+            let next = phase(opening.phase);
+            if phases
+                .get(opening.name.as_slice())
+                .copied()
+                .unwrap_or(DefaultPhase::Before)
+                == next
+            {
+                continue;
+            }
+            phases.insert(opening.name.as_slice(), next);
             opened.push(Defined {
                 kind: FactKind::Default {
                     command: opening.command,
@@ -52,10 +75,9 @@ pub(super) fn record(
             });
         }
     }
-    for provider in positions
-        .iter()
-        .filter(|provider| bound(&provider.name) && provider.phase == ProvidePhase::AfterDefault)
-    {
+    for provider in positions.iter().filter(|provider| {
+        effective.contains(&provider.assignment) && provider.phase == ProvidePhase::AfterDefault
+    }) {
         let command = script.commands.iter().position(|command| match command {
             bald_script_sections::Command::Assign(assign) => assign.id == provider.assignment,
             bald_script_sections::Command::Output(output) => output.body.iter().any(|command| matches!(command, bald_script_sections::SecCommand::Assign(assign) if assign.id == provider.assignment)),
@@ -78,15 +100,11 @@ pub(super) fn record(
             .get_or_insert_with(|| Box::new(Vec::new()))
             .extend(opened);
     }
-    let effective: FxHashSet<_> = script
-        .effective_assignments()
-        .filter(|a| a.provide && bound(&a.name))
-        .map(|a| a.id)
-        .collect();
     let candidates = || {
         positions.iter().filter(|position| {
             position.phase == ProvidePhase::BeforeDefault
-                && effective.contains(&position.assignment)
+                && bound(&position.name)
+                && !explicit.contains(position.name.as_slice())
         })
     };
     let boundary = candidates()
@@ -119,10 +137,12 @@ pub(super) fn record(
             }
         }
     }
+    let mut activated = FxHashSet::default();
     for position in candidates() {
         if first
             .get(&position.name)
             .is_some_and(|&at| at < position.position)
+            && activated.insert(position.name.as_slice())
         {
             prepared
                 .early_defined
