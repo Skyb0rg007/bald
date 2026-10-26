@@ -583,7 +583,8 @@ fn try_persist(
             }
         },
         |note| {
-            memo.get_or_else(note, || {
+            let current = || time_now(source_path(read, &note.path), note.size) == Some(note.time);
+            memo.get_or_else(note, current, || {
                 if foreground && !note.racy && note.data.len() > FOREGROUND_HASH_LIMIT {
                     return UNKNOWN_CONTENT_HASH;
                 }
@@ -594,7 +595,7 @@ fn try_persist(
                     .filter(|&hash| hash != UNKNOWN_CONTENT_HASH)
                     .unwrap_or_else(|| probe_hash(note.data));
                 if note.stable
-                    || time_now(source_path(read, &note.path), note.size) == Some(note.time)
+                    || current()
                     || bald_input_cache_io::vanished(source_path(read, &note.path))
                 {
                     hash
