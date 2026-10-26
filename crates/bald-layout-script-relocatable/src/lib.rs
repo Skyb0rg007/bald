@@ -79,7 +79,7 @@ pub fn assign_reusing(
                 &linker_made,
                 outsecs,
                 sc,
-                (true, false),
+                (true, sc.lld),
             );
         }
         if plan.name_derived_note()
@@ -112,7 +112,7 @@ pub fn assign_reusing(
         FxHashSet::default()
     };
     let fed = fed_sections(outsecs, &bin.placements);
-    let keys = order_keys(sc, outsecs, &fed, false, &[]);
+    let keys = order_keys(sc, outsecs, &fed, sc.lld, &[]);
     let mut order: Vec<OutputSectionId> = (0..outsecs.len())
         .map(OutputSectionId::from_usize_unchecked)
         .collect();
@@ -174,7 +174,7 @@ pub fn assign_reusing(
                 headers_size: bald_layout_placement::ehdr_size(arch),
                 assign_addresses: true,
                 relocatable: true,
-                lld: false,
+                lld: sc.lld,
                 injected_tails: &[],
                 linker_made: &linker_made,
             },
