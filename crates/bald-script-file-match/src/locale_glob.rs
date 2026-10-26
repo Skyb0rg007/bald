@@ -1,9 +1,60 @@
 //! GNU filename globs follow a process locale snapshot without mutating it.
 #[cfg(unix)]
 struct Locale {
+    api: Api,
     handle: usize,
     dependency: String,
 }
+#[cfg(unix)]
+type NewLocale =
+    unsafe extern "C" fn(libc::c_int, *const libc::c_char, libc::locale_t) -> libc::locale_t;
+#[cfg(unix)]
+type UseLocale = unsafe extern "C" fn(libc::locale_t) -> libc::locale_t;
+#[cfg(unix)]
+type FnMatch =
+    unsafe extern "C" fn(*const libc::c_char, *const libc::c_char, libc::c_int) -> libc::c_int;
+
+#[cfg(unix)]
+struct Api {
+    new: NewLocale,
+    set: UseLocale,
+    matches: FnMatch,
+}
+
+#[cfg(all(unix, target_env = "gnu", not(target_feature = "crt-static")))]
+fn symbol(name: &std::ffi::CStr) -> *mut libc::c_void {
+    // POSIX permits a function pointer returned by dlsym to be called with
+    // that export's signature. Missing exports fail closed before evaluation.
+    let address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+    assert!(
+        !address.is_null(),
+        "required libc filename-locale export missing: {name:?}"
+    );
+    address
+}
+
+#[cfg(unix)]
+impl Api {
+    fn load() -> Self {
+        // Resolve only on actual locale use; eager imports add dynamic-loader
+        // work to every ordinary link. Static/non-GNU targets keep direct APIs.
+        #[cfg(all(target_env = "gnu", not(target_feature = "crt-static")))]
+        unsafe {
+            Self {
+                new: std::mem::transmute::<*mut libc::c_void, NewLocale>(symbol(c"newlocale")),
+                set: std::mem::transmute::<*mut libc::c_void, UseLocale>(symbol(c"uselocale")),
+                matches: std::mem::transmute::<*mut libc::c_void, FnMatch>(symbol(c"fnmatch")),
+            }
+        }
+        #[cfg(not(all(target_env = "gnu", not(target_feature = "crt-static"))))]
+        Self {
+            new: libc::newlocale,
+            set: libc::uselocale,
+            matches: libc::fnmatch,
+        }
+    }
+}
+
 #[cfg(unix)]
 static LOCALE: std::sync::OnceLock<Locale> = std::sync::OnceLock::new();
 
@@ -30,13 +81,14 @@ fn snapshot() -> &'static Locale {
         // SAFETY: locale objects are immutable process-owned snapshots.
         // uselocale changes only a worker's thread-local locale; none is freed
         // while another worker may still use it.
+        let api = Api::load();
         let mut locale =
-            unsafe { libc::newlocale(libc::LC_ALL_MASK, c"".as_ptr(), std::ptr::null_mut()) };
+            unsafe { (api.new)(libc::LC_ALL_MASK, c"".as_ptr(), std::ptr::null_mut()) };
         if locale.is_null() {
-            locale =
-                unsafe { libc::newlocale(libc::LC_ALL_MASK, c"C".as_ptr(), std::ptr::null_mut()) };
+            locale = unsafe { (api.new)(libc::LC_ALL_MASK, c"C".as_ptr(), std::ptr::null_mut()) };
         }
         Locale {
+            api,
             handle: locale as usize,
             dependency,
         }
@@ -59,8 +111,8 @@ pub fn matches(pattern: &[u8], name: &[u8]) -> Option<bool> {
     if pattern.contains(&0) || name.contains(&0) {
         return Some(false);
     }
-    let locale = snapshot().handle;
-    if locale == 0 {
+    let locale = snapshot();
+    if locale.handle == 0 {
         return None;
     }
     let mut pstack = [0; 512];
@@ -83,22 +135,31 @@ pub fn matches(pattern: &[u8], name: &[u8]) -> Option<bool> {
         nheap.push(0);
         &nheap
     };
-    struct Restore(libc::locale_t);
+    struct Restore(libc::locale_t, UseLocale);
     impl Drop for Restore {
         fn drop(&mut self) {
             unsafe {
-                libc::uselocale(self.0);
+                (self.1)(self.0);
             }
         }
     }
-    let previous = unsafe { libc::uselocale(locale as libc::locale_t) };
+    let previous = unsafe { (locale.api.set)(locale.handle as libc::locale_t) };
     if previous.is_null() {
         return None;
     }
-    let _restore = Restore(previous);
-    Some(unsafe { libc::fnmatch(p.as_ptr().cast(), n.as_ptr().cast(), 0) } == 0)
+    let _restore = Restore(previous, locale.api.set);
+    Some(unsafe { (locale.api.matches)(p.as_ptr().cast(), n.as_ptr().cast(), 0) } == 0)
 }
 #[cfg(not(unix))]
 pub fn matches(_pattern: &[u8], _name: &[u8]) -> Option<bool> {
     None
+}
+
+#[cfg(all(test, unix, target_env = "gnu", not(target_feature = "crt-static")))]
+mod tests {
+    #[test]
+    #[should_panic(expected = "required libc filename-locale export missing")]
+    fn missing_locale_export_fails_closed() {
+        super::symbol(c"bald_nonexistent_locale_export_test");
+    }
 }
