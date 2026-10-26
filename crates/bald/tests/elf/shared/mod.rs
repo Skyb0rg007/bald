@@ -12,7 +12,7 @@ use bald_test_support_dynamic::driver::{
     assert_success, compile_with, dynsym_defines, readelf_ok, run_with_library_path, with_bald,
 };
 use bald_test_support_dynamic::elf_dynamic::{
-    bald_shared_lib, clang_llvmgold_available, glob_first, interposition_outcome,
+    bald_shared_lib, clang_llvmgold_available, interposition_outcome,
 };
 use bald_test_support_elf::elf_fixtures::PLAIN;
 use std::{

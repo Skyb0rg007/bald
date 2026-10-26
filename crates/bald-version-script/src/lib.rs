@@ -735,18 +735,17 @@ impl Parser<'_> {
         if self.next() != Some(&Tok::LBrace) {
             return Err("expected '{' after extern language".into());
         }
-        let mut items = 0;
+        let start = self.pos;
         loop {
             match self.peek() {
                 Some(Tok::RBrace) => {
-                    if items == 0 && !self.lld {
+                    if self.pos == start && !self.lld {
                         return Err("empty extern version-script block".into());
                     }
                     self.pos += 1;
                     break;
                 }
                 Some(Tok::Word(word)) => {
-                    items += 1;
                     Self::push_pattern(node, current_global, cpp, self.word_pattern(word)?);
                     self.pos += 1;
                     if self.peek() != Some(&Tok::RBrace) {
@@ -754,7 +753,6 @@ impl Parser<'_> {
                     }
                 }
                 Some(Tok::Literal(word)) => {
-                    items += 1;
                     Self::push_pattern(node, current_global, cpp, Pattern::exact_bytes(word));
                     self.pos += 1;
                     if self.peek() != Some(&Tok::RBrace) {
@@ -788,10 +786,11 @@ impl Parser<'_> {
             _ => return Err("expected '{' in version script".into()),
         }
         let mut current_global = true;
-        let mut scope = bald_version_script_scope::Scope::default();
+        let mut scope = bald_version_script_scope::Scope::new(self.pos);
         loop {
             match self.peek() {
                 Some(Tok::RBrace) => {
+                    scope.finish(self.pos, self.lld)?;
                     self.pos += 1;
                     break;
                 }
@@ -804,12 +803,11 @@ impl Parser<'_> {
                                 "syntax error in dynamic list: scope labels are not allowed".into(),
                             );
                         }
-                        scope.label(w == "global", self.lld)?;
+                        scope.label(w == "global", self.pos, self.lld)?;
                         current_global = w == "global";
                         self.pos += 2; // word + colon
                         continue;
                     }
-                    scope.item();
                     if w == "extern" && self.toks.get(self.pos + 1) != Some(&Tok::Semi) {
                         self.extern_block(&mut node, current_global)?;
                         continue;
@@ -819,7 +817,6 @@ impl Parser<'_> {
                     self.semicolon()?;
                 }
                 Some(Tok::Literal(w)) => {
-                    scope.item();
                     let pattern = bald_version_script_quoted::pattern_bytes(w, self.lld)?;
                     Self::push_pattern(&mut node, current_global, false, pattern);
                     self.pos += 1;
@@ -828,7 +825,6 @@ impl Parser<'_> {
                 _ => return Err("unexpected token in version node body".into()),
             }
         }
-        scope.finish(self.lld)?;
         while !self.dynamic_list {
             match self.peek() {
                 Some(Tok::Word(w)) => node.parents.push(w.clone()),

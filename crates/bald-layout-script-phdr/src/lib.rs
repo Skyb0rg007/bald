@@ -145,6 +145,9 @@ pub fn phdr_members(
     Ok(members)
 }
 
+/// A LOAD declaration and its (file-order position, section index) members.
+pub type LoadGroup = (usize, Vec<(usize, usize)>);
+
 /// File-layout groups, retaining declaration identity even for duplicate names.
 /// GNU allocates a file range for every selected LOAD; the last range holds
 /// shared section bytes. LLD has only one selected LOAD per section.
@@ -152,7 +155,7 @@ pub fn load_groups(
     sc: &Sections,
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
-) -> Result<Vec<(usize, Vec<(usize, usize)>)>> {
+) -> Result<Vec<LoadGroup>> {
     let members = phdr_members(sc, outsecs, order)?;
     let mut position = vec![usize::MAX; outsecs.len()];
     for (at, section) in order.iter().enumerate() {

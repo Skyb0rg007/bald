@@ -19,14 +19,18 @@ def digest(path):
 
 def run(command, cache=True, timeout=120):
     command = list(map(str, command))
+    env = os.environ.copy()
+    if cache:
+        env.pop('BALD_CACHE', None)
+    else:
+        env['BALD_CACHE'] = '0'
     try:
-        result = subprocess.run(command, capture_output=True, timeout=timeout,
-                                env={**os.environ, 'BALD_CACHE': '1' if cache else '0'})
+        result = subprocess.run(command, capture_output=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return {'command': command, 'status': None, 'timeout_seconds': timeout}
     except OSError as error:
         return {'command': command, 'status': None, 'os_error': str(error), 'errno': error.errno}
-    return {'command': command, 'status': result.returncode,
+    return {'command': command, 'cache_mode': 'default-output' if cache else 'disabled', 'status': result.returncode,
             'stdout': result.stdout.decode(errors='replace'),
             'stderr': result.stderr.decode(errors='replace')}
 
@@ -104,8 +108,13 @@ def cases():
         (b'text PT_LOAD FLAGS(5); other PT_LOAD FLAGS(7);', b':text'),
         (b'text PT_LOAD FLAGS(5); other PT_LOAD FLAGS(7);', b':text :other'),
     ]:
-        result.append({'family': 'membership', 'label': declarations.decode() + tags.decode(),
-                       'declarations': declarations, 'tags': tags})
+        entry = {'family': 'membership', 'label': declarations.decode() + tags.decode(),
+                 'declarations': declarations, 'tags': tags}
+        if declarations.count(b'text PT_LOAD') == 2:
+            entry['edit_declarations'] = declarations + b' text PT_LOAD FLAGS(5);'
+        if b'other PT_LOAD' in declarations and tags == b':text':
+            entry['extra_on_edit'] = True
+        result.append(entry)
     for name in [b'text', b'text_\xff', b'text_\xfe', b'text_\xc3', 'text_é'.encode(), 'text_�'.encode()]:
         for quoted_decl, quoted_ref in [(False, False), (False, True), (True, False), (True, True)]:
             # Raw-byte evidence is for quoted GNU names, the backlog's contract.
@@ -118,16 +127,16 @@ def cases():
     for raw in [b'text_\xff', b'text_\xc3']:
         result.append({'family': 'decoy', 'label': raw.hex(),
                        'declarations': b'"' + raw + b'" PT_LOAD FLAGS(5); "text_\xef\xbf\xbd" PT_LOAD FLAGS(7);',
-                       'tags': b':"' + raw + b'"'})
+                       'tags': b':"' + raw + b'"', 'edit_tags': b':"text_\xef\xbf\xbd"'})
     result.append({'family': 'quoted-collision', 'label': 'unquoted-and-quoted',
                    'declarations': b'text PT_LOAD FLAGS(5); "text" PT_LOAD FLAGS(7);', 'tags': b':text'})
     return result
 
 
-def execute(linker, image, script, obj, bits):
+def execute(linker, image, script, obj, bits, cache=True):
     command = [linker, '-m', 'elf_x86_64' if bits == 64 else 'elf_i386',
                '--build-id=none', '-T', script, obj, '-o', image]
-    record = run(command)
+    record = run(command, cache=cache)
     record['output_exists'] = image.exists()
     if record['status'] == 0:
         try:
@@ -212,7 +221,14 @@ def main():
                                'family': case['family'], 'label': case['label'], 'included_hex': phdrs.hex(), 'states': []}
                         image = directory / 'candidate'
                         for state, vma in [('initial', 0x400000), ('edit', 0x600000), ('restored', 0x400000)]:
-                            layout = b'SECTIONS { .text ' + hex(vma).encode() + b' : { *(.text) } ' + case['tags'] + b' }\n'
+                            tags = case.get('edit_tags', case['tags']) if state == 'edit' else case['tags']
+                            declarations = case.get('edit_declarations', case['declarations']) if state == 'edit' else case['declarations']
+                            phdrs = b'PHDRS { ' + declarations + b' }\n'
+                            included.write_bytes(phdrs)
+                            directive = phdrs if route == 'direct' else b'INCLUDE "' + os.fsencode(included) + b'"\n'
+                            extra = (b'.extra ' + hex(vma + 0x1000).encode() + b' : { BYTE(31) } :other'
+                                     if state == 'edit' and case.get('extra_on_edit') else b'')
+                            layout = b'SECTIONS { .text ' + hex(vma).encode() + b' : { *(.text) } ' + tags + b' ' + extra + b' }\n'
                             text = prefix + (directive + layout if order == 'before' else layout + directive)
                             script.write_bytes(text)
                             reference = directory / 'reference'
@@ -226,12 +242,12 @@ def main():
                             if cache.exists():
                                 if cache.is_dir(): shutil.rmtree(cache)
                                 else: cache.unlink()
-                            fresh_record = execute(candidate_tool, fresh, script, obj, bits)
+                            fresh_record = execute(candidate_tool, fresh, script, obj, bits, cache=False)
                             fresh_matches = ((fresh_record['status'] == 0) == (candidate['status'] == 0) and
                                              fresh_record.get('sha256') == candidate.get('sha256') and
                                              fresh_record['output_exists'] == candidate['output_exists'])
                             matches = comparison(ref, candidate) and fresh_matches
-                            row['states'].append({'state': state, 'script_hex': text.hex(), 'reference': ref,
+                            row['states'].append({'state': state, 'script_hex': text.hex(), 'included_hex': phdrs.hex(), 'reference': ref,
                                                   'candidate': candidate, 'fresh': fresh_record,
                                                   'retained_cache_exists': Path(str(image) + '.bald-cache').exists(),
                                                   'fresh_matches': fresh_matches, 'matches': matches})
