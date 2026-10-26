@@ -135,16 +135,54 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
         )
         .unwrap();
         assert_eq!(
-            owner(&[], &resolution, &[], &outsecs, 0, ids[0]),
+            owner(
+                &[],
+                &resolution,
+                &[],
+                &outsecs,
+                0,
+                BoundPolicy::Final,
+                ids[0]
+            ),
             Some(OutputSectionId::from_u32(1))
         );
-        assert_eq!(owner(&[], &resolution, &[], &outsecs, 0, ids[1]), None);
         assert_eq!(
-            owner(&[], &resolution, &[], &outsecs, 0, ids[2]),
+            owner(
+                &[],
+                &resolution,
+                &[],
+                &outsecs,
+                0,
+                BoundPolicy::Final,
+                ids[1]
+            ),
+            None
+        );
+        assert_eq!(
+            owner(
+                &[],
+                &resolution,
+                &[],
+                &outsecs,
+                0,
+                BoundPolicy::Final,
+                ids[2]
+            ),
             (!lld).then_some(OutputSectionId::from_u32(1))
         );
         // Explicit ABSOLUTE also overrides a same-spelled synthetic bound.
-        assert_eq!(owner(&[], &resolution, &[], &outsecs, 0, ids[3]), None);
+        assert_eq!(
+            owner(
+                &[],
+                &resolution,
+                &[],
+                &outsecs,
+                0,
+                BoundPolicy::Final,
+                ids[3]
+            ),
+            None
+        );
     }
 }
 
@@ -179,9 +217,41 @@ fn allocated_common_and_linker_bounds_have_explicit_owners() {
         },
     )
     .unwrap();
+    assert_eq!(
+        owner(
+            &[],
+            &resolution,
+            &[],
+            &outsecs,
+            0,
+            BoundPolicy::Deferred,
+            GlobalId::from_u32(0)
+        ),
+        Some(OutputSectionId::from_u32(0))
+    );
+    assert_eq!(
+        owner(
+            &[],
+            &resolution,
+            &[],
+            &outsecs,
+            0,
+            BoundPolicy::Deferred,
+            GlobalId::from_u32(1)
+        ),
+        None
+    );
     for id in [0, 1] {
         assert_eq!(
-            owner(&[], &resolution, &[], &outsecs, 0, GlobalId::from_u32(id)),
+            owner(
+                &[],
+                &resolution,
+                &[],
+                &outsecs,
+                0,
+                BoundPolicy::Final,
+                GlobalId::from_u32(id)
+            ),
             Some(OutputSectionId::from_u32(0))
         );
     }
@@ -253,7 +323,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
     for (index, id) in ids.into_iter().enumerate() {
         let expected = matches!(index, 3 | 5 | 8).then_some(OutputSectionId::from_u32(0));
         assert_eq!(
-            owner(&[], &resolution, &[], &outputs, 0, id),
+            owner(&[], &resolution, &[], &outputs, 0, BoundPolicy::Final, id),
             expected,
             "{}",
             String::from_utf8_lossy(names[index])

@@ -476,7 +476,15 @@ fn check_cross_references<'link>(
     if rules.is_empty() {
         return Ok(());
     }
-    bald_elf_cross_refs::check(files, resolution, placements, outsecs, base, rules)
+    bald_elf_cross_refs::check(
+        files,
+        resolution,
+        placements,
+        outsecs,
+        base,
+        rules,
+        bald_elf_cross_refs::BoundPolicy::Final,
+    )
 }
 
 fn write_map(

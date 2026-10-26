@@ -6,6 +6,12 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_resolve_types::{Definition, Resolution, SCRIPT_ABSOLUTE};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BoundPolicy {
+    Final,
+    Deferred,
+}
+
 fn mapped_global(globals: &[GlobalId], first: usize, symbol: usize) -> Option<GlobalId> {
     symbol
         .checked_sub(first)
@@ -26,6 +32,7 @@ pub fn check<'link>(
     outsecs: &[OutputSection],
     base: u64,
     groups: &[(bool, Vec<Vec<u8>>)],
+    bounds: BoundPolicy,
 ) -> Result<()> {
     let outsec_name = |id: OutputSectionId| outsecs[id.index()].name.as_ref();
     for (to_only, sections) in groups {
@@ -60,7 +67,9 @@ pub fn check<'link>(
                                     placements[reference.file.index()].get(section.index())
                                 })
                                 .and_then(|placement| placement.out_sec.output_section()),
-                            _ => owner(files, resolution, placements, outsecs, base, global),
+                            _ => {
+                                owner(files, resolution, placements, outsecs, base, bounds, global)
+                            }
                         },
                         None => obj
                             .sym_real_section(si)
@@ -101,6 +110,7 @@ fn owner(
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
     base: u64,
+    bounds: BoundPolicy,
     mut global: GlobalId,
 ) -> Option<OutputSectionId> {
     for _ in 0..=resolution.linker_aliases.len() {
@@ -126,7 +136,7 @@ fn owner(
             global = resolution.lookup_idx(target)?;
             continue;
         }
-        if !matches!(symbol.def, Definition::LinkerDefined) {
+        if !matches!(symbol.def, Definition::LinkerDefined) || bounds == BoundPolicy::Deferred {
             return None;
         }
         return bald_layout_script_bounds::bound(symbol.name, outsecs, base)
@@ -254,6 +264,7 @@ pub fn partial<'link>(
         &bin.outsecs.secs,
         0,
         policy.groups,
+        BoundPolicy::Deferred,
     )
 }
 
