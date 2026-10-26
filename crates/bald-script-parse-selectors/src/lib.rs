@@ -47,7 +47,9 @@ pub fn exclusions(p: &mut Parser<'_>) -> Result<Vec<FilePattern>> {
             return Ok(exclude);
         }
         if !p.eat(",") {
-            exclude.push(FilePattern::parse_bytes(&p.wild_bytes()?));
+            let quoted = p.peek() == Some(b'"');
+            let bytes = p.wild_bytes()?;
+            exclude.push(FilePattern::parse_exclusion(&bytes, p.st.lld, quoted)?);
         }
     }
 }

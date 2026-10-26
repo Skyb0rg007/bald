@@ -1,0 +1,69 @@
+//! LLD filename matchers retain quoted literals and full archive:member names.
+use bald_input_origin::Source;
+use bald_symbol_pattern::Pattern;
+
+#[derive(Clone, Debug)]
+pub struct LldPattern {
+    pattern: Pattern,
+    kind: u8,
+}
+
+impl LldPattern {
+    pub fn new(mut bytes: &[u8], quoted: bool, selector: bool) -> Result<Self, &'static str> {
+        let mut kind = 0;
+        if !quoted && selector {
+            if let Some(prefix) = bytes.strip_suffix(b":") {
+                bytes = prefix;
+                kind = 1;
+            } else if let Some(suffix) = bytes.strip_prefix(b":") {
+                bytes = suffix;
+                kind = 2;
+            }
+        }
+        let pattern = if quoted {
+            Pattern::exact_bytes(bytes)
+        } else {
+            Pattern::parse_bytes(bytes, true)?
+        };
+        Ok(Self { pattern, kind })
+    }
+    pub fn named(&self) -> Option<&[u8]> {
+        (self.kind == 0)
+            .then(|| self.pattern.exact_name())
+            .flatten()
+    }
+    pub fn matches(&self, source: Source<'_>) -> bool {
+        let (archive, member) = source.origin.file_names(source.name);
+        if self.kind == 1 {
+            return member.is_some()
+                && self.pattern.matches(&bald_input_file_name::decode(archive));
+        }
+        if self.kind == 2 && member.is_some() {
+            return false;
+        }
+        let archive = bald_input_file_name::decode(archive);
+        let Some(member) = member else {
+            return self.pattern.matches(&archive);
+        };
+        let member = bald_input_file_name::decode(member);
+        if let Some(exact) = self.pattern.exact_name() {
+            return exact.len() == archive.len() + member.len() + 1
+                && exact.starts_with(&archive)
+                && exact[archive.len()] == b':'
+                && exact[archive.len() + 1..] == *member;
+        }
+        let size = archive.len() + member.len() + 1;
+        let mut stack = [0; 1024];
+        let mut heap;
+        let joined = if size <= stack.len() {
+            &mut stack[..size]
+        } else {
+            heap = vec![0; size];
+            &mut heap
+        };
+        joined[..archive.len()].copy_from_slice(&archive);
+        joined[archive.len()] = b':';
+        joined[archive.len() + 1..].copy_from_slice(&member);
+        self.pattern.matches(joined)
+    }
+}

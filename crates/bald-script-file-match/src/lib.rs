@@ -1,11 +1,15 @@
 //! Compiled input-file selectors, including GNU archive:member qualifications.
 
+pub mod lld;
+mod locale_glob;
+
 use bald_input_origin::Source;
 use bald_symbol_pattern::{Pattern, character_class_len};
 
 #[derive(Clone, Debug)]
 pub enum FilePattern {
     Name(Pattern),
+    Lld(Box<lld::LldPattern>),
     Archive(Box<(Pattern, Pattern)>),
     Scoped(Box<(FilePattern, ScopedExclusions)>),
 }
@@ -28,12 +32,36 @@ impl FilePattern {
         }
     }
 
+    pub fn parse_bytes_for(bytes: &[u8], lld: bool, quoted: bool) -> Result<Self, &'static str> {
+        if !lld {
+            return Ok(Self::parse_bytes(bytes));
+        }
+        if !quoted && bytes == b"*" {
+            return Ok(Self::Name(Pattern::Any));
+        }
+        Ok(Self::Lld(Box::new(lld::LldPattern::new(
+            bytes, quoted, true,
+        )?)))
+    }
+    pub fn parse_exclusion(bytes: &[u8], lld: bool, quoted: bool) -> Result<Self, &'static str> {
+        if !lld {
+            return Ok(Self::parse_bytes(bytes));
+        }
+        if !quoted && bytes == b"*" {
+            return Ok(Self::Name(Pattern::Any));
+        }
+        Ok(Self::Lld(Box::new(lld::LldPattern::new(
+            bytes, quoted, false,
+        )?)))
+    }
+
     pub fn named_identity(&self) -> Option<std::borrow::Cow<'_, str>> {
         match self {
             Self::Name(Pattern::Exact(name)) if !name.starts_with('\0') => {
                 Some(name.as_str().into())
             }
             Self::Name(pattern) => pattern.exact_name().map(bald_input_file_name::encode),
+            Self::Lld(pattern) => pattern.named().map(bald_input_file_name::encode),
             Self::Scoped(scoped) => scoped.0.named_identity(),
             _ => None,
         }
@@ -98,6 +126,7 @@ impl FilePattern {
                 matches_name(pattern, archive)
                     || member.is_some_and(|member| matches_name(pattern, member))
             }
+            Self::Lld(pattern) => pattern.matches(file),
             Self::Scoped(_) => unreachable!(),
             // GNU: an empty member half takes every member, and an empty
             // archive half (`:file`) a file in no archive.
@@ -174,10 +203,24 @@ fn is_empty(pattern: &Pattern) -> bool {
 
 #[inline]
 fn matches_name(pattern: &Pattern, name: &str) -> bool {
-    pattern.matches(&bald_input_file_name::decode(name))
+    let name = bald_input_file_name::decode(name);
+    let locale = match pattern {
+        Pattern::Raw(raw) => !raw.exact,
+        Pattern::Glob(text) => !name.is_ascii() || text.as_bytes().contains(&b'['),
+        _ => false,
+    };
+    if locale && let Some(result) = locale_glob::matches(&pattern.expression_bytes(), &name) {
+        return result;
+    }
+    pattern.matches(&name)
 }
 
 const _: () = assert!(std::mem::size_of::<FilePattern>() == std::mem::size_of::<Pattern>());
+
+/// A dependency only after GNU filename matching actually used a locale.
+pub fn observed_locale_dependency() -> Option<String> {
+    locale_glob::observed_dependency()
+}
 
 #[cfg(test)]
 mod tests {
@@ -294,5 +337,76 @@ mod native_tests {
         assert!(pattern.named_identity().is_none());
         let name = bald_input_file_name::encode(b"a\xff?.o");
         assert!(pattern.matches(name.as_ref().into()));
+    }
+}
+
+#[cfg(test)]
+mod frontend_tests {
+    use super::FilePattern;
+    use bald_input_origin::Origin;
+    #[test]
+    fn lld_quotes_are_literals_and_archive_names_are_joined() {
+        let source = Origin::default()
+            .with_archive_name_len(5)
+            .source("lib.a(member.o)");
+        assert!(
+            !FilePattern::parse_bytes_for(b"member.o", true, false)
+                .unwrap()
+                .matches(source)
+        );
+        assert!(
+            FilePattern::parse_bytes_for(b"lib.a:member.o", true, false)
+                .unwrap()
+                .matches(source)
+        );
+        assert!(
+            FilePattern::parse_bytes_for(b"lib.a:", true, false)
+                .unwrap()
+                .matches(source)
+        );
+        assert!(
+            !FilePattern::parse_bytes_for(b"lib.a:", true, true)
+                .unwrap()
+                .matches(source)
+        );
+        assert!(
+            !FilePattern::parse_exclusion(b"lib.a:", true, false)
+                .unwrap()
+                .matches(source)
+        );
+        assert!(
+            !FilePattern::parse_bytes_for(b"a*.o", true, true)
+                .unwrap()
+                .matches("abc.o".into())
+        );
+        assert!(
+            FilePattern::parse_bytes_for(b"a*.o", true, false)
+                .unwrap()
+                .matches("abc.o".into())
+        );
+        assert!(
+            FilePattern::parse_bytes_for(b"a:b.o", true, true)
+                .unwrap()
+                .matches("a:b.o".into())
+        );
+    }
+    #[test]
+    fn gnu_question_mark_uses_the_environment_character_locale() {
+        // The independent Linux oracle runs in C.UTF-8. Locale initialization
+        // stays thread-local; the production process locale is never mutated.
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+            .into_iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .find(|value| !value.is_empty())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if matches!(locale.as_str(), "c.utf-8" | "c.utf8") {
+            assert!(FilePattern::parse("a?.o").matches("a\u{fffd}.o".into()));
+        }
+        assert!(
+            !FilePattern::parse_bytes_for(b"a?.o", true, false)
+                .unwrap()
+                .matches("a\u{fffd}.o".into())
+        );
     }
 }

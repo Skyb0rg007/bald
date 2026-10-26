@@ -51,7 +51,7 @@ impl NativeBackend for Backend {
             common: &args.common,
             elf: &args.elf,
         };
-        bald_elf_driver::link(
+        let result = bald_elf_driver::link(
             input_context,
             diagnostics,
             output_transaction,
@@ -59,6 +59,16 @@ impl NativeBackend for Backend {
             timer,
             execution,
             cache_commit,
-        )
+        );
+        let cache = input_context.cache_recorder();
+        if result.is_ok()
+            && !args.elf.linking.ld_lld
+            && cache.is_enabled()
+            && !bald_input_cache_state::fast_relink_committed(cache.read())
+            && let Some(dependency) = bald_script_file_match::observed_locale_dependency()
+        {
+            bald_input_cache_state::note_miss(cache, std::path::Path::new(&dependency));
+        }
+        result
     }
 }

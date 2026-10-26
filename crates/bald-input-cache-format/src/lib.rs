@@ -800,9 +800,8 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
     let identity = file_identity(&file, &metadata)?;
     let data: &[u8] = &mmap;
     let header = CacheHeader::decode(data)?;
-    // Install the cache's NH keys before any name is hashed; if keys were
-    // somehow fixed already (they cannot be at init time), the cached
-    // confirm values would be for the wrong keys — drop the cache.
+    // Cached confirm hashes require these NH keys. Reject a cache if a
+    // different key was already installed before reading its tables.
     let keys = CacheHeader::decode_name_hash_keys(data)?;
     if !storage.name_hash().install(&keys) {
         return None;
@@ -820,14 +819,15 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
     } else {
         &[]
     };
-    // Damaged notes would prove a link against fewer inputs than it read:
-    // without them nothing null-links or patches.
+    // Unsealed notes cannot prove output reuse.
     let notes = if rd_u32(data, HEADER_NOTES_CHECK)? == blob_check(notes) {
         notes
     } else {
         &[]
     };
-    // An aligned, in-bounds region of the cache, or None to reject it.
+    if !bald_input_cache_notes::environment::valid_notes(notes) {
+        return None;
+    }
     let span = |offset: usize, len: usize, align: usize| -> Option<&'link [u8]> {
         if !offset.is_multiple_of(align) {
             return None;

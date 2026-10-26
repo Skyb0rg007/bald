@@ -1483,10 +1483,12 @@ dependencies = [
  "bald-driver-reports",
  "bald-elf-driver",
  "bald-error",
+ "bald-input-cache-state",
  "bald-input-format",
  "bald-native-runtime",
  "bald-native-types",
  "bald-script-decls",
+ "bald-script-file-match",
 ]
 
 [[package]]
@@ -2592,6 +2594,7 @@ dependencies = [
  "bald-binary-read",
  "bald-binary-write",
  "bald-input-cache-check",
+ "bald-input-cache-notes",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
@@ -11745,9 +11748,11 @@ dependencies = [
 name = "bald-script-file-match"
 version = "1.0.0"
 dependencies = [
+ "bald-input-cache-notes",
  "bald-input-file-name",
  "bald-input-origin",
  "bald-symbol-pattern",
+ "libc",
 ]
 
 [[package]]

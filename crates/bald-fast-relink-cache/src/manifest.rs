@@ -50,6 +50,9 @@ pub(crate) fn decode<'arg: 'link, 'link>(
     let mut warnings = Vec::new();
     for _ in 0..counts.misses {
         let path = cursor.next_path()?.path;
+        if bald_input_cache_notes::environment::is_probe(path) {
+            continue;
+        }
         match bald_input_cache_notes::replayed_warning(path) {
             Some(warning) => warnings.push(warning),
             None => misses.push(disk_path(root, path)),

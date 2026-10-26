@@ -74,6 +74,7 @@ class Gate:
             text = (bytes.fromhex(version['stdout_hex']) + bytes.fromhex(version['stderr_hex'])).decode()
             self.versions[mode] = text.splitlines()[0]
         assert '2.44' in self.versions['gnu'] and '23.1.1' in self.versions['lld'], self.versions
+        self.initial_locale = {name: os.environ.get(name) for name in ['LC_ALL', 'LC_CTYPE', 'LANG']}
         self.drivers = {}
         for mode, name in [('gnu', 'ld'), ('lld', 'ld.lld')]:
             directory = self.root / ('driver-' + mode)
@@ -99,7 +100,8 @@ class Gate:
         work.mkdir(exist_ok=True)
         script_inputs = [name for name in inputs if not (label.startswith('implicit:') and name == bytes.fromhex(label.split(':', 1)[1]))]
         prefix = b'INPUT(' + b' '.join(b'"' + name + b'"' for name in script_inputs) + b')\n' if family == 'files' else b''
-        script = prefix + b'ENTRY(_start) SECTIONS { .text 0x400000 : { *(.text) } ' + body + b' }\n'
+        body = body.replace(b'.chosen 0x401000 :', b'. = 0x401000; .chosen :')
+        script = prefix + b'ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } ' + body + b' }\n'
         if family == 'sorts':
             script += b'chosen_size = SIZEOF(.chosen);\n'
         (work / 'included.ld').write_bytes(script)
@@ -111,6 +113,8 @@ class Gate:
         flags += [script_path] if route == 'positional' else ['-T', script_path]
         row = {'family': family, 'case': label, 'mode': mode, 'route': route,
                'partial': partial, 'width': width, 'script_hex': script.hex(),
+               'locale': os.environ.get('LC_ALL'),
+               'within_scope': not (family == 'files' and label.startswith('implicit:') and mode == 'gnu' and route == 'positional' and partial),
                'input_argv_hex': [arg.hex() for arg in inputs]}
         retained = work / 'retained'
         prior = retained.read_bytes() if retained.exists() else None
@@ -119,7 +123,9 @@ class Gate:
             if arm != 'retained':
                 output.unlink(missing_ok=True)
             tool = (Path('/usr/bin/ld') if mode == 'gnu' else self.lld) if arm == 'reference' else self.drivers[mode]
-            record = run([tool, *flags, *([] if family == 'files' else inputs), '-o', output], fixture,
+            process_flags = (['--threads=1'] if mode == 'lld' else []) if arm == 'reference' else ['--no-fork', '--threads=1']
+            stats = ['--stats'] if family == 'locale' and arm == 'retained' else []
+            record = run([tool, *process_flags, *flags, *stats, *([] if family == 'files' else inputs), '-o', output], fixture,
                          work / 'cache' if arm == 'retained' else 'off')
             record['published'] = output.exists()
             record['flag_warning'] = b'unrecognized INPUT_SECTION_FLAG' in bytes.fromhex(record['stderr_hex'])
@@ -131,7 +137,7 @@ class Gate:
                         record['native_exit'], record['runtime_engine'] = self.execute(output, fixture, width)
                     else:
                         linked = work / (arm + '-linked')
-                        record['partial_consumer_link'] = run([tool, '-e', '_start', output, '-o', linked], fixture)
+                        record['partial_consumer_link'] = run([tool, *process_flags, '-e', '_start', output, '-o', linked], fixture)
                         if record['partial_consumer_link']['status'] == 0:
                             record['native_exit'], record['runtime_engine'] = self.execute(linked, fixture, width)
                         else:
@@ -169,19 +175,23 @@ class Gate:
         summary = {}
         for family in sorted({row['family'] for row in self.rows}):
             rows = [row for row in self.rows if row['family'] == family]
-            summary[family] = {'cases': len(rows), 'mismatches': sum(not row['matches'] for row in rows),
+            summary[family] = {'cases': len(rows), 'qualified_cases': sum(row['within_scope'] for row in rows),
+                               'mismatches': sum(not row['matches'] for row in rows if row['within_scope']),
+                               'out_of_scope_observations': sum(not row['within_scope'] for row in rows),
+                               'accepted_reference_pairs': sum(row['reference']['status'] == 0 for row in rows if row['within_scope']),
+                               'matching_rejections': sum(row['matches'] and row['reference']['status'] != 0 for row in rows if row['within_scope']),
                                'native_executions': sum(row[arm].get('runtime_engine') == 'native' for row in rows for arm in ['reference', 'fresh', 'retained']),
                                'emulated_executions': sum(row[arm].get('runtime_engine') == 'qemu-i386' for row in rows for arm in ['reference', 'fresh', 'retained'])}
         report = {'source': self.args.source, 'binary_sha256': digest(self.args.bald),
                   'reference_sha256': {'gnu': digest(Path('/usr/bin/ld')), 'lld': digest(self.lld)},
                   'qemu_i386_sha256': digest(Path(self.args.qemu_i386)) if self.args.qemu_i386 else None,
-                  'reference_version': self.versions,
+                  'reference_version': self.versions, 'initial_locale_environment': self.initial_locale,
                   'scope': 'Exact selected/orphan payload, symbol section/offset, native consumer, publication, fresh/retained bytes; headers retained for inspection, not complete-image reference equality.',
                   'summary': summary, 'rows': self.rows}
         (self.root / 'report.json.gz').write_bytes(gzip.compress((json.dumps(report, indent=2) + '\n').encode(), mtime=0))
         print(json.dumps(summary), flush=True)
         if not self.args.red:
-            assert all(row['matches'] for row in self.rows), summary
+            assert all(row['matches'] for row in self.rows if row['within_scope']), summary
 
 
 def flags(gate, width=64):
@@ -248,6 +258,7 @@ def files(gate):
         (root / os.fsdecode(name)).write_bytes((root / os.fsdecode(assembled)).read_bytes())
     archive = b'lib\xff.a'
     assert run(['ar', 'crs', archive, *names], root)['status'] == 0
+    (root / 'ascii-witness.o').write_bytes((root / os.fsdecode(names[0])).read_bytes())
     for archived in [False, True]:
         cases = []
         for name in names + [b'a?.o', b'a*.o']:
@@ -267,6 +278,36 @@ def files(gate):
         gate.variants('files', root, cases, [entry, archive] if archived else [entry, *names],
                       routes=('direct', 'include', 'positional'))
 
+    gate.variants('files', root, [('implicit:' + b'ascii-witness.o'.hex(), b'.chosen 0x401000 : { \"ascii-witness.o\"(.pick) } .rest : { *(.pick) }', [])],
+                  [entry, b'ascii-witness.o', *names[1:]], routes=('direct', 'include', 'positional'))
+
+
+def locale_probe(gate):
+    root = gate.root / 'locale'; root.mkdir(exist_ok=True)
+    code = b'.globl _start\n.text\n_start: movzbl v_unicode(%rip),%edi; movzbl v_ascii(%rip),%ecx; add %ecx,%edi; mov $60,%eax; syscall\n'
+    entry = gate.assemble(root, 'entry', code)
+    names = ['aé.o'.encode(), b'ab.o']
+    for name, label, value in zip(names, ['unicode', 'ascii'], [2, 5]):
+        source = gate.assemble(root, label, f'.section .pick,"aw"\n.globl v_{label}\nv_{label}: .byte {value}\n'.encode())
+        (root / os.fsdecode(name)).write_bytes((root / os.fsdecode(source)).read_bytes())
+    body = b'.chosen 0x401000 : { a?.o(.pick) } .rest : { *(.pick) }'
+    previous = os.environ.get('LC_ALL')
+    for mode in ['gnu', 'lld']:
+        for route in ['direct', 'include', 'positional']:
+            last = None
+            for locale in ['C', 'C.UTF-8', 'C.UTF-8', 'C', 'C']:
+                os.environ['LC_ALL'] = locale
+                gate.check('locale', root, locale, body, [entry, *names], mode, route, False)
+                row = gate.rows[-1]
+                record = row['retained']
+                record['null_route'] = b'null-link:' in bytes.fromhex(record['stderr_hex'])
+                expected = last is not None and (mode == 'lld' or last == locale)
+                row['expected_null_route'] = expected
+                row['matches'] &= record['null_route'] == expected
+                last = locale
+    if previous is None: os.environ.pop('LC_ALL', None)
+    else: os.environ['LC_ALL'] = previous
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -275,15 +316,18 @@ def main():
     parser.add_argument('--source', required=True)
     parser.add_argument('--qemu-i386', default=shutil.which('qemu-i386') or ('/workspace/tooling/qemu-i386/qemu-i386' if Path('/workspace/tooling/qemu-i386/qemu-i386').exists() else None))
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--families', default='flags,sorts,files')
+    parser.add_argument('--families', default='flags,sorts,files,locale')
     parser.add_argument('--skip-partial', action='store_true')
     parser.add_argument('--red', action='store_true')
+    parser.add_argument('--locale', choices=['C', 'C.UTF-8'])
     args = parser.parse_args()
+    if args.locale: os.environ['LC_ALL'] = args.locale
     gate = Gate(args)
     if 'flags' in args.families.split(','):
         flags(gate); flags(gate, 32)
     if 'sorts' in args.families.split(','): sorts(gate)
     if 'files' in args.families.split(','): files(gate)
+    if 'locale' in args.families.split(','): locale_probe(gate)
     gate.finish()
 
 

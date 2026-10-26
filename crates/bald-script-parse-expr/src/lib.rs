@@ -222,7 +222,7 @@ impl<'a> ExprParser for Parser<'a> {
             let mut quoted = self.peek() == Some(b'"');
             let mut bytes = self.wild_bytes()?;
             let mut w = std::str::from_utf8(&bytes).unwrap_or("");
-            while !quoted && matches!(w, "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
+            while !quoted && (w == "INPUT_SECTION_FLAGS" || (!self.st.lld && w == "EXCLUDE_FILE")) {
                 if w == "EXCLUDE_FILE" {
                     let exclude = self.input_exclusions()?;
                     spec.exclude.extend(exclude);
@@ -260,7 +260,7 @@ impl<'a> ExprParser for Parser<'a> {
                 spec.file_sort = bald_script_sort_policy::file(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
             } else {
-                spec.file = FilePattern::parse_bytes(&bytes);
+                spec.file = FilePattern::parse_bytes_for(&bytes, self.st.lld, quoted)?;
             }
         }
         if !self.eat("(") {
