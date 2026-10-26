@@ -9,11 +9,19 @@ struct Scalars {
     loader: YamlLoader,
     documents: usize,
     aliases: bool,
+    verbatim_tags: bool,
 }
 
 impl MarkedEventReceiver for Scalars {
     #[inline(always)]
     fn on_event(&mut self, mut event: Event, mark: Marker) {
+        let tag = match &event {
+            Event::Scalar(_, _, _, tag)
+            | Event::SequenceStart(_, tag)
+            | Event::MappingStart(_, tag) => tag.as_ref(),
+            _ => None,
+        };
+        self.verbatim_tags |= tag.is_some_and(|tag| tag.handle.is_empty() && tag.suffix != "!");
         match &mut event {
             Event::Scalar(_, style, _, _) if *style == TScalarStyle::Plain => {
                 *style = TScalarStyle::DoubleQuoted;
@@ -28,9 +36,33 @@ impl MarkedEventReceiver for Scalars {
 
 pub(super) fn load(text: &str) -> Result<YamlLoader> {
     let mut receiver = Scalars::default();
-    Parser::new(text.chars())
-        .load(&mut receiver, false)
-        .context("Invalid vfs overlay YAML")?;
+    // Iterate parser events: Parser::load recursively traverses containers.
+    let mut parser = Parser::new(text.chars());
+    let mut depth = 0usize;
+    loop {
+        let (event, mark) = parser.next_token().context("Invalid vfs overlay YAML")?;
+        match &event {
+            Event::SequenceStart(..) | Event::MappingStart(..) => {
+                depth += 1;
+                ensure!(
+                    depth <= 1024,
+                    "Invalid vfs overlay: YAML nesting exceeds 1024 containers"
+                );
+            }
+            Event::SequenceEnd | Event::MappingEnd => depth -= 1,
+            Event::StreamEnd => break,
+            _ => {}
+        }
+        let document_end = event == Event::DocumentEnd;
+        receiver.on_event(event, mark);
+        if document_end {
+            break;
+        }
+    }
+    ensure!(
+        !receiver.verbatim_tags,
+        "Invalid vfs overlay: verbatim YAML tags are unsupported"
+    );
     ensure!(
         !receiver.aliases,
         "Invalid vfs overlay: aliases are unsupported"

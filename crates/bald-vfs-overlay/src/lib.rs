@@ -238,8 +238,8 @@ impl Overlay {
         directories: &mut Vec<(usize, PathBuf)>,
     ) -> Result<()> {
         ensure!(
-            depth < 128,
-            "Invalid vfs overlay: directory nesting too deep"
+            depth < 512,
+            "Invalid vfs overlay: directory nesting exceeds 511 wrappers"
         );
         let kind = string(entry, "type")?;
         let allowed: &[&str] = match kind {
