@@ -17,6 +17,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// What the script assigned: each symbol's address, and the section ld
 /// gives it.
 pub struct Symbols {
+    pub warnings: Vec<String>,
     pub values: FxHashMap<Vec<u8>, u64>,
     pub sections: FxHashMap<Vec<u8>, SymbolSection>,
     pub note_offsets: Vec<(OutputSectionId, u64, u64)>,
@@ -201,7 +202,7 @@ pub fn assign_reusing(
                 )
                 .into_anyhow());
             }
-            bald_layout_script_phdr::validate_relocatable_flags(
+            let warnings = bald_layout_script_phdr::validate_relocatable_flags(
                 sc,
                 outsecs,
                 ScriptSymbols {
@@ -235,12 +236,14 @@ pub fn assign_reusing(
                 bin.script_aux.set_order(Vec::new());
             }
             return Ok(Symbols {
+                warnings,
                 values,
                 sections: pass.symbol_sections,
                 note_offsets: pass.replayed.bases.linker_contents,
             });
         }
         previous = Some(Symbols {
+            warnings: Vec::new(),
             values: pass.symbols,
             sections: pass.symbol_sections,
             note_offsets: Vec::new(),

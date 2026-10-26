@@ -440,6 +440,11 @@ pub fn finish_link_expanded<'link>(
             )?),
             None => None,
         };
+        if let Some(symbols) = &script_symbols {
+            for message in &symbols.warnings {
+                diagnostics.warn(format_args!("{message}"));
+            }
+        }
         bald_elf_partial_policy::cross_references(
             &files,
             &mut resolution,

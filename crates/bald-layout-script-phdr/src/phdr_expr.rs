@@ -1,22 +1,24 @@
 //! PHDR options are evaluated in frontend-specific phases, not at segment VMA.
 use bald_script_expr::{Env, Expr, SectionRef};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 pub(super) fn evaluate(
     expression: &Expr,
     layout: &dyn Env,
     flags: bool,
     elf_header_size: u64,
+    warnings: Option<&RefCell<Vec<String>>>,
 ) -> bald_error::Result<u64> {
-    evaluate_for(expression, layout, flags, elf_header_size, false)
+    evaluate_for(expression, layout, flags, elf_header_size, false, warnings)
 }
 
 pub(super) fn evaluate_partial_flags(
     expression: &Expr,
     layout: &dyn Env,
     elf_header_size: u64,
+    warnings: Option<&RefCell<Vec<String>>>,
 ) -> bald_error::Result<u64> {
-    evaluate_for(expression, layout, true, elf_header_size, true)
+    evaluate_for(expression, layout, true, elf_header_size, true, warnings)
 }
 
 fn evaluate_for(
@@ -25,10 +27,12 @@ fn evaluate_for(
     flags: bool,
     elf_header_size: u64,
     partial: bool,
+    warnings: Option<&RefCell<Vec<String>>>,
 ) -> bald_error::Result<u64> {
     let phase = Phase {
         layout,
         partial,
+        warnings,
         flags,
         elf_header_size,
         unresolved: Cell::new(false),
@@ -59,6 +63,7 @@ struct Phase<'a> {
     layout: &'a dyn Env,
     flags: bool,
     partial: bool,
+    warnings: Option<&'a RefCell<Vec<String>>>,
     elf_header_size: u64,
     unresolved: Cell<bool>,
     dot_used: Cell<bool>,
@@ -123,10 +128,16 @@ impl Env for Phase<'_> {
             if self.lld() {
                 return None;
             }
-            eprintln!(
-                "bald: warning: memory region `{}` not declared",
-                String::from_utf8_lossy(name)
-            );
+            if let Some(warnings) = self.warnings {
+                let message = format!(
+                    "memory region `{}` not declared",
+                    String::from_utf8_lossy(name)
+                );
+                let mut warnings = warnings.borrow_mut();
+                if !warnings.contains(&message) {
+                    warnings.push(message);
+                }
+            }
             Some((0, u64::MAX))
         })
     }
@@ -190,6 +201,7 @@ mod tests {
             &Inputs(lld),
             flags,
             64,
+            None,
         )
     }
     #[test]
@@ -291,7 +303,7 @@ mod partial_tests {
                 let expression =
                     bald_script_parse::parse_expression_for(text, personality).unwrap();
                 assert_eq!(
-                    evaluate_partial_flags(&expression, &Inputs(personality), 64).ok(),
+                    evaluate_partial_flags(&expression, &Inputs(personality), 64, None).ok(),
                     expected,
                     "lld={personality} {text}"
                 );

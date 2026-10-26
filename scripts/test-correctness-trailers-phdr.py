@@ -174,9 +174,36 @@ def main():
                     else:
                         assert not image.exists() or image.read_bytes() == prior, result
                     retained.append(result)
+        warning_policy = []
+        for frontend, reference in refs.items():
+            for partial in [False, True]:
+                for options in [[], ['--fatal-warnings'], ['--fatal-warnings', '--no-warnings']]:
+                    script = ('PHDRS { text PT_LOAD FLAGS(5 + ORIGIN(missing)); } '
+                              'SECTIONS { .text 0x400000 : { *(.text) } :text }')
+                    (work / 'warning.ld').write_text(script)
+                    row = dict(frontend=frontend, partial=partial, options=options, script=script)
+                    for label, tool in [('reference', reference), ('candidate', work / frontend)]:
+                        image = work / ('warning-' + label)
+                        image.unlink(missing_ok=True)
+                        result = run([tool, *options, *(['-r'] if partial else []), '-T', 'warning.ld', 'start.o', '-o', image])
+                        result['published'] = image.exists()
+                        if label == 'reference': expected_valid = result['status'] == 0
+                        issues = []
+                        if (result['status'] == 0) != expected_valid: issues.append('acceptance differs')
+                        if result['published'] != expected_valid: issues.append('publication differs')
+                        if frontend == 'ld' and ('memory region' in result['stderr']) != ('--no-warnings' not in options):
+                            issues.append('missing-region diagnostic policy differs')
+                        if issues:
+                            assert args.collect_failures, (row, label, result, issues)
+                            row.setdefault('failures', []).extend(issues)
+                        if expected_valid and not partial and result['status'] == 0:
+                            result['runtime_exit'] = run([image])['status']
+                            assert result['runtime_exit'] == 7, (row, label, result)
+                        row[label] = result
+                    warning_policy.append(row)
     report = {'candidate_sha256': digest(bald), 'tools': tools, 'rows': rows,
-              'retained': retained, 'pairs': len(rows),
-              'failed_pairs': sum(bool(row.get('failures')) for row in rows),
+              'retained': retained, 'warning_policy': warning_policy, 'pairs': len(rows),
+              'failed_pairs': sum(bool(row.get('failures')) for row in rows + warning_policy),
               'native_executions': sum('runtime_exit' in r[k] for r in rows
                                        for k in ['reference', 'candidate'])}
     args.output.parent.mkdir(parents=True, exist_ok=True)

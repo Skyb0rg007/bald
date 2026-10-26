@@ -723,6 +723,9 @@ pub fn prepare<'link>(
                 extra_phdrs,
                 arch,
             )?;
+            for message in &assigned.warnings {
+                diagnostics.warn(format_args!("{message}"));
+            }
             // The reserved PT_GNU_RELRO goes when the region holds nothing.
             extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch)
                 - u64::from(relro_phdr && assigned.plan.relro.is_none());
