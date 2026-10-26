@@ -118,6 +118,33 @@ pub struct MemoryRegion {
     pub length: Expr,
 }
 
+impl MemoryRegion {
+    /// BFD lazily creates undeclared regions when a consumer first reads them.
+    pub fn implicit(name: bald_script_name::Name) -> Self {
+        Self {
+            command_index: 0,
+            name,
+            attributes: None,
+            origin: Expr::Num(0),
+            length: Expr::Num(u64::MAX),
+        }
+    }
+}
+
+/// GNU's missing-region value. Only evaluated lookups issue this warning.
+#[cold]
+#[inline(never)]
+pub fn undeclared_region(name: &[u8], lld: bool) -> Option<(u64, u64)> {
+    if lld {
+        return None;
+    }
+    eprintln!(
+        "bald: warning: memory region `{}` not declared",
+        String::from_utf8_lossy(name)
+    );
+    Some((0, u64::MAX))
+}
+
 /// `INSERT AFTER .data;` — the SECTIONS block adds to the built-in layout
 /// instead of replacing it.
 #[derive(Debug, Clone)]

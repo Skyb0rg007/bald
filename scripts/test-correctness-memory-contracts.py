@@ -163,11 +163,165 @@ def attributes():
                     yield case('attributes', f'eligibility-{attrs}-{fixed}-{explicit}', script, mode)
 
 
+def punctuation():
+    for name in [b'ram,', b'r:', b'r=', b'r\xff,', b'r\xfe=', b'r\xc3:', b'r\xef\xbf\xbd,']:
+        spellings = [b'"' + name + b'"']
+        if name.isascii():
+            spellings.append(name)
+        for declaration in spellings:
+            for selector in spellings:
+                for kind in ['select', 'load', 'alias']:
+                    for route in ['direct', 'include']:
+                        for partial in [False, True]:
+                            quoted = b'"' + name + b'"'
+                            origin = b'0x800000' if kind == 'load' else b'0x400000'
+                            prefix = (b'MEMORY { code : ORIGIN = 0x400000, LENGTH = 0x10000 ' +
+                                      declaration + b' : ORIGIN = ' + origin + b', LENGTH = 0x20000 } ')
+                            if kind == 'alias':
+                                prefix += b'REGION_ALIAS("a,", ' + quoted + b') '
+                                selector = b'"a,"'
+                            actual = b'code' if kind == 'load' else selector
+                            trailer = b' AT>' + selector if kind == 'load' else b''
+                            script = (prefix + b'SECTIONS { .text : { *(.text) } >' + actual + trailer +
+                                      b' .query : ALIGN(4096) { QUAD(ORIGIN(' + quoted + b')); QUAD(LENGTH(' + quoted +
+                                      b')); } >' + actual + b' /DISCARD/ : { *(.data .bss) } }')
+                            item = case('punctuation', f'{kind}-{declaration.hex()}-{selector.hex()}',
+                                        script, 'gnu', route, partial)
+                            item['expected_accept'] = True
+                            yield item
+
+
+def dynamic():
+    """Expressions and identities are exercised by native query consumers."""
+    for mode in ['gnu', 'lld']:
+        for route in ['direct', 'include']:
+            for partial in [False, True]:
+                for name in [b'ram', b'"r\xff"', b'"r\xfe"', b'"r\xc3"', b'"r\xef\xbf\xbd"']:
+                    for kind in ['symbol', 'query', 'alias', 'redeclare', 'missing', 'collision']:
+                        for bias, extent in [(0, 0x10000), (4096, 0x18000), (0, 0x10000), (0, 0x10000)]:
+                            # LLD -r ignores nonzero VMAs. The partial fixture
+                            # retains dynamic lengths/queries at zero origin.
+                            base = 0 if partial else 0x400000
+                            delta = 0 if partial else bias
+                            prefix = f'base = {base}; bias = {delta}; extent = {extent}; '.encode()
+                            prefix += b'MEMORY { prior : ORIGIN = base, LENGTH = 0 } '
+                            prefix += b'REGION_ALIAS("before", prior) '
+                            origin = b'base + bias'
+                            if kind == 'query':
+                                origin = b'ORIGIN(before) + LENGTH(before) + bias'
+                            declarations = (b'MEMORY { ' + name + b' (rwx) : ORIGIN = ' + origin +
+                                            b', LENGTH = extent "unused" : ORIGIN = base + 0x200000, LENGTH = extent } ')
+                            target = name
+                            if kind == 'alias':
+                                declarations += b'REGION_ALIAS("a\xff", ' + name + b') REGION_ALIAS("chain", "a\xff") '
+                                target = b'chain'
+                            elif kind == 'redeclare':
+                                declarations = (b'MEMORY { ' + name + b' : ORIGIN = base + 0x200000, LENGTH = 1 } ' + declarations)
+                            elif kind == 'missing':
+                                target = b'"absent\xff"'
+                            elif kind == 'collision':
+                                # LLD declarations keep quotes, so the bare
+                                # declaration must win over the quoted decoy.
+                                quoted_offset = b'0' if partial else b'0x200000'
+                                declarations = (b'MEMORY { ram : ORIGIN = base + bias, LENGTH = extent '
+                                                b'"ram" : ORIGIN = base + ' + quoted_offset + b', LENGTH = extent + 4096 } ')
+                                target = b'ram'
+                            selector = name if kind == 'missing' else target
+                            query_address = b'0 ' if partial else b''
+                            alignment = b'' if partial else b'ALIGN(4096) '
+                            script = (prefix + declarations + b'SECTIONS { .text : { *(.text) } >' + selector +
+                                      b' .query ' + query_address + b': ' + alignment +
+                                      b'{ query = .; QUAD(ORIGIN(' + target + b')); QUAD(LENGTH(' + target +
+                                      b')); } >' + selector + b' /DISCARD/ : { *(.data) *(.bss) } }')
+                            expected = base + delta
+                            if kind == 'collision' and mode == 'gnu':
+                                expected = base + (0 if partial else 0x200000)
+                            query_extent = extent + (4096 if kind == 'collision' and mode == 'gnu' else 0)
+                            if kind == 'missing' and mode == 'gnu':
+                                expected, query_extent = 0, -1
+                            assembly = ('.globl _start\n.text\n_start:\n'
+                                        ' mov query(%rip),%rax\n'
+                                        f' cmp ${expected},%rax\n jne .Lbad\n'
+                                        ' mov query+8(%rip),%rax\n'
+                                        f' cmp ${query_extent},%rax\n jne .Lbad\n'
+                                        ' mov $7,%edi\n jmp .Lexit\n.Lbad: mov $11,%edi\n'
+                                        '.Lexit: mov $60,%eax\n syscall\n')
+                            # case() performs generic partial literal rewriting;
+                            # this fixture already models partial addresses.
+                            label = f'{kind}-{name.hex()}-{bias}-{extent}'
+                            yield dict(suite='dynamic', label=label, script=script, mode=mode,
+                                       route=route, partial=partial, assembly=assembly,
+                                       expected_accept=mode == 'gnu' or kind == 'collision' or (name == b'ram' and kind in ['symbol', 'query', 'alias']))
+    # Attribute predicates must still choose the correct region when MEMORY
+    # fields depend on earlier assignments instead of literal addresses.
+    path = ROOT / 'scripts/results/correctness-memory-attributes-2026-10-26/matrix.json.gz'
+    for row in json.loads(gzip.decompress(path.read_bytes()))['rows']:
+        if row['attribute'] not in ['w', 'r!w', 'r!w!x', 'r!!w']:
+            continue
+        for route in ['direct', 'include']:
+            script = ('codebase = 0x400000; firstbase = 0x500000; fallbackbase = 0x600000; '
+                      'span = 0x10000;\n' + row['script'])
+            for literal, expression in [('0x400000', 'codebase'), ('0x500000', 'firstbase'),
+                                        ('0x600000', 'fallbackbase')]:
+                script = script.replace('ORIGIN = ' + literal, 'ORIGIN = ' + expression)
+            script = script.replace('LENGTH = 0x10000', 'LENGTH = span')
+            yield case('dynamic', f"attrs-{row['kind']}-{row['attribute']}-{row['explicit']}",
+                       script, row['mode'], route, assembly=row['assembly'])
+
+
+def missing_phases():
+    for mode in ['gnu', 'lld']:
+        for route in ['direct', 'include']:
+            for partial in [False, True]:
+                for label in ['selector', 'load-selector', 'selector-alias', 'fill-alias',
+                              'fill-redeclare', 'query-alias', 'field-alias', 'untaken-fill-alias',
+                              'alias-before-selector', 'lazy-query', 'lazy-field']:
+                    missing = b'"absent\xff"'
+                    code_region = b'MEMORY { code (rwx) : ORIGIN = 0x400000, LENGTH = 0x10000 } '
+                    origin, extent = 0, -1
+                    if label == 'load-selector':
+                        text_trailer = b'AT>' + missing
+                    elif label in ['selector', 'selector-alias', 'alias-before-selector']:
+                        text_trailer = b'>' + missing
+                    else:
+                        text_trailer = b'>code'
+                    body = b'*(.text) '
+                    if label in ['fill-alias', 'fill-redeclare']:
+                        body += b'FILL(ORIGIN(' + missing + b') + LENGTH(' + missing + b')) '
+                    elif label == 'untaken-fill-alias':
+                        body += b'FILL(0 ? ORIGIN(' + missing + b') : 0) '
+                    query_name = b'alias' if label in ['selector-alias', 'fill-alias'] else missing
+                    layout = (b'SECTIONS { .text 0x400000 : { ' + body + b' } ' + text_trailer +
+                              b' .query 0x401000 : { query = .; QUAD(ORIGIN(' + query_name +
+                              b')); QUAD(LENGTH(' + query_name + b')); } >code /DISCARD/ : { *(.data .bss) } } ')
+                    tail = b''
+                    if label in ['selector-alias', 'fill-alias', 'query-alias', 'field-alias', 'untaken-fill-alias']:
+                        tail = b'REGION_ALIAS("alias", ' + missing + b') '
+                    if label == 'fill-redeclare':
+                        tail = b'MEMORY { ' + missing + b' : ORIGIN = 0x600000, LENGTH = 0x20000 } '
+                        origin, extent = 0x600000, 0x20000
+                    if label == 'alias-before-selector':
+                        code_region += b'REGION_ALIAS("alias", ' + missing + b') '
+                    elif label in ['field-alias', 'lazy-field']:
+                        code_region = (b'MEMORY { code (rwx) : ORIGIN = ORIGIN(' + missing +
+                                       b') + 0x400000, LENGTH = 0x10000 } ')
+                    script = code_region + layout + tail
+                    assembly = ('.globl _start\n.text\n_start:\n mov query(%rip),%rax\n'
+                                f' cmp ${origin},%rax\n jne .Lbad\n mov query+8(%rip),%rax\n'
+                                f' cmp ${extent},%rax\n jne .Lbad\n mov $7,%edi\n jmp .Lexit\n'
+                                '.Lbad: mov $11,%edi\n.Lexit: mov $60,%eax\n syscall\n')
+                    if partial:
+                        script = script.replace(b'0x401000', b'0')
+                    item = case('phases', label, script, mode, route, partial, assembly)
+                    item['expected_accept'] = mode == 'gnu' and label in ['selector', 'load-selector', 'selector-alias', 'fill-alias', 'fill-redeclare', 'lazy-query', 'lazy-field']
+                    yield item
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bald', type=Path)
     parser.add_argument('--build-source')
-    parser.add_argument('--suite', choices=['grammar', 'names', 'attributes', 'all'], default='all')
+    parser.add_argument('--suite', choices=['grammar', 'names', 'attributes', 'dynamic', 'phases', 'punctuation', 'all'], default='all')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
     candidate = args.bald.resolve() if args.bald else None
@@ -179,7 +333,7 @@ def main():
     for mode, path in refs.items():
         report['references'][mode] = {'path': str(path), 'sha256': digest(path.read_bytes()),
                                       'version': run([path, '--version'], ROOT)['stdout'].splitlines()[0]}
-    generators = {'grammar': grammar, 'names': names, 'attributes': attributes}
+    generators = {'grammar': grammar, 'names': names, 'attributes': attributes, 'dynamic': dynamic, 'phases': missing_phases, 'punctuation': punctuation}
     with tempfile.TemporaryDirectory(prefix='bald-memory-contracts-') as directory:
         work = Path(directory)
         if candidate:
@@ -213,6 +367,8 @@ def main():
                     limits = ['--no-fork', '--threads=1'] if actor != 'reference' else (['--threads=1'] if item['mode'] == 'lld' else [])
                     command = [linker] + limits + (['-r'] if item['partial'] else []) + ['-T', 'layout.ld', 'entry.o', '-o', image]
                     linked = run(command, work)
+                    if actor == 'reference' and 'expected_accept' in item and (linked['status'] == 0) != item['expected_accept']:
+                        row['errors'].append('reference fixture has unexpected acceptance')
                     linked['previous_sha256'] = digest(previous) if previous is not None else None
                     linked['output_exists'] = image.exists()
                     if linked['status'] == 0:

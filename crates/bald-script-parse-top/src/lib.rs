@@ -581,7 +581,9 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
         p.skip_ws();
         if p.eat(">") {
             trailer_stage(&mut stage, 1, false)?;
-            sec.region = Some(trailer_name(p)?);
+            let name = trailer_name(p)?;
+            p.st.reference_region(&name);
+            sec.region = Some(name);
         } else if p.eat("=") {
             trailer_stage(&mut stage, 4, false)?;
             sec.fill = Some(p.fill_value_for(true)?);
@@ -593,7 +595,9 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
             match p.optional_ident()? {
                 Some(w) if w == "AT" && p.eat(">") => {
                     trailer_stage(&mut stage, 2, false)?;
-                    sec.lma_region = Some(trailer_name(p)?);
+                    let name = trailer_name(p)?;
+                    p.st.reference_region(&name);
+                    sec.lma_region = Some(name);
                 }
                 _ => {
                     p.pos = save;
@@ -718,6 +722,7 @@ fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 
 // MEMORY { name (attrs) : ORIGIN = expr, LENGTH = expr ... }
 fn parse_memory(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
+    acc.include_implicit_regions(parser.st);
     parser.expect("{")?;
     memory_regions(parser, acc, false)
 }
@@ -869,6 +874,7 @@ fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 // REGION_ALIAS("alias", "region") lets one script serve differently laid
 // out boards by naming the same region through an alias.
 fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
+    acc.include_implicit_regions(parser.st);
     parser.expect("(")?;
     let alias = parser.word_bytes()?;
     parser.expect(",")?;

@@ -2,7 +2,7 @@
 use bald_script_decls::MemoryRegion;
 use bald_script_expr::{Env, Expr};
 use bald_script_operators::{BinOp, ConstantKind};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 pub struct FillEnv<'a> {
     pub lld: bool,
@@ -10,10 +10,18 @@ pub struct FillEnv<'a> {
     pub regions: &'a [MemoryRegion],
     pub aliases: &'a [(bald_script_name::Name, bald_script_name::Name)],
     pub depth: Cell<usize>,
+    pub missing_regions: Option<&'a RefCell<Vec<bald_script_name::Name>>>,
 }
 impl FillEnv<'_> {
     fn region(&self, name: &[u8], origin: bool) -> Option<u64> {
         if !self.lld {
+            if let Some(missing) = self.missing_regions
+                && !self.regions.iter().any(|region| region.name == name)
+                && !self.aliases.iter().any(|(alias, _)| alias == name)
+                && !missing.borrow().iter().any(|existing| existing == name)
+            {
+                missing.borrow_mut().push(name.into());
+            }
             return Some(if origin { 0 } else { u64::MAX });
         }
         let name = self
@@ -334,6 +342,7 @@ pub fn type_preview(
             regions: &[],
             aliases: &[],
             depth: Cell::new(0),
+            missing_regions: None,
         };
         let value = evaluate(expression.clone(), &env)?;
         return u32::try_from(value)

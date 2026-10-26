@@ -64,11 +64,16 @@ impl<'a> MemoryEnv<'a> {
     }
     fn region_node(&self, name: &[u8], origin: bool) -> Option<u64> {
         let name = self.sections.region_of(name);
-        let index = self
+        let Some(index) = self
             .sections
             .regions()
             .iter()
-            .position(|region| region.name == name)?;
+            .position(|region| region.name == name)
+        else {
+            // Policy update qualified against GNU ld: undefined names are
+            // lazy default regions, distinct from cyclic existing fields.
+            return (!self.sections.lld).then_some(if origin { 0 } else { u64::MAX });
+        };
         // GNU reads an as-yet undeclared region's initial defaults. LLD
         // requires it to have been declared before a MEMORY query.
         if index > self.current.get() || (self.sections.lld && index == self.current.get()) {

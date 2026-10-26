@@ -446,6 +446,7 @@ impl Env for LayoutEnv<'_> {
             .iter()
             .find(|r| r.name == name)
             .map(|r| (r.origin, r.length))
+            .or_else(|| bald_script_decls::undeclared_region(name, self.sc.lld))
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
         if name == b"NEXT_SECTION" {

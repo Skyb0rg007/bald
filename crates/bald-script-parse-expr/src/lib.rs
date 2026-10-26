@@ -456,6 +456,7 @@ impl<'a> ExprParser for Parser<'a> {
         } else {
             self.expr()?
         };
+        let missing = std::cell::RefCell::new(Vec::new());
         let value = bald_script_fill_eval::evaluate(
             e,
             &bald_script_fill_eval::FillEnv {
@@ -464,9 +465,13 @@ impl<'a> ExprParser for Parser<'a> {
                 regions: &self.st.fill_regions,
                 aliases: &self.st.fill_aliases,
                 depth: std::cell::Cell::new(0),
+                missing_regions: Some(&missing),
             },
         )
         .map_err(|m| format!("fill value: {m}"))?;
+        for name in missing.into_inner() {
+            self.st.reference_region(&name);
+        }
         if self.st.lld && value > u64::from(u32::MAX) {
             return Err("fill value exceeds 32 bits".into());
         }
@@ -713,6 +718,13 @@ impl<'a> ExprParser for Parser<'a> {
                 }
                 let arg = self.section_bytes()?;
                 self.expect(")")?;
+                if self.st.lld
+                    && self.st.validate_memory_regions
+                    && !self.st.fill_regions.iter().any(|region| region.name == arg)
+                    && !self.st.fill_aliases.iter().any(|(alias, _)| alias == &arg)
+                {
+                    return Err(format!("memory region not defined: {arg}").into());
+                }
                 Ok(match name.as_str() {
                     "ORIGIN" => Expr::Origin(arg),
                     "LENGTH" => Expr::Length(arg),

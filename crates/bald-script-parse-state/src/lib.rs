@@ -33,7 +33,37 @@ fn long_comment_end(bytes: &[u8]) -> Option<usize> {
 
 pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 
+impl State {
+    /// Eager consumers (selectors and FILL) create GNU regions during parsing.
+    /// Ordinary expressions must leave this until their evaluation phase.
+    pub fn reference_region(&mut self, name: &bald_script_name::Name) {
+        if self.lld
+            || self.fill_regions.iter().any(|region| region.name == *name)
+            || self.fill_aliases.iter().any(|(alias, _)| alias == name)
+        {
+            return;
+        }
+        self.fill_regions.push(MemoryRegion::implicit(name.clone()));
+        self.has_implicit_regions = true;
+        self.lex_warnings
+            .push(format!("memory region `{name}` not declared"));
+    }
+}
+
 impl Acc {
+    pub fn include_implicit_regions(&mut self, state: &State) {
+        if state.has_implicit_regions {
+            for region in &state.fill_regions {
+                if !self
+                    .regions
+                    .iter()
+                    .any(|existing| existing.name == region.name)
+                {
+                    self.regions.push(region.clone());
+                }
+            }
+        }
+    }
     /// Bind aliases immediately: MEMORY redeclarations must see the same
     /// canonical region as the final layout, regardless of chain length.
     pub fn region_alias(
@@ -67,6 +97,7 @@ impl Acc {
     }
 
     pub fn finish(mut self, mut st: State) -> Result<Script> {
+        self.include_implicit_regions(&st);
         self.script.invalid_input_target = st.unsupported_target_used;
         if let Some(error) = st.lex_error.take() {
             return Err(error);
@@ -321,6 +352,10 @@ pub struct State {
     /// Effective target default used by section TYPE, which evaluates after options.
     pub default_max_page_size: u64,
     pub fill_regions: Vec<MemoryRegion>,
+    pub has_implicit_regions: bool,
+    /// Linking scripts bind LLD region queries immediately; standalone --defsym
+    /// parsing still defers those names to the script environment.
+    pub validate_memory_regions: bool,
     pub fill_aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
     /// An arithmetic operator needs the reference pre-placement diagnostic pass.
     pub check_assignment_arithmetic: bool,

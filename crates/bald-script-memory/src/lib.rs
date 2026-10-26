@@ -86,7 +86,11 @@ impl<'a> MemoryEnv<'a> {
             if regions.get(last).is_some_and(|region| region.name == name) {
                 last
             } else {
-                let index = prefix + regions[prefix..].iter().position(|r| r.name == name)?;
+                let Some(index) = regions[prefix..].iter().position(|r| r.name == name) else {
+                    return bald_script_decls::undeclared_region(name, self.sections.lld)
+                        .map(|value| if origin { value.0 } else { value.1 });
+                };
+                let index = prefix + index;
                 self.last_region.set(index);
                 index
             }
