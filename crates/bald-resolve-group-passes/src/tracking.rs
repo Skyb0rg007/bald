@@ -33,13 +33,13 @@ impl<'link> GroupTracking<'link> {
         }
         let mut base = GroupPasses::default();
         self.0 = if lazy.is_partitioned() {
-            base.seed(files, lazy.order(), &[], rename);
+            base.seed(files, lazy.order(), &[], Some(keys), rename);
             let names = queries::collect(files, lazy, keys, rename);
             let mut dense = DensePasses::new(keys, names, base.eager, roots);
             dense.prepare(files, rename);
             Mode::Dense(Box::new(dense))
         } else {
-            base.seed(files, lazy.order(), roots, rename);
+            base.seed(files, lazy.order(), roots, None, rename);
             Mode::All(base)
         };
     }
