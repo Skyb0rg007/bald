@@ -21,8 +21,18 @@ fn combined_posix_classes_in_section_descriptions() {
     assert!(sections.place("file.o", b".x_", 0).is_none());
 }
 #[test]
-fn posix_classes_in_file_patterns() {
-    let sections = parse("SECTIONS { .out : { file[[:digit:]].o(.text) } }")
+fn posix_class_colons_in_gnu_file_patterns_qualify_archives() {
+    // GNU uses the first colon for archive:member qualification even inside
+    // a quoted bracket expression; standalone filenames cannot match it.
+    for pattern in ["file[[:digit:]].o", "\"file[[:digit:]].o\""] {
+        let sections = parse(&format!("SECTIONS {{ .out : {{ {pattern}(.text) }} }}"))
+            .unwrap()
+            .sections
+            .unwrap();
+        assert!(sections.place("file7.o", b".text", 0).is_none());
+        assert!(sections.place("filex.o", b".text", 0).is_none());
+    }
+    let sections = parse("SECTIONS { .out : { file[0-9].o(.text) } }")
         .unwrap()
         .sections
         .unwrap();
