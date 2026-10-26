@@ -85,6 +85,8 @@ obj: .long 7
     audit_allocations(gate, args)
     if not args.relocatable:
         audit_default_bounds(gate, args)
+    else:
+        audit_tentative_alias(gate, args)
     gate.finish()
 
 
@@ -128,6 +130,24 @@ def audit_allocations(gate, args):
                         flags = ['-r', *flags]
                     gate.link('allocation-ownership', mode, directory, edit, flags,
                               metadata, None if args.elf32 or args.relocatable else native)
+
+
+def audit_tentative_alias(gate, args):
+    # GNU rejects any unallocated COMMON --defsym expression, independently
+    # of restrictions. LLD supports it and keeps the alias SHN_COMMON.
+    pointer = b'.long ' if args.elf32 else b'.quad '
+    assembly = b'.text\n.globl _start\n_start: ' + pointer + b'target\n.comm common,4,4\n'
+    directory = gate.directory('tentative-lld-alias', assembly)
+    if args.elf32:
+        gate_module.checked([gate.assembler, '-m32', '-c', directory / 'input.s', '-o', directory / 'input.o'])
+    for edit, rule in enumerate(['', 'NOCROSSREFS(.text .bss)',
+            'NOCROSSREFS_TO(.bss .text)', 'NOCROSSREFS_TO(.text .bss)', '']):
+        script = directory / 'script.ld'
+        script.write_text(rule + ' SECTIONS { .text : { *(.text) } .bss : { *(COMMON) } }')
+        flags = ['-r', '--defsym=target=common', '-T', script]
+        if args.elf32:
+            flags = ['-m', 'elf_i386', *flags]
+        gate.link('tentative-alias-ownership', 'lld', directory, edit, flags, metadata)
 
 
 def audit_default_bounds(gate, args):
