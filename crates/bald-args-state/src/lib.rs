@@ -605,6 +605,8 @@ pub struct ScriptState {
     pub linker_version: bool,
     /// A script asked for `FORCE_GROUP_ALLOCATION`.
     pub force_group_allocation: bool,
+    /// GNU literal file producers observe the final command-line input mode.
+    pub literal_input_mode: Option<bald_args_common::NamedFilePosition>,
     /// How many inputs preceded the first `-T` script with sections.
     pub script_position: Option<usize>,
     /// `script_sections` holds only `--defsym` expressions, no `-T` script.

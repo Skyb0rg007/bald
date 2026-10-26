@@ -739,6 +739,7 @@ pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> R
     if state.common.lld {
         return Ok(());
     }
+    state.script.literal_input_mode = Some(state.input.named_file_position(0));
     let Some(sections) =
         (state.script.script_sections.as_mut()).filter(|_| !state.script.defsyms_only)
     else {

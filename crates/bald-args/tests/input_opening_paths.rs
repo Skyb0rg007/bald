@@ -70,3 +70,24 @@ fn explicit_input_uses_dialect_lookup_and_the_resolved_include_source() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn gnu_literal_producers_capture_final_input_switches_without_explicit_sections() {
+    for program in ["ld", "ld.lld"] {
+        for (last, whole) in [("--whole-archive", true), ("--no-whole-archive", false)] {
+            let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
+                &Diagnostics::default(),
+                ["--whole-archive", "positional.ld", last].into_iter(),
+                Some(OsStr::new(program)),
+            )
+            .unwrap() else {
+                panic!("unexpected informational option")
+            };
+            let mode = args.elf.script.literal_input_mode;
+            assert_eq!(mode.is_some(), program == "ld");
+            if let Some(mode) = mode {
+                assert_eq!(mode.whole_archive, whole);
+            }
+        }
+    }
+}

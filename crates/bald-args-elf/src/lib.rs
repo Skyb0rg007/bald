@@ -1,7 +1,6 @@
 use bald_args_common::CommonArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
 use std::path::{Path, PathBuf};
-
 /// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
 /// order of input sections inside their output section. A debugging aid —
 /// code that depends on an order nothing promised shows up as a program that
@@ -24,7 +23,6 @@ pub enum SectionOrder {
     /// `--sort-section=alignment`: strictest alignment first.
     SortByAlignment,
 }
-
 /// `-N`/`-n`: the old a.out "magic" layouts, still how a boot image or a
 /// standalone binary asks for one compact segment instead of page-separated
 /// text and data.
@@ -623,6 +621,8 @@ pub struct ScriptArgs {
     /// `--force-group-allocation` or `FORCE_GROUP_ALLOCATION`: a relocatable
     /// output's group members become ordinary sections.
     pub force_group_allocation: bool,
+    /// GNU literal file producers observe the final command-line input mode.
+    pub literal_input_mode: Option<bald_args_common::NamedFilePosition>,
     /// `script_sections` is no `-T` script, only the `--defsym name=expr`
     /// assignments: an ELF link evaluates them, other formats ignore them
     /// like any `--defsym`.
