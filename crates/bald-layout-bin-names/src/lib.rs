@@ -588,7 +588,7 @@ pub fn bind_linker_file(
         if spec.file.is_any() && spec.exclude.is_empty() && spec.file.scopes().is_none() {
             return false;
         }
-        bald_script_sections::LINKER_MADE
+        bald_script_linker_made::LINKER_MADE
             .iter()
             .any(|&(name, flags)| {
                 spec.matches(file, name, flags) != spec.matches("".into(), name, flags)
@@ -671,7 +671,7 @@ pub fn synthetic_constraints(
         .iter()
         .filter(|&&(name, _)| !dynamic || !matches!(name, b".igot.plt" | b".iplt"))
         .filter_map(|&(name, _)| {
-            bald_script_sections::LINKER_MADE
+            bald_script_linker_made::LINKER_MADE
                 .iter()
                 .find(|&&(n, _)| n == name)
                 .copied()

@@ -645,7 +645,7 @@ pub fn output_description<'a>(
         .and_then(|index| script.commands.get(index))
     {
         Some(bald_script_sections::Command::Output(description)) => Some(description),
-        _ if output.script_name_primary => script.output(&output.name),
+        _ if output.script_name_primary && !script.default_precedes => script.output(&output.name),
         _ => None,
     }
 }

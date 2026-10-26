@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-linker-made = { path = "../bald-script-linker-made" }
 anyhow.workspace = true
 bald-input-origin = { path = "../bald-input-origin" }
 bald-layout-types = { path = "../bald-layout-types" }

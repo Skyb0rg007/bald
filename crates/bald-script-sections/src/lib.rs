@@ -2,6 +2,7 @@ use bald_input_origin::{Origin, Source};
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
 use bald_script_expr::{Assign, Expr};
 use bald_script_file_match::FilePattern;
+use bald_script_name::Name;
 use bald_script_spec_index::{SpecAt, SpecIndex, name_bit, pattern_bits};
 use bald_symbol_pattern::Pattern;
 bald_id::define_u32_id! {
@@ -291,6 +292,20 @@ pub enum Command {
     Assert(Expr, bald_script_name::Name),
 }
 
+/// Where the script says an input section goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place<'a> {
+    /// `/DISCARD/`: drop the section entirely.
+    Discard,
+    /// Into this output section, as the `rank`th input spec of the script.
+    Into {
+        name: &'a [u8],
+        rank: InputSpecId,
+        sort: SortKind,
+        keep: bool,
+    },
+}
+
 impl Sections {
     /// The symbol assignments, when they are all this holds: no output
     /// section, `MEMORY`, `PHDRS` or `.` assignment. GNU ld adds such an
@@ -352,6 +367,9 @@ pub struct Sections {
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
     pub has_deferred_types: bool,
+    /// GNU positional sections follow the built-in descriptions.
+    pub default_precedes: bool,
+    pub has_output_addresses: bool,
     pub commands: Vec<Command>,
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
@@ -378,62 +396,6 @@ pub struct Sections {
 }
 
 const SHF_WRITE: u64 = 0x1;
-const SHF_ALLOC: u64 = 0x2;
-const SHF_EXECINSTR: u64 = 0x4;
-
-/// Linker-generated inputs in GNU ld's internal input order, with their flags.
-/// Script patterns claim these like ordinary inputs.
-pub const LINKER_MADE: &[(&[u8], u64)] = &[
-    (b".riscv.attributes", 0),
-    (b".ARM.attributes", 0),
-    (b".gnu.attributes", 0),
-    (b".interp", SHF_ALLOC),
-    (b".note.gnu.property", SHF_ALLOC),
-    (b".note.gnu.build-id", SHF_ALLOC),
-    (b".note.package", SHF_ALLOC),
-    (b".note.android.memtag", SHF_ALLOC),
-    (b".hash", SHF_ALLOC),
-    (b".gnu.hash", SHF_ALLOC),
-    (b".dynsym", SHF_ALLOC),
-    (b".dynstr", SHF_ALLOC),
-    (b".gnu.version", SHF_ALLOC),
-    (b".gnu.version_d", SHF_ALLOC),
-    (b".gnu.version_r", SHF_ALLOC),
-    (b".rela.dyn", SHF_ALLOC),
-    (b".rel.dyn", SHF_ALLOC),
-    (b".relr.dyn", SHF_ALLOC),
-    (b".rela.plt", SHF_ALLOC),
-    (b".rel.plt", SHF_ALLOC),
-    // A static image's IRELATIVE records, which ld's scripts place inside
-    // `.rela.plt` (or `.rela.dyn`) between `__rela_iplt_start`/`end`.
-    (b".rela.iplt", SHF_ALLOC),
-    (b".rel.iplt", SHF_ALLOC),
-    (b".plt", SHF_ALLOC | SHF_EXECINSTR),
-    (b".iplt", SHF_ALLOC | SHF_EXECINSTR),
-    // ppc64's PLT code; its `.plt` is the slot table.
-    (b".glink", SHF_ALLOC | SHF_EXECINSTR),
-    (b".eh_frame_hdr", SHF_ALLOC),
-    (b".eh_frame", SHF_ALLOC),
-    (b".dynamic", SHF_ALLOC | SHF_WRITE),
-    (b".got", SHF_ALLOC | SHF_WRITE),
-    (b".got.plt", SHF_ALLOC | SHF_WRITE),
-    (b".igot", SHF_ALLOC | SHF_WRITE),
-    (b".igot.plt", SHF_ALLOC | SHF_WRITE),
-];
-
-/// Where the script says an input section goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Place<'a> {
-    /// `/DISCARD/`: drop the section entirely.
-    Discard,
-    /// Into this output section, as the `rank`th input spec of the script.
-    Into {
-        name: &'a [u8],
-        rank: InputSpecId,
-        sort: SortKind,
-        keep: bool,
-    },
-}
 
 impl Sections {
     #[doc(hidden)]
@@ -453,8 +415,11 @@ impl Sections {
         let has_deferred_types = commands
             .iter()
             .any(|c| matches!(c, Command::Output(output) if output.type_expression.is_some()));
+        let has_output_addresses = commands.iter().any(|command| matches!(command, Command::Output(output) if output.has_fixed_addr() || output.region.is_some() || output.lma_region.is_some() || output.at.is_some()));
         Self {
+            has_output_addresses,
             has_deferred_types,
+            default_precedes: false,
             commands,
             check_assignment_arithmetic: false,
             spec_flags,
@@ -524,7 +489,9 @@ impl Sections {
         if !self.inserts.is_empty() {
             return None;
         }
-        let &(_, flags) = LINKER_MADE.iter().find(|(n, _)| *n == name)?;
+        let &(_, flags) = bald_script_linker_made::LINKER_MADE
+            .iter()
+            .find(|(n, _)| *n == name)?;
         match self.claim(self.linker_file(), name, flags)? {
             Place::Into { name: out, .. } if out == name => None,
             place => Some(place),
@@ -548,7 +515,9 @@ impl Sections {
         flags: u64,
     ) -> Option<Place<'_>> {
         // Nothing in the script names anything like this section.
-        if self.bloom & name_bit(section) == 0 {
+        if self.bloom & name_bit(section) == 0
+            || self.default_precedes && bald_script_linker_made::default_input(section)
+        {
             return None;
         }
         let writable = flags & SHF_WRITE != 0;
@@ -615,7 +584,10 @@ impl Sections {
         flags: u64,
     ) -> Option<Vec<u32>> {
         let file = file.into();
-        if !self.constrained || self.bloom & name_bit(section) == 0 {
+        if !self.constrained
+            || self.bloom & name_bit(section) == 0
+            || self.default_precedes && bald_script_linker_made::default_input(section)
+        {
             return None;
         }
         let mut met: Vec<u32> = Vec::new();
@@ -723,6 +695,9 @@ impl Sections {
 
     /// Output filters see zero flags; discard filters are ignored.
     pub fn common_place_for(&self, file: Option<Source<'_>>) -> Option<Place<'_>> {
+        if self.default_precedes {
+            return None;
+        }
         let owns = |s: &InputSpec| s.common && file.is_none_or(|file| s.matches_common_file(file));
         let discards =
             |s: &InputSpec| owns(s) && (file.is_some() || s.file.is_any() && s.exclude.is_empty());
@@ -911,6 +886,31 @@ impl Sections {
     /// The `MEMORY` regions the script declares.
     pub fn regions(&self) -> &[MemoryRegion] {
         &self.regions
+    }
+
+    /// Replacing scripts and positional MEMORY/PHDRS own the address pass.
+    pub fn owns_addresses(&self) -> bool {
+        self.inserts.is_empty()
+            || self.default_precedes && (!self.regions.is_empty() || !self.phdrs.is_empty())
+    }
+    pub fn starting_dot(&self, assign: bool, base: u64, headers: u64) -> Option<u64> {
+        bald_script_linker_made::starting_dot(
+            assign,
+            base,
+            headers,
+            self.default_precedes,
+            self.regions.is_empty(),
+        )
+    }
+    pub fn command_owns_address(&self, command: usize) -> bool {
+        matches!(self.commands.get(command), Some(Command::Output(output)) if output.has_fixed_addr() || output.region.is_some() || output.lma_region.is_some() || output.at.is_some())
+    }
+
+    pub fn aliases(&self) -> &[(Name, Name)] {
+        &self.aliases
+    }
+    pub fn discards_orphans(&self) -> bool {
+        self.discard_orphans
     }
 
     /// The first `MEMORY` region whose attribute filter accepts an output

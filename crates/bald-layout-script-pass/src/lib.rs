@@ -62,6 +62,8 @@ pub struct AssignInputs<'a> {
     pub lld: bool,
     /// `extras` reserves PT_GNU_RELRO; it stays only if a region has contents.
     pub relro_phdr: bool,
+    /// Existing builtin RELRO prefix retained by positional augmentation.
+    pub default_relro: Option<(u64, u64)>,
 }
 
 fn dot_offsets(script_dots: &[ScriptDot]) -> FxHashMap<AssignId, u64> {
@@ -193,6 +195,7 @@ pub fn assign(
         load_headers,
         lld,
         relro_phdr,
+        default_relro,
     } = inputs;
     check_discarded_plt(sc, outsecs)?;
     // The caller counted `extras` from these types; the replays below can
@@ -264,7 +267,7 @@ pub fn assign(
         let objsyms_view = &objsyms;
         let phnum = declared.unwrap_or(nseg + extras);
         let headers_size = ehdr_size(arch) + phnum * phdr_size(arch);
-        let pass = bald_layout_script_walk::one_pass(
+        let mut pass = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
             &PassInputs {
@@ -300,6 +303,18 @@ pub fn assign(
                 linker_made: &linker_made,
             },
         )?;
+        if sc.default_precedes && relro_phdr && pass.relro.is_none() {
+            pass.relro = default_relro.map(|(start, end)| RelroBounds {
+                start,
+                content_end: end,
+                prefix_end: end,
+                region_end: bald_arithmetic::align_up_pow2(end, page),
+                align: outsecs
+                    .iter()
+                    .filter(|section| (start..end).contains(&section.addr))
+                    .fold(1, |align, section| align.max(section.align)),
+            });
+        }
         common_block = pass.replayed.bases.commons;
         let segment_count = pass.segments.len();
         let live_relro = live_relro(&pass, outsecs);
@@ -593,7 +608,7 @@ fn add_empty_inputs(
         if made.iter().any(|input| input.name == name) {
             continue;
         }
-        if let Some(&(_, flags)) = bald_script_sections::LINKER_MADE
+        if let Some(&(_, flags)) = bald_script_linker_made::LINKER_MADE
             .iter()
             .find(|&&(n, _)| n == name)
         {

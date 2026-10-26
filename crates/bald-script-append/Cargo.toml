@@ -1,0 +1,19 @@
+[package]
+name = "bald-script-append"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-script-sections = { path = "../bald-script-sections" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-decls = { path = "../bald-script-decls" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }

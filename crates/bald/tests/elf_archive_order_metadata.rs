@@ -203,7 +203,9 @@ fn one_global_object_keeps_self_relocations_and_metadata() {
                 .find(|section| elf.section_name(*section) == Some(b".symtab"))
                 .map_or(0, |section| {
                     bytes[section.file_range(bytes.len()).unwrap()]
-                        .chunks_exact(24)
+                        .as_chunks::<24>()
+                        .0
+                        .iter()
                         .filter(|symbol| symbol[4] & 0xf == 4)
                         .count()
                 });

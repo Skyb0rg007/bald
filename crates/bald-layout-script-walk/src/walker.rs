@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
 use bald_layout_bin_script::{output_alignment, power_of_two};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
@@ -82,11 +82,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             data_segment: Cell::new(None),
             placed: vec![false; outsecs.len()],
             assertion_failures: RefCell::new(Vec::new()),
-            dot: if inputs.assign_addresses {
-                0
-            } else {
-                inputs.layout.base
-            },
+            dot: inputs
+                .layout
+                .sections
+                .starting_dot(
+                    inputs.assign_addresses,
+                    inputs.layout.base,
+                    inputs.layout.page * u64::from(!inputs.layout.headerless),
+                )
+                .context("positional default address overflows")?,
             current_region: None,
             overlay: Overlay::default(),
             empty: EmptySections::new(inputs.layout.always_made),
@@ -379,8 +383,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             let fixed_address = output.addr.is_some() || start.is_some();
             let explicit_region = declared_region(script, &self.regions, output)?;
             let implicit_region = if explicit_region.is_none()
-                && (!fixed_address
-                    || self.inputs.lld && !output.has_fixed_addr() && start.is_none())
+                && (!fixed_address || self.inputs.lld && start.is_none())
             {
                 self.implicit_region(section)?
             } else {
@@ -388,7 +391,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             };
             if explicit_region.is_none()
                 && implicit_region.is_none()
-                && !fixed_address
+                && (!fixed_address || self.inputs.lld && start.is_none())
                 && !(output.overlay.is_some() && self.overlay.group == output.overlay)
                 && self.needs_region(section)
             {
@@ -423,12 +426,17 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     output_alignment(self.eval(expression, self.dot)?, self.inputs.lld)?;
             }
             align = align.max(declared_align);
-            self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
+            if self.inputs.lld || output.subalign.is_none() {
+                self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
+            }
         } else if let Some(start) = start {
             self.dot = start;
             vma_region = None;
         } else if self.inputs.relocatable {
             self.dot = 0;
+            vma_region = None;
+        } else if script.default_precedes && self.regions.is_empty() {
+            self.dot = self.outsecs[section].addr;
             vma_region = None;
         } else {
             let region = match self.orphan_region(section)? {
@@ -494,22 +502,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .flatten())
     }
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
-        let output = &self.outsecs[section];
-        if self.regions.is_empty()
-            || (output.flags & SHF_ALLOC == 0
-                && !self.plan(section).is_some_and(|p| p.memory_eligible))
-        {
-            return Ok(None);
-        }
-        let Some(name) = self.inputs.layout.sections.implicit_region(
-            output.flags & SHF_WRITE != 0,
-            output.flags & SHF_ALLOC != 0,
-            output.flags & SHF_EXECINSTR != 0,
-            output.sh_type != SHT_NOBITS,
-        ) else {
-            return Ok(None);
-        };
-        region_index(self.inputs.layout.sections, &self.regions, name).map(Some)
+        bald_layout_script_regions::implicit_region(
+            self.inputs.layout.sections,
+            &self.regions,
+            &self.outsecs[section],
+            self.plan(section).is_some_and(|p| p.memory_eligible),
+        )
     }
     fn replay_body(&mut self, section: usize) -> Result<()> {
         let Some(plan) = self

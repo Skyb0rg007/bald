@@ -277,7 +277,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 .iter()
                 .map(|&si| &outsecs[si])
                 .filter(|section| !section.is_nobits())
-                .map(|section| segment.offset + section.lma - segment.paddr)
+                .map(|section| segment.offset + (section.lma - segment.paddr))
                 .min();
             file_end = segment.offset + segment.filesz;
         }
@@ -293,7 +293,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 .filter(|o| !o.is_nobits())
                 .map(|o| {
                     loads[di]
-                        .map_or(o.offset, |segment| segment.offset + o.lma - segment.paddr)
+                        .map_or(o.offset, |segment| segment.offset + (o.lma - segment.paddr))
                         .saturating_sub(o.lma - paddr)
                 })
                 .min()
@@ -316,6 +316,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 congruent(headers_end, vaddr, page.max(align).max(1))
             }
             None if d.p_type == PT_LOAD && !secs.is_empty() => vaddr % page.max(align).max(1),
+            None if !lld && d.p_type == PT_LOAD && !d.filehdr && !d.phdrs => headers_size,
             None => 0,
         };
         // FILEHDR/PHDRS extend the segment back over the headers, which sit

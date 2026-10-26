@@ -176,3 +176,34 @@ fn backwards_gnu_at_retains_physical_extent_and_moves_file_payload() {
     assert_eq!(outputs[0].offset, 0x401000);
     assert_eq!(end, 0x40100c);
 }
+
+#[test]
+fn unused_gnu_load_starts_after_the_program_header_table() {
+    let sections = script(
+        "text PT_LOAD FLAGS(5); unused PT_LOAD FLAGS(7);",
+        ":text",
+        false,
+    );
+    let outputs = [output(4096)];
+    let headers = declared_phdrs(&DeclaredPhdrInputs {
+        sections: &sections,
+        output_sections: &outputs,
+        order: &ORDER,
+        load_segments: &[load(4096)],
+        symbols: ScriptSymbols {
+            values: &Default::default(),
+            sections: &Default::default(),
+        },
+        object_symbols: &Default::default(),
+        headers_size: 176,
+        page_size: 4096,
+        arch: bald_elf_types::Arch::X86_64,
+        lld: false,
+        relro: None,
+    })
+    .unwrap();
+    assert_eq!(
+        (headers[1].p_offset, headers[1].p_filesz, headers[1].p_memsz),
+        (176, 0, 0)
+    );
+}

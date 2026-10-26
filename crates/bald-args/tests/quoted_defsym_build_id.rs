@@ -130,3 +130,21 @@ fn gnu_build_id_warning_follows_final_style_and_warning_policy() {
         assert_eq!(diagnostics.warnings(), u64::from(ignored), "{options:?}");
     }
 }
+
+#[test]
+fn only_the_selected_build_id_style_can_fail() {
+    for program in ["ld", "ld.lld"] {
+        for first in ["--build-id=bad", "--build-id=0xgg", "--build-id=0X12"] {
+            for (last, expected) in [
+                ("--build-id=0x12", Some(BuildId::Hex(vec![0x12]))),
+                ("--build-id", Some(BuildId::Hash(20))),
+                ("--build-id=none", None),
+            ] {
+                let options = [first, last, "a.o"];
+                let args = parse_as(program, &options).unwrap();
+                assert_eq!(args.elf.layout.build_id, expected);
+            }
+        }
+    }
+    assert!(parse_as("ld.lld", &["--build-id=0x12", "--build-id=bad", "a.o"]).is_err());
+}
