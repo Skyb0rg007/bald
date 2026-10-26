@@ -32,3 +32,38 @@ fn dso_definition_completion_does_not_activate_a_provide_observation() {
     assert!(!input_provided(Some(&activated), AssignId::from_u32(8)));
     assert!(!name_provided(Some(&activated), b"other"));
 }
+
+#[test]
+fn source_command_indices_do_not_alias_assignment_identities() {
+    use bald_script_early::{DefaultPhase, default_provided};
+    let assignment = AssignId::from_u32(0);
+    let mut facts = vec![Defined {
+        kind: FactKind::Default {
+            command: 0,
+            phase: DefaultPhase::After,
+        },
+        assignment: None,
+        boundary: 0,
+        name: b"_end".to_vec(),
+        value: true,
+    }];
+    assert!(!default_provided(Some(&facts), assignment));
+    assert!(!input_provided(Some(&facts), assignment));
+    facts.push(Defined {
+        kind: FactKind::Default {
+            command: 2,
+            phase: DefaultPhase::After,
+        },
+        assignment: Some(assignment),
+        boundary: 1,
+        name: b"_end".to_vec(),
+        value: true,
+    });
+    assert!(default_provided(Some(&facts), assignment));
+    assert!(!input_provided(Some(&facts), assignment));
+    facts[1].kind = FactKind::Default {
+        command: 2,
+        phase: DefaultPhase::Before,
+    };
+    assert!(!default_provided(Some(&facts), assignment));
+}
