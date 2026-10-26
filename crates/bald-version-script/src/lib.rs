@@ -1,24 +1,14 @@
-//! Parsing and matching for GNU ld version scripts (`--version-script`).
-//!
-//! We support the grammar compilers and real libraries actually use: one or
-//! more version nodes, each optionally named, each with `global:` and `local:`
-//! symbol lists, an optional parent version, and `*`/glob wildcard patterns.
-//! `extern "C++" { ... }` blocks match Itanium C++ names after demangling.
+//! GNU ld version scripts: nodes, global/local globs and parent dependencies.
+//! `extern "C++"` blocks match demangled Itanium names.
 use bald_symbol_pattern::Pattern;
 use bald_version_script_lex::{Tok, tokenize_bytes_for};
 use bstr::{BStr, BString, ByteSlice};
 use rustc_hash::{FxHashMap, FxHashSet};
 mod filter;
 use filter::Wildcards;
-/// The symbol set named by `--dynamic-list` and `--export-dynamic-symbol` and
-/// their variants.
-///
-/// Both families contribute to one set. They differ only in whether the flag
-/// also puts a shared library into symbolic-with-exceptions binding, which is
-/// the caller's business (`Args::dynamic_list_symbolic`), not this type's.
-/// `--dynamic-list-data` is a predicate rather than a name list, and the two
-/// C++ options are fixed families: GNU spells them as demangled `operator
-/// new*` / `typeinfo for*` patterns, which are exactly these mangled prefixes.
+/// Symbol set shared by dynamic-list and export-dynamic-symbol options.
+/// Args owns dynamic-list's additional symbolic-with-exceptions binding policy.
+/// Data uses a predicate; C++ new/typeinfo options use fixed mangled prefixes.
 #[derive(Debug, Clone, Default)]
 pub struct DynamicList {
     lld: bool,
@@ -169,9 +159,8 @@ impl Clone for GlobalMemo {
         Self::default() // entries describe one link's table
     }
 }
-/// An exported symbol either belongs to a specific script node or keeps the
-/// ELF base/global version. Hidden symbols are represented by `None` from
-/// [`VersionScript::classify`], so no numeric value has two meanings.
+/// An export's named node or base version; `classify` returns `None` for hidden.
+/// Typed variants keep numeric sentinels distinct from node indices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportVersion {
     Base,
@@ -215,9 +204,8 @@ impl VersionScript {
             .and_then(|script| script.validate().map(|()| script))
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
-    /// Check one file's grammar only: several scripts merge into one, and a
-    /// node may inherit from a node of an earlier file, so the checks on
-    /// frontend policy and node checks wait for the merged script's parse.
+    /// Check file grammar before merging; node dependencies and frontend policy
+    /// are validated after scripts are combined.
     pub fn check_syntax(text: &str) -> bald_error::Result<()> {
         Self::check_syntax_bytes(text.as_bytes())
     }
@@ -227,9 +215,8 @@ impl VersionScript {
             .map(drop)
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
-    /// GNU ld's checks on the nodes as a whole: an anonymous node stands
-    /// alone, names are unique, a parent precedes its child, and no name
-    /// is both global and local.
+    /// GNU node checks: a sole anonymous node, unique names, preceding parents,
+    /// and names that are never both global and local across nodes.
     fn validate(&self) -> Result<(), ParseError> {
         if self.nodes.len() > 1 && self.nodes.iter().any(|node| node.name.is_none()) {
             return Err("anonymous version tag cannot be combined with other version tags".into());
@@ -381,9 +368,8 @@ impl VersionScript {
     pub fn has_named_version(&self) -> bool {
         self.nodes.iter().any(|n| n.name.is_some())
     }
-    /// [`Self::classify`] for global `index` of `globals` (`name` is its
-    /// script name), reusing an answer remembered for the same table (address
-    /// and length). Only `remember` calls create or fill the memo.
+    /// Classify the global's script name, reusing answers for this table's address/length.
+    /// Only `remember` calls create or fill the memo.
     pub fn classify_global<T>(
         &self,
         globals: &[T],
@@ -424,8 +410,7 @@ impl VersionScript {
         }
         version
     }
-    /// The node whose `global:` list names `name` literally, not by a
-    /// wildcard.
+    /// First node listing `name` as an exact global pattern.
     pub fn exact_global_node(&self, name: &[u8]) -> Option<usize> {
         self.exact_global.get(name).copied()
     }
@@ -541,9 +526,8 @@ impl VersionScript {
     pub fn default_node(&self) -> Option<usize> {
         self.default_node
     }
-    /// `--default-symver`: add version `name` (the soname) ahead of the
-    /// script's nodes, as GNU ld numbers it, for the globals no node matches
-    /// instead of the base version. It has no patterns of its own.
+    /// Insert the soname's default version before script nodes, as GNU ld numbers it.
+    /// It has no patterns; unmatched globals use it instead of the base version.
     pub fn with_default_version(mut self, name: &str) -> VersionScript {
         self.nodes.insert(
             0,
@@ -621,10 +605,8 @@ impl VersionScript {
             .then(|| self.exact_local.get(name).copied())
             .flatten()
     }
-    /// The text `extern "C++"` patterns match: the frontend's GNU or LLVM
-    /// demangled spelling, or the original name when it does not demangle
-    /// (GNU ld and lld both fall back,
-    /// so `extern "C++" { main; }` matches `main`).
+    /// C++ match spelling: frontend demangling, or original bytes on failure.
+    /// Thus `extern "C++" { main; }` still matches `main`.
     fn demangle(&self, name: &[u8]) -> Option<Vec<u8>> {
         self.has_cpp.then(|| {
             (if self.lld {
@@ -686,7 +668,6 @@ impl From<&str> for ParseError {
         Self::Malformed(message.to_owned())
     }
 }
-// --- recursive-descent parser -------------------------------------------
 struct Parser<'a> {
     toks: &'a [Tok],
     pos: usize,

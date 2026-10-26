@@ -2,7 +2,8 @@ use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_operators::BinOp;
 use bald_script_parse_directives::{
-    parse_extern, parse_ld_feature, parse_output_arch, parse_output_format, parse_phdrs, parse_target,
+    parse_extern, parse_ld_feature, parse_output_arch, parse_output_format, parse_phdrs,
+    parse_target,
 };
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result};
