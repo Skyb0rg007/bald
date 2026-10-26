@@ -48,8 +48,8 @@ impl<'link> RelaTables<'link> {
     }
 }
 
-/// Section tables written in place: a prefix of a per-section-capacity arena
-/// slice, whose unused tail is never touched.
+/// Section tables written into an arena slice bounded by the table count.
+/// Its unused tail is never touched.
 struct TableBuilder<'link> {
     buf: &'link mut [std::mem::MaybeUninit<Relocations<'link>>],
     len: usize,
@@ -78,13 +78,15 @@ fn is_relocation_table(sh_type: u32) -> bool {
     matches!(sh_type, SHT_RELA | SHT_CREL | SHT_REL)
 }
 
+/// `relocation_tables` counts REL, RELA and CREL headers in the caller's
+/// validated section scan, including empty and deferred tables.
 pub fn parse<'link>(
     storage: &'link LinkStorage,
     name: &str,
     data: &'link [u8],
     sections: &'link [Shdr],
     (symbol_count, symbol_table): (usize, Option<&Shdr>),
-    has_relocations: bool,
+    relocation_tables: usize,
 ) -> Result<Parsed<'link>> {
     // Map each section to its RELA section so relocation application can
     // find relocations in O(1) per section. Symbol indices are validated
@@ -99,8 +101,8 @@ pub fn parse<'link>(
     // zero page, so the write then copies it and flushes every CPU's TLB.
     let slots: &'link mut [u32] = storage.with_arena(|arena| arena.slice(sections.len(), 0u32));
     let mut tables = TableBuilder {
-        buf: if has_relocations {
-            storage.with_arena(|arena| arena.slice_uninit(sections.len()))
+        buf: if relocation_tables != 0 {
+            storage.with_arena(|arena| arena.slice_uninit(relocation_tables))
         } else {
             &mut []
         },
@@ -109,7 +111,7 @@ pub fn parse<'link>(
     let mut alloc_rela_count = 0usize;
     let mut lazy: Vec<LazyRelocations<'link>> = Vec::new();
     let nsyms = symbol_count as u32;
-    if has_relocations {
+    if relocation_tables != 0 {
         for shdr in sections {
             if !is_relocation_table(shdr.sh_type) {
                 continue;
