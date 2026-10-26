@@ -1,5 +1,7 @@
 //! Prepared copy-on-write files, owned until an output transaction adopts them.
 pub mod cleanup;
+#[cfg(target_os = "macos")]
+mod dense;
 
 use std::fs::File;
 use std::io;
@@ -395,6 +397,15 @@ pub fn rewrite(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) ->
     let zero = vec![0; bytes.len()];
     for base in (0..len).step_by(BATCH as usize) {
         bytes.resize(BATCH.min(len - base) as usize, 0);
+        let stop = cursor
+            + pieces[cursor..]
+                .iter()
+                .take_while(|piece| piece.0 == base)
+                .count();
+        if dense::write(file, base, &pieces[cursor..stop], &zero[..bytes.len()])? {
+            cursor = stop;
+            continue;
+        }
         bytes.fill(0);
         let present = source_len.saturating_sub(base).min(bytes.len() as u64) as usize;
         let mut covered = 0;

@@ -119,6 +119,10 @@ for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py
              test-correctness-sixth-elf.py test-correctness-sixth-expanded-elf.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
 done
+for suite in test-correctness-script-boundaries.py test-correctness-script-noops.py \
+             test-correctness-expression-contracts.py test-correctness-script-provenance.py; do
+    python3 "scripts/$suite" target/release/bald || exit 1
+done
 python3 scripts/test-correctness-third-last-options.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-cataloged-ten.py target/release/bald || exit 1
@@ -180,6 +184,7 @@ python3 scripts/test-pe-cache-generation.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z6-macho.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-last-ten-macho.py target/release/bald || exit 1
 python3 scripts/test-correctness-macho-versions.py target/release/bald || exit 1
+python3 scripts/test-correctness-macho-sizes.py target/release/bald || exit 1
 python3 scripts/test-correctness-tbd-json-schema.py target/release/bald || exit 1
 python3 scripts/test-correctness-tbd-selection.py target/release/bald || exit 1
 echo

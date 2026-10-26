@@ -25,10 +25,7 @@ fn lld_hex_suffix_is_numeric_even_without_a_leading_digit() {
         parse_expression_for("h", true).unwrap(),
         Expr::Sym("h".into())
     );
-    assert_eq!(
-        parse_expression_for("ffh", false).unwrap(),
-        Expr::Sym("ffh".into())
-    );
+    assert_eq!(parse_expression_for("ffh", false).unwrap(), Expr::Num(255));
     assert!(parse_expression_for("10000000000000000h", true).is_err());
 }
 

@@ -31,6 +31,17 @@ impl Reuse {
         layout: RelocationLayout<'_, '_>,
         relocated: bool,
     ) -> bool {
+        if let Some(ranges) = bald_elf_reuse_sparse::ranges(job, layout) {
+            let object = &layout.files[job.section.file().index()];
+            let Ok(source) = object.section_bytes(job.section.section().index()) else {
+                return false;
+            };
+            let hit =
+                bald_elf_reuse_sparse::replay(&self.session, key, source, destination, &ranges);
+            self.session
+                .account_plans("elf-relocations", usize::from(hit), usize::from(!hit));
+            return hit;
+        }
         let hit = self.session.reuse(key, destination, relocated);
         if relocated {
             let header =
@@ -46,6 +57,13 @@ impl Reuse {
                 .account_plans(phase, usize::from(hit), usize::from(!hit));
         }
         hit
+    }
+    pub fn record(&self, job: &Job, key: [u8; 16], bytes: &[u8], layout: RelocationLayout<'_, '_>) {
+        if let Some(ranges) = bald_elf_reuse_sparse::ranges(job, layout) {
+            self.session.record_ranges(key, bytes, &ranges);
+        } else {
+            self.session.record(key, bytes);
+        }
     }
     pub fn key(
         &self,
@@ -70,6 +88,9 @@ impl Reuse {
         }
         let mut key = Key::default();
         key.bytes(b"elf-section-transform-v6");
+        if bald_elf_reuse_sparse::ranges(job, layout).is_some() {
+            key.bytes(b"sparse-absolute-words-v1");
+        }
         key.word(layout.arch as u64);
         key.byte_pair(source, relaxed);
         key.word(job.output.len() as u64);

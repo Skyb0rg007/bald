@@ -35,7 +35,7 @@ pub struct Script {
     /// "default,big,little"; the link picks by its endianness.
     pub target_constraints: Vec<String>,
     /// `OUTPUT("name")`: where to write, when `-o` did not say.
-    pub output: Option<String>,
+    pub output: Option<std::path::PathBuf>,
     /// `STARTUP(file)`: an input file, placed before every other.
     pub startup: Option<String>,
     /// `EXTERN(sym ...)`: undefined references the link must satisfy.

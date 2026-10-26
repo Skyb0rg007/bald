@@ -308,7 +308,7 @@ pub fn assign(
             .collect();
         let next_relro = if lld {
             pass.relro.map(|bounds| {
-                bald_script_expr::RelroAdjustment::Span(
+                bald_script_relro_types::RelroAdjustment::Span(
                     bounds.content_end.saturating_sub(bounds.start),
                     bounds.align,
                 )

@@ -599,7 +599,7 @@ impl<'a> Parser<'a> {
                 .map_err(|_| "non-UTF-8 symbol or string in linker script".into())
         })
     }
-    fn quoted_bytes(&mut self) -> Result<&'a [u8]> {
+    pub fn quoted_bytes(&mut self) -> Result<&'a [u8]> {
         self.expect("\"")?;
         let start = self.pos;
         while self.pos < self.src.len() && self.src[self.pos] != b'"' {

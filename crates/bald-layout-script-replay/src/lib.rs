@@ -126,7 +126,7 @@ pub fn replay_script_section(
             // Any multiple, as ld rounds: `. = ALIGN(12)` lands on one of 12.
             ScriptItem::Align(n) => {
                 let address = add(sec_addr, rel)?;
-                let target = bald_script_expr::eval::align_n(address, n);
+                let target = bald_script_operators::align_n(address, n);
                 if target < address {
                     return Err(overflow());
                 }

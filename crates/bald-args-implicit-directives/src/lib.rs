@@ -10,6 +10,7 @@ pub fn apply(
     script: &mut ImplicitScript,
 ) -> Result<()> {
     if let Some(output) = script.output.take()
+        && elf.linking.ld_lld
         && !common.output_explicit
     {
         common.output_name = output.into();

@@ -531,13 +531,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let inputs = self.inputs;
         let relro_end = &self.relro_end;
         let data_segment = &self.data_segment;
-        let empty = &self.empty;
-        let output;
-        {
+        let output = {
             let mut set_dot = |id: AssignId, dot: u64| -> Option<u64> {
                 let (name, expression) = body_assignments.get(&id)?;
                 let environment = LayoutEnv {
                     assignment: name.as_deref(),
+                    dot_section: None,
                     sc: inputs.layout.sections,
                     dot,
                     syms: symbols,
@@ -555,7 +554,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     prev_relro_len: inputs.previous_relro_len,
                     headers_size: inputs.headers_size * u64::from(!inputs.layout.headerless),
                     page: inputs.layout.page,
-                    empty,
+                    empty: &self.empty,
                 };
                 let result = match eval_in_section(
                     expression,
@@ -577,14 +576,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     }
                 }
             };
-            output = bald_layout_script_replay::replay_script_section(
+            bald_layout_script_replay::replay_script_section(
                 plan,
                 section_address,
                 inputs.linker_made,
                 self.placements,
                 Some(&mut set_dot),
-            )?;
-        }
+            )?
+        };
         if let Some(message) = eval_error {
             return Err(bald_error::invalid_invocation(format!(
                 "linker script: {message}"
@@ -814,6 +813,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     ) -> Result<(u64, SymbolSection)> {
         let environment = LayoutEnv {
             assignment: assignment.map(str::as_bytes),
+            dot_section: self.dot_sections.previous.or(self.empty.next_section),
             sc: self.inputs.layout.sections,
             dot,
             syms: &self.symbols,

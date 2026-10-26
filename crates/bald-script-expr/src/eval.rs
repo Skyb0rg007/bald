@@ -1,17 +1,19 @@
 //! Script values and relocation bases: GNU numbers, absolute addresses, and
 //! section offsets follow ldexp.c; LLD arithmetic differences use the dialect flag.
-use crate::{ConstantKind, Env, Expr, SectionRef};
-use bald_script_operators::BinOp;
+use crate::{Env, Expr, SectionRef};
+use bald_script_operators::{BinOp, ConstantKind, align_n};
 /// What a value is relative to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Base {
     /// A plain number: relative to whatever section takes it.
     Number,
     Absolute,
+    ForcedAbsolute(SectionRef),
     Section(SectionRef),
 }
 #[derive(Clone, Debug)]
 struct Val {
+    /// LLD stores addresses; GNU stores offsets when a section base is present.
     value: u64,
     base: Base,
 }
@@ -19,9 +21,7 @@ struct Val {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SymbolSection {
     Absolute,
-    /// Absolute, but taken from `.`: ld gives it the section around that
-    /// point in the image once the link is done (`Dot` until that section
-    /// is known, then `DotIn`). Until then it reads as absolute.
+    /// Absolute until ld resolves the section around `.` (then `DotIn`).
     Dot,
     DotIn(SectionRef),
     /// Relative to this output section.
@@ -30,42 +30,49 @@ pub enum SymbolSection {
 type Error = bald_error::Diagnostic;
 struct Evaluator<'a> {
     env: &'a dyn Env,
-    /// The output section whose body the expression stands in; None for
-    /// one outside every section (and for addresses and data commands,
-    /// which ld evaluates the same way).
+    /// Body section; None outside bodies and for address/data expressions.
     section: Option<&'a SectionRef>,
     sane: bool,
     lld: bool,
     /// The value came from `.`-like operands (ld's `rel_from_abs`).
     from_dot: bool,
 }
-/// GNU ld's rounding, which takes any alignment, not only powers of two,
-/// in its wrapping arithmetic.
-pub fn align_n(value: u64, align: u64) -> u64 {
-    if align <= 1 {
-        return value;
+impl<'a> Evaluator<'a> {
+    fn new(env: &'a dyn Env, section: Option<&'a SectionRef>) -> Self {
+        Self {
+            env,
+            section,
+            sane: env.sane_expr(),
+            lld: env.lld(),
+            from_dot: false,
+        }
     }
-    (value.wrapping_add(align - 1) / align).wrapping_mul(align)
-}
-impl Evaluator<'_> {
     fn vma(&self, section: &SectionRef) -> u64 {
         self.env.section_ref(section).map_or(0, |(addr, _)| addr)
     }
     fn absolute(&self, v: &Val) -> u64 {
+        if self.lld {
+            return v.value;
+        }
         match &v.base {
             Base::Number => match self.section {
                 Some(section) => v.value.wrapping_add(self.vma(section)),
                 None => v.value,
             },
             Base::Absolute => v.value,
-            Base::Section(s) => v.value.wrapping_add(self.vma(s)),
+            Base::Section(s) | Base::ForcedAbsolute(s) => v.value.wrapping_add(self.vma(s)),
         }
     }
-    fn scalar(&self, v: &Val) -> u64 {
-        if self.lld { self.absolute(v) } else { v.value }
+    fn scalar_expr(&mut self, e: &Expr) -> Result<u64, Error> {
+        if self.lld && matches!(e, Expr::Dot) {
+            self.from_dot = true;
+            return Ok(self.env.dot());
+        }
+        let v = self.eval(e)?;
+        Ok(v.value)
     }
     fn alignment(&self, v: &Val) -> Result<u64, Error> {
-        let value = self.scalar(v);
+        let value = v.value;
         if self.lld && value != 0 && !value.is_power_of_two() {
             return Err("alignment must be power of 2".into());
         }
@@ -74,7 +81,9 @@ impl Evaluator<'_> {
     fn make_abs(&mut self, v: Val) -> Val {
         self.from_dot = false;
         let value = match &v.base {
-            Base::Section(s) => v.value.wrapping_add(self.vma(s)),
+            Base::Section(s) | Base::ForcedAbsolute(s) if !self.lld => {
+                v.value.wrapping_add(self.vma(s))
+            }
             _ => v.value,
         };
         Val {
@@ -83,8 +92,19 @@ impl Evaluator<'_> {
         }
     }
     /// An absolute address read as an offset into the current section.
+    #[inline(always)]
     fn rel_from_abs(&mut self, value: u64) -> Val {
         self.from_dot = true;
+        if self.lld {
+            let base = match self.section {
+                Some(section) => Base::Section(section.clone()),
+                None => match self.env.dot_section() {
+                    Some(section) => Base::Section(section),
+                    None => Base::Absolute,
+                },
+            };
+            return Val { value, base };
+        }
         match self.section {
             Some(section) => Val {
                 value: value.wrapping_sub(self.vma(section)),
@@ -96,7 +116,6 @@ impl Evaluator<'_> {
             },
         }
     }
-    /// A number written in the script, or the value of an absolute symbol.
     fn number(&mut self, value: u64) -> Val {
         if self.lld {
             self.from_dot = false;
@@ -110,21 +129,15 @@ impl Evaluator<'_> {
     }
     fn plain(&mut self, value: u64) -> Val {
         if self.lld {
-            self.from_dot = false;
+            return self.number(value);
         }
         Val {
             value,
-            base: if self.lld {
-                Base::Absolute
-            } else {
-                Base::Number
-            },
+            base: Base::Number,
         }
     }
-    /// Bring two operands to one section the way ld's `fold_binary` does:
-    /// from different sections, both become absolute; beside a plain
-    /// number, the other operand's section becomes the result's, and the
-    /// left one is left a number.
+    /// GNU `fold_binary`: distinct sections become absolute; a plain number
+    /// adopts the other operand's section, moving that base to the right.
     fn unify(&mut self, mut l: Val, mut r: Val) -> (Val, Val) {
         if l.base != r.base {
             if l.base != Base::Number && r.base != Base::Number {
@@ -139,8 +152,8 @@ impl Evaluator<'_> {
     fn binary_right(&mut self, op: BinOp, l: Val, rhs: &Expr) -> Result<Val, Error> {
         let skip = self.lld
             && match op {
-                BinOp::AndAnd => self.absolute(&l) == 0,
-                BinOp::OrOr => self.absolute(&l) != 0,
+                BinOp::AndAnd => l.value == 0,
+                BinOp::OrOr => l.value != 0,
                 _ => false,
             };
         let r = if skip {
@@ -150,7 +163,6 @@ impl Evaluator<'_> {
         };
         self.binary(op, l, r)
     }
-    /// One binary operator, applied the way ld's `fold_binary` does.
     fn binary(&mut self, op: BinOp, l: Val, r: Val) -> Result<Val, Error> {
         if !self.lld {
             let (l, mut r) = self.unify(l, r);
@@ -169,53 +181,30 @@ impl Evaluator<'_> {
                 base: r.base,
             });
         }
-        if matches!(op, BinOp::Add | BinOp::Sub) {
-            // Offsets suffice when the section base cancels or is retained.
-            // Avoid repeated name lookup and address conversion for `s + n`
-            // and `(s + n) - s`, common in generated linker scripts.
-            let value = if op == BinOp::Add {
-                l.value.wrapping_add(r.value)
-            } else {
-                l.value.wrapping_sub(r.value)
-            };
-            if op == BinOp::Sub && l.base == r.base {
-                return Ok(self.number(value));
-            }
-            if matches!(l.base, Base::Section(_)) && r.base == Base::Absolute {
-                return Ok(Val {
-                    value,
-                    base: l.base,
-                });
-            }
-            if op == BinOp::Add && l.base == Base::Absolute && matches!(r.base, Base::Section(_)) {
-                return Ok(Val {
-                    value,
-                    base: r.base,
-                });
-            }
-        }
-        let value = bald_script_operators::eval(op, self.absolute(&l), self.absolute(&r), true)?;
+        let value = bald_script_operators::eval(op, l.value, r.value, true)?;
         let base = match op {
             BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor => match (l.base, r.base) {
                 (Base::Section(_), Base::Section(_)) => {
                     return Err("at least one side of the expression must be absolute".into());
                 }
                 (section @ Base::Section(_), _) | (_, section @ Base::Section(_)) => section,
+                (forced @ Base::ForcedAbsolute(_), _) | (_, forced @ Base::ForcedAbsolute(_)) => {
+                    forced
+                }
                 _ => Base::Absolute,
             },
-            BinOp::Sub if !matches!(r.base, Base::Section(_)) => l.base,
+            BinOp::Sub => match l.base {
+                Base::ForcedAbsolute(s) => Base::Section(s),
+                base if !matches!(r.base, Base::Section(_)) => base,
+                _ => Base::Absolute,
+            },
             _ => Base::Absolute,
         };
-        let value = match &base {
-            Base::Section(section) => value.wrapping_sub(self.vma(section)),
-            _ => {
-                self.from_dot = false;
-                value
-            }
-        };
+        if !matches!(base, Base::Section(_) | Base::ForcedAbsolute(_)) {
+            self.from_dot = false;
+        }
         Ok(Val { value, base })
     }
-    /// Leaf operands, separated to keep temporaries out of recursive eval frames.
     #[inline(never)]
     fn leaf(&mut self, e: &Expr) -> Result<Val, Error> {
         let env = self.env;
@@ -237,7 +226,11 @@ impl Evaluator<'_> {
             Expr::Sym(name) => match env.symbol(name) {
                 Some(value) => match env.symbol_section(name) {
                     Some(section) => Val {
-                        value: value.wrapping_sub(self.vma(&section)),
+                        value: if self.lld {
+                            value
+                        } else {
+                            value.wrapping_sub(self.vma(&section))
+                        },
                         base: Base::Section(section),
                     },
                     None => self.number(value),
@@ -251,9 +244,10 @@ impl Evaluator<'_> {
                 if env.section(name).is_none() {
                     return Err(format!("ADDR({name}): no such output section (yet)").into());
                 }
+                let section = env.section_identity(name);
                 Val {
-                    value: 0,
-                    base: Base::Section(env.section_identity(name)),
+                    value: if self.lld { self.vma(&section) } else { 0 },
+                    base: Base::Section(section),
                 }
             }
             Expr::LoadAddr(name) => Val {
@@ -338,14 +332,7 @@ impl Evaluator<'_> {
                 l
             }
             Expr::Cond(c, a, b) => {
-                let condition = if self.lld && matches!(c.as_ref(), Expr::Dot) {
-                    // Dot is already absolute; retain its evaluator state without rebasing.
-                    self.from_dot = true;
-                    env.dot() != 0
-                } else {
-                    let condition = self.eval(c)?;
-                    self.scalar(&condition) != 0
-                };
+                let condition = self.scalar_expr(c)? != 0;
                 self.eval(if condition { a } else { b })?
             }
             Expr::Align(None, a) => {
@@ -360,14 +347,9 @@ impl Evaluator<'_> {
             Expr::Align(Some(v), a) => {
                 let (v, a) = (self.eval(v)?, self.eval(a)?);
                 if self.lld {
-                    let value = align_n(self.absolute(&v), self.alignment(&a)?);
-                    let offset = if let Base::Section(ref section) = v.base {
-                        self.vma(section)
-                    } else {
-                        0
-                    };
+                    let value = align_n(v.value, self.alignment(&a)?);
                     Val {
-                        value: value.wrapping_sub(offset),
+                        value,
                         base: v.base,
                     }
                 } else {
@@ -396,12 +378,25 @@ impl Evaluator<'_> {
                 }
             }
             Expr::Absolute(a) => {
-                let v = self.eval(a)?;
-                self.make_abs(v)
+                let v = if matches!(a.as_ref(), Expr::Dot) {
+                    self.rel_from_abs(env.dot())
+                } else {
+                    self.eval(a)?
+                };
+                if self.lld
+                    && let Base::Section(s) | Base::ForcedAbsolute(s) = v.base
+                {
+                    self.from_dot = false;
+                    Val {
+                        value: v.value,
+                        base: Base::ForcedAbsolute(s),
+                    }
+                } else {
+                    self.make_abs(v)
+                }
             }
             Expr::Log2Ceil(a) => {
-                let v = self.eval(a)?;
-                let v = self.scalar(&v);
+                let v = self.scalar_expr(a)?;
                 self.plain(match v {
                     0 | 1 => 0,
                     v => u64::from(64 - (v - 1).leading_zeros()),
@@ -418,13 +413,21 @@ impl Evaluator<'_> {
                 };
                 self.rel_from_abs(d)
             }
-            Expr::DataSegmentEnd(e) => self.eval(e)?,
-            Expr::Assert(cond, msg) => {
-                let v = self.eval(cond)?;
-                if self.scalar(&v) == 0 && env.note_assert(msg) {
-                    return Err(msg.clone().into());
+            Expr::DataSegmentEnd(_) if self.lld => self.number(env.dot()),
+            Expr::DataSegmentEnd(e) => {
+                let mut v = self.eval(e)?;
+                if self.section.is_some() {
+                    v = self.make_abs(v);
+                    v.value = 0;
                 }
                 v
+            }
+            Expr::Assert(cond, msg) => {
+                let v = self.eval(cond)?;
+                if v.value == 0 && env.note_assert(msg) {
+                    return Err(msg.clone().into());
+                }
+                if self.lld { self.number(env.dot()) } else { v }
             }
             _ => self.leaf(e)?,
         })
@@ -436,13 +439,7 @@ fn evaluate(
     env: &dyn Env,
     section: Option<&SectionRef>,
 ) -> Result<(u64, SymbolSection), Error> {
-    let mut evaluator = Evaluator {
-        env,
-        section,
-        sane: env.sane_expr(),
-        lld: env.lld(),
-        from_dot: false,
-    };
+    let mut evaluator = Evaluator::new(env, section);
     let v = evaluator.eval(e)?;
     let value = evaluator.absolute(&v);
     let symbol_section = match (v.base, section) {
@@ -454,10 +451,8 @@ fn evaluate(
     Ok((value, symbol_section))
 }
 
-/// Evaluate an expression standing in the body of output section
-/// `section` (None outside every section), as an assignment there would
-/// see it: the address it yields, and the section ld gives a symbol
-/// assigned it.
+/// Evaluate an assignment in `section` (None outside bodies), returning its
+/// address and the section ld gives the assigned symbol.
 pub fn eval_in(
     e: &Expr,
     env: &dyn Env,
@@ -482,5 +477,7 @@ pub fn eval_in_section(
 }
 
 pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
-    evaluate(e, env, None).map(|(value, _)| value)
+    let mut evaluator = Evaluator::new(env, None);
+    let v = evaluator.eval(e)?;
+    Ok(evaluator.absolute(&v))
 }

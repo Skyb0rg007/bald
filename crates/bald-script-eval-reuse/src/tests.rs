@@ -19,6 +19,9 @@ impl Env for Environment {
     fn dot(&self) -> u64 {
         0
     }
+    fn dot_section(&self) -> Option<SectionRef> {
+        Some(SectionRef::Output(self.version.get() as u32))
+    }
     fn symbol(&self, _: &str) -> Option<u64> {
         Some(self.version.get())
     }
@@ -43,6 +46,36 @@ impl Env for Environment {
     fn data_segment_page_size(&self) -> u64 {
         self.page.get()
     }
+}
+#[test]
+fn changing_dot_section_invalidates_retained_provenance_at_same_address() {
+    let env = Environment {
+        lld: Cell::new(true),
+        page: Cell::new(4096),
+        relro: Cell::new(None),
+        version: Cell::new(0),
+    };
+    let trace = Trace {
+        env: &env,
+        reads: RefCell::default(),
+        effects: RefCell::default(),
+        reusable: Cell::new(true),
+    };
+    let expr = Expr::Bin(
+        bald_script_operators::BinOp::Add,
+        Box::new(Expr::Dot),
+        Box::new(Expr::Num(3)),
+    );
+    let result = bald_script_expr::eval::eval_in_section(&expr, &trace, None).unwrap();
+    assert_eq!(result, (3, SymbolSection::Section(SectionRef::Output(0))));
+    let record = Record {
+        reads: trace.reads.into_inner(),
+        effects: trace.effects.into_inner(),
+        result,
+    };
+    assert!(validate(&record, &env));
+    env.version.set(1);
+    assert!(!validate(&record, &env));
 }
 #[test]
 fn reads_after_effects_validate_against_speculative_state_and_roll_back() {
