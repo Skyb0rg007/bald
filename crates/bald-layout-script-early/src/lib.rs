@@ -25,8 +25,13 @@ impl bald_script_early::Inputs for Inputs<'_> {
             .early_defined
             .and_then(|facts| {
                 facts
-                    .iter()
-                    .find(|fact| fact.assignment == assignment.id && fact.name == name)
+                    .binary_search_by(|fact| {
+                        fact.assignment
+                            .cmp(&assignment.id)
+                            .then_with(|| fact.name.as_slice().cmp(name))
+                    })
+                    .ok()
+                    .map(|index| &facts[index])
             })
             .map_or_else(|| self.defined(name), |fact| fact.value)
     }

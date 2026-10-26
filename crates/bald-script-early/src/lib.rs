@@ -321,5 +321,10 @@ pub fn observe_definitions(
             });
         }
     }
+    facts.sort_unstable_by(|a, b| {
+        a.assignment
+            .cmp(&b.assignment)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     facts
 }
