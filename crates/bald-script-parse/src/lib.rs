@@ -120,10 +120,10 @@ fn parse_with_inner(
     }
     let check_arithmetic = state.check_assignment_arithmetic;
     let script = acc.finish(state)?;
-    if check_arithmetic {
-        if let Some(sections) = &script.sections {
-            bald_script_early::check(sections, lld, &|a| !a.provide, None)?;
-        }
+    if check_arithmetic
+        && let Some(sections) = &script.sections
+    {
+        bald_script_early::check(sections, lld, &|a| !a.provide, None)?;
     }
     Ok(script)
 }

@@ -137,7 +137,7 @@ impl<'a> TopParser for Parser<'a> {
                     self.eat(";");
                 }
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
-                    let a = self.provide_call(&command)?;
+                    let a = self.provide_call(command)?;
                     acc.commands.push(Command::Assign(a));
                     self.eat(";");
                 }
@@ -155,7 +155,7 @@ impl<'a> TopParser for Parser<'a> {
                     let text = self.braced_text()?;
                     acc.script.version.push(text);
                 }
-                _ => parse_top_assignment(self, acc, save, &command)?,
+                _ => parse_top_assignment(self, acc, save, command)?,
             }
         }
         Ok(())
@@ -298,7 +298,7 @@ impl<'a> TopParser for Parser<'a> {
             let w = std::str::from_utf8(&raw_word).unwrap_or("");
             match w {
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
-                    out.push(Command::Assign(self.provide_call(&w)?));
+                    out.push(Command::Assign(self.provide_call(w)?));
                     self.eat(";");
                 }
                 "ASSERT" => {
@@ -359,11 +359,11 @@ impl<'a> TopParser for Parser<'a> {
                     // Either `symbol = expr;` or an output section.
                     self.pos = save;
                     let name = self.optional_statement_name()?;
-                    if let Some(name) = name {
-                        if let Some(a) = self.assign_rest(name, false, false)? {
-                            out.push(Command::Assign(a));
-                            continue;
-                        }
+                    if let Some(name) = name
+                        && let Some(a) = self.assign_rest(name, false, false)?
+                    {
+                        out.push(Command::Assign(a));
+                        continue;
                     }
                     self.pos = save;
                     let name = self.word_bytes()?;
