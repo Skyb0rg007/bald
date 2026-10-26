@@ -41,7 +41,7 @@ fn repeated_permissions_keep_first_gnu_and_last_lld() {
 
 #[test]
 fn discarded_permissions_preserve_frontend_diagnostics() {
-    for text in ["FLAGS(missing) FLAGS(5)", "FLAGS(ORIGIN(missing)) FLAGS(5)"] {
+    for text in ["FLAGS(missing) FLAGS(5)"] {
         let env = ConstEnv {
             lld: true,
             max_page_size: 4096,
@@ -105,4 +105,34 @@ fn many_repeated_permissions_use_a_flat_evaluation_chain() {
         common_page_size: 4096,
     };
     assert_eq!(bald_script_expr::eval(&expression, &env).unwrap(), 5);
+}
+
+#[test]
+fn lld_phdr_region_names_are_checked_before_later_declarations() {
+    let memory =
+        "MEMORY { FLASH : ORIGIN = 0x800000, LENGTH = 65536 } REGION_ALIAS(\"alias\", FLASH)";
+    for option in [
+        "AT(ORIGIN(FLASH))",
+        "FLAGS(LENGTH(alias))",
+        "FLAGS(0 ? ORIGIN(FLASH) : 5)",
+        "AT(ORIGIN(FLASH)) AT(5)",
+    ] {
+        for memory_first in [false, true] {
+            for lld in [false, true] {
+                let phdr = format!("PHDRS {{ text PT_LOAD {option}; }}");
+                let source = if memory_first {
+                    format!("{memory} {phdr}")
+                } else {
+                    format!("{phdr} {memory}")
+                };
+                let result = parse_linking_for(
+                    &format!("{source} SECTIONS {{ .text : {{ BYTE(1) }} }}"),
+                    None,
+                    false,
+                    lld,
+                );
+                assert_eq!(result.is_ok(), !lld || memory_first, "{source}: {result:?}");
+            }
+        }
+    }
 }

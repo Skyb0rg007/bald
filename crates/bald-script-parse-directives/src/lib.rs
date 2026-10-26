@@ -110,7 +110,7 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
             flags: None,
             at: None,
         };
-        parse_phdr_options(parser, &mut decl)?;
+        parse_phdr_options(parser, acc, &mut decl)?;
         acc.phdrs.push(decl);
     }
 }
@@ -189,7 +189,30 @@ fn phdr_constant(expression: &mut Expr, pages: (Option<u64>, Option<u64>)) -> Re
     Ok(())
 }
 
-fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()> {
+fn phdr_expression(parser: &mut Parser<'_>, acc: &Acc) -> Result<Expr> {
+    let expression = parser.paren_expr()?;
+    if parser.st.lld {
+        // LLD binds MEMORY query names while reading the expression, including
+        // untaken branches and options later discarded by repeated AT clauses.
+        let missing = std::cell::Cell::new(None);
+        expression.any(&|node| match node {
+            Expr::Origin(name) | Expr::Length(name)
+                if !acc.regions.iter().any(|region| region.name == *name)
+                    && !acc.aliases.contains_key(name.as_bytes()) =>
+            {
+                missing.set(Some(name.to_string()));
+                true
+            }
+            _ => false,
+        });
+        if let Some(name) = missing.take() {
+            return Err(format!("PHDRS: memory region not defined: {name}").into());
+        }
+    }
+    Ok(expression)
+}
+
+fn parse_phdr_options(parser: &mut Parser<'_>, acc: &Acc, decl: &mut PhdrDecl) -> Result<()> {
     loop {
         parser.skip_ws();
         if parser.eat(";") {
@@ -204,13 +227,13 @@ fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()
             "FILEHDR" => decl.filehdr = true,
             "PHDRS" => decl.phdrs = true,
             "AT" => {
-                let expression = parser.paren_expr()?;
+                let expression = phdr_expression(parser, acc)?;
                 if parser.st.lld || decl.at.is_none() {
                     decl.at = Some(expression);
                 }
             }
             "FLAGS" => {
-                let expression = parser.paren_expr()?;
+                let expression = phdr_expression(parser, acc)?;
                 if parser.st.lld {
                     // LLD checks every FLAGS operand even when a later clause
                     // replaces its value. Keep that evaluation in a flat chain:
