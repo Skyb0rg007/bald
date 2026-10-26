@@ -43,7 +43,7 @@ def main():
     # This historical matrix independently checks every byte and executes its
     # first-byte consumer. Fail explicitly if any former discrepancy remains.
     discovered = work / 'original-sort-matrix'
-    command = [sys.executable, Path(__file__).parent / 'results/correctness-nested-sort-2026-10-26/reproduce.py',
+    command = [sys.executable, Path(__file__).resolve().parent / 'results/correctness-nested-sort-2026-10-26/reproduce.py',
                '--bald', binary, '--lld', lld, '--work', discovered]
     result = run(command)
     assert result['status'] == 0, result
