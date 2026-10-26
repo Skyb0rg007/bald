@@ -26,6 +26,14 @@ impl<T> From<Vec<T>> for Commands<T> {
 }
 
 impl<T> Commands<T> {
+    /// Seeded only from the complete parser/renumbering assignment walk.
+    pub fn seed(&mut self, parsed: crate::parsed::Parsed) {
+        self.selection.take();
+        if let Some(selected) = parsed.finish() {
+            let _ = self.selection.set(Arc::new(selected));
+        }
+    }
+
     pub fn into_vec(self) -> Vec<T> {
         self.items
     }

@@ -21,6 +21,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
     }
     let mut commands = std::mem::take(&mut before.commands);
     commands.append(&mut after.commands);
+    let mut selection = bald_script_assignments::parsed::Parsed::default();
     let (mut assignment, mut data, mut spec) = (0, 0, 0);
     let mut renumber_spec = |input: &mut InputSpec| {
         input.rank = InputSpecId::from_u32(spec);
@@ -31,6 +32,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
             Command::Assign(assign) => {
                 assign.id = AssignId::from_u32(assignment);
                 assignment += 1;
+                selection.observe(assign);
             }
             Command::Output(output) => {
                 for item in &mut output.body {
@@ -38,6 +40,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
                         SecCommand::Assign(assign) => {
                             assign.id = AssignId::from_u32(assignment);
                             assignment += 1;
+                            selection.observe(assign);
                         }
                         SecCommand::Data(value) => {
                             value.id = DataCommandId::from_u32(data);
@@ -62,6 +65,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
     }
     let mut combined =
         Sections::from_parsed(commands.into_vec(), flags, inserts, regions, aliases, phdrs);
+    combined.commands.seed(selection);
     combined.default_precedes = before.default_precedes;
     combined.common_before_default = before.common_before_default;
     combined.check_assignment_arithmetic =

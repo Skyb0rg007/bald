@@ -11698,6 +11698,7 @@ dependencies = [
 name = "bald-script-append"
 version = "1.0.0"
 dependencies = [
+ "bald-script-assignments",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-parse",
@@ -11926,6 +11927,7 @@ name = "bald-script-parse-state"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-script-assignments",
  "bald-script-decls",
  "bald-script-name",
  "bald-script-sections",

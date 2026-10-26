@@ -80,3 +80,58 @@ fn ordinary_streams_do_not_initialize_or_scan_the_cache() {
         "ordinary PROVIDE keeps its existing preceding scan"
     );
 }
+
+#[test]
+fn parser_seed_avoids_even_the_first_cold_lookahead() {
+    let mut parsed = bald_script_assignments::parsed::Parsed::default();
+    let mut commands: Commands<_> = vec![assignment(0, true), assignment(1, true)].into();
+    for assignment in &commands {
+        parsed.observe(assignment);
+    }
+    commands.seed(parsed);
+    let visits = Cell::new(0);
+    let assignments = commands.iter().inspect(|_| visits.set(visits.get() + 1));
+    assert_eq!(commands.effective(assignments).count(), 1);
+    assert_eq!(
+        visits.get(),
+        2,
+        "parser seed must avoid the initial AST rebuild"
+    );
+    commands[0].overlay_boundary = false;
+    assert_eq!(selected(&commands), [AssignId::from_u32(0)]);
+}
+
+#[test]
+fn seeds_preserve_all_explicit_positions_and_unrecognized_mutated_names() {
+    for user in 0..=3 {
+        for hidden in [false, true] {
+            let mut entries = vec![
+                assignment(0, true),
+                assignment(1, true),
+                assignment(2, true),
+            ];
+            let mut explicit = assignment(3, false);
+            explicit.hidden = hidden;
+            entries.insert(user, explicit);
+            let mut parsed = bald_script_assignments::parsed::Parsed::default();
+            for assignment in &entries {
+                parsed.observe(assignment);
+            }
+            let expected: Vec<_> = bald_script_assignments::effective(entries.iter())
+                .map(|a| a.id)
+                .collect();
+            let mut commands: Commands<_> = entries.into();
+            commands.seed(parsed);
+            assert_eq!(selected(&commands), expected);
+        }
+    }
+    let mut entries = vec![assignment(0, true), assignment(1, true)];
+    entries[1].name = "arbitrary-marked-name".into();
+    let mut parsed = bald_script_assignments::parsed::Parsed::default();
+    for assignment in &entries {
+        parsed.observe(assignment);
+    }
+    let mut commands: Commands<_> = entries.into();
+    commands.seed(parsed);
+    assert_eq!(selected(&commands), [0, 1].map(AssignId::from_u32));
+}

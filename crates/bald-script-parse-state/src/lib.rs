@@ -218,6 +218,7 @@ impl Acc {
                     .collect(),
                 self.phdrs,
             );
+            sections.commands.seed(st.overlay_selection);
             sections.lld = st.lld;
             sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
             if self.sane_expr {
@@ -428,6 +429,7 @@ pub struct State {
     pub no_cross_refs: Vec<NoCrossRefs>,
     pub rank: u32,
     pub next_assign_id: u32,
+    pub overlay_selection: bald_script_assignments::parsed::Parsed,
     pub next_data_id: u32,
     pub next_overlay_id: u32,
     pub spec_flags: Vec<(bool, SortKind, FileSort)>,

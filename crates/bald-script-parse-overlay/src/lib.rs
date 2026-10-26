@@ -145,14 +145,16 @@ pub fn parse<'a>(
         ] {
             let id = parser.st.next_assign_id;
             parser.st.next_assign_id += 1;
-            out.push(Command::Assign(Assign {
+            let assignment = Assign {
                 id: AssignId::from_u32(id),
                 name: format!("{prefix}{ident}").into(),
                 expr,
                 overlay_boundary: true,
                 provide: true,
                 hidden: false,
-            }));
+            };
+            parser.st.overlay_selection.generated(&assignment);
+            out.push(Command::Assign(assignment));
         }
     }
     Ok(())

@@ -3,6 +3,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, OnceLock};
 
 pub mod commands;
+pub mod parsed;
 
 /// Ordinary definitions retain document-order PROVIDE semantics. GNU OVERLAY
 /// boundaries are fallbacks: user definitions win, otherwise the last generated
@@ -21,34 +22,62 @@ pub(crate) fn effective_cached<'a, I>(
 where
     I: Iterator<Item = &'a Assign> + Clone,
 {
-    let mut seen = FxHashSet::default();
-    let mut preceding = assignments.clone();
-    let all = assignments.clone();
-    let mut overlays = None;
-    assignments.filter(move |assignment| {
-        if !assignment.provide {
-            return true;
+    Effective {
+        preceding: assignments.clone(),
+        all: assignments.clone(),
+        assignments,
+        seen: FxHashSet::default(),
+        overlays: None,
+        cache,
+    }
+}
+
+struct Effective<'a, I> {
+    assignments: I,
+    preceding: I,
+    all: I,
+    seen: FxHashSet<&'a [u8]>,
+    overlays: Option<Arc<FxHashSet<AssignId>>>,
+    cache: Option<&'a OnceLock<Arc<FxHashSet<AssignId>>>>,
+}
+
+impl<'a, I: Iterator<Item = &'a Assign> + Clone> Iterator for Effective<'a, I> {
+    type Item = &'a Assign;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let assignment = self.assignments.next()?;
+            if !assignment.provide || self.provided(assignment) {
+                return Some(assignment);
+            }
         }
+    }
+}
+
+impl<'a, I: Iterator<Item = &'a Assign> + Clone> Effective<'a, I> {
+    #[cold]
+    fn provided(&mut self, assignment: &'a Assign) -> bool {
         if assignment.overlay_boundary {
-            let selected = overlays.get_or_insert_with(|| {
-                cache.map_or_else(
-                    || Arc::new(selection(all.clone())),
-                    |cache| Arc::clone(cache.get_or_init(|| Arc::new(selection(all.clone())))),
+            let selected = self.overlays.get_or_insert_with(|| {
+                self.cache.map_or_else(
+                    || Arc::new(selection(self.all.clone())),
+                    |cache| Arc::clone(cache.get_or_init(|| Arc::new(selection(self.all.clone())))),
                 )
             });
             return selected.contains(&assignment.id);
         }
-        for prior in preceding.by_ref() {
+        for prior in self.preceding.by_ref() {
             if prior.overlay_boundary {
                 continue;
             }
-            let first = seen.insert(prior.name.as_bytes());
+            let first = self.seen.insert(prior.name.as_bytes());
             if prior.id == assignment.id {
                 return first;
             }
         }
         unreachable!("assignment belongs to this script")
-    })
+    }
 }
 
 fn selection<'a, I>(all: I) -> FxHashSet<AssignId>

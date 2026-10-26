@@ -48,3 +48,47 @@ fn explicit_script_precedes_positional_commands_and_ids_remain_unique() {
     assert_eq!(assignments.len(), 4);
     assert_eq!(data.len(), 2);
 }
+
+#[test]
+fn renumbering_reseeds_collision_choices_and_explicit_fallbacks() {
+    let group =
+        "SECTIONS { OVERLAY 0x500000 : AT(0x800000) { .one.a { BYTE(1) } .onea { BYTE(2) } } }";
+    for earlier_user in [false, true] {
+        for later_user in [false, true] {
+            let before = parse(&format!(
+                "{}{}",
+                if earlier_user {
+                    "PROVIDE_HIDDEN(__load_start_onea = 99);"
+                } else {
+                    ""
+                },
+                group
+            ))
+            .unwrap()
+            .sections
+            .unwrap();
+            let after = parse(&format!(
+                "{}{}",
+                group,
+                if later_user {
+                    "PROVIDE(__load_start_onea = 88);"
+                } else {
+                    ""
+                }
+            ))
+            .unwrap()
+            .sections
+            .unwrap();
+            let _ = before.effective_assignments().count();
+            let _ = after.effective_assignments().count();
+            let merged = append(before, after);
+            let selected: Vec<_> = merged
+                .effective_assignments()
+                .filter(|a| a.name == "__load_start_onea")
+                .collect();
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0].overlay_boundary, !earlier_user && !later_user);
+            assert_eq!(selected[0].hidden, earlier_user);
+        }
+    }
+}

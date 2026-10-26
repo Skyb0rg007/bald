@@ -489,14 +489,16 @@ impl<'a> ExprParser for Parser<'a> {
         };
         let id = self.st.next_assign_id;
         self.st.next_assign_id += 1;
-        Ok(Some(Assign {
+        let assignment = Assign {
             id: AssignId::from_u32(id),
             name,
             expr,
             overlay_boundary: false,
             provide,
             hidden,
-        }))
+        };
+        self.st.overlay_selection.user(&assignment);
+        Ok(Some(assignment))
     }
     fn provide_call(&mut self, kind: &str) -> Result<Assign> {
         self.expect("(")?;
