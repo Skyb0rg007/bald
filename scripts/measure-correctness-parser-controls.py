@@ -31,6 +31,7 @@ def main():
     parser.add_argument('--symbols', default='1,10000', help='Comma-separated object symbol counts')
     parser.add_argument('--fresh-only', action='store_true')
     parser.add_argument('--controls', default='ordinary,gnu-memory,lld-memory,gnu-phdr,lld-phdr')
+    parser.add_argument('--comparison-scope', default='Integrated comparison includes concurrent upstream changes; gains are not attributed solely to parser fixes.')
     parser.add_argument('--valgrind', type=Path, default=Path('/workspace/tooling/valgrind/usr/bin/valgrind'))
     parser.add_argument('--pairs', type=int, default=2)
     args = parser.parse_args()
@@ -47,7 +48,7 @@ def main():
                    'LD_PRELOAD': preload, 'BALD_BENCH_RNG_SEED': args.rng_seed}
     report = {'binary_sha256': {}, 'cases': [], 'notes': __doc__,
               'production_source': {'baseline': args.baseline_source, 'candidate': args.candidate_source},
-              'scope': 'Integrated comparison includes concurrent upstream changes; gains are not attributed solely to parser fixes.',
+              'scope': args.comparison_scope,
               'instruction_increase_budget_percent': 0.1, 'pairs': args.pairs,
               'selection': {'symbols': args.symbols, 'controls': args.controls,
                             'fresh_only': args.fresh_only, 'probe': args.probe},
