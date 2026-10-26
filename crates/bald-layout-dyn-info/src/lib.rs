@@ -21,6 +21,7 @@ use bald_resolve_types::Resolution;
 #[derive(Clone, Copy)]
 pub struct DynInfoOptions<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
+    pub dso_positions: &'a [usize],
     pub arch: bald_elf_types::Arch,
     pub lld: bool,
     pub shared: bool,
@@ -89,15 +90,25 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         .script
         .filter(|_| !options.lld && !retained_dsos.is_empty())
         .map_or_else(Vec::new, |script| {
-            script
-                .symbol_refs()
+            let mut names = script.symbol_refs();
+            names.sort_unstable();
+            names.dedup();
+            names
                 .into_iter()
-                .filter(|name| {
+                .filter_map(|name| {
                     retained_dsos
                         .iter()
-                        .any(|id| dsos[id.index()].defs.contains_key(*name))
+                        .filter(|id| dsos[id.index()].defs.contains_key(name))
+                        .map(|id| {
+                            options
+                                .dso_positions
+                                .get(id.index())
+                                .copied()
+                                .unwrap_or(usize::MAX)
+                        })
+                        .min()
+                        .map(|position| (name.to_vec(), position))
                 })
-                .map(<[u8]>::to_vec)
                 .collect()
         });
     let dynsym_undef_overrides = base::undef_overrides(resolution, &effective_dynamic);

@@ -81,3 +81,33 @@ fn fresh_link_observations_do_not_persist_symbol_edits_in_shared_sections() {
         assert_eq!(fails(&sections, facts), !present);
     }
 }
+#[test]
+fn retained_dso_position_cannot_be_revived_by_a_later_regular_provider() {
+    for body in [false, true] {
+        for name in [b"input".as_slice(), b"\xffinput"] {
+            let sections = sections(name, body);
+            let records = vec![(b"chosen".to_vec(), 1, false)];
+            for regular_before in [false, true] {
+                let facts = observe_definitions(&sections, &records, &|_, _| regular_before);
+                // An inactive earlier DSO contributes no retained position, even
+                // when the final object-symbol map contains this same name.
+                assert!(bald_script_early::with_dso_definitions(Some(&facts), &[]).is_none());
+                assert_eq!(fails(&sections, facts.clone()), !regular_before);
+                for position in [0, 1, 2] {
+                    let retained = vec![(name.to_vec(), position)];
+                    let completed =
+                        bald_script_early::with_dso_definitions(Some(&facts), &retained);
+                    let visible = regular_before || position < 1;
+                    assert_eq!(completed.is_some(), !regular_before && position < 1);
+                    assert_eq!(
+                        fails(&sections, completed.unwrap_or_else(|| facts.clone())),
+                        !visible
+                    );
+                }
+                // Reusing the parsed script after discarding/restoring a DSO
+                // cannot alter the original per-link observations.
+                assert_eq!(facts[0].value, regular_before);
+            }
+        }
+    }
+}

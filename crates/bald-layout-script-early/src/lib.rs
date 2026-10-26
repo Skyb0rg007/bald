@@ -20,7 +20,6 @@ impl bald_script_early::Inputs for Inputs<'_> {
         self.0.layout.object_symbols.contains_key(name)
     }
     fn defined_at(&self, name: &[u8], assignment: &bald_script_expr::Assign) -> bool {
-        // A preceding DSO fact is visible only if --as-needed retained a provider.
         self.0
             .layout
             .early_defined
@@ -34,10 +33,7 @@ impl bald_script_early::Inputs for Inputs<'_> {
                     .ok()
                     .map(|index| &facts[index])
             })
-            .map_or_else(
-                || self.defined(name),
-                |fact| fact.value && self.defined(name),
-            )
+            .map_or_else(|| self.defined(name), |fact| fact.value)
     }
     fn max_page_size(&self) -> u64 {
         self.0.layout.page

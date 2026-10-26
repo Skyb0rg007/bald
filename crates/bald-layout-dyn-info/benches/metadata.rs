@@ -29,6 +29,7 @@ fn build(
         outsecs: &mut OutSecs::default(),
         options: DynInfoOptions {
             script: None,
+            dso_positions: &[],
             arch: Arch::X86_64,
             lld: false,
             shared: false,

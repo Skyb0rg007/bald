@@ -345,3 +345,26 @@ pub fn observe_definitions(
     });
     facts
 }
+
+/// Supplement non-DSO observations using sorted retained provider positions.
+/// Clone only when a preceding retained DSO makes a previously false fact true.
+#[cold]
+pub fn with_dso_definitions(
+    facts: Option<&Vec<Defined>>,
+    definitions: &[(Vec<u8>, usize)],
+) -> Option<Vec<Defined>> {
+    if definitions.is_empty() {
+        return None;
+    }
+    let facts = facts?;
+    let mut completed: Option<Vec<Defined>> = None;
+    for (index, fact) in facts.iter().enumerate().filter(|(_, fact)| !fact.value) {
+        if definitions
+            .binary_search_by(|(name, _)| name.cmp(&fact.name))
+            .is_ok_and(|at| definitions[at].1 < fact.boundary)
+        {
+            completed.get_or_insert_with(|| facts.clone())[index].value = true;
+        }
+    }
+    completed
+}

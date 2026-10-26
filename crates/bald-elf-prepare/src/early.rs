@@ -48,21 +48,6 @@ pub(super) fn record(
                 }
             }
         }
-        for (dso, &at) in prepared
-            .dsos
-            .iter()
-            .zip(&prepared.dso_indices)
-            .filter(|(_, at)| **at < boundary)
-        {
-            for name in &queries {
-                if dso.defs.contains_key(name.as_slice()) {
-                    first
-                        .entry(name.clone())
-                        .and_modify(|prior| *prior = (*prior).min(at))
-                        .or_insert(at);
-                }
-            }
-        }
     }
     for fact in &mut facts {
         fact.value |= first.get(&fact.name).is_some_and(|&at| at < fact.boundary);

@@ -169,6 +169,7 @@ where
         },
         info: bald_layout_dyn_info::DynInfoOptions {
             script: opts.script.sections,
+            dso_positions: opts.dynamic.dso_input_indices,
             arch: opts.target.arch,
             lld: opts.dynamic.lld_exports,
             shared: opts.image.shared,
