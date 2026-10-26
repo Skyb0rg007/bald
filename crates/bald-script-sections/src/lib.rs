@@ -2,6 +2,7 @@ use bald_input_origin::{Origin, Source};
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
 use bald_script_expr::{Assign, Expr};
 use bald_script_file_match::FilePattern;
+use bald_script_name::Name;
 use bald_script_spec_index::{SpecAt, SpecIndex, name_bit, pattern_bits};
 use bald_symbol_pattern::Pattern;
 bald_id::define_u32_id! {
@@ -905,7 +906,7 @@ impl Sections {
         matches!(self.commands.get(command), Some(Command::Output(output)) if output.has_fixed_addr() || output.region.is_some() || output.lma_region.is_some() || output.at.is_some())
     }
 
-    pub fn aliases(&self) -> &[(String, String)] {
+    pub fn aliases(&self) -> &[(Name, Name)] {
         &self.aliases
     }
     pub fn discards_orphans(&self) -> bool {
