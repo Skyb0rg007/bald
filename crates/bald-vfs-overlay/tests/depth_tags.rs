@@ -43,7 +43,12 @@ fn excessive_nesting_returns_a_bounded_diagnostic() {
 
 #[test]
 fn verbatim_tags_reject_without_rejecting_shorthand_or_literal_tag_text() {
-    for tag in ["!<tag:yaml.org,2002:str>", "!<tag:yaml.org,2002:int>"] {
+    for tag in [
+        "!<tag:yaml.org,2002:str>",
+        "!<tag:yaml.org,2002:int>",
+        "!<foo1>",
+        "!<foo%3Abar>",
+    ] {
         for text in [
             format!("version: {tag} 0\nroots: []"),
             format!(
@@ -61,7 +66,17 @@ fn verbatim_tags_reject_without_rejecting_shorthand_or_literal_tag_text() {
             );
         }
     }
-    for version in ["0", "!!str 0", "!!int 0"] {
+    for version in [
+        "0",
+        "!!str 0",
+        "!!int 0",
+        "!<str> 0",
+        "!<foo:bar> 0",
+        "!<http://foo> 0",
+        "!<tag:yaml.org,ABCD:str> 0",
+        "!<!> 0",
+        "! 0",
+    ] {
         Overlay::parse(
             &format!("version: {version}\nroots: []"),
             Path::new("overlay.yaml"),
@@ -69,4 +84,25 @@ fn verbatim_tags_reject_without_rejecting_shorthand_or_literal_tag_text() {
         .unwrap();
     }
     Overlay::parse("version: 0\nroots: [{type: file, name: '!<tag:yaml.org,2002:str>', external-contents: actual.obj}]", Path::new("overlay.yaml")).unwrap();
+}
+
+#[test]
+fn verbatim_validation_stops_after_first_document_and_uses_character_offsets() {
+    Overlay::parse(
+        "version: 0\nroots: []\n---\nversion: !<foo1> 0",
+        Path::new("overlay.yaml"),
+    )
+    .unwrap();
+    Overlay::parse(
+        "# café\nversion: !<str> 0\nroots: !<sequence> []",
+        Path::new("overlay.yaml"),
+    )
+    .unwrap();
+    assert!(
+        Overlay::parse(
+            "# café\nversion: !<str> 0\nroots: !<sequence1> []",
+            Path::new("overlay.yaml")
+        )
+        .is_err()
+    );
 }

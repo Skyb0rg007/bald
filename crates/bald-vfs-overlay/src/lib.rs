@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use yaml_rust2::yaml::Yaml;
 
 mod scalars;
+mod tags;
 
 struct Entry {
     virtual_path: PathBuf,
