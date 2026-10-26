@@ -26,17 +26,30 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--baseline-source', required=True)
     parser.add_argument('--candidate-source', required=True)
+    parser.add_argument('--rng-seed', required=True, help='Benchmark-only fixed hexadecimal getrandom seed')
+    parser.add_argument('--probe', action='store_true', help='Only tiny and large ordinary fresh stability controls')
     parser.add_argument('--valgrind', type=Path, default=Path('/workspace/tooling/valgrind/usr/bin/valgrind'))
     parser.add_argument('--pairs', type=int, default=2)
     args = parser.parse_args()
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=False)
-    environment = {**os.environ, 'VALGRIND_LIB': '/workspace/tooling/valgrind/usr/libexec/valgrind'}
+    fixture = Path(__file__).resolve().parent / 'fixtures' / 'measurement-getrandom.c'
+    library = root / 'measurement-getrandom.so'
+    compile_command = ['cc', '-shared', '-fPIC', '-O2', str(fixture), '-o', str(library)]
+    compiled = subprocess.run(compile_command, capture_output=True, timeout=60)
+    assert compiled.returncode == 0, compiled.stderr
+    inherited_preload = os.environ.get('LD_PRELOAD', '')
+    preload = str(library) + (':' + inherited_preload if inherited_preload else '')
+    environment = {**os.environ, 'VALGRIND_LIB': '/workspace/tooling/valgrind/usr/libexec/valgrind',
+                   'LD_PRELOAD': preload, 'BALD_BENCH_RNG_SEED': args.rng_seed}
     report = {'binary_sha256': {}, 'cases': [], 'notes': __doc__,
               'production_source': {'baseline': args.baseline_source, 'candidate': args.candidate_source},
               'scope': 'Integrated comparison includes concurrent upstream changes; gains are not attributed solely to parser fixes.',
               'instruction_increase_budget_percent': 0.1, 'pairs': args.pairs,
-              'within_arm_range_definition': '100 * (max - min) / median instructions'}
+              'within_arm_range_definition': '100 * (max - min) / median instructions',
+              'rng_fixture': {'seed': args.rng_seed, 'source_sha256': digest(fixture),
+                              'library_sha256': digest(library), 'compile_command': compile_command,
+                              'scope': 'Benchmark-only getrandom preload, identical in both arms; no production setting.'}}
     binaries = {}
     tags = {'baseline': 'base', 'candidate': 'cand'}
     for arm, source in [('baseline', args.baseline), ('candidate', args.candidate)]:
@@ -70,7 +83,9 @@ def main():
                           ''.join(f'.globl f{i}\nf{i}: ret\n' for i in range(count)))
         run(['as', source, '-o', obj], environment)
         for name, mode, flags in controls:
-            for retained in [False, True]:
+            if args.probe and name != 'ordinary':
+                continue
+            for retained in ([False] if args.probe else [False, True]):
                 cell = root / f'{count}-{name}-{int(retained)}'
                 cell.mkdir()
                 commands, environments, hashes = {}, {}, {}
