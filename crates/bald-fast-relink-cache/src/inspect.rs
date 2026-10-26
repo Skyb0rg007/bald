@@ -103,7 +103,9 @@ pub(crate) fn inspect<P: Send>(
     // Ordinary Mach-O snapshots include the complete section geometry: a
     // resized loose object cannot patch or repair timestamps. Archives may
     // resize unselected members, so keep their existing inspection path.
-    if limit.fixed_macho_inputs.is_some()
+    if limit
+        .fixed_macho_inputs
+        .is_some_and(|proof| proof.fixed_objects())
         && candidates.iter().any(|candidate| {
             if candidate.kind != CandidateKind::SizeChanged {
                 return false;
