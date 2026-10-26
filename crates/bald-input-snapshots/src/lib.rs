@@ -25,7 +25,9 @@ pub struct Snapshots<'a> {
     words: Vec<u64>,
     entries: FxHashMap<u64, Entry>,
     notes: FxHashMap<&'a str, CacheNoteView<'a>>,
+    #[cfg(target_os = "linux")]
     records: usize,
+    #[cfg(target_os = "linux")]
     complete: bool,
     hits: AtomicUsize,
 }
@@ -41,7 +43,7 @@ impl<'a> Snapshots<'a> {
         if decoded.counts.notes < MIN_FILES {
             return None;
         }
-        let (words, entries, records, complete) = pool::load(&path(cache))?;
+        let (words, entries, _records, _complete) = pool::load(&path(cache))?;
         let mut current = FxHashMap::default();
         let mut bytes = 0usize;
         for note in decoded.into_notes() {
@@ -65,8 +67,10 @@ impl<'a> Snapshots<'a> {
         Some(Self {
             words,
             entries,
-            records,
-            complete,
+            #[cfg(target_os = "linux")]
+            records: _records,
+            #[cfg(target_os = "linux")]
+            complete: _complete,
             notes: current,
             hits: AtomicUsize::new(0),
         })

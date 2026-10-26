@@ -592,6 +592,10 @@ fn try_persist(
                     .filter(|_| !note.racy)
                     .and_then(|r| r.content_hash(&note.path, note.size, note.time))
                     .filter(|&hash| hash != UNKNOWN_CONTENT_HASH)
+                    .filter(|_| {
+                        !note.stable
+                            || time_now(source_path(read, &note.path), note.size) == Some(note.time)
+                    })
                     .unwrap_or_else(|| probe_hash(note.data));
                 if note.stable
                     || time_now(source_path(read, &note.path), note.size) == Some(note.time)

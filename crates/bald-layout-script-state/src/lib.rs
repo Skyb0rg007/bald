@@ -9,7 +9,7 @@ use bald_layout_script_types::{
 };
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
-use bald_script_expr::{AssignId, Env};
+use bald_script_expr::{AssignId, Env, SectionRef};
 use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 /// One output section's addresses from the previous convergence pass.
@@ -324,32 +324,23 @@ impl Env for LayoutEnv<'_> {
             || self.syms.contains_key(name)
             || self.objsyms.contains_key(name)
     }
-    fn symbol_from_dot(&self, name: &[u8]) -> bool {
-        let dot = |s: &SymbolSection| matches!(s, SymbolSection::BodyDot(_));
-        if let Some((_, section)) = self.body.get(name) {
-            return dot(section);
-        }
-        if self.syms.contains_key(name) {
-            return self.sym_sections.get(name).is_some_and(dot);
-        }
-        let previous = self.previous.and_then(|p| p.sections.get(name));
-        if self.assignment != Some(name)
-            && let Some(section) = previous
-        {
-            return dot(section);
-        }
-        !self.objsyms.contains_key(name) && previous.is_some_and(dot)
+    fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
+        self.symbol_provenance(name).0
     }
-    fn symbol_section(&self, name: &[u8]) -> Option<bald_script_expr::SectionRef> {
+    fn symbol_from_dot(&self, name: &[u8]) -> bool {
+        self.symbol_provenance(name).1
+    }
+    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, bool) {
         let relative = |section: &SymbolSection| match section {
-            SymbolSection::Section(name) | SymbolSection::BodyDot(name) => Some(name.clone()),
-            SymbolSection::Absolute | SymbolSection::Dot | SymbolSection::DotIn(_) => None,
+            SymbolSection::Section(name) => (Some(name.clone()), false),
+            SymbolSection::BodyDot(name) => (Some(name.clone()), true),
+            _ => (None, false),
         };
         if let Some((_, section)) = self.body.get(name) {
             return relative(section);
         }
         if self.syms.contains_key(name) {
-            return self.sym_sections.get(name).and_then(relative);
+            return self.sym_sections.get(name).map_or((None, false), relative);
         }
         if self.assignment != Some(name)
             && let Some(section) = self.previous.and_then(|p| p.sections.get(name))
@@ -357,17 +348,21 @@ impl Env for LayoutEnv<'_> {
             return relative(section);
         }
         if let Some(object) = self.objsyms.get(name) {
-            return match object {
+            let section = match object {
                 ObjSym::Abs(_) | ObjSym::DefinedOnly => None,
-                ObjSym::Bound(bound) => (bound.section(self.outsecs))
-                    .map(|sec| bald_script_expr::SectionRef::Output(sec.index() as u32)),
-                ObjSym::Undefined(_) => Some(bald_script_expr::SectionRef::Undefined),
+                ObjSym::Bound(bound) => bound
+                    .section(self.outsecs)
+                    .map(|sec| SectionRef::Output(sec.index() as u32)),
+                ObjSym::Undefined(_) => Some(SectionRef::Undefined),
                 ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } | ObjSym::Output(sec) => {
-                    Some(bald_script_expr::SectionRef::Output(sec.index() as u32))
+                    Some(SectionRef::Output(sec.index() as u32))
                 }
             };
+            return (section, false);
         }
-        self.previous?.sections.get(name).and_then(relative)
+        self.previous
+            .and_then(|p| p.sections.get(name))
+            .map_or((None, false), relative)
     }
     fn sane_expr(&self) -> bool {
         self.sc.sane_expr()

@@ -465,3 +465,57 @@ fn alias_origin_is_a_retained_dependency_even_at_the_same_address() {
     env.version.set(1);
     assert!(!validate(&record, &env));
 }
+
+#[test]
+fn combined_origin_change_invalidates_reuse_at_the_same_address_and_section() {
+    struct Alias {
+        origin: Cell<bool>,
+    }
+    impl Env for Alias {
+        fn dot(&self) -> u64 {
+            0
+        }
+        fn symbol(&self, _: &[u8]) -> Option<u64> {
+            Some(7)
+        }
+        fn symbol_section(&self, _: &[u8]) -> Option<SectionRef> {
+            Some(SectionRef::Output(0))
+        }
+        fn symbol_from_dot(&self, _: &[u8]) -> bool {
+            self.origin.get()
+        }
+        fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
+            None
+        }
+        fn headers_size(&self) -> u64 {
+            0
+        }
+        fn max_page_size(&self) -> u64 {
+            4096
+        }
+        fn common_page_size(&self) -> u64 {
+            4096
+        }
+    }
+    let env = Alias {
+        origin: Cell::new(false),
+    };
+    let trace = Trace {
+        env: &env,
+        reads: RefCell::default(),
+        effects: RefCell::default(),
+        reusable: Cell::new(true),
+    };
+    assert_eq!(
+        trace.symbol_provenance(b"alias"),
+        (Some(SectionRef::Output(0)), false)
+    );
+    let record = Record {
+        reads: trace.reads.into_inner(),
+        effects: trace.effects.into_inner(),
+        result: (7, SymbolSection::Section(SectionRef::Output(0))),
+    };
+    assert!(validate(&record, &env));
+    env.origin.set(true);
+    assert!(!validate(&record, &env));
+}

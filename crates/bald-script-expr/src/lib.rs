@@ -41,8 +41,7 @@ pub enum Expr {
     DataSegmentEnd(Box<Expr>),
 }
 
-/// A section name from a script, or the identity of an actual output section.
-/// Live output descriptions can share a name without sharing a relocation base.
+/// Named or actual output identity; same-named descriptions can have distinct bases.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SectionRef {
     /// Rejected output descriptions have the undefined section as their base.
@@ -70,8 +69,7 @@ pub trait Env {
     fn lld(&self) -> bool {
         false
     }
-    /// Restore every state mutation made by the note_data/relro hooks. A
-    /// speculative retained evaluation must roll back on both hit and miss.
+    /// Roll back all speculative note_data/relro effects, on hits and misses.
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
         None
     }
@@ -82,13 +80,16 @@ pub trait Env {
         None
     }
     fn symbol(&self, name: &[u8]) -> Option<u64>;
-    /// The output section a symbol's value is an offset into, or None for an
-    /// absolute symbol. What a name means in an expression depends on it:
-    /// inside a section, an absolute symbol reads as a plain number.
+    /// Relocation base of a symbol; absolute symbols read as plain numbers in bodies.
     fn symbol_section(&self, _name: &[u8]) -> Option<SectionRef> {
         None
     }
     /// Preserve dot origin through aliases for frontend-specific restrictions.
+    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, bool) {
+        let section = self.symbol_section(name);
+        let from_dot = section.is_some() && self.symbol_from_dot(name);
+        (section, from_dot)
+    }
     fn symbol_from_dot(&self, _name: &[u8]) -> bool {
         false
     }
@@ -112,9 +113,7 @@ pub trait Env {
             SectionRef::Undefined => Some((0, 0)),
         }
     }
-    /// Distinguish a missing section from a forward reference answered by the
-    /// previous pass. Only evaluated operands require existence; untaken branches
-    /// and unused PROVIDEs may name anything.
+    /// Require existence only for evaluated operands, preserving forward references.
     fn section_exists(&self, _name: &[u8]) -> bool {
         true
     }
@@ -159,8 +158,7 @@ pub trait Env {
     fn headers_size(&self) -> u64;
     fn max_page_size(&self) -> u64;
     fn common_page_size(&self) -> u64;
-    /// The address the command line gave a segment, which
-    /// `SEGMENT_START(name, ...)` reads instead of its default.
+    /// Command-line segment address, overriding SEGMENT_START's default.
     fn segment_start(&self, _name: &str) -> Option<u64> {
         None
     }
