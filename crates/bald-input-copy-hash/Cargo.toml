@@ -1,6 +1,6 @@
 [package]
 name = "bald-input-copy-hash"
-include = ["/src/**", "/LICENSE", "/LICENSE-xxhash"]
+include = ["/src/**", "/tests/**", "/LICENSE", "/LICENSE-xxhash"]
 license.workspace = true
 license-file.workspace = true
 description.workspace = true
@@ -19,3 +19,11 @@ workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc.workspace = true
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+bald-macho-copy-shape = { path = "../bald-macho-copy-shape" }
+twox-hash = { workspace = true, features = ["std"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
+tempfile.workspace = true
+memmap2.workspace = true
