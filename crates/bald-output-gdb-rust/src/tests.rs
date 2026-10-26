@@ -256,3 +256,74 @@ fn worker_counts_preserve_cu_order_scopes_origins_and_decline_order() {
         );
     }
 }
+
+#[test]
+fn global_names_follow_needed_local_origins_without_analyzing_unrelated_locals() {
+    for needed in [false, true] {
+        let (mut info, mut abbrev, reference) = fixture(4, false, Endian::Little);
+        let function = abbrev
+            .windows(3)
+            .position(|bytes| bytes == [4, 0x2e, 0])
+            .unwrap();
+        abbrev[function + 2] = 1;
+        let at = info
+            .windows(8)
+            .position(|bytes| bytes == b"\x06STATIC\0")
+            .unwrap();
+        abbrev.pop();
+        let mut child = vec![8];
+        if needed {
+            abbrev.extend([8, 0x2e, 0, 3, 8, 0x3f, 0x0c, 0x6e, 8, 0, 0, 0]);
+            child.extend_from_slice(b"nested\0\x01_Rnested\0");
+            info[reference..reference + 4].copy_from_slice(&(at as u32).to_le_bytes());
+        } else {
+            abbrev.extend([8, 0x2e, 0, 0x31, 0x13, 0, 0, 0]);
+            child.extend_from_slice(&(at as u32).to_le_bytes()); // Unreachable self-origin.
+        }
+        child.push(0); // End function children.
+        info.splice(at..at, child);
+        let length = (info.len() - 4) as u32;
+        info[..4].copy_from_slice(&length.to_le_bytes());
+        let names = decoded(&info, &abbrev, Endian::Little).unwrap();
+        assert!(names.contains_key(b"fixture::probe".as_slice()));
+        assert!(names.contains_key(b"fixture::STATIC".as_slice()));
+        assert_eq!(names.contains_key(b"fixture::nested".as_slice()), needed);
+        if needed {
+            assert_eq!(names.get(b"fixture::nested".as_slice()), Some(&0x30));
+        }
+    }
+}
+
+#[test]
+fn unnamed_namespaces_keep_gdb_scope_and_empty_names_fail_closed() {
+    for attribute in [false, true] {
+        let (mut info, mut abbrev, reference) = fixture(4, false, Endian::Little);
+        let start = info
+            .windows(8)
+            .position(|bytes| bytes == b"fixture\0")
+            .unwrap();
+        let shift = if attribute { 7 } else { 8 };
+        info.drain(start..start + shift);
+        let reference = reference - shift;
+        let target = u32::from_le_bytes(info[reference..reference + 4].try_into().unwrap());
+        info[reference..reference + 4].copy_from_slice(&(target - shift as u32).to_le_bytes());
+        let length = (info.len() - 4) as u32;
+        info[..4].copy_from_slice(&length.to_le_bytes());
+        if !attribute {
+            let at = abbrev
+                .windows(7)
+                .position(|bytes| bytes == [2, 0x39, 1, 3, 8, 0, 0])
+                .unwrap();
+            abbrev.drain(at + 3..at + 5);
+        }
+        let names = decoded(&info, &abbrev, Endian::Little);
+        if attribute {
+            assert!(names.is_none());
+        } else {
+            let names = names.unwrap();
+            assert_eq!(names.get(b"(anonymous namespace)".as_slice()), Some(&0x10));
+            assert!(names.contains_key(b"(anonymous namespace)::Widget".as_slice()));
+            assert!(names.contains_key(b"(anonymous namespace)::probe".as_slice()));
+        }
+    }
+}

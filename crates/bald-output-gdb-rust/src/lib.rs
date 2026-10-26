@@ -46,6 +46,7 @@ struct Node<'a> {
     linkage: Option<&'a [u8]>,
     external: bool,
     scope: bool,
+    namespace: bool,
     kind: Option<u8>,
     index_children: bool,
 }

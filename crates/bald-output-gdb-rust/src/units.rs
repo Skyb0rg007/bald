@@ -110,6 +110,7 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
                     | gimli::DW_TAG_interface_type
                     | gimli::DW_TAG_union_type
             ),
+            namespace: tag == gimli::DW_TAG_namespace,
             kind,
             // Like GDB's Rust indexer, keep function declarations but
             // exclude their local DIE subtrees from global name lookup.
@@ -203,6 +204,12 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
             root = true;
         }
         node.external |= matches!(tag, gimli::DW_TAG_namespace | gimli::DW_TAG_module);
+        if node.namespace && node.name.is_some_and(|name| name.is_empty()) {
+            return Ok(Parsed::Unsupported(format!(
+                "CU {:#x}: empty namespace name",
+                requested.offset
+            )));
+        }
         stack.push(nodes.len());
         nodes.push(node);
     }

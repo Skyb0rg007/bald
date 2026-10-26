@@ -97,7 +97,13 @@ fn resolve<'a>(
     };
     chain.pop();
     let effective = Effective {
-        name: node.name.or(inherited.and_then(|value| value.name)),
+        name: node
+            .name
+            .or(inherited.and_then(|value| value.name))
+            .or_else(|| {
+                node.namespace
+                    .then_some(b"(anonymous namespace)".as_slice())
+            }),
         linkage: node.linkage.or(inherited.and_then(|value| value.linkage)),
         parent: inherited.map_or(node.parent, |value| value.parent),
         external: node.external || inherited.is_some_and(|value| value.external),
@@ -106,28 +112,46 @@ fn resolve<'a>(
     Some(effective)
 }
 
-fn prefix(
-    nodes: &[Node<'_>],
-    effective: &[Effective<'_>],
-    parent: Option<usize>,
-    chain: &mut Vec<usize>,
-    name: &mut Vec<u8>,
-) -> Option<()> {
-    let Some(index) = parent else { return Some(()) };
-    if chain.len() == 128 || chain.contains(&index) || name.len() > 65_536 {
-        return None;
+struct Resolver<'nodes, 'data> {
+    nodes: &'nodes [Node<'data>],
+    offsets: &'nodes FxHashMap<u64, usize>,
+    cache: Vec<Option<Effective<'data>>>,
+    origins: Vec<usize>,
+}
+
+impl<'data> Resolver<'_, 'data> {
+    fn get(&mut self, index: usize) -> Option<Effective<'data>> {
+        resolve(
+            self.nodes,
+            self.offsets,
+            index,
+            &mut self.origins,
+            &mut self.cache,
+        )
     }
-    chain.push(index);
-    let value = effective[index];
-    prefix(nodes, effective, value.parent, chain, name)?;
-    if nodes[index].scope
-        && let Some(part) = value.name.filter(|name| !name.is_empty())
-    {
-        name.extend_from_slice(part);
-        name.extend_from_slice(b"::");
+
+    fn prefix(
+        &mut self,
+        parent: Option<usize>,
+        chain: &mut Vec<usize>,
+        name: &mut Vec<u8>,
+    ) -> Option<()> {
+        let Some(index) = parent else { return Some(()) };
+        if chain.len() == 128 || chain.contains(&index) || name.len() > 65_536 {
+            return None;
+        }
+        chain.push(index);
+        let value = self.get(index)?;
+        self.prefix(value.parent, chain, name)?;
+        if self.nodes[index].scope
+            && let Some(part) = value.name.filter(|name| !name.is_empty())
+        {
+            name.extend_from_slice(part);
+            name.extend_from_slice(b"::");
+        }
+        chain.pop();
+        Some(())
     }
-    chain.pop();
-    Some(())
 }
 
 fn word(output: &mut Vec<u8>, value: u64, size: usize, endian: Endian) {
@@ -173,17 +197,17 @@ pub(super) fn encode(
     missing: &[Unit],
     endian: Endian,
 ) -> Result<Discovery> {
-    let mut cache = vec![None; nodes.len()];
-    let mut effective = Vec::with_capacity(nodes.len());
-    for index in 0..nodes.len() {
-        let Some(value) = resolve(nodes, offsets, index, &mut Vec::new(), &mut cache) else {
-            return Ok(Discovery::Unsupported(format!(
-                "Rust DIE {:#x}: unresolved or cyclic name origin {:?}",
-                nodes[index].offset, nodes[index].origin
-            )));
-        };
-        effective.push(value);
-    }
+    // Resolve only names that can enter the index and their referenced
+    // ancestors/origins. Function-local graphs need no global analysis unless
+    // an indexed DIE explicitly reaches them. Reuse traversal/name buffers.
+    let mut resolver = Resolver {
+        nodes,
+        offsets,
+        cache: vec![None; nodes.len()],
+        origins: Vec::new(),
+    };
+    let mut scopes = Vec::new();
+    let mut qualified = Vec::new();
     let mut contributions: Vec<_> = missing
         .iter()
         .map(|unit| Contribution {
@@ -197,8 +221,14 @@ pub(super) fn encode(
         .enumerate()
         .map(|(index, unit)| (unit.offset, index))
         .collect();
-    for (node, value) in nodes.iter().zip(&effective) {
+    for (index, node) in nodes.iter().enumerate() {
         let Some(kind) = node.kind else { continue };
+        let Some(value) = resolver.get(index) else {
+            return Ok(Discovery::Unsupported(format!(
+                "Rust DIE {:#x}: unresolved or cyclic name origin {:?}",
+                node.offset, node.origin
+            )));
+        };
         let unit = *units.get(&node.unit).context("missing Rust name unit")?;
         let output = if kind == 1 {
             &mut contributions[unit].types
@@ -212,15 +242,10 @@ pub(super) fn encode(
             .filter(|&offset| offset != 0)
             .context("invalid Rust DIE offset")?;
         if let Some(name) = value.name {
-            let mut qualified = Vec::new();
-            if prefix(
-                nodes,
-                &effective,
-                value.parent,
-                &mut Vec::new(),
-                &mut qualified,
-            )
-            .is_none()
+            qualified.clear();
+            if resolver
+                .prefix(value.parent, &mut scopes, &mut qualified)
+                .is_none()
             {
                 return Ok(Discovery::Unsupported(format!(
                     "Rust DIE {:#x}: cyclic or over-budget scope",
