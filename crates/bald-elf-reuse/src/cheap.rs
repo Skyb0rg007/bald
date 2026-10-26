@@ -6,10 +6,7 @@ use bald_elf_types::{
 use bald_output_apply_types::{Job, RelocationLayout};
 
 pub(super) fn word_data(job: &Job, layout: RelocationLayout<'_, '_>) -> bool {
-    if layout.arch != Arch::X86_64
-        || job.output.len() <= 4096
-        || layout.deletions.section(job.section).is_some()
-    {
+    if layout.arch != Arch::X86_64 || layout.deletions.section(job.section).is_some() {
         return false;
     }
     let file = job.section.file().index();
@@ -33,9 +30,9 @@ pub(super) fn word_data(job: &Job, layout: RelocationLayout<'_, '_>) -> bool {
             && {
                 // Keep the common absolute-pointer loop as a single comparison.
                 let mut relas = relas.iter();
-                relas
-                    .find(|r| r.rtype() != R_X86_64_64)
-                    .is_none_or(|r| other_words(r.rtype(), relas.map(|r| r.rtype())))
+                relas.find(|r| r.rtype() != R_X86_64_64).is_none_or(|r| {
+                    job.output.len() > 4096 && other_words(r.rtype(), relas.map(|r| r.rtype()))
+                })
             }
     })
 }

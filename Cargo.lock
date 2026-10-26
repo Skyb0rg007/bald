@@ -4340,6 +4340,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-script-defaults"
+version = "1.0.0"
+dependencies = [
+ "bald-arithmetic",
+ "bald-elf-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-state",
+ "bald-layout-script-types",
+ "bald-script-expr",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-layout-script-early"
 version = "1.0.0"
 dependencies = [
@@ -4457,6 +4470,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-bounds",
+ "bald-layout-script-defaults",
  "bald-layout-script-order",
  "bald-layout-script-output",
  "bald-layout-script-phdr",
@@ -7462,6 +7476,7 @@ dependencies = [
 name = "bald-output-bytes"
 version = "1.0.0"
 dependencies = [
+ "libc",
  "tempfile",
 ]
 
@@ -7930,6 +7945,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-records",
  "bald-layout-types",
+ "bald-output-bytes",
  "bald-output-digest",
  "bald-output-io",
  "bald-output-patch-validate",

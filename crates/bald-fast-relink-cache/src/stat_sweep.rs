@@ -16,8 +16,10 @@ pub(crate) fn sweep<'a, 'link>(
 ) -> Option<Vec<Candidate<'a, 'link>>> {
     // One statx per input dominates large null links, so large manifests use
     // the existing Rayon pool. Small lists stay serial to avoid wakeup cost.
-    let parallel =
-        bald_performance_policy::fast_relink::PRODUCTION.parallel_stat_sweep(manifest.files.len());
+    let parallel = bald_performance_policy::fast_relink::PRODUCTION
+        .parallel_stat_sweep(manifest.files.len())
+        && rayon::current_thread_index().is_some()
+        && rayon::current_num_threads() > 1;
     let (verdicts, misses_ok): (Option<Vec<_>>, bool) = if parallel {
         use rayon::prelude::*;
         (

@@ -574,20 +574,28 @@ pub fn patch_output_mode(
                 for window in patch.windows() {
                     let end = window.as_range().start;
                     if at < end {
-                        map[at..end]
-                            .copy_from_slice(&patch.input()[at - output.start..end - output.start]);
+                        bald_output_bytes::copy_streaming(
+                            &mut map[at..end],
+                            &patch.input()[at - output.start..end - output.start],
+                        );
                     }
                     at = window.end();
                 }
                 if at < output.end {
-                    map[at..output.end].copy_from_slice(&patch.input()[at - output.start..]);
+                    bald_output_bytes::copy_streaming(
+                        &mut map[at..output.end],
+                        &patch.input()[at - output.start..],
+                    );
                 }
                 refill(&mut map, patch.output().end(), patch.slot().end());
                 dirty.extend([patch.output().as_range(), patch.slot().as_range()]);
             }
             ValidatedPatchOperation::Gaps(patch) => {
                 for copy in patch.copies() {
-                    map[copy.output().as_range()].copy_from_slice(copy.input());
+                    bald_output_bytes::copy_streaming(
+                        &mut map[copy.output().as_range()],
+                        copy.input(),
+                    );
                     dirty.push(copy.output().as_range());
                 }
                 refill(&mut map, patch.output().end(), patch.slot().end());
@@ -598,7 +606,10 @@ pub fn patch_output_mode(
                 dirty.push(write.output().as_range());
             }
             ValidatedPatchOperation::Resize(patch) => {
-                map[patch.output().as_range()].copy_from_slice(patch.input());
+                bald_output_bytes::copy_streaming(
+                    &mut map[patch.output().as_range()],
+                    patch.input(),
+                );
                 refill(&mut map, patch.output().end(), patch.slot().end());
                 dirty.extend([patch.output().as_range(), patch.slot().as_range()]);
                 for write in patch.writes() {

@@ -1,5 +1,6 @@
 //! Parallel final ELF symbol resolution.
 
+use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
 use bald_resolve_shard_state::{
     LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,
 };
@@ -547,6 +548,7 @@ pub fn resolve_mid<'link>(
             let mut saw_common = false;
             let mut positional_history = Vec::new();
             let mut tls_touched = Vec::new();
+            let mut undefined_types = UndefinedTypes::default();
             let mut ahead = prefetch_ahead().then(|| Lookahead::new(files, &per_file, s));
 
             for (file_idx, obj) in files.iter().enumerate() {
@@ -654,20 +656,16 @@ pub fn resolve_mid<'link>(
                         } else {
                             g.tls |= TLS_PLAIN_REFERENCE;
                         }
-                        if sym.binding() != STB_WEAK {
-                            if g.strong_ref.is_none() {
-                                // A strong declaration supersedes any weak
-                                // declaration's type, including with NOTYPE.
-                                g.strong_ref = Some(StrongReference::File(
-                                    FileId::from_usize_unchecked(file_idx),
-                                ));
-                                g.undef_type = sym.sym_type();
-                            } else if g.undef_type == STT_NOTYPE {
-                                g.undef_type = sym.sym_type();
-                            }
-                        } else if g.strong_ref.is_none() && g.undef_type == STT_NOTYPE {
-                            g.undef_type = sym.sym_type();
-                        }
+                        undefined_types.observe(
+                            lld_duplicates,
+                            gidx.index(),
+                            g,
+                            Declaration {
+                                file: FileId::from_usize_unchecked(file_idx),
+                                symbol_type: sym.sym_type(),
+                                weak: sym.binding() == STB_WEAK,
+                            },
+                        );
                         continue;
                     }
 

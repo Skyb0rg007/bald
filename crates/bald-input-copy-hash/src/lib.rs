@@ -12,6 +12,8 @@ mod secret;
 #[cfg(any(not(all(target_os = "macos", target_arch = "aarch64")), test))]
 mod shape;
 
+pub const MIN_COPY_BYTES: usize = 1 << 20;
+
 #[derive(Clone, Default)]
 pub enum Digest<'a> {
     #[default]
@@ -28,7 +30,8 @@ impl<'a> Digest<'a> {
         }
         if allowed
             && (!cfg!(all(target_os = "macos", target_arch = "aarch64")) || racy)
-            && (4 << 20..=64 << 20).contains(&data.len())
+            && (MIN_COPY_BYTES..=64 << 20).contains(&data.len())
+            && (racy || data.len() >= 4 << 20)
             && size == data.len() as u64
             && let Some(plan) = Plan::new(data, racy)
         {
@@ -99,6 +102,11 @@ impl<'a> Plan<'a> {
             return None;
         }
         let body = copy_body(data)?;
+        // Settled medium inputs may retain their digest; avoid hashing their
+        // unchanged bodies merely because a full replan copies them again.
+        if !required && body.len() <= 4 << 20 {
+            return None;
+        }
         let plan = Self {
             before: data[..body.start].to_vec(),
             after: data[body.end..].to_vec(),

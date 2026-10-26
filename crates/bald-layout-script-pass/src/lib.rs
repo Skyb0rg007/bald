@@ -1,16 +1,8 @@
-//! Applying a linker script's `SECTIONS` command to the image.
+//! Apply script sections, assignments and orphan placement to ELF layout.
 //!
-//! Ordinary layout ranks output sections by permission and name, packs them
-//! into segments, and hands out addresses. A script replaces the middle of
-//! that: it says which output sections exist, in what order, where each one
-//! starts, and what symbols the walk defines on the way past. What it does
-//! not say — orphan sections it never named — still follows the built-in
-//! rules, placed among the script's sections by their ordinary rank.
-//!
-//! Two passes. The first walks the script with a location counter, giving
-//! every allocated section an address; the second turns those addresses into
-//! file offsets and LOAD segments, keeping each segment's offset congruent to
-//! its address modulo the page size, which is what the loader requires.
+//! The address walk converges section positions, symbol values and header
+//! counts. The segment pass assigns file offsets and LOAD segments with
+//! offsets congruent to virtual addresses modulo the page size.
 
 mod relro;
 
@@ -304,6 +296,13 @@ pub fn assign(
                 linker_made: &linker_made,
             },
         )?;
+        bald_layout_script_defaults::apply(
+            sc,
+            outsecs,
+            order,
+            (arch, page, separate_code),
+            &mut pass,
+        );
         if sc.default_precedes && relro_phdr && pass.relro.is_none() {
             pass.relro = default_relro.map(|(start, end)| RelroBounds {
                 start,
@@ -528,7 +527,7 @@ pub fn symbols(
                     .and_then(|pass| pass.replayed.bases.commons),
             );
         }
-        let pass = bald_layout_script_walk::one_pass(
+        let mut pass = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
             &PassInputs {
@@ -554,6 +553,13 @@ pub fn symbols(
                 linker_made: &[],
             },
         )?;
+        bald_layout_script_defaults::apply(
+            inputs.sections,
+            outsecs,
+            inputs.order,
+            (arch, inputs.page, inputs.separate_code),
+            &mut pass,
+        );
         let next = replay_nonallocated.then(|| snapshots(outsecs));
         let repeated = previous.as_ref().is_some_and(|last| {
             last.symbols == pass.symbols

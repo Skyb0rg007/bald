@@ -48,6 +48,12 @@ fn geometry_excludes_metadata_aliases_and_foreign_objects() {
 
 #[test]
 fn supplied_and_settled_digests_keep_the_original_contract() {
+    let medium = object((1 << 20) + 64);
+    assert!(
+        Digest::new(&medium, medium.len() as u64, false, None, true)
+            .plan()
+            .is_none()
+    );
     let bytes = object((4 << 20) + 64);
     let given = Digest::new(&bytes, bytes.len() as u64, true, Some(17), true);
     assert!(given.plan().is_none());
@@ -66,7 +72,7 @@ fn copied_digest_matches_the_reference_and_uncopied_inputs_remain_unknown() {
     if !std::is_x86_feature_detected!("avx512f") {
         return;
     }
-    let bytes = object((4 << 20) + 23);
+    let bytes = object((1 << 20) + 23);
     let digest = Digest::new(&bytes, bytes.len() as u64, true, None, true);
     assert_eq!(digest.unwrap_or_else(|| 55), 0);
     let plan = digest.plan().unwrap();
