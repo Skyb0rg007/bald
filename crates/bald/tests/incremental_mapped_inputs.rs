@@ -20,7 +20,9 @@ fn mapped_loose_archived_and_transcoded_edits_agree_with_cold_links() {
         ("x86_64-linux-gnu", ".quad", false),
         ("x86_64-linux-gnu", ".quad", true),
         ("i386-linux-gnu", ".long", false),
+        ("i386-linux-gnu", ".long", true),
         ("aarch64_be-linux-gnu", ".quad", false),
+        ("aarch64_be-linux-gnu", ".quad", true),
     ] {
         for incremental in [false, true] {
             let temp = tempfile::tempdir().unwrap();
