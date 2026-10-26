@@ -301,6 +301,16 @@ fn positional_providers_bind_final_ids_across_interleaved_layouts() {
         [13, 17, 3, 3, 7]
     );
     assert!(recorded.iter().all(|p| p.name == b"p"));
+    assert_eq!(
+        recorded.iter().map(|p| p.phase).collect::<Vec<_>>(),
+        [
+            bald_input_script::ProvidePhase::AfterDefault,
+            bald_input_script::ProvidePhase::AfterDefault,
+            bald_input_script::ProvidePhase::BeforeDefault,
+            bald_input_script::ProvidePhase::BeforeDefault,
+            bald_input_script::ProvidePhase::BeforeDefault,
+        ]
+    );
 }
 
 #[test]

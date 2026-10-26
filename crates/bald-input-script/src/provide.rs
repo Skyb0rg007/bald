@@ -1,6 +1,6 @@
 //! Bind positional GNU providers to the final command identities without adding
 //! provenance to every assignment or changing the ordinary input records.
-use crate::{CliScriptOrder, PositionalProvide};
+use crate::{CliScriptOrder, PositionalProvide, ProvidePhase};
 use anyhow::{Result, ensure};
 use bald_script_expr::{Assign, AssignId};
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -27,11 +27,12 @@ fn assignments(sections: &Sections) -> impl Iterator<Item = &Assign> {
     })
 }
 
-fn fact(assign: &Assign, position: usize) -> PositionalProvide {
+fn fact(assign: &Assign, position: usize, phase: ProvidePhase) -> PositionalProvide {
     PositionalProvide {
         name: assign.name.as_bytes().to_vec(),
         position,
         assignment: AssignId::from_u32(0),
+        phase,
     }
 }
 
@@ -52,18 +53,23 @@ impl Capture {
                     previous.map_or(0, |s| assignments(s).count())
                 }
             });
-            self.layouts.push((first + ordinal, fact(assign, position)));
+            self.layouts.push((
+                first + ordinal,
+                fact(assign, position, ProvidePhase::AfterDefault),
+            ));
         }
     }
 
     pub fn pending(&mut self, first: usize, pending: &[Assign], position: usize) {
-        self.pending.extend(
-            pending
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| a.provide)
-                .map(|(ordinal, assign)| (first + ordinal, fact(assign, position))),
-        );
+        self.pending
+            .extend(pending.iter().enumerate().filter(|(_, a)| a.provide).map(
+                |(ordinal, assign)| {
+                    (
+                        first + ordinal,
+                        fact(assign, position, ProvidePhase::BeforeDefault),
+                    )
+                },
+            ));
     }
 
     pub fn before_append(&mut self, sections: Option<&Sections>) {

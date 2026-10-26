@@ -438,4 +438,11 @@ pub struct PositionalProvide {
     pub name: Vec<u8>,
     pub position: usize,
     pub assignment: bald_script_expr::AssignId,
+    pub phase: ProvidePhase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProvidePhase {
+    BeforeDefault,
+    AfterDefault,
 }
