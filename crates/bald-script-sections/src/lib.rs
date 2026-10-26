@@ -378,7 +378,7 @@ pub struct Sections {
     /// Insert descriptions into the built-in layout, or replace it when absent.
     pub inserts: Vec<Insert>,
     regions: Vec<MemoryRegion>,
-    /// REGION_ALIAS names share the same MEMORY cursor.
+    /// Stable bytewise order preserves first-declared duplicate precedence.
     aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
     phdrs: Vec<PhdrDecl>,
     discard_orphans: bool,
@@ -407,9 +407,10 @@ impl Sections {
         spec_flags: Vec<(bool, SortKind, FileSort)>,
         inserts: Vec<Insert>,
         regions: Vec<MemoryRegion>,
-        aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
+        mut aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
+        aliases.sort_by(|(left, _), (right, _)| left.cmp(right));
         let bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
         let (index, file_sensitive) = spec_index(&commands);
         let constrained = commands
@@ -923,16 +924,15 @@ impl Sections {
     /// The region a name refers to, following `REGION_ALIAS`.
     pub fn region_of<'a>(&'a self, name: &'a [u8]) -> &'a [u8] {
         let mut name = name;
-        // Aliases of aliases are legal; the chain is a handful long at most.
         for _ in 0..8 {
-            match self.aliases.iter().find(|(a, _)| a.as_bytes() == name) {
+            let at = self.aliases.partition_point(|(a, _)| a.as_bytes() < name);
+            match self.aliases.get(at).filter(|(a, _)| a.as_bytes() == name) {
                 Some((_, target)) => name = target.as_bytes(),
                 None => break,
             }
         }
         name
     }
-
     /// Script-declared program headers.
     pub fn phdrs(&self) -> &[PhdrDecl] {
         &self.phdrs
