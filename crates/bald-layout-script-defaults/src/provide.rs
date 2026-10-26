@@ -12,12 +12,26 @@ pub fn initial(
     let mut sections = FxHashMap::default();
     let script = inputs.layout.sections;
     if let Some(cursor) = cursor.filter(|_| script.default_overrides(b"_end")) {
-        for name in script.symbol_refs() {
+        let value_refs = script.value_refs();
+        let demanded = |name: &[u8]| {
+            value_refs.contains(&name)
+                || script.effective_assignments().any(|a| {
+                    a.name.as_bytes() == name && inputs.layout.provided_symbols.contains(&a.id)
+                })
+        };
+        let assigned = script
+            .effective_assignments()
+            .filter(|a| {
+                script.default_overrides(&a.name) || inputs.layout.provided_symbols.contains(&a.id)
+            })
+            .map(|a| a.name.as_bytes());
+        for name in script.symbol_refs().into_iter().chain(assigned) {
             let Some(binding) = cursor.binding(name, true) else {
                 continue;
             };
             if !script.default_overrides(name)
-                && (explicit(script, name)
+                && (!demanded(name)
+                    || explicit(script, name)
                     || inputs
                         .layout
                         .object_symbols

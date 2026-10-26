@@ -29,9 +29,11 @@ def main():
     exit_code = 'mov $7,%ebx\nmov $1,%eax\nint $0x80' if args.elf32 else 'mov $7,%edi\nmov $60,%eax\nsyscall'
     layout = 'ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) *(COMMON) } }\n'
 
-    def case(family, mode, route, name, definitions, *, flags=(), object_definition='', storage='.long 7', bss='.space 8'):
+    def case(family, mode, route, name, definitions, *, flags=(), object_definition='', storage='.long 7', bss='.space 8', references=True):
+        target = name if references else 'alias'
+        wanted = [name, 'alias', 'obj'] if references else ['alias', 'obj']
         path = gate.directory(f'{family}-{mode}-{route}-{name}-' + '-'.join(str(f).replace('/', '_') for f in flags),
-                              f'.text\n.globl _start\n_start: {exit_code}\n{pointer}{name},alias\n.data\n.globl obj\nobj: {storage}\n.bss\n{bss}\n.data\n{object_definition}\n'.encode())
+                              f'.text\n.globl _start\n_start: {exit_code}\n{pointer}{target},alias\n.data\n.globl obj\nobj: {storage}\n.bss\n{bss}\n.data\n{object_definition}\n'.encode())
         if args.elf32:
             positional.module.checked([gate.assembler, '-m32', '-c', path / 'input.s', '-o', path / 'input.o'])
         for edit, definition in enumerate(definitions):
@@ -44,7 +46,7 @@ def main():
                 script_flags = ['-T', control, *script_flags]
             width = ['-m', 'elf_i386'] if args.elf32 else []
             gate.link(family, mode, path, edit, [*width, *flags, *script_flags],
-                      lambda image: positional.metadata(image, [name, 'alias', 'obj'], ['.text', '.data']),
+                      lambda image: positional.metadata(image, wanted, ['.text', '.data']),
                       None if args.elf32 or '-shared' in flags or '-pie' in flags or '-r' in flags else positional.native(7))
 
     names = ['_end', 'end', '_edata', 'edata', '__bss_start', '_etext', 'etext', '__etext']
@@ -75,6 +77,11 @@ def main():
                                   ('common', f'.comm {name},16,8')]:
             case(f'conditional-object-{label}', 'gnu', 'positional', name,
                  [f'PROVIDE({name} = 0x1234); alias = {name};'], object_definition=definition)
+    for name in names:
+        case('conditional-unused', 'gnu', 'positional', name,
+             [f'PROVIDE({name} = 0x1234); alias = DEFINED({name});',
+              f'PROVIDE({name} = 0x5678); alias = DEFINED({name}) ? {name} : 0;',
+              f'PROVIDE({name} = 0x1234); alias = DEFINED({name});'], references=False)
     for mode in ['gnu', 'lld']:
         for route in ['positional', 'direct', 'include']:
             for name in names:
