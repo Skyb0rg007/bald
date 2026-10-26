@@ -12,13 +12,35 @@ pub enum FilePattern {
 
 impl FilePattern {
     pub fn parse(text: &str) -> Self {
-        Self::parse_bytes(text.as_bytes())
+        Self::parse_text_for(text, false)
     }
     pub fn parse_bytes(bytes: &[u8]) -> Self {
         Self::parse_bytes_for(bytes, false)
     }
     /// LLD quoted file patterns remain literal, including wildcard bytes.
     pub fn parse_bytes_for(bytes: &[u8], literal: bool) -> Self {
+        if !literal && bytes == b"*" {
+            return Self::Name(Pattern::Any);
+        }
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return Self::parse_text_for(text, literal);
+        }
+        Self::parse_raw(bytes, literal)
+    }
+    fn parse_text_for(text: &str, literal: bool) -> Self {
+        if !literal && text == "*" {
+            return Self::Name(Pattern::Any);
+        }
+        match archive_separator(text.as_bytes()) {
+            Some(at) => Self::Archive(Box::new((
+                file_name_pattern_text(&text[..at], literal),
+                file_name_pattern_text(&text[at + 1..], literal),
+            ))),
+            None => Self::Name(file_name_pattern_text(text, literal)),
+        }
+    }
+    #[cold]
+    fn parse_raw(bytes: &[u8], literal: bool) -> Self {
         if !literal && bytes == b"*" {
             return Self::Name(Pattern::Any);
         }
@@ -157,6 +179,22 @@ fn archive_separator(bytes: &[u8]) -> Option<usize> {
 // Non-wildcard file components use literal spelling; only wildcard components
 // interpret backslash escapes, as GNU's literal loading and selector matching do.
 // An escaped wildcard (`file\?.o`) stays a glob: GNU matches it, never loads it.
+fn file_name_pattern_text(text: &str, literal: bool) -> Pattern {
+    if literal {
+        return Pattern::Exact(text.to_owned());
+    }
+    if !text.contains('\\') {
+        return Pattern::parse(text);
+    }
+    if !text.bytes().any(|b| matches!(b, b'*' | b'?' | b'[')) {
+        return Pattern::Exact(text.to_owned());
+    }
+    match Pattern::parse(text) {
+        Pattern::Exact(_) => Pattern::Glob(text.to_owned()),
+        pattern => pattern,
+    }
+}
+
 fn file_name_pattern(bytes: &[u8], literal: bool) -> Pattern {
     if !literal && !bytes.contains(&b'\\') {
         return Pattern::parse_bytes(bytes, false).expect("GNU file glob accepts byte patterns");

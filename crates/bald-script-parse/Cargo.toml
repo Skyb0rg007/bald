@@ -24,3 +24,7 @@ bald-input-origin = { path = "../bald-input-origin" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "file_specs"
+harness = false

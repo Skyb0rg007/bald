@@ -486,6 +486,10 @@ impl<'a> Parser<'a> {
         self.token(|b| pattern_char(b) || b == b':', "a name")
     }
 
+    /// Borrow the existing filename token; compiled patterns own their storage.
+    pub fn wild_slice(&mut self) -> Result<&'a [u8]> {
+        self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
+    }
     pub fn wild_bytes(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
             .map(Into::into)
