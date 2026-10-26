@@ -19,8 +19,9 @@ impl NativeName {
         )
     }
 }
-fn table() -> &'static Mutex<HashMap<(usize, usize), Arc<NativeName>>> {
-    static TABLE: OnceLock<Mutex<HashMap<(usize, usize), Arc<NativeName>>>> = OnceLock::new();
+type Names = Mutex<HashMap<(usize, usize), Arc<NativeName>>>;
+fn table() -> &'static Names {
+    static TABLE: OnceLock<Names> = OnceLock::new();
     TABLE.get_or_init(Default::default)
 }
 pub struct Registration((usize, usize), Arc<NativeName>);

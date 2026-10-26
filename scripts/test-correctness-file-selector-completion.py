@@ -55,6 +55,7 @@ def main():
             run(['clang', '-c', 'tag.s', '-o', name], work)
         for archive, member in [(b'lib-\xff.a', raw_names[0]), ('lib-�.a'.encode(), raw_names[2])]:
             run(['ar', 'cr', archive, member], work)
+        run(['ar', 'crT', b'libt-\xff.a', raw_names[1]], work)
         cases = [
             ('exact', b'"raw-\xff.o"(.tag)', '11', raw_names),
             ('exclude-inner', b'*(EXCLUDE_FILE("raw-\xff.o") .tag)', '2233', raw_names),
@@ -64,6 +65,8 @@ def main():
              [b'--whole-archive', b'lib-\xff.a', 'lib-�.a'.encode(), b'--no-whole-archive']),
             ('archive-exclusion', b'*(EXCLUDE_FILE("lib-\xff.a:*") .tag)', '33',
              [b'--whole-archive', b'lib-\xff.a', 'lib-�.a'.encode(), b'--no-whole-archive']),
+            ('thin-archive-member', b'"libt-\xff.a:raw-\xc3.o"(.tag)', '22',
+             [b'--whole-archive', b'libt-\xff.a', 'lib-�.a'.encode(), b'--no-whole-archive']),
             ('sort-by-bytes', b'SORT_BY_NAME("raw-*.o")(.tag)', '223311', raw_names),
         ]
         for dialect, reference in [('gnu', '/usr/bin/ld'), ('lld', reference_lld('ld.lld'))]:
@@ -105,18 +108,26 @@ def main():
         for label, linker in [('reference', '/usr/bin/ld'), ('candidate', '/usr/bin/ld' if args.reference_only else work / 'ld')]:
             run([linker, '-Llibdir', '-T', 'layout.ld', 'entry.o', '-e', '_start', '-o', label], work)
             assert selected(work / label)['.chosen'] == '11'
+        # Relocated code reads the selected byte while filename/script edits
+        # reuse the same output and cache; this makes selection observable.
+        (work / 'entry-read.s').write_bytes(b'.globl _start\n.text\n_start: movzbl chosen_begin(%rip),%edi; mov $60,%eax; syscall\n')
+        run(['clang', '-c', 'entry-read.s', '-o', 'entry-read.o'], work)
         # Same retained output/cache, changed filename identity and script bytes.
         out = work / 'edited'
         for name, expected in [(raw_names[1], '22'), (raw_names[2], '33'), (raw_names[1], '22')]:
-            body = b'SECTIONS { . = 0x400000; .text : { *(.text) } .chosen 0x500000 : { "'+name+b'"(.tag) } .other 0x501000 : { *(.tag) } }'
+            body = b'SECTIONS { . = 0x400000; .text : { *(.text) } .chosen 0x500000 : { chosen_begin = .; "'+name+b'"(.tag) } .other 0x501000 : { *(.tag) } }'
             (work / 'layout.ld').write_bytes(body)
-            argv = ['/usr/bin/ld' if args.reference_only else work / 'ld', '-T', 'layout.ld', 'entry.o', raw_names[1], raw_names[2], '-e', '_start', '-o', out]
+            argv = ['/usr/bin/ld' if args.reference_only else work / 'ld', '-T', 'layout.ld', 'entry-read.o', raw_names[1], raw_names[2], '-e', '_start', '-o', out]
             run(argv, work, str(work / 'edit-cache'))
             assert selected(out)['.chosen'] == expected
-            assert subprocess.run([out], timeout=10).returncode == 7
+            assert subprocess.run([out], timeout=10).returncode == int(expected, 16)
             fresh = work / 'fresh'
             run([*argv[:-1], fresh], work)
             assert selected(out) == selected(fresh)
+            oracle = work / 'oracle'
+            run(['/usr/bin/ld', *argv[1:-1], oracle], work)
+            assert selected(out) == selected(oracle)
+            assert subprocess.run([oracle], timeout=10).returncode == int(expected, 16)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(dict(candidate_sha256=hashlib.sha256(bald.read_bytes()).hexdigest(),
                                            pairs=len(rows), rows=rows), indent=2)+'\n')

@@ -118,6 +118,8 @@ pub fn archive_member_is_excluded(
         .any(|entry| entry == "ALL" || entry == base || stem == Some(entry.as_str()))
 }
 
+const _: [(); 12] = [(); std::mem::size_of::<Origin>()];
+
 #[cfg(test)]
 mod tests {
     use super::archive_member_is_excluded;
@@ -148,5 +150,3 @@ mod tests {
         assert!(excluded("dir/libfoo(foo.o)", "libfoo"));
     }
 }
-
-const _: [(); 12] = [(); std::mem::size_of::<Origin>()];
