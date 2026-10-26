@@ -343,11 +343,11 @@ impl<'a> PackedBitmapMut<'a> {
     }
 }
 
-/// Per-section direct-mapped edge deduplicator. The stamp is the capability
-/// proving that a `MaybeUninit` key was written for the current section.
+/// Per-section direct-mapped edge deduplicator. Each valid slot proves
+/// that its `MaybeUninit` key was written in this filter's section.
 struct EdgeFilter {
     keys: [std::mem::MaybeUninit<GcEdge>; 32],
-    stamps: [usize; 32],
+    valid: [bool; 32],
 }
 
 /// Coupled referenced-bit and prefix-rank slices. Their relative lengths are
@@ -393,22 +393,21 @@ impl EdgeFilter {
     fn new() -> Self {
         Self {
             keys: [std::mem::MaybeUninit::uninit(); 32],
-            stamps: [usize::MAX; 32],
+            valid: [false; 32],
         }
     }
 
     #[inline]
-    fn insert(&mut self, section: usize, edge: GcEdge) -> bool {
+    fn insert(&mut self, edge: GcEdge) -> bool {
         let slot = (edge.word().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 59) as usize;
-        if self.stamps[slot] == section {
-            // SAFETY: a slot receives the current section stamp only after
-            // its key is initialized below.
+        if self.valid[slot] {
+            // SAFETY: validity is set only after this key is initialized.
             if unsafe { *self.keys[slot].assume_init_ref() } == edge {
                 return false;
             }
         }
         self.keys[slot].write(edge);
-        self.stamps[slot] = section;
+        self.valid[slot] = true;
         true
     }
 }
@@ -565,7 +564,6 @@ pub fn precompute<'link>(
                 let mut referenced_bits = PackedBitmapMut::new(referenced, obj.symbols.len());
                 let mut edge_writer = EdgeWriter::new(edges);
                 let mut collectable_bits = PackedBitmapMut::new(collectable, nsec);
-                let mut filter = EdgeFilter::new();
                 for si in 0..nsec {
                     offset_writer.begin_section(edge_writer.len());
                     // Only SHF_ALLOC sections participate in the mark: roots are
@@ -724,13 +722,10 @@ pub fn precompute<'link>(
                     if relas.is_empty() {
                         continue;
                     }
-                    // Direct-mapped dedup filter, logically reset per section by
-                    // a section-index stamp. A target referenced by two sections
-                    // must appear in BOTH lists — either section may be the one
-                    // that turns live. Stamps avoid clearing all 32 keys for a
-                    // section carrying only a handful of relocations. A
-                    // collision only lets a duplicate through, which costs the
-                    // drain an idempotent no-op mark.
+                    // Reset only the validity bytes, leaving keys uninitialized.
+                    // Exact comparisons retain colliding edges. Each section
+                    // needs its own edges, whichever section eventually lives.
+                    let mut filter = EdgeFilter::new();
                     for rela in relas {
                         let sym_idx = SymbolId::from_u32(rela.sym()).index();
                         if obj.symbols.get(sym_idx).is_none() {
@@ -762,7 +757,7 @@ pub fn precompute<'link>(
                         } else {
                             continue;
                         };
-                        if !filter.insert(si, edge) {
+                        if !filter.insert(edge) {
                             continue;
                         }
                         if global {

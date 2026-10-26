@@ -69,6 +69,11 @@ fn apply_section<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
+    // Empty native tables need no architecture setup. Deferred CREL tables
+    // have empty eager slots too, so leave those objects on the decoding path.
+    if obj.lazy_relas.is_empty() && obj.relas.get(job.section.section().index()).is_empty() {
+        return Ok(());
+    }
     // RISC-V pairs PC-relative relocations across the whole section.
     if layout.arch.is_riscv() {
         let merge_layout = merge_layout(layout);
@@ -187,12 +192,16 @@ fn apply_section<'link>(
         apply_arch!(ArmBe)
     } else if layout.arch == Arch::X86 {
         // i386 shares the prologue and specializes the final arithmetic.
-        if layout.many_merge_frags {
+        if layout.many_merge_frags
+            && obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
+        {
             apply_arch!(X86, true)
         } else {
             apply_arch!(X86)
         }
-    } else if layout.many_merge_frags {
+    } else if layout.many_merge_frags
+        && obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
+    {
         apply_arch!(X86_64, true)
     } else {
         apply_arch!(X86_64)
@@ -403,9 +412,12 @@ fn apply_relocations_loop<
             );
         }
         // Merge-heavy jobs use the fragment lookup before ordinary values.
-        let (mut value, is_merge) =
+        let (mut value, is_merge) = if merge_state.cached_symbol(sym_idx) {
+            (0, true)
+        } else {
             // SAFETY: the shared symbol-index guard above bounds all three tables.
-            unsafe { merge::symbol_value::<MERGE_FIRST>(obj, values, symbol_flags, sym_idx)? };
+            unsafe { merge::symbol_value::<MERGE_FIRST>(obj, values, symbol_flags, sym_idx)? }
+        };
         let mut a = rela.r_addend;
         if !A64
             && !X86

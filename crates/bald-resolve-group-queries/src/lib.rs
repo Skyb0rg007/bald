@@ -136,6 +136,7 @@ fn finish<'link>(
 
 fn references<'link>(
     view: ExtractionView<'_, 'link>,
+    keys: &NameHashKeys,
     mut add: impl FnMut(&'link [u8], Option<&GsymMeta>),
 ) {
     match view {
@@ -145,7 +146,9 @@ fn references<'link>(
                 if symbol.is_common()
                     || (symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK)
                 {
-                    add(object.sym_name(symbol), metadata.get(index));
+                    let (name, _, _) =
+                        object.sym_name_hashed2_at(keys, object.first_global + index);
+                    add(name, metadata.get(index));
                 }
             }
         }
@@ -186,7 +189,7 @@ fn discover<'link, R: Fn(&[u8]) -> Option<&'link [u8]>>(
     wrapped: &mut Vec<(&'link [u8], u64)>,
     mut add: impl FnMut(u64, u64, usize),
 ) {
-    references(view, |name, meta| {
+    references(view, keys, |name, meta| {
         let confirm = meta.map_or_else(|| name_confirm(keys, name), |meta| meta.c);
         if queries.find(confirm, |&(prior, _)| prior == name).is_some() {
             return;

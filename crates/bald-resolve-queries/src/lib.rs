@@ -152,11 +152,15 @@ impl NameQueries {
                     self.commons.fill(u64::MAX);
                     return;
                 }
-                for (symbol, meta) in symbols.iter().zip(meta) {
+                for (index, (symbol, meta)) in symbols.iter().zip(meta).enumerate() {
                     if symbol.is_common()
                         || (symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK)
                     {
-                        reference(object.sym_name(symbol), meta.c, symbol.is_common());
+                        // The parser already bounded this global name. Reuse
+                        // its length instead of scanning the string table again.
+                        let (name, _, _) =
+                            object.sym_name_hashed2_at(keys, object.first_global + index);
+                        reference(name, meta.c, symbol.is_common());
                     }
                 }
             }
