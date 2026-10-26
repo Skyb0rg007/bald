@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use bald_input_expansion_group::RawGroup;
+use bald_input_expansion_group::opening::GroupEnds;
 use bald_input_expansion_group::path::{FilePath, library_target, retain_file_path};
 use bald_input_expansion_group::registry::Registry;
 use bald_input_libsearch::{LibrarySearch, probe};
@@ -276,6 +277,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         0
     };
     let mut out = Vec::with_capacity(cap);
+    let mut group_ends = GroupEnds::new(inputs, &groups);
     let mut scripts = Vec::new();
     let storage = input_context.storage();
     // Move later inputs past any ranks consumed by a script's entries.
@@ -283,6 +285,8 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     let mut deferred = Vec::new();
     for (index, g) in groups.into_iter().enumerate() {
         let g = g?;
+        let before = out.len();
+        group_ends.before(inputs[index].group, before);
         if !input_context.lld()
             && !inputs[index].script_applied
             && matches!(&g, RawGroup::Script(_, _, scripts, _) if scripts.iter().any(|s| s.sections.is_some()))
@@ -297,9 +301,11 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             &mut out,
             &mut scripts,
         )?;
+        group_ends.after(inputs[index].group, before, out.len());
     }
     // GNU finishes the argv walk before opening implicit scripts' new inputs.
     for (index, g) in deferred {
+        let before = out.len();
         g.place(
             storage,
             &mut ranks[index],
@@ -307,7 +313,9 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             &mut out,
             &mut scripts,
         )?;
+        group_ends.after(inputs[index].group, before, out.len());
     }
+    group_ends.assign(inputs, &mut scripts);
     let removed =
         bald_input_expansion_group::deduplicate(&mut out, object_bytes, &mut ranks, &mut scripts);
     if let Some(bindings) = literal_bindings {

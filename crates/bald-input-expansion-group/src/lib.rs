@@ -4,6 +4,7 @@ use bald_input_script::ImplicitScript;
 use bald_input_script::registration::Pending;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
+pub mod opening;
 pub mod path;
 mod registration;
 pub mod registry;
@@ -185,6 +186,9 @@ impl<'link> RawGroup<'link> {
 fn shift_plans(scripts: &mut [ImplicitScript], offset: usize) {
     for script in scripts {
         script.load_position += offset;
+        if let Some(end) = &mut script.group_end {
+            *end += offset;
+        }
         if let Some(plan) = &mut script.registration {
             for input in &mut plan.inputs {
                 input.units.start += offset;
@@ -207,12 +211,26 @@ pub fn deduplicate(
         return bald_input_dedup::repeated_members_positioned(units, bytes, positions);
     }
     let original = positions.len();
-    positions.extend(scripts.iter().map(|script| {
-        u32::try_from(script.load_position).expect("script position fits expanded input count")
-    }));
+    for script in scripts.iter() {
+        positions
+            .push(u32::try_from(script.load_position).expect("script opening fits input count"));
+        if let Some(end) = script.group_end {
+            positions.push(u32::try_from(end).expect("group end fits input count"));
+        }
+        positions.extend(script.provide_positions.iter().map(|&(_, at)| {
+            u32::try_from(script.load_position + at).expect("provider position fits input count")
+        }));
+    }
     let removed = bald_input_dedup::repeated_members_positioned(units, bytes, positions);
-    for (script, position) in scripts.iter_mut().zip(positions.drain(original..)) {
-        script.load_position = position as usize;
+    let mut mapped = positions.drain(original..);
+    for script in scripts {
+        script.load_position = mapped.next().unwrap() as usize;
+        if let Some(end) = &mut script.group_end {
+            *end = mapped.next().unwrap() as usize;
+        }
+        for (_, at) in &mut script.provide_positions {
+            *at = (mapped.next().unwrap() as usize) - script.load_position;
+        }
     }
     removed
 }

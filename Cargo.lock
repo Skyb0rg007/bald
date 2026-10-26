@@ -2792,6 +2792,7 @@ dependencies = [
  "bald-input-script",
  "bald-input-storage",
  "bald-input-types",
+ "bald-script-expr",
 ]
 
 [[package]]

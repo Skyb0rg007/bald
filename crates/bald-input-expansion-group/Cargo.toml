@@ -20,3 +20,6 @@ bald-input-dedup = { path = "../bald-input-dedup" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-script-expr = { path = "../bald-script-expr" }
