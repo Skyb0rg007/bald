@@ -87,6 +87,7 @@ pub struct GlobalResolveContext<'a, 'link> {
     gnu_arrays: bool,
     relocation_needed: &'a [bool],
     linker_aliases: &'a [(&'a [u8], &'a [u8])],
+    start_stop_renamed: &'a [(&'a [u8], &'a [u8])],
     /// Each linker alias's ordinary target with its value and
     /// type; see [`Self::settle_alias_targets`].
     alias_targets: FxHashMap<&'a [u8], (u64, u8)>,
@@ -102,6 +103,7 @@ pub struct GlobalResolvePolicy<'a> {
     pub gnu_unique: bool,
     /// See `Resolution::linker_aliases`.
     pub linker_aliases: &'a [(&'a [u8], &'a [u8])],
+    pub start_stop_renamed: &'a [(&'a [u8], &'a [u8])],
 }
 
 impl<'a, 'link> GlobalResolveContext<'a, 'link> {
@@ -146,6 +148,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             gnu_arrays: !policy.lld && policy.script.is_none(),
             relocation_needed: policy.relocation_needed,
             linker_aliases: policy.linker_aliases,
+            start_stop_renamed: policy.start_stop_renamed,
             alias_targets: FxHashMap::default(),
             files,
             layout,
@@ -281,9 +284,19 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"__rela_iplt_start" | b"__rel_iplt_start" => self.symbols.rela_iplt_bounds.0,
             b"__rela_iplt_end" | b"__rel_iplt_end" => self.symbols.rela_iplt_bounds.1,
             name if name.starts_with(b"__start_") => {
-                self.array_bounds(&name[b"__start_".len()..]).0
+                self.array_bounds(bald_resolve_types::start_stop_section_name(
+                    self.start_stop_renamed,
+                    &name[b"__start_".len()..],
+                ))
+                .0
             }
-            name if name.starts_with(b"__stop_") => self.array_bounds(&name[b"__stop_".len()..]).1,
+            name if name.starts_with(b"__stop_") => {
+                self.array_bounds(bald_resolve_types::start_stop_section_name(
+                    self.start_stop_renamed,
+                    &name[b"__stop_".len()..],
+                ))
+                .1
+            }
             name if name.starts_with(b"__phys_start_") => {
                 self.load_bounds(&name[b"__phys_start_".len()..]).0
             }
@@ -362,24 +375,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
 
     pub fn section_of_value(&self, value: u64) -> Option<u32> {
-        let at = self.by_addr.partition_point(|&(addr, _, _)| addr <= value);
-        let below = &self.by_addr[..at];
-        // Inside one, first. Then the one that ENDS here — `_end` is the
-        // byte after `.bss` and ld still calls it a `.bss` symbol, even when
-        // another (empty) section starts at that address. Only then the one
-        // that starts here.
-        below
-            .iter()
-            .rev()
-            .find(|&&(addr, end, _)| addr <= value && value < end)
-            .or_else(|| {
-                below
-                    .iter()
-                    .rev()
-                    .find(|&&(addr, end, _)| end == value && addr < end)
-            })
-            .or_else(|| below.iter().rev().find(|&&(addr, _, _)| addr == value))
-            .map(|&(_, _, shndx)| shndx)
+        bald_layout_symbol_range::section_of_value(&self.by_addr, value)
     }
 
     /// A script symbol's evaluated section, else the
@@ -806,6 +802,17 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 } else if stub.is_some() {
                     self.section_of_value(value)
                         .map_or((SHN_ABS, 0), symbol_section)
+                } else if let Some(suffix) = bald_layout_symbol_range::bound_suffix(global.name)
+                    .filter(|_| !self.symbols.script_syms.contains_key(global.name))
+                {
+                    self.symbols
+                        .by_name
+                        .get(bald_resolve_types::start_stop_section_name(
+                            self.start_stop_renamed,
+                            suffix,
+                        ))
+                        .and_then(|id| self.prep.sec_shndx.get(id.index()).copied())
+                        .map_or((SHN_ABS, 0), symbol_section)
                 } else {
                     self.script_symbol_shndx(global.name, value)
                 };
@@ -981,20 +988,9 @@ fn reserved_value(name: &[u8], value: u64) -> anyhow::Error {
     )
 }
 
-/// Whether a global's `.symtab` record is written `STB_LOCAL`, as GNU ld
-/// and lld write it: a definition with hidden or internal visibility, the
-/// GOT symbol (which both define hidden), a hidden undefined weak symbol
-/// (as in lld and Mold), or one bald-layout-assign-records'
-/// `localize_script_records` marked. Its visibility stays, as in lld (GNU
-/// ld writes it default). Relocatable output, which keeps such symbols
-/// global for the next link, never comes here.
+/// Final-output localization of hidden/internal, GOT and marked script records.
+/// Partial output preserves globals through a separate emission path.
 #[inline]
 pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
-    // Cheapest tests first: this runs for every global record of a link.
-    let visibility = symbol.st_other & 3;
-    visibility == 1
-        || visibility == 2
-        || ((symbol.st_info >> 4 == STB_LOCAL
-            || (name.len() == 21 && name == b"_GLOBAL_OFFSET_TABLE_"))
-            && !symbol.is_undef())
+    bald_layout_symbol_range::is_local_record(symbol, name)
 }

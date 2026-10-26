@@ -1,0 +1,43 @@
+use bald_elf_abi::Sym;
+use bald_elf_types::STB_LOCAL;
+
+/// Existing numeric fallback for symbols without typed ownership.
+#[inline]
+pub fn section_of_value(by_addr: &[(u64, u64, u32)], value: u64) -> Option<u32> {
+    let at = by_addr.partition_point(|&(addr, _, _)| addr <= value);
+    let below = &by_addr[..at];
+    // Inside one, first. Then the one that ENDS here — `_end` is the
+    // byte after `.bss` and ld still calls it a `.bss` symbol, even when
+    // another (empty) section starts at that address. Only then the one
+    // that starts here.
+    below
+        .iter()
+        .rev()
+        .find(|&&(addr, end, _)| addr <= value && value < end)
+        .or_else(|| {
+            below
+                .iter()
+                .rev()
+                .find(|&&(addr, end, _)| end == value && addr < end)
+        })
+        .or_else(|| below.iter().rev().find(|&&(addr, _, _)| addr == value))
+        .map(|&(_, _, shndx)| shndx)
+}
+
+/// Auto-generated start/stop bounds carry section identity in their suffix.
+#[inline]
+pub fn bound_suffix(name: &[u8]) -> Option<&[u8]> {
+    name.strip_prefix(b"__start_")
+        .or_else(|| name.strip_prefix(b"__stop_"))
+}
+
+#[inline]
+pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
+    // Cheapest tests first: this runs for every global record of a link.
+    let visibility = symbol.st_other & 3;
+    visibility == 1
+        || visibility == 2
+        || ((symbol.st_info >> 4 == STB_LOCAL
+            || (name.len() == 21 && name == b"_GLOBAL_OFFSET_TABLE_"))
+            && !symbol.is_undef())
+}

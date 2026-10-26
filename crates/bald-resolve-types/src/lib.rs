@@ -467,10 +467,7 @@ impl<'link> Resolution<'link> {
     where
         'link: 'a,
     {
-        self.start_stop_renamed
-            .iter()
-            .find(|(spelled, _)| *spelled == suffix)
-            .map_or(suffix, |(_, section)| section)
+        start_stop_section_name(&self.start_stop_renamed, suffix)
     }
 
     /// Index form of `lookup`, for callers that key side tables by gidx.
@@ -933,6 +930,15 @@ pub struct WrappedOccurrence<'link> {
 
 const _: [(); size_of::<WrappedOccurrence<'static>>()] =
     [(); size_of::<(u32, &'static [u8], u64, u64)>()];
+
+/// Canonical section identity shared by resolution and final bound metadata.
+#[inline]
+pub fn start_stop_section_name<'a>(renamed: &[(&'a [u8], &'a [u8])], suffix: &'a [u8]) -> &'a [u8] {
+    renamed
+        .iter()
+        .find(|(spelled, _)| *spelled == suffix)
+        .map_or(suffix, |(_, section)| section)
+}
 
 #[cfg(test)]
 mod tests {

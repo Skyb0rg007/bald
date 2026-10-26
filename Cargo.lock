@@ -3414,6 +3414,7 @@ dependencies = [
  "bald-layout-assign-symbols",
  "bald-layout-placement",
  "bald-layout-script-order",
+ "bald-layout-symbol-range",
  "bald-layout-types",
  "bald-parallel-write",
  "bald-resolve-types",
@@ -4687,6 +4688,14 @@ dependencies = [
  "bald-reloc",
  "bald-reloc-records",
  "bald-resolve-types",
+]
+
+[[package]]
+name = "bald-layout-symbol-range"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-types",
 ]
 
 [[package]]

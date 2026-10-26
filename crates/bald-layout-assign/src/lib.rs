@@ -228,6 +228,7 @@ pub fn assign_addresses<'link>(
             script: options.sections.script,
             gnu_unique: options.finish.gnu_unique,
             linker_aliases: &resolution.linker_aliases,
+            start_stop_renamed: &resolution.start_stop_renamed,
         },
         &deletions,
     );
