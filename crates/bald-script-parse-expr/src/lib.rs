@@ -220,7 +220,7 @@ impl<'a> ExprParser for Parser<'a> {
         self.skip_ws();
         if self.peek() != Some(b'(') {
             let mut quoted = self.peek() == Some(b'"');
-            let mut bytes = self.wild_bytes()?;
+            let mut bytes = bald_script_parse_selectors::filename_token(self)?;
             let mut w = std::str::from_utf8(&bytes).unwrap_or("");
             while !quoted && (w == "INPUT_SECTION_FLAGS" || (!self.st.lld && w == "EXCLUDE_FILE")) {
                 if w == "EXCLUDE_FILE" {
@@ -230,7 +230,7 @@ impl<'a> ExprParser for Parser<'a> {
                     self.input_flags(&mut spec)?;
                 }
                 quoted = self.peek() == Some(b'"');
-                bytes = self.wild_bytes()?;
+                bytes = bald_script_parse_selectors::filename_token(self)?;
                 w = std::str::from_utf8(&bytes).unwrap_or("");
             }
             if !quoted && is_sort_keyword(w) && self.peek() == Some(b'(') {
@@ -239,7 +239,8 @@ impl<'a> ExprParser for Parser<'a> {
                 }
                 // SORT_BY_NAME(file)(sections): the files are put in order,
                 // and the section order applies within each one.
-                let (chain, names) = bald_script_parse_selectors::sort_group(self, w.to_owned())?;
+                let (chain, names) =
+                    bald_script_parse_selectors::sort_group(self, w.to_owned(), true)?;
                 let [
                     bald_script_parse_selectors::SortPattern {
                         name: pattern,
@@ -319,7 +320,8 @@ impl<'a> ExprParser for Parser<'a> {
                         self.st.lld,
                     );
                     exclusions.clear();
-                    let (chain, names) = bald_script_parse_selectors::sort_group(self, w.clone())?;
+                    let (chain, names) =
+                        bald_script_parse_selectors::sort_group(self, w.clone(), false)?;
                     if !self.st.lld && names.len() != 1 {
                         return Err("GNU section sorting requires exactly one pattern".into());
                     }

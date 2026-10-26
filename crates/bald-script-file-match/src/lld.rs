@@ -22,6 +22,20 @@ impl LldPattern {
         }
         let pattern = if quoted {
             Pattern::exact_bytes(bytes)
+        } else if bytes.contains(&b'\\') && !bytes.iter().any(|b| matches!(b, b'*' | b'?' | b'[')) {
+            let mut literal = Vec::with_capacity(bytes.len());
+            let mut at = 0;
+            while at < bytes.len() {
+                if bytes[at] == b'\\' {
+                    at += 1;
+                    if at == bytes.len() {
+                        return Err("invalid glob pattern: trailing backslash");
+                    }
+                }
+                literal.push(bytes[at]);
+                at += 1;
+            }
+            Pattern::exact_bytes(&literal)
         } else {
             Pattern::parse_bytes(bytes, true)?
         };
@@ -65,5 +79,17 @@ impl LldPattern {
         joined[archive.len()] = b':';
         joined[archive.len() + 1..].copy_from_slice(&member);
         self.pattern.matches(joined)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LldPattern;
+    #[test]
+    fn unquoted_filename_escapes_are_glob_escapes() {
+        let p = LldPattern::new(br"a\xff.o", false, true).unwrap();
+        assert!(p.matches("axff.o".into()));
+        assert!(!p.matches(r"a\xff.o".into()));
+        assert!(LldPattern::new(b"trailing\\", false, true).is_err());
     }
 }

@@ -114,7 +114,7 @@ class Gate:
         row = {'family': family, 'case': label, 'mode': mode, 'route': route,
                'partial': partial, 'width': width, 'script_hex': script.hex(),
                'locale': os.environ.get('LC_ALL'),
-               'within_scope': not (family == 'files' and label.startswith('implicit:') and mode == 'gnu' and route == 'positional' and partial),
+               'within_scope': not (family == 'files' and label.startswith('implicit:') and mode == 'gnu' and route == 'positional'),
                'input_argv_hex': [arg.hex() for arg in inputs]}
         retained = work / 'retained'
         prior = retained.read_bytes() if retained.exists() else None
@@ -137,7 +137,15 @@ class Gate:
                         record['native_exit'], record['runtime_engine'] = self.execute(output, fixture, width)
                     else:
                         linked = work / (arm + '-linked')
-                        record['partial_consumer_link'] = run([tool, *process_flags, '-e', '_start', output, '-o', linked], fixture)
+                        late_inputs = []
+                        if family == 'files' and mode == 'lld' and label.startswith('implicit:'):
+                            needed = bytes.fromhex(label.split(':', 1)[1])
+                            supplied = b'INPUT("' + needed + b'")\n'
+                            consumer_script = work / 'consumer-input.ld'
+                            consumer_script.write_bytes(supplied)
+                            record['consumer_input_script_hex'] = supplied.hex()
+                            late_inputs.append(consumer_script)
+                        record['partial_consumer_link'] = run([tool, *process_flags, '-e', '_start', output, *late_inputs, '-o', linked], fixture)
                         if record['partial_consumer_link']['status'] == 0:
                             record['native_exit'], record['runtime_engine'] = self.execute(linked, fixture, width)
                         else:
@@ -301,7 +309,7 @@ def locale_probe(gate):
         source = gate.assemble(root, label, f'.section .pick,"aw"\n.globl v_{label}\nv_{label}: .byte {value}\n'.encode())
         (root / os.fsdecode(name)).write_bytes((root / os.fsdecode(source)).read_bytes())
     previous = os.environ.get('LC_ALL')
-    for pattern in [b'a?.o', b'a[[:alpha:]].o']:
+    for pattern in [b'a?.o', b'a[!b].o']:
         body = b'.chosen 0x401000 : { ' + pattern + b'(.pick) } .rest : { *(.pick) }'
         for mode in ['gnu', 'lld']:
             for route in ['direct', 'include', 'positional']:

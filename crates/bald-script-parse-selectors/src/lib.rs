@@ -48,13 +48,13 @@ pub fn exclusions(p: &mut Parser<'_>) -> Result<Vec<FilePattern>> {
         }
         if !p.eat(",") {
             let quoted = p.peek() == Some(b'"');
-            let bytes = p.wild_bytes()?;
+            let bytes = filename_token(p)?;
             exclude.push(FilePattern::parse_exclusion(&bytes, p.st.lld, quoted)?);
         }
     }
 }
 
-pub fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
+pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<SortGroup> {
     let mut chain = vec![outer];
     p.expect("(")?;
     let mut depth = 1usize;
@@ -85,7 +85,11 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
             continue;
         }
         let quoted = p.peek() == Some(b'"');
-        let word = p.word_bytes()?;
+        let word = if filename {
+            filename_token(p)?
+        } else {
+            p.word_bytes()?
+        };
         if !quoted && word == "EXCLUDE_FILE" {
             if pending_exclusion {
                 return Err("EXCLUDE_FILE requires a section pattern".into());
@@ -118,3 +122,60 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
 }
 
 pub type SortGroup = (Vec<String>, Vec<SortPattern>);
+
+/// Filename wildcard token; quoted names preserve every original byte.
+pub fn filename_token(p: &mut Parser<'_>) -> Result<Name> {
+    p.skip_file_noise();
+    if p.peek() == Some(b'"') {
+        return p.quoted_bytes().map(Into::into);
+    }
+    let start = p.pos;
+    while let Some(&byte) = p.src.get(p.pos) {
+        if !(byte.is_ascii_alphanumeric()
+            || b"_./\\$~-+:[]=*?^!".contains(&byte)
+            || !p.st.lld && byte == b',')
+            || p.src[p.pos..].starts_with(b"/*")
+        {
+            break;
+        }
+        p.pos += 1;
+    }
+    if start == p.pos {
+        if p.st.lld && p.src.get(start).is_some_and(|byte| !byte.is_ascii()) {
+            p.pos += 1;
+        } else {
+            return Err(format!("expected a filename pattern {}", p.here()).into());
+        }
+    }
+    Ok(p.src[start..p.pos].into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filename_token;
+    use bald_script_parse_state::{Parser, State};
+    #[test]
+    fn filename_tokens_keep_quoted_bytes_and_split_unquoted_noise() {
+        for (lld, expected) in [
+            (false, vec![b"a".as_slice(), b".o", b"a\xff.o"]),
+            (true, vec![b"a".as_slice(), b"\xff", b".o", b"a\xff.o"]),
+        ] {
+            let mut state = State {
+                lld,
+                ..State::default()
+            };
+            let mut p = Parser {
+                src: b"a\xff.o \"a\xff.o\"",
+                pos: 0,
+                st: &mut state,
+                load: None,
+                include_eof: false,
+                output_address: false,
+            };
+            for want in expected {
+                assert_eq!(filename_token(&mut p).unwrap().as_bytes(), want);
+            }
+            assert!(p.eof());
+        }
+    }
+}

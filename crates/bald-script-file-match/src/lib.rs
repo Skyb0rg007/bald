@@ -4,7 +4,7 @@ pub mod lld;
 mod locale_glob;
 
 use bald_input_origin::Source;
-use bald_symbol_pattern::{Pattern, character_class_len};
+use bald_symbol_pattern::Pattern;
 
 #[derive(Clone, Debug)]
 pub enum FilePattern {
@@ -145,30 +145,12 @@ impl FilePattern {
     }
 }
 
-// Keep Bald's established filename character classes intact. Outside a class,
-// a backslash does not prevent GNU's archive:member qualification.
+// GNU archive qualification uses the first colon, even inside a class.
 fn archive_separator(bytes: &[u8]) -> Option<usize> {
     if !bytes.contains(&b':') {
         return None;
     }
-    let mut at = 0;
-    let mut classes = true;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'\\' if bytes.get(at + 1) != Some(&b':') => at += 2,
-            b'[' if classes => {
-                if let Some(len) = character_class_len(&bytes[at..]) {
-                    at += len;
-                } else {
-                    classes = false;
-                    at += 1;
-                }
-            }
-            b':' => return Some(at),
-            _ => at += 1,
-        }
-    }
-    None
+    bytes.iter().position(|&byte| byte == b':')
 }
 
 // Non-wildcard file components use literal spelling; only wildcard components
@@ -233,8 +215,6 @@ mod tests {
             ("file[0-9].o", "file7.o"),
             (r"file\?.o", "file?.o"),
             (r"weird\name.o", r"weird\name.o"),
-            ("file[[:digit:]].o", "file7.o"),
-            ("file[a:b].o", "fileb.o"),
         ] {
             assert!(
                 FilePattern::parse(pattern).matches(name.into()),
@@ -242,6 +222,8 @@ mod tests {
             );
         }
         assert!(!FilePattern::parse(r"file\:name.o").matches("file:name.o".into()));
+        assert!(!FilePattern::parse("file[[:digit:]].o").matches("file7.o".into()));
+        assert!(!FilePattern::parse("file[a:b].o").matches("fileb.o".into()));
         assert_eq!(
             FilePattern::parse(r"weird\name.o").named_file(),
             Some(r"weird\name.o")
