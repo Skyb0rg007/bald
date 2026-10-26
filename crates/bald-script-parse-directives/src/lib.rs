@@ -203,8 +203,33 @@ fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()
         match option.as_str() {
             "FILEHDR" => decl.filehdr = true,
             "PHDRS" => decl.phdrs = true,
-            "AT" => decl.at = Some(parser.paren_expr()?),
-            "FLAGS" => decl.flags = Some(parser.paren_expr()?),
+            "AT" => {
+                let expression = parser.paren_expr()?;
+                if parser.st.lld || decl.at.is_none() {
+                    decl.at = Some(expression);
+                }
+            }
+            "FLAGS" => {
+                let expression = parser.paren_expr()?;
+                if parser.st.lld {
+                    // LLD checks every FLAGS operand even when a later clause
+                    // replaces its value. Keep that evaluation in a flat chain:
+                    // old & 0 | new. This adds work only for repeated clauses.
+                    decl.flags = Some(match decl.flags.take() {
+                        None => expression,
+                        Some(Expr::Chain(first, mut rest)) => {
+                            rest.extend([(BinOp::And, Expr::Num(0)), (BinOp::Or, expression)]);
+                            Expr::Chain(first, rest)
+                        }
+                        Some(previous) => Expr::Chain(
+                            Box::new(previous),
+                            vec![(BinOp::And, Expr::Num(0)), (BinOp::Or, expression)],
+                        ),
+                    });
+                } else if decl.flags.is_none() {
+                    decl.flags = Some(expression);
+                }
+            }
             other => {
                 return Err(
                     format!("PHDRS: unexpected `{other}` in segment `{}`", decl.name).into(),
