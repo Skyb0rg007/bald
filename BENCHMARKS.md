@@ -916,7 +916,13 @@ Wall time uses the shared ready/go launcher, excluding driver subprocess setup;
 child CPU accounting includes the small launcher setup. Every timed invocation
 uses `--stats`. Earlier reports that timed Python subprocess setup or omitted
 timed route logs retain their original protocol and must not be pooled with
-these observations. `--cold-cache`
+these observations. Reports also retain user/system CPU, context switches,
+disk headroom, selected-CPU `/proc/stat` counters (including steal time), and
+the root `/sys/fs/cgroup/cpu.stat` counters where available. Resource snapshots
+bracket launcher setup and descendant draining, outside wall timing. Host/CPU
+and root-cgroup counters can include other work; missing sources remain null.
+They are diagnostic context, never a timing correction or a reason to silently
+exclude a loss. `--cold-cache`
 adds a cache-producing full-link reference by removing
 cache files outside timing; it retains the cache-disabled reference and gate.
 All reference arms use the same existing output. Outputs must agree across all
