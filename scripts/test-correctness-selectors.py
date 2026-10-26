@@ -276,7 +276,7 @@ def files(gate):
                 else: selector = style.encode() + b'(' + quoted + b')(.pick)'
                 body = b'.chosen 0x401000 : { ' + selector + b' } .rest : { *(.pick) }'
                 cases.append((style + ':' + pattern.hex(), body, []))
-        for name in names + [b'a?.o', b'a*.o']:
+        for name in names + [b'a?.o', b'a*.o', b'a[!b].o', b'a[[:alpha:]].o']:
             pattern = archive + b':' + name if archived else name
             for style in ['unquoted', 'unquoted-inner-exclude']:
                 selector = pattern + b'(.pick)' if style == 'unquoted' else b'*(EXCLUDE_FILE(' + pattern + b') .pick)'
@@ -300,21 +300,22 @@ def locale_probe(gate):
     for name, label, value in zip(names, ['unicode', 'ascii'], [2, 5]):
         source = gate.assemble(root, label, f'.section .pick,"aw"\n.globl v_{label}\nv_{label}: .byte {value}\n'.encode())
         (root / os.fsdecode(name)).write_bytes((root / os.fsdecode(source)).read_bytes())
-    body = b'.chosen 0x401000 : { a?.o(.pick) } .rest : { *(.pick) }'
     previous = os.environ.get('LC_ALL')
-    for mode in ['gnu', 'lld']:
-        for route in ['direct', 'include', 'positional']:
-            last = None
-            for locale in ['C', 'C.UTF-8', 'C.UTF-8', 'C', 'C']:
-                os.environ['LC_ALL'] = locale
-                gate.check('locale', root, locale, body, [entry, *names], mode, route, False)
-                row = gate.rows[-1]
-                record = row['retained']
-                record['null_route'] = b'null-link:' in bytes.fromhex(record['stderr_hex'])
-                expected = last is not None and (mode == 'lld' or last == locale)
-                row['expected_null_route'] = expected
-                row['matches'] &= record['null_route'] == expected
-                last = locale
+    for pattern in [b'a?.o', b'a[[:alpha:]].o']:
+        body = b'.chosen 0x401000 : { ' + pattern + b'(.pick) } .rest : { *(.pick) }'
+        for mode in ['gnu', 'lld']:
+            for route in ['direct', 'include', 'positional']:
+                last = None
+                for locale in ['C', 'C.UTF-8', 'C.UTF-8', 'C', 'C']:
+                    os.environ['LC_ALL'] = locale
+                    gate.check('locale', root, pattern.decode() + ':' + locale, body, [entry, *names], mode, route, False)
+                    row = gate.rows[-1]
+                    record = row['retained']
+                    record['null_route'] = b'null-link:' in bytes.fromhex(record['stderr_hex'])
+                    expected = last is not None and (mode == 'lld' or last == locale)
+                    row['expected_null_route'] = expected
+                    row['matches'] &= record['null_route'] == expected
+                    last = locale
     if previous is None: os.environ.pop('LC_ALL', None)
     else: os.environ['LC_ALL'] = previous
 
