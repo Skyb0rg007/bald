@@ -62,3 +62,18 @@ fn frontend_scalar_policy_and_replacement_order() {
         }
     }
 }
+
+#[test]
+fn frontend_invalid_metadata_and_fatal_warnings() {
+    for payload in ["build=release", "[1,]", r#"{"x":"\ud800"}"#, "[1e9999]"] {
+        let joined = format!("--package-metadata={payload}");
+        assert_eq!(
+            selected("ld", &["--package-metadata={}", &joined, "a.o"]),
+            (None, 1)
+        );
+        assert_eq!(
+            selected("ld.lld", &["--package-metadata={}", &joined, "a.o"]),
+            (Some(payload.into()), 0)
+        );
+    }
+}

@@ -606,8 +606,8 @@ pub struct DiagnosticsArgs {
 /// Validated linker-script state retained for layout.
 #[derive(Clone)]
 pub struct ScriptArgs {
-    /// An implicit STARTUP: the script path and requested file.
-    pub startup: Option<(String, String)>,
+    /// Whether an explicit or positional script already declared STARTUP.
+    pub startup_declared: bool,
     /// `-T`/`--script`: the SECTIONS command of a linker script — which
     /// output section each input section joins, in what order, at what
     /// address (see `bald_script`), or, with INSERT, a block added to the

@@ -197,6 +197,7 @@ dependencies = [
  "bald-args-pe-options",
  "bald-args-script",
  "bald-args-spelling",
+ "bald-args-startup",
  "bald-args-state",
  "bald-args-types",
  "bald-args-values",
@@ -450,6 +451,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-implicit-directives",
  "bald-args-script-aliases",
+ "bald-args-startup",
  "bald-args-state",
  "bald-args-values",
  "bald-chroot",
@@ -481,6 +483,17 @@ dependencies = [
 [[package]]
 name = "bald-args-spelling"
 version = "1.0.0"
+
+[[package]]
+name = "bald-args-startup"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-args-state",
+ "bald-args-values",
+ "bald-chroot",
+]
 
 [[package]]
 name = "bald-args-state"

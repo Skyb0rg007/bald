@@ -37,7 +37,7 @@ pub struct Script {
     /// `OUTPUT("name")`: where to write, when `-o` did not say.
     pub output: Option<std::path::PathBuf>,
     /// `STARTUP(file)`: an input file, placed before every other.
-    pub startup: Option<String>,
+    pub startup: Option<std::path::PathBuf>,
     /// `EXTERN(sym ...)`: undefined references the link must satisfy.
     pub externs: Vec<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.

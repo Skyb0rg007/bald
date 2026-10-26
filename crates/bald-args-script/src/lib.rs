@@ -134,7 +134,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub aux_files: &'a mut Vec<PathBuf>,
     pub targets: &'a mut Vec<String>,
     pub output: &'a mut Option<PathBuf>,
-    pub startup: &'a mut Option<String>,
+    pub startup: &'a mut Option<PathBuf>,
     pub externs: &'a mut Vec<String>,
     pub force_common: &'a mut bool,
     pub force_group_allocation: &'a mut bool,
@@ -332,7 +332,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.version_text.push(text.into_bytes());
     }
     if let Some(file) = script.startup {
-        state.startup.get_or_insert(file);
+        bald_args_startup::declare(state.startup, file)?;
     }
     Ok(match (has_sections, script.inputs.is_empty()) {
         (_, true) => ScriptInputs::None,

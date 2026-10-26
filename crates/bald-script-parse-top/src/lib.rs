@@ -73,16 +73,20 @@ impl<'a> TopParser for Parser<'a> {
                 "AS_NEEDED" => self.file_group(&mut acc.script.inputs, true)?,
                 "SEARCH_DIR" => acc.script.search_dirs.extend(self.file_words()?),
                 "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
-                // `OUTPUT("name")`: where to write, when -o did not say.
                 "OUTPUT" => {
                     self.expect("(")?;
                     acc.script.output.get_or_insert(self.file_word()?);
                     self.expect(")")?;
                 }
-                // `STARTUP(file)`: an input, and the FIRST one.
                 "STARTUP" => {
+                    if self.st.lld {
+                        return Err("unknown directive: STARTUP".into());
+                    }
+                    if acc.script.startup.is_some() {
+                        return Err("multiple STARTUP files".into());
+                    }
                     self.expect("(")?;
-                    acc.script.startup.get_or_insert(self.word()?);
+                    acc.script.startup = Some(self.file_word()?);
                     self.expect(")")?;
                 }
                 "EXTERN" => acc.script.externs.extend(parenthesized_words(self)?),
