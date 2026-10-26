@@ -60,7 +60,7 @@ impl<'a> ExprParser for Parser<'a> {
             }
             "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" if self.src[self.pos - 1] != b'"' => {
                 let a = self.provide_call(w)?;
-                self.eat(";");
+                self.expect(";")?;
                 return Ok(SecCommand::Assign(a));
             }
             "ASSERT" if self.src[self.pos - 1] != b'"' => {
@@ -120,6 +120,7 @@ impl<'a> ExprParser for Parser<'a> {
         self.pos = save;
         let name = self.optional_statement_name()?.unwrap_or_else(|| w.into());
         if let Some(a) = self.assign_rest(name, false, false)? {
+            self.expect(";")?;
             return Ok(SecCommand::Assign(a));
         }
         self.pos = save;
