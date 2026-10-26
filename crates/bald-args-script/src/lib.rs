@@ -309,9 +309,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.search_dirs.0.push(dir);
     }
     state.targets.extend(script.target_constraints);
-    if !state.lld
-        && let Some(o) = script.output.take()
-    {
+    if let Some(o) = script.take_initial_output(state.lld, !state.inputs.is_empty()) {
         state.output.get_or_insert(o);
     }
     state.externs.extend(script.externs);

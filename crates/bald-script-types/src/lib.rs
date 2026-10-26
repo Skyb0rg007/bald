@@ -67,6 +67,20 @@ pub struct Script {
 }
 
 impl Script {
+    /// An explicit script can apply its destination without another parse when
+    /// no earlier input could supply a preceding LLD OUTPUT directive.
+    pub fn take_initial_output(
+        &mut self,
+        lld: bool,
+        pending_inputs: bool,
+    ) -> Option<std::path::PathBuf> {
+        if !lld || self.output_after_inputs == 0 && !pending_inputs {
+            self.output.take()
+        } else {
+            None
+        }
+    }
+
     /// Preserve the first destination and its encounter order among input files.
     pub fn set_output(&mut self, output: std::path::PathBuf) {
         if self.output.is_none() {
