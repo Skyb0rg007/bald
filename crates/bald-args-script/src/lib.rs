@@ -309,7 +309,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     for dir in script.search_dirs {
         state.lib_dirs.push(PathBuf::from(&dir));
-        state.search_dirs.0.push(PathBuf::from(dir));
+        state.search_dirs.0.push(dir);
     }
     state.targets.extend(script.target_constraints);
     if let Some(o) = script.output {
