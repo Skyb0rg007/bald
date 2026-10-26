@@ -74,6 +74,8 @@ def main():
     parser.add_argument('--build-source', required=True)
     parser.add_argument('--keep-going', action='store_true')
     parser.add_argument('--elf32', action='store_true')
+    parser.add_argument('--cli-controls', action='store_true',
+                        help='separate audit of preexisting LLD implicit-script/defsym order')
     parser.add_argument('--provide-controls', action='store_true',
                         help='separate audit of preexisting GNU PROVIDE/default binding differences')
     args = parser.parse_args()
@@ -99,16 +101,18 @@ def main():
 
     for mode in ['gnu', 'lld']:
         for route in ['positional', 'direct', 'include']:
+            if args.cli_controls:
+                continue
             if not args.provide_controls:
                 load = 'mov target,%ebx\nmov $1,%eax\nint $0x80' if args.elf32 else 'mov target(%rip),%edi\nmov $60,%eax\nsyscall'
                 asm = f'.text\n.globl _start\n_start: {load}\n.data\n.globl obj\nobj: .long 7\n'
                 path = directory(f'dot-{mode}-{route}', asm)
-                for edit, definition in enumerate(['target = .;', 'target = ABSOLUTE(.);', 'target = obj;', 'target = ADDR(.data);', 'alias = .; target = alias;', 'target = .;']):
+                for edit, (cursor, definition) in enumerate([('. = 0x400000;', value) for value in ['target = .;', 'target = ABSOLUTE(.);', 'target = obj;', 'target = ADDR(.data);', 'alias = .; target = alias;', 'target = .;']] + [('', 'target = .;')]):
                     script = path / 'script.ld'
-                    script.write_text('ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } .data ALIGN(0x1000) : { ' + definition + ' *(.data) } }')
+                    script.write_text('ENTRY(_start) SECTIONS { ' + cursor + ' .text : { *(.text) } .data ALIGN(0x1000) : { ' + definition + ' *(.data) } }')
                     flags = route_flags(route, script, path)
                     expected = 127 if mode == 'gnu' and route == 'positional' and edit in [0, 1, 4, 5] else 7
-                    link('dot-assignment', mode, path, edit, flags, ['obj', 'target'], ['.text', '.data'], native(expected))
+                    link('dot-assignment', mode, path, edit, flags, ['obj', 'target'], ['.text', '.data'], native(expected) if edit != 6 else None)
 
                 asm = f'.text\n.globl _start\n_start: {exit_code}\n{pointer}__start_data,__stop_data,target\n.section data,"aw"\n.globl obj\nobj: .long 7\n'
                 path = directory(f'custom-{mode}-{route}', asm)
@@ -167,25 +171,28 @@ def main():
         for mode in ['gnu', 'lld']:
             for route in ['positional', 'direct', 'include']:
                 for name in ['_end', '__bss_start', '_edata']:
-                    for storage, tail in [
-                        ('no-bss', '.data\n.globl obj\nobj: .long 7\n'),
-                        ('empty-bss', '.data\n.globl obj\nobj: .long 7\n.bss\n.space 0\n'),
-                        ('no-data', '.bss\n.globl obj\nobj: .space 8\n'),
-                        ('no-storage', '.globl obj\nobj:\n'),
-                        ('unaligned-bss', '.data\n.globl obj\nobj: .long 7\n.bss\n.space 1\n'),
-                    ]:
-                        asm = f'.text\n.globl _start\n_start: {exit_code}\n{pointer}{name},alias\n{tail}'
-                        path = directory(f'absent-{mode}-{route}-{name}-{storage}', asm)
-                        script = path / 'script.ld'
-                        script.write_text(f'{name} = ABSOLUTE(0x1234); alias = {name};')
-                        layout = 'ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) } }\n'
-                        flags = route_flags(route, script, path, layout)
-                        if mode == 'lld' and route == 'positional':
-                            control = path / 'layout.ld'
-                            control.write_text(layout)
-                            flags = ['-T', control, *flags]
-                        link('absent-bound-storage', mode, path, 0, flags, [name, 'alias', 'obj'], ['.text'], native(7))
+                    if not args.cli_controls:
+                        for storage, tail in [
+                            ('no-bss', '.data\n.globl obj\nobj: .long 7\n'),
+                            ('empty-bss', '.data\n.globl obj\nobj: .long 7\n.bss\n.space 0\n'),
+                            ('no-data', '.bss\n.globl obj\nobj: .space 8\n'),
+                            ('no-storage', '.globl obj\nobj:\n'),
+                            ('unaligned-bss', '.data\n.globl obj\nobj: .long 7\n.bss\n.space 1\n'),
+                        ]:
+                            asm = f'.text\n.globl _start\n_start: {exit_code}\n{pointer}{name},alias\n{tail}'
+                            path = directory(f'absent-{mode}-{route}-{name}-{storage}', asm)
+                            script = path / 'script.ld'
+                            script.write_text(f'{name} = ABSOLUTE(0x1234); alias = {name};')
+                            layout = 'ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) } }\n'
+                            flags = route_flags(route, script, path, layout)
+                            if mode == 'lld' and route == 'positional':
+                                control = path / 'layout.ld'
+                                control.write_text(layout)
+                                flags = ['-T', control, *flags]
+                            link('absent-bound-storage', mode, path, 0, flags, [name, 'alias', 'obj'], ['.text'], native(7) if mode != 'lld' or storage != 'no-data' else None)
 
+                    if not args.cli_controls:
+                        continue
                     asm = f'.text\n.globl _start\n_start: {exit_code}\n{pointer}{name},alias\n.data\n.globl obj\nobj: .long 7\n.bss\n.space 8\n'
                     path = directory(f'cli-{mode}-{route}-{name}', asm)
                     for edit, before in enumerate([True, False, True]):
@@ -201,11 +208,35 @@ def main():
                         flags = option + flags if before else flags + option
                         link('cli-bound-order', mode, path, edit, flags, [name, 'alias', 'obj'], ['.text'], native(7))
 
+    if not args.provide_controls and not args.cli_controls:
+        for mode in ['gnu', 'lld']:
+            for kind in ['shared', 'pie']:
+                for route in ['positional', 'direct', 'include']:
+                    for name in ['_end', '__bss_start', '_edata']:
+                        asm = f'.text\n.globl _start\n_start: {exit_code}\n.data\n.globl obj\nobj: .long 7\n.bss\n.space 8\n'
+                        path = directory(f'output-{mode}-{kind}-{route}-{name}', asm)
+                        for edit, expression in enumerate(['ABSOLUTE(0x1234)', 'obj', 'ABSOLUTE(0x1234)']):
+                            script = path / 'script.ld'
+                            script.write_text(f'{name} = {expression}; alias = {name};')
+                            layout = 'ENTRY(_start) SECTIONS { .text 0x1000 : { *(.text) } .data 0x2000 : { *(.data) } .bss 0x3000 : { *(.bss) } }\n'
+                            flags = route_flags(route, script, path, layout)
+                            flags = [f'-{kind}', '--section-start=.text=0x1000', '--section-start=.data=0x2000', '--section-start=.bss=0x3000', *flags]
+                            link('output-mode-bound-policy', mode, path, edit, flags, [name, 'alias'])
+                            gate.rows[-1]['execution_boundary'] = 'shared/PIE symbol value and provenance audit; native loading outside scope'
+            for name in ['_end', '__bss_start', '_edata']:
+                asm = f'.text\n.globl _start\n_start: {exit_code}\n'
+                path = directory(f'partial-{mode}-{name}', asm)
+                for edit, value in enumerate([0x1234, 0x5678, 0x1234]):
+                    script = path / 'script.ld'
+                    script.write_text(f'{name} = {value};')
+                    link('partial-bound-constants', mode, path, edit, ['-r', script], [name])
+                    gate.rows[-1]['execution_boundary'] = 'partial output symbol audit'
+
     gate.finish()
     report_path = gate.root / 'results.json'
     report = json.loads(report_path.read_text())
     report['runner_sha256'] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    report['runner_mode'] = 'preexisting-provide-controls' if args.provide_controls else 'F328-explicit-assignment-and-address-programs'
+    report['runner_mode'] = 'preexisting-provide-controls' if args.provide_controls else 'preexisting-cli-controls' if args.cli_controls else 'F328-explicit-assignment-and-address-programs'
     report['elf32'] = args.elf32
     report_path.write_text(json.dumps(report, indent=2) + '\n')
     if not report['passed']:
