@@ -84,10 +84,10 @@ fn overlay_load_boundary_provides_are_gnu_only() {
                 vec![]
             } else {
                 vec![
-                    b"__load_start_one".as_slice(),
-                    b"__load_stop_one".as_slice(),
                     b"__load_start_two".as_slice(),
                     b"__load_stop_two".as_slice(),
+                    b"__load_start_one".as_slice(),
+                    b"__load_stop_one".as_slice(),
                 ]
             }
         );
@@ -135,4 +135,21 @@ fn overlay_member_phdrs_are_shared_but_fills_and_commas_are_gnu_only() {
             );
         }
     }
+}
+
+#[test]
+fn sanitized_overlay_load_symbol_collisions_keep_the_last_members_ownership() {
+    let script = parse_linking_for(
+        "SECTIONS { OVERLAY 0x5000 : AT(0x9000) { .o.ne { BYTE(1) } .one { BYTE(2) } } }",
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    let sections = script.sections.unwrap();
+    let start = sections
+        .effective_assignments()
+        .find(|assign| assign.name == "__load_start_one")
+        .unwrap();
+    assert_eq!(start.expr, Expr::LoadAddr(".one".into()));
 }

@@ -49,7 +49,6 @@ impl EmptySections {
             ..Self::default()
         }
     }
-
     /// The always-made sections of `arch` (GNU ld 2.42's x86 backends).
     pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
         match arch {
@@ -840,7 +839,6 @@ impl PassInputs<'_> {
         outputs[index].flags & bald_elf_types::SHF_ALLOC == 0
             && !outputs[index].allocated_script_inputs()
     }
-
     #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
         assignment.provide
@@ -865,7 +863,6 @@ impl PassInputs<'_> {
         };
         index.filter(|&index| self.stripped_empty_section(index, &outsecs[index]))
     }
-
     pub fn update_output_size(
         &self,
         plan: &ScriptSecPlan,
@@ -883,7 +880,6 @@ impl PassInputs<'_> {
             replay.synthetic_padding,
         );
     }
-
     pub fn empty_backend_orphan(&self, output: &OutputSection) -> bool {
         !self.lld
             && output.size == 0
@@ -895,7 +891,6 @@ impl PassInputs<'_> {
                 .iter()
                 .any(|&(name, _)| name == output.name.as_ref())
     }
-
     pub fn restore_empty_cursor(
         &self,
         section: usize,
@@ -917,7 +912,6 @@ impl PassInputs<'_> {
                             .all(|item| item.assignment_only_or_absent(self.linker_made))
                 })
     }
-
     pub fn empty_predecessor(
         &self,
         section: usize,
@@ -929,7 +923,12 @@ impl PassInputs<'_> {
         previous.filter(|&index| outsecs[index].flags & (SHF_WRITE | SHF_EXECINSTR) == flags)
     }
     pub fn stripped_output(&self, section: usize, output: &OutputSection) -> bool {
-        if self.relocatable {
+        if self.relocatable
+            || self.lld
+                && output.size == 0
+                && bald_layout_script_types::output_description(self.layout.sections, output)
+                    .is_some_and(|description| description.overlay.is_some())
+        {
             return false;
         }
         self.stripped_empty_section(section, output)
@@ -964,6 +963,9 @@ impl PassInputs<'_> {
         else {
             return false;
         };
+        if self.lld && description.overlay.is_some() {
+            return false;
+        }
         if description.body.iter().any(
             |item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot_marker() || self.lld && !a.provide),
         ) {
@@ -979,7 +981,6 @@ impl PassInputs<'_> {
 pub fn is_tbss(section: &OutputSection) -> bool {
     section.flags & bald_elf_types::SHF_TLS != 0 && section.sh_type == bald_elf_types::SHT_NOBITS
 }
-
 impl PassInputs<'_> {
     pub fn gnu_relro_adjusted(&self) -> bool {
         !self.lld

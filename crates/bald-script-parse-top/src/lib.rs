@@ -460,6 +460,7 @@ impl<'a> TopParser for Parser<'a> {
         {
             return Err("invalid OVERLAY trailer for this frontend or load address".into());
         }
+        trailer.region = trailer.region.or_else(|| trailer.lma_region.clone());
         for m in members.iter_mut() {
             m.region.clone_from(&trailer.region);
             m.lma_region.clone_from(&trailer.lma_region);
@@ -480,7 +481,7 @@ impl<'a> TopParser for Parser<'a> {
         for m in members {
             out.push(Command::Output(Box::new(m)));
         }
-        for name in names.into_iter().filter(|_| !self.st.lld) {
+        for name in names.into_iter().rev().filter(|_| !self.st.lld) {
             let ident: String = name
                 .iter()
                 .copied()

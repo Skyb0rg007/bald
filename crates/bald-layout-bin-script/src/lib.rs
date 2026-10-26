@@ -141,19 +141,15 @@ impl ScriptBuckets {
             }
         }
     }
-
     fn count(&self) -> usize {
         self.spec_count + self.orphan_count
     }
-
     fn orphan_slot(&self, output: OutputSectionId) -> Option<NonZeroUsize> {
         self.orphan.get(output.index()).copied().flatten()
     }
 }
-
 fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
     use bald_script_sections::{Command, SecCommand};
-
     let count = sc.spec_count();
     if count > u32::MAX as usize {
         return Err(bald_error::internal(format!(
@@ -200,7 +196,6 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
     }
     Ok(())
 }
-
 /// Order the script-named output sections: every input section the first
 /// `*(...)` spec matched, then the second's, and so on, with the body's
 /// padding, data commands and symbol assignments between them. Ties inside
@@ -445,6 +440,9 @@ pub fn apply_script_order(
         }) {
             Some(i) => i,
             // Data commands create output even without inputs.
+            None if lld && os.overlay.is_some() => outsecs.get_script_sec(
+                os.name.as_bytes(), flags, empty_output_type(os.name.as_bytes()), ci,
+            ),
             None if writes_bytes => outsecs.get_script_sec(
                 os.name.as_bytes(),
                 flags,
@@ -719,7 +717,6 @@ pub fn apply_script_order(
 pub fn power_of_two(n: u64) -> u64 {
     n.max(1).checked_next_power_of_two().unwrap_or(1 << 63)
 }
-
 /// Put a script section's SHF_LINK_ORDER inputs in the order of the sections
 /// they point at.
 ///
