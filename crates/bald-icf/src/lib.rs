@@ -24,11 +24,12 @@ use bald_args_diagnostics::Diagnostics;
 use bald_elf_types::Arch;
 use bald_icf_candidates::{
     AddressSignificance, CandidateContext, GlobalTargets, RelocationContext, build_candidate,
-    collect_candidates, fde_index,
+    collect_candidates,
 };
 use bald_icf_refine::refine_classes_reusing;
 use bald_icf_types::target_record::TargetContext;
 use bald_icf_types::{Cand, Folds, IcfMode};
+use bald_icf_unwind::fde_index;
 use bald_input_types::{FileRef, InputSectionId, SectionFold};
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;

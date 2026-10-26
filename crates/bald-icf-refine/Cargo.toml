@@ -8,9 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-icf-unwind = { path = "../bald-icf-unwind" }
 bald-icf-initial = { path = "../bald-icf-initial" }
 bald-reloc-records = { path = "../bald-reloc-records" }
-bald-icf-candidates = { path = "../bald-icf-candidates" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
