@@ -35,7 +35,14 @@ pub(super) fn evaluate(
     if !layout.lld() && phase.unresolved.get() {
         return Ok(0);
     }
-    result
+    // Both reference writers narrow PHDR physical addresses to ELF32 width.
+    result.map(|value| {
+        if elf_header_size == 52 && !flags {
+            u64::from(value as u32)
+        } else {
+            value
+        }
+    })
 }
 
 struct Phase<'a> {

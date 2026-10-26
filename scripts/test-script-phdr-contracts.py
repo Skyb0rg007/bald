@@ -101,7 +101,8 @@ def cases():
           'ALIGNOF(.text)', 'SIZEOF_HEADERS', 'chosen', 'missing',
           '0 ? missing : 0x800000', '1 ? 0x800000 : .',
           'CONSTANT(MAXPAGESIZE)', 'ORIGIN(FLASH)', '0x800000 + LENGTH(alias)',
-          '0x800000 + ADDR(.text)', '0x800000 + SIZEOF_HEADERS']
+          '0x800000 + ADDR(.text)', '0x800000 + SIZEOF_HEADERS',
+          '0x100000000', '0xffffffffffffffff']
     result = []
     for expr in flags:
         result.append({'family': 'flags', 'label': expr,
