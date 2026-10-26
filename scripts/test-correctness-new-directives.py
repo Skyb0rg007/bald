@@ -102,7 +102,7 @@ def main():
         (work / 'child-body.ld').write_bytes(b'quoted_control = 1;')
 
         def pair(family, label, directive, mode, route, entry=simple, inputs=(),
-                 cwd=work, suffix=LAYOUT, flags=(), symbol=None, wanted=None):
+                 cwd=work, suffix=LAYOUT, flags=(), symbol=None, wanted=None, accepted=None):
             directive = directive if isinstance(directive, bytes) else directive.encode()
             (cwd / 'nested.ld').write_bytes(directive)
             text = directive if route != 'include' else b'INCLUDE "nested.ld"'
@@ -128,6 +128,8 @@ def main():
                 else:
                     assert not image.exists(), row | {name: record}
                 row[name] = record
+            if accepted is not None:
+                assert (row['reference']['status'] == 0) == accepted, row
             assert (row['reference']['status'] == 0) == (row['candidate']['status'] == 0), row
             if row['reference']['status'] == 0:
                 assert row['reference']['native_exit'] == row['candidate']['native_exit'], row
@@ -192,7 +194,7 @@ def main():
                  inputs=[raw_archive], symbol=b'raw\xff', wanted=True)
             for directive in ['AS_NEEDED()', 'AS_NEEDED(extra.o)',
                               'INPUT(AS_NEEDED())', 'INPUT(AS_NEEDED(extra.o))',
-                              'GROUP(AS_NEEDED(extra.o))', 'INPUT(extra.o)', 'AS_NEEDED = 1;', '"AS_NEEDED" = 1;']:
+                              'GROUP(AS_NEEDED(extra.o))', 'INPUT(AS_NEEDED(AS_NEEDED(extra.o)))', 'INPUT(extra.o)', 'AS_NEEDED = 1;', '"AS_NEEDED" = 1;']:
                 pair('as-needed-context', directive, directive, mode, route)
             commands = [('ENTRY', b'(_start)'), ('EXTERN', b'(anchor)'),
                         ('INPUT', b'(extra.o)'), ('SEARCH_DIR', b'("good")'),
@@ -217,6 +219,34 @@ def main():
             for mode, route in modes_routes:
                 pair('extern', f'archive-edit-{value}', b'EXTERN(anchor)', mode, route,
                      inputs=[archive], symbol=b'anchor', wanted=True)
+        comma_forms = [b'INPUT(a,b)', b'GROUP(a,b)', b'INPUT("a,b")',
+                       b'INPUT(AS_NEEDED(a,b))', b'INPUT("a","b")', b'INPUT("a" , "b")',
+                       b'INPUT(",")', b'INPUT(,)', b'INPUT(a,)', b'INPUT(a ,)',
+                       b'INPUT(a , b)', b'INPUT(,a)', b'INPUT(a,,b)',
+                       b'GROUP(AS_NEEDED("a,b"))']
+        for mode in references:
+            cwd = work / ('comma-' + mode)
+            cwd.mkdir()
+            for index, (name, value) in enumerate([('a', 11 if mode == 'gnu' else None),
+                                                    ('b', None), ('a,b', 7), ('a,', 9),
+                                                    (',', 13), ('a,,b', 7)]):
+                if value is None:
+                    shutil.copyfile(passive, cwd / name)
+                else:
+                    obj = assemble(cwd, 'comma-provider-' + str(index),
+                                   f'.global answer\n.text\nanswer: mov ${value},%eax; ret\n'.encode())
+                    shutil.copyfile(obj, cwd / name)
+            for route in ['explicit', 'include', 'positional']:
+                for form in comma_forms:
+                    pair('comma-input', form.decode(), form, mode, route, entry=caller, cwd=cwd)
+            for value in [9, 7]:
+                for name, selected in [('a,b', value), (',', 11 if value == 9 else 13)]:
+                    obj = assemble(cwd, 'changed-provider',
+                                   f'.global answer\n.text\nanswer: mov ${selected},%eax; ret\n'.encode())
+                    shutil.copyfile(obj, cwd / name)
+                for route in ['explicit', 'include', 'positional']:
+                    pair('comma-input', f'provider-edit-{value}', b'INPUT(a,b)', mode, route,
+                         entry=caller, cwd=cwd, accepted=True)
         for kind in ['object', 'archive', 'dso']:
             cwd = work / kind
             cwd.mkdir()
@@ -229,20 +259,20 @@ def main():
             else:
                 assert run([references['lld'], '-shared', '-soname', 'libkeyword.so', provider, '-o', keyword], cwd)['status'] == 0
                 (cwd / 'libkeyword.so').symlink_to(keyword.name)
-            flags = ['--dynamic-linker', '/lib64/ld-linux-x86-64.so.2', '-rpath', cwd, '--section-start=.text=0x400000'] if kind == 'dso' else []
-            suffix = b'' if kind == 'dso' else LAYOUT
+            flags = ['--dynamic-linker', '/lib64/ld-linux-x86-64.so.2', '-rpath', cwd] if kind == 'dso' else []
+            suffix = b'SECTIONS { } INSERT AFTER .text;' if kind == 'dso' else LAYOUT
             forms = [b'INPUT("AS_NEEDED")', b'GROUP("AS_NEEDED")',
                      b'INPUT(AS_NEEDED("AS_NEEDED"))', b'INPUT("./AS_NEEDED")',
                      b'INPUT(' + quote(keyword) + b')', b'INPUT(AS_NEEDED)']
             for mode, route in modes_routes:
                 for form in forms:
                     pair('keyword-filename-' + kind, form.decode(errors='backslashreplace'), form,
-                         mode, route, entry=caller, cwd=cwd, suffix=suffix, flags=flags)
+                         mode, route, entry=caller, cwd=cwd, suffix=suffix, flags=flags, accepted=form != b'INPUT(AS_NEEDED)')
                 if kind == 'dso':
                     pair('as-needed-dso', 'unused-dropped', b'INPUT(AS_NEEDED("AS_NEEDED"))',
-                         mode, route, cwd=cwd, suffix=b'', flags=flags)
+                         mode, route, cwd=cwd, suffix=suffix, flags=flags, accepted=True)
                     pair('as-needed-dso', 'unused-retained', b'INPUT("AS_NEEDED")',
-                         mode, route, cwd=cwd, suffix=b'', flags=flags)
+                         mode, route, cwd=cwd, suffix=suffix, flags=flags, accepted=True)
             for value in [11, 7]:
                 provider = assemble(cwd, 'provider', f'.global answer\n.text\nanswer: mov ${value},%eax; ret\n'.encode())
                 if kind == 'object':
@@ -253,7 +283,7 @@ def main():
                     assert run([references['lld'], '-shared', '-soname', 'libkeyword.so', provider, '-o', keyword], cwd)['status'] == 0
                 for mode, route in modes_routes:
                     pair('keyword-filename-' + kind, f'provider-edit-{value}', b'INPUT("AS_NEEDED")',
-                         mode, route, entry=caller, cwd=cwd, suffix=suffix, flags=flags)
+                         mode, route, entry=caller, cwd=cwd, suffix=suffix, flags=flags, accepted=True)
     report['cases'] = len(report['rows'])
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

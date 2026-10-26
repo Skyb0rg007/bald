@@ -135,3 +135,35 @@ fn quoted_top_commands_remain_symbol_or_section_names() {
         );
     }
 }
+
+#[test]
+fn nested_as_needed_cardinality_and_dispatch_match_frontend() {
+    assert!(parse("INPUT(AS_NEEDED())", false).is_err());
+    assert!(parse("INPUT(AS_NEEDED())", true).is_ok());
+    assert!(parse("INPUT(AS_NEEDED(AS_NEEDED(extra.o)))", false).is_ok());
+    assert!(parse("INPUT(AS_NEEDED(AS_NEEDED(extra.o)))", true).is_err());
+}
+
+#[test]
+fn file_lists_preserve_frontend_comma_identities() {
+    let gnu = parse("INPUT(a,b) GROUP(\"a\", \"b\")", false).unwrap();
+    assert_eq!(
+        gnu.inputs
+            .iter()
+            .map(|input| input.path.to_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["a,b", "a", "b"]
+    );
+    let lld = parse("INPUT(a,b) GROUP(\"a\", \"b\")", true).unwrap();
+    assert_eq!(
+        lld.inputs
+            .iter()
+            .map(|input| input.path.to_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["a", ",", "b", "a", ",", "b"]
+    );
+    for source in ["INPUT(,)", "INPUT(,a)", "INPUT(a ,)", "INPUT(a , , b)"] {
+        assert!(parse(source, false).is_err(), "{source}");
+        assert!(parse(source, true).is_ok(), "{source}");
+    }
+}

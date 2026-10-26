@@ -617,8 +617,8 @@ impl<'a> Parser<'a> {
         Ok(&self.src[start..self.pos])
     }
 
-    /// SEARCH_DIR takes one filename; GNU keeps internal commas/equals in it.
-    pub fn search_dir_word(&mut self) -> Result<std::path::PathBuf> {
+    /// Filename token for directory and input-list directives.
+    pub fn script_filename(&mut self) -> Result<std::path::PathBuf> {
         self.skip_file_noise();
         let first = self.peek();
         if !self.st.lld
