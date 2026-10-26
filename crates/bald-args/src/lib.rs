@@ -294,7 +294,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if !state.common.output_explicit
         && let Some(output) = state.script.output_from_script.take()
     {
-        state.common.output = PathBuf::from(output);
+        state.common.output = output;
         state.common.output_explicit = true;
     }
     let dynamic = &mut state.elf_dynamic;
