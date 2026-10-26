@@ -56,14 +56,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         bald_layout_script_state::validate(outsecs, placements, inputs)?;
         bald_layout_script_early::check(inputs)?;
         let sections = inputs.layout.sections;
-        let body_assignments =
-            bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;
+        let body = bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;
         let regions = layout_regions(&inputs.layout)?;
         Ok(Self {
             loads: LoadTracking::new(regions.len()),
             regions,
             region_checks: RegionChecks::default(),
-            body_assignments,
+            body_assignments: body,
             plan_indices: bald_layout_script_body_index::plan_indices(
                 inputs.plans.iter().map(|p| p.out_sec.index()),
                 outsecs.len(),
@@ -701,7 +700,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else {
             (padding, self.outsecs[section].align.max(1))
         };
-        let lma = if self.inputs.relocatable && (self.inputs.lld || in_overlay) {
+        let partial = self.inputs.relocatable;
+        let lma = if partial && (self.inputs.lld || at.is_none() && lma_region.is_none()) {
             address
         } else if in_overlay {
             self.overlay.lma
