@@ -48,6 +48,16 @@ pub struct OrderedCommands {
 /// in original argument order. INPUT-expanded scripts inherit their top-level
 /// index; archive scan ranks cannot serve this purpose because groups share one.
 pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<OrderedCommands>> {
+    // GNU provider observations share this cold carrier but contain no CLI
+    // events; they must never enter the LLD command-history reconstruction.
+    if elf
+        .script
+        .cli_script_order
+        .as_ref()
+        .is_some_and(|order| order.events.is_empty())
+    {
+        return Ok(None);
+    }
     let Some(mut order) = elf.script.cli_script_order.take() else {
         return Ok(None);
     };

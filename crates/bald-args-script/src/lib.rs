@@ -574,6 +574,7 @@ pub fn apply_implicit_scripts(
     scripts: Vec<bald_input_script::ImplicitScript>,
 ) -> Result<()> {
     let ordered = bald_args_defsym_order::implicit::prepare(elf, &scripts)?;
+    let mut provides = (!elf.linking.ld_lld).then(bald_input_script::provide::Capture::default);
     let mut assigns = Vec::new();
     let mut literal_bindings = None;
     let wrap = elf.dynamic.wrap.clone();
@@ -584,6 +585,14 @@ pub fn apply_implicit_scripts(
         bald_args_implicit_directives::apply(common, elf, &mut script)?;
         bald_script_wrap::rename_implicit(&mut script, &wrap);
         if let Some(layout) = script.sections.take() {
+            if let Some(capture) = &mut provides {
+                capture.layout(
+                    elf.script.script_sections.as_deref(),
+                    elf.script.defsyms_only,
+                    &layout,
+                    script.load_position,
+                );
+            }
             replace_layout(elf, common, &script.path, layout)?;
         }
         if let Some(entry) = script.entry
@@ -593,6 +602,9 @@ pub fn apply_implicit_scripts(
         }
         elf.dynamic.undefined.extend(script.externs);
         if !common.relocatable {
+            if let Some(capture) = &mut provides {
+                capture.pending(assigns.len(), &script.assignments, script.load_position);
+            }
             assigns.extend(script.assignments);
             continue;
         }
@@ -625,6 +637,9 @@ pub fn apply_implicit_scripts(
         .script_sections
         .take()
         .map(std::sync::Arc::unwrap_or_clone);
+    if let Some(capture) = &mut provides {
+        capture.before_append(sections.as_ref());
+    }
     if append_assignments(&mut sections, assigns) {
         elf.script.defsyms_only = true;
         let starts = &elf.layout.section_start;
@@ -653,6 +668,12 @@ pub fn apply_implicit_scripts(
             std::sync::Arc::make_mut(sections),
             &bindings,
         );
+    }
+    if let Some(capture) = provides {
+        capture.finish(
+            elf.script.script_sections.as_deref(),
+            &mut elf.script.cli_script_order,
+        )?;
     }
     Ok(())
 }

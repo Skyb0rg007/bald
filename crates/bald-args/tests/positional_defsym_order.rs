@@ -8,7 +8,7 @@ use std::ffi::OsStr;
 use std::ops::ControlFlow;
 
 fn parsed<'a>(program: &str, options: &'a [&'a str]) -> Args<'a> {
-    let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
+    let ControlFlow::Continue(mut args) = parse_with_diagnostics_and_program(
         &Diagnostics::default(),
         options.iter().copied(),
         Some(OsStr::new(program)),
@@ -16,6 +16,8 @@ fn parsed<'a>(program: &str, options: &'a [&'a str]) -> Args<'a> {
     .unwrap() else {
         panic!("unexpected informational option")
     };
+    // The ELF frontend applies its selected personality after universal parsing.
+    args.elf.linking.ld_lld = program == "ld.lld";
     args
 }
 
@@ -240,4 +242,76 @@ fn explicit_output_replay_uses_original_command_slices() {
             .collect::<Vec<_>>(),
         [b"x".as_slice(), b"a", b"x", b"b", b"x", b"c", b"x",]
     );
+}
+
+#[test]
+fn positional_providers_bind_final_ids_across_interleaved_layouts() {
+    let options = [
+        "first.ld",
+        "last.ld",
+        "layout.ld",
+        "second-layout.ld",
+        "a.o",
+    ];
+    let mut args = parsed("ld", &options);
+    let mut first = script(0, b"PROVIDE(p = 1); q = 9; PROVIDE(p = 2);");
+    first.load_position = 3;
+    let mut last = script(1, b"PROVIDE(p = 5);");
+    last.load_position = 7;
+    let mut layout = script(2, b"SECTIONS { .foo : { PROVIDE(p = 3); *(.foo) } }");
+    layout.load_position = 13;
+    let mut second = script(3, b"SECTIONS { .bar : { PROVIDE(p = 4); *(.bar) } }");
+    second.load_position = 17;
+    bald_args_script::apply_implicit_scripts(
+        &mut args.common,
+        &mut args.elf,
+        vec![first, last, layout, second],
+    )
+    .unwrap();
+    let sections = args.elf.script.script_sections.as_ref().unwrap();
+    let mut ids = Vec::new();
+    for command in &sections.commands {
+        match command {
+            Command::Assign(a) if a.provide => ids.push(a.id),
+            Command::Output(output) => {
+                for command in &output.body {
+                    if let bald_script_sections::SecCommand::Assign(a) = command
+                        && a.provide
+                    {
+                        ids.push(a.id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let recorded = &args
+        .elf
+        .script
+        .cli_script_order
+        .as_ref()
+        .unwrap()
+        .gnu_provides;
+    assert_eq!(
+        recorded.iter().map(|p| p.assignment).collect::<Vec<_>>(),
+        ids
+    );
+    assert_eq!(
+        recorded.iter().map(|p| p.position).collect::<Vec<_>>(),
+        [13, 17, 3, 3, 7]
+    );
+    assert!(recorded.iter().all(|p| p.name == b"p"));
+}
+
+#[test]
+fn lld_providers_do_not_create_gnu_opening_observations() {
+    let options = ["script.ld", "a.o"];
+    let mut args = parsed("ld.lld", &options);
+    bald_args_script::apply_implicit_scripts(
+        &mut args.common,
+        &mut args.elf,
+        vec![script(0, b"PROVIDE(p = 1);")],
+    )
+    .unwrap();
+    assert!(args.elf.script.cli_script_order.is_none());
 }

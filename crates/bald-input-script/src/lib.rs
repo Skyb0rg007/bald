@@ -12,6 +12,7 @@ use bald_script_sections::{Command, Sections};
 use bald_script_types::{IncludeLoader, Script};
 
 pub mod registration;
+pub mod provide;
 
 /// What an implicit script asks of the link besides its files.
 #[derive(Default)]
@@ -230,7 +231,7 @@ mod tests {
     }
 }
 
-/// Cold command-line history retained until positional scripts have been read.
+/// Cold CLI history and GNU observations retained through positional loading.
 #[derive(Clone, Default)]
 pub struct CliScriptOrder {
     pub events: Vec<(usize, CliScriptEvent)>,
