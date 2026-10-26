@@ -684,6 +684,7 @@ pub fn apply_implicit_scripts(
     append_assignments(&mut sections, aliases);
     if let Some(layout) = sections.as_mut() {
         layout.lld = elf.linking.ld_lld;
+        layout.default_bounds_provided = elf.output_kind.is_shared();
         // Assignments-only positional scripts precede the built-in definitions.
         layout.default_precedes |= elf.script.defsyms_only && !layout.lld;
     }
@@ -747,6 +748,7 @@ fn replace_layout(
         layout.set_discard_orphans();
     }
     layout.lld = elf.linking.ld_lld;
+    layout.default_bounds_provided = elf.output_kind.is_shared();
     if let order @ (bald_args_elf::SectionOrder::SortByName
     | bald_args_elf::SectionOrder::SortByAlignment) = &elf.layout.section_order
     {

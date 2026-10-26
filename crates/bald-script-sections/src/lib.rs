@@ -57,9 +57,7 @@ pub enum FileSort {
 /// One `*(...)` input section description.
 #[derive(Clone, Debug)]
 pub struct InputSpec {
-    /// Position of this spec in the whole script, in document order: the
-    /// sort key that makes `*(.text.hot) *(.text)` place every hot section
-    /// before every cold one, across all input files.
+    /// Script-wide encounter order across files, preserving hot/cold pattern order.
     pub rank: InputSpecId,
     /// The file the sections must come from (`*` for any).
     pub file: FilePattern,
@@ -197,9 +195,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
 pub enum SecCommand {
     Assign(Assign),
     Input(InputSpec),
-    /// `BYTE(e)` / `SHORT(e)` / `LONG(e)` / `QUAD(e)`: bytes the script
-    /// itself contributes, written little-endian at the current `.` and
-    /// aligned to nothing, exactly as GNU ld emits them.
+    /// BYTE/SHORT/LONG/QUAD data: little-endian at `.`, without extra alignment.
     Data(DataCommand),
     /// `FILL(e)`: the pattern padding takes from here on.
     Fill(Fill),
@@ -376,6 +372,8 @@ pub struct Sections {
     pub has_deferred_types: bool,
     /// GNU positional sections follow the built-in descriptions.
     pub default_precedes: bool,
+    /// Shared GNU scripts provide their bounds instead of overriding definitions.
+    pub default_bounds_provided: bool,
     pub has_output_addresses: bool,
     pub commands: Vec<Command>,
     spec_flags: Vec<(bool, SortKind, FileSort)>,
@@ -425,6 +423,7 @@ impl Sections {
             has_output_addresses,
             has_deferred_types,
             default_precedes: false,
+            default_bounds_provided: false,
             commands,
             check_assignment_arithmetic: false,
             spec_flags,
@@ -778,7 +777,10 @@ impl Sections {
     }
     /// A built-in unconditional assignment follows the user's assignment.
     pub fn default_overrides(&self, name: &[u8]) -> bool {
-        !self.lld && self.default_precedes && bald_script_linker_made::unconditional_bound(name)
+        !self.lld
+            && self.default_precedes
+            && !self.default_bounds_provided
+            && bald_script_linker_made::unconditional_bound(name)
     }
     /// Explicit ABSOLUTE() and expressions independent of places yield SHN_ABS.
     pub fn absolute_symbols(&self) -> Vec<&[u8]> {
