@@ -39,6 +39,7 @@ def compare_headers(row):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--collect-failures', action='store_true', help='Retain all bounded mismatches in the report, then fail')
     ap.add_argument('--bald', type=Path, required=True)
     ap.add_argument('--lld', type=Path, required=True)
     ap.add_argument('--output', type=Path, required=True)
@@ -126,9 +127,13 @@ def main():
                                 if label == 'reference':
                                     expected_valid = result['status'] == 0
                                     if valid is not None: assert expected_valid == valid, (row, result)
-                                assert (result['status'] == 0) == expected_valid, (row, label, result)
-                                assert result['published'] == expected_valid, (row, label, result)
-                                if expected_valid:
+                                issues = []
+                                if (result['status'] == 0) != expected_valid: issues.append('acceptance differs')
+                                if result['published'] != expected_valid: issues.append('publication differs')
+                                if issues:
+                                    assert args.collect_failures, (row, label, result)
+                                    row.setdefault('failures', []).extend(issues)
+                                if result['status'] == 0:
                                     result['sha256'] = digest(image)
                                     result['elf'] = run(['readelf', '-hlW', image])['stdout']
                                     result['headers'] = decode(image)
@@ -138,8 +143,12 @@ def main():
                                 else:
                                     assert result['stderr'], (row, label, result)
                                 row[label] = result
-                            if expected_valid:
-                                compare_headers(row)
+                            if all('headers' in row[label] for label in ['reference', 'candidate']):
+                                try:
+                                    compare_headers(row)
+                                except AssertionError:
+                                    assert args.collect_failures, row
+                                    row.setdefault('failures', []).append('targeted ELF metadata differs')
                             rows.append(row)
         retained = []
         for frontend, reference in refs.items():
@@ -167,11 +176,13 @@ def main():
                     retained.append(result)
     report = {'candidate_sha256': digest(bald), 'tools': tools, 'rows': rows,
               'retained': retained, 'pairs': len(rows),
+              'failed_pairs': sum(bool(row.get('failures')) for row in rows),
               'native_executions': sum('runtime_exit' in r[k] for r in rows
                                        for k in ['reference', 'candidate'])}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + '\n')
-    print(f'{len(rows)} reference/candidate pairs and {len(retained)} retained edit links passed')
+    print(f'{len(rows)} reference/candidate pairs, {report["failed_pairs"]} failures, {len(retained)} retained edit links')
+    assert report['failed_pairs'] == 0, f'{report["failed_pairs"]} mismatching pairs retained in {args.output}'
 
 
 if __name__ == '__main__':
