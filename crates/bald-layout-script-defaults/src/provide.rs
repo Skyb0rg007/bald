@@ -34,7 +34,7 @@ pub fn initial(
 }
 pub(crate) fn explicit(script: &Sections, name: &[u8]) -> bool {
     script
-        .symbol_assignments()
+        .effective_assignments()
         .any(|a| a.name.as_bytes() == name && !a.provide)
 }
 impl DefaultCursor {
