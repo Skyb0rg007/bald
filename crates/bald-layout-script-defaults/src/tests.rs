@@ -219,3 +219,35 @@ fn positional_entry_distinguishes_early_tail_and_leading_command_phases() {
         assert_eq!(actual, expected, "{body}");
     }
 }
+
+#[test]
+fn absent_default_address_overrides_affect_only_the_sizing_cursor() {
+    let mut script = bald_script_parse::parse("SECTIONS { .data : { target = .; } }")
+        .unwrap()
+        .sections
+        .unwrap();
+    script.default_precedes = true;
+    let mut outputs = OutSecs::default();
+    let text = outputs.add_unique(b".text", SHF_ALLOC, SHT_PROGBITS);
+    outputs.secs[text.index()].addr = 0x401000;
+    outputs.secs[text.index()].size = 12;
+    let data = outputs.add_unique(b".data", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    outputs.secs[data.index()].addr = 0x402000;
+    outputs.secs[data.index()].size = 4;
+    for (arch, address, tail, image) in [
+        (Arch::X86_64, 0x403000, 0x403000, 0x402008),
+        (Arch::X86_64, 0x403001, 0x405008, 0x402008),
+        (Arch::X86, 0x403000, 0x403000, 0x402004),
+        (Arch::X86, 0x403001, 0x403004, 0x402004),
+    ] {
+        let mut overrides = script.overrides().clone();
+        overrides.sections = vec![(".bss".into(), address)];
+        script.set_overrides(overrides);
+        let cursor =
+            super::positional(&script, &outputs.secs, &[text, data], (arch, 0x1000, false))
+                .unwrap();
+        assert_eq!(cursor.tail.value, tail);
+        assert_eq!(cursor.image.value, image);
+        assert_eq!(cursor.tail.owner, Some(data));
+    }
+}

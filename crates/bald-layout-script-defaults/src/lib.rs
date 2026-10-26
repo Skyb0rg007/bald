@@ -122,9 +122,54 @@ pub fn positional(
 ) -> Option<DefaultCursor> {
     (script.default_precedes && !script.lld).then(|| {
         let mut cursor = cursor(outputs, order, options);
+        if !script.overrides().sections.is_empty() {
+            cursor.tail.value =
+                overridden_tail(script, outputs, (options.0, options.1), cursor.image.value);
+        }
         cursor.prepare(script);
         cursor
     })
+}
+/// Empty default descriptions still evaluate command-line addresses in the
+/// sizing pass. Their final removal must not erase that cursor history.
+fn overridden_tail(
+    script: &Sections,
+    outputs: &[OutputSection],
+    (arch, page): (bald_elf_types::Arch, u64),
+    mut dot: u64,
+) -> u64 {
+    let names = [
+        b".data".as_slice(),
+        b".bss",
+        b".lbss",
+        b".lrodata",
+        b".ldata",
+    ];
+    let names = &names[..if arch == bald_elf_types::Arch::X86_64 {
+        5
+    } else {
+        2
+    }];
+    let present = |name: &[u8]| {
+        outputs
+            .iter()
+            .any(|o| o.name.as_ref() == name && o.size != 0 && o.script_index().is_none())
+    };
+    let first = names
+        .iter()
+        .rposition(|name| present(name))
+        .map_or(0, |at| at + 1);
+    for (stage, name) in names.iter().enumerate().skip(first) {
+        if let Some(address) = script.overrides().section(name) {
+            dot = address;
+        } else if stage >= 3 {
+            dot = bald_arithmetic::align_up_pow2(dot, page).wrapping_add(dot & (page - 1));
+        }
+        if matches!(stage, 1 | 2 | 4) {
+            dot = bald_arithmetic::align_up_pow2(dot, arch.word_size());
+        }
+    }
+    dot
 }
 /// Replay the allocated default-script tail, including empty large sections.
 pub fn cursor(
