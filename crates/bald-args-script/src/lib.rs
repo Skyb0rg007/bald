@@ -208,8 +208,7 @@ enum ScriptInputs {
     Entries(Vec<bald_script_types::ScriptInput>),
 }
 
-/// Read and parse a `-T` linker script, applying everything in it that is
-/// not an input: the SECTIONS command, ENTRY, SEARCH_DIR.
+/// Apply explicit scripts: SECTIONS, ENTRY, SEARCH_DIR and other directives.
 fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Result<ScriptInputs> {
     let root = state.root;
     let found = find_command_file(root, path, state.lib_dirs, state.aux_hash);
@@ -219,9 +218,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         .with_context(|| format!("cannot read linker script {path}"))?;
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     let text = bytes;
-    // `INCLUDE "file"` resolves against the including script's directory,
-    // then the -L search path, as GNU ld resolves it. Included content is
-    // folded into the aux hash too, so editing one re-links.
+    // INCLUDE searches the script directory then -L; hash content to notice edits.
     let dir = Path::new(path)
         .parent()
         .unwrap_or(Path::new("."))
@@ -257,6 +254,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let mut script =
         bald_script::parse_linking_bytes_for(&text, Some(&load), state.linker_version, state.lld)
             .with_context(|| format!("failed to parse linker script {path}"))?;
+    if let Some(name) = &script.invalid_target {
+        bail!("{path}: TARGET({name}): unsupported input format");
+    }
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
     state.aux_files.extend(included_files.take());

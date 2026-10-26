@@ -11479,6 +11479,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-parse-directives"
+version = "1.0.0"
+dependencies = [
+ "bald-script-decls",
+ "bald-script-expr",
+ "bald-script-parse-expr",
+ "bald-script-parse-state",
+]
+
+[[package]]
 name = "bald-script-parse-expr"
 version = "1.0.0"
 dependencies = [
@@ -11513,6 +11523,7 @@ dependencies = [
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-operators",
+ "bald-script-parse-directives",
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-sections",

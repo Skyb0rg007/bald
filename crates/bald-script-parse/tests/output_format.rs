@@ -14,6 +14,9 @@ fn three_name_output_format_keeps_endian_alternatives() {
         ),
         ["elf64-littleaarch64,elf64-bigaarch64,elf64-littleaarch64"]
     );
-    assert_eq!(targets("OUTPUT_FORMAT(binary, binary, binary)"), ["binary"]);
+    assert_eq!(
+        targets("OUTPUT_FORMAT(binary , binary , binary)"),
+        ["binary"]
+    );
     assert_eq!(targets("OUTPUT_FORMAT(elf64-x86-64)"), ["elf64-x86-64"]);
 }
