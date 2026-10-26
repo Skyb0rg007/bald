@@ -81,3 +81,30 @@ fn fresh_dense_rewrites_preserve_zero_reserves_and_patches_inside_them() {
     assert!(actual == expected);
     assert_eq!(fresh.metadata().unwrap().len(), size as u64);
 }
+
+#[test]
+fn fragmented_dense_batches_cross_vector_limits_and_keep_zero_batches_sparse() {
+    let batch = 1 << 20;
+    let size = 3 * batch + 43;
+    let mut source = tempfile::tempfile().unwrap();
+    source.write_all(&vec![9; size]).unwrap();
+    let mut replacement: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+    replacement[batch..2 * batch].fill(0);
+    // More than 1024 vectors in a batch, with slices straddling batch edges
+    // and a short final batch. The ordinary overlay tests cover overlaps.
+    let writes: Vec<_> = replacement
+        .chunks(257)
+        .enumerate()
+        .map(|(i, bytes)| ((i * 257) as u64, bytes))
+        .collect();
+    let mut fresh = tempfile::tempfile().unwrap();
+    bald_output_clone::rewrite(&fresh, &source, &writes, size as u64).unwrap();
+    let mut actual = Vec::new();
+    fresh.read_to_end(&mut actual).unwrap();
+    assert!(actual == replacement);
+    assert!(bald_output_clone::rewrite(&fresh, &source, &[(u64::MAX, &[1])], 1).is_err());
+    fresh.rewind().unwrap();
+    actual.clear();
+    fresh.read_to_end(&mut actual).unwrap();
+    assert!(actual == replacement);
+}
