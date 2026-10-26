@@ -39,6 +39,7 @@ def compare_headers(row):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--collect-failures', action='store_true', help='Retain all bounded mismatches in the report, then fail')
     ap.add_argument('--bald', type=Path, required=True)
     ap.add_argument('--lld', type=Path, required=True)
     ap.add_argument('--output', type=Path, required=True)
@@ -48,7 +49,7 @@ def main():
     rows = []
     cases = {}
     for name, trailer in {
-        'region': '>ram', 'load': '>ram AT>rom', 'fill': '>ram =0x90',
+        'region': '>ram :text', 'load': '>ram AT>rom :text', 'fill': '>ram :text =0x90',
         'all': '>ram AT>rom :text :aux =0x90', 'phdrs': ':text :aux',
         'repeat-region': '>ram >ram', 'conflict-region': '>ram >rom',
         'repeat-load': '>ram AT>rom AT>rom', 'conflict-load': '>ram AT>rom AT>ram',
@@ -102,8 +103,8 @@ def main():
                 for route in ['direct', 'include', 'positional']:
                     for partial in [False, True]:
                         for name, (flags, at, trailer, valid) in cases.items():
-                            fragment = ('MEMORY { ram : ORIGIN = 0x400000, LENGTH = 0x10000 '
-                                        'rom : ORIGIN = 0x800000, LENGTH = 0x10000 } '
+                            fragment = ('MEMORY { ram (rwx) : ORIGIN = 0x400000, LENGTH = 0x10000 '
+                                        'rom (rwx) : ORIGIN = 0x800000, LENGTH = 0x10000 } '
                                         'PHDRS { text PT_LOAD ' + flags + '; aux PT_NULL FLAGS(5) ' + at + '; }\n')
                             (work / 'fragment.ld').write_text(fragment)
                             script = fragment if route != 'include' else 'INCLUDE fragment.ld\n'
@@ -126,9 +127,13 @@ def main():
                                 if label == 'reference':
                                     expected_valid = result['status'] == 0
                                     if valid is not None: assert expected_valid == valid, (row, result)
-                                assert (result['status'] == 0) == expected_valid, (row, label, result)
-                                assert result['published'] == expected_valid, (row, label, result)
-                                if expected_valid:
+                                issues = []
+                                if (result['status'] == 0) != expected_valid: issues.append('acceptance differs')
+                                if result['published'] != expected_valid: issues.append('publication differs')
+                                if issues:
+                                    assert args.collect_failures, (row, label, result)
+                                    row.setdefault('failures', []).extend(issues)
+                                if result['status'] == 0:
                                     result['sha256'] = digest(image)
                                     result['elf'] = run(['readelf', '-hlW', image])['stdout']
                                     result['headers'] = decode(image)
@@ -138,8 +143,12 @@ def main():
                                 else:
                                     assert result['stderr'], (row, label, result)
                                 row[label] = result
-                            if expected_valid:
-                                compare_headers(row)
+                            if all('headers' in row[label] for label in ['reference', 'candidate']):
+                                try:
+                                    compare_headers(row)
+                                except AssertionError:
+                                    assert args.collect_failures, row
+                                    row.setdefault('failures', []).append('targeted ELF metadata differs')
                             rows.append(row)
         retained = []
         for frontend, reference in refs.items():
@@ -148,7 +157,7 @@ def main():
                 for flags, trailer, valid in [('FLAGS(5) FLAGS(5)', '>ram :text :aux', True),
                         ('FLAGS(5)', '>ram >ram', False),
                         ('FLAGS(5) FLAGS(5) FLAGS(5)', '>ram AT>rom :text :aux =0x90', True)]:
-                    script = ('MEMORY { ram : ORIGIN=0x400000,LENGTH=0x10000 rom : ORIGIN=0x800000,LENGTH=0x10000 } '
+                    script = ('MEMORY { ram (rwx) : ORIGIN = 0x400000, LENGTH = 0x10000 rom (rwx) : ORIGIN = 0x800000, LENGTH = 0x10000 } '
                               'PHDRS { text PT_LOAD ' + flags + '; aux PT_NULL AT(0x800000) AT(0x900000); } '
                               'SECTIONS { .text : { *(.text) } ' + trailer + ' }')
                     (work / 'layout.ld').write_text(script)
@@ -165,13 +174,42 @@ def main():
                     else:
                         assert not image.exists() or image.read_bytes() == prior, result
                     retained.append(result)
+        warning_policy = []
+        for frontend, reference in refs.items():
+            for partial in [False, True]:
+                for options in [[], ['--fatal-warnings'], ['--fatal-warnings', '--no-warnings']]:
+                    script = ('PHDRS { text PT_LOAD FLAGS(5 + ORIGIN(missing)); } '
+                              'SECTIONS { .text 0x400000 : { *(.text) } :text }')
+                    (work / 'warning.ld').write_text(script)
+                    row = dict(frontend=frontend, partial=partial, options=options, script=script)
+                    for label, tool in [('reference', reference), ('candidate', work / frontend)]:
+                        image = work / ('warning-' + label)
+                        image.unlink(missing_ok=True)
+                        result = run([tool, *options, *(['-r'] if partial else []), '-T', 'warning.ld', 'start.o', '-o', image])
+                        result['published'] = image.exists()
+                        if label == 'reference': expected_valid = result['status'] == 0
+                        issues = []
+                        if (result['status'] == 0) != expected_valid: issues.append('acceptance differs')
+                        if result['published'] != expected_valid: issues.append('publication differs')
+                        if frontend == 'ld' and ('memory region' in result['stderr']) != ('--no-warnings' not in options):
+                            issues.append('missing-region diagnostic policy differs')
+                        if issues:
+                            assert args.collect_failures, (row, label, result, issues)
+                            row.setdefault('failures', []).extend(issues)
+                        if expected_valid and not partial and result['status'] == 0:
+                            result['runtime_exit'] = run([image])['status']
+                            assert result['runtime_exit'] == 7, (row, label, result)
+                        row[label] = result
+                    warning_policy.append(row)
     report = {'candidate_sha256': digest(bald), 'tools': tools, 'rows': rows,
-              'retained': retained, 'pairs': len(rows),
+              'retained': retained, 'warning_policy': warning_policy, 'pairs': len(rows),
+              'failed_pairs': sum(bool(row.get('failures')) for row in rows + warning_policy),
               'native_executions': sum('runtime_exit' in r[k] for r in rows
                                        for k in ['reference', 'candidate'])}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + '\n')
-    print(f'{len(rows)} reference/candidate pairs and {len(retained)} retained edit links passed')
+    print(f'{len(rows)} reference/candidate pairs, {report["failed_pairs"]} failures, {len(retained)} retained edit links')
+    assert report['failed_pairs'] == 0, f'{report["failed_pairs"]} mismatching pairs retained in {args.output}'
 
 
 if __name__ == '__main__':

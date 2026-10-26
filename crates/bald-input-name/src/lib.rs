@@ -776,6 +776,9 @@ fn nh_chunk(bytes: &[u8], keys: &NameHashKeys, tag: u64) -> u128 {
 /// then hash the chunk digests, recursively; each level folds its level
 /// number into the appended tag so levels cannot alias.
 pub fn name_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
+    if name.len() < 16 {
+        return short_confirm(keys, name);
+    }
     const CHUNK: usize = NH_CHUNK_WORDS * 8;
     fn digests(bytes: &[u8], keys: &NameHashKeys, tag: u64) -> Vec<u8> {
         let mut out = Vec::with_capacity(16 * bytes.len().div_ceil(CHUNK));

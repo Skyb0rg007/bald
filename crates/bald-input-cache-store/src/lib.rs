@@ -593,6 +593,7 @@ fn try_persist(
                     .filter(|_| !note.racy)
                     .and_then(|r| r.content_hash(&note.path, note.size, note.time))
                     .filter(|&hash| hash != UNKNOWN_CONTENT_HASH)
+                    .filter(|_| !note.stable || current())
                     .unwrap_or_else(|| probe_hash(note.data));
                 if note.stable
                     || current()

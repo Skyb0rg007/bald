@@ -17,6 +17,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// What the script assigned: each symbol's address, and the section ld
 /// gives it.
 pub struct Symbols {
+    pub warnings: Vec<String>,
     pub values: FxHashMap<Vec<u8>, u64>,
     pub sections: FxHashMap<Vec<u8>, SymbolSection>,
     pub note_offsets: Vec<(OutputSectionId, u64, u64)>,
@@ -79,7 +80,7 @@ pub fn assign_reusing(
                 &linker_made,
                 outsecs,
                 sc,
-                (true, false),
+                (true, sc.lld),
             );
         }
         if plan.name_derived_note()
@@ -112,7 +113,7 @@ pub fn assign_reusing(
         FxHashSet::default()
     };
     let fed = fed_sections(outsecs, &bin.placements);
-    let keys = order_keys(sc, outsecs, &fed, false, &[]);
+    let keys = order_keys(sc, outsecs, &fed, sc.lld, &[]);
     let mut order: Vec<OutputSectionId> = (0..outsecs.len())
         .map(OutputSectionId::from_usize_unchecked)
         .collect();
@@ -174,7 +175,7 @@ pub fn assign_reusing(
                 headers_size: bald_layout_placement::ehdr_size(arch),
                 assign_addresses: true,
                 relocatable: true,
-                lld: false,
+                lld: sc.lld,
                 injected_tails: &[],
                 linker_made: &linker_made,
             },
@@ -201,6 +202,17 @@ pub fn assign_reusing(
                 )
                 .into_anyhow());
             }
+            let warnings = bald_layout_script_phdr::validate_relocatable_flags(
+                sc,
+                outsecs,
+                ScriptSymbols {
+                    values: &pass.symbols,
+                    sections: &pass.symbol_sections,
+                },
+                &object_symbols,
+                page,
+                arch,
+            )?;
             bin.script_data = pass.replayed.data;
             bin.script_fills = pass.replayed.fills;
             bin.script_aux.set_dots(pass.replayed.dots);
@@ -224,12 +236,14 @@ pub fn assign_reusing(
                 bin.script_aux.set_order(Vec::new());
             }
             return Ok(Symbols {
+                warnings,
                 values,
                 sections: pass.symbol_sections,
                 note_offsets: pass.replayed.bases.linker_contents,
             });
         }
         previous = Some(Symbols {
+            warnings: Vec::new(),
             values: pass.symbols,
             sections: pass.symbol_sections,
             note_offsets: Vec::new(),

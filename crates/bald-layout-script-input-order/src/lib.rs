@@ -61,10 +61,22 @@ pub fn compare_file_sources(
     if sort == FileSort::None {
         return std::cmp::Ordering::Equal;
     }
-    fn split<'link>(file: Option<FileRef<'link>>) -> (&'link str, Option<&'link str>) {
-        file.map_or(("", None), |file| file.origin.file_names(file.name))
+    let a_native = a.and_then(|file| file.origin.native(file.name));
+    let b_native = b.and_then(|file| file.origin.native(file.name));
+    fn split<'link>(file: Option<FileRef<'link>>) -> (&'link [u8], Option<&'link [u8]>) {
+        file.map_or((b"".as_slice(), None), |file| {
+            let (name, member) = file.origin.file_names(file.name);
+            (name.as_bytes(), member.map(str::as_bytes))
+        })
     }
-    let ((an, am), (bn, bm)) = (split(a), split(b));
+    let ((an, am), (bn, bm)) = (
+        a_native
+            .as_deref()
+            .map_or_else(|| split(a), |native| native.parts()),
+        b_native
+            .as_deref()
+            .map_or_else(|| split(b), |native| native.parts()),
+    );
     let order = an.cmp(bn).then_with(|| {
         if am.is_none() && bm.is_none() {
             std::cmp::Ordering::Equal
@@ -392,19 +404,28 @@ pub fn init_priority_of(name: &[u8]) -> Option<u32> {
         .filter(|&v| v != 0 && v <= i32::MAX as u32)
 }
 
-fn lld_priority(name: &[u8]) -> u64 {
-    name.iter()
-        .rposition(|&b| b == b'.')
-        .and_then(|at| std::str::from_utf8(&name[at + 1..]).ok())
-        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(u64::MAX)
+fn lld_priority(name: &[u8]) -> i64 {
+    let Some(dot) = name.iter().rposition(|&b| b == b'.') else {
+        return 65536;
+    };
+    let Some(value) = std::str::from_utf8(&name[dot + 1..])
+        .ok()
+        .and_then(|s| s.parse::<i32>().ok())
+    else {
+        return 65536;
+    };
+    if dot == 6 && (name.starts_with(b".ctors") || name.starts_with(b".dtors")) {
+        65535 - i64::from(value)
+    } else {
+        i64::from(value)
+    }
 }
 fn reverses_input(kind: SortKind) -> bool {
     matches!(kind, SortKind::Lld { outer, inner }
         if outer != SectionOrder::None &&
         ((outer == SectionOrder::Reverse) ^ (inner == Some(SectionOrder::Reverse))))
 }
+#[inline(always)]
 fn compare_source_sections(
     kind: SortKind,
     a: (&[u8], u64),
@@ -440,7 +461,7 @@ pub fn compare_sections(kind: SortKind, a: (&[u8], u64), b: (&[u8], u64)) -> std
         SortKind::None => std::cmp::Ordering::Equal,
         SortKind::ByName => by_name(false),
         SortKind::ByNameReverse => by_name(true),
-        SortKind::ByAlignment => by_alignment(),
+        SortKind::ByAlignment | SortKind::ByAlignmentWithReverse => by_alignment(),
         SortKind::ByNameThenAlignment => by_name(false).then_with(by_alignment),
         SortKind::ByAlignmentThenName => by_alignment().then_with(|| by_name(false)),
         SortKind::ByNameReverseThenAlignment => by_name(true).then_with(by_alignment),

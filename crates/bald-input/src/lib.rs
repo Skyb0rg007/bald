@@ -642,6 +642,15 @@ fn expand_input_script<'link>(
         ..
     } = input;
     let parent = path.as_path().parent().unwrap_or_else(|| Path::new("."));
+    // GNU keeps the implicit script's directory spelling in INPUT names.
+    // A script in the working directory opens `./a.o`, which deliberately
+    // differs from `a.o` for exact file selectors and EXCLUDE_FILE.
+    let input_parent =
+        if !input.script_applied && !context.input.lld() && parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
     // `INCLUDE "file"`: next to the script, then in the -L directories, as
     // a `-T` script's; the file read is an input of the relink cache.
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
@@ -664,6 +673,32 @@ fn expand_input_script<'link>(
     .with_context(|| format!("{}: invalid linker script", path.as_path().display()))?
     else {
         bail!("{}: unrecognized file type", path.as_path().display());
+    };
+    // GNU registers literal file selectors before opening INPUT entries.
+    // A shared registration keeps its literal spelling rather than adding
+    // the implicit script's directory prefix a second time.
+    let mut named = if !input.script_applied && !context.input.lld() {
+        script
+            .sections
+            .as_ref()
+            .map(|s| s.named_files_bytes())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    named.sort_unstable();
+    let registered: Vec<bool> = if named.is_empty() {
+        Vec::new()
+    } else {
+        script
+            .inputs
+            .iter()
+            .map(|entry| {
+                named
+                    .binary_search(&entry.path.as_os_str().as_encoded_bytes())
+                    .is_ok()
+            })
+            .collect()
     };
     // LLD walks INPUT scripts before later OUTPUT directives. Keep this
     // directive separate from the script's already-applied layout options.
@@ -725,7 +760,21 @@ fn expand_input_script<'link>(
             let resolved = if direct.is_absolute() {
                 probe(context.input, direct).unwrap_or_else(|path| path)
             } else {
-                probe(context.input, parent.join(&entry.path))
+                let parent = if registered.get(index) == Some(&true) {
+                    Path::new("")
+                } else {
+                    input_parent
+                };
+                let local = if parent.as_os_str() == "." {
+                    // Cloning "." then appending reallocates for every entry.
+                    let mut local = PathBuf::with_capacity(entry.path.as_os_str().len() + 2);
+                    local.push(parent);
+                    local.push(&entry.path);
+                    local
+                } else {
+                    parent.join(&entry.path)
+                };
+                probe(context.input, local)
                     .or_else(|_| probe(context.input, direct.clone()))
                     .unwrap_or_else(|_| {
                         context
@@ -824,6 +873,13 @@ fn expand_path<'link>(
     )?;
     let file_path = path;
     let path = path.name(context.input.storage());
+    if file_path.native() {
+        context.input.storage().note_native_name(
+            path,
+            file_path.as_path().as_os_str().as_encoded_bytes().to_vec(),
+            0,
+        );
+    }
     match detect_kind(data) {
         Kind::Object | Kind::Bitcode if lazy => {
             lazy_object(context.input.storage(), path, data, rank)

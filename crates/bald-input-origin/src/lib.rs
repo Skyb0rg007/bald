@@ -1,4 +1,5 @@
 //! Source identity survives parsing without interpreting display-name punctuation.
+pub mod native;
 
 /// An archive display name's exact prefix length (zero for ordinary
 /// objects), and the input's place in GNU ld's archive scan.
@@ -22,17 +23,31 @@ impl Origin {
 
     #[inline]
     pub fn archive_name_len(self) -> u32 {
-        self.archive_name_len
+        self.archive_name_len & 0x7fff_ffff
     }
 
     #[inline]
     pub fn with_archive_name_len(self, archive_name_len: u32) -> Self {
+        assert!(archive_name_len < 0x8000_0000, "archive name too long");
         Self {
-            archive_name_len,
+            archive_name_len: archive_name_len | (self.archive_name_len & 0x8000_0000),
             ..self
         }
     }
 
+    /// Native paths use a cold side table without growing hot source records.
+    pub fn with_native(mut self, native: bool) -> Self {
+        self.archive_name_len =
+            (self.archive_name_len & 0x7fff_ffff) | if native { 0x8000_0000 } else { 0 };
+        self
+    }
+    #[inline]
+    pub fn native(self, name: &str) -> Option<std::sync::Arc<native::NativeName>> {
+        if self.archive_name_len & 0x8000_0000 == 0 {
+            return None;
+        }
+        native::get(name)
+    }
     /// Command-line inputs outside `--start-group` rank in order, one each;
     /// an archive's members share its rank, and so do a group's inputs.
     /// GNU ld can extract an archive member for a reference only from an
@@ -102,6 +117,8 @@ pub fn archive_member_is_excluded(
     libs.iter()
         .any(|entry| entry == "ALL" || entry == base || stem == Some(entry.as_str()))
 }
+
+const _: [(); 12] = [(); std::mem::size_of::<Origin>()];
 
 #[cfg(test)]
 mod tests {

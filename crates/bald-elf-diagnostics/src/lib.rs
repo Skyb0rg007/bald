@@ -480,6 +480,7 @@ fn check_cross_references<'link>(
         placements,
         &|output_section| &outsecs[output_section.index()].name,
         rules,
+        &|_| None,
     )
 }
 

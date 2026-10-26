@@ -122,6 +122,8 @@ def main():
     parser.add_argument("--objects", type=int, default=160)
     parser.add_argument("--bytes", type=int, default=4096)
     parser.add_argument("--relocations", type=int, default=0, help="Entry-address relocations per object")
+    parser.add_argument("--mixed-tail", action="store_true", help="Append a PC-relative data word to every object's relocations")
+    parser.add_argument("--incremental", action="store_true", help="Enable Bald's reserved-layout patch mode")
     parser.add_argument("--settle-ms", type=float, default=0, help="Wait before seeding, outside timing, to exercise settled input identities")
     parser.add_argument("--cpu", type=int, help="Pin the runner and linkers to one allowed Linux CPU")
     parser.add_argument("--case", action="append", choices=["null", "body-one", "resize-one", "body-all", "resize-all", "mixed-edit", "timestamp-only"], help="Measure only selected cases; repeat to select more")
@@ -142,7 +144,8 @@ def main():
     cold_env = dict(env, BALD_CACHE="0")
     for name, size, value in [("base", args.bytes, 1), ("body", args.bytes, 2),
                               ("resize", args.bytes + 16, 3)]:
-        (work / f"{name}.s").write_text(f".data\n.local payload\npayload:\n.rept {args.relocations}\n.quad entry\n.endr\n.fill {32 if args.relocations else 0},1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
+        tail = ".quad entry-.\n" if args.mixed_tail else ""
+        (work / f"{name}.s").write_text(f".data\n.local payload\npayload:\n.rept {args.relocations}\n.quad entry\n.endr\n{tail}.fill {32 if args.relocations or args.mixed_tail else 0},1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
         checked([args.clang, "-target", "x86_64-linux-gnu", "-c", f"{name}.s", "-o", f"{name}.o"], work)
     (work / "entry.s").write_text(".text\n.globl entry\nentry: ret\n.section .note.GNU-stack,\"\",@progbits\n")
     checked([args.clang, "-target", "x86_64-linux-gnu", "-c", "entry.s", "-o", "entry.o"], work)
@@ -150,6 +153,8 @@ def main():
     (work / "inputs.rsp").write_text("\n".join(inputs))
     command = [str(binary), "--no-fork", f"--threads={args.threads}", "--build-id=none",
                "-e", "entry", "entry.o", "@inputs.rsp", "-o", "out", "--stats"]
+    if args.incremental:
+        command.append("--incremental")
 
     def clear_cache():
         for path in work.glob("cache*"):
@@ -226,7 +231,7 @@ def main():
     if any(digest(path) != identities[label]["sha256"] for label, path in binaries.items()):
         raise RuntimeError("A linker binary changed during measurement")
     report = dict(binaries=identities, command=command,
-                  rounds=args.rounds, objects=args.objects, bytes=args.bytes, threads=args.threads, relocations=args.relocations, cold_cache=args.cold_cache, settle_ms=args.settle_ms, affinity=sorted(os.sched_getaffinity(0)),
+                  rounds=args.rounds, objects=args.objects, bytes=args.bytes, threads=args.threads, relocations=args.relocations, mixed_tail=args.mixed_tail, incremental=args.incremental, cold_cache=args.cold_cache, settle_ms=args.settle_ms, affinity=sorted(os.sched_getaffinity(0)),
                   resource_protocol="raw disk headroom, selected-CPU /proc/stat ticks and root /sys/fs/cgroup/cpu.stat bracket launcher setup and draining; may include other work; no timing normalization or sample exclusion",
                   protocol="ready/go direct exec wall; CPU includes launcher setup; stats on every timed link; warm inputs; reused output; no fork; seed outside timing; Williams order blocks; median bootstrap; intervals unadjusted across cases",
                   probes=probes, rows=rows, summary=summarize(rows))

@@ -3,7 +3,6 @@
 //! decisions (GOTPCREL, TLS GD/LD/DESC), preemptibility-aware target
 //! predicates, and GOT/IPLT/import demand collection. Shared by the layout
 //! and output crates so the counting and apply passes agree exactly.
-
 use anyhow::{Result, bail};
 use bald_elf_types::{
     Arch, R_386_PC32, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32,
@@ -24,7 +23,6 @@ use bald_reloc_scan::{
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-
 #[derive(Clone, Copy)]
 pub struct BaseRelativeDynamic<'a> {
     pub preemptible: &'a GlobalSet,
@@ -164,7 +162,6 @@ fn absolute_assigned(resolution: &Resolution, global: usize) -> bool {
     let global = GlobalId::from_usize_unchecked(global);
     resolution.absolute_assigned.binary_search(&global).is_ok()
 }
-
 /// Does this global's resolved value slide with the image base? Decides
 /// R_X86_64_RELATIVE emission in PIE — must give identical answers in the
 /// scan (counting) and apply (emitting) passes.
@@ -199,7 +196,6 @@ pub fn base_relative_global(
         }),
     }
 }
-
 /// Does a relocation target slide with the image base, using the final dense
 /// global flags produced after dynamic layout settled canonical PLT/COPY and
 /// preemption decisions?
@@ -222,7 +218,6 @@ pub fn base_relative_target_cached(
         !sym.is_undef() && !sym.is_abs()
     }
 }
-
 /// [`base_relative_target_cached`] for an absolute site of type `rtype`:
 /// a [`size_site`] never is, though its symbol may be (the executable's copy
 /// or canonical PLT entry of a shared library's symbol). Only such a symbol
@@ -255,7 +250,6 @@ pub fn base_relative_site(
         !sym.is_undef() && !sym.is_abs()
     }
 }
-
 /// This image's own IFUNC: a PIC x86 address word takes the resolver's
 /// answer from an IRELATIVE record, and a GOT reference reuses its `.igot`
 /// slot. This keeps function addresses equal across aliases and modules.
@@ -277,7 +271,6 @@ pub fn irelative_site(
             .then(|| GotTarget::local(target.file, target.sym))
     }
 }
-
 /// Does a reference to this global bind through the loader: its definition
 /// lives in a DSO, or it is a preemptible export of this shared library?
 #[inline]
@@ -287,7 +280,6 @@ fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: Globa
         Definition::Dynamic { .. }
     ) || preemptible.contains(&gidx)
 }
-
 /// The global a relocation target names if references to it must stay
 /// loader-mediated (PLT / GLOB_DAT / symbolic reloc).
 pub fn interposable_gidx(
@@ -472,12 +464,15 @@ fn mapped_global(
 /// there instead. The check is a walk over the relocations of the sections
 /// named, and runs only for a link whose script asked for it. Script targets
 /// use evaluator ownership, including ABSOLUTE, rather than address ranges.
+/// Tentative COMMON symbols can be claimed by a script output description
+/// without allocating an output section in a partial link.
 pub fn check_no_cross_refs<'link, 'names>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
     outsec_name: &dyn Fn(OutputSectionId) -> &'names [u8],
     groups: &[(bool, Vec<Vec<u8>>)],
+    tentative_owner: &dyn Fn(GlobalId) -> Option<&'names [u8]>,
 ) -> Result<()> {
     for (to_only, sections) in groups {
         // Output section indices in this group, by their position in it.
@@ -507,10 +502,11 @@ pub fn check_no_cross_refs<'link, 'names>(
                             .and_then(|s| placements[file].get(s.index()))
                             .and_then(|p| p.out_sec.output_section())
                     };
-                    let target_section = match mapped_global(file_globals, obj.first_global, si) {
+                    let global = mapped_global(file_globals, obj.first_global, si);
+                    let target_section = match global {
                         Some(g) => match resolution.globals[g.index()].def {
                             Definition::Section(r) => target(r.file.index(), r.sym.index()),
-                            Definition::LinkerDefined => resolution
+                            Definition::LinkerDefined | Definition::Common { .. } => resolution
                                 .crossref_sections
                                 .as_deref()
                                 .and_then(|sections| sections.get(&g))
@@ -520,10 +516,17 @@ pub fn check_no_cross_refs<'link, 'names>(
                         },
                         None => target(fi, si),
                     };
-                    let Some(target_section) = target_section else {
+                    let target_name = if let Some(name) = global.and_then(tentative_owner) {
+                        name
+                    } else if let Some(section) = target_section {
+                        outsec_name(section)
+                    } else {
                         continue;
                     };
-                    let Some(to) = member(target_section) else {
+                    let Some(to) = sections
+                        .iter()
+                        .position(|name| name.as_slice() == target_name)
+                    else {
                         continue;
                     };
                     if to == from || (*to_only && to != 0) {
@@ -539,7 +542,7 @@ pub fn check_no_cross_refs<'link, 'names>(
                         obj.name,
                         String::from_utf8_lossy(obj.section_name(&obj.sections[shndx])),
                         String::from_utf8_lossy(outsec_name(from_section)),
-                        String::from_utf8_lossy(outsec_name(target_section)),
+                        String::from_utf8_lossy(target_name),
                     );
                 }
             }

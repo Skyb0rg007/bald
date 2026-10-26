@@ -45,6 +45,9 @@ pub fn apply(sections: &mut Sections, by_alignment: bool) {
                             SectionOrder::Name
                         }),
                     },
+                    (SortKind::ByAlignmentWithReverse, SortKind::ByName) => {
+                        SortKind::ByAlignmentThenNameReverse
+                    }
                     (SortKind::ByName, SortKind::ByAlignment) => SortKind::ByNameThenAlignment,
                     (SortKind::ByAlignment, SortKind::ByName) => SortKind::ByAlignmentThenName,
                     (kind, _) => kind,

@@ -39,7 +39,7 @@ from bench_stats import (
 from elf_exports import dynamic_exports
 from elf_crel_probe import validate_crel_support
 from elf_icf_probe import validate_icf_support
-from large_cpp_corpus import SUITES, captured_flavor, verify_inventory
+from large_cpp_corpus import SUITES, captured_flavor, captured_requires_icf, verify_inventory
 from reference_lld import linker_version, reference_lld
 from large_cpp_validate import (
     runtime_environment, smoke, validate_reused_bytes, elf_identity,
@@ -577,7 +577,7 @@ def main():
                 root.mkdir()
                 cwd = inputs / workload
                 flavor, evidence = captured_flavor(cwd / "rsp")
-                requires_icf = "--icf=all" in shlex.split((cwd / "rsp").read_text())
+                requires_icf = captured_requires_icf(cwd / "rsp")
                 if args.bald_flavor != "auto":
                     flavor = args.bald_flavor
                 report.setdefault("linker_flavors", {})[workload] = {

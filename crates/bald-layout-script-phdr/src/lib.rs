@@ -13,7 +13,7 @@ use bald_layout_script_state::{
 };
 use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 /// Inputs for building a linker-script-declared program header table.
 pub struct DeclaredPhdrInputs<'a> {
@@ -222,7 +222,8 @@ pub fn phdr_count(
 /// spans the sections assigned to it (`:name`, or the previous section's
 /// assignment), and `FILEHDR`/`PHDRS` pull it down over the ELF header and
 /// the table itself, which is how a PT_LOAD comes to start at file offset 0.
-pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
+pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec<String>)> {
+    let warnings = RefCell::new(Vec::new());
     let &DeclaredPhdrInputs {
         sections: sc,
         output_sections: outsecs,
@@ -377,11 +378,11 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         };
         let load_base = paddr;
         if let Some(e) = &d.at {
-            paddr = phdr_expr::evaluate(e, &env, false, ehdr_size(arch))
+            paddr = phdr_expr::evaluate(e, &env, false, ehdr_size(arch), Some(&warnings))
                 .map_err(|m| anyhow::anyhow!("PHDRS AT: {m}"))?;
         }
         if let Some(e) = &d.flags {
-            flags = phdr_expr::evaluate(e, &env, true, ehdr_size(arch))
+            flags = phdr_expr::evaluate(e, &env, true, ehdr_size(arch), Some(&warnings))
                 .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))? as u32;
         } else if (secs.is_empty() && d.p_type == PT_PHDR) || d.filehdr || d.phdrs {
             // ld's default for the segment that describes the table, and
@@ -496,7 +497,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                     header.p_flags = PF_R;
                 }
             } else {
-                eprintln!("bald: warning: unable to allocate any sections to PT_GNU_RELRO segment");
+                warnings
+                    .borrow_mut()
+                    .push("unable to allocate any sections to PT_GNU_RELRO segment".to_owned());
                 out[index] = Phdr {
                     p_type: 0,
                     p_flags: 0,
@@ -516,7 +519,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         index += 1;
         keep
     });
-    Ok(out)
+    Ok((out, warnings.into_inner()))
 }
 
 /// Apply BFD's physical-address padding after all LOAD memberships are settled.
@@ -528,4 +531,51 @@ pub fn apply_at_padding(
     file_end: &mut u64,
 ) -> Result<()> {
     padding::apply(sc, sections, order, headers, file_end)
+}
+
+/// A partial link emits no program headers, but still checks PHDR FLAGS in
+/// the frontend's phase. AT remains a final-image expression and is unused.
+pub fn validate_relocatable_flags(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    symbols: ScriptSymbols<'_>,
+    objsyms: &FxHashMap<Vec<u8>, ObjSym>,
+    page: u64,
+    arch: bald_elf_types::Arch,
+) -> Result<Vec<String>> {
+    if !sc.phdrs().iter().any(|d| d.flags.is_some()) {
+        return Ok(Vec::new());
+    }
+    let warnings = RefCell::new(Vec::new());
+    let regions = evaluate_memory_regions(sc, page, objsyms)?;
+    let placed = vec![true; outsecs.len()];
+    let env = LayoutEnv {
+        sc,
+        assignment: None,
+        dot_section: None,
+        body: &FxHashMap::default(),
+        asserts: None,
+        dot: 0,
+        syms: symbols.values,
+        sym_sections: symbols.sections,
+        previous: None,
+        outsecs,
+        placed: &placed,
+        regions: &regions,
+        prev: &FxHashMap::default(),
+        objsyms,
+        relro_end: &Cell::new(None),
+        dataseg: &Cell::new(None),
+        prev_relro_len: None,
+        headers_size: ehdr_size(arch),
+        page,
+        empty: &EmptySections::default(),
+    };
+    for declaration in sc.phdrs() {
+        if let Some(expression) = &declaration.flags {
+            phdr_expr::evaluate_partial_flags(expression, &env, ehdr_size(arch), Some(&warnings))
+                .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))?;
+        }
+    }
+    Ok(warnings.into_inner())
 }

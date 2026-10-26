@@ -1,16 +1,8 @@
-//! Applying a linker script's `SECTIONS` command to the image.
+//! Apply script sections, assignments and orphan placement to ELF layout.
 //!
-//! Ordinary layout ranks output sections by permission and name, packs them
-//! into segments, and hands out addresses. A script replaces the middle of
-//! that: it says which output sections exist, in what order, where each one
-//! starts, and what symbols the walk defines on the way past. What it does
-//! not say — orphan sections it never named — still follows the built-in
-//! rules, placed among the script's sections by their ordinary rank.
-//!
-//! Two passes. The first walks the script with a location counter, giving
-//! every allocated section an address; the second turns those addresses into
-//! file offsets and LOAD segments, keeping each segment's offset congruent to
-//! its address modulo the page size, which is what the loader requires.
+//! The address walk converges section positions, symbol values and header
+//! counts. The segment pass assigns file offsets and LOAD segments with
+//! offsets congruent to virtual addresses modulo the page size.
 
 mod relro;
 
@@ -130,6 +122,7 @@ fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
 }
 
 pub struct Assigned {
+    pub warnings: Vec<String>,
     pub plan: Plan,
     pub object_symbols: FxHashMap<Vec<u8>, ObjSym>,
 }
@@ -303,6 +296,13 @@ pub fn assign(
                 linker_made: &linker_made,
             },
         )?;
+        bald_layout_script_defaults::apply(
+            sc,
+            outsecs,
+            order,
+            (arch, page, separate_code),
+            &mut pass,
+        );
         if sc.default_precedes && relro_phdr && pass.relro.is_none() {
             pass.relro = default_relro.map(|(start, end)| RelroBounds {
                 start,
@@ -364,8 +364,9 @@ pub fn assign(
             // (the alternative is moving addresses the script chose). The
             // warning itself is the general RWX-segment one, raised where
             // every path's segments are final.
+            let mut warnings = Vec::new();
             let mut phdrs = if declared.is_some() {
-                Some(declared_phdrs(&DeclaredPhdrInputs {
+                let (headers, messages) = declared_phdrs(&DeclaredPhdrInputs {
                     sections: sc,
                     output_sections: outsecs,
                     order,
@@ -380,7 +381,9 @@ pub fn assign(
                     arch,
                     lld,
                     relro: live_relro.map(|bounds| (bounds.start, bounds.region_end)),
-                })?)
+                })?;
+                warnings = messages;
+                Some(headers)
             } else {
                 None
             };
@@ -412,6 +415,7 @@ pub fn assign(
                     .for_each(|v| *v &= u64::from(u32::MAX));
             }
             return Ok(Assigned {
+                warnings,
                 plan: Plan {
                     segments: pass.segments,
                     phnum,
@@ -523,7 +527,7 @@ pub fn symbols(
                     .and_then(|pass| pass.replayed.bases.commons),
             );
         }
-        let pass = bald_layout_script_walk::one_pass(
+        let mut pass = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
             &PassInputs {
@@ -549,6 +553,13 @@ pub fn symbols(
                 linker_made: &[],
             },
         )?;
+        bald_layout_script_defaults::apply(
+            inputs.sections,
+            outsecs,
+            inputs.order,
+            (arch, inputs.page, inputs.separate_code),
+            &mut pass,
+        );
         let next = replay_nonallocated.then(|| snapshots(outsecs));
         let repeated = previous.as_ref().is_some_and(|last| {
             last.symbols == pass.symbols

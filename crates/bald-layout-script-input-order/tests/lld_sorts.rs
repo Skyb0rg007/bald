@@ -44,3 +44,38 @@ fn reverse_uses_encounter_order_and_outer_precedence() {
         [b".b", b".a", b".c"]
     );
 }
+
+#[test]
+fn lld_priority_retains_zero_large_suffixes_and_ctor_inversion() {
+    let mut inputs = vec![
+        (b".other".as_slice(), 0),
+        (b".init_array.70000".as_slice(), 1),
+        (b".init_array.0".as_slice(), 2),
+        (b".ctors.65534".as_slice(), 3),
+        (b".init_array.1".as_slice(), 4),
+    ];
+    inputs.sort_by(|a, b| {
+        compare_contributions(
+            None,
+            FileSort::None,
+            false,
+            SortKind::Lld {
+                outer: SectionOrder::Priority,
+                inner: None,
+            },
+            (None, a.0, 1, (0, a.1)),
+            (None, b.0, 1, (0, b.1)),
+        )
+    });
+    let names: Vec<_> = inputs.into_iter().map(|entry| entry.0).collect();
+    assert_eq!(
+        names,
+        [
+            b".init_array.0".as_slice(),
+            b".ctors.65534",
+            b".init_array.1",
+            b".other",
+            b".init_array.70000"
+        ]
+    );
+}

@@ -79,3 +79,9 @@ pub fn starting_dot(
         Some(0)
     }
 }
+
+/// Unconditional assignments in GNU's built-in ELF script. Their provided
+/// aliases (`end`, `edata`) still respect an earlier user definition.
+pub fn unconditional_bound(name: &[u8]) -> bool {
+    matches!(name, b"_end" | b"_edata" | b"__bss_start")
+}

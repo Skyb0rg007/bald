@@ -216,6 +216,22 @@ fn copy_sections(output: &mut [u8], objects: &[MachoObject], out_secs: &[OutSec]
     use rayon::prelude::*;
     let len = output.len();
     let shared = bald_parallel_write::SharedMut::new(output);
+    let plans = objects.iter().find_map(|object| object.copy_hashes);
+    if let Some(plans) = plans {
+        let sources = out_secs
+            .iter()
+            .filter(|section| !section.zerofill)
+            .flat_map(|section| &section.parts)
+            .filter_map(|&(atom, _)| {
+                let object = &objects[atom.object().index()];
+                let section = &object.sections[atom.section().index()];
+                section.relocs.is_empty().then(|| {
+                    let bytes = object.section_bytes(section);
+                    (bytes.as_ptr() as usize, bytes.len())
+                })
+            });
+        plans.prepare(sources, true);
+    }
     out_secs
         .par_iter()
         .filter(|output_section| !output_section.zerofill)
@@ -239,7 +255,13 @@ fn copy_sections(output: &mut [u8], objects: &[MachoObject], out_secs: &[OutSec]
             // SAFETY: in range (checked above). Each part has its own aligned
             // range in its output section, folded atoms have no part, and
             // output sections do not overlap in the file.
-            unsafe { shared.copy_from_nonoverlapping(destination, bytes.as_ptr(), bytes.len()) };
+            let output_offset = destination;
+            let destination = unsafe {
+                std::slice::from_raw_parts_mut(shared.as_mut_ptr().add(destination), bytes.len())
+            };
+            if !plans.is_some_and(|plans| plans.copy_deferred(bytes, destination, output_offset)) {
+                destination.copy_from_slice(bytes);
+            }
         });
 }
 

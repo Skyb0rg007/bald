@@ -1,4 +1,6 @@
-use super::{Digest, Plan, Plans};
+use super::Digest;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use super::{Plan, Plans};
 use bald_input_fingerprint::probe_hash;
 
 fn object(size: usize) -> Vec<u8> {

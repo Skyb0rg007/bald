@@ -31,6 +31,7 @@ pub enum FastRelinkMiss {
     MapNeedsRebuild,
     InspectionBytePolicy { bytes: u64, limit: u64 },
     InspectionFilePolicy { candidates: usize, limit: usize },
+    ResizeCountPolicy { limit: usize },
     OrderingInputsChanged,
     ErratumCodeChanged,
     GdbIndexChanged,
@@ -47,9 +48,9 @@ impl FastRelinkMiss {
     pub fn kind(self) -> bald_relink_reason::Kind {
         use bald_relink_reason::Kind;
         match self {
-            Self::InspectionBytePolicy { .. } | Self::InspectionFilePolicy { .. } => {
-                Kind::Performance
-            }
+            Self::InspectionBytePolicy { .. }
+            | Self::InspectionFilePolicy { .. }
+            | Self::ResizeCountPolicy { .. } => Kind::Performance,
             Self::CacheDisabled
             | Self::CacheUnavailable
             | Self::ManifestMissing
@@ -82,6 +83,12 @@ impl std::fmt::Display for FastRelinkMiss {
                     "performance policy: changed-input inspection stopped with {candidates} candidates and a {limit}-file patch ceiling"
                 );
             }
+            Self::ResizeCountPolicy { limit } => {
+                return write!(
+                    f,
+                    "performance policy: more than {limit} resized inputs require structural replanning"
+                );
+            }
             _ => {}
         }
         write!(f, "{}: ", self.kind())?;
@@ -110,7 +117,9 @@ impl std::fmt::Display for FastRelinkMiss {
                 "side-output contract: the link map needs a new layout or a valid recorded map"
             }
             Self::PatchProofFailed => "changed inputs are not safely patchable",
-            Self::InspectionBytePolicy { .. } | Self::InspectionFilePolicy { .. } => unreachable!(),
+            Self::InspectionBytePolicy { .. }
+            | Self::InspectionFilePolicy { .. }
+            | Self::ResizeCountPolicy { .. } => unreachable!(),
         })
     }
 }

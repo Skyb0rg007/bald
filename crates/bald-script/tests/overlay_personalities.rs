@@ -84,12 +84,72 @@ fn overlay_load_boundary_provides_are_gnu_only() {
                 vec![]
             } else {
                 vec![
-                    b"__load_start_one".as_slice(),
-                    b"__load_stop_one".as_slice(),
                     b"__load_start_two".as_slice(),
                     b"__load_stop_two".as_slice(),
+                    b"__load_start_one".as_slice(),
+                    b"__load_stop_one".as_slice(),
                 ]
             }
         );
     }
+}
+
+#[test]
+fn overlay_trailers_preserve_frontend_support_and_header_load_address() {
+    for lld in [false, true] {
+        for members in ["", ".one { BYTE(1) }"] {
+            for (at, trailer, expected) in [
+                ("", ">RAM", true),
+                ("AT(0x9000)", ">RAM", true),
+                ("", "AT>ROM", !lld),
+                ("", ">RAM AT>ROM", !lld),
+                ("", ":text", !lld),
+                ("", "=0x90", !lld),
+                ("AT(0x9000)", "AT>ROM", false),
+            ] {
+                let text = format!(
+                    "PHDRS {{ text PT_LOAD; }} SECTIONS {{ OVERLAY 0x5000 : {at} {{ {members} }} {trailer} }}"
+                );
+                assert_eq!(
+                    parse_linking_for(&text, None, false, lld).is_ok(),
+                    expected,
+                    "lld={lld}: {at} {trailer}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn overlay_member_phdrs_are_shared_but_fills_and_commas_are_gnu_only() {
+    for lld in [false, true] {
+        for (body, gnu_only) in [
+            (".one {BYTE(1)} :text", false),
+            (".one {BYTE(1)} =0x90", true),
+            (".one {BYTE(1)}, .two {BYTE(2)}", true),
+        ] {
+            let text = format!("PHDRS {{text PT_LOAD;}} SECTIONS {{OVERLAY 0x5000 : {{{body}}}}}");
+            assert_eq!(
+                parse_linking_for(&text, None, false, lld).is_ok(),
+                !gnu_only || !lld
+            );
+        }
+    }
+}
+
+#[test]
+fn sanitized_overlay_load_symbol_collisions_keep_the_last_members_ownership() {
+    let script = parse_linking_for(
+        "SECTIONS { OVERLAY 0x5000 : AT(0x9000) { .o.ne { BYTE(1) } .one { BYTE(2) } } }",
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    let sections = script.sections.unwrap();
+    let start = sections
+        .effective_assignments()
+        .find(|assign| assign.name == "__load_start_one")
+        .unwrap();
+    assert_eq!(start.expr, Expr::LoadAddr(".one".into()));
 }

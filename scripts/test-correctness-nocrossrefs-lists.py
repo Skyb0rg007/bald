@@ -21,12 +21,14 @@ def main():
     args = ap.parse_args()
     bald = args.bald.resolve()
     refs = {'ld': Path('/usr/bin/ld'), 'ld.lld': args.lld.absolute()}
-    rows, retained = [], []
+    rows, retained, discrepancies = [], [], []
     with tempfile.TemporaryDirectory(prefix='bald-nocrossrefs-lists-') as directory:
         work = Path(directory)
 
         def run(command, cache='off'):
             command = list(map(str, command))
+            if Path(command[0]) == refs['ld.lld'] and refs['ld.lld'].name in ['lld', 'rust-lld']:
+                command[1:1] = ['-flavor', 'gnu']
             p = subprocess.run(command, cwd=work, capture_output=True, timeout=60,
                                env={**os.environ, 'BALD_CACHE': cache})
             return dict(command=command, status=p.returncode,
@@ -64,12 +66,17 @@ def main():
                                     'doubled': ' , , '.join(names),
                                     'trailing': ' '.join(names) + ' ,',
                                     'comments': names[0] + '/* boundary */, ' + names[1],
+                                    'spaced-comment': names[0] + ' /* boundary */ , ' + names[1],
+                                    'comments-actual-name': ' '.join(n + '/* boundary */' if n == source else n for n in names),
                                 }
                                 for variant, operands in variants.items():
+                                    output_source = source
+                                    if variant == 'comments-actual-name':
+                                        output_source += '/*' if frontend == 'ld.lld' else '/'
                                     fragment = directive + '(' + operands + ')\n'
                                     (work / 'fragment.ld').write_text(fragment)
                                     script = ('INCLUDE fragment.ld\n' if route == 'include' else fragment)
-                                    script += ('SECTIONS { . = 0x400000; "' + source +
+                                    script += ('SECTIONS { . = 0x400000; "' + output_source +
                                                '" : { *(.text) } .other : { *(.other) } }\n')
                                     (work / 'layout.ld').write_text(script)
                                     row = dict(bits=bits, frontend=frontend, route=route, partial=partial,
@@ -96,7 +103,8 @@ def main():
                                             assert result['stderr'], (row, result)
                                             assert not image.exists(), (row, result)
                                         row[label] = result
-                                    assert (row['reference']['status'] == 0) == (row['candidate']['status'] == 0), row
+                                    if (row['reference']['status'] == 0) != (row['candidate']['status'] == 0):
+                                        discrepancies.append({k: row[k] for k in ['bits', 'frontend', 'route', 'partial', 'directive', 'comma_name', 'variant']})
                                     rows.append(row)
         for frontend, reference in refs.items():
             for label, tool in [('reference', reference), ('candidate', work / frontend)]:
@@ -120,11 +128,12 @@ def main():
                     else:
                         assert not image.exists() or digest(image) == prior_sha, result
                     retained.append(result)
-    report = dict(tools=tools, rows=rows, retained=retained, pairs=len(rows),
+    report = dict(tools=tools, rows=rows, retained=retained, pairs=len(rows), discrepancies=discrepancies,
                   comparison='Acceptance, diagnostics/publication and native behavior. ELF metadata retained; unrelated layout differences are not asserted equal.')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + '\n')
-    print(f'{len(rows)} reference/candidate pairs and {len(retained)} retained edits passed')
+    print(f'{len(rows)} reference/candidate pairs; {len(discrepancies)} differences; {len(retained)} retained edits passed')
+    assert not discrepancies, discrepancies
 
 
 if __name__ == '__main__':

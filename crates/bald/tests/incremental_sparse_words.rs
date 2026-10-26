@@ -1,4 +1,4 @@
-//! Cheap absolute words are rebuilt while structural and patch caches remain usable.
+//! Cheap data words are rebuilt while structural and patch caches remain usable.
 use bald_test_support_incremental::{checked, compile_asm};
 use std::process::Command;
 
@@ -148,14 +148,19 @@ fn sparse_history_and_body_edits_match_cold_without_result_publication() {
 }
 
 #[test]
-fn absolute_data_stays_cheap_across_relocation_densities() {
-    for (sites, mixed) in [
-        (1, false),
-        (32, false),
-        (512, false),
-        (513, false),
-        (4096, false),
-        (513, true),
+fn data_words_choose_direct_rebuild_across_types_and_densities() {
+    for (sites, tail, cached) in [
+        (1, "", false),
+        (32, "", false),
+        (512, "", false),
+        (513, "", false),
+        (4096, "", false),
+        (513, ".quad entry-.\n", false),
+        (513, ".long entry\n", false),
+        (513, ".long entry-.\n", false),
+        (513, ".reloc ., R_X86_64_32S, entry\n.long 0\n", false),
+        (513, ".quad entry@GOT\n", true),
+        (513, ".quad entry@GOT\n.quad entry\n", true),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
@@ -187,7 +192,7 @@ fn absolute_data_stays_cheap_across_relocation_densities() {
         let source = |generation, value| {
             format!(
                 ".data\n.rept {sites}\n.quad entry+{generation}\n.endr\n{}\n.fill 32,1,0\n.fill {},1,{value}\n",
-                if mixed { ".quad entry-." } else { "" },
+                tail,
                 (6 << 20) + generation * 16,
             )
         };
@@ -203,14 +208,14 @@ fn absolute_data_stays_cheap_across_relocation_densities() {
                 !log.contains("patch-link") && !log.contains("null-link"),
                 "{log}"
             );
-            assert_eq!(dir.join("cache.elf-reuse").exists(), mixed);
+            assert_eq!(dir.join("cache.elf-reuse").exists(), cached);
             assert!(link(false).contains("null-link"));
             if generation == 1 {
                 compile_asm(dir, "x86_64-linux-gnu", "input", &source(generation, 9));
                 let patch = link(false);
                 assert!(
                     patch.contains("patch-link"),
-                    "sites={sites}, mixed={mixed}: {patch}"
+                    "sites={sites}, tail={tail}: {patch}"
                 );
                 assert!(link(false).contains("null-link"));
             }

@@ -88,6 +88,9 @@ arm and reference: captured GC options override that GNU/LLD default.
 Older article rows without an explicit GC option compared Wild's enabled
 default against Bald/Mold's disabled default; keep those policy observations
 separate from matched comparisons.
+Captures requesting `--icf=all` also require a successful functional folding
+probe from both programs and the reference before any workload is timed.
+A linker that accepts the flag without folding is feature-ineligible.
 For a rival control, set `--control-linker mold` or `--control-linker wild`;
 Wild then receives its `--thread-count` option. Use `--allow-layout-change`
 for rival output layouts, retaining runtime, export, and determinism checks.
