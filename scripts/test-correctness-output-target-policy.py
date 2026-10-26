@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='output-target-policy-') as temporary:
                     if ref['status'] == 0:
                         assert header(w/'ref') == header(w/'candidate'), directive
                         assert run([w/'ref'], w)['status'] == run([w/'candidate'], w)['status'] == 7
-                        fresh = run([candidate, *route, 'e.o', '-o', 'fresh'], w)
+                        fresh = run([candidate, '--incremental', *route, 'e.o', '-o', 'fresh'], w)
                         assert fresh['status'] == 0
                         assert (w/'candidate').read_bytes() == (w/'fresh').read_bytes(), directive
                     else:
