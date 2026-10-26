@@ -702,7 +702,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (padding, self.outsecs[section].align.max(1))
         };
         let lma = if in_overlay {
-            self.overlay.lma
+            self.overlay
+                .continuation_lma(address, self.inputs.relocatable && !self.inputs.lld)
         } else if let Some(expression) = at {
             self.eval(expression, address)?
         } else if let Some(index) = lma_region {

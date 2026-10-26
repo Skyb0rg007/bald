@@ -816,6 +816,11 @@ pub struct Overlay {
     pub lma: u64,
     pub end: u64,
 }
+impl Overlay {
+    pub fn continuation_lma(&self, address: u64, gnu_relocatable: bool) -> u64 {
+        if gnu_relocatable { address } else { self.lma }
+    }
+}
 /// Backend symbols follow their storage while a script's addresses converge.
 #[cold]
 pub fn add_backend_symbols(
