@@ -18,6 +18,7 @@ pub struct MapWalk {
     /// Only COMMON upgrades consult the history. None keeps the full
     /// history for callers that have not supplied all their inputs.
     commons: Option<FxHashSet<usize>>,
+    common_archives: Option<FxHashSet<usize>>,
 }
 
 impl MapWalk {
@@ -30,13 +31,20 @@ impl MapWalk {
         files: &[T],
         lazy: &LazyTable,
     ) {
-        self.commons = Some(
-            files
-                .par_iter()
-                .fold(FxHashSet::default, |mut names, file| {
+        let (commons, archives) = files
+            .par_iter()
+            .fold(
+                || (FxHashSet::default(), FxHashSet::default()),
+                |(mut names, mut archives), file| {
                     let mut add = |name| {
-                        if let Some(entry) = lazy.entry_by_name(keys, name) {
-                            names.insert(entry.key());
+                        if let Some(entry) = lazy.entry_by_name(keys, name)
+                            && names.insert(entry.key())
+                        {
+                            // Providers retain the first member of each archive,
+                            // so mark whole archives, including duplicate members.
+                            lazy.for_each_provider(entry, |member| {
+                                archives.insert(lazy.order().archive_start(member));
+                            });
                         }
                     };
                     match file.extraction_view() {
@@ -56,13 +64,19 @@ impl MapWalk {
                         }
                         ExtractionView::Dso(_) => {}
                     }
-                    names
-                })
-                .reduce(FxHashSet::default, |mut left, right| {
-                    left.extend(right);
-                    left
-                }),
-        );
+                    (names, archives)
+                },
+            )
+            .reduce(
+                || (FxHashSet::default(), FxHashSet::default()),
+                |(mut names, mut archives), (other_names, other_archives)| {
+                    names.extend(other_names);
+                    archives.extend(other_archives);
+                    (names, archives)
+                },
+            );
+        self.commons = Some(commons);
+        self.common_archives = Some(archives);
     }
 
     pub fn skipped(&self, key: usize, member: usize) -> bool {
@@ -124,6 +138,13 @@ impl MapWalk {
     ) where
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
+        if self
+            .common_archives
+            .as_ref()
+            .is_some_and(|archives| !archives.contains(&lazy.order().archive_start(member)))
+        {
+            return;
+        }
         if let Some((symbols, _, entries)) = members(member) {
             for (symbol, entry) in symbols.iter().zip(entries) {
                 if matches!(

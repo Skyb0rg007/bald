@@ -695,6 +695,25 @@ mod tests {
     }
 
     #[test]
+    fn rejects_pagezero_that_wraps_following_segments() {
+        // Signed hexadecimal sizes can describe the final virtual page.
+        // LLD wraps __LINKEDIT to zero here; keep our checked layout contract.
+        for (arch, page) in [(Arch::X86_64, 0x1000), (Arch::Arm64, 0x4000)] {
+            let header = bald_macho_core::HeaderOptions {
+                pagezero_size: Some(u64::MAX & !(page - 1)),
+                ..Default::default()
+            };
+            let mut sections = [text_section(1)];
+            let mut request = request(&mut sections, None);
+            request.options.header = &header;
+            request.arch = arch;
+            request.page = page;
+            let error = layout(request).err().unwrap();
+            assert!(error.to_string().contains("exceeds u64"), "{error}");
+        }
+    }
+
+    #[test]
     fn rejects_overflowing_section_addresses() {
         let mut sections = [text_section(u64::MAX)];
         let error = layout(request(&mut sections, None)).err().unwrap();

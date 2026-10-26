@@ -419,7 +419,16 @@ fn hex_size(option: &str, value: &str) -> Result<u64> {
         .strip_prefix("0x")
         .or_else(|| value.strip_prefix("0X"))
         .unwrap_or(value);
-    // LLD's implemented size options require unsigned hexadecimal digits.
+    // LLD strips the radix prefix before reading these two options as signed
+    // 64-bit integers. Preserve their bit patterns for checked layout arithmetic;
+    // in particular, negative zero is an ordinary zero-sized request.
+    if matches!(option, "-headerpad" | "-pagezero_size") {
+        return i64::from_str_radix(digits, 16)
+            .ok()
+            .filter(|_| !digits.starts_with('+'))
+            .map(|size| size as u64)
+            .ok_or_else(|| anyhow::anyhow!("{option} {value}: not a hexadecimal size"));
+    }
     // Keep -stack_size's existing grammar: LLD does not implement it.
     if option != "-stack_size" && digits.starts_with('+') {
         bail!("{option} {value}: not a hexadecimal size");

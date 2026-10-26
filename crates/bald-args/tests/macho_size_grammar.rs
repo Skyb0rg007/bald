@@ -14,7 +14,7 @@ fn accepts(flags: &[&str]) -> bool {
 #[test]
 fn implemented_hex_sizes_reject_plus_padding_and_overflow() {
     for option in ["-headerpad", "-pagezero_size"] {
-        for value in ["0", "20", "0x20", "0X20", "ffffffffffffffff"] {
+        for value in ["0", "20", "0x20", "0X20", "7fffffffffffffff", "-0", "0x-0"] {
             assert!(accepts(&[option, value]), "{option} {value}");
         }
         for value in [
@@ -26,6 +26,10 @@ fn implemented_hex_sizes_reject_plus_padding_and_overflow() {
             "",
             "0x",
             "10000000000000000",
+            "8000000000000000",
+            "ffffffffffffffff",
+            "-8000000000000001",
+            "-0x0",
         ] {
             assert!(!accepts(&[option, value]), "{option} {value}");
         }
