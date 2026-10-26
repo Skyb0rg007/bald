@@ -36,7 +36,7 @@ def main():
             return 1.0, 0, True, ""
 
         def exercise(destination, candidate_names, *, reference_names=None, base_names=None, identities=None, space_check=None,
-                     mode="fresh", control_linker="bald", runner=run, response="", unsupported_icf=()):
+                     host_check=None, mode="fresh", control_linker="bald", runner=run, response="", unsupported_icf=()):
             (root / "fixture/rsp").write_text(response)
             argv = ["bench-article.py", "--control", str(root / "base"),
                     "--candidate", str(root / "candidate"), "--name", "test",
@@ -51,6 +51,7 @@ def main():
             with (
                 mock.patch.object(sys, "argv", argv),
                 mock.patch.object(article, "assert_no_compilers"),
+                mock.patch.object(article, "assert_quiet_host", side_effect=host_check or (lambda: 0.25)),
                 mock.patch.object(article, "assert_output_space", side_effect=space_check or (lambda *_args, **_kwargs: {})),
                 mock.patch.object(article, "captured_flavor", return_value=("ld", [])),
                 mock.patch.object(article, "validate_icf_support", side_effect=lambda binary, _env: {
@@ -73,6 +74,7 @@ def main():
         assert report["configuration"]["gc_sections_default"] is False
         cell = report["cells"][0]
         assert len(cell["samples"]) == 8  # Two warmups and three pairs.
+        assert all(s["busy_cores_before"] == 0.25 for s in cell["samples"])
         validation = cell["validation"]
         assert validation["base"]["exports"] == validation["candidate"]["exports"]
         assert validation["base"]["exports"]["count"] == len(names)
@@ -220,6 +222,16 @@ def main():
         failed = json.loads((root / "changing-rival/test.json").read_text())
         assert not failed["complete"] and not failed["cells"]
 
+        before_busy = len(calls)
+        try:
+            exercise(root / "busy-host", names,
+                     host_check=lambda: (_ for _ in ()).throw(RuntimeError("host remained busy")))
+        except RuntimeError as error:
+            assert "host remained busy" in str(error)
+        else:
+            raise AssertionError("busy host was scored")
+        assert all("reference" in c[c.index("-o") + 1] for c in calls[before_busy:]), calls[before_busy:]
+
         def failed_link(command, **kwargs):
             run(command, **kwargs)
             return 7.0, 1, False, "expected link failure"
@@ -233,7 +245,7 @@ def main():
         failed = json.loads((root / "link-failure/test.json").read_text())
         assert not failed["complete"] and not failed["cells"]
         assert failed["incomplete_cell"]["samples"] == [
-            {"arm": "base", "round": -1, "ms": 7.0, "output_existed_before": False}]
+            {"arm": "base", "round": -1, "ms": 7.0, "output_existed_before": False, "busy_cores_before": 0.25}]
         assert failed["incomplete_cell"]["last_link"]["exit_code"] == 1
         assert all(command[1:3] == ["--no-gc-sections", "@rsp"] for command in calls)
     print("bench-article: matched GC defaults, ICF admission, exact exports and compact reports OK")
