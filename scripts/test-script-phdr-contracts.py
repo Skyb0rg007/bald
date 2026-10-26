@@ -194,8 +194,9 @@ def cases():
     for consumer in ['AT', 'FLAGS']:
         for query in ['ADDR', 'LOADADDR', 'SIZEOF', 'ALIGNOF']:
             expression = f'5 | {query}(.missing)'
+            permissions = 'FLAGS(4) ' if consumer == 'AT' else ''
             result.append(dict(family='missing-sections', label=f'{consumer}({expression})',
-                               declarations=f'text PT_LOAD FLAGS(5); meta PT_NULL {consumer}({expression});'.encode(),
+                               declarations=f'text PT_LOAD FLAGS(5); meta PT_NULL {permissions}{consumer}({expression});'.encode(),
                                tags=b':text :meta'))
     for forced in [False, True]:
         for family, expression in [('FLAGS', 'permission'), ('FLAGS', '4 | DEFINED(permission)'),
