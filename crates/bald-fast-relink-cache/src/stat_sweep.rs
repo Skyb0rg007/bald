@@ -1,20 +1,7 @@
 use crate::manifest::InputManifest;
-use bald_fast_relink_plan::input::FileCheck;
+use bald_fast_relink_plan::input::{Candidate, CandidateKind, FileCheck};
 use bald_input_cache_io::stat_id;
 use bald_input_name::{MetadataIdentity, note_time};
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum CandidateKind {
-    SameSize,
-    SizeChanged,
-}
-
-pub(crate) struct Candidate<'a, 'link> {
-    pub check: &'a FileCheck<'link>,
-    pub kind: CandidateKind,
-    /// Swept identity for proving later file-handle reads.
-    pub observed: Option<MetadataIdentity>,
-}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum FileVerdict {
