@@ -191,7 +191,6 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
         path.as_os_str().as_encoded_bytes()
     });
     let native_archive = source_path.is_some_and(|path| path.to_str().is_none());
-    let registration = context.storage().input_registration(archive_name);
     let one = |&(pos, size): &(usize, usize)| -> Result<Member<'link>> {
         let hdr = &data[pos..pos + 60];
         let body_start = pos
@@ -252,7 +251,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             &name,
             UNIQUE_NAMES.then_some(pos),
         );
-        if native_member || native_archive || registration.is_some() {
+        if native_member || native_archive {
             let member_bytes = if thin && joined_thin_names {
                 archive_parent
                     .join(bald_script_text::native_path(raw_name).map_err(|e| anyhow!(e))?)
@@ -266,18 +265,9 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             bytes.push(b'(');
             bytes.extend_from_slice(&member_bytes);
             bytes.push(b')');
-            if let Some(registration) = &registration {
-                context.storage().note_registered_archive(
-                    name,
-                    bytes,
-                    archive_bytes.len(),
-                    registration.clone(),
-                );
-            } else {
-                context
-                    .storage()
-                    .note_native_name(name, bytes, archive_bytes.len());
-            }
+            context
+                .storage()
+                .note_native_name(name, bytes, archive_bytes.len());
         }
         Ok(Member { name, data })
     };

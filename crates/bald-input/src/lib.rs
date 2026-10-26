@@ -10,6 +10,8 @@ use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+use bald_input_expansion_group::RawGroup;
+use bald_input_expansion_group::registry::Registry;
 use bald_input_libsearch::{LibrarySearch, Target, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 use bald_input_parse::{parse_object, parse_object_or_lto};
@@ -134,7 +136,6 @@ struct ExpansionContext<'work, 'link> {
     static_mode: bool,
     prefer_known_len: bool,
     dependency_group: (usize, usize),
-    argv: &'work [Input<'link>],
 }
 
 fn expand_inputs_mode<'arg: 'link, 'link>(
@@ -156,7 +157,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         static_mode,
         prefer_known_len,
         dependency_group: (input_context.begin_dependency_batch(), 0),
-        argv: inputs,
     };
     let resolve = |(input, &rank): (&Input<'arg>, &u32)| -> Result<ExpansionPath<'link>> {
         // Direct files stay borrowed; resolved -l paths use link storage.
@@ -208,7 +208,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         )
     });
     // Indexed results avoid Rayon merge buffers; report errors in input order.
-    let groups: Vec<Result<RawGroup<'link>>> = inputs
+    let mut groups: Vec<Result<RawGroup<'link>>> = inputs
         .par_iter()
         .zip(&ranks)
         .enumerate()
@@ -222,9 +222,50 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 input_context.note_dependency_order(input.path.as_path(), context.dependency_group);
                 return binary_input(input_context, input.path, input.rank);
             }
-            expand_path(input, &context, 0, &mut { input.rank }, None)
+            expand_path(input, &context, 0, &mut { input.rank })
         })
         .collect();
+    if let Some(mut registry) = Registry::new(&mut groups, inputs) {
+        for (index, group) in groups.iter_mut().enumerate() {
+            let Ok(group) = group else {
+                continue;
+            };
+            group.complete(&mut registry, &mut |pending, rank, cursor| {
+                let libraries =
+                    LibrarySearch::new(&pending.dirs).with_target(context.libraries.target());
+                let searched = ExpansionContext {
+                    libraries: &libraries,
+                    dependency_group: (context.dependency_group.0, index),
+                    ..context
+                };
+                let resolved = std::iter::once(pending.path.clone())
+                    .chain(pending.dirs.iter().map(|dir| dir.join(&pending.path)))
+                    .find_map(|candidate| probe(input_context, candidate).ok())
+                    .unwrap_or(pending.path);
+                let mode = pending.mode;
+                expand_path(
+                    ExpansionPath {
+                        path: retain_file_path(input_context.storage(), resolved),
+                        dso_name: None,
+                        as_needed: mode.as_needed,
+                        copy_needed: mode.copy_needed,
+                        whole_archive: mode.whole_archive,
+                        binary: false,
+                        lazy: mode.lazy,
+                        link_static: mode.link_static,
+                        rank,
+                        grouped: mode.grouped,
+                        checks_entries: false,
+                        script_applied: false,
+                    },
+                    &searched,
+                    mode.depth + 1,
+                    cursor,
+                )
+            })?;
+        }
+        registry.finish(&mut groups);
+    }
     let cap = groups
         .iter()
         .map(|g| g.as_ref().map_or(0, RawGroup::len))
@@ -295,89 +336,6 @@ fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Opt
         std::io::Read::read_exact(&mut file, &mut head).ok()?;
         Target::of(&head)
     })
-}
-/// Common single-object results stay inline; archives and scripts use vectors.
-enum RawGroup<'link> {
-    One(RawInput<'link>, u64),
-    Many(Vec<RawInput<'link>>, u64),
-    /// The units, object bytes and directives of a script, and the last
-    /// rank its entries took.
-    Script(Vec<RawInput<'link>>, u64, Vec<ImplicitScript>, u32),
-}
-
-impl<'link> RawGroup<'link> {
-    fn place(
-        self,
-        storage: &'link LinkStorage,
-        slot: &mut u32,
-        renumber: &mut bald_input_rank::Renumber,
-        out: &mut Vec<RawInput<'link>>,
-        scripts: &mut Vec<ImplicitScript>,
-    ) -> Result<()> {
-        let rank = *slot;
-        *slot = u32::try_from(out.len()).context("too many expanded inputs")?;
-        let group = match renumber.place(rank, self.last_rank()) {
-            Some(0) => Some(self),
-            Some(shift) => self.shifted(storage, shift),
-            None => None,
-        };
-        group
-            .context("too many inputs to order")?
-            .push_into(out, scripts);
-        Ok(())
-    }
-    fn len(&self) -> usize {
-        match self {
-            RawGroup::One(_, _) => 1,
-            RawGroup::Many(v, _) | RawGroup::Script(v, _, _, _) => v.len(),
-        }
-    }
-
-    fn push_into(self, out: &mut Vec<RawInput<'link>>, scripts: &mut Vec<ImplicitScript>) {
-        match self {
-            RawGroup::One(r, _) => out.push(r),
-            RawGroup::Many(v, _) => out.extend(v),
-            RawGroup::Script(v, _, s, _) => {
-                out.extend(v);
-                scripts.extend(s);
-            }
-        }
-    }
-
-    fn object_bytes(&self) -> u64 {
-        match self {
-            RawGroup::One(_, bytes)
-            | RawGroup::Many(_, bytes)
-            | RawGroup::Script(_, bytes, _, _) => *bytes,
-        }
-    }
-
-    /// The last rank a script's entries took; zero for any other input.
-    fn last_rank(&self) -> u32 {
-        match self {
-            RawGroup::Script(_, _, _, last) => *last,
-            _ => 0,
-        }
-    }
-
-    /// The group with every known rank `shift` later.
-    #[cold]
-    fn shifted(self, storage: &'link LinkStorage, shift: u32) -> Option<Self> {
-        let shift_all = |units: Vec<RawInput<'link>>| {
-            (units.into_iter())
-                .map(|unit| bald_input_rank::shifted(storage, unit, shift))
-                .collect::<Option<Vec<_>>>()
-        };
-        Some(match self {
-            RawGroup::One(unit, bytes) => {
-                RawGroup::One(bald_input_rank::shifted(storage, unit, shift)?, bytes)
-            }
-            RawGroup::Many(units, bytes) => RawGroup::Many(shift_all(units)?, bytes),
-            RawGroup::Script(units, bytes, scripts, last) => {
-                RawGroup::Script(shift_all(units)?, bytes, scripts, last)
-            }
-        })
-    }
 }
 /// A library `-l<name>` found at `resolved`, and the name it goes by:
 /// -lfoo and -l:filename name a searched library rather than directly
@@ -712,8 +670,8 @@ fn expand_input_script<'link>(
     };
     // GNU registers literals independently of INPUT's eventual opening names.
     // Only new literal producers bypass the implicit script's directory.
-    let registered = if !input.script_applied && !context.input.lld() {
-        bald_input_script::registration::prepare(&mut script, context.argv)?
+    let literals = if !input.script_applied && !context.input.lld() {
+        bald_input_script::registration::literals(&script)?
     } else {
         Vec::new()
     };
@@ -748,6 +706,29 @@ fn expand_input_script<'link>(
             &searched
         }
     };
+    let mut registrations = (!context.input.lld()).then(|| bald_input_script::registration::Plan {
+        inputs: Vec::with_capacity(script.inputs.len()),
+        dirs: if literals.is_empty() {
+            Vec::new().into()
+        } else {
+            context.libraries.dirs().to_vec().into()
+        },
+        literals,
+        at: 0,
+        mode: bald_input_script::registration::Mode {
+            as_needed,
+            copy_needed: input.copy_needed,
+            whole_archive,
+            lazy,
+            link_static,
+            grouped,
+            rank,
+            depth,
+        },
+    });
+    if registrations.is_some() && scripts.is_empty() {
+        scripts.push(ImplicitScript::default());
+    }
     // INPUT entries take ranks in turn; a GROUP shares one rank.
     let mut last = 0;
     for (index, entry) in script.inputs.into_iter().enumerate() {
@@ -783,8 +764,6 @@ fn expand_input_script<'link>(
                     .and_then(|name| included.borrow().get(name.as_os_str()).cloned());
                 let parent = if let Some(included) = &included {
                     bald_script_text::script_parent(included)
-                } else if registered.get(index) == Some(&true) {
-                    Path::new("")
                 } else {
                     input_parent
                 };
@@ -834,11 +813,26 @@ fn expand_input_script<'link>(
             context,
             depth + 1,
             cursor,
-            (!registered.is_empty()).then_some(entry.path.as_path()),
         )?;
+        if let Some(plan) = &mut registrations {
+            plan.inputs.push(bald_input_script::registration::Entry {
+                path: entry.path,
+                units: units.len()
+                    ..units.len()
+                        + if matches!(group, RawGroup::Script(..)) {
+                            0
+                        } else {
+                            group.len()
+                        },
+            });
+        }
         object_bytes = object_bytes.saturating_add(group.object_bytes());
         group.push_into(&mut units, &mut scripts);
         bald_input_script::CommandOrder::push_after(&command_order, index, &mut scripts);
+    }
+    if let Some(mut plan) = registrations {
+        plan.at = units.len();
+        scripts[0].registration = Some(Box::new(plan));
     }
     bald_input_script::push_output_directive(&mut scripts, &mut output);
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
@@ -849,7 +843,6 @@ fn expand_path<'link>(
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
     cursor: &mut u32,
-    registration: Option<&Path>,
 ) -> Result<RawGroup<'link>> {
     context
         .input
@@ -887,14 +880,7 @@ fn expand_path<'link>(
     )?;
     let file_path = path;
     let path = path.name(context.input.storage());
-    if let Some(registration) = registration {
-        context.input.storage().note_registered_name(
-            path,
-            file_path.as_path().as_os_str().as_encoded_bytes().to_vec(),
-            registration.as_os_str().as_encoded_bytes().to_vec(),
-        );
-    }
-    if file_path.native() && registration.is_none() {
+    if file_path.native() {
         context.input.storage().note_native_name(
             path,
             file_path.as_path().as_os_str().as_encoded_bytes().to_vec(),

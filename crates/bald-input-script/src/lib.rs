@@ -22,6 +22,7 @@ pub struct ImplicitScript {
     /// A lexical command slice around recursively opened INPUT entries.
     pub command_fragment: Option<(usize, Vec<Command>)>,
     pub applied_fragment: bool,
+    pub registration: Option<Box<registration::Plan>>,
     pub output: Option<std::path::PathBuf>,
     pub target_constraints: Vec<String>,
     pub startup: Option<std::path::PathBuf>,
@@ -125,6 +126,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
         input_command_ends: std::mem::take(&mut script.input_command_ends),
         command_fragment: None,
         applied_fragment: false,
+        registration: None,
         output: script.output.take(),
         target_constraints: std::mem::take(&mut script.target_constraints),
         startup: script.startup.take(),

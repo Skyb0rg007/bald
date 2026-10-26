@@ -1,76 +1,48 @@
-//! GNU's exact-name registrations for literal section file selectors.
-
-use bald_args_common::{Input, InputKind};
-use bald_script_types::{Script, ScriptInput};
+//! GNU registrations retain raw INPUT names separately from opened paths.
+use bald_script_types::Script;
 use std::collections::BTreeSet;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::Arc;
 
-/// Literal selectors register inputs independently of the paths INPUT will
-/// eventually open. Keep those raw names distinct: `a.o` and `./a.o` can
-/// deliberately contribute the same object's bytes twice.
-pub fn prepare(script: &mut Script, argv: &[Input<'_>]) -> anyhow::Result<Vec<bool>> {
-    let named = script
+#[derive(Clone, Copy)]
+pub struct Mode {
+    pub as_needed: bool,
+    pub copy_needed: bool,
+    pub whole_archive: bool,
+    pub lazy: bool,
+    pub link_static: bool,
+    pub grouped: bool,
+    pub rank: u32,
+    pub depth: u32,
+}
+pub struct Entry {
+    pub path: PathBuf,
+    pub units: Range<usize>,
+}
+pub struct Plan {
+    pub inputs: Vec<Entry>,
+    pub literals: Vec<PathBuf>,
+    pub dirs: Arc<[PathBuf]>,
+    pub mode: Mode,
+    pub at: usize,
+}
+pub struct Pending {
+    pub path: PathBuf,
+    pub dirs: Arc<[PathBuf]>,
+    pub mode: Mode,
+    pub at: usize,
+}
+/// Registration occurs before opening any selector-supplied files. Resolving
+/// only after every parsed script is known lets later INPUT share a literal.
+pub fn literals(script: &Script) -> anyhow::Result<Vec<PathBuf>> {
+    let mut seen = BTreeSet::new();
+    script
         .sections
         .as_ref()
-        .map(|sections| sections.named_files_bytes())
-        .unwrap_or_default();
-    if named.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut existing: BTreeSet<&[u8]> = script
-        .inputs
-        .iter()
-        .map(|entry| entry.path.as_os_str().as_encoded_bytes())
-        .collect();
-    existing.extend(argv.iter().filter_map(|input| match &input.kind {
-        InputKind::File(path) => Some(path.as_bytes()),
-        InputKind::NativeFile(path) => Some(path.as_os_str().as_encoded_bytes()),
-        _ => None,
-    }));
-    let missing: Vec<_> = named
         .into_iter()
-        .filter(|name| existing.insert(name))
+        .flat_map(|sections| sections.named_files_bytes())
+        .filter(|name| seen.insert(*name))
         .map(|name| bald_script_text::native_path(name).map_err(anyhow::Error::msg))
-        .collect::<anyhow::Result<_>>()?;
-    let mut registered = vec![false; script.inputs.len()];
-    for path in missing {
-        script.inputs.push(ScriptInput {
-            path,
-            as_needed: false,
-            group: 0,
-            binary: false,
-            include: None,
-        });
-        registered.push(true);
-    }
-    Ok(registered)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn aliases_supply_distinct_inputs_and_repeated_specs_share_registration() {
-        let mut script = crate::parse(
-            b"INPUT(a.o b.o) SECTIONS { .x : { ./a.o(.tag) a.o(.tag) ./a.o(.other) } }",
-            None,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(prepare(&mut script, &[]).unwrap(), [false, false, true]);
-        let names: Vec<_> = script.inputs.iter().map(|entry| &entry.path).collect();
-        assert_eq!(names, ["a.o", "b.o", "./a.o"].map(std::path::Path::new));
-    }
-
-    #[test]
-    fn native_literals_do_not_alias_replacement_characters() {
-        let mut script = crate::parse(
-            b"INPUT(\"a-\xff.o\") SECTIONS { .x : { \"a-\xef\xbf\xbd.o\"(.tag) } }",
-            None,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(prepare(&mut script, &[]).unwrap(), [false, true]);
-        assert_eq!(script.inputs.len(), 2);
-    }
+        .collect()
 }

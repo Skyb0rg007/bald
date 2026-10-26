@@ -2487,6 +2487,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-dedup",
  "bald-input-elf32",
+ "bald-input-expansion-group",
  "bald-input-libsearch",
  "bald-input-load",
  "bald-input-name",
@@ -2781,6 +2782,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-expansion-group"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-input-rank",
+ "bald-input-script",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-input-fingerprint"
 version = "1.0.0"
 dependencies = [
@@ -3053,7 +3067,6 @@ name = "bald-input-script"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-args-common",
  "bald-error",
  "bald-memory-advice",
  "bald-script",
