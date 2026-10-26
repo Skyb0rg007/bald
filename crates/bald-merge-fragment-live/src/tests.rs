@@ -69,13 +69,20 @@ fn large_and_irregular_sections_match_individual_bits() {
 fn concurrent_marks_share_words_without_lost_updates() {
     let counts = [(33, true), (1025, false), (0, true), (65537, false)];
     let live = FragLive::new(counts.into_iter());
+    let barrier = std::sync::Barrier::new(8);
     std::thread::scope(|scope| {
         for worker in 0..8 {
             let live = &live;
+            let barrier = &barrier;
             scope.spawn(move || {
+                barrier.wait();
                 for (si, &(count, _)) in counts.iter().enumerate() {
                     for fi in (worker..count).step_by(8) {
                         live.mark(si, fi);
+                        live.mark(si, fi);
+                        if fi + 1 < count {
+                            live.mark(si, fi + 1);
+                        }
                     }
                 }
             });

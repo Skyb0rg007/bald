@@ -235,6 +235,12 @@ LLVM's static libraries. The same day, Wild and Mold began building with
 Bald's pinned Rust toolchain. Results recorded before then are not directly
 comparable on those rows.
 
+On 2026-10-26, `w6-nogc` began passing `--no-gc-sections` explicitly to every
+linker. Wild enables GC by default, so earlier rows with only an absent GC flag
+did not compare equal GC policy. Their raw observations remain historical;
+do not pool those Wild comparisons with the corrected no-GC row. The `w8-gc`
+response file already enables GC explicitly and is unchanged.
+
 The [2026-10-17 corrected-launcher check](scripts/results/archive100-launcher-2026-10-17/README.md)
 completed the full plain-build matrix on EPYC 9V74 (five visible CPUs,
 four-CPU quota, 16 GiB RAM, disk-backed OverlayFS). Its measured source is
