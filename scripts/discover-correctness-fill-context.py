@@ -61,8 +61,9 @@ def main():
             script = root / (ident + '.ld')
             body = f'FILL({expr});' if route == 'body' else ''
             trailer = f' = {expr}' if route == 'trailer' else ''
+            data_address = 'ALIGN(0x1000)' if args.frontend == 'lld' else ''
             script.write_text('foo = 0x1234; SECTIONS { . = 0x400000; '
-                              '.text : { *(.text) } .data : { '
+                              '.text : { *(.text) } ' + f'.data {data_address} : {{ '
                               f'{body} BYTE(0xaa); . += 8; BYTE(0xbb); }}{trailer} }}\n')
             row = dict(id=ident, expression=expr, route=route)
             for label, linker in [('reference', reference), ('candidate', driver)]:
