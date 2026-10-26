@@ -746,7 +746,7 @@ fn expand_input_script<'link>(
                 as_needed: as_needed || entry.as_needed,
                 copy_needed: input.copy_needed,
                 whole_archive,
-                binary: entry.binary,
+                binary: entry.binary && (input.script_applied || context.input.lld()),
                 lazy,
                 link_static,
                 rank: at,

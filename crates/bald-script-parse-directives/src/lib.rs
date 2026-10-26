@@ -47,7 +47,8 @@ pub fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()>
 fn format_name(parser: &mut Parser<'_>) -> Result<String> {
     let quoted = parser.peek() == Some(b'"');
     let name = parser.word()?;
-    if !parser.st.lld && !quoted && parser.src.get(parser.pos) == Some(&b',') {
+    if name.contains(',') || !parser.st.lld && !quoted && parser.src.get(parser.pos) == Some(&b',')
+    {
         return Err("OUTPUT_FORMAT: comma in unquoted format name".into());
     }
     Ok(name)
@@ -200,8 +201,22 @@ pub fn parse_target(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.st.binary_inputs = match name.as_str() {
         "binary" => true,
         "default" if !parser.st.lld => false,
-        name if name.starts_with("elf") => {
-            if !parser.st.lld && !known_elf_target(name) {
+        name if name.starts_with("elf") || !parser.st.lld => {
+            if !parser.st.lld
+                && !known_elf_target(name)
+                && !matches!(
+                    name,
+                    "pe-x86-64"
+                        | "pe-i386"
+                        | "pe-bigobj-x86-64"
+                        | "pe-bigobj-i386"
+                        | "ihex"
+                        | "srec"
+                        | "symbolsrec"
+                        | "tekhex"
+                        | "verilog"
+                )
+            {
                 acc.script
                     .invalid_target
                     .get_or_insert_with(|| name.to_owned());

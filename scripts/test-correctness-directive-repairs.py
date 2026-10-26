@@ -12,8 +12,11 @@ from reference_lld import reference_lld
 
 
 def run(argv, cwd, cache='0'):
+    environment = {**os.environ, 'BALD_CACHE': cache}
+    if cache is None:
+        environment.pop('BALD_CACHE')
     process = subprocess.run(list(map(str, argv)), cwd=cwd, capture_output=True,
-                             env={**os.environ, 'BALD_CACHE': cache}, timeout=60)
+                             env=environment, timeout=60)
     return {'command': list(map(str, argv)), 'status': process.returncode,
             'stderr': process.stderr.decode(errors='replace')}
 
@@ -39,6 +42,7 @@ def main():
             (work / name).symlink_to(candidate)
         (work / 'entry.s').write_text('.global _start\n.text\n_start: mov $60,%eax; mov $7,%edi; syscall\n')
         assert run(['clang', '-c', 'entry.s', '-o', 'entry.o'], work)['status'] == 0
+        (work / 'blob.bin').write_bytes(b'raw\0data')
         layout = 'SECTIONS { . = 0x400000; .text : { *(.text) } }'
         directives = ['OUTPUT_FORMAT("elf64-x86-64")',
                       'OUTPUT_FORMAT("elf64-x86-64","elf64-x86-64","elf64-x86-64")',
@@ -47,8 +51,10 @@ def main():
                       'OUTPUT_FORMAT("elf64-x86-64",,"elf64-x86-64")',
                       'OUTPUT_FORMAT("elf64-x86-64" "elf64-x86-64")',
                       'OUTPUT_FORMAT(elf64-x86-64,elf64-x86-64,elf64-x86-64)',
+                      'OUTPUT_FORMAT("elf64-x86-64,elf64-x86-64,elf64-x86-64")',
                       'OUTPUT_FORMAT(elf64-x86-64 , elf64-x86-64 , elf64-x86-64)',
-                      'TARGET(elfgarbage)', 'TARGET(default)', 'TARGET(elf64-x86-64)',
+                      'TARGET(elfgarbage)', 'TARGET(garbage)', 'TARGET(default)', 'TARGET(elf64-x86-64)',
+                      'TARGET(binary) INPUT(blob.bin) TARGET(elf64-x86-64)',
                       'OVERWRITE_SECTIONS { .extra : { BYTE(1) } }',
                       'LD_FEATURE("SANE_EXPR")', 'FORCE_COMMON_ALLOCATION',
                       'FORCE_GROUP_ALLOCATION', 'ENTRY(_start)']
@@ -82,7 +88,7 @@ def main():
                                                 'TARGET(elf64-x86-64)', 'ENTRY(_start)',
                                                 'OUTPUT_FORMAT("elf64-x86-64")']):
                 (work / 'child.ld').write_text(directive)
-                retained = run([driver, '-T', 'layout.ld', 'entry.o', '-o', 'retained'], work, '')
+                retained = run([driver, '-T', 'layout.ld', 'entry.o', '-o', 'retained'], work, None)
                 fresh = run([driver, '-T', 'layout.ld', 'entry.o', '-o', 'fresh'], work)
                 assert retained['status'] == fresh['status'] == 0
                 assert (work / 'retained').read_bytes() == (work / 'fresh').read_bytes()
@@ -93,7 +99,7 @@ def main():
                                      ('(010 + 1)', 9), ('010K', 8192), ('0x100000001', 1),
                                      ('-1', 0xffffffff), ('PT_LOAD', 1)]:
             (work / 'layout.ld').write_text(f'PHDRS {{ text {expression} FLAGS(5); }} SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} :text }}')
-            retained = run([driver, '-T', 'layout.ld', 'entry.o', '-o', 'phdr-retained'], work, '')
+            retained = run([driver, '-T', 'layout.ld', 'entry.o', '-o', 'phdr-retained'], work, None)
             fresh = run([driver, '-T', 'layout.ld', 'entry.o', '-o', 'phdr-fresh'], work)
             reference = run(['/usr/bin/ld', '-T', 'layout.ld', 'entry.o', '-o', 'phdr-reference'], work)
             assert retained['status'] == fresh['status'] == reference['status'] == 0

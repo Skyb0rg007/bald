@@ -118,6 +118,7 @@ fn gnu_phdr_types_accept_expressions_with_script_mode_radix() {
 
 #[test]
 fn output_format_unquoted_commas_follow_frontend_lexing() {
+    assert!(parse("OUTPUT_FORMAT(\"elf64-x86-64,elf64-x86-64,elf64-x86-64\")").is_err());
     assert!(parse("OUTPUT_FORMAT(elf64-x86-64,elf64-x86-64,elf64-x86-64)").is_err());
     assert!(parse("OUTPUT_FORMAT(elf64-x86-64, elf64-x86-64, elf64-x86-64)").is_err());
     assert!(
@@ -135,4 +136,15 @@ fn output_format_unquoted_commas_follow_frontend_lexing() {
 #[test]
 fn output_format_skips_noise_before_quoted_names() {
     assert!(parse("OUTPUT_FORMAT( /* first */ \"elf64-x86-64\", /* second */ \"elf64-x86-64\", \"elf64-x86-64\")").is_ok());
+}
+
+#[test]
+fn gnu_unknown_non_elf_targets_defer_validation_to_explicit_application() {
+    assert_eq!(
+        parse_for("TARGET(garbage)", false)
+            .invalid_target
+            .as_deref(),
+        Some("garbage")
+    );
+    assert!(parse_linking_for("TARGET(garbage)", None, false, true).is_err());
 }

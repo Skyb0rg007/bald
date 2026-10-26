@@ -518,7 +518,8 @@ mod tests {
 
     #[test]
     fn overwrite_sections_replaces_in_place_or_joins_the_built_in_layout() {
-        let s = parse(
+        let parse_lld = |text| super::parse_linking_for(text, None, false, true).unwrap();
+        let s = parse_lld(
             "SECTIONS { .text : { *(.text) } .foo : { *(.foo) } .data : { *(.data) } }
              OVERWRITE_SECTIONS { .foo : { KEEP(*(.bar)) *(.foo) } }",
         );
@@ -537,7 +538,7 @@ mod tests {
         );
         assert_eq!(sec.spec_count(), 4);
 
-        let alone = parse("OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) } }");
+        let alone = parse_lld("OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) } }");
         let alone = alone.sections.unwrap();
         assert!(alone.insert().is_some(), "joins the built-in layout");
         assert!(alone.place("a.o", b".bar", 0x2).is_some());
@@ -552,7 +553,7 @@ mod tests {
                 "cannot be combined with INSERT",
             ),
         ] {
-            let e = super::parse(src).unwrap_err();
+            let e = super::parse_linking_for(src, None, false, true).unwrap_err();
             assert!(e.to_string().contains(needle), "{src}\n-> {e}");
         }
     }
@@ -667,7 +668,6 @@ mod tests {
                 "MEMORY { ram (rz) : ORIGIN = 0, LENGTH = 1K }",
                 "unknown MEMORY attribute `z`",
             ),
-            ("TARGET(srec) INPUT(payload.bin)", "TARGET(srec)"),
             ("SECTIONS { .t : { *(.text) }", "unterminated"),
             ("frobnicate { }", "unknown script command"),
         ] {
