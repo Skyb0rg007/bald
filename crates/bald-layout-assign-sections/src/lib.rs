@@ -199,7 +199,6 @@ fn assign_addresses(
     } = inputs;
     let big_endian = arch.big_endian();
     let (inputs_base, mut base) = (base, base);
-    // Raw staging offsets are page-congruent; loaded sections start at base.
     let (mut vaddr, mut off) = if headerless {
         (base, align_up(headers_size, page))
     } else {
@@ -578,7 +577,6 @@ pub fn prepare<'link>(
     let has_tls = outsecs
         .iter()
         .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
-    // RELRO is page-granular padding the linker inserts. A replacing script owns the addresses, so none is padded into existence: `DATA_SEGMENT_RELRO_END` says where one ends.
     let replacing_script = opts.script.filter(|sc| {
         sc.owns_addresses()
             || sc.default_precedes
@@ -593,8 +591,8 @@ pub fn prepare<'link>(
     // Raw images use script RELRO; static ELF images protect it too.
     let relro_enabled = relro
         && match replacing_script {
-            Some(sc) => sc.marks_relro_end(),
-            None => dyn_info.is_some() || !opts.headerless,
+            Some(sc) if !sc.default_precedes => sc.marks_relro_end(),
+            _ => dyn_info.is_some() || !opts.headerless,
         };
     let note_groups = note_groups(&outsecs, &order);
     let relro_phdr = relro_enabled
@@ -672,7 +670,7 @@ pub fn prepare<'link>(
     );
     let (script_plan, script_objsyms) = match replacing_script {
         Some(sc) => {
-            if sc.default_precedes && sc.regions().is_empty() {
+            let default_relro = if sc.default_precedes && sc.regions().is_empty() {
                 bald_layout_builtin_reuse::positional_snapshot(
                     diagnostics,
                     &mut outsecs,
@@ -693,12 +691,16 @@ pub fn prepare<'link>(
                         relro: opts.relro,
                         dynamic: dyn_info.is_some(),
                     },
-                )?;
-            }
+                )?
+                .relro
+            } else {
+                None
+            };
             let assigned = script::assign(
                 script::AssignInputs {
                     early_defined,
                     reuse,
+                    default_relro,
                     lld: opts.lld,
                     sections: sc,
                     order: &order,
@@ -772,7 +774,6 @@ pub fn prepare<'link>(
         (None, Some(o)) => o.phnum,
         (None, None) => segments.len() as u64 + extra_phdrs + u64::from(headers_apart),
     };
-    // A PHDRS script owns the complete table. The ordinary synthesized table reserves requested PT_NULL slots after its real entries.
     let spare_program_headers = if let Some(plan) = &script_plan {
         plan.spare_phdrs(extra_phdrs - opts.spare_program_headers)
     } else {
@@ -783,7 +784,6 @@ pub fn prepare<'link>(
         Some(p) => p.headers_size,
         None => ehdr_size(arch) + phnum * phdr_size(arch),
     };
-    // With EHDR in the order, or a script loading them, the base is the headers'.
     let AssignedAddresses {
         headers_addr,
         mut segments,
