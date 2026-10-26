@@ -927,11 +927,11 @@ fn section_sort_of(chain: &[String], lld: bool) -> Result<SortKind> {
         ["reverse"] | ["reverse", "name"] | ["name", "reverse"] => SortKind::ByNameReverse,
         ["reverse", "init"] | ["init", "reverse"] => SortKind::ByInitPriorityReverse,
         // ld accepts this and sorts by alignment alone.
-        ["align", "reverse"] => SortKind::ByAlignment,
+        ["align", "reverse"] => SortKind::ByAlignmentWithReverse,
         ["name", "name", "reverse"] => SortKind::ByNameReverse,
         ["name", "align", "reverse"] => SortKind::ByNameReverseThenAlignment,
         ["align", "name", "reverse"] => SortKind::ByAlignmentThenNameReverse,
-        ["align", "align", "reverse"] => SortKind::ByAlignment,
+        ["align", "align", "reverse"] => SortKind::ByAlignmentWithReverse,
         _ => return Err(format!("`{}(...)` is not a sort ld accepts", chain.join("(")).into()),
     })
 }

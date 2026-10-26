@@ -460,7 +460,7 @@ pub fn compare_sections(kind: SortKind, a: (&[u8], u64), b: (&[u8], u64)) -> std
         SortKind::None => std::cmp::Ordering::Equal,
         SortKind::ByName => by_name(false),
         SortKind::ByNameReverse => by_name(true),
-        SortKind::ByAlignment => by_alignment(),
+        SortKind::ByAlignment | SortKind::ByAlignmentWithReverse => by_alignment(),
         SortKind::ByNameThenAlignment => by_name(false).then_with(by_alignment),
         SortKind::ByAlignmentThenName => by_alignment().then_with(|| by_name(false)),
         SortKind::ByNameReverseThenAlignment => by_name(true).then_with(by_alignment),

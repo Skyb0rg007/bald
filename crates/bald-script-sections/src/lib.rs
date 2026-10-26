@@ -26,6 +26,7 @@ pub enum SortKind {
     ByName,
     /// `SORT_BY_ALIGNMENT`: strictest alignment first.
     ByAlignment,
+    ByAlignmentWithReverse,
     /// `SORT_BY_INIT_PRIORITY`: by the numeric `.init_array.NNN` priority.
     ByInitPriority,
     /// `SORT_BY_NAME(SORT_BY_ALIGNMENT(...))`: by name, then descending alignment.

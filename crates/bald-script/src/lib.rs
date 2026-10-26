@@ -441,7 +441,10 @@ mod tests {
                 "*(SORT_BY_ALIGNMENT(SORT_BY_NAME(.t.*)))",
                 SortKind::ByAlignmentThenName,
             ),
-            ("*(SORT_BY_ALIGNMENT(REVERSE(.t.*)))", SortKind::ByAlignment),
+            (
+                "*(SORT_BY_ALIGNMENT(REVERSE(.t.*)))",
+                SortKind::ByAlignmentWithReverse,
+            ),
         ] {
             assert_eq!(sort(body), (kind, FileSort::None), "{body}");
         }
