@@ -765,7 +765,16 @@ fn expand_input_script<'link>(
                 } else {
                     input_parent
                 };
-                probe(context.input, parent.join(&entry.path))
+                let local = if parent.as_os_str() == "." {
+                    // Cloning "." then appending reallocates for every entry.
+                    let mut local = PathBuf::with_capacity(entry.path.as_os_str().len() + 2);
+                    local.push(parent);
+                    local.push(&entry.path);
+                    local
+                } else {
+                    parent.join(&entry.path)
+                };
+                probe(context.input, local)
                     .or_else(|_| probe(context.input, direct.clone()))
                     .unwrap_or_else(|_| {
                         context
