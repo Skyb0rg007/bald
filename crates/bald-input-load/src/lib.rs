@@ -201,7 +201,11 @@ impl<'a> InputContext<'a> {
         mut self,
         mode: Option<bald_args_common::NamedFilePosition>,
     ) -> Self {
-        self.literal_input_mode = mode.map(Box::new);
+        self.literal_input_mode = mode
+            .filter(|mode| {
+                mode.as_needed || mode.whole_archive || mode.lazy || mode.binary || mode.link_static
+            })
+            .map(Box::new);
         self
     }
     pub fn literal_input_mode(&self) -> Option<bald_args_common::NamedFilePosition> {
