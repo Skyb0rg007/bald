@@ -60,6 +60,7 @@ def elf_output(path, count):
     stride, size = struct.unpack_from('<HH', data, 58)
     sections = [struct.unpack_from('<IIQQQQIIQQ', data, table + stride * i) for i in range(size)]
     symbols = next(h for h in sections if h[1] == 11)
+    versions = next(h for h in sections if h[1] == 0x6fffffff)
     strings = sections[symbols[6]]
     strings = data[strings[4]:strings[4] + strings[5]]
     names = []
@@ -69,7 +70,9 @@ def elf_output(path, count):
         name = bytes(strings[name:]).split(b'\0', 1)[0]
         if section and name.startswith(b'_ZN5bench8func'):
             names.append(name.decode())
-            definitions.append((name.decode(), info, visibility, value, symbol_size))
+            version = struct.unpack_from('<H', data, versions[4] + 2 * ((at - symbols[4]) // symbols[9]))[0]
+            assert version == 2, (name, version)
+            definitions.append((name.decode(), info, visibility, value, symbol_size, version))
     assert sorted(names) == [f'_ZN5bench8func{i:04}Ev' for i in range(count)], len(names)
     # F359 intentionally changes GNU_STACK p_align from 0 to 16. Preserve raw
     # hashes, and normalize this one independently documented baseline delta.
@@ -84,7 +87,7 @@ def elf_output(path, count):
     name_table = sections[struct.unpack_from('<H', data, 62)[0]]
     labels = data[name_table[4]:name_table[4] + name_table[5]]
     section_hashes = {bytes(labels[h[0]:]).split(b'\0', 1)[0].decode(): hashlib.sha256(data[h[4]:h[4] + h[5]]).hexdigest() for h in sections if h[1] != 8}
-    return {'export_count': len(names), 'semantic_sha256': hashlib.sha256(json.dumps(sorted(definitions)).encode()).hexdigest(),
+    return {'export_count': len(names), 'export_version_indices': [2], 'semantic_sha256': hashlib.sha256(json.dumps(sorted(definitions)).encode()).hexdigest(),
             'comparison_sha256': hashlib.sha256(data).hexdigest(), 'text_sha256': section_hashes['.text'],
             'section_sha256': section_hashes, 'program_header_types': [struct.unpack_from('<I', data, phoff + i * phsize)[0] for i in range(phcount)]}
 
@@ -134,7 +137,7 @@ def main():
               'PE /lldmap explicitly disables the null route on the baseline; PE map cells measure cold only.',
               'instructions:u is gated; perf-launcher wall time is recorded but is not a time benchmark.',
               'ELF null arms explicitly reserve 4 program headers, matching incremental policy across revisions.',
-              'ELF byte comparison normalizes only F359 GNU_STACK p_align=0/16; intentional PHDR changes may differ. Raw hashes, all section hashes and header types retained; exported definitions and text bytes must agree.']}
+              'ELF byte comparison normalizes only F359 GNU_STACK p_align=0/16; intentional PHDR and F376 ABS version-name changes may differ. Raw hashes, all section hashes and header types retained; exported definitions and text bytes must agree.']}
 
     def save():
         args.report.write_text(json.dumps(report, indent=2) + '\n')

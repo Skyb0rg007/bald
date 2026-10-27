@@ -64,6 +64,7 @@ def exports(output, names):
     size, count = struct.unpack_from('<HH', data, 58)
     headers = [struct.unpack_from('<IIQQQQIIQQ', data, table + size * i) for i in range(count)]
     symbols = next(h for h in headers if h[1] == 11)
+    versions = next(h for h in headers if h[1] == 0x6fffffff)
     strings = headers[symbols[6]]
     strings = data[strings[4]:strings[4] + strings[5]]
     found = set()
@@ -71,6 +72,8 @@ def exports(output, names):
         name, _, _, section, _, _ = struct.unpack_from('<IBBHQQ', data, at)
         name = strings[name:].split(b'\0', 1)[0].decode()
         if section and name in names:
+            version = struct.unpack_from('<H', data, versions[4] + 2 * ((at - symbols[4]) // symbols[9]))[0]
+            assert version == 2, (name, version)
             found.add(name)
     return found
 
