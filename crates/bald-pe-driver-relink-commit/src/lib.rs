@@ -53,8 +53,9 @@ pub struct Commit<'r, 'c, 'k, 'v, 'a> {
     pub warnings_changed: bool,
 }
 
-/// Write a prepared patch: the cache is invalidated first, so a crash
-/// leaves no reusable proof for a partly written image.
+/// Write a prepared patch: the cache's output identity is disowned first
+/// and written last, so a crash leaves no reusable proof for a partly
+/// written image.
 pub fn commit(
     c: &Commit<'_, '_, '_, '_, '_>,
     timer: &mut bald_timing::Timer,
@@ -112,15 +113,13 @@ pub fn commit(
         None
     };
     let cache_file = loaded_cache_file(c.cache).ok_or(CACHE)?;
+    let disowned = c.cache.read().loaded().ok_or(CACHE)?.output().disowned();
     let result = (|| -> anyhow::Result<()> {
         side_outputs.stage(request)?;
-        // Invalidate both argument routes before mutation.
-        for patch in [
-            CacheHeader::args_hash_patch(0),
-            CacheHeader::rename_args_hash_patch(0),
-        ] {
-            write_header(&cache_file, &patch)?;
-        }
+        // Disown the output before mutation, as every format's commit does:
+        // until the final identity below, no proof can reuse this cache for
+        // a partly written image, PDB or patch state.
+        write_header(&cache_file, &CacheHeader::output_identity_patch(disowned))?;
         // Staged, so a patch interrupted outright leaves neither torn.
         bald_output_io::stage_for_patch(
             request.output,
@@ -200,7 +199,6 @@ pub fn commit(
                 plan.write(&cache_file)?;
             }
             write_header(&cache_file, &CacheHeader::code_root_patch(c.revision))?;
-            write_header(&cache_file, &CacheHeader::output_identity_patch(identity))?;
             for patch in [
                 CacheHeader::rename_args_hash_patch(c.args.rename_args_hash()),
                 CacheHeader::args_hash_patch(if c.renamed && manifest.is_none() {
@@ -211,6 +209,8 @@ pub fn commit(
             ] {
                 write_header(&cache_file, &patch)?;
             }
+            // The commit marker.
+            write_header(&cache_file, &CacheHeader::output_identity_patch(identity))?;
             if let Some(pending) = &c.absolute {
                 pending.record();
             }
