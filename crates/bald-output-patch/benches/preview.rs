@@ -75,6 +75,7 @@ fn plan(size: usize, windows: Vec<PatchWindow>) -> PatchPlan {
             new_chash: 0,
             new_patch_check: 0,
             additional_checks: Vec::new(),
+            key_renames: Vec::new(),
             verified_time: None,
         }],
     }

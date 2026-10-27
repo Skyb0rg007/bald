@@ -329,6 +329,7 @@ impl SecCommand {
     }
 }
 impl Command {
+    #[inline]
     pub fn output(&self) -> Option<&OutputSection> {
         match self {
             Command::Output(output) => Some(output),
@@ -596,10 +597,14 @@ impl Sections {
     }
     /// The input spec a candidate names, and its output section description
     /// (None for `/DISCARD/`).
+    #[inline(always)]
     fn spec_at(&self, at: SpecAt) -> Option<(&InputSpec, Option<&OutputSection>)> {
         match &self.commands[at.cmd_index] {
             Command::Discard(specs) => Some((&specs[at.item_index], None)),
-            Command::Output(os) => Some((os.body[at.item_index].input()?, Some(os))),
+            Command::Output(os) => match &os.body[at.item_index] {
+                SecCommand::Input(spec) => Some((spec, Some(os))),
+                SecCommand::Assign(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
+            },
             Command::Assign(_) | Command::Assert(..) => None,
         }
     }

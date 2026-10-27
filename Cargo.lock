@@ -1105,6 +1105,8 @@ version = "1.0.0"
 dependencies = [
  "bald-ar",
  "bald-elf-drift",
+ "bald-elf-image-headers",
+ "bald-elf-types",
  "bald-input-cache-check",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
@@ -1117,6 +1119,7 @@ dependencies = [
  "bald-input-patch-bytes",
  "bald-input-storage",
  "bald-input-types",
+ "bald-rustc-unit-name",
  "rustc-hash",
 ]
 
@@ -2919,6 +2922,7 @@ dependencies = [
  "bald-elf-crel",
  "bald-elf-ppc64",
  "bald-elf-types",
+ "bald-elf-x86-64",
  "bald-elf64-view",
  "bald-input-types",
  "bytemuck",

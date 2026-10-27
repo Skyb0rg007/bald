@@ -8,6 +8,7 @@ pub mod opening;
 pub mod path;
 mod registration;
 pub mod registry;
+mod search;
 
 /// Common single-object results stay inline; archives and scripts use vectors.
 pub enum RawGroup<'link> {
@@ -19,6 +20,20 @@ pub enum RawGroup<'link> {
 }
 
 impl<'link> RawGroup<'link> {
+    pub fn search_dirs_redundant(
+        &self,
+        base: &[std::path::PathBuf],
+        earlier: &[(usize, std::path::PathBuf)],
+    ) -> bool {
+        let Self::Script(_, _, scripts, _) = self else {
+            return false;
+        };
+        scripts
+            .first()
+            .and_then(|script| script.replay_search_dirs.as_deref())
+            .is_some_and(|own| search::redundant(base, earlier, own))
+    }
+
     pub fn observe_memory(&self, memory: &mut Option<bald_script_types::memory::Memory>) {
         if let Self::Script(_, _, scripts, _) = self {
             for script in scripts {

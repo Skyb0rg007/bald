@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod field;
+pub mod patch;
 
 /// Decode a thunk's aligned address and shape. The low two bits encode
 /// TOC (0), PC-relative (1 or forced 3), and r2-saving (forced 2) thunks.

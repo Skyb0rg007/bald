@@ -2155,22 +2155,32 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
         // Reordering the same members can change layout: do not patch it.
         pack(true);
         assert_verdict(&link(false).1, "full");
-        // An unselected member can acquire definitions that change selection.
-        std::fs::write(
-            t.path("unused.s"),
-            ".global unused\n.text\nunused: nop; ret\n",
-        )
-        .unwrap();
-        output_ok(
-            Command::new("cc")
-                .arg("-c")
-                .arg(t.path("unused.s"))
-                .arg("-o")
-                .arg(t.path("unused.o")),
-            "compile unselected member",
-        );
-        pack(true);
-        assert_verdict(&link(false).1, "full");
+        // An unselected member's body cannot change selection; its
+        // definitions can.
+        for (source, verdict) in [
+            (".global unused\n.text\nunused: nop; ret\n", "patch"),
+            (
+                ".global unused\n.global extra\n.text\nunused: nop; ret\nextra: ret\n",
+                "full",
+            ),
+        ] {
+            std::fs::write(t.path("unused.s"), source).unwrap();
+            output_ok(
+                Command::new("cc")
+                    .arg("-c")
+                    .arg(t.path("unused.s"))
+                    .arg("-o")
+                    .arg(t.path("unused.o")),
+                "compile unselected member",
+            );
+            pack(true);
+            let (output, result) = link(false);
+            assert_verdict(&result, verdict);
+            assert_eq!(
+                std::fs::read(&output).unwrap(),
+                std::fs::read(link(true).0).unwrap()
+            );
+        }
     }
 }
 
@@ -2223,4 +2233,114 @@ fn assert_fresh_image(t: &TestDir, image: &std::path::Path, flags: &[&str]) {
         std::fs::read(image).unwrap(),
         link_image(t, "scratch", flags, &[])
     );
+}
+
+/// Each rebuild of an rlib renames its codegen units with a fresh session
+/// component and rewrites its metadata member, an ELF object that defines
+/// nothing. An edit beside a call, in a renamed unit, still patches, and so
+/// does a body edit in a member the link never selected.
+#[test]
+fn rebuilt_rlibs_patch_renamed_units() {
+    if !elf_x86_64_host() || !available("llvm-ar") {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "start.s",
+        ".global _start\n.text\n_start: call f; mov %eax,%edi; mov $60,%eax; syscall\n",
+        &[],
+    );
+    let rlib = t.path("librw.rlib");
+    let build = |t: &TestDir, session: &str, value: i32| {
+        let units = [
+            (
+                "0aaaaaaaaaaaaaaaaaaaaaaaa",
+                format!(
+                    ".file \"f.rs\"\n.global f\n.section .text.f,\"ax\"\nf: call g; mov ${value},%eax; ret\n"
+                ),
+            ),
+            (
+                "1bbbbbbbbbbbbbbbbbbbbbbbb",
+                ".file \"g.rs\"\n.global g\n.section .text.g,\"ax\"\ng: ret\n".to_owned(),
+            ),
+            (
+                "2cccccccccccccccccccccccc",
+                format!(
+                    ".file \"u.rs\"\n.global unused\n.section .text.unused,\"ax\"\nunused: mov ${value},%eax; ret\n"
+                ),
+            ),
+        ];
+        let mut members = Vec::new();
+        for (unit, source) in units {
+            let object = t.path(&format!("rw-0123456789abcdef.{unit}.{session}.rcgu.o"));
+            let assembly = t.path(&format!("{unit}.s"));
+            std::fs::write(&assembly, source).unwrap();
+            output_ok(
+                Command::new("cc")
+                    .arg("-c")
+                    .arg(&assembly)
+                    .arg("-o")
+                    .arg(&object),
+                "compile codegen unit",
+            );
+            members.push(object);
+        }
+        let metadata = t.path("lib.rmeta");
+        let assembly = t.path("rmeta.s");
+        std::fs::write(
+            &assembly,
+            format!(".section .rmeta,\"\"\n.ascii \"metadata {value}\"\n"),
+        )
+        .unwrap();
+        output_ok(
+            Command::new("cc")
+                .arg("-c")
+                .arg(&assembly)
+                .arg("-o")
+                .arg(&metadata),
+            "compile metadata",
+        );
+        members.push(metadata);
+        let _ = std::fs::remove_file(&rlib);
+        output_ok(
+            Command::new("llvm-ar").arg("rcs").arg(&rlib).args(&members),
+            "pack rlib",
+        );
+        for member in members {
+            std::fs::remove_file(member).unwrap();
+        }
+    };
+    let link = |t: &TestDir, scratch: bool| {
+        let output = t.path(if scratch { "scratch" } else { "out" });
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        command
+            .args(["--no-fork", "--stats", "-o"])
+            .arg(&output)
+            .arg(t.path("start.o"))
+            .arg(&rlib)
+            .env(
+                "BALD_CACHE",
+                if scratch { "0".into() } else { t.path("cache") },
+            );
+        let result = command.output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        (output, result)
+    };
+    build(&t, "abc1234", 40);
+    assert_verdict(&link(&t, false).1, "full");
+    for (session, value) in [("def5678", 41), ("0k1m2n3", 42), ("zz99yy8", 40)] {
+        build(&t, session, value);
+        let (output, result) = link(&t, false);
+        assert_verdict(&result, "patch");
+        let (scratch, _) = link(&t, true);
+        assert_eq!(
+            std::fs::read(&output).unwrap(),
+            std::fs::read(scratch).unwrap()
+        );
+        assert_eq!(run(&output).status.code(), Some(value));
+    }
 }

@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use bald_input_expansion_group::RawGroup;
 use bald_input_expansion_group::opening::GroupEnds;
-use bald_input_expansion_group::path::{FilePath, library_target, retain_file_path};
+use bald_input_expansion_group::path::{
+    FilePath, library_target, retain_file_path, searched_library,
+};
 use bald_input_expansion_group::registry::Registry;
 use bald_input_expansion_units::kind::{Kind, detect_kind};
 use bald_input_expansion_units::{
@@ -238,7 +240,12 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             continue;
         }
         let limit = script_dirs.partition_point(|&(position, _)| position < index);
-        if limit == 0 && memory.is_none() {
+        if memory.is_none()
+            && (limit == 0
+                || group.as_ref().is_ok_and(|g| {
+                    g.search_dirs_redundant(libraries.dirs(), &script_dirs[..limit])
+                }))
+        {
             if let Ok(group) = group {
                 group.observe_memory(&mut memory);
             }
@@ -456,26 +463,6 @@ fn resolve_input<'arg: 'link, 'link>(
         checks_entries: !input.direct,
         script_applied: input.script_applied,
     })
-}
-/// Searched DSOs without DT_SONAME retain the library basename in DT_NEEDED.
-fn searched_library<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    resolved: PathBuf,
-) -> (FilePath<'link>, Option<&'link str>) {
-    let identity = name.strip_prefix(':').map_or_else(
-        || {
-            resolved
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
-        },
-        str::to_string,
-    );
-    (
-        retain_file_path(storage, resolved),
-        Some(retain_string(storage, identity)),
-    )
 }
 
 fn retain_string(storage: &LinkStorage, value: String) -> &str {
@@ -709,6 +696,7 @@ fn expand_input_script<'link>(
     let mut groups = bald_input_script::opening::Groups::default();
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
+    let mut nested_scripts = false;
     // SEARCH_DIR adds to the end of the path, for this script's libraries
     // and the ones the scripts it names name.
     let (dirs, libraries, searched);
@@ -855,6 +843,7 @@ fn expand_input_script<'link>(
             depth + 1,
             cursor,
         )?;
+        nested_scripts |= matches!(group, RawGroup::Script(..));
         group.observe_memory(&mut memory);
         if let Some(plan) = &mut registrations {
             plan.inputs.push(bald_input_script::registration::Entry {
@@ -892,6 +881,14 @@ fn expand_input_script<'link>(
         input.script_applied,
         &mut scripts,
     );
+    if depth == 0
+        && !input.script_applied
+        && !nested_scripts
+        && included.borrow().is_empty()
+        && let Some(first) = scripts.first_mut()
+    {
+        first.replay_search_dirs = Some(script.search_dirs);
+    }
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
 }
 

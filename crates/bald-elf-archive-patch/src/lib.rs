@@ -13,7 +13,7 @@ use bald_input_fingerprint::probe_hash;
 use bald_input_name::NoteTime;
 use bald_input_note::Note;
 use bald_input_patch_bytes::InputBytes;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
 struct Member<'a> {
@@ -59,8 +59,11 @@ pub fn archive_blob(path: &str, data: &[u8], recorded: impl Fn(&str) -> bool) ->
     let members = members(data)?;
     let mut order = Vec::new();
     for member in members {
-        order.extend_from_slice(&(member.name.len() as u64).to_le_bytes());
-        order.extend_from_slice(member.name.as_bytes());
+        // rustc renames every codegen unit of a rebuilt rlib: membership is
+        // the units', not their names in this build.
+        let unit = bald_rustc_unit_name::unit_name(member.name);
+        order.extend_from_slice(&(unit.len() as u64).to_le_bytes());
+        order.extend_from_slice(unit.as_bytes());
         let key = format!("{path}({})", member.name);
         // ELF ignores foreign members (including Rust metadata). Record that
         // classification so changing metadata into ELF/bitcode cannot silently
@@ -70,13 +73,13 @@ pub fn archive_blob(path: &str, data: &[u8], recorded: impl Fn(&str) -> bool) ->
             || member.data.starts_with(b"\xde\xc0\x17\x0b");
         order.push(u8::from(linkable));
         let hash = if !recorded(&key) && linkable {
-            probe_hash(member.data)
+            selection_hash(member.data).unwrap_or_else(|| probe_hash(member.data))
         } else {
             0
         };
         order.extend_from_slice(&hash.to_le_bytes());
     }
-    let mut blob = b"BELFAR\0\x01".to_vec();
+    let mut blob = b"BELFAR\0\x02".to_vec();
     blob.extend_from_slice(&probe_hash(&order).to_le_bytes());
     Some(blob)
 }
@@ -258,11 +261,15 @@ pub fn build(
         .index
         .get(c.cache_path.as_bytes())
         .filter(|e| e.patch_intact())?;
-    if archive.patch
-        != archive_blob(c.cache_path, &data, |key| {
-            loaded.index.contains_key(key.as_bytes())
-        })?
-    {
+    let units = std::cell::OnceCell::new();
+    let recorded_key = |key: &str| -> Option<String> {
+        if loaded.index.contains_key(key.as_bytes()) {
+            return Some(key.to_owned());
+        }
+        let units = units.get_or_init(|| recorded_units(loaded, c.cache_path));
+        units.get(&*unit_key(key))?.clone()
+    };
+    if archive.patch != archive_blob(c.cache_path, &data, |key| recorded_key(key).is_some())? {
         return None;
     }
     // Large native members can retain the original mapping. Small archives
@@ -277,10 +284,23 @@ pub fn build(
     let mut source = shared.is_none().then(|| data.to_vec());
     let mut member_drifts = Vec::new();
     let mut files = Vec::new();
+    let mut key_renames = Vec::new();
+    let mut key_checks = Vec::new();
     for member in members {
-        let key = format!("{}({})", c.cache_path, member.name);
-        if !loaded.index.contains_key(key.as_bytes()) {
+        let now = format!("{}({})", c.cache_path, member.name);
+        let Some(key) = recorded_key(&now) else {
             continue;
+        };
+        if key != now {
+            // The output names a member only in a FILE symbol it
+            // synthesizes, and the other per-member stores of an
+            // --incremental link keep the old name.
+            let entry = loaded.index.get(key.as_bytes())?;
+            if loaded.incremental || key.len() != now.len() || !names_own_file(member.data)? {
+                return None;
+            }
+            key_renames.push((entry.path_off, now.as_bytes().into()));
+            key_checks.push(loaded.renamed_key_check(entry, key.as_bytes(), now.as_bytes())?);
         }
         let mut file = object(
             loaded,
@@ -335,6 +355,8 @@ pub fn build(
             file.new_patch_check,
         ));
     }
+    combined.additional_checks.extend(key_checks);
+    combined.key_renames = key_renames;
     combined.member_drifts = (!member_drifts.is_empty()).then(|| member_drifts.into_boxed_slice());
     // Drift facts retain every member's option-sensitive effects.
     combined.entry_mtime_off = CacheEntryRecord::mtime_field_offset(archive.entry_off)?;
@@ -345,6 +367,103 @@ pub fn build(
         None => InputBytes::view(shared?, 0..combined.input_size as usize)?,
     };
     Some(combined)
+}
+
+/// `key` (`archive(member)`) with its member's codegen unit name.
+fn unit_key(key: &str) -> std::borrow::Cow<'_, str> {
+    match key.strip_suffix(')') {
+        Some(head) => match bald_rustc_unit_name::unit_name(head) {
+            std::borrow::Cow::Owned(unit) => format!("{unit})").into(),
+            std::borrow::Cow::Borrowed(_) => key.into(),
+        },
+        None => key.into(),
+    }
+}
+
+/// The recorded member keys of `archive` by unit key; `None` where two
+/// recorded members share a unit.
+fn recorded_units(loaded: &Loaded<'_>, archive: &str) -> FxHashMap<String, Option<String>> {
+    let mut units = FxHashMap::default();
+    for key in loaded.index.keys() {
+        let Some(key) = std::str::from_utf8(key).ok().filter(|key| {
+            key.strip_prefix(archive)
+                .is_some_and(|rest| rest.starts_with('(') && rest.ends_with(')'))
+        }) else {
+            continue;
+        };
+        units
+            .entry(unit_key(key).into_owned())
+            .and_modify(|seen| *seen = None)
+            .or_insert_with(|| Some(key.to_owned()));
+    }
+    units
+}
+
+/// What can make an unselected ELF member selected: its global
+/// definitions. Its code and data matter only once it is, and rustc wraps
+/// an rlib's metadata, which every rebuild changes, in an ELF object that
+/// defines nothing.
+fn selection_hash(data: &[u8]) -> Option<u64> {
+    use bald_elf_types::{ELFCLASS64, ELFDATA2MSB, SHN_ABS, SHN_COMMON, SHN_UNDEF, SHT_SYMTAB};
+    let (header, sections) = bald_elf_image_headers::section_table(data).ok()?;
+    let (wide, big) = (
+        header.ident[4] == ELFCLASS64,
+        header.ident[5] == ELFDATA2MSB,
+    );
+    let span = |offset: u64, size: u64| {
+        let start = usize::try_from(offset).ok()?;
+        data.get(start..start.checked_add(usize::try_from(size).ok()?)?)
+    };
+    let word = |bytes: &[u8]| {
+        let bytes: [u8; 4] = bytes.try_into().ok()?;
+        Some(if big {
+            u32::from_be_bytes(bytes)
+        } else {
+            u32::from_le_bytes(bytes)
+        })
+    };
+    let mut summary = Vec::new();
+    for symtab in sections.iter().filter(|s| s.sh_type == SHT_SYMTAB) {
+        let strings = sections.get(usize::try_from(symtab.sh_link).ok()?)?;
+        let strings = span(strings.sh_offset, strings.sh_size)?;
+        let (width, info) = if wide { (24, 4) } else { (16, 12) };
+        let rows = span(symtab.sh_offset, symtab.sh_size)?.chunks_exact(width);
+        for row in rows.skip(usize::try_from(symtab.sh_info).ok()?) {
+            let index = row.get(info + 2..info + 4)?;
+            let index =
+                u16::from(index[usize::from(!big)]) << 8 | u16::from(index[usize::from(big)]);
+            if index == SHN_UNDEF {
+                continue;
+            }
+            let name = strings.get(usize::try_from(word(&row[..4])?).ok()?..)?;
+            summary.extend_from_slice(&name[..name.iter().position(|&b| b == 0)?]);
+            summary.extend([
+                0,
+                row[info],
+                u8::from(index == SHN_COMMON) | u8::from(index == SHN_ABS) << 1,
+            ]);
+        }
+    }
+    Some(probe_hash(&summary))
+}
+
+/// Whether an object names its own FILE local, which the output keeps in
+/// place of a name synthesized from its member name.
+fn names_own_file(data: &[u8]) -> Option<bool> {
+    let (header, sections) = bald_elf_image_headers::section_table(data).ok()?;
+    let wide = header.ident[4] == bald_elf_types::ELFCLASS64;
+    let symtab = sections
+        .iter()
+        .find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
+    let (width, info) = if wide { (24, 4) } else { (16, 12) };
+    let start = usize::try_from(symtab.sh_offset).ok()?;
+    let locals = usize::try_from(symtab.sh_info).ok()?;
+    let table = data.get(start..start.checked_add(locals.checked_mul(width)?)?)?;
+    Some(
+        table
+            .chunks_exact(width)
+            .any(|row| row[info] & 0xf == bald_elf_types::STT_FILE),
+    )
 }
 
 /// Selected members are parsed without a loose-file cache key. Give them

@@ -145,6 +145,8 @@ pub struct PatchFile {
     pub new_patch_check: u32,
     /// Checksums and packed header words to publish with the input transaction.
     pub additional_checks: Vec<(usize, u32)>,
+    /// Same-length cache keys to rewrite: renamed archive members.
+    pub key_renames: Vec<(usize, Box<[u8]>)>,
     /// Metadata proven stable across the parallel object read. Large mapped
     /// commits use it directly instead of re-statting every path serially.
     pub verified_time: Option<bald_input_name::NoteTime>,
@@ -958,6 +960,7 @@ pub fn build_patch_file(
         // `bald_fast_relink_cache`'s `build_patch_file`).
         new_patch_check: 0,
         additional_checks,
+        key_renames: Vec::new(),
         path: c.path.to_owned(),
         input_size: data.len() as u64,
         data,

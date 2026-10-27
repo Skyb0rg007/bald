@@ -271,6 +271,9 @@ fn write_patch_fields(plan: &PatchPlan, write: &mut impl FnMut(usize, &[u8]) -> 
         for (offset, check) in &patch_file.additional_checks {
             valid &= write(*offset, &check.to_le_bytes());
         }
+        for (offset, key) in &patch_file.key_renames {
+            valid &= write(*offset, key);
+        }
         for commit in &patch_file.symsize_commits {
             valid &= write(commit.cache_offset, &commit.size.to_le_bytes());
         }

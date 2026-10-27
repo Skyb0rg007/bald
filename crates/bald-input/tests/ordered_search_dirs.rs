@@ -180,3 +180,78 @@ fn replaced_speculative_scripts_do_not_publish_their_search_directories() {
         assert!(!context.search_dirs().contains(&poison));
     }
 }
+
+#[test]
+fn reversed_own_directory_order_does_not_hide_an_earlier_provider() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let early = root.join("early");
+    let own = root.join("own");
+    for dir in [&early, &own] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(early.join("libchosen.a"), archive()).unwrap();
+    std::fs::write(own.join("libchosen.a"), "decoy = 99;").unwrap();
+    let first = root.join("first.ld");
+    let second = root.join("second.ld");
+    std::fs::write(
+        &first,
+        format!(
+            "SEARCH_DIR({}) SEARCH_DIR({})",
+            early.display(),
+            early.display()
+        ),
+    )
+    .unwrap();
+    for reversed in [false, true] {
+        let order = if reversed {
+            [&own, &early]
+        } else {
+            [&early, &own]
+        };
+        std::fs::write(
+            &second,
+            format!(
+                "SEARCH_DIR({}) SEARCH_DIR({}) INPUT(-lchosen)",
+                order[0].display(),
+                order[1].display()
+            ),
+        )
+        .unwrap();
+        for lld in [false, true] {
+            let storage = LinkStorage::new();
+            let context =
+                InputContext::new(&storage, Default::default(), false, false, None).with_lld(lld);
+            let expanded =
+                expand_inputs_with_stats(&context, &[input(&first), input(&second)], &[], false)
+                    .unwrap();
+            assert!(
+                expanded
+                    .scripts
+                    .iter()
+                    .all(|script| script.assignments.is_empty())
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_and_include_only_lld_scripts_remain_valid_after_directory_prefixes() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let first = root.join("first.ld");
+    let second = root.join("second.ld");
+    std::fs::write(&first, format!("SEARCH_DIR({})", root.display())).unwrap();
+    std::fs::write(root.join("included.ld"), "marker = 7;").unwrap();
+    for text in [
+        String::new(),
+        format!("SEARCH_DIR({}) INPUT()", root.display()),
+        "INCLUDE included.ld".to_owned(),
+    ] {
+        std::fs::write(&second, text).unwrap();
+        let storage = LinkStorage::new();
+        let context =
+            InputContext::new(&storage, Default::default(), false, false, None).with_lld(true);
+        expand_inputs_with_stats(&context, &[input(&first), input(&second)], &[], false).unwrap();
+    }
+}
