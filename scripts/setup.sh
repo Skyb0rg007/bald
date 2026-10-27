@@ -48,17 +48,68 @@ if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
 
 log() { echo "==> $*"; }
 
-# The benchmark workloads (bench-setup.sh) take a large share of the setup
-# time and the test suite uses none of them, so they are built only with
-# BALD_SETUP_BENCH=1. The reference linkers are always built.
+# A cloud environment is snapshotted for later sessions only when setup
+# finishes in roughly five minutes; a slower setup runs again for every new
+# session. So independent steps run concurrently: apt in the foreground, the
+# GNU ld build and the Rust toolchain in the background. The benchmark
+# workloads and reference linkers (mold, wild, ripgrep) take a large share of
+# the time and the test suite uses none of them, so they are fetched and
+# built only with BALD_SETUP_BENCH=1.
 BENCH=${BALD_SETUP_BENCH:-0}
 # Mold and Wild pin their own toolchains (`stable`, an older release); build
 # them with Bald's instead, so setup installs one toolchain and every
 # competitor binary comes from the same pinned compiler.
 REF_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$ROOT/rust-toolchain.toml")
+TEST_PREFIX=${BALD_TEST_PREFIX:-/opt/bald-test}
+GNU_LD="$TEST_PREFIX/binutils-2.44/bin/ld"
 
-# --- reference checkouts --------------------------------------------------
-BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
+JOB_LOGS=$(mktemp -d)
+JOBS=()
+# Run "$@" in the background, its output kept for the report at the end.
+background() {
+    local name=$1
+    shift
+    log "started $name in the background"
+    "$@" >"$JOB_LOGS/$name.log" 2>&1 &
+    JOBS+=("$!:$name")
+}
+
+# --- Rust toolchain, cross targets and benchmark linkers --------------------
+# `rustup target add` from the checkout installs the pinned toolchain too.
+# aarch64 lets the crates be built for aarch64 and run under qemu, which is
+# how the ARMv8-crypto SHA-256 path in bald-sha256 is validated without ARM
+# hardware:
+#   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+#   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu" \
+#   QEMU_CPU=max \
+#   cargo test -p bald-sha256 --target aarch64-unknown-linux-gnu
+# QEMU_CPU=max makes the emulated CPU advertise `sha2` so the crypto path (not
+# the scalar fallback) is exercised. The cross-linkers and qemu-user-static
+# come from apt because the ELF runtime tests depend on them too.
+# x86_64-pc-windows-msvc is for `cargo check --target x86_64-pc-windows-msvc
+# --workspace`, which catches Unix-only APIs before they break Windows builds.
+# The benchmark linkers build after the targets, in the same job, so two
+# rustup processes never install the toolchain at once.
+rust_job() {
+    for target in aarch64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+        (cd "$ROOT" && rustup target add "$target" >/dev/null 2>&1) \
+            && log "rust target $target ready" \
+            || log "could not add rust target $target"
+    done
+    [ "$BENCH" != 0 ] || return 0
+    BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
+    # Competitive benchmarks use these plain builds
+    # (scripts/build-reference-linker.sh); there is no PGO on either side.
+    log "building mold (Rust $REF_TOOLCHAIN, locked)"
+    (cd "$REF/mold" && rustup run "$REF_TOOLCHAIN" cargo build --release --locked --bin mold)
+    "$REF/mold/target/release/mold" --version
+    log "building wild (Rust $REF_TOOLCHAIN, locked)"
+    (cd "$REF/wild" && rustup run "$REF_TOOLCHAIN" cargo build --release --locked --bin wild)
+    "$REF/wild/target/release/wild" --version | head -1
+}
+if command -v rustup >/dev/null 2>&1; then
+    background rust rust_job
+fi
 
 # --- apt packages ---------------------------------------------------------
 # Everything the test suite and benchmarks need beyond the base image:
@@ -84,9 +135,10 @@ BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
 #                    deterministic judge on noisy containers
 #   strace           records the actual files opened by untimed provenance links
 #   libzstd-dev      the static zstd LLVM's libraries need in the W6/W8 link
-#   bison flex texinfo  build GNU ld 2.44 below
-APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev mingw-w64 musl-tools valgrind strace
-          bison flex texinfo
+#   libclang-rt-18-dev  clang's profiling runtime, for the PGO profile tests
+#   flex             GNU ld 2.44's configure needs it (installed first, below)
+APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev libclang-rt-18-dev mingw-w64 musl-tools valgrind strace
+          flex
           pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev
           g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static)
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
@@ -104,9 +156,20 @@ MISSING_APT=()
 for pkg in "${APT_PKGS[@]}"; do
     dpkg -s "$pkg" >/dev/null 2>&1 || MISSING_APT+=("$pkg")
 done
+[ "${#MISSING_APT[@]}" -eq 0 ] && [ -z "$WINE32" ] || $SUDO apt-get update -qq
+
+# --- reference GNU ld 2.44 -----------------------------------------------
+# The script-layout suites compare against GNU ld 2.44 (system_ld() in
+# bald-test-support-elf); Ubuntu 24.04's ld is 2.42 and lays sections out
+# differently, so those tests fail against it. Build 2.44 the way
+# provision-test-env.sh does, alongside the rest of the apt installs: the
+# base image's compiler, make and curl, plus flex, are all it needs. Cargo is
+# pointed at it once every job has finished.
+dpkg -s flex >/dev/null 2>&1 || $SUDO apt-get install -y -qq flex
+background gnu-ld $SUDO "$ROOT/scripts/build-gnu-ld.sh" "$TEST_PREFIX"
+
 if [ "${#MISSING_APT[@]}" -gt 0 ] || [ -n "$WINE32" ]; then
     log "installing apt packages: ${MISSING_APT[*]} $WINE32"
-    $SUDO apt-get update -qq
     # wine64 may be unavailable on some releases; fall back to plain wine.
     $SUDO apt-get install -y "${MISSING_APT[@]}" \
         || { MISSING_APT=("${MISSING_APT[@]/wine64/wine}"); \
@@ -126,14 +189,24 @@ for tool in aarch64-linux-gnu-g++ riscv64-linux-gnu-g++ \
         && "$tool" --version | head -1 || log "$tool not found"
 done
 
-# --- reference GNU ld 2.44 -----------------------------------------------
-# The script-layout suites compare against GNU ld 2.44 (system_ld() in
-# bald-test-support-elf); Ubuntu 24.04's ld is 2.42 and lays sections out
-# differently, so those tests fail against it. Build 2.44 the way
-# provision-test-env.sh does, and point cargo at it through
-# BALD_REFERENCE_GNU_LD in the user's cargo config: setup runs once, outside
-# the sessions' shells, so an exported variable would not reach them.
-GNU_LD=$($SUDO "$ROOT/scripts/build-gnu-ld.sh" "${BALD_TEST_PREFIX:-/opt/bald-test}")
+# --- background jobs -------------------------------------------------------
+failed=
+for job in "${JOBS[@]}"; do
+    name=${job#*:}
+    if wait "${job%%:*}"; then
+        log "$name finished"
+    else
+        log "$name FAILED"
+        failed=1
+    fi
+    sed "s/^/[$name] /" "$JOB_LOGS/$name.log"
+done
+rm -rf "$JOB_LOGS"
+[ -z "$failed" ] || exit 1
+
+# --- point cargo at GNU ld 2.44 ---------------------------------------------
+# Through BALD_REFERENCE_GNU_LD in the user's cargo config: setup runs once,
+# outside the sessions' shells, so an exported variable would not reach them.
 "$GNU_LD" --version | head -1
 CARGO_CONFIG="${CARGO_HOME:-$HOME/.cargo}/config.toml"
 mkdir -p "$(dirname "$CARGO_CONFIG")"
@@ -147,26 +220,6 @@ else
 fi
 log "BALD_REFERENCE_GNU_LD=$GNU_LD (set in $CARGO_CONFIG)"
 
-# --- Rust aarch64 cross target --------------------------------------------
-# Lets the crates be built for aarch64 and run under qemu, which is how the
-# ARMv8-crypto SHA-256 path in bald-sha256 is validated without ARM hardware:
-#   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
-#   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu" \
-#   QEMU_CPU=max \
-#   cargo test -p bald-sha256 --target aarch64-unknown-linux-gnu
-# QEMU_CPU=max makes the emulated CPU advertise `sha2` so the crypto path (not
-# the scalar fallback) is exercised. The cross-linkers and qemu-user-static are
-# installed above because the ELF runtime tests depend on them too.
-# x86_64-pc-windows-msvc is for `cargo check --target x86_64-pc-windows-msvc
-# --workspace`, which catches Unix-only APIs before they break Windows builds.
-if command -v rustup >/dev/null 2>&1; then
-    for target in aarch64-unknown-linux-gnu x86_64-pc-windows-msvc; do
-        (cd "$ROOT" && rustup target add "$target" >/dev/null 2>&1) \
-            && log "rust target $target ready" \
-            || log "could not add rust target $target"
-    done
-fi
-
 # --- native LTO helper ----------------------------------------------------
 # Cargo does not build libbald-lto. The LTO tests build it on first use
 # (bald-test-support-lto runs bald-lto-build with llvm-config,
@@ -177,19 +230,6 @@ if command -v llvm-config >/dev/null 2>&1 || command -v llvm-config-18 >/dev/nul
 else
     log "llvm-config not found; native LTO tests will skip"
 fi
-
-# --- build mold (cargo, release) ------------------------------------------
-log "building mold (Rust $REF_TOOLCHAIN, locked; benchmarks use this plain build)"
-(cd "$REF/mold" && rustup run "$REF_TOOLCHAIN" cargo build --release --locked --bin mold)
-"$REF/mold/target/release/mold" --version
-
-# --- build wild (cargo, release) ------------------------------------------
-# Competitive benchmarks use this same plain build
-# (scripts/build-reference-linker.sh); there is no PGO on either side.
-log "building wild (Rust $REF_TOOLCHAIN, locked; benchmarks use this plain build)"
-( cd "$REF/wild" && rustup run "$REF_TOOLCHAIN" \
-    cargo build --release --locked --bin wild )
-"$REF/wild/target/release/wild" --version | head -1
 
 # --- reference LLD ---------------------------------------------------------
 # Tests compare against the pinned Rust toolchain's rust-lld in every flavor
