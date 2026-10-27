@@ -213,7 +213,7 @@ def performance(directory):
     directory.mkdir(parents=True, exist_ok=True)
     obj = assemble(directory, [f'_ZN5bench8func{i:04}Ev' for i in range(4096)])
     script = directory / 'matching.map'
-    script.write_text('V { global: extern "C++" { "bench::func*"; }; local: *; };')
+    script.write_text('V { global: extern "C++" { bench::func*; }; local: *; };')
     (directory / 'commands.json').write_text(json.dumps({
         'modes': ['ld', 'ld.lld'], 'flags': ['-shared', '--build-id=none', '--version-script', str(script), str(obj), '-o', str(directory / 'out.so')],
         'expected_exports': 4096}, indent=2) + '\n')
