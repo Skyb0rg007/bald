@@ -245,6 +245,10 @@ pub fn merge(
             .find(|file| has_code(file))
             .is_some_and(|file| file.elf32),
     );
+    // ld.lld writes only the x86 feature word.
+    if lld && x86 {
+        props.retain(|property| property.kind == GNU_PROPERTY_X86_FEATURE_1_AND);
+    }
     props.sort_unstable(); // the gABI requires ascending pr_type order
     Ok(props)
 }
@@ -259,6 +263,12 @@ pub struct Target {
     pub aarch64: bool,
     /// ld.lld rather than GNU ld.
     pub lld: bool,
+}
+
+impl Target {
+    pub fn new(x86: bool, aarch64: bool, lld: bool) -> Self {
+        Self { x86, aarch64, lld }
+    }
 }
 
 /// The AND, OR_AND and OR properties merged so far: (value, distinct-file
