@@ -184,7 +184,6 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     } else {
         arch
     };
-    validate_target_options(args, arch, diagnostics)?;
     // -EB/-EL name a byte order; the inputs name the target, which has one.
     if let Some(big) = args.elf.optimization.big_endian
         && big != arch.big_endian()
@@ -248,6 +247,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }
         _ => {}
     }
+    validate_target_options(args, arch, diagnostics)?;
     // lld's -z rel and -z rela choose the dynamic relocation format; bald
     // writes the target's own (REL on i386 and ARM, RELA elsewhere), so a
     // request for the other is refused rather than ignored. ld.bfd ignores
