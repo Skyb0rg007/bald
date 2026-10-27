@@ -256,9 +256,9 @@ fn pe_rvas_ignore_image_base_while_absolute_addresses_and_loader_records_change(
                 "entry.o",
             ];
             let log = link(dir, &args, false);
-            if i > 0 {
-                assert!(relocated(&log) > 0, "{triple}: {log}");
-            }
+            // PE applies fields directly; RVAs, addresses and loader records
+            // must still match a fresh link at every base.
+            assert_eq!(relocated(&log), 0, "{triple}: {log}");
             fresh_equal(dir, &args);
         }
     }

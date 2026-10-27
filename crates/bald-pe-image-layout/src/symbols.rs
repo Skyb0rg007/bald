@@ -56,9 +56,7 @@ pub fn resolve<'a>(
     let pending: Vec<_> = objects
         .par_iter()
         .enumerate()
-        .map(|(index, object)| {
-            bald_pe_symbol_events::events(options.replan.as_deref(), index, object, prepared)
-        })
+        .map(|(index, object)| bald_pe_symbol_events::events(index, object, prepared))
         .collect();
     let groups: Vec<Vec<_>> = pending
         .par_iter()

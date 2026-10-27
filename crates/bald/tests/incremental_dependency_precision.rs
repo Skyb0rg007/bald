@@ -118,7 +118,9 @@ fn chroot_rename_checks_the_actual_input_kind() {
     }
 }
 #[test]
-fn pe_neighbor_edits_reuse_only_the_actual_field() {
+/// PE applies relocation fields directly; neighbouring edits must still
+/// match a fresh link.
+fn pe_neighbor_edits_rewrite_only_the_actual_field() {
     for triple in [
         "x86_64-pc-windows-msvc",
         "i686-pc-windows-msvc",
@@ -138,7 +140,7 @@ fn pe_neighbor_edits_reuse_only_the_actual_field() {
             "/nodefaultlib",
             "entry.o",
         ];
-        for (i, value) in [7, 9, 11].into_iter().enumerate() {
+        for value in [7, 9, 11] {
             let ret = "ret";
             compile(
                 dir,
@@ -149,9 +151,7 @@ fn pe_neighbor_edits_reuse_only_the_actual_field() {
                 ),
             );
             let log = link(dir, &args, false);
-            if i > 0 {
-                assert!(relocated(&log) > 0, "{triple}: {log}");
-            }
+            assert_eq!(relocated(&log), 0, "{triple}: {log}");
             fresh_equal(dir, &args);
         }
     }
@@ -394,7 +394,10 @@ fn chroot_reuses_native_foreign_formats() {
 }
 
 #[test]
-fn pe_archive_body_growth_retains_selection_and_materializes_current_members() {
+/// PE extraction runs afresh on every full link (proving a retained
+/// selection parsed every archive member); body growth must still
+/// materialize the current members.
+fn pe_archive_body_growth_reselects_and_materializes_current_members() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
@@ -447,18 +450,15 @@ fn pe_archive_body_growth_retains_selection_and_materializes_current_members() {
                 .args(["rcs", "lib.a", "first.o", "second.o", "third.o"]),
         );
         let log = link(dir, &args, false);
-        if i == 1 || i == 2 {
-            assert!(log.contains("pe-archive-reuse:"), "{log}");
-        }
-        if i == 3 {
-            assert!(!log.contains("pe-archive-reuse:"), "{log}");
-        }
+        assert!(!log.contains("pe-archive-reuse:"), "{log}");
         fresh_equal(dir, &args);
     }
 }
 
 #[test]
-fn macho_unrelated_local_geometry_keeps_call_transformations() {
+/// Mach-O applies relocations directly; unrelated local geometry must
+/// still leave calls matching a fresh link.
+fn macho_unrelated_local_geometry_keeps_calls_current() {
     for (triple, arch, instruction) in [
         ("x86_64-apple-macos11", "x86_64", "callq _target"),
         ("aarch64-apple-macos11", "arm64", "bl _target"),
@@ -492,7 +492,7 @@ fn macho_unrelated_local_geometry_keeps_call_transformations() {
             "target.o",
             "edit.o",
         ];
-        for (i, size) in [8, 16, 32].into_iter().enumerate() {
+        for size in [8, 16, 32] {
             compile(
                 dir,
                 triple,
@@ -502,9 +502,7 @@ fn macho_unrelated_local_geometry_keeps_call_transformations() {
                 ),
             );
             let log = link(dir, &args, false);
-            if i > 0 {
-                assert!(relocated(&log) > 0, "{triple}: {log}");
-            }
+            assert_eq!(relocated(&log), 0, "{triple}: {log}");
             fresh_equal(dir, &args);
         }
     }

@@ -1,4 +1,4 @@
-//! Reuse must follow the dependencies of a phase or relocation form.
+//! Relinks must follow the dependencies of a phase or relocation form.
 use bald_test_support_incremental::{compile, fixture, fresh_equal, link, relocated};
 
 fn moved_site(arm: bool, kind: &str) {
@@ -95,14 +95,9 @@ fn moved_site(arm: bool, kind: &str) {
             );
         }
         let log = link(dir, &args, false);
-        if matches!(kind, "branch" | "page") && step > 0 {
-            assert_eq!(relocated(&log), 0, "step={step}: {log}");
-        } else if step == 1 || step == 3 {
-            assert_eq!(relocated(&log), 1, "step={step}: {log}");
-        }
-        if step == 2 {
-            assert_eq!(relocated(&log), 0, "{log}");
-        }
+        // Mach-O applies relocations directly: nothing is replayed, and every
+        // moved site must still match a fresh link.
+        assert_eq!(relocated(&log), 0, "step={step}: {log}");
         fresh_equal(dir, &args);
     }
 }

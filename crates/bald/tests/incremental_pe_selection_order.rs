@@ -227,8 +227,10 @@ fn new_codegen_units_keep_native_patching_with_archive_dependency_tracking() {
                         let bytes = std::fs::read(t.path("warm.cache.pe-incr")).unwrap();
                         let state = State::decode(&bytes).unwrap();
                         if step > 0 {
+                            // An unselected thin member is not an input: editing
+                            // it alone leaves a null link, as fresh links agree.
                             assert!(
-                                log.contains("patch-link:"),
+                                log.contains("patch-link:") || log.contains("null-link:"),
                                 "thin={thin} auto={auto} pdb={pdb} birth={birth_member} step={step}: {log}"
                             );
                             assert_eq!(generation, Some(state.generation));

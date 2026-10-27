@@ -3883,7 +3883,7 @@ fn import_entry(t: &P) -> PathBuf {
 }
 
 #[test]
-fn edits_to_unselected_native_thin_members_keep_the_patch_path() {
+fn edits_to_unselected_native_thin_members_keep_the_fast_path() {
     if !tools() || !has("llvm-ar") {
         return;
     }
@@ -3907,7 +3907,12 @@ fn edits_to_unselected_native_thin_members_keep_the_patch_path() {
     assert!(null(&link_nopdb(&t, &inputs)));
     let before = read(&t, "app.exe");
     t.cc("unused.c", "int unused(void){ return 9; }");
-    assert_patched(&link_nopdb(&t, &inputs), "unselected native thin member");
+    // Extraction reads only the members the archive index selects, so an
+    // unselected thin member is not an input and its edit relinks as null.
+    assert!(
+        null(&link_nopdb(&t, &inputs)),
+        "unselected native thin member"
+    );
     assert_eq!(before, read(&t, "app.exe"));
     assert!(null(&link_nopdb(&t, &inputs)));
 }

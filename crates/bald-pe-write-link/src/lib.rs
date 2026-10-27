@@ -286,7 +286,6 @@ fn link_output<'a>(
         &mut file,
         objects,
         bald_pe_incr_refs::RelocationOptions {
-            reuse: opts.replan.as_deref(),
             machine: opts.machine,
             mingw: !opts.stdcall.msvc || opts.stdcall.mingw,
             gnu: opts.gnu_ld,

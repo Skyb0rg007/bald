@@ -24,7 +24,6 @@ fn mixed_references_preserve_private_code_data_and_external_obligations() {
                 let roles = roles(depth, mode);
                 let targets = InteriorTargets::new(2);
                 let options = RelocationOptions {
-                    reuse: None,
                     machine,
                     mingw: false,
                     gnu: false,
@@ -84,7 +83,6 @@ fn each_section_proof_classifies_its_own_role() {
     let roles = roles(4, "unshared");
     let targets = InteriorTargets::new(1);
     let options = RelocationOptions {
-        reuse: None,
         machine: IMAGE_FILE_MACHINE_AMD64,
         mingw: false,
         gnu: false,

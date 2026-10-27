@@ -1,4 +1,4 @@
-//! Reuse must follow the dependencies of a phase or relocation form.
+//! Relinks must follow the dependencies of a phase or relocation form.
 use bald_test_support_incremental::{compile, fixture, fresh_equal, link, relocated};
 
 fn pe_translation(triple: &str, arm: bool) {
@@ -40,12 +40,8 @@ fn pe_translation(triple: &str, arm: bool) {
             false,
         );
         let log = link(dir, &args, false);
-        if step == 1 || step == 3 {
-            assert_eq!(relocated(&log), 1, "step={step}: {log}");
-        }
-        if step == 2 {
-            assert_eq!(relocated(&log), 0, "{log}");
-        }
+        // PE and Mach-O apply relocations directly: nothing is replayed.
+        assert_eq!(relocated(&log), 0, "step={step}: {log}");
         fresh_equal(dir, &args);
     }
 }
@@ -116,12 +112,8 @@ fn macho_symbols(arm: bool) {
             false,
         );
         let log = link(dir, &args, false);
-        if step > 0 && step != 3 {
-            assert_eq!(relocated(&log), 1, "step={step}: {log}");
-        }
-        if step == 3 {
-            assert_eq!(relocated(&log), 0, "{log}");
-        }
+        // PE and Mach-O apply relocations directly: nothing is replayed.
+        assert_eq!(relocated(&log), 0, "step={step}: {log}");
         fresh_equal(dir, &args);
     }
 }
@@ -406,12 +398,8 @@ fn macho_input_address(arm: bool) {
             false,
         );
         let log = link(dir, &args, false);
-        if step == 1 || step == 3 {
-            assert_eq!(relocated(&log), 1, "step={step}: {log}");
-        }
-        if step == 2 {
-            assert_eq!(relocated(&log), 0, "{log}");
-        }
+        // PE and Mach-O apply relocations directly: nothing is replayed.
+        assert_eq!(relocated(&log), 0, "step={step}: {log}");
         fresh_equal(dir, &args);
     }
 }

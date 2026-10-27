@@ -16,7 +16,6 @@ use bald_macho_unwind::Fde;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct RelocateInput<'a> {
-    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub output: &'a mut [u8],
     pub sections: &'a [OutSec],
     pub placements: &'a MachoPlacements,
@@ -39,7 +38,6 @@ pub struct RelocateInput<'a> {
 
 pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
     let RelocateInput {
-        reuse,
         output,
         sections,
         placements,
@@ -102,8 +100,8 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
             demangle,
             thunks,
         };
-        // Validate shared descriptors once, before any reuse or parallel
-        // relocation work. Slotless operands validate their own definition.
+        // Validate shared descriptors once, before any parallel relocation
+        // work. Slotless operands validate their own definition.
         for name in imports.tlv.keys() {
             if let Some(&definition) = globals.get(name) {
                 anyhow::ensure!(
@@ -126,62 +124,22 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                 let destination =
                     sections[placement.out_sec.index()].offset as usize + placement.offset as usize;
                 let range = destination..destination + bytes.len();
-                let mut ranges = vec![range.clone()];
-                if reuse.is_some() {
-                    ranges.extend(thunks.output_ranges(
-                        AtomId::new(object_index, section_index),
-                        object.sections[section_index.index()].relocs.len(),
-                        sections,
-                    ));
-                }
-                let proof = reuse.and_then(|_| {
-                    bald_macho_replan_key::proof(
-                        &context,
-                        arch,
-                        object_index,
-                        section_index,
-                        placement,
-                    )
-                });
-                let key = reuse
-                    .zip(proof.as_ref())
-                    .and_then(|(reuse, proof)| proof.key(reuse, &context));
-                if let Some((reuse, key)) = reuse.zip(key)
-                    && reuse.reuse_ranges(key, output, &ranges)
-                {
-                    return Ok(());
-                }
-                let tracked = reuse.map(|_| context.sections.tracking());
-                let current_context = bald_macho_reloc::RelocContext {
-                    sections: tracked.as_ref().unwrap_or(context.sections),
-                    ..context
-                };
-                output[range.clone()].copy_from_slice(bytes);
+                // Applying an atom's relocations costs less than proving and
+                // replaying a retained result: retention made a cached full
+                // link of Rust's std 5x slower than linking without the cache.
+                output[range].copy_from_slice(bytes);
                 match arch {
-                    Arch::Arm64 => apply_relocs_arm64(
-                        output,
-                        &current_context,
-                        object_index,
-                        section_index,
-                        placement,
-                    ),
+                    Arch::Arm64 => {
+                        apply_relocs_arm64(output, &context, object_index, section_index, placement)
+                    }
                     Arch::X86_64 => apply_relocs_x86_64(
                         output,
-                        &current_context,
+                        &context,
                         object_index,
                         section_index,
                         placement,
                     ),
                 }?;
-                if let Some((reuse, proof)) = reuse.zip(proof.as_ref()) {
-                    proof.record(
-                        reuse,
-                        &context,
-                        &current_context.sections.queries(),
-                        output,
-                        &ranges,
-                    );
-                }
                 Ok(())
             },
         )?;

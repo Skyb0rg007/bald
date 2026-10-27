@@ -9,7 +9,6 @@ edition.workspace = true
 
 [dependencies]
 bald-code-addresses = { path = "../bald-code-addresses" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-cache-codec = { path = "../bald-cache-codec" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-comdat = { path = "../bald-pe-comdat" }

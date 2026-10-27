@@ -19,7 +19,6 @@ use bald_coff_types::{
 /// Optional proofs collected by the full image's existing relocation pass.
 #[derive(Clone, Copy)]
 pub struct RelocationOptions<'a> {
-    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub machine: u16,
     pub mingw: bool,
     /// GNU ld's personality (not lld-link's or ld.lld's MinGW driver's),

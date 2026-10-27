@@ -1,4 +1,4 @@
-//! Reuse must follow the dependencies of a phase or relocation form.
+//! Relinks must follow the dependencies of a phase or relocation form.
 use bald_test_support_incremental::{compile, fixture, fresh_equal, link, relocated};
 
 fn absolute_fields(triple: &str, relative: bool) {
@@ -40,12 +40,9 @@ fn absolute_fields(triple: &str, relative: bool) {
             "target.o",
         ];
         let log = link(dir, &args, false);
-        if step == 1 || step == 3 {
-            assert_eq!(relocated(&log), 1, "step={step}: {log}");
-        }
-        if step == 2 {
-            assert_eq!(relocated(&log), 0, "{log}");
-        }
+        // PE applies relocation fields directly: nothing is replayed, and the
+        // relinked image must still follow each effective address.
+        assert_eq!(relocated(&log), 0, "step={step}: {log}");
         fresh_equal(dir, &args);
     }
 }
