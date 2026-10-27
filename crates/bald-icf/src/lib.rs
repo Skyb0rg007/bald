@@ -202,6 +202,7 @@ pub fn compute(
 /// so mixing the script's output name into it keeps each output's sections
 /// apart. Sections the script leaves to orphan placement share key zero.
 /// Applied after reuse records, so cached candidates stay script-neutral.
+/// Only candidates sharing a seed can fold, so only they are placed.
 fn separate_outputs(
     files: &[FileRef],
     script: &bald_script_sections::Sections,
@@ -209,11 +210,19 @@ fn separate_outputs(
     candidates: &mut [Option<Cand>],
 ) {
     use bald_script_sections::Place;
+    let mut seeds = rustc_hash::FxHashMap::<u64, bool>::default();
+    seeds.reserve(candidates.len());
+    for candidate in candidates.iter().flatten() {
+        seeds
+            .entry(candidate.seed)
+            .and_modify(|shared| *shared = true)
+            .or_insert(false);
+    }
     candidates
         .par_iter_mut()
         .zip(order)
         .for_each(|(candidate, &section)| {
-            let Some(candidate) = candidate else {
+            let Some(candidate) = candidate.as_mut().filter(|c| seeds[&c.seed]) else {
                 return;
             };
             let file = &files[section.file().index()];
