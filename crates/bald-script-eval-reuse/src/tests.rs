@@ -566,3 +566,47 @@ fn dot_offset_phase_invalidates_reuse_at_the_same_value_and_owner() {
     env.0.set(false);
     assert!(!validate(&record, &env));
 }
+
+fn probe_trace(probe: &bald_script_env_methods::probe::Distinct) -> Trace<'_> {
+    Trace {
+        env: probe,
+        reads: RefCell::default(),
+        effects: RefCell::default(),
+        reusable: Cell::new(true),
+    }
+}
+
+#[test]
+fn every_env_query_is_forwarded_recorded_once_and_replayed() {
+    let probe = bald_script_env_methods::probe::Distinct::default();
+    for query in Query::ALL {
+        let trace = probe_trace(&probe);
+        assert!(probe.forwards(&trace, query), "{query:?} is not forwarded");
+        let reads = trace.reads.into_inner();
+        assert_eq!(reads.len(), 1, "{query:?} must record exactly its own read");
+        assert_eq!(reads[0].method, query.id(), "{query:?}");
+        assert_eq!(matches(&reads[0], &probe), Some(true), "{query:?}");
+    }
+}
+
+#[test]
+fn every_env_hook_has_an_explicit_trace_decision() {
+    use bald_script_env_methods::Hook;
+    let probe = bald_script_env_methods::probe::Distinct::default();
+    for hook in Hook::ALL {
+        let trace = probe_trace(&probe);
+        let forwarded = probe.forwards_hook(&trace, hook);
+        match hook {
+            // The trace's caller owns the transaction around recorded effects.
+            Hook::EffectCheckpoint => assert!(!forwarded),
+            Hook::NoteRelroEnd | Hook::NoteDataSegment => {
+                assert!(forwarded, "{hook:?}");
+                assert_eq!(trace.effects.borrow().len(), 1, "{hook:?} is recorded");
+            }
+            Hook::NoteAssert => {
+                assert!(forwarded);
+                assert!(!trace.reusable.get(), "assertions are not reusable");
+            }
+        }
+    }
+}

@@ -20,8 +20,10 @@ bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-script-memory = { path = "../bald-script-memory" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-script-expr = { path = "../bald-script-expr" }
+bald-script-relro-types = { path = "../bald-script-relro-types" }
 
 [dev-dependencies]
+bald-script-env-methods = { path = "../bald-script-env-methods", features = ["probe"] }
 bald-script-operators = { path = "../bald-script-operators" }
 bald-script-decls = { path = "../bald-script-decls" }
 

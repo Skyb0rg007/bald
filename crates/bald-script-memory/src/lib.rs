@@ -217,6 +217,11 @@ impl Env for MemoryEnv<'_> {
     fn common_page_size(&self) -> u64 {
         self.constants.common_page_size()
     }
+    /// Command-line segment bases exist before MEMORY is evaluated, as
+    /// they do for the layout environment that later reads the same field.
+    fn segment_start(&self, name: &str) -> Option<u64> {
+        self.sections.overrides().segment(name)
+    }
 }
 /// Each field is memoized independently: LENGTH may depend on its own ORIGIN.
 /// No dependency tables are built on links without MEMORY.

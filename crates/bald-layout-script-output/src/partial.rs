@@ -6,8 +6,8 @@ use bald_script_expr::{Env, Expr, SectionRef, SymbolOrigin};
 pub(super) fn eval(expr: &Expr, env: &LayoutEnv<'_>) -> bald_error::Result<u64> {
     bald_script_expr::eval(expr, &Partial(env))
 }
-struct Partial<'a, 'env>(&'a LayoutEnv<'env>);
-impl Env for Partial<'_, '_> {
+struct Partial<'a>(&'a dyn Env);
+impl Env for Partial<'_> {
     fn lld(&self) -> bool {
         true
     }
@@ -86,6 +86,9 @@ impl Env for Partial<'_, '_> {
     fn relro_enabled(&self) -> bool {
         self.0.relro_enabled()
     }
+    fn relro_adjustment(&self) -> Option<bald_script_relro_types::RelroAdjustment> {
+        self.0.relro_adjustment()
+    }
     fn note_assert(&self, message: &[u8]) -> bool {
         self.0.note_assert(message)
     }
@@ -109,5 +112,60 @@ impl Env for Partial<'_, '_> {
     }
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
         self.0.effect_checkpoint()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bald_script_env_methods::probe::Distinct;
+    use bald_script_env_methods::{Hook, Query};
+
+    #[test]
+    fn every_env_member_has_an_explicit_partial_decision() {
+        let probe = Distinct::default();
+        let partial = Partial(&probe);
+        for query in Query::ALL {
+            let forward = match query {
+                // Partial-link byte expressions: LLD dialect, section VAs zero,
+                // section-relative symbols become offsets: deliberate overrides.
+                Query::Lld
+                | Query::Symbol
+                | Query::Section
+                | Query::SectionRef
+                | Query::SectionLma => false,
+                Query::Dot
+                | Query::SymbolSection
+                | Query::SaneExpr
+                | Query::Defined
+                | Query::SectionIdentity
+                | Query::SectionExists
+                | Query::Region
+                | Query::DataSegmentPageSize
+                | Query::RelroAdjustment
+                | Query::Defers
+                | Query::HeadersSize
+                | Query::MaxPageSize
+                | Query::CommonPageSize
+                | Query::SegmentStart
+                | Query::SectionAlign
+                | Query::RelroEnabled
+                | Query::DotSection
+                | Query::RegionOrigin
+                | Query::RegionLength
+                | Query::SymbolFromDot
+                | Query::SymbolProvenance
+                | Query::DotProvenance => true,
+            };
+            assert!(!forward || probe.forwards(&partial, query), "{query:?}");
+        }
+        for hook in Hook::ALL {
+            match hook {
+                Hook::EffectCheckpoint
+                | Hook::NoteRelroEnd
+                | Hook::NoteDataSegment
+                | Hook::NoteAssert => assert!(probe.forwards_hook(&partial, hook), "{hook:?}"),
+            }
+        }
     }
 }
