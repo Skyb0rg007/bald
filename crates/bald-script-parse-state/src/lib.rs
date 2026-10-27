@@ -1,4 +1,4 @@
-use bald_script_name_lex as gnu_name;
+use bald_script_name_lex::{self as gnu_name, EXPRESSION, SCRIPT, WILD};
 use rustc_hash::FxHashMap;
 
 use bald_script_decls::{Insert, MemoryRegion, PhdrDecl};
@@ -647,19 +647,17 @@ impl<'a> Parser<'a> {
         Ok(Some(self.src[start..end].into()))
     }
 
-    /// The section or region name `SIZEOF(...)` and its kin take. GNU ld
-    /// reads it as a script-mode name, so `-`, `+`, `,` and `:` belong to
-    /// it: `SIZEOF(.note.gnu.build-id)`.
+    /// GNU query names retain `-`, `+`, `,` and `:` (e.g. `.note.gnu.build-id`).
     pub fn section_name(&mut self) -> Result<String> {
         self.section_bytes().and_then(|name| {
             String::from_utf8(name.into_bytes())
                 .map_err(|_| "non-UTF-8 symbol or string in linker script".into())
         })
     }
-
+    #[inline]
     pub fn section_bytes(&mut self) -> Result<bald_script_name::Name> {
         if !self.st.lld {
-            return self.gnu_name_bytes(false, false, gnu_name::AfterName::Script);
+            return self.gnu_name_bytes::<false, false, SCRIPT>();
         }
         self.script_name_bytes()
     }
@@ -670,18 +668,17 @@ impl<'a> Parser<'a> {
     pub fn word_bytes(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(pattern_char, "a name").map(Into::into)
     }
-    fn gnu_name_bytes(
+    #[inline]
+    fn gnu_name_bytes<const QUOTED: bool, const INCLUDE: bool, const AFTER: u8>(
         &mut self,
-        quoted_only: bool,
-        include: bool,
-        after: gnu_name::AfterName,
     ) -> Result<bald_script_name::Name> {
-        self.skip_gnu_name_noise(gnu_name::AfterName::Script);
-        let name = if self.peek() == Some(b'"') {
+        self.skip_gnu_name_noise::<SCRIPT>();
+        let first = self.src.get(self.pos).copied();
+        let name = if first == Some(b'"') {
             self.quoted_bytes()?.into()
         } else {
-            if quoted_only || !self.peek().is_some_and(gnu_name::first) {
-                return Err("expected a GNU script name".into());
+            if QUOTED || !first.is_some_and(gnu_name::first) {
+                return Err(gnu_error("expected a GNU script name"));
             }
             let start = self.pos;
             while self
@@ -693,45 +690,53 @@ impl<'a> Parser<'a> {
             }
             let token = &self.src[start..self.pos];
             if gnu_name::operator_or_number(token)
-                || (gnu_name::keyword(token) && !(include && token == b"INCLUDE"))
+                || (gnu_name::keyword(token) && !(INCLUDE && token == b"INCLUDE"))
             {
-                return Err("expected a GNU script name, not an operator or number".into());
+                return Err(gnu_error(
+                    "expected a GNU script name, not an operator or number",
+                ));
             }
             token.into()
         };
-        self.skip_gnu_name_noise(after);
+        self.skip_gnu_name_noise::<AFTER>();
         Ok(name)
     }
-    fn skip_gnu_name_noise(&mut self, after: gnu_name::AfterName) {
+    #[inline]
+    fn skip_gnu_name_noise<const AFTER: u8>(&mut self) {
+        self.skip_ws();
+        if gnu_name::invalid_in::<AFTER>(&self.src[self.pos..]) {
+            self.skip_gnu_name_noise_slow::<AFTER>();
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn skip_gnu_name_noise_slow<const AFTER: u8>(&mut self) {
         loop {
+            self.st.invalid_script_token = true;
+            let warning = gnu_name::ignored_warning(self.src[self.pos]);
+            self.st.lex_warnings.push(warning);
+            self.pos += 1;
             self.skip_ws();
-            if !gnu_name::invalid(&self.src[self.pos..], after) {
+            if !gnu_name::invalid_in::<AFTER>(&self.src[self.pos..]) {
                 break;
             }
-            let byte = self.src[self.pos];
-            self.st.invalid_script_token = true;
-            self.st.lex_warnings.push(if byte.is_ascii_graphic() {
-                format!(
-                    "ignoring invalid character `{}` in script",
-                    char::from(byte)
-                )
-            } else {
-                format!("ignoring invalid character `\\{byte:03o}` in script")
-            });
-            self.pos += 1;
         }
     }
+    #[inline]
     pub fn script_name_is_quoted(&mut self) -> bool {
-        if !self.st.lld {
-            self.skip_gnu_name_noise(gnu_name::AfterName::Script);
+        if self.st.lld {
+            self.skip_ws();
+        } else {
+            self.skip_gnu_name_noise::<SCRIPT>();
         }
-        self.peek() == Some(b'"')
+        self.src.get(self.pos) == Some(&b'"')
     }
+    #[inline]
     pub fn region_alias_name(&mut self) -> Result<bald_script_name::Name> {
         if self.st.lld {
             self.script_name_bytes()
         } else {
-            self.gnu_name_bytes(true, false, gnu_name::AfterName::Script)
+            self.gnu_name_bytes::<true, false, SCRIPT>()
         }
     }
     /// Borrow the command probe; the committed AST name is read once afterward.
@@ -773,31 +778,35 @@ impl<'a> Parser<'a> {
         }
         Ok(&self.src[start..self.pos])
     }
+    #[inline]
     pub fn memory_name(&mut self) -> Result<bald_script_name::Name> {
         if self.st.lld {
             self.declaration_name()
         } else {
-            self.gnu_name_bytes(false, true, gnu_name::AfterName::Script)
+            self.gnu_name_bytes::<false, true, SCRIPT>()
         }
     }
+    #[inline]
     pub fn output_name(&mut self) -> Result<bald_script_name::Name> {
         if self.st.lld {
             self.script_name_bytes()
         } else {
-            self.gnu_name_bytes(false, false, gnu_name::AfterName::Expression)
+            self.gnu_name_bytes::<false, false, EXPRESSION>()
         }
     }
+    #[inline]
     pub fn overlay_member_name(&mut self) -> Result<bald_script_name::Name> {
         if self.st.lld {
             self.script_name_bytes()
         } else {
-            self.gnu_name_bytes(false, false, gnu_name::AfterName::Wild)
+            self.gnu_name_bytes::<false, false, WILD>()
         }
     }
     /// GNU unquotes declarations; LLD keeps the declaration token's quotes.
+    #[inline]
     pub fn declaration_name(&mut self) -> Result<bald_script_name::Name> {
         if !self.st.lld {
-            return self.gnu_name_bytes(false, false, gnu_name::AfterName::Expression);
+            return self.gnu_name_bytes::<false, false, EXPRESSION>();
         }
         self.skip_ws();
         let start = self.pos;
@@ -845,7 +854,6 @@ impl<'a> Parser<'a> {
         }
         Ok(&self.src[start..self.pos])
     }
-
     /// Filename token for directory and input-list directives.
     pub fn script_filename(&mut self) -> Result<std::path::PathBuf> {
         self.skip_file_noise();
@@ -983,4 +991,10 @@ pub fn discard_trailer(source: &[u8]) -> bool {
             return tail.first() == Some(&b':');
         }
     }
+}
+
+#[cold]
+#[inline(never)]
+fn gnu_error(message: &'static str) -> bald_error::Diagnostic {
+    message.into()
 }
