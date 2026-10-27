@@ -68,7 +68,6 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
             lazy_objects: self.input.lazy_objects,
         });
     }
-
     pub fn pop_state(&mut self) -> bool {
         let Some(saved) = self.stack.pop() else {
             return false;
@@ -478,6 +477,7 @@ impl ParseState<'_> {
     /// Reconcile options: LLD ignores -s/-S under -r and rejects -shared with -pie;
     /// GNU strips partial links and keeps the last shared/PIE choice.
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
+        self.macho.finish_syslibroots();
         self.diagnostics
             .warn_textrel
             .get_or_insert(!self.common.lld && self.elf_link.z.flags.notext != Some(true));

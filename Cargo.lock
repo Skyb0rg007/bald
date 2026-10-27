@@ -7085,6 +7085,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-macho-tbd-syntax",
+ "memchr",
  "serde_json",
 ]
 

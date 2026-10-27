@@ -383,13 +383,15 @@ pub fn has_initializer(object: &bald_macho_input::MachoObject<'_>) -> bool {
     })
 }
 
-/// Match LLD's output basename inference and ld64's client-prefix rule.
+/// Apply ld64 client restrictions, including framework family exemptions.
 pub fn validate_clients(
     args: &MachoArgs,
     output: &Path,
+    install_name: Option<&str>,
     dylibs: &[bald_macho_dylib::MachoDylib],
 ) -> Result<()> {
-    let basename = output
+    let basename = install_name
+        .map_or(output, Path::new)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("");
@@ -401,7 +403,11 @@ pub fn validate_clients(
         .unwrap_or("");
     let client = args.client_name.as_deref().unwrap_or(inferred);
     for dylib in dylibs {
-        if !dylib.allowable_clients.is_empty()
+        let family = !dylib.parent_umbrella.is_empty()
+            && (inferred == dylib.parent_umbrella
+                || args.umbrella.as_deref() == Some(dylib.parent_umbrella.as_str()));
+        if !family
+            && !dylib.allowable_clients.is_empty()
             && !dylib
                 .allowable_clients
                 .iter()

@@ -230,7 +230,11 @@ fn dylib_first_exporters<'link>(
     for (index, dylib) in parsed.dylibs.iter().enumerate() {
         let position = (index.checked_sub(inputs.len()))
             .map_or(index, |implicit| parsed.implicit_parents[implicit]);
+        let weak: FxHashSet<_> = dylib.weak_exports.iter().collect();
         for name in &dylib.exports {
+            if weak.contains(name) {
+                continue;
+            }
             let entry = first.entry(name.clone()).or_insert(position);
             *entry = (*entry).min(position);
         }

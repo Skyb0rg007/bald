@@ -83,3 +83,34 @@ pub(crate) fn check(
         Err("changed references need weak dyld coalescing".into())
     }
 }
+
+/// Classic patches retain the weak stream. Newly bound dependency weak
+/// definitions need fresh entries; chained images also need the header flag.
+pub(crate) fn check_imports(
+    request: &PatchRequest<'_, '_, '_>,
+    image: &OutputImage,
+    state: &StateView<'_>,
+    fixups: &[(u64, bald_macho_incr_tables::relocate::Fixup)],
+) -> Result<(), String> {
+    let classic = image.dyld_info.is_some();
+    let flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default());
+    if !state.has_weak_dylib_exports
+        || (!classic && flags & 0x10000 != 0)
+        || !fixups
+            .iter()
+            .any(|(_, f)| matches!(f, bald_macho_incr_tables::relocate::Fixup::Bind { .. }))
+    {
+        return Ok(());
+    }
+    let weak = bald_macho_incr_imports::weak_exports(request.context, image, &request.dylibs)?;
+    if fixups.iter().any(|(_, fixup)| match fixup {
+        bald_macho_incr_tables::relocate::Fixup::Bind { name, .. } => {
+            weak.contains(name.as_slice())
+        }
+        bald_macho_incr_tables::relocate::Fixup::Rebase { .. } => false,
+    }) {
+        Err("changed imports need fresh weak dyld coalescing metadata".into())
+    } else {
+        Ok(())
+    }
+}

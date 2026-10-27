@@ -300,6 +300,17 @@ pub fn as_json(text: &str, arch: Option<&str>) -> Result<Value> {
                 library[to] = version;
             }
         }
+        if let Some(parent) = node.get("parent-umbrella") {
+            library["parent_umbrellas"] = match parent {
+                Node::Scalar(name) => json!([{ "umbrella": name }]),
+                Node::Sequence(_) | Node::Mapping(_) => json!(parent.sequence()?.iter().map(|entry| {
+                    let mut record = json!({"umbrella": entry.get("umbrella").context("missing umbrella")?.scalar()?});
+                    let selected = targets(entry)?;
+                    if entry.get("targets").or_else(|| entry.get("archs")).is_some() { record["targets"] = json!(selected); }
+                    Ok(record)
+                }).collect::<Result<Vec<Value>>>()?),
+            };
+        }
         let mut symbols = Vec::new();
         let mut clients = Vec::new();
         let mut client_policy = false;

@@ -32,7 +32,7 @@ pub struct DylibRequest<'a, 'link> {
     pub library_paths: &'a [PathBuf],
     pub framework_paths: &'a [PathBuf],
     pub no_default_search: bool,
-    pub syslibroot: &'a Option<PathBuf>,
+    pub syslibroot: &'a [PathBuf],
     /// The output, when it is an executable: what `@executable_path` in a
     /// re-exported library's install name names.
     pub executable: Option<&'a Path>,
@@ -66,35 +66,44 @@ pub fn is_public_location(path: &str) -> bool {
 /// than under `Versions/A`, so the install name needs rewriting rather than
 /// just rooting.
 pub fn tbd_for_install_name(
-    syslibroot: &Option<PathBuf>,
+    syslibroot: &[PathBuf],
     install: &str,
     mut exists: impl FnMut(&Path) -> bool,
 ) -> Option<PathBuf> {
-    let root = syslibroot.clone().unwrap_or_else(|| PathBuf::from("/"));
+    let roots = if syslibroot.is_empty() {
+        &[PathBuf::from("/")][..]
+    } else {
+        syslibroot
+    };
     let rel = install.trim_start_matches('/');
-    let joined = root.join(rel);
-    let mut candidates = vec![joined.with_extension("tbd"), joined];
-    // .../Foo.framework/Versions/A/Foo -> .../Foo.framework/Foo.tbd
-    if let Some(name) = Path::new(rel).file_name() {
-        let mut path = PathBuf::from(rel);
-        path.pop(); // Foo
-        if path
-            .file_name()
-            .is_some_and(|version| version != "Versions")
+    for root in roots {
+        let joined = root.join(rel);
+        if let Some(found) = [joined.with_extension("tbd"), joined]
+            .into_iter()
+            .find(|p| exists(p))
         {
-            path.pop(); // A
+            return Some(found);
         }
-        if path
-            .file_name()
-            .is_some_and(|version| version == "Versions")
-        {
+        // Framework stubs also live at the unversioned top level.
+        if let Some(name) = Path::new(rel).file_name() {
+            let mut path = PathBuf::from(rel);
             path.pop();
-            let base = root.join(&path).join(name);
-            candidates.push(base.with_extension("tbd"));
-            candidates.push(base);
+            if path.file_name().is_some_and(|v| v != "Versions") {
+                path.pop();
+            }
+            if path.file_name().is_some_and(|v| v == "Versions") {
+                path.pop();
+                let base = root.join(path).join(name);
+                if let Some(found) = [base.with_extension("tbd"), base]
+                    .into_iter()
+                    .find(|p| exists(p))
+                {
+                    return Some(found);
+                }
+            }
         }
     }
-    candidates.into_iter().find(|candidate| exists(candidate))
+    None
 }
 
 /// Resolve the basename before considering the original install location.
@@ -111,7 +120,7 @@ pub fn find_reexport_search(
         let relative = &install[at + 1..];
         for dir in search.dirs(
             frameworks,
-            ["System/Library/Frameworks", "Library/Frameworks"],
+            ["Library/Frameworks", "System/Library/Frameworks"],
         ) {
             let candidate = dir.join(relative);
             for path in [candidate.with_extension("tbd"), candidate] {
@@ -138,7 +147,7 @@ pub fn find_reexport_search(
 /// `@loader_path` or `@rpath` prefix expanded, the last two relative to the
 /// library re-exporting it (`from`, whose bytes give its `LC_RPATH`s).
 pub fn find_reexport_fallback(
-    syslibroot: &Option<PathBuf>,
+    syslibroot: &[PathBuf],
     install: &str,
     (from, from_data, cputype, subtype): (&Path, &[u8], i32, Option<i32>),
     executable: Option<&Path>,
@@ -146,8 +155,8 @@ pub fn find_reexport_fallback(
     mut exists: impl FnMut(&Path) -> bool,
 ) -> Option<PathBuf> {
     if !install.starts_with('@') {
-        return (syslibroot.is_some())
-            .then(|| tbd_for_install_name(&None, install, exists))
+        return (!syslibroot.is_empty())
+            .then(|| tbd_for_install_name(&[], install, exists))
             .flatten();
     }
     let parent = |path: &Path| path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -520,6 +529,7 @@ fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> M
             .cloned()
             .collect(),
         install_name: inlined.install_name,
+        parent_umbrella: inlined.parent_umbrella,
         own_exports: exports.len(),
         exports,
         weak_exports: stub.weak_exports.drain(inlined.weak_exports).collect(),
@@ -685,6 +695,7 @@ mod tests {
             own_exports: exports.len(),
             inlined: Vec::new(),
             allowable_clients: Vec::new(),
+            parent_umbrella: String::new(),
         }
     }
 

@@ -524,6 +524,7 @@ fn link_inner(
     bald_macho_driver_ld64::validate_clients(
         macho_args,
         output,
+        shared.then_some(soname).flatten(),
         &parsed_dylibs.dylibs[..explicit_dylibs],
     )?;
     bald_macho_driver_ld64::warn_undefined_roots(

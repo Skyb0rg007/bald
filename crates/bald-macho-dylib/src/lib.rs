@@ -15,8 +15,9 @@ use bald_macho_fat::{fat_slice_for, is_fat};
 use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_string_table};
 use bald_macho_types::{
     DyldInfoCommand, DylibCommand, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO, LC_DYLD_INFO_ONLY,
-    LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, LC_SUB_CLIENT, LC_SYMTAB, LinkeditDataCommand,
-    MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE, MH_MAGIC_64, MachHeader64, Nlist64, SymtabCommand,
+    LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, LC_SUB_CLIENT, LC_SUB_FRAMEWORK, LC_SYMTAB,
+    LinkeditDataCommand, MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE, MH_MAGIC_64, MachHeader64, Nlist64,
+    SymtabCommand,
 };
 
 /// A shared library on the link line: its install name (recorded as an
@@ -24,6 +25,7 @@ use bald_macho_types::{
 #[derive(Default)]
 pub struct MachoDylib {
     pub install_name: String,
+    pub parent_umbrella: String,
     pub exports: Vec<Vec<u8>>,
     /// Weak definitions, wanted or not, require MH_WEAK_DEFINES for coalescing.
     pub weak_exports: Vec<Vec<u8>>,
@@ -45,6 +47,7 @@ pub struct MachoDylib {
 #[derive(Clone, Debug, Default)]
 pub struct Inlined {
     pub install_name: String,
+    pub parent_umbrella: String,
     /// Where its exports, and weak exports, sit in the stub's lists.
     pub exports: std::ops::Range<usize>,
     pub weak_exports: std::ops::Range<usize>,
@@ -81,8 +84,8 @@ pub fn parse_loader_bytes(
 /// Binary LC_RPATH or target-filtered v5 stub paths, unexpanded. Only a re-export that is not found otherwise
 /// needs them, so they are read on that miss rather than with the exports.
 pub fn rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>, arch: Option<&str>) -> Vec<String> {
-    if tbd_v5::is_json_tbd(whole) {
-        return tbd_v5::rpaths(whole, arch);
+    if bald_macho_tbd_json_schema::metadata::is_json_tbd(whole) {
+        return bald_macho_tbd_json_schema::metadata::rpaths(whole, arch);
     }
     let data = if is_fat(whole) {
         fat_slice_for("", whole, cputype, subtype).unwrap_or(&[])
@@ -142,6 +145,7 @@ fn parse_dylib_bytes_impl(
     let mut install_name = name.to_string();
     let mut reexported = Vec::new();
     let mut allowable_clients = Vec::new();
+    let mut parent_umbrella = String::new();
     let mut compatibility_version = 0x1_0000u32;
     let mut current_version = 0x1_0000u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
@@ -154,14 +158,19 @@ fn parse_dylib_bytes_impl(
     for (off, lc, command) in commands {
         let cmdsize = command.len();
         match lc.cmd {
-            LC_SUB_CLIENT => {
+            LC_SUB_CLIENT | LC_SUB_FRAMEWORK => {
                 let start = read_at::<u32>(command, 8, "LC_SUB_CLIENT")? as usize;
                 let rest = command
                     .get(start..)
                     .filter(|_| start >= 12)
                     .context("invalid LC_SUB_CLIENT offset")?;
                 let end = memchr::memchr(0, rest).context("unterminated LC_SUB_CLIENT")?;
-                allowable_clients.push(std::str::from_utf8(&rest[..end])?.to_owned());
+                let value = std::str::from_utf8(&rest[..end])?.to_owned();
+                if lc.cmd == LC_SUB_FRAMEWORK {
+                    parent_umbrella = value;
+                } else {
+                    allowable_clients.push(value);
+                }
             }
             LC_ID_DYLIB | LC_REEXPORT_DYLIB => {
                 let dc: DylibCommand = read_at(command, 0, "LC_ID_DYLIB")?;
@@ -285,6 +294,7 @@ fn parse_dylib_bytes_impl(
         current_version,
         inlined: Vec::new(),
         allowable_clients,
+        parent_umbrella,
     })
 }
 
@@ -295,7 +305,7 @@ pub fn is_tbd(data: &[u8]) -> bool {
     let head = data[..data.len().min(64)].trim_ascii_start();
     head.starts_with(b"--- !tapi-tbd")
         || (head.starts_with(b"---") && memchr::memmem::find(head, b"\narchs:").is_some())
-        || tbd_v5::is_json_tbd(data)
+        || bald_macho_tbd_json_schema::metadata::is_json_tbd(data)
 }
 
 pub fn parse_tbd_bytes(
@@ -340,7 +350,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> Result<MachoDylib> {
-    if tbd_v5::is_json_tbd(text.as_bytes()) {
+    if bald_macho_tbd_json_schema::metadata::is_json_tbd(text.as_bytes()) {
         return tbd_v5::parse::<EXPORTS>(text, arch, keep);
     }
     if bald_macho_tbd_syntax::properties::has_properties(text) {
@@ -393,6 +403,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
     let mut thread_local_exports = Vec::new();
     let mut reexported: Vec<String> = Vec::new();
     let mut allowable_clients = Vec::new();
+    let mut parent_umbrella = String::new();
     let mut in_clients = false;
     let mut in_exports = false; // inside an exports:/reexports: block
     // `reexported-libraries` lists LIBRARY PATHS, not symbols, so it needs
@@ -423,6 +434,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
             document_tls_start = thread_local_exports.len();
             if let Some(name) = document_install_name.take() {
                 if doc_index == 0 {
+                    parent_umbrella = std::mem::take(&mut document.parent_umbrella);
                     install_name = Some(name);
                     root_reexported = std::mem::take(&mut reexported);
                 } else if document_live {
@@ -507,6 +519,11 @@ fn parse_yaml_records<const EXPORTS: bool>(
                 }
                 document_live = false;
             }
+            if let Some(v) = trimmed.strip_prefix("parent-umbrella:")
+                && !v.trim().is_empty()
+            {
+                document.parent_umbrella = tbd_unquote(v).to_owned();
+            }
             if let Some(v) = trimmed.strip_prefix("install-name:") {
                 document_install_name = Some(tbd_unquote(v).to_string());
             }
@@ -533,6 +550,22 @@ fn parse_yaml_records<const EXPORTS: bool>(
                 .split_once(':')
         {
             bald_macho_tbd_syntax::schema::key(tbd_version, schema_section, key.trim())?;
+        }
+        if schema_section == "parent-umbrella" {
+            if let Some((key, value)) = trimmed
+                .strip_prefix("- ")
+                .unwrap_or(trimmed)
+                .split_once(':')
+            {
+                match key.trim() {
+                    "targets" | "archs" => entry_live = arch_matches(value),
+                    "umbrella" if entry_live && document_live => {
+                        document.parent_umbrella = tbd_unquote(value).to_owned()
+                    }
+                    _ => {}
+                }
+            }
+            continue;
         }
         if in_clients {
             if trimmed.starts_with("- ") {
@@ -680,6 +713,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
     }
     if let Some(name) = document_install_name {
         if doc_index <= 0 {
+            parent_umbrella = std::mem::take(&mut document.parent_umbrella);
             install_name = Some(name);
             root_reexported = std::mem::take(&mut reexported);
         } else if document_live {
@@ -701,6 +735,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
         current_version: tbd_current.unwrap_or(0x1_0000),
         inlined,
         allowable_clients,
+        parent_umbrella,
     };
     reexports::resolve(&mut dylib, &mut reexported, &child_ranges);
     Ok(dylib)

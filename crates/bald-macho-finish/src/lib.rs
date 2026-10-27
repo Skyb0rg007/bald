@@ -124,6 +124,19 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     let dylib_weak_exports: FxHashSet<&[u8]> = (context.dynamic.dylibs.iter())
         .flat_map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice))
         .collect();
+    let imported_weak_defs: FxHashSet<NameId> = context
+        .dynamic
+        .dylibs
+        .iter()
+        .enumerate()
+        .flat_map(|(index, dylib)| {
+            dylib.weak_exports.iter().filter_map(move |symbol| {
+                let name = context.link.names.find(symbol)?;
+                let ordinal = context.dynamic.import_ordinal.get(&name)?;
+                (ordinal.is_special() || ordinal.raw() == index as i64 + 1).then_some(name)
+            })
+        })
+        .collect();
     // Addresses are final, so the exports are known now. Their trie is
     // mostly serial work, so it is encoded on its own thread while the
     // image is relocated and the other dyld blobs are built.
@@ -217,6 +230,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                             globals: context.link.globals,
                             import_ordinals: context.dynamic.import_ordinal,
                             weak_imports: context.dynamic.weak_imports,
+                            imported_weak_defs: &imported_weak_defs,
                             weak_defs: context.dynamic.weak_defs,
                             strong_overrides: &strong_overrides,
                             interposable: context.dynamic.interposable,

@@ -27,7 +27,7 @@ type Contents = (Vec<(u64, Vec<u8>)>, Vec<(u64, Fixup)>);
 
 /// Where the link found dylibs: the SDK, and `-dylib_file` overrides.
 pub struct DylibSearch<'a> {
-    pub syslibroot: &'a Option<PathBuf>,
+    pub syslibroot: &'a [PathBuf],
     pub implicit_dylibs: bool,
     pub platform: u32,
     pub overrides: &'a [(String, PathBuf)],
@@ -37,7 +37,7 @@ pub struct DylibSearch<'a> {
 
 impl<'a> DylibSearch<'a> {
     pub fn new(
-        syslibroot: &'a Option<PathBuf>,
+        syslibroot: &'a [PathBuf],
         overrides: &'a [(String, PathBuf)],
         implicit_dylibs: bool,
         platform: u32,
