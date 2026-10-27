@@ -108,7 +108,7 @@ fn check(count: usize, directives: &[u8], size: u64, overflow: bool, alias: bool
         Vec::new(),
         Default::default(),
         false,
-        false,
+        bald_pe_section_plan::DefaultMerges::None,
         None,
     );
     assert_eq!(a.is_ok(), b.is_ok(), "{directives:?}");
@@ -171,7 +171,7 @@ fn generated_chains_conflicts_cycles_and_missing_sources() {
 #[test]
 fn msvc_defaults_follow_user_chains_without_overriding_explicit_sources() {
     let bytes = object_bytes(b"/merge:.rdata=CONST /merge:.idata=USER");
-    let objects = [CoffObject::parse("default-merges", &bytes).unwrap()];
+    let objects = [CoffObject::parse("<command line>", &bytes).unwrap()];
     let make = || Discovered {
         outsecs: Vec::new(),
         out_index: Default::default(),
@@ -184,7 +184,7 @@ fn msvc_defaults_follow_user_chains_without_overriding_explicit_sources() {
         Vec::new(),
         Default::default(),
         false,
-        true,
+        bald_pe_section_plan::DefaultMerges::Msvc,
         None,
     )
     .unwrap();
@@ -212,7 +212,7 @@ fn msvc_defaults_follow_user_chains_without_overriding_explicit_sources() {
         Vec::new(),
         Default::default(),
         false,
-        false,
+        bald_pe_section_plan::DefaultMerges::None,
         None,
     )
     .unwrap();
@@ -220,5 +220,78 @@ fn msvc_defaults_follow_user_chains_without_overriding_explicit_sources() {
         !gnu.deferred_merges
             .iter()
             .any(|(from, _)| *from == b".didat")
+    );
+}
+
+#[test]
+fn lld_mingw_adds_constructor_merges_and_preserves_user_priority() {
+    let bytes = object_bytes(b"/merge:.CRT=USER /merge:.rdata=CONST");
+    let objects = [CoffObject::parse("<command line>", &bytes).unwrap()];
+    let plan = bald_pe_section_placement::place(
+        &objects,
+        Discovered {
+            outsecs: Vec::new(),
+            out_index: Default::default(),
+            placements: vec![Vec::new()],
+            contributions: Vec::new(),
+        },
+        Vec::new(),
+        Default::default(),
+        false,
+        bald_pe_section_plan::DefaultMerges::MinGw,
+        None,
+    )
+    .unwrap();
+    for from in [
+        b".idata".as_slice(),
+        b".didat",
+        b".edata",
+        b".xdata",
+        b".00cfg",
+        b".ctors",
+        b".dtors",
+    ] {
+        assert!(
+            plan.deferred_merges.contains(&(from, b"CONST".as_slice())),
+            "missing merge for {from:?}"
+        );
+    }
+    assert!(
+        plan.deferred_merges
+            .contains(&(b".CRT".as_slice(), b"USER".as_slice()))
+    );
+    assert!(
+        plan.deferred_merges
+            .contains(&(b".bss".as_slice(), b".data".as_slice()))
+    );
+}
+
+#[test]
+fn lld_defaults_precede_native_object_directives() {
+    let bytes = object_bytes(b"/merge:.CRT=USER /merge:.idata=USER /merge:.rdata=CONST");
+    let objects = [CoffObject::parse("native-directives.obj", &bytes).unwrap()];
+    let plan = bald_pe_section_placement::place(
+        &objects,
+        Discovered {
+            outsecs: Vec::new(),
+            out_index: Default::default(),
+            placements: vec![Vec::new()],
+            contributions: Vec::new(),
+        },
+        Vec::new(),
+        Default::default(),
+        false,
+        bald_pe_section_plan::DefaultMerges::MinGw,
+        None,
+    )
+    .unwrap();
+    for from in [b".idata".as_slice(), b".CRT"] {
+        assert!(plan.deferred_merges.contains(&(from, b"CONST".as_slice())));
+    }
+    assert_eq!(plan.warnings.len(), 2);
+    assert!(
+        plan.warnings
+            .iter()
+            .all(|warning| warning.ends_with("already merged into .rdata"))
     );
 }
