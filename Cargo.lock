@@ -5100,6 +5100,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-link-outcome"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-types",
+ "bald-driver-reports",
+ "bald-error",
+ "bald-input-cache-state",
+ "bald-input-cache-store",
+ "bald-native-types",
+ "bald-output-io",
+ "bald-special-output",
+ "bald-subprocess",
+ "bald-timing",
+]
+
+[[package]]
 name = "bald-lld-lto-options"
 version = "1.0.0"
 dependencies = [
@@ -7160,6 +7178,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-storage",
  "bald-layout-options",
+ "bald-link-outcome",
  "bald-memory-advice",
  "bald-native-types",
  "bald-output-io",

@@ -654,7 +654,7 @@ fn run(
                     input_context.record_cached_dependencies();
                 }
                 let dependencies = input_context.dependencies();
-                let completion = complete_link(
+                let completion = bald_link_outcome::complete_link(
                     cache_handles.commit(),
                     &diagnostics,
                     &output_transaction,
@@ -676,8 +676,12 @@ fn run(
                     )
                 });
                 if let Err(error) = completion {
-                    rollback_output_reporting(color, &output_transaction, redirect.as_ref());
-                    disown_failed_commit(cache_handles.commit());
+                    bald_link_outcome::rollback_output_reporting(
+                        color,
+                        &output_transaction,
+                        redirect.as_ref(),
+                    );
+                    bald_link_outcome::disown_failed_commit(cache_handles.commit());
                     return Err(error.into());
                 }
                 // Working files of earlier links of these outputs killed outright.
@@ -690,7 +694,7 @@ fn run(
                 // is released: freeing its pages is expensive on kernels with
                 // init_on_free, and here it runs in the lingering child.
                 for p in output_transaction.take_superseded() {
-                    remove_file_after_success(&p);
+                    bald_link_outcome::remove_file_after_success(&p);
                 }
                 // rustc deletes its output before every link; the next relink
                 // restores this copy instead of linking in full. It is taken
@@ -711,7 +715,11 @@ fn run(
                     dependencies,
                     done_fd.is_none(),
                 ) {
-                    report_boundary_error(color, ErrorKind::InternalInvariant, error);
+                    bald_link_outcome::report_boundary_error(
+                        color,
+                        ErrorKind::InternalInvariant,
+                        error,
+                    );
                 }
                 if elf_input {
                     let workers = pool::threads(worker_environment, parsed.common.threads);
@@ -735,8 +743,12 @@ fn run(
                 }
             }
             Err(error) => {
-                rollback_output_reporting(color, &output_transaction, redirect.as_ref());
-                disown_failed_commit(cache_handles.commit());
+                bald_link_outcome::rollback_output_reporting(
+                    color,
+                    &output_transaction,
+                    redirect.as_ref(),
+                );
+                bald_link_outcome::disown_failed_commit(cache_handles.commit());
                 // A failed link is the one worth reproducing, so side reports
                 // are still written.
                 let dependencies = input_context.dependencies();
@@ -750,13 +762,13 @@ fn run(
                     timer.samples(),
                     elf_input,
                 ) {
-                    report_boundary_error(color, ErrorKind::Environment, side);
-                    rollback_output_reporting(color, &report_transaction, None);
+                    bald_link_outcome::report_boundary_error(color, ErrorKind::Environment, side);
+                    bald_link_outcome::rollback_output_reporting(color, &report_transaction, None);
                 } else if let Err(error) = report_transaction.commit() {
-                    report_boundary_error(color, ErrorKind::Environment, error);
+                    bald_link_outcome::report_boundary_error(color, ErrorKind::Environment, error);
                 } else {
                     for path in report_transaction.take_superseded() {
-                        remove_file_after_success(&path);
+                        bald_link_outcome::remove_file_after_success(&path);
                     }
                 }
                 return Err(error.into());
@@ -781,115 +793,6 @@ fn invalid_worker_count() -> CliFailure {
         ErrorKind::InvalidInvocation,
         "invalid RAYON_NUM_THREADS: expected a positive integer",
     ))
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "completion consumes independent reporting and transaction capabilities"
-)]
-fn complete_link(
-    cache_commit: bald_input_cache_state::CacheCommit<'_>,
-    diagnostics: &Diagnostics,
-    output_transaction: &OutputTransaction,
-    args: &Args<'_>,
-    named_output: &std::path::Path,
-    argv: &[&str],
-    dependencies: &[std::path::PathBuf],
-    phases: &[bald_timing::PhaseSample],
-    done_fd: Option<i32>,
-    redirect: Option<&bald_special_output::Redirect>,
-    elf: bool,
-) -> bald_error::Result<()> {
-    use bald_error::ResultExt as _;
-
-    bald_input_cache_state::validate_recording(cache_commit)
-        .with_kind(ErrorKind::InternalInvariant)?;
-    bald_driver_reports::write_side_reports(
-        diagnostics,
-        output_transaction,
-        args,
-        argv,
-        dependencies,
-        phases,
-        elf,
-    )
-    .with_kind(ErrorKind::Environment)?;
-    // Written before the caller is released so the build sees it on completion.
-    if let Some(path) = &args.common.dependency_file {
-        bald_driver_reports::write_dependency_file(
-            path,
-            named_output,
-            dependencies,
-            &args.common.aux_files,
-            output_transaction,
-        )
-        .with_kind(ErrorKind::Environment)?;
-    }
-    if args.common.fatal_warnings && diagnostics.warnings() > 0 {
-        let warnings = diagnostics.warnings();
-        return Err(bald_error::message(
-            ErrorKind::MalformedInput,
-            format!("{warnings} warning(s) treated as errors (--fatal-warnings)"),
-        ));
-    }
-    // Rename the finished outputs into place before anything reads them by
-    // name, and before the build system is told the link is done.
-    output_transaction
-        .publish()
-        .with_kind(ErrorKind::Environment)?;
-    if let Some(redirect) = redirect {
-        redirect
-            .finish(!args.common.relocatable)
-            .with_kind(ErrorKind::Environment)?;
-    }
-    bald_input_cache_store::settle_output_before_release(cache_commit, done_fd.is_some());
-    if let Some(fd) = done_fd {
-        subprocess::notify_parent(fd)
-            .map_err(|error| anyhow::Error::new(error).context("cannot signal completed link"))
-            .with_kind(ErrorKind::Environment)?;
-    }
-    if let Some(redirect) = redirect {
-        redirect.discard();
-    }
-    Ok(())
-}
-
-fn rollback_output_reporting(
-    color: bool,
-    transaction: &OutputTransaction,
-    redirect: Option<&bald_special_output::Redirect>,
-) {
-    if let Some(redirect) = redirect {
-        redirect.discard();
-    }
-    if let Err(error) = transaction.rollback() {
-        report_boundary_error(
-            color,
-            ErrorKind::Environment,
-            error.context("cannot clean up failed output"),
-        );
-    }
-}
-
-/// A fast relink commits cache state as it publishes. When the invocation
-/// then fails, that state must not certify the output for the next link.
-fn disown_failed_commit(cache: bald_input_cache_state::CacheCommit<'_>) {
-    if bald_input_cache_state::fast_relink_committed(cache.read()) {
-        bald_input_cache_store::disown_output_best_effort(cache);
-    }
-}
-
-fn report_boundary_error(color: bool, default_kind: ErrorKind, error: impl Into<anyhow::Error>) {
-    CliFailure::categorized(default_kind, error, 1)
-        .with_color(color)
-        .report();
-}
-
-/// Successful forked links reach this point after stdout/stderr and the
-/// parent-completion pipe have been closed. Cleanup must remain off the
-/// caller-visible path, and there is deliberately no channel left to report it.
-fn remove_file_after_success(path: &std::path::Path) {
-    let _cleanup_result = std::fs::remove_file(path);
 }
 
 fn dispatch<'arg: 'link, 'link>(

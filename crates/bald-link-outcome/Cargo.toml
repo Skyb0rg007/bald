@@ -1,0 +1,25 @@
+[package]
+name = "bald-link-outcome"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-types = { path = "../bald-args-types" }
+bald-driver-reports = { path = "../bald-driver-reports" }
+bald-error = { path = "../bald-error" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-store = { path = "../bald-input-cache-store" }
+bald-native-types = { path = "../bald-native-types" }
+bald-output-io = { path = "../bald-output-io" }
+bald-special-output = { path = "../bald-special-output" }
+bald-subprocess = { path = "../bald-subprocess" }
+bald-timing = { path = "../bald-timing" }
+anyhow.workspace = true
+
+[lints]
+workspace = true
