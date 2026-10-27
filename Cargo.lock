@@ -1165,6 +1165,7 @@ dependencies = [
  "bald-elf-byteorder",
  "bald-elf-types",
  "bald-error",
+ "bald-indexed-names",
 ]
 
 [[package]]
@@ -1708,6 +1709,9 @@ version = "1.0.0"
 [[package]]
 name = "bald-elf-m68k"
 version = "1.0.0"
+dependencies = [
+ "bald-indexed-names",
+]
 
 [[package]]
 name = "bald-elf-memory"
@@ -1986,6 +1990,7 @@ name = "bald-elf-s390x"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-indexed-names",
 ]
 
 [[package]]
@@ -2026,6 +2031,7 @@ name = "bald-elf-sparc64"
 version = "1.0.0"
 dependencies = [
  "bald-elf-sparc64-plt",
+ "bald-indexed-names",
 ]
 
 [[package]]
@@ -2511,6 +2517,10 @@ dependencies = [
  "tempfile",
  "twox-hash",
 ]
+
+[[package]]
+name = "bald-indexed-names"
+version = "1.0.0"
 
 [[package]]
 name = "bald-input"
