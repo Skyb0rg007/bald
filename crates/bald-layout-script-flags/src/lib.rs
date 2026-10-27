@@ -21,8 +21,12 @@ pub fn apply(
             section.sh_type = SHT_PROGBITS;
         }
     }
+    // GNU keeps its typed inputs' type unless data commands give the section
+    // contents while READONLY strips the inputs' SHF_WRITE.
     if let Some(sh_type) = description.sh_type
-        && (lld || section.inputs & 3 == 0)
+        && (lld
+            || section.inputs & 3 == 0
+            || (writes_bytes && description.readonly && section.flags & SHF_WRITE != 0))
     {
         section.sh_type = sh_type;
     }
