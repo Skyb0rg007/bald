@@ -88,7 +88,7 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<S
         let word = if filename {
             filename_token(p)?.into()
         } else {
-            p.word_bytes()?
+            p.pattern_bytes()?
         };
         if !quoted && word == "EXCLUDE_FILE" {
             if pending_exclusion {
@@ -147,7 +147,8 @@ pub fn filename_token<'a>(p: &mut Parser<'a>) -> Result<&'a [u8]> {
     }
     let start = p.pos;
     while let Some(&byte) = p.src.get(p.pos) {
-        if !filename_byte(byte, lld) || byte == b'/' && p.src.get(p.pos + 1) == Some(&b'*') {
+        // GNU ld and LLD both keep `/*` inside a token: `a.o/*x*/` is one.
+        if !filename_byte(byte, lld) {
             break;
         }
         p.pos += 1;
@@ -241,7 +242,7 @@ mod tests {
                 (b"*?.o(.text)", b"*?.o"),
                 (b"*:[a-z](.text)", b"*:[a-z]"),
                 (br"*\?.o(.text)", br"*\?.o"),
-                (b"*/* comment */(.text)", b"*"),
+                (b"*/* comment */(.text)", b"*/*"),
                 (b"*/ordinary(.text)", b"*/ordinary"),
                 (b"\"*\xff.o\"(.text)", b"*\xff.o"),
             ] {
@@ -264,7 +265,7 @@ mod tests {
                         .contains(&token.as_ptr().addr())
                 );
                 if text.starts_with(b"*/*") {
-                    assert_eq!(p.peek(), Some(b'('));
+                    assert_eq!(p.peek(), Some(b'c'));
                 }
             }
         }
