@@ -182,11 +182,12 @@ pub fn write_elf_headers(
         }
     }
     phdrs.extend(layout.segments.iter().map(|seg| {
-        // 1 under -N/-n: nothing in the image is page-separated, and saying
-        // otherwise would claim an alignment the file does not have. A
+        // Under -N/-n nothing in the image is page-separated, and saying
+        // otherwise would claim an alignment the file does not have: 1, or
+        // a script's widest section alignment, as GNU ld and lld give. A
         // section aligned beyond the page raises it, as in lld.
         let p_align = if layout.load_align == 1 {
-            1
+            seg.align.max(1)
         } else {
             layout.load_align.max(seg.align)
         };

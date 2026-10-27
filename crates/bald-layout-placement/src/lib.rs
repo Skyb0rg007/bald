@@ -617,6 +617,32 @@ pub struct SegmentRules {
     /// Run as ld.lld: a segment also ends where a section's permissions are
     /// incompatible with its first section's.
     pub lld: Option<LldSegments>,
+    /// `-N`/`-n` or neither, which segment rules are about pages at all.
+    pub paging: Paging,
+}
+
+/// Whether the image is demand paged (`-N`/`-n` say not).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paging {
+    Demand,
+    /// `-n`: GNU ld ends a segment only for a load-address break, a skipped
+    /// page or loaded bytes after NOBITS ones; lld only for a load-address
+    /// break or a permission change.
+    NMagic,
+    /// `-N`: as `-n`, but lld makes every section RWX, so permissions end
+    /// no segment either.
+    OMagic,
+}
+
+impl Paging {
+    /// The paging `-n` (`nmagic`) and `-N` (`omagic`) ask for.
+    pub fn of(nmagic: bool, omagic: bool) -> Self {
+        match (nmagic, omagic) {
+            (_, true) => Self::OMagic,
+            (true, false) => Self::NMagic,
+            (false, false) => Self::Demand,
+        }
+    }
 }
 
 impl SegmentRules {
@@ -625,6 +651,7 @@ impl SegmentRules {
         Self {
             separate_code,
             lld: None,
+            paging: Paging::Demand,
         }
     }
 }

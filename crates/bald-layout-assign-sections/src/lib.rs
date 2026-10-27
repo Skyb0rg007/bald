@@ -2,6 +2,7 @@
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
+use bald_args_elf::Magic::{NMagic, OMagic};
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
@@ -16,8 +17,8 @@ use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{
-    BASE_ADDR, Deletions, LldSegments, Placement, Segment, SegmentRules, ehdr_size, header_segment,
-    phdr_size,
+    BASE_ADDR, Deletions, LldSegments, Paging, Placement, Segment, SegmentRules, ehdr_size,
+    header_segment, phdr_size,
 };
 use bald_layout_script_order::rank::{builtin_tie_rank, section_rank};
 use bald_layout_script_order::{
@@ -708,6 +709,7 @@ pub fn prepare<'link>(
                     segments: SegmentRules {
                         separate_code: (opts.control).script_separate_code(arch),
                         lld: LldSegments::when(opts.lld, opts.rosegment),
+                        paging: Paging::of(opts.magic == NMagic, opts.magic == OMagic),
                     },
                     headerless: opts.headerless,
                     load_headers: sc.reads_headers_size() || interp_phdr.is_some(),
