@@ -14,7 +14,7 @@ use bald_args_state::{
 };
 use bald_args_values::{
     check_emulation, handle_z, parse_hash_style, parse_memtag_mode, parse_section_address,
-    parse_section_start, parse_u64, parse_unresolved, push_defsym,
+    parse_section_start, parse_unresolved, push_defsym,
 };
 use std::path::PathBuf;
 
@@ -43,6 +43,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         argv,
         core::State {
             input_position: state.input.inputs.len(),
+            input_group: state.input.group(),
             input: InputScope::new(&mut *state.input, &mut *state.input_stack),
             common: &mut *state.common,
             diagnostics: &mut *state.diagnostics,

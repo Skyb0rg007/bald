@@ -363,8 +363,13 @@ pub fn debug_map_names(output: &Path, renamed: &[(String, String)]) -> bool {
         let mut strings = vec![0u8; strsize];
         file.read_exact_at(&mut strings, stroff as u64).ok()?;
         let mut resolver = bald_macho_debug::OsoPathResolver::default();
-        let old: rustc_hash::FxHashSet<String> = (renamed.iter())
-            .flat_map(|(old, _)| [Some(old.clone()), resolver.resolve(old).ok()])
+        let old: rustc_hash::FxHashSet<Vec<u8>> = (renamed.iter())
+            .flat_map(|(old, _)| {
+                [
+                    Some(bald_input_file_name::restore(old.as_bytes()).into_owned()),
+                    resolver.resolve(old).ok(),
+                ]
+            })
             .flatten()
             .collect();
         Some(symbols.as_chunks::<16>().0.iter().any(|symbol| {
@@ -374,8 +379,7 @@ pub fn debug_map_names(output: &Path, renamed: &[(String, String)]) -> bool {
             let path = &name[..(name.iter())
                 .position(|&byte| byte == 0 || byte == b'(')
                 .unwrap_or(name.len())];
-            matches!(symbol[4], N_SO | N_OSO)
-                && std::str::from_utf8(path).is_ok_and(|path| old.contains(path))
+            matches!(symbol[4], N_SO | N_OSO) && old.contains(path)
         }))
     };
     names().unwrap_or(true)
@@ -385,6 +389,8 @@ pub fn debug_map_names(output: &Path, renamed: &[(String, String)]) -> bool {
 /// by its absolute path, an archive's as `archive(member)`; an `N_SO` names
 /// an object without a DWARF source path by its name as given. A rename
 /// keeps each one's length.
+type NativeRenames = Vec<(Vec<u8>, Vec<u8>)>;
+
 fn rename_debug_map(
     file: &std::fs::File,
     image: &OutputImage,
@@ -395,7 +401,7 @@ fn rename_debug_map(
     const N_SO: u8 = 0x64;
     const N_OSO: u8 = 0x66;
     let mut resolver = bald_macho_debug::OsoPathResolver::default();
-    let mut resolve = |pairs: &[(String, String)]| -> Result<Vec<(String, String)>, String> {
+    let mut resolve = |pairs: &[(String, String)]| -> Result<NativeRenames, String> {
         (pairs.iter())
             .map(|(old, new)| {
                 let old = resolver.resolve(old).map_err(|error| error.to_string())?;
@@ -410,7 +416,19 @@ fn rename_debug_map(
     };
     let (paths, members) = (resolve(renamed)?, resolve(member_renames)?);
     let resolved = Renames::new(&paths, &members);
-    let raw = Renames::new(renamed, member_renames);
+    let native = |pairs: &[(String, String)]| {
+        pairs
+            .iter()
+            .map(|(old, new)| {
+                (
+                    bald_input_file_name::restore(old.as_bytes()).into_owned(),
+                    bald_input_file_name::restore(new.as_bytes()).into_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let (raw_paths, raw_members) = (native(renamed), native(member_renames));
+    let raw = Renames::new(&raw_paths, &raw_members);
     let longest = resolved.longest.max(raw.longest);
     let (symoff, nsyms, stroff, strsize) = image.symtab;
     let mut symbols = vec![0u8; nsyms * 16];
@@ -446,10 +464,10 @@ struct Renames<'a> {
 }
 
 impl<'a> Renames<'a> {
-    fn new(paths: &'a [(String, String)], members: &'a [(String, String)]) -> Self {
-        let map = |pairs: &'a [(String, String)]| {
+    fn new(paths: &'a [(Vec<u8>, Vec<u8>)], members: &'a [(Vec<u8>, Vec<u8>)]) -> Self {
+        let map = |pairs: &'a [(Vec<u8>, Vec<u8>)]| {
             (pairs.iter())
-                .map(|(old, new)| (old.as_bytes(), new.as_bytes()))
+                .map(|(old, new)| (old.as_slice(), new.as_slice()))
                 .collect::<rustc_hash::FxHashMap<_, _>>()
         };
         Self {

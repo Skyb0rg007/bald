@@ -217,7 +217,8 @@ fn add_debug_section(
         return Ok(None);
     }
     let path = opts.pdb_path.unwrap_or("");
-    if path.as_bytes().contains(&0) {
+    let native_path = bald_input_file_name::decode(path);
+    if native_path.contains(&0) {
         bail!("PDB path contains a NUL byte");
     }
     let name: &'static [u8] = if opts.separate_debug_directory {
@@ -246,7 +247,7 @@ fn add_debug_section(
         0
     } else {
         24usize
-            .checked_add(path.len())
+            .checked_add(native_path.len())
             .and_then(|size| size.checked_add(1))
             .and_then(|size| u32::try_from(size).ok())
             .context("PDB path is too long for a CodeView record")?

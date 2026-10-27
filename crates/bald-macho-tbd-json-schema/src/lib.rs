@@ -270,9 +270,11 @@ fn validate_library<const VERSIONS: bool>(library: &Value, arch: Option<&str>) -
                     );
                 }
             }
-            "allowable_clients" | "reexported_libraries" => {
+            "allowable_clients" | "reexported_libraries" | "rpaths" => {
                 let names = if key == "allowable_clients" {
                     "clients"
+                } else if key == "rpaths" {
+                    "paths"
                 } else {
                     "names"
                 };

@@ -253,7 +253,7 @@ pub fn load_archive<'link>(
     let thin = data.starts_with(bald_ar::THIN_MAGIC);
     let name = input_context
         .storage()
-        .retain(path.display().to_string())
+        .retain(bald_input_file_name::of_path(path).into_owned())
         .as_str();
     let mut members = archive::parse_archive_at_path(input_context, name, path, data, thin)?;
     members.retain(|member| {

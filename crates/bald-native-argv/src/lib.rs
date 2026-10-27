@@ -6,10 +6,23 @@ use std::path::PathBuf;
 pub const HEADER: &str = "--bald-internal-native-argv-v1";
 const FILE: &str = "--bald-internal-native-file=";
 const LITERAL: &str = "--bald-internal-literal-file=";
+const RPATH: &str = "--bald-internal-native-rpath=";
+const RPATH_LINK: &str = "--bald-internal-native-rpath-link=";
+const DEFAULTLIB: &str = "--bald-internal-native-defaultlib=";
+const OSO_PREFIX: &str = "--bald-internal-native-oso-prefix=";
+
+#[derive(Clone, Copy)]
+pub enum PathOption {
+    Rpath,
+    RpathLink,
+    DefaultLibrary,
+    OsoPrefix,
+}
 
 fn marker(text: &str) -> Option<&str> {
-    text.strip_prefix(FILE)
-        .or_else(|| text.strip_prefix(LITERAL))
+    [FILE, LITERAL, RPATH, RPATH_LINK, DEFAULTLIB, OSO_PREFIX]
+        .into_iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
 }
 fn encode(prefix: &str, bytes: &[u8]) -> String {
     let mut text = String::with_capacity(prefix.len() + bytes.len() * 2);
@@ -22,14 +35,34 @@ fn encode(prefix: &str, bytes: &[u8]) -> String {
     text
 }
 
+/// Convert process arguments only when native bytes require typed transport.
+pub fn text_arguments(arguments: Vec<OsString>) -> Result<(Vec<String>, bool), String> {
+    if arguments.iter().any(|arg| arg.to_str().is_none()) {
+        transport(arguments).map(|text| (text, true))
+    } else {
+        Ok((
+            arguments
+                .into_iter()
+                .map(|arg| arg.into_string().unwrap())
+                .collect(),
+            false,
+        ))
+    }
+}
+
 /// Called only after whole-buffer UTF-8 validation failed. Ordinary invocations
 /// keep their existing single buffer, spans and allocation count.
 pub fn transport(arguments: Vec<OsString>) -> Result<Vec<String>, String> {
     let mut result = Vec::with_capacity(arguments.len() + 1);
     let mut literal = false;
+    let mut path_value = false;
     for argument in arguments {
         match argument.into_string() {
             Ok(text) => {
+                path_value = matches!(
+                    text.as_str(),
+                    "-rpath" | "--rpath" | "-rpath-link" | "--rpath-link" | "-oso_prefix"
+                );
                 if marker(&text).is_some() {
                     result.push(format!("{LITERAL}{text}"));
                 } else {
@@ -39,6 +72,42 @@ pub fn transport(arguments: Vec<OsString>) -> Result<Vec<String>, String> {
             }
             Err(path) => {
                 let bytes = path.as_encoded_bytes();
+                if path_value {
+                    let flag = result.pop().expect("native path option precedes its value");
+                    let prefix = match flag.as_str() {
+                        "-oso_prefix" => OSO_PREFIX,
+                        "-rpath-link" | "--rpath-link" => RPATH_LINK,
+                        _ => RPATH,
+                    };
+                    result.push(encode(prefix, bytes));
+                    path_value = false;
+                    continue;
+                }
+                let option = [
+                    b"--rpath=".as_slice(),
+                    b"-rpath=",
+                    b"--rpath-link=",
+                    b"-rpath-link=",
+                    b"/defaultlib:",
+                    b"-defaultlib:",
+                ]
+                .into_iter()
+                .find(|prefix| {
+                    bytes
+                        .get(..prefix.len())
+                        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+                });
+                if !literal && let Some(prefix) = option {
+                    let option = if prefix.ends_with(b"rpath-link=") {
+                        RPATH_LINK
+                    } else if prefix.ends_with(b"rpath=") {
+                        RPATH
+                    } else {
+                        DEFAULTLIB
+                    };
+                    result.push(encode(option, &bytes[prefix.len()..]));
+                    continue;
+                }
                 if bytes.first() == Some(&b'@') || (!literal && bytes.first() == Some(&b'-')) {
                     return Err("non-UTF-8 option or response filename is unsupported".into());
                 }
@@ -69,6 +138,7 @@ pub fn escape_response(text: &str) -> Option<String> {
 pub struct Parse {
     active: bool,
     tokens: Vec<(usize, usize)>,
+    options: Vec<(usize, usize)>,
     consumed: usize,
 }
 impl Parse {
@@ -78,16 +148,20 @@ impl Parse {
         }
         arguments.remove(0);
         let mut tokens = Vec::new();
+        let mut options = Vec::new();
         for text in arguments {
             if let Some(original) = text.strip_prefix(LITERAL) {
                 *text = original;
             } else if text.starts_with(FILE) {
                 tokens.push((text.as_ptr() as usize, text.len()));
+            } else if marker(text).is_some() {
+                options.push((text.as_ptr() as usize, text.len()));
             }
         }
         Self {
             active: true,
             tokens,
+            options,
             consumed: 0,
         }
     }
@@ -106,20 +180,7 @@ impl Parse {
         let payload = text
             .strip_prefix(FILE)
             .ok_or("invalid native input token")?;
-        if payload.len() % 2 != 0 {
-            return Err("malformed native input transport".into());
-        }
-        let mut bytes = Vec::with_capacity(payload.len() / 2);
-        for pair in payload.as_bytes().as_chunks::<2>().0 {
-            let digit = |byte: u8| (byte as char).to_digit(16).map(|digit| digit as u8);
-            let (Some(a), Some(b)) = (digit(pair[0]), digit(pair[1])) else {
-                return Err("malformed native input transport".into());
-            };
-            bytes.push(a * 16 + b);
-        }
-        if bytes.contains(&0) {
-            return Err("NUL in native input path".into());
-        }
+        let bytes = payload_bytes(payload)?;
         #[cfg(unix)]
         let path = {
             use std::os::unix::ffi::OsStringExt;
@@ -133,8 +194,28 @@ impl Parse {
         self.consumed += 1;
         Ok(Some(path))
     }
+    pub fn path_option(&mut self, text: &str) -> Result<Option<(PathOption, String)>, String> {
+        if !self.active || !self.options.contains(&(text.as_ptr() as usize, text.len())) {
+            return Ok(None);
+        }
+        let (kind, payload) = [
+            (RPATH, PathOption::Rpath),
+            (RPATH_LINK, PathOption::RpathLink),
+            (DEFAULTLIB, PathOption::DefaultLibrary),
+            (OSO_PREFIX, PathOption::OsoPrefix),
+        ]
+        .into_iter()
+        .find_map(|(prefix, kind)| text.strip_prefix(prefix).map(|payload| (kind, payload)))
+        .ok_or("invalid native path option")?;
+        let bytes = payload_bytes(payload)?;
+        self.consumed += 1;
+        Ok(Some((
+            kind,
+            bald_input_file_name::encode(&bytes).into_owned(),
+        )))
+    }
     pub fn finish(&self) -> Result<(), String> {
-        if self.tokens.len() != self.consumed {
+        if self.tokens.len() + self.options.len() != self.consumed {
             return Err(
                 "a non-UTF-8 argument was used as an option operand, rather than an input file"
                     .into(),
@@ -142,4 +223,22 @@ impl Parse {
         }
         Ok(())
     }
+}
+
+fn payload_bytes(payload: &str) -> Result<Vec<u8>, String> {
+    if !payload.len().is_multiple_of(2) {
+        return Err("malformed native input transport".into());
+    }
+    let mut bytes = Vec::with_capacity(payload.len() / 2);
+    for pair in payload.as_bytes().as_chunks::<2>().0 {
+        let digit = |byte: u8| (byte as char).to_digit(16).map(|digit| digit as u8);
+        let (Some(a), Some(b)) = (digit(pair[0]), digit(pair[1])) else {
+            return Err("malformed native input transport".into());
+        };
+        bytes.push(a * 16 + b);
+    }
+    if bytes.contains(&0) {
+        return Err("NUL in native input path".into());
+    }
+    Ok(bytes)
 }

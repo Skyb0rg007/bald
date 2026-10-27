@@ -87,10 +87,12 @@ pub fn parse_loader_bytes(
     parse_dylib_bytes_impl(name, whole, cputype, subtype, true).with_kind(ErrorKind::MalformedInput)
 }
 
-/// A binary dylib's `LC_RPATH` entries, unexpanded; none for a text stub
-/// or anything unreadable. Only a re-export that is not found otherwise
+/// Binary LC_RPATH or target-filtered v5 stub paths, unexpanded. Only a re-export that is not found otherwise
 /// needs them, so they are read on that miss rather than with the exports.
-pub fn rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>) -> Vec<String> {
+pub fn rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>, arch: Option<&str>) -> Vec<String> {
+    if tbd_v5::is_json_tbd(whole) {
+        return tbd_v5::rpaths(whole, arch);
+    }
     let data = if is_fat(whole) {
         fat_slice_for("", whole, cputype, subtype).unwrap_or(&[])
     } else {
@@ -395,6 +397,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
     let mut document_ended = false;
     // Which spelling the objc-class lists use: see `objc_name`.
     let mut tbd_version = 4u32;
+    let mut schema_section = "";
     let mut exports: Vec<Vec<u8>> = Vec::new();
     let mut weak_exports: Vec<Vec<u8>> = Vec::new();
     let mut thread_local_exports = Vec::new();
@@ -459,6 +462,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
             {
                 tbd_version = n;
             }
+            schema_section = "";
             document_ended = false;
             if explicit_start {
                 continue;
@@ -471,6 +475,10 @@ fn parse_yaml_records<const EXPORTS: bool>(
         let trimmed = line.trim_start();
         let top_level = !line.starts_with(' ') && !trimmed.starts_with('-');
         if top_level {
+            if let Some((key, _)) = trimmed.split_once(':') {
+                bald_macho_tbd_syntax::schema::key(tbd_version, "", key)?;
+                schema_section = bald_macho_tbd_syntax::schema::section(key);
+            }
             entry_live = true;
             in_exports = matches!(trimmed, "exports:" | "reexports:");
             in_reex_libs = trimmed == "reexported-libraries:";
@@ -527,6 +535,13 @@ fn parse_yaml_records<const EXPORTS: bool>(
                 }
             }
             continue;
+        }
+        if let Some((key, _)) = trimmed
+            .strip_prefix("- ")
+            .unwrap_or(trimmed)
+            .split_once(':')
+        {
+            bald_macho_tbd_syntax::schema::key(tbd_version, schema_section, key.trim())?;
         }
         if in_clients {
             if trimmed.starts_with("- ") {

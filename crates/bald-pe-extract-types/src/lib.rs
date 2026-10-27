@@ -19,6 +19,7 @@ pub struct ExportRoots<'a> {
     pub i386: bool,
     /// The lld-link driver, rather than a GNU-style (MinGW) one.
     pub msvc: bool,
+    pub gnu: bool,
     /// lld-link's MinGW mode: `@N` alone decorates no name.
     pub mingw: bool,
     pub fixup: bool,
@@ -70,7 +71,8 @@ impl CachedArchive<'_> {
     /// which stays the same when the archive is rebuilt around it.
     pub fn object_name(&self, archive: &std::path::Path, offset: u64) -> String {
         if self.lazy_object {
-            return bald_input_name::stable_input_name(&archive.display().to_string()).into_owned();
+            return bald_input_name::stable_input_name(&bald_input_file_name::of_path(archive))
+                .into_owned();
         }
         let name = self
             .members
@@ -79,8 +81,11 @@ impl CachedArchive<'_> {
             .and_then(|index| self.names.get(index))
             .filter(|name| !name.is_empty());
         match name {
-            Some(name) => format!("{}({name})", archive.display()),
-            None => format!("{}(member at {offset:#x})", archive.display()),
+            Some(name) => format!("{}({name})", bald_input_file_name::of_path(archive)),
+            None => format!(
+                "{}(member at {offset:#x})",
+                bald_input_file_name::of_path(archive)
+            ),
         }
     }
 }
@@ -145,6 +150,7 @@ pub fn cached_archive_symbols<'a>(
     key: (usize, u64),
     names: &mut ArchiveNames<'a>,
     cache: &mut SymbolCache<'a>,
+    gnu: bool,
 ) -> Arc<ArchiveSymbols> {
     if let Some(symbols) = cache.summaries.get(&key) {
         return symbols.clone();
@@ -162,7 +168,7 @@ pub fn cached_archive_symbols<'a>(
             planned.plan.into_symbols(ids)
         }
         None => {
-            let plan = SymbolPlan::new(object);
+            let plan = SymbolPlan::new(object, gnu);
             let ids = plan
                 .names
                 .iter()
@@ -182,12 +188,13 @@ pub fn cached_archive_symbols_all<'a>(
     objects: &[(&coff::CoffObject<'a>, (usize, u64))],
     names: &mut ArchiveNames<'a>,
     cache: &mut SymbolCache<'a>,
+    gnu: bool,
 ) -> Vec<Arc<ArchiveSymbols>> {
     let plans: Vec<Option<SymbolPlan<'a>>> = objects
         .par_iter()
         .map(|&(object, key)| {
             (!cache.summaries.contains_key(&key) && !cache.planned.contains_key(&key))
-                .then(|| SymbolPlan::new(object))
+                .then(|| SymbolPlan::new(object, gnu))
         })
         .collect();
     let batch = plans
@@ -205,7 +212,7 @@ pub fn cached_archive_symbols_all<'a>(
     }
     objects
         .iter()
-        .map(|&(object, key)| cached_archive_symbols(object, key, names, cache))
+        .map(|&(object, key)| cached_archive_symbols(object, key, names, cache, gnu))
         .collect()
 }
 
@@ -224,8 +231,8 @@ pub struct PlannedSymbols<'a> {
     known: Vec<Option<usize>>,
 }
 impl<'a> PlannedSymbols<'a> {
-    pub fn new(object: &coff::CoffObject<'a>, names: &ArchiveNames<'a>) -> Self {
-        let plan = SymbolPlan::new(object);
+    pub fn new(object: &coff::CoffObject<'a>, names: &ArchiveNames<'a>, gnu: bool) -> Self {
+        let plan = SymbolPlan::new(object, gnu);
         let hashes: Vec<u64> = plan.names.iter().map(|n| ArchiveNames::hash(n)).collect();
         let known = (plan.names.iter().zip(&hashes))
             .map(|(name, &hash)| names.lookup_hashed(name, hash))
@@ -258,7 +265,7 @@ impl<'a> SymbolPlan<'a> {
     /// this purpose: it satisfies an unresolved reference unless a real
     /// definition is already present, and must not spuriously pull an archive
     /// member.
-    fn new(o: &coff::CoffObject<'a>) -> Self {
+    fn new(o: &coff::CoffObject<'a>, gnu: bool) -> Self {
         let mut plan = Self {
             names: Vec::new(),
             defined: Vec::new(),
@@ -313,11 +320,14 @@ impl<'a> SymbolPlan<'a> {
         // link.exe/LLD extract that member even though no relocation
         // references it. Forwarded exports deliberately do not create a local
         // undefined reference.
-        for name in o
-            .directive_values(b"export")
-            .filter_map(coff_local_export_target)
-        {
-            push(Cow::Owned(name.to_vec()), false);
+        // GNU processes .drectve exports after archive extraction.
+        if !gnu {
+            for name in o
+                .directive_values(b"export")
+                .filter_map(coff_local_export_target)
+            {
+                push(Cow::Owned(name.to_vec()), false);
+            }
         }
         plan
     }
@@ -344,7 +354,7 @@ fn coff_archive_symbols<'a>(
     o: &coff::CoffObject<'a>,
     names: &mut ArchiveNames<'a>,
 ) -> ArchiveSymbols {
-    cached_archive_symbols(o, (0, 0), names, &mut SymbolCache::default())
+    cached_archive_symbols(o, (0, 0), names, &mut SymbolCache::default(), false)
         .as_ref()
         .clone()
 }

@@ -92,6 +92,28 @@ pub fn parse_archive_with_unique_names_serial<'link>(
         .map(|archive| archive.members)
 }
 
+/// Unique member identities with the opened native archive path kept separate
+/// from its retained text label, including for thin-member resolution.
+pub fn parse_archive_with_unique_names_at_path<'link>(
+    context: &InputContext<'link>,
+    archive_name: &'link str,
+    path: &Path,
+    data: &'link [u8],
+    thin: bool,
+    allow_parallel: bool,
+) -> Result<Vec<Member<'link>>> {
+    parse_archive_impl::<true>(
+        context,
+        archive_name,
+        data,
+        thin,
+        allow_parallel,
+        false,
+        Some(path),
+    )
+    .map(|archive| archive.members)
+}
+
 fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
     context: &InputContext<'link>,
     archive_name: &'link str,

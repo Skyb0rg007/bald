@@ -188,6 +188,23 @@ impl Expr {
         self.any(&|e| matches!(e, Expr::Sym(n) if n == name))
     }
 
+    /// Archive demand follows frontend policy: LLD includes value reads
+    /// guarded by DEFINED, while GNU leaves those guards lazy.
+    #[expect(clippy::wildcard_enum_match_arm)]
+    pub fn extraction_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>, lld: bool) {
+        if !lld {
+            return self.value_refs(out);
+        }
+        match self {
+            Expr::Sym(name) => out.push(name),
+            _ => {
+                for child in self.children() {
+                    child.extraction_refs(out, true);
+                }
+            }
+        }
+    }
+
     /// PROVIDE value references, excluding DEFINED queries and guarded reads.
     pub fn value_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         self.guarded_refs(out, &mut Vec::new());

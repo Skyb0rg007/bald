@@ -141,7 +141,7 @@ pub fn load_plugin<'link>(
                 real_wrapper.display()
             )
         })?;
-        let proxy = wrapper.plugin_path().display().to_string();
+        let proxy = bald_input_file_name::of_path(wrapper.plugin_path()).into_owned();
         if let Some(index) = wrapper_option {
             options[index] = proxy;
         } else {
@@ -157,7 +157,10 @@ pub fn load_plugin<'link>(
                 .suffix(".res")
                 .tempfile()
                 .context("cannot create GCC LTO resolution control file")?;
-            options.push(format!("-fresolution={}", file.path().display()));
+            options.push(format!(
+                "-fresolution={}",
+                bald_input_file_name::of_path(file.path())
+            ));
             resolution_file = Some(file);
         }
         let has_regular = raw

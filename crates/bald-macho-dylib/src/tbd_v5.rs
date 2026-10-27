@@ -224,3 +224,20 @@ fn symbols(section: &Value, keep: &dyn Fn(&[u8]) -> bool, dylib: &mut MachoDylib
         push(name.as_bytes().to_vec());
     }
 }
+
+/// Read stub search paths only on an external re-export miss, like LC_RPATH.
+pub(crate) fn rpaths(data: &[u8], arch: Option<&str>) -> Vec<String> {
+    let Ok(root) = serde_json::from_slice::<Value>(data) else {
+        return Vec::new();
+    };
+    let Some(main) = root.get("main_library") else {
+        return Vec::new();
+    };
+    entries(main, "rpaths")
+        .filter(|entry| {
+            entry.get("targets").is_none() || arch_matches(arch, strings(entry, "targets"))
+        })
+        .flat_map(|entry| strings(entry, "paths"))
+        .map(str::to_owned)
+        .collect()
+}

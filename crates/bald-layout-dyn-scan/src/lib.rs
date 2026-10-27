@@ -405,7 +405,10 @@ pub fn scan_prepare(
                     }
                 ) {
                     bald_version_script::ExportVersion::Node(
-                        vs.nodes.iter().position(|node| node.name().is_some_and(|name| name == g.name)).expect("version-name definition has a version node")
+                        vs.nodes
+                            .iter()
+                            .position(|node| node.name().is_some_and(|name| name == g.name))
+                            .expect("version-name definition has a version node"),
                     )
                 } else {
                     vs.classify_global(&resolution.globals, gidx, g.name, false)?

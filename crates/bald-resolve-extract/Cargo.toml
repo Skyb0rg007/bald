@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-expressions = { path = "../bald-resolve-extract-expressions" }
 bald-script-name = { path = "../bald-script-name" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 rustc-hash.workspace = true

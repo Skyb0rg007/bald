@@ -146,8 +146,13 @@ fn yaml_client_targets_can_follow_the_client_list() {
             for suffix in ["", "--- !tapi-tbd\ninstall-name: /next\n"] {
                 let text = format!(
                     "{}{field}:\n  - {clients}: [ out ]\n    targets: []\n{suffix}",
-                    document(4, "/root", &[])
+                    document(if field == "exports" { 3 } else { 4 }, "/root", &[])
                 );
+                let text = if field == "exports" {
+                    text.replace("    targets: []", "    archs: []")
+                } else {
+                    text
+                };
                 for text in [text.clone(), text.replacen("/root", "&root /root", 1)] {
                     assert!(parse(&text, metadata).allowable_clients.is_empty());
                 }

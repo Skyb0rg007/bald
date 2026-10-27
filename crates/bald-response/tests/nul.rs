@@ -138,22 +138,48 @@ fn main() {
             check(&[&format!("@{}", path.display())], &["entry"]);
         }
     }
-    for (payload, flags) in [
-        (b"entry\xff\0".as_slice(), vec![]),
-        (b"/out:bad entry\0\xff".as_slice(), vec![]),
-        (b"entry\0\xff".as_slice(), vec!["-flavor", "gnu"]),
-        (b"entry\0\xff".as_slice(), vec!["/out:bad"]),
+    // Native tokens now share process argv's typed transport, including when
+    // a response file selected the quoting. Bytes after GNU's NUL remain ignored.
+    for (payload, flags, expected) in [
+        (
+            b"entry\xff\0".as_slice(),
+            vec![],
+            vec![
+                "--bald-internal-native-argv-v1",
+                "--bald-internal-native-file=656e747279ff",
+            ],
+        ),
+        (
+            b"/out:bad entry\0\xff".as_slice(),
+            vec![],
+            vec![
+                "--bald-internal-native-argv-v1",
+                "/out:bad",
+                "entry",
+                "--bald-internal-native-file=ff",
+            ],
+        ),
+        (
+            b"entry\0\xff".as_slice(),
+            vec!["-flavor", "gnu"],
+            vec!["--bald-internal-native-argv-v1", "entry"],
+        ),
+        (
+            b"entry\0\xff".as_slice(),
+            vec!["/out:bad"],
+            vec![
+                "--bald-internal-native-argv-v1",
+                "/out:bad",
+                "entry",
+                "--bald-internal-native-file=ff",
+            ],
+        ),
     ] {
         std::fs::write(&inner, payload).unwrap();
-        let failure = Command::new(std::env::current_exe().unwrap())
-            .args(flags)
-            .arg(format!("@{}", inner.display()))
-            .env("BALD_RESPONSE_NUL_CHILD", "1")
-            .env_remove("LINK")
-            .env_remove("_LINK_")
-            .output()
-            .unwrap();
-        assert!(!failure.status.success(), "{payload:?}");
+        let response = format!("@{}", inner.display());
+        let mut arguments = flags;
+        arguments.push(&response);
+        check(&arguments, &expected);
     }
     // Migrated from the private unit helper to the complete process loader.
     let leaf = dir.join("depth-0.rsp");

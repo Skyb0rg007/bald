@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-file-name = { path = "../bald-input-file-name" }
 bald-pdb-uses = { path = "../bald-pdb-uses" }
 bald-pdb-linker = { path = "../bald-pdb-linker" }
 bald-pdb-dbi = { path = "../bald-pdb-dbi" }

@@ -38,7 +38,7 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
     } = inputs;
     use std::fmt::Write;
     let mut m = String::new();
-    let _ = writeln!(m, "# Path: {}", output.display());
+    let _ = writeln!(m, "# Path: {}", bald_input_file_name::of_path(output));
     let _ = writeln!(
         m,
         "# Arch: {}",

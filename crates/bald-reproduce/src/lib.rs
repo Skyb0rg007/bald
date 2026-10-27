@@ -60,10 +60,16 @@ fn stored(path: &Path, base: &Base<'_>, directory: bool) -> String {
             }
         }
     }
-    let text = normalized.to_string_lossy();
+    let bytes = normalized.as_os_str().as_encoded_bytes();
     #[cfg(windows)]
-    let text = text.replace('\\', "/");
-    text.trim_start_matches('/').to_string()
+    let normalized_bytes: Vec<_> = bytes
+        .iter()
+        .map(|&b| if b == b'\\' { b'/' } else { b })
+        .collect();
+    #[cfg(windows)]
+    let bytes = normalized_bytes.as_slice();
+    let start = bytes.iter().take_while(|&&b| b == b'/').count();
+    bald_input_file_name::encode(&bytes[start..]).into_owned()
 }
 
 fn stored_search_path(value: &str, base: &Base<'_>) -> String {
@@ -73,7 +79,7 @@ fn stored_search_path(value: &str, base: &Base<'_>) -> String {
             if entry.contains("$ORIGIN") || entry.contains("${ORIGIN}") {
                 entry.to_string()
             } else {
-                stored_dir(Path::new(entry), base)
+                stored_dir(bald_input_file_name::path(entry).as_ref(), base)
             }
         })
         .collect::<Vec<_>>()
@@ -133,7 +139,12 @@ pub fn write(
     };
     let rewritten: rustc_hash::FxHashMap<String, String> = files
         .iter()
-        .map(|f| (f.to_string_lossy().into_owned(), stored_path(f, &base)))
+        .map(|f| {
+            (
+                bald_input_file_name::of_path(f).into_owned(),
+                stored_path(f, &base),
+            )
+        })
         .collect();
 
     // The command line, with every path that names one of those files
@@ -184,7 +195,31 @@ pub fn write(
     }
     let mut skip_value = false;
     let mut skip_reproduce_value = false;
-    for arg in argv {
+    let mut original = argv.to_vec();
+    let mut native = bald_native_argv::Parse::prepare(&mut original);
+    for arg in &original {
+        if let Some(path) = native.file(arg).map_err(anyhow::Error::msg)? {
+            response.push(stored_path(&path, &base));
+            continue;
+        }
+        if let Some((kind, value)) = native.path_option(arg).map_err(anyhow::Error::msg)? {
+            match kind {
+                bald_native_argv::PathOption::OsoPrefix => {
+                    response.extend(["-oso_prefix".to_owned(), value])
+                }
+                bald_native_argv::PathOption::Rpath => {
+                    response.extend(["--rpath".to_owned(), value])
+                }
+                bald_native_argv::PathOption::RpathLink => {
+                    response.extend(["--rpath-link".to_owned(), value])
+                }
+                bald_native_argv::PathOption::DefaultLibrary => {
+                    let path = rewritten.get(&value).unwrap_or(&value);
+                    response.push(format!("/defaultlib:{path}"));
+                }
+            }
+            continue;
+        }
         if skip_reproduce_value {
             skip_reproduce_value = false;
             continue;
@@ -291,9 +326,15 @@ pub fn write(
         {
             format!("{flag}={}", stored_search_path(value, &base))
         } else if let Some(dir) = arg.strip_prefix("-L").filter(|d| !d.is_empty()) {
-            format!("-L{}", stored_dir(Path::new(dir), &base))
+            format!(
+                "-L{}",
+                stored_dir(bald_input_file_name::path(dir).as_ref(), &base)
+            )
         } else if let Some(dir) = arg.strip_prefix("--library-path=") {
-            format!("--library-path={}", stored_dir(Path::new(dir), &base))
+            format!(
+                "--library-path={}",
+                stored_dir(bald_input_file_name::path(dir).as_ref(), &base)
+            )
         } else if let Some(replacement) = rewritten.get(*arg) {
             replacement.clone()
         } else if let Some((flag, value)) = arg.split_once('=')
@@ -315,7 +356,10 @@ pub fn write(
                 format!("{flag}:{}", file_name(value))
             } else if flag.eq_ignore_ascii_case("/libpath") || flag.eq_ignore_ascii_case("-libpath")
             {
-                format!("{flag}:{}", stored_dir(Path::new(value), &base))
+                format!(
+                    "{flag}:{}",
+                    stored_dir(bald_input_file_name::path(value).as_ref(), &base)
+                )
             } else if flag.starts_with(['/', '-'])
                 && let Some(replacement) = rewritten.get(value)
             {
@@ -345,7 +389,9 @@ pub fn write(
                     v
                 }
             }),
-            "-L" | "--library-path" => tokens.next().map(|v| stored_dir(Path::new(&v), &base)),
+            "-L" | "--library-path" => tokens
+                .next()
+                .map(|v| stored_dir(bald_input_file_name::path(&v).as_ref(), &base)),
             _ => None,
         };
         fixed.push(token);
@@ -356,36 +402,36 @@ pub fn write(
 
     // Response tokens are separate lines, but whitespace within a path is not
     // a token separator. Quote for the replay's tokenizer (see `windows`).
-    let fixed = fixed
-        .iter()
-        .map(|line| {
-            if windows {
-                let mut result = String::from("\"");
-                let mut slashes = 0;
-                for c in line.chars() {
-                    if c == '\\' {
-                        slashes += 1;
-                        continue;
-                    }
-                    result.extend(std::iter::repeat_n(
-                        '\\',
-                        if c == '\"' { slashes * 2 + 1 } else { slashes },
-                    ));
-                    result.push(c);
-                    slashes = 0;
-                }
-                result.extend(std::iter::repeat_n('\\', slashes * 2));
-                result.push('\"');
-                result
-            } else {
-                format!("\"{}\"", line.replace('\\', "\\\\").replace('\"', "\\\""))
+    let mut response_bytes = Vec::new();
+    for line in &fixed {
+        let bytes = bald_input_file_name::restore(line.as_bytes());
+        response_bytes.push(b'"');
+        let mut slashes = 0;
+        for &byte in bytes.iter() {
+            if windows && byte == b'\\' {
+                slashes += 1;
+                continue;
             }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n";
+            if windows {
+                response_bytes.extend(std::iter::repeat_n(
+                    b'\\',
+                    if byte == b'"' {
+                        slashes * 2 + 1
+                    } else {
+                        slashes
+                    },
+                ));
+                slashes = 0;
+            } else if matches!(byte, b'\\' | b'"') {
+                response_bytes.push(b'\\');
+            }
+            response_bytes.push(byte);
+        }
+        response_bytes.extend(std::iter::repeat_n(b'\\', slashes * 2));
+        response_bytes.extend_from_slice(b"\"\n");
+    }
     let mut tar = Vec::new();
-    tar_append(&mut tar, &format!("{stem}/response.txt"), fixed.as_bytes());
+    tar_append(&mut tar, &format!("{stem}/response.txt"), &response_bytes);
     tar_append(
         &mut tar,
         &format!("{stem}/version.txt"),
@@ -470,11 +516,13 @@ fn file_name(path: &str) -> &str {
 /// enough — a 155/100 split covers nearly every real path, and GNU's
 /// extension covers the rest without inventing a third convention.
 fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) {
-    fn header(tar: &mut Vec<u8>, name: &str, prefix: &str, size: usize, kind: u8) {
+    let native_name = bald_input_file_name::restore(name.as_bytes());
+    let name = native_name.as_ref();
+    fn header(tar: &mut Vec<u8>, name: &[u8], prefix: &[u8], size: usize, kind: u8) {
         let start = tar.len();
         tar.resize(start + 512, 0);
         let block = &mut tar[start..start + 512];
-        block[..name.len()].copy_from_slice(name.as_bytes());
+        block[..name.len()].copy_from_slice(name);
         // Mode 0644, uid/gid 0, mtime 0: a reproduction is about content, and
         // a fixed stamp makes two tars of the same link compare equal.
         block[100..108].copy_from_slice(b"0000644\0");
@@ -486,7 +534,7 @@ fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) {
         block[156] = kind;
         block[257..263].copy_from_slice(b"ustar\0");
         block[263..265].copy_from_slice(b"00");
-        block[345..345 + prefix.len()].copy_from_slice(prefix.as_bytes());
+        block[345..345 + prefix.len()].copy_from_slice(prefix);
         let sum: u32 = block.iter().map(|&b| b as u32).sum();
         let chksum = format!("{sum:06o}\0 ");
         block[148..156].copy_from_slice(chksum.as_bytes());
@@ -497,21 +545,21 @@ fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) {
         tar.resize(tar.len() + pad, 0);
     }
     if name.len() <= 100 {
-        header(tar, name, "", data.len(), b'0');
+        header(tar, name, b"", data.len(), b'0');
     } else if let Some((prefix, rest)) = split_tar_name(name) {
         header(tar, rest, prefix, data.len(), b'0');
     } else {
         // GNU long name: the name is the payload of an 'L' record, and the
         // real header follows with a truncated stand-in, cut on a character
         // boundary so a non-ASCII path cannot split a UTF-8 sequence.
-        let mut long = name.as_bytes().to_vec();
+        let mut long = name.to_vec();
         long.push(0);
-        header(tar, "././@LongLink", "", long.len(), b'L');
+        header(tar, b"././@LongLink", b"", long.len(), b'L');
         body(tar, &long);
         header(
             tar,
-            &name[..name.floor_char_boundary(100)],
-            "",
+            &name[..std::str::from_utf8(name).map_or(100, |text| text.floor_char_boundary(100))],
+            b"",
             data.len(),
             b'0',
         );
@@ -534,8 +582,8 @@ fn size_field(field: &mut [u8], size: usize) {
 
 /// ustar splits a path at a `/` so that the tail fits in 100 bytes and the
 /// head in 155.
-fn split_tar_name(name: &str) -> Option<(&str, &str)> {
-    let bytes = name.as_bytes();
+fn split_tar_name(name: &[u8]) -> Option<(&[u8], &[u8])> {
+    let bytes = name;
     let mut best = None;
     for (i, &b) in bytes.iter().enumerate() {
         if b != b'/' {

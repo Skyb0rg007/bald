@@ -73,7 +73,12 @@ pub fn append_loader_strings(
             .iter()
             .map(|dso| dso.soname.len())
             .chain(strings.soname.into_iter().map(str::len))
-            .chain(strings.rpath.into_iter().map(str::len))
+            .chain(
+                strings
+                    .rpath
+                    .into_iter()
+                    .map(|path| bald_input_file_name::restore(path.as_bytes()).len()),
+            )
             .chain(strings.audit.into_iter().map(str::len))
             .chain(depaudit.into_iter().map(<[u8]>::len))
             .chain(strings.filter.iter().map(String::len))
@@ -85,7 +90,9 @@ pub fn append_loader_strings(
         needed.push(append(dynstr, dso.soname.as_slice()));
     }
     let soname = strings.soname.map(|name| append(dynstr, name.as_bytes()));
-    let runpath = strings.rpath.map(|paths| append(dynstr, paths.as_bytes()));
+    let runpath = strings
+        .rpath
+        .map(|paths| append(dynstr, &bald_input_file_name::restore(paths.as_bytes())));
     let audit = strings.audit.map(|text| append(dynstr, text.as_bytes()));
     let depaudit = depaudit.map(|text| append(dynstr, text));
     let filters = strings

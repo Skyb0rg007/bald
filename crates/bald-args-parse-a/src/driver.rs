@@ -18,13 +18,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
-    let input_format = |name: &str| {
-        check_input_format(if state.common.lld && name == "elf" {
-            "default"
-        } else {
-            name
-        })
-    };
     match arg {
         "-o" | "--output" => {
             state.common.output = PathBuf::from(next("-o")?);
@@ -64,7 +57,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // embeds the file; every other name is the ELF this linker
         // reads anyway, and a name for another target is refused rather
         // than silently ignored.
-        "-b" | "--format" => state.input.binary_format = input_format(next(arg)?)?,
+        "-b" | "--format" => {
+            state.input.binary_format = input_format_checked(next(arg)?, state.common.lld)?
+        }
         // This exact ld64 option must precede the joined `-bFORMAT`
         // spelling below, or `-bundle` is misread as `-b undle`.
         "-bundle" => {
@@ -72,10 +67,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.macho.bundle = true;
         }
         s if s.starts_with("--format=") => {
-            state.input.binary_format = input_format(&s["--format=".len()..])?
+            state.input.binary_format =
+                input_format_checked(&s["--format=".len()..], state.common.lld)?
         }
         s if s.starts_with("-b") && s.len() > 2 => {
-            state.input.binary_format = input_format(&s[2..])?
+            state.input.binary_format = input_format_checked(&s[2..], state.common.lld)?
         }
         "-l" | "--library" => state.input.push(InputKind::Lib(next("-l")?.to_string())),
         "--stats" => state.common.stats = true,
@@ -100,20 +96,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Thread control, spelled as mold and lld spell it. Build systems
         // do pass these through; an unknown-flag bail on `--threads=N`
         // fails the link outright.
-        "--no-threads" => state.common.threads = Some(1),
-        "--threads" => state.common.threads = None,
-        s if s.starts_with("--threads=") => {
-            let v = &s["--threads=".len()..];
-            match v.parse::<usize>() {
-                Ok(n) if (1..=bald_pool_policy::MAX_THREADS).contains(&n) => {
-                    state.common.threads = Some(n)
-                }
-                _ => bail!(
-                    "--threads: expected a count in 1..={}, got {v}",
-                    bald_pool_policy::MAX_THREADS
-                ),
-            }
+        "--no-threads" => {
+            state.common.threads = Some(1);
+            state.common.invalid_thread_jobs = None;
         }
+        "--threads" if state.common.lld => set_threads(state.common, next(arg)?)?,
+        "--threads" => {
+            state.common.threads = None;
+            state.common.invalid_thread_jobs = None;
+        }
+        s if s.starts_with("--threads=") => set_threads(state.common, &s["--threads=".len()..])?,
         "--version" => return Ok(ParseAction::Print(PrintRequest::Version)),
         // GNU ld's -v and -V print the version and go on to link; only a
         // command line without inputs stops there.
@@ -284,4 +276,37 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         _ => return Ok(ParseAction::Unrecognized),
     }
     Ok(ParseAction::Handled)
+}
+
+fn thread_count(value: &str) -> Result<usize> {
+    bald_args_spelling::numbers::llvm_unsigned(value, 0)
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| (1..=bald_pool_policy::MAX_THREADS).contains(n))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "--threads: expected a count in 1..={}, got {value}",
+                bald_pool_policy::MAX_THREADS
+            )
+        })
+}
+
+fn input_format_checked(name: &str, lld: bool) -> Result<bool> {
+    if lld && !matches!(name, "elf" | "default" | "binary") {
+        bail!("unknown input format: {name}");
+    }
+    check_input_format(if lld && name == "elf" {
+        "default"
+    } else {
+        name
+    })
+}
+
+fn set_threads(common: &mut CommonState, value: &str) -> Result<()> {
+    common.threads = Some(thread_count(value)?);
+    common.invalid_thread_jobs = (common.lld
+        && bald_args_spelling::numbers::llvm_unsigned(value, 10)
+            .and_then(|n| u32::try_from(n).ok())
+            .is_none())
+    .then(|| value.to_owned());
+    Ok(())
 }

@@ -29,6 +29,9 @@ pub struct DylibRequest<'a, 'link> {
     /// The minimum OS version, packed: what `$ld$` directives match.
     pub min_os: u32,
     pub export_patterns: &'a [BytePattern],
+    pub library_paths: &'a [PathBuf],
+    pub framework_paths: &'a [PathBuf],
+    pub no_default_search: bool,
     pub syslibroot: &'a Option<PathBuf>,
     /// The output, when it is an executable: what `@executable_path` in a
     /// re-exported library's install name names.
@@ -94,6 +97,42 @@ pub fn tbd_for_install_name(
     candidates.into_iter().find(|candidate| exists(candidate))
 }
 
+/// Resolve the basename before considering the original install location.
+pub fn find_reexport_search(
+    install: &str,
+    libraries: &[PathBuf],
+    frameworks: &[PathBuf],
+    search: &bald_macho_driver_paths::Search<'_>,
+    mut exists: impl FnMut(&Path) -> bool,
+) -> Option<PathBuf> {
+    let stem = Path::new(install).file_stem()?.to_str()?;
+    let marker = format!("/{stem}.framework/");
+    if let Some(at) = install.rfind(&marker) {
+        let relative = &install[at + 1..];
+        for dir in search.dirs(
+            frameworks,
+            ["System/Library/Frameworks", "Library/Frameworks"],
+        ) {
+            let candidate = dir.join(relative);
+            for path in [candidate.with_extension("tbd"), candidate] {
+                if exists(&path) {
+                    return Some(path);
+                }
+            }
+        }
+    } else {
+        for dir in search.dirs(libraries, ["usr/lib", "usr/local/lib"]) {
+            for extension in ["tbd", "dylib", "so"] {
+                let path = dir.join(format!("{stem}.{extension}"));
+                if exists(&path) {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Where ld64 looks for a re-exported library that is not under the SDK:
 /// at its install name itself, or with an `@executable_path`,
 /// `@loader_path` or `@rpath` prefix expanded, the last two relative to the
@@ -103,6 +142,7 @@ pub fn find_reexport_fallback(
     install: &str,
     (from, from_data, cputype, subtype): (&Path, &[u8], i32, Option<i32>),
     executable: Option<&Path>,
+    arch: Option<&str>,
     mut exists: impl FnMut(&Path) -> bool,
 ) -> Option<PathBuf> {
     if !install.starts_with('@') {
@@ -124,7 +164,7 @@ pub fn find_reexport_fallback(
         }
     };
     let candidates: Vec<PathBuf> = match install.strip_prefix("@rpath/") {
-        Some(rest) => (bald_macho_dylib::rpaths(from_data, cputype, subtype).iter())
+        Some(rest) => (bald_macho_dylib::rpaths(from_data, cputype, subtype, arch).iter())
             .filter_map(|rpath| match rpath.starts_with('@') {
                 true => expand(rpath),
                 false => Some(PathBuf::from(rpath)),
@@ -133,7 +173,10 @@ pub fn find_reexport_fallback(
             .collect(),
         None => expand(install).into_iter().collect(),
     };
-    candidates.into_iter().find(|candidate| exists(candidate))
+    candidates
+        .into_iter()
+        .flat_map(|path| [path.with_extension("tbd"), path])
+        .find(|candidate| exists(candidate))
 }
 
 pub struct ParsedDylibs {
@@ -165,6 +208,9 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
         min_os,
         export_patterns,
         syslibroot,
+        library_paths,
+        framework_paths,
+        no_default_search,
         executable,
         implicit_dylibs,
         roots,
@@ -294,6 +340,21 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
                 let exists =
                     |path: &Path| bald_input_probe::exists(input_context.cache_recorder(), path);
                 let Some(stub) = replacement
+                    .or_else(|| {
+                        let search = bald_macho_driver_paths::Search {
+                            syslibroot,
+                            dylibs_first: true,
+                            no_defaults: no_default_search,
+                            print: false,
+                        };
+                        find_reexport_search(
+                            &install_name,
+                            library_paths,
+                            framework_paths,
+                            &search,
+                            exists,
+                        )
+                    })
                     .or_else(|| tbd_for_install_name(syslibroot, &install_name, exists))
                     .or_else(|| {
                         let (from_path, from_data, _) = &froms[from];
@@ -303,7 +364,14 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
                             target_cputype,
                             target_subtype,
                         );
-                        find_reexport_fallback(syslibroot, &install_name, from, executable, exists)
+                        find_reexport_fallback(
+                            syslibroot,
+                            &install_name,
+                            from,
+                            executable,
+                            arch_name,
+                            exists,
+                        )
                     })
                 else {
                     if froms[from].2 {

@@ -16,37 +16,97 @@ pub struct RelocationOptions<'a> {
 }
 impl<'a> RelocationOptions<'a> {
     pub fn of(layout: RelocationLayout<'a, '_>) -> Self {
+        // Exhaustive classification makes any added layout field require a cache-proof review.
+        let RelocationLayout {
+            icf_folded: _,
+            arch: _,
+            outsecs: _,
+            placements: _,
+            debug_twins: _,
+            merge: _,
+            values: _,
+            symbol_flags: _,
+            many_merge_frags: _,
+            got: _,
+            got_addr: _,
+            ppc64_toc: _,
+            got_base: _,
+            got_addr_off_global: _,
+            tp_addr: _,
+            tls_vaddr: _,
+            shared,
+            dynamic: _,
+            deletions: _,
+            gp_addr: _,
+            x86_jump_flips: _,
+            branch_routes: _,
+            veneer_route: _,
+            dynamic_addr: _,
+            global_flags: _,
+            files: _,
+            pie,
+            x86_call_nop,
+            x86_relax,
+            lld,
+            arm,
+            unapplied: _,
+            iplt: _,
+            iplt_resolvers: _,
+            igot_addr: _,
+            dead_reloc,
+        } = layout;
         Self {
-            lld: layout.lld,
-            arm: layout.arm,
-            x86_relax: layout.x86_relax,
-            x86_call_nop: layout.x86_call_nop,
-            pie: layout.pie,
-            shared: layout.shared,
-            dead_reloc: layout.dead_reloc,
+            lld,
+            arm,
+            x86_relax,
+            x86_call_nop,
+            pie,
+            shared,
+            dead_reloc,
         }
     }
     /// Fixed-width policy words avoid Debug formatting and allocation on
     /// every transformed section, including non-ARM sections.
     pub fn words(self) -> [u64; 2] {
-        let arm = self.arm;
+        let Self {
+            lld,
+            arm,
+            x86_relax,
+            x86_call_nop,
+            pie,
+            shared,
+            dead_reloc: _,
+        } = self;
+        let ArmOptions {
+            target1_rel,
+            target2,
+            bare_metal,
+            fix_v4bx,
+            long_plt,
+            merge_exidx,
+            fix_arm1176,
+            fix_cortex_a8,
+            vfp11,
+            stm32l4xx,
+        } = arm;
+        let CallNop { suffix, byte } = x86_call_nop;
         [
-            u64::from(self.lld)
-                | u64::from(self.shared) << 1
-                | u64::from(self.pie) << 2
-                | u64::from(self.x86_relax) << 3
-                | u64::from(self.x86_call_nop.suffix) << 4
-                | u64::from(self.x86_call_nop.byte) << 8,
-            u64::from(arm.target1_rel)
-                | arm.target2.map_or(0, |v| v as u64 + 1) << 1
-                | u64::from(arm.bare_metal) << 3
-                | (arm.fix_v4bx as u64) << 4
-                | u64::from(arm.long_plt) << 6
-                | u64::from(arm.merge_exidx) << 7
-                | u64::from(arm.fix_arm1176) << 8
-                | arm.fix_cortex_a8.map_or(0, |v| u64::from(v) + 1) << 9
-                | (arm.vfp11 as u64) << 11
-                | (arm.stm32l4xx as u64) << 13,
+            u64::from(lld)
+                | u64::from(shared) << 1
+                | u64::from(pie) << 2
+                | u64::from(x86_relax) << 3
+                | u64::from(suffix) << 4
+                | u64::from(byte) << 8,
+            u64::from(target1_rel)
+                | target2.map_or(0, |v| v as u64 + 1) << 1
+                | u64::from(bare_metal) << 3
+                | (fix_v4bx as u64) << 4
+                | u64::from(long_plt) << 6
+                | u64::from(merge_exidx) << 7
+                | u64::from(fix_arm1176) << 8
+                | fix_cortex_a8.map_or(0, |v| u64::from(v) + 1) << 9
+                | (vfp11 as u64) << 11
+                | (stm32l4xx as u64) << 13,
         ]
     }
 }

@@ -230,7 +230,7 @@ pub fn write(
             }
         }
     }
-    text.into_bytes()
+    bald_input_file_name::restore(text.as_bytes()).into_owned()
 }
 
 /// What a global name resolved to.

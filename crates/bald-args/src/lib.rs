@@ -1,5 +1,4 @@
 //! Command-line argument parsing.
-//! Accept implemented GNU ld options and invariants; reject unsupported behavior.
 use anyhow::{Context, Result, bail};
 use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
@@ -18,14 +17,12 @@ use bald_args_values::{VERSION, expand_sysroot_path, print_text};
 use bald_error::{ErrorKind, ResultExt as _};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-/// A link to execute, or stdout requested by an informational option.
 pub type ParseOutcome<'arg> = ControlFlow<String, Args<'arg>>;
 pub fn parse<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
 ) -> bald_error::Result<ParseOutcome<'arg>> {
     parse_with_diagnostics(&Diagnostics::default(), argv)
 }
-
 pub fn parse_with_diagnostics<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: I,
@@ -34,7 +31,6 @@ pub fn parse_with_diagnostics<'arg, I: Iterator<Item = &'arg str>>(
     parse_with_diagnostics_and_program(diagnostics, argv, program.as_deref())
 }
 
-/// Parse with the already-loaded original argv[0], preserving MinGW defaults.
 pub fn parse_with_diagnostics_and_program<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: I,
@@ -104,7 +100,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.set_lld(lld, argv.lld_library_dirs());
     let mut empty_input = false;
     while let Some(arg) = argv.next() {
-        if state.input.native_argv.active() && state.input.push_transported_file(arg)? {
+        if state.input.native_argv.active() && bald_args_native::handle(&mut state, arg)? {
             continue;
         }
         if arg.is_empty() {
@@ -135,6 +131,12 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         let original_arg = arg;
         let canonical = canonical_option(arg, lld);
         let arg = canonical.as_deref().unwrap_or(arg);
+        if let Some((name, _)) = bald_args_spelling::targets::option(arg) {
+            state.elf_link.target_options.push(name);
+        }
+        if let Some(name) = bald_args_spelling::targets::negative_option(arg) {
+            state.elf_link.target_options.retain(|&item| item != name);
+        }
         state.input.lld_options |= bald_args_spelling::lld_only_option(arg);
         if matches!(arg, "--color-diagnostics" | "--no-color-diagnostics") {
             diagnostics.set_color(arg == "--color-diagnostics");
@@ -158,7 +160,6 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             state.pe.lld_link |= arg.starts_with('/');
             continue;
         }
-        // Not `-l ldmingw`: lld-link's switch to MinGW semantics.
         if arg.eq_ignore_ascii_case("-lldmingw") || arg.eq_ignore_ascii_case("/lldmingw") {
             (state.pe.lld_link, state.pe.lld_mingw, state.pe.auto_import) = (true, true, true);
             state.pe.stdcall.mingw = true;
@@ -168,7 +169,6 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             bald_args_pe_compat::mingw_option(arg, pe_gnu, || argv.next(), &mut state.pe)?
         {
             pe_flags.gnu_option(arg);
-            // A few short strings, which the parse state borrows for good.
             for option in options.into_iter().map(|o| &*Box::leak(o.into_boxed_str())) {
                 if !slash::handle(option, &mut state, diagnostics, &mut pe_flags)? {
                     slash::check_input(option)?;
@@ -180,16 +180,13 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         if slash::handle(original_arg, &mut state, diagnostics, &mut pe_flags)? {
             continue;
         }
-        // Any other slash form is an absolute path.
         if !arg.starts_with('-') {
             slash::check_input(arg)?;
             state.input.push_file(original_arg);
             continue;
         }
-        // A PE emulation's long options with one dash (GNU's getopt_long_only).
         let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
         let arg = long.as_deref().unwrap_or(arg);
-        // One dash or two: the same option either way.
         pe_flags.gnu_option(arg);
         match bald_args_parse_a::handle(
             diagnostics,
@@ -269,8 +266,8 @@ struct FinalizedPaths {
     time_trace: Option<PathBuf>,
 }
 
-/// Apply cross-option and script semantics after positional parsing.
 fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
+    bald_args_lto::validate_thread_jobs(state)?;
     if let Some(error) = state.elf_layout.build_id_error.take() {
         return Err(error);
     }
@@ -335,9 +332,11 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     ) {
         bald_script_sort_section::apply(sections, *order == SectionOrder::SortByAlignment);
     }
+    if state.common.lld && state.elf_link.orphan_handling == OrphanHandling::Discard {
+        bail!("unknown --orphan-handling mode: discard");
+    }
     state.finish_output_format()?;
-    // ld builds `.eh_frame_hdr` only when asked (gcc asks for dynamic
-    // links), and a replacing script lays out what ld's would.
+    // A replacing script controls .eh_frame_hdr placement, as in GNU ld.
     if !state.elf_layout.eh_frame_hdr_explicit
         && (state.optimization.oformat.is_some()
             || state
@@ -358,7 +357,6 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             .context("version script")?,
         );
     }
-    // --default-symver versions unmatched globals after the soname, else the output file.
     if state.elf_link.default_symver {
         let output = &state.common.output;
         let name = state.common.soname.clone().unwrap_or_else(|| {
@@ -381,12 +379,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     for directory in &mut state.input.lib_dirs {
         *directory = expand_sysroot_path(directory, state.elf_link.sysroot.as_deref());
     }
-    // --chroot: an absolute output path is written under the root too, as mold does.
     let root = state.common.chroot.clone();
     bald_chroot::rebase(root.as_deref(), &mut state.common.output);
     for path in [
         &mut state.common.map_file,
         &mut state.common.dependency_file,
+        &mut state.elf_link.print_gc_sections_file,
         &mut state.diagnostics.separate_debug_file,
     ]
     .into_iter()
@@ -399,7 +397,6 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         path.push(suffix);
         PathBuf::from(path)
     };
-    // mold's --repro: the --reproduce archive, named as mold names its own.
     if state.common.repro && state.common.reproduce.is_none() {
         state.common.reproduce = Some(beside_output(".repro.tar"));
     }
@@ -446,6 +443,7 @@ fn build_common_args<'arg>(
         fork,
         quick_exit,
         threads,
+        invalid_thread_jobs: _,
         icf,
         llvm_options,
         fatal_warnings,
@@ -580,6 +578,8 @@ fn build_elf_args(
         just_symbols,
         z,
         print_gc_sections,
+        print_gc_sections_file,
+        target_options,
         orphan_handling,
         verbose,
         gc_keep_exported,
@@ -669,7 +669,8 @@ fn build_elf_args(
         linker_version: _,
         force_group_allocation,
         literal_input_mode,
-        script_position: _,
+        script_position,
+        script_group,
         defsyms_only,
         insert_text: _,
         warnings: _,
@@ -707,11 +708,7 @@ fn build_elf_args(
     } = optimization;
     control.keep_text_section_prefix = z.keep_text_section_prefix;
     control.separate_code = z.separate_code;
-    // --section-order lays out an image with no page-aligned RELRO region to
-    // protect, so it turns RELRO off unless -z relro/norelro said otherwise.
-    // -N/-n leave no page boundary to protect at, so no RELRO (lld's rule;
-    // in an -N image's single RWX segment, the loader's mprotect would take
-    // the code's execute permission away).
+    // --section-order and -N/-n lack a safe page boundary for RELRO.
     let relro =
         z.relro && (control.section_order.is_empty() || z.relro_explicit) && magic == Magic::Normal;
     ElfArgs {
@@ -764,6 +761,8 @@ fn build_elf_args(
             out_implib: None,
             orphan_handling,
             print_gc_sections,
+            print_gc_sections_file,
+            target_options,
             z_flags: z.flags,
             just_symbols,
             allow_shlib_undefined,
@@ -844,6 +843,8 @@ fn build_elf_args(
             print_dependencies,
         },
         script: ScriptArgs {
+            script_position,
+            script_group,
             startup_declared: startup_file.is_some(),
             cli_script_order,
             script_sections: script_sections.map(std::sync::Arc::new),

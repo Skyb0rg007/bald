@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use bald_coff as coff;
+use bald_input_file_name::of_path as native_name;
 use bald_input_load::{InputContext, mmap_input};
 use bald_pe_driver_directives as directives;
 use bald_pe_driver_types::LinkRequest;
@@ -38,7 +39,6 @@ pub fn finish<'link>(
     loaded: LoadedInputs<'link>,
     timer: &mut bald_timing::Timer,
 ) -> Result<()> {
-    // `/MAP` is link.exe's format; `/LLDMAP` and GNU `-Map` are lld's.
     let map_files = request.map_files();
     let msvc_map_file = request.options.map.as_deref();
     let (msvc_map_files, lld_map_files): (Vec<&std::path::Path>, Vec<_>) = map_files
@@ -90,7 +90,7 @@ pub fn finish<'link>(
         warnings: load_warnings,
         lto_emitted: _,
     } = loaded;
-    directives::validate(&objects, pe_args.lld_link)?;
+    directives::validate(&objects, !pe_args.lld_link && !ld_lld, diagnostics)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();
     directives::excluded_symbols(&objects, &mut excluded_symbols);
     // The import library's DLL name: a `LIBRARY` or `NAME`'s, or the
@@ -230,6 +230,14 @@ pub fn finish<'link>(
             }
         }
     }
+    if !pe_args.lld_link && !ld_lld {
+        directives::override_gnu_sizes(
+            &settings,
+            i386,
+            (&mut stack_reserve, &mut stack_commit),
+            (&mut heap_reserve, &mut heap_commit),
+        );
+    }
     // What patches record of the archives is worked out alongside the link,
     // which receives it when it records its state.
     let (archive_sender, archive_receiver) = (incremental
@@ -259,9 +267,7 @@ pub fn finish<'link>(
         incremental_inputs: incremental.then(|| {
             let loose: rustc_hash::FxHashSet<_> = paths
                 .iter()
-                .map(|path| {
-                    bald_input_name::stable_input_name(&path.display().to_string()).into_owned()
-                })
+                .map(|path| bald_input_name::stable_input_name(&native_name(path)).into_owned())
                 .collect();
             let hot = relink_files::hot_objects(input_context);
             // Every loose object recorded in detail, with growth slots, costs
@@ -316,13 +322,13 @@ pub fn finish<'link>(
         pdb_source_path: pe_args
             .pdb_source_path
             .as_ref()
-            .map(|path| path.to_string_lossy().into_owned()),
+            .map(|path| native_name(path).into_owned()),
         // lld-link reads Natvis files only into a PDB, skipping with a
         // warning one that cannot be read.
         natvis: (pe_args.natvis.iter())
             .filter(|_| pe_args.pdb.is_some())
             .filter_map(|path| match std::fs::read(path) {
-                Ok(bytes) => Some((path.to_string_lossy().into_owned(), bytes)),
+                Ok(bytes) => Some((native_name(path).into_owned(), bytes)),
                 Err(_) => {
                     warnings.push(format!("Cannot open input file: {}", path.display()));
                     None
@@ -438,7 +444,7 @@ pub fn finish<'link>(
             let base = pe_args
                 .pdb_source_path
                 .as_ref()
-                .map(|path| path.to_string_lossy());
+                .map(|path| native_name(path));
             bald_pe_map::pdb_names(&objects, &paths, base.as_deref())
         }),
         map_demangle: pe_args.demangle,
@@ -580,7 +586,7 @@ pub fn finish<'link>(
     if let Some(path) = &pe_args.full_path_rsp {
         bald_output_io::write_artifact(
             path,
-            &lld_options::full_path_rsp(&paths),
+            &bald_pe_write_types::full_path_rsp(&paths),
             output_transaction,
         )
         .with_context(|| format!("cannot create {}", path.display()))?;

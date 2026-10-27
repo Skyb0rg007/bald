@@ -61,7 +61,8 @@ pub fn prepare<'a>(
             // A `/START-LIB` object: an archive of one member, indexed by its
             // external definitions, as lld-link indexes lazy objects.
             let name =
-                bald_input_name::stable_input_name(&paths[i].display().to_string()).into_owned();
+                bald_input_name::stable_input_name(&bald_input_file_name::of_path(&paths[i]))
+                    .into_owned();
             let object = if coff::is_coff(d) {
                 Arc::new(coff::CoffObject::parse(name, d).map_err(bald_error::Error::into_anyhow)?)
             } else {
@@ -157,7 +158,10 @@ pub fn prepare<'a>(
     for &i in bitcode_slots.iter() {
         if let std::collections::hash_map::Entry::Vacant(slot) = cached_objects.entry((i, u64::MAX))
         {
-            slot.insert(lto.parse(paths[i].display().to_string(), datas[i])?);
+            slot.insert(lto.parse(
+                bald_input_file_name::of_path(&paths[i]).into_owned(),
+                datas[i],
+            )?);
         }
     }
     // Indexed parallel collection preserves command-line order, which keeps
@@ -167,7 +171,7 @@ pub fn prepare<'a>(
             return Ok(object.clone());
         }
         // rustc's per-link symbols object keeps one name (and PDB module).
-        let name = paths[i].display().to_string();
+        let name = bald_input_file_name::of_path(&paths[i]).into_owned();
         let name = bald_input_name::stable_input_name(&name).into_owned();
         coff::CoffObject::parse(name, datas[i])
             .map(Arc::new)

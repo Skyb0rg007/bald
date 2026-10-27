@@ -328,7 +328,7 @@ pub fn pdb(
         // lld-link makes relative source names absolute in the directory it
         // links in; Windows-absolute ones stay as written.
         // Modules share most headers: resolve each name once.
-        let cwd = cwd.display().to_string();
+        let cwd = bald_input_file_name::of_path(&cwd).into_owned();
         let mut resolved: FxHashMap<String, String> = FxHashMap::default();
         let mut absolute = |name: &mut String| {
             if bald_pe_write_types::is_absolute_pdb_path(name) {
@@ -432,8 +432,10 @@ pub fn pdb(
     phase("pe-pdb-collect");
     let library = |path: &str| match &options.pdb_source_path {
         Some(base) => source_path(base, path),
-        None => std::path::absolute(path)
-            .map_or_else(|_| path.to_owned(), |path| path.display().to_string()),
+        None => std::path::absolute(bald_input_file_name::path(path).as_ref()).map_or_else(
+            |_| path.to_owned(),
+            |path| bald_input_file_name::of_path(&path).into_owned(),
+        ),
     };
     let synthetic = bald_pe_pdb_synthetic::synthetic(&bald_pe_pdb_synthetic::Inputs {
         objects,

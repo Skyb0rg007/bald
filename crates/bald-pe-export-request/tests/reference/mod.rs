@@ -43,7 +43,8 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         };
         rest = after;
         if option.eq_ignore_ascii_case(b"noname") {
-            bald_pe_export_request::noname_requires_ordinal(true, ordinal).with_context(|| source.to_owned())?;
+            bald_pe_export_request::noname_requires_ordinal(true, ordinal)
+                .with_context(|| source.to_owned())?;
             noname = true;
         } else if option.eq_ignore_ascii_case(b"data") {
             data = true;

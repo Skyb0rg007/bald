@@ -36,3 +36,39 @@ pub fn decimal_version(text: &str) -> Option<u16> {
     }
     text.parse::<u32>().ok().map(|value| value as u16)
 }
+
+/// LLVM StringRef::getAsInteger: no whitespace or plus sign; base zero
+/// recognizes LLVM's radix prefixes, while base ten is decimal only.
+pub fn llvm_unsigned(text: &str, radix: u32) -> Option<u64> {
+    let (radix, digits) = if radix == 0 {
+        crate::auto_radix_digits(text)
+    } else {
+        (radix, text)
+    };
+    if !digits.starts_with(|c: char| c.is_digit(radix)) {
+        return None;
+    }
+    u64::from_str_radix(digits, radix).ok()
+}
+
+/// The signed LLVM reader accepts a minus sign, including i64::MIN.
+pub fn llvm_signed(text: &str, radix: u32) -> Option<i64> {
+    if let Some(digits) = text.strip_prefix('-') {
+        let magnitude = llvm_unsigned(digits, radix)?;
+        if magnitude == 1u64 << 63 {
+            Some(i64::MIN)
+        } else {
+            i64::try_from(magnitude).ok().map(|n| -n)
+        }
+    } else {
+        llvm_unsigned(text, radix).and_then(|n| i64::try_from(n).ok())
+    }
+}
+
+/// GNU's exact pre-C23 unsigned reader, used by options that check endptr.
+pub fn gnu_unsigned(text: &str) -> Option<u64> {
+    match strtoul(text) {
+        (value, "") => value,
+        _ => None,
+    }
+}

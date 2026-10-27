@@ -68,7 +68,7 @@ pub fn extract<'a>(
         .zip(object_slots.iter())
         .map(|(object, &slot)| (object.as_ref(), (slot, u64::MAX)))
         .collect();
-    let mut summaries = cached_archive_symbols_all(&keyed, names, symbol_cache);
+    let mut summaries = cached_archive_symbols_all(&keyed, names, symbol_cache, exports.gnu);
     // GNU ld treats a weak external as no definition and pulls a member that
     // defines the name; only lld-link lets the alias keep the member out.
     let weak_defined = if exports.msvc {
@@ -237,7 +237,7 @@ pub fn extract<'a>(
                                     coff_member(archives, key)?,
                                 )
                                 .ok()?;
-                                let planned = PlannedSymbols::new(&object, known);
+                                let planned = PlannedSymbols::new(&object, known, exports.gnu);
                                 let mut next: Vec<_> = planned
                                     .known_references()
                                     .filter(|&id| !frontier.is_defined(id))
@@ -270,7 +270,7 @@ pub fn extract<'a>(
                         // archive's index picks the DLL when two import
                         // libraries export the same name.
                         let mut import = coff_archive::parse_short_import(bytes)?;
-                        import.library = paths[loc.0].display().to_string();
+                        import.library = bald_input_file_name::of_path(&paths[loc.0]).into_owned();
                         import.member = (loc.0, loc.1);
                         let public = names.intern(import.name.as_slice());
                         let indirect = names
@@ -301,7 +301,7 @@ pub fn extract<'a>(
                     }
                     Some(coff_archive::Member::Meta) | None => anyhow::bail!(
                         "{}: archive index names missing member at {:#x}",
-                        paths[loc.0].display(),
+                        bald_input_file_name::of_path(&paths[loc.0]),
                         loc.1
                     ),
                 };
@@ -311,7 +311,7 @@ pub fn extract<'a>(
                     let name = match &thin_path {
                         Some(path) => format!(
                             "{}({})",
-                            paths[loc.0].display(),
+                            bald_input_file_name::of_path(&paths[loc.0]),
                             bald_coff_archive::path_identity(path)
                         ),
                         None => archives[&loc.0].object_name(&paths[loc.0], loc.1),
@@ -320,7 +320,8 @@ pub fn extract<'a>(
                     cached_objects.insert(loc, object.clone());
                     object
                 };
-                let symbols = cached_archive_symbols(&object, loc, names, symbol_cache);
+                let symbols =
+                    cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
                 let selected = symbols.clone();
                 summaries.push(symbols);
                 objects.push(object);

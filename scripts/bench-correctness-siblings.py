@@ -113,6 +113,7 @@ def main():
     parser.add_argument('--cpu', type=int)
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--include-dispatcher', action='store_true')
+    parser.add_argument('--cross-cutting-controls', action='store_true', help='also measure response files and a record-heavy YAML stub')
     args = parser.parse_args()
     args.work = args.work.resolve()
     args.work.mkdir(parents=True, exist_ok=True)
@@ -134,6 +135,13 @@ def main():
         'pe-objects': ('bald-pe', ['--no-fork', '--threads=1', '--stats', '-m', 'i386pep', '-e', 'entry', '--subsystem', 'console', *objects['pe']]),
         'wasm-objects': ('bald-wasm', ['--threads=1', '--stats', '--no-entry', '--export=entry', *objects['wasm']]),
     }
+    if args.cross_cutting_controls:
+        response = args.work / 'corpus' / 'ordinary.rsp'
+        response.write_text('\n'.join(json.dumps(str(path)) for path in objects['elf']) + '\n')
+        cases['elf-response'] = ('bald-elf', ['--no-fork', '--threads=1', '--stats', '-e', '_start', '@'+str(response)])
+        stub = args.work / 'corpus' / 'records.tbd'
+        stub.write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos ]\ninstall-name: /bench/stub\nexports:\n' + ''.join(f'  - targets: [ x86_64-macos ]\n    symbols: [ _external{i} ]\n' for i in range(4096)))
+        cases['macho-tbd-records'] = ('bald-macho', [*cases['macho-objects'][1], stub])
     if args.include_dispatcher:
         for name, (_, flags) in list(cases.items()):
             flavor = ['-flavor', 'wasm'] if name.startswith('wasm') else ['-flavor', 'darwin'] if name.startswith('macho') else []

@@ -43,6 +43,21 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Selection> {
+    let expanded = bald_resolve_extract_expressions::prepare(
+        files,
+        roots.undefined,
+        roots.expressions,
+        |plan| {
+            let mut reading = roots;
+            reading.expressions = Some(plan);
+            select_live_inputs(storage, files, reading, pre, None, None)
+                .map(|selection| selection.live)
+        },
+    )?;
+    let roots = Roots {
+        expressions: expanded.as_ref().or(roots.expressions),
+        ..roots
+    };
     u32::try_from(files.len()).context("linker input count exceeds u32")?;
     let name_hash_keys = storage.name_hash().keys();
     let live = eager_inputs(files);
@@ -54,6 +69,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     let Roots {
         undefined,
+        expressions,
         definitions,
         forced,
         wrap,
@@ -77,6 +93,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             wrap_queries.push(name.clone().into());
             wrap_queries.push(format!("__wrap_{name}").into());
         }
+    }
+    if let Some(plan) = expressions.filter(|plan| !plan.reads.is_empty()) {
+        if wrap_queries.is_empty() {
+            wrap_queries.extend_from_slice(undefined);
+        }
+        wrap_queries.extend(plan.reads.iter().map(|read| read.name.clone()));
     }
     let query_undefined = if wrap_queries.is_empty() {
         undefined
@@ -151,6 +173,16 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         why.is_some(),
         scan.as_ref(),
     );
+    if let Some(plan) = expressions {
+        bald_resolve_extract_expressions::seed(
+            storage,
+            name_hash_keys,
+            &lazy,
+            &mut file_seeds,
+            &plan.reads,
+            why.is_some(),
+        );
+    }
     // The IR's own strong references extract what they did before the
     // plugin ran, even those code generation dropped or made weak.
     if lto.count != 0 {

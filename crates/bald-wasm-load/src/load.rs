@@ -96,7 +96,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         };
     }
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
-        input_names.push(path.to_string_lossy());
+        input_names.push(bald_input_file_name::of_path(path));
         let input = match preloaded.as_mut() {
             Some(inputs) => inputs.next().expect("I/O failures stop the loader"),
             None => bald_input_load::mmap_input(context, path),
@@ -108,7 +108,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         // Archives replace this with their members, and loose native
         // objects keep it; anything else is opaque to a patch.
         files.push(InputFile {
-            path: path.display().to_string(),
+            path: bald_input_file_name::of_path(path).into_owned(),
             data: bytes,
             kind: InputKind::Opaque,
         });
@@ -203,22 +203,26 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                         })?,
                 );
             }
-            let archive_name = storage.retain(path.display().to_string());
+            let archive_name = storage.retain(bald_input_file_name::of_path(path).into_owned());
             let members = if let Some(pool) = archive_pool.as_ref() {
                 pool.install(|| {
-                    bald_input_archive::parse_archive_with_unique_names(
+                    bald_input_archive::parse_archive_with_unique_names_at_path(
                         context,
                         archive_name,
+                        path,
                         bytes,
                         thin,
+                        true,
                     )
                 })
             } else {
-                bald_input_archive::parse_archive_with_unique_names_serial(
+                bald_input_archive::parse_archive_with_unique_names_at_path(
                     context,
                     archive_name,
+                    path,
                     bytes,
                     thin,
+                    false,
                 )
             };
             let mut members = members.or_else(|error| {
@@ -283,7 +287,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             if !eager.0.is_empty() && !eager.substantial() {
                 flush!()?;
             }
-            let name = storage.retain(path.display().to_string());
+            let name = storage.retain(bald_input_file_name::of_path(path).into_owned());
             if bald_llvm_lto::is_bitcode(bytes) {
                 flush!()?;
                 note_inputs!(input_index, bytes);
@@ -299,7 +303,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         } else if bald_llvm_lto::is_bitcode(bytes) {
             flush!()?;
             note_inputs!(input_index, bytes);
-            lto.add(&path.display().to_string(), bytes, opts)?;
+            lto.add(&bald_input_file_name::of_path(path), bytes, opts)?;
             bitcode_positions.push((objects.len(), lazy.len()));
         } else {
             if !pending_lazy.0.is_empty() {
@@ -308,7 +312,9 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             if let Some(file) = files.last_mut() {
                 file.kind = InputKind::Object;
             }
-            eager.0.push((path.display().to_string(), bytes));
+            eager
+                .0
+                .push((bald_input_file_name::of_path(path).into_owned(), bytes));
             if opts.trace || opts.verbose {
                 objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             }

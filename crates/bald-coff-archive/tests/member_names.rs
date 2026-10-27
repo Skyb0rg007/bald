@@ -131,7 +131,10 @@ fn raw_regular_member_labels_do_not_reject_byte_named_import_libraries() {
         archive_member(&mut bytes, "//", &[name.as_slice(), terminator].concat());
         archive_member(&mut bytes, "/0", b"payload");
         let archive = Archive::parse(&bytes).unwrap();
-        assert_eq!(archive.names[1], "<non-UTF-8>");
+        assert_eq!(
+            bald_input_file_name::decode(&archive.names[1]).as_ref(),
+            name
+        );
         assert!(matches!(archive.members[1].1, Member::Coff(b"payload")));
     }
     let mut bytes = b"!<arch>\n".to_vec();
@@ -141,7 +144,10 @@ fn raw_regular_member_labels_do_not_reject_byte_named_import_libraries() {
         &[name.as_slice(), b"payload"].concat(),
     );
     let archive = Archive::parse(&bytes).unwrap();
-    assert_eq!(archive.names[0], "<non-UTF-8>");
+    assert_eq!(
+        bald_input_file_name::decode(&archive.names[0]).as_ref(),
+        name
+    );
     assert!(matches!(archive.members[0].1, Member::Coff(b"payload")));
 }
 
@@ -160,7 +166,10 @@ fn thin_external_paths_preserve_raw_bytes_and_do_not_alias_unicode_labels() {
             panic!("not thin")
         };
         assert_eq!(path.as_os_str().as_bytes(), name);
-        assert!(archive.names[1].starts_with("\0raw-path:"));
+        assert_eq!(
+            bald_input_file_name::decode(&archive.names[1]).as_ref(),
+            name
+        );
         assert_ne!(archive.names[1], String::from_utf8_lossy(name));
     }
 }

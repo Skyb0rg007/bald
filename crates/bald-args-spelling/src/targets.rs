@@ -1,0 +1,59 @@
+//! Target applicability shared by argument collection and target validation.
+#[derive(Clone, Copy, Debug)]
+pub enum Family {
+    Arm,
+    Aarch64,
+    Riscv,
+    Ppc64,
+}
+
+impl Family {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Arm => "arm",
+            Self::Aarch64 => "aarch64",
+            Self::Riscv => "riscv",
+            Self::Ppc64 => "ppc64",
+        }
+    }
+}
+
+// A single table expands to a string match, so ordinary options do not scan
+// an architecture list on the parsing path.
+macro_rules! target_options {
+    ($($name:literal $([$negative:literal])? => $family:ident),* $(,)?) => {
+        /// Canonical long options and `-z` keyword names with a target policy.
+        pub fn option(value: &str) -> Option<(&'static str, Family)> {
+            match value.split('=').next()? {
+                $($name => Some(($name, Family::$family)),)*
+                _ => None,
+            }
+        }
+        /// A disabling long spelling removes the corresponding active request.
+        pub fn negative_option(value: &str) -> Option<&'static str> {
+            match value {
+                $($($negative => Some($name),)?)*
+                _ => None,
+            }
+        }
+    };
+}
+target_options! {
+    "--fix-cortex-a8" ["--no-fix-cortex-a8"] => Arm,
+    "--be8" => Arm,
+    "--be32" => Arm,
+    "--execute-only" ["--no-execute-only"] => Aarch64,
+    "--cmse-implib" => Arm,
+    "--fix-cortex-a53-843419" ["--no-fix-cortex-a53-843419"] => Aarch64,
+    "--fix-cortex-a53-835769" ["--no-fix-cortex-a53-835769"] => Aarch64,
+    "--relax-gp" ["--no-relax-gp"] => Riscv,
+    "--toc-optimize" ["--no-toc-optimize"] => Ppc64,
+    "--pcrel-optimize" ["--no-pcrel-optimize"] => Ppc64,
+    "force-bti" => Aarch64,
+    "pac-plt" => Aarch64,
+    "bti-report" => Aarch64,
+    "gcs" => Aarch64,
+    "gcs-report" => Aarch64,
+    "gcs-report-dynamic" => Aarch64,
+    "zicfilp" => Riscv,
+}

@@ -43,6 +43,7 @@ pub struct GcOptions<'a> {
     /// `-z start-stop-gc`: no `__start_`/`__stop_` GC roots.
     pub start_stop_gc: bool,
     pub print_collected_sections: bool,
+    pub collected_sections_file: Option<&'a std::path::Path>,
     pub script: Option<&'a bald_script_sections::Sections>,
     /// Symbols named by DT_INIT/DT_FINI, which must survive collection.
     pub roots: &'a [&'a str],
@@ -448,7 +449,16 @@ pub fn run<'link>(
         },
     )?;
     if let Some(before) = before_gc {
-        report_collected_sections(files, &before, &discarded);
+        let file = gc
+            .collected_sections_file
+            .map(std::fs::File::create)
+            .transpose()?;
+        let mut writer: Box<dyn std::io::Write> = match file {
+            Some(file) => Box::new(std::io::BufWriter::new(file)),
+            None => Box::new(std::io::stdout().lock()),
+        };
+        report_collected_sections(files, &before, &discarded, &mut writer)?;
+        writer.flush()?;
     }
     if let Some(script) = resolve.script {
         resolution.absolute_assigned =
@@ -589,7 +599,8 @@ fn report_collected_sections(
     files: &[FileRef<'_>],
     before: &[Option<Vec<bool>>],
     after: &[Option<Vec<bool>>],
-) {
+    writer: &mut dyn std::io::Write,
+) -> Result<()> {
     for (file_index, object) in files.iter().enumerate() {
         let Some(now) = &after[file_index] else {
             continue;
@@ -597,12 +608,14 @@ fn report_collected_sections(
         let was = before[file_index].as_deref().unwrap_or(&[]);
         for (shndx, section) in object.sections.iter().enumerate() {
             if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) {
-                println!(
+                writeln!(
+                    writer,
                     "bald: removing unused section '{}' in file '{}'",
                     String::from_utf8_lossy(object.section_name(section)),
                     object.name
-                );
+                )?;
             }
         }
     }
+    Ok(())
 }

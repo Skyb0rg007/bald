@@ -219,7 +219,7 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
     };
     match (form, imported(input)) {
         (GdForm::Small, true) => {
-                const IE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x03, 0x05];
+            const IE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x03, 0x05];
             dst[off - 4..off + 8].copy_from_slice(&IE);
             let value = tls_entry(
                 input,
@@ -236,7 +236,7 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
             write32(dst, off + 8, value as u32);
         }
         (GdForm::Small, false) => {
-                const LE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x81, 0xc0];
+            const LE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x81, 0xc0];
             dst[off - 4..off + 8].copy_from_slice(&LE);
             let value = local_offset(input);
             check_i32(value)

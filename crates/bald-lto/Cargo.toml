@@ -12,6 +12,7 @@ default = []
 lto = []
 
 [dependencies]
+bald-input-file-name = { path = "../bald-input-file-name" }
 bald-memory-advice = { path = "../bald-memory-advice" }
 bald-error = { path = "../bald-error" }
 bald-execution = { path = "../bald-execution" }

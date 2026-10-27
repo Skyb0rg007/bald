@@ -190,7 +190,9 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
 
 /// Common model invariant for both .def and /EXPORT inputs.
 pub fn noname_requires_ordinal(noname: bool, ordinal: Option<u16>) -> Result<()> {
-    if noname && ordinal.is_none() { bail!("NONAME must follow an export ordinal"); }
+    if noname && ordinal.is_none() {
+        bail!("NONAME must follow an export ordinal");
+    }
     Ok(())
 }
 
@@ -257,10 +259,7 @@ mod tests {
     #[test]
     fn import_names_come_from_translated_definitions() {
         let request = parse_export(b"foo,@2,NONAME,EXPORTAS,baz", "test").unwrap();
-        assert_eq!(
-            request.import_name().map(|s| s.as_bytes()),
-            None
-        );
+        assert_eq!(request.import_name().map(|s| s.as_bytes()), None);
         assert_eq!(
             request.export_as().map(|s| s.as_bytes()),
             Some(b"baz".as_slice())

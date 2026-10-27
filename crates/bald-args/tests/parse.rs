@@ -1279,7 +1279,7 @@ fn branch_to_branch_is_off_in_gnu_mode_whatever_the_o_level() {
     assert!(b2b(&["--branch-to-branch", "a.o"]));
     assert!(b2b(&["--branch-to-branch", "-O0", "a.o"]));
     assert!(!b2b(&["-O2", "--no-branch-to-branch", "a.o"]));
-    assert!(p(&["-O", "x", "a.o"]).is_err());
+    assert!(!b2b(&["-O", "x", "a.o"]));
 }
 
 /// A command line of lld-link options is an lld-link invocation; one that

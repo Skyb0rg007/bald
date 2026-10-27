@@ -30,7 +30,7 @@ pub fn declare(slot: &mut Option<PathBuf>, file: PathBuf) -> anyhow::Result<()> 
 pub fn prepend(state: &mut bald_args_state::ParseState<'_>) {
     // STARTUP(file) in a script is an input, and the first one of all.
     if let Some(file) = state.script.startup_file.clone() {
-        for (_, position, _) in &mut state.elf_dynamic.extraction_definitions {
+        for (_, position, _, _) in &mut state.elf_dynamic.extraction_definitions {
             *position = position.saturating_add(1);
         }
         if let Some(position) = &mut state.script.script_position {

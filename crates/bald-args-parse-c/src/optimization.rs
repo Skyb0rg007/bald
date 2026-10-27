@@ -78,10 +78,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     .with_context(|| format!("{path}: invalid temporal profile"))?,
             );
         }
-        // Call-graph ordering: hot callers and callees onto the same
-        // pages. lld's default is on, and a link whose objects carry no
-        // profile never notices.
-        "--call-graph-profile-sort" => {
+        // Call-graph ordering defaults on for profiled LLD inputs.
+        "--call-graph-profile-sort" if !state.common.lld => {
             state.optimization.call_graph_profile_sort = CallGraphProfileSort::Hfsort
         }
         "--no-call-graph-profile-sort" => {
@@ -140,9 +138,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // A hash-table sizing hint only; it cannot change the linked image.
         s if s.starts_with("--hash-size=") => {}
-        // A raw format writes the image instead of an ELF around it; every
-        // other format name is the ELF bald already writes, and a name for
-        // another target is an error rather than a surprise.
         "--oformat" => {
             let name = next("--oformat")?;
             state.optimization.oformat = check_oformat(if state.common.lld && name == "elf" {
@@ -150,6 +145,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             } else {
                 name
             })?;
+            if state.common.lld
+                && state
+                    .optimization
+                    .oformat
+                    .is_some_and(|format| format != bald_args_elf_formats::RawFormat::Binary)
+            {
+                bail!("unknown output format: {name}");
+            }
             state.optimization.oformat_explicit = true;
         }
         s if s.starts_with("--oformat=") => {
@@ -159,6 +162,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             } else {
                 name
             })?;
+            if state.common.lld
+                && state
+                    .optimization
+                    .oformat
+                    .is_some_and(|format| format != bald_args_elf_formats::RawFormat::Binary)
+            {
+                bail!("unknown output format: {name}");
+            }
             state.optimization.oformat_explicit = true;
         }
         "--print-memory-usage" => state.optimization.print_memory_usage = true,

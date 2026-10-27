@@ -14,7 +14,7 @@ use crate::{SymtabInputs, is_exported, output_section_number};
 
 pub(crate) enum Name<'data> {
     Bytes(&'data [u8]),
-    Owned(String),
+    Owned(Vec<u8>),
     Named(NameId),
 }
 
@@ -170,15 +170,12 @@ fn debug_object<'data>(
     oso_paths: &mut bald_macho_debug::OsoPathResolver,
 ) -> Result<Vec<Event<'data>>> {
     let source = bald_macho_debug::dwarf_source_path(object).unwrap_or_else(|| object.name.clone());
+    let source = bald_input_file_name::restore(source.as_bytes()).into_owned();
     let mut events = vec![symbol(Name::Owned(source), N_SO, 0, 0)];
     let mut object_path = oso_paths
         .resolve(&object.name)
         .with_context(|| format!("cannot resolve debug object path {}", object.name))?;
-    if let Some(prefix) = input.oso_prefix
-        && let Some(rest) = object_path.strip_prefix(prefix)
-    {
-        object_path = rest.to_string();
-    }
+    bald_macho_debug::strip_oso_prefix(&mut object_path, input.oso_prefix);
     events.push(Event::Symbol {
         name: Name::Owned(object_path),
         n_type: N_OSO,

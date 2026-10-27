@@ -104,6 +104,9 @@ pub fn format_arch(name: &str) -> Option<Arch> {
 }
 
 pub fn format_matches(name: &str, arch: Arch, lld: bool) -> Option<bool> {
+    if name == "default" && !lld {
+        return Some(true);
+    }
     if let Some(want) = format_arch(name) {
         return Some(want == arch || want == Arch::Ppc64V1 && arch == Arch::Ppc64Be);
     }

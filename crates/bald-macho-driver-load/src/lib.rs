@@ -218,6 +218,9 @@ fn dylib_first_exporters<'link>(
         platform: options.platform_version.0,
         min_os: options.platform_version.1,
         export_patterns: &[],
+        library_paths: request.lib_dirs,
+        framework_paths: &options.framework_dirs,
+        no_default_search: options.no_default_search,
         syslibroot: &options.syslibroot,
         executable: None,
         implicit_dylibs: !options.no_implicit_dylibs && !options.flat_namespace,
@@ -392,7 +395,7 @@ fn load_resolved_input<'link>(
     let data = mmap_input_meta(input_context, path)?.0;
     let data = if is_fat(data) {
         fat_slice_for(
-            &path.display().to_string(),
+            &bald_input_file_name::of_path(path),
             data,
             target_cputype,
             target_subtype,
@@ -402,7 +405,10 @@ fn load_resolved_input<'link>(
     };
 
     if bald_llvm_lto::is_bitcode(data) {
-        return Ok(LoadedInput::Bitcode(path.display().to_string(), data));
+        return Ok(LoadedInput::Bitcode(
+            bald_input_file_name::of_path(path).into_owned(),
+            data,
+        ));
     }
     if bald_macho_dylib::is_tbd(data) {
         return Ok(LoadedInput::Dylib(
@@ -435,7 +441,7 @@ fn load_resolved_input<'link>(
     }
 
     Ok(LoadedInput::Object(
-        macho_input::parse_bytes(path.display().to_string(), data)
+        macho_input::parse_bytes(bald_input_file_name::of_path(path).into_owned(), data)
             .map_err(bald_error::Error::into_anyhow)?,
     ))
 }
@@ -585,10 +591,16 @@ fn trace_loaded_inputs(
     dylibs: &[(PathBuf, DylibKind, bool, &[u8])],
 ) {
     for object in objects {
-        println!("{}", object.name);
+        use std::io::Write;
+        let mut stdout = std::io::stdout().lock();
+        let _ = stdout.write_all(&bald_input_file_name::restore(object.name.as_bytes()));
+        let _ = writeln!(stdout);
     }
     for (path, _, _, _) in dylibs {
-        println!("{}", path.display());
+        use std::io::Write;
+        let mut stdout = std::io::stdout().lock();
+        let _ = stdout.write_all(path.as_os_str().as_encoded_bytes());
+        let _ = writeln!(stdout);
     }
 }
 

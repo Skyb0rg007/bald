@@ -64,6 +64,37 @@ pub fn of_path(path: &Path) -> Cow<'_, str> {
     encode(path.as_os_str().as_encoded_bytes())
 }
 
+/// Split a linker search variable at its ASCII separator without converting
+/// native directory names through Unicode. Empty entries retain cwd semantics.
+pub fn split_paths(value: &std::ffi::OsStr, separator: u8) -> Vec<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        value
+            .as_bytes()
+            .split(|&byte| byte == separator)
+            .map(|entry| PathBuf::from(std::ffi::OsStr::from_bytes(entry)))
+            .collect()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let wide: Vec<_> = value.encode_wide().collect();
+        wide.split(|&unit| unit == u16::from(separator))
+            .map(|entry| PathBuf::from(std::ffi::OsString::from_wide(entry)))
+            .collect()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        value
+            .to_str()
+            .expect("unsupported native path encoding")
+            .split(char::from(separator))
+            .map(PathBuf::from)
+            .collect()
+    }
+}
+
 /// Whether a retained negative probe still holds. A native name this platform
 /// cannot reopen losslessly fails closed rather than probing a lossy alias.
 pub fn absent(name: &str) -> bool {

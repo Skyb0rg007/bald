@@ -24,7 +24,7 @@ use bald_lto_wrap::{redirect_wrapped_references, strengthen_references};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Symbol names an --exclude-libs archive defined in IR.
 ///
@@ -180,7 +180,9 @@ fn integrate_generated<'link>(
         {
             data = storage.retain(rewritten).as_slice();
         }
-        let name = storage.retain(path.display().to_string()).as_str();
+        let name = storage
+            .retain(bald_input_file_name::of_path(path).into_owned())
+            .as_str();
         Ok(RawInput::Object(if output_kind.is_relocatable() {
             parse_relocatable_lto_object(storage, name, data)?
         } else {
@@ -259,7 +261,7 @@ fn claim_inputs<'link: 'names, 'names>(
 ) -> Result<ClaimedInputs<'link, 'names>> {
     let mut temporary_directory = None;
     let mut extract = |name: &str, data: &[u8], index: usize| -> Result<String> {
-        if Path::new(name).is_file() {
+        if bald_input_file_name::path(name).is_file() {
             return Ok(name.to_string());
         }
         if temporary_directory.is_none() {
@@ -277,7 +279,7 @@ fn claim_inputs<'link: 'names, 'names>(
             .join(format!("m{index}.o"));
         std::fs::write(&path, data)
             .with_context(|| format!("cannot write LTO temporary {}", path.display()))?;
-        Ok(path.display().to_string())
+        Ok(bald_input_file_name::of_path(&path).into_owned())
     };
 
     let raw_count = raw.len();
@@ -768,8 +770,8 @@ pub fn run<'link: 'options, 'options>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use bald_gcc_lto_discovery::{default_lto_wrapper, default_plugin};
+    use std::path::Path;
 
     #[test]
     fn temporary_resources_are_unique_and_clean_up_on_drop() {

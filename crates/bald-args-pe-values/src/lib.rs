@@ -40,10 +40,21 @@ pub fn subsystem(value: &str) -> Result<Subsystem> {
 
 /// `/STACK` and `/HEAP`: `reserve[,commit]`.
 pub fn size_pair(value: &str) -> Result<(u64, Option<u64>)> {
-    let (reserve, commit) = value
-        .split_once(',')
-        .map_or((value, None), |(a, b)| (a, Some(b)));
-    Ok((number(reserve)?, commit.map(number).transpose()?))
+    numbers(value, true)
+}
+
+/// lld-link's parseNumbers ignores the comma tail when only one number is
+/// requested, and leaves a missing or empty second number at its default.
+pub fn numbers(value: &str, with_commit: bool) -> Result<(u64, Option<u64>)> {
+    let (reserve, commit) = value.split_once(',').unwrap_or((value, ""));
+    Ok((
+        number(reserve)?,
+        if with_commit && !commit.is_empty() {
+            Some(number(commit)?)
+        } else {
+            None
+        },
+    ))
 }
 
 /// `YES` (or nothing) and `NO`.
@@ -58,12 +69,8 @@ pub fn boolean(value: Option<&str>) -> Result<bool> {
 /// A number as lld-link reads one (LLVM's `getAsInteger(0)`): `0x` hex,
 /// `0b` binary, `0o` or a leading `0` octal, else decimal.
 pub fn number(value: &str) -> Result<u64> {
-    let (radix, digits) = bald_args_spelling::auto_radix_digits(value);
-    // `from_str_radix` would also take a sign.
-    if !digits.starts_with(|c: char| c.is_digit(radix)) {
-        bail!("invalid number: {value}");
-    }
-    Ok(u64::from_str_radix(digits, radix)?)
+    bald_args_spelling::numbers::llvm_unsigned(value, 0)
+        .ok_or_else(|| anyhow::anyhow!("invalid number: {value}"))
 }
 
 /// `major[.minor]`.

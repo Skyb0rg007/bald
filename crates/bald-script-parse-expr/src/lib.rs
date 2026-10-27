@@ -209,7 +209,6 @@ impl<'a> ExprParser for Parser<'a> {
             }));
         }
     }
-    /// `file(sections...)`, `(sections...)` (any file), or a bare `file`.
     #[expect(clippy::wildcard_enum_match_arm)]
     fn input_item_for(&mut self, require_list: bool) -> Result<InputSpec> {
         let rank = self.st.rank;
@@ -300,7 +299,6 @@ impl<'a> ExprParser for Parser<'a> {
             if require_list {
                 return Err("KEEP requires an input section list".into());
             }
-            // A bare file name: every section of that file.
             spec.add_section("*", Vec::new());
             spec.common = true;
             return Ok(spec);
@@ -308,7 +306,6 @@ impl<'a> ExprParser for Parser<'a> {
         // `EXCLUDE_FILE(...)` inside the list applies to the pattern after it.
         let mut exclusions = Vec::new();
         let mut pending_exclusion = false;
-        // A sort around COMMON alone has no section pattern to carry it.
         let mut common_sort = SortKind::None;
         let mut plain_start = 0;
         loop {
@@ -416,7 +413,6 @@ impl<'a> ExprParser for Parser<'a> {
                 }
             }
         }
-        // Per-pattern sorts are authoritative; derive the summary once.
         spec.sort = match bald_script_sort_policy::summary(&spec.pattern_sorts) {
             SortKind::None => common_sort,
             kind => kind,

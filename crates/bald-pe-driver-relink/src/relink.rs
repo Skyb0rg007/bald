@@ -701,7 +701,8 @@ fn replace(
             })
             .collect()
     };
-    let source_path = (c.request.options.pdb_source_path.as_ref()).map(|p| p.to_string_lossy());
+    let source_path =
+        (c.request.options.pdb_source_path.as_ref()).map(|p| bald_input_file_name::of_path(p));
     let input = pdb
         .as_ref()
         .map(|(_, _, bytes)| bald_pe_incr_pdb::PdbInput {

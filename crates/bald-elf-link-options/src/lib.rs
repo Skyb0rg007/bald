@@ -14,6 +14,7 @@ use bald_layout_options::{
 };
 
 pub struct LinkOptionsInputs<'a> {
+    pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub tuning: Tuning,
     pub args: &'a LinkArgs<'a, 'a>,
@@ -126,6 +127,7 @@ fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &
 
 pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let LinkOptionsInputs {
+        diagnostics,
         early_defined,
         tuning,
         args,
@@ -138,6 +140,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         has_lto,
         rpath,
     } = inputs;
+    if !args.elf.output_kind.is_shared()
+        && (!args.elf.dynamic.filter.is_empty() || !args.elf.dynamic.auxiliary.is_empty())
+    {
+        anyhow::bail!("-f and -F may not be used without -shared");
+    }
     if args.elf.linking.ld_lld {
         validate_merge_strings(files)?;
     }
@@ -177,6 +184,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     } else {
         arch
     };
+    validate_target_options(args, arch, diagnostics)?;
     // -EB/-EL name a byte order; the inputs name the target, which has one.
     if let Some(big) = args.elf.optimization.big_endian
         && big != arch.big_endian()
@@ -239,15 +247,6 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             )));
         }
         _ => {}
-    }
-    // lld: "--execute-only is only supported on AArch64 targets". The
-    // permission bit exists in every ELF; the hardware that honours it does
-    // not, and an x86-64 kernel maps an execute-only segment readable
-    // anyway — which would make the option a lie rather than a hardening.
-    if args.elf.optimization.execute_only && !arch.is_aarch64() {
-        return Err(bald_error::unsupported(
-            "--execute-only is only supported on aarch64 targets",
-        ));
     }
     // lld's -z rel and -z rela choose the dynamic relocation format; bald
     // writes the target's own (REL on i386 and ARM, RELA elsewhere), so a
@@ -779,3 +778,33 @@ mod tests {
 
 #[cfg(test)]
 mod target_tests;
+
+fn validate_target_options(
+    args: &LinkArgs<'_, '_>,
+    arch: Arch,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> Result<()> {
+    use bald_args_spelling::targets::Family;
+    for &name in &args.elf.linking.target_options {
+        let (_, family) = bald_args_spelling::targets::option(name).unwrap();
+        let supported = match family {
+            Family::Arm => matches!(arch, Arch::Arm | Arch::ArmBe),
+            Family::Aarch64 => arch.is_aarch64(),
+            Family::Riscv => arch.is_riscv(),
+            Family::Ppc64 => matches!(arch, Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1),
+        };
+        if supported && name == "zicfilp" {
+            if args.elf.linking.ld_lld {
+                anyhow::bail!("-z zicfilp is not implemented for RISC-V");
+            }
+            diagnostics.warn(format_args!("-z {name} ignored on {arch:?}"));
+        }
+        if !supported {
+            if args.elf.linking.ld_lld || name.starts_with("--") {
+                anyhow::bail!("{name} is only supported on {} targets", family.name());
+            }
+            diagnostics.warn(format_args!("-z {name} ignored on {arch:?}"));
+        }
+    }
+    Ok(())
+}

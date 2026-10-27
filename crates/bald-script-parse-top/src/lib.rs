@@ -97,6 +97,19 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.search_dirs.push(self.script_filename()?);
                     self.expect(")")?;
                 }
+                "HLL" | "SYSLIB" if !self.st.lld => {
+                    self.expect("(")?;
+                    while !self.eat(")") {
+                        self.file_word()?;
+                        self.eat(",");
+                    }
+                }
+                "MAP" if !self.st.lld => {
+                    self.expect("(")?;
+                    self.file_word()?;
+                    self.expect(")")?;
+                }
+                "FLOAT" | "NOFLOAT" if !self.st.lld => {}
                 "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
                 "OUTPUT" => {
                     self.expect("(")?;

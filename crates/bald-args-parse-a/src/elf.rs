@@ -24,7 +24,8 @@ fn image_base(text: &str, state: &State<'_>) -> Result<u64> {
     if state.pe_gnu {
         bald_args_pe_values::mingw::address(text, state.common.lld)
     } else if state.common.lld {
-        bald_args_values::parse_image_address(text)
+        bald_args_spelling::numbers::llvm_unsigned(text, 0)
+            .ok_or_else(|| anyhow::anyhow!("invalid address for --image-base"))
     } else {
         parse_section_address(text, false)
             .map_err(|_| anyhow::anyhow!("invalid address for --image-base"))
@@ -173,9 +174,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("--spare-dynamic-tags=") => {
             let value = &s["--spare-dynamic-tags=".len()..];
-            state.elf_link.spare_dynamic_tags = value
-                .parse()
-                .map_err(|_| anyhow::anyhow!("cannot parse --spare-dynamic-tags={value}"))?;
+            state.elf_link.spare_dynamic_tags =
+                bald_args_spelling::numbers::strtoul(value).0.unwrap_or(0);
         }
         // Both GNU ld and the pinned LLD 23 reference default to SHA-1.
         "--build-id" => {

@@ -464,6 +464,19 @@ fn gnu_number(text: &[u8]) -> Option<u64> {
     u64::from_str_radix(&digits[..end], radix).ok()
 }
 
+#[derive(Debug)]
+struct ExportOrdinalError(String);
+impl std::fmt::Display for ExportOrdinalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl std::error::Error for ExportOrdinalError {}
+/// Semantic ordinal errors must survive GNU directive syntax recovery.
+pub fn invalid_export_ordinal(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<ExportOrdinalError>().is_some()
+}
+
 /// Only the next export follows GNU ld's `== name`: an ordinal, attribute
 /// or comma is its syntax error.
 #[cold]
@@ -634,11 +647,14 @@ fn export_spec(
                 bail!("{source}:{line}: export ordinal `{option}` after an attribute");
             }
             let parsed = gnu_number(number)
-                .and_then(|value| u16::try_from(value).ok())
                 .with_context(|| format!("{source}:{line}: invalid export ordinal `{option}`"))?;
-            if parsed == 0 {
-                bail!("{source}:{line}: export ordinal must be from 1 through 65535");
+            if parsed == 0 || parsed > u64::from(u16::MAX) {
+                return Err(ExportOrdinalError(format!(
+                    "{source}:{line}: export ordinal must be from 1 through 65535"
+                ))
+                .into());
             }
+            let parsed = parsed as u16;
             if ordinal.replace(parsed).is_some() {
                 bail!("{source}:{line}: export specifies multiple ordinals");
             }

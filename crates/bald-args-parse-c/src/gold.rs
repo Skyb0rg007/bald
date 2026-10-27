@@ -30,8 +30,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             );
         }
         "--spare-dynamic-tags" => {
-            state.elf_link.spare_dynamic_tags =
-                parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--spare-dynamic-tags: {e}"))?;
+            state.elf_link.spare_dynamic_tags = bald_args_spelling::numbers::strtoul(next(arg)?)
+                .0
+                .unwrap_or(0);
         }
         // Advisory, or a description of what bald does anyway: gold's
         // per-phase thread counts (bald sizes one pool), its build-id

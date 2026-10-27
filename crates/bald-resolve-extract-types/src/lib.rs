@@ -1,3 +1,4 @@
+pub mod expressions;
 pub mod lookahead;
 pub mod wrap;
 

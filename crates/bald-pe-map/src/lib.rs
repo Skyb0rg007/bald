@@ -31,7 +31,10 @@ const IMAGE_FILE_MACHINE_I386: u16 = 0x14c;
 /// Each object's name as lld's map shows it: archive members by their member
 /// name, everything else as named on the command line.
 pub fn display_names(objects: &[CoffObject<'_>], paths: &[PathBuf]) -> Vec<String> {
-    let inputs: FxHashSet<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    let inputs: FxHashSet<String> = paths
+        .iter()
+        .map(|p| bald_input_file_name::of_path(p).into_owned())
+        .collect();
     objects
         .iter()
         .map(|object| {
@@ -51,12 +54,16 @@ pub fn pdb_names(
     paths: &[PathBuf],
     source_base: Option<&str>,
 ) -> Vec<(String, String)> {
-    let inputs: FxHashSet<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    let inputs: FxHashSet<String> = paths
+        .iter()
+        .map(|p| bald_input_file_name::of_path(p).into_owned())
+        .collect();
     let absolute = |path: &str| match source_base {
         Some(base) => bald_pe_write_types::pdb_absolute_path(base, path),
-        None => {
-            std::path::absolute(path).map_or_else(|_| path.to_owned(), |p| p.display().to_string())
-        }
+        None => std::path::absolute(bald_input_file_name::path(path).as_ref()).map_or_else(
+            |_| path.to_owned(),
+            |p| bald_input_file_name::of_path(&p).into_owned(),
+        ),
     };
     objects
         .iter()
@@ -314,7 +321,7 @@ pub fn write<'a>(
             row_at += 1;
         }
     }
-    text.into_bytes()
+    bald_input_file_name::restore(text.as_bytes()).into_owned()
 }
 
 /// lld's `%08llx %08llx %5lld ` line prefix.

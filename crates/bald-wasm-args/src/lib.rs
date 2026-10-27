@@ -122,9 +122,8 @@ fn codegen_level(text: &str) -> Result<u8> {
 /// Read a -z value as wasm-ld does, with a C-style radix prefix: 0x, 0b,
 /// 0o or a leading 0.
 fn auto_radix(text: &str) -> Result<u64> {
-    let (radix, digits) = bald_args_spelling::auto_radix_digits(text);
-    ensure!(!digits.starts_with('+'), "invalid digit found in string");
-    Ok(u64::from_str_radix(digits, radix)?)
+    bald_args_spelling::numbers::llvm_unsigned(text, 0)
+        .ok_or_else(|| anyhow::anyhow!("invalid number: {text}"))
 }
 
 fn feature_list(text: &str) -> std::collections::BTreeSet<String> {
@@ -168,7 +167,19 @@ pub fn parse(
     let mut opts = Options::default();
     opts.lto_adapter.process_lifetime = process_lifetime;
     let original_args = args;
-    let mut args = args.iter().copied();
+    let mut native_args = Vec::new();
+    let mut native = bald_native_argv::Parse::default();
+    if args.first() == Some(&bald_native_argv::HEADER) {
+        native_args.extend_from_slice(args);
+        native = bald_native_argv::Parse::prepare(&mut native_args);
+    }
+    let mut args = if native.active() {
+        native_args.as_slice()
+    } else {
+        args
+    }
+    .iter()
+    .copied();
     let mut search = Vec::<PathBuf>::new();
     let mut whole = false;
     let mut start_lib = None;
@@ -185,11 +196,17 @@ pub fn parse(
     let mut unknown_z = Vec::new();
     let mut libraries = Vec::new();
     let mut print_version = false;
+    let mut invalid_thread_jobs = None;
+    let mut explicit_lto_jobs = false;
     // The -Bstatic/-Bdynamic state at each input; an argument that adds
     // inputs never changes the state.
     let mut input_modes = Vec::new();
     while let Some(arg) = args.next() {
         input_modes.resize(opts.inputs.len(), static_libraries);
+        if let Some(path) = native.file(arg).map_err(anyhow::Error::msg)? {
+            opts.inputs.push((path, whole));
+            continue;
+        }
         let (key, inline) = arg
             .split_once('=')
             .map_or((arg, None), |(k, v)| (k, Some(v)));
@@ -330,6 +347,7 @@ pub fn parse(
             "--disable-verify" => opts.llvm_args.push("-disable-llvm-verifier".into()),
             "--lto-obj-path" => opts.lto_object = Some(value()?.into()),
             "--thinlto-jobs" => {
+                explicit_lto_jobs = true;
                 let jobs = value()?;
                 opts.lto_threads = if jobs == "all" {
                     Some(std::thread::available_parallelism()?.get())
@@ -382,7 +400,9 @@ pub fn parse(
             "--no-fatal-warnings" => opts.fatal_warnings = false,
             "--no-shlib-sigcheck" => opts.check_shared_signatures = false,
             "--error-limit" => {
-                opts.error_limit = integer(value()?).context("invalid error limit")?
+                opts.error_limit = bald_args_spelling::numbers::llvm_signed(value()?, 10)
+                    .ok_or_else(|| anyhow::anyhow!("invalid error limit"))?
+                    as usize
             }
             "--color-diagnostics" => {
                 use std::io::IsTerminal;
@@ -428,11 +448,19 @@ pub fn parse(
                 opts.entry = Some(value()?.to_owned()).filter(|entry| !entry.is_empty());
             }
             "--threads" => {
-                let n: usize = integer(value()?).context("invalid thread count")?;
+                let text = value()?;
+                let n = usize::try_from(auto_radix(text).context("invalid thread count")?)?;
+                invalid_thread_jobs = bald_args_spelling::numbers::llvm_unsigned(text, 10)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .is_none()
+                    .then_some(text);
                 ensure!(n != 0, "thread count must be positive");
                 opts.threads = Some(n);
             }
-            "--no-threads" => opts.threads = Some(1),
+            "--no-threads" => {
+                opts.threads = Some(1);
+                invalid_thread_jobs = None;
+            }
             "--no-entry" => {
                 explicit_entry = true;
                 opts.entry = None;
@@ -539,6 +567,9 @@ pub fn parse(
             _ if arg.starts_with('-') => bail!("unsupported WebAssembly option: {arg}"),
             _ => opts.inputs.push((arg.into(), whole)),
         }
+    }
+    if let Some(value) = invalid_thread_jobs.filter(|_| !explicit_lto_jobs) {
+        bail!("--thinlto-jobs: invalid job count: {value}");
     }
     // wasm-ld stops after -v unless a file was named; -l does not count.
     if print_version && opts.inputs.len() == libraries.len() {
@@ -722,6 +753,7 @@ pub fn parse(
     if opts.reproduce.is_some() {
         opts.command_line = original_args.iter().map(|s| (*s).to_owned()).collect();
     }
+    native.finish().map_err(anyhow::Error::msg)?;
     Ok(Some((opts, diagnostics)))
 }
 

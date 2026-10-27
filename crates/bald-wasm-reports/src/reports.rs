@@ -177,9 +177,11 @@ impl<'a> Referrers<'a> {
 fn write_report(path: &std::path::Path, text: &str) -> Result<()> {
     if path.as_os_str() == "-" {
         use std::io::Write;
-        std::io::stdout().lock().write_all(text.as_bytes())?;
+        std::io::stdout()
+            .lock()
+            .write_all(&bald_input_file_name::restore(text.as_bytes()))?;
     } else {
-        std::fs::write(path, text)?;
+        std::fs::write(path, bald_input_file_name::restore(text.as_bytes()))?;
     }
     Ok(())
 }
@@ -202,27 +204,39 @@ pub fn garbage_collection(
         for ci in 0..o.code.len() {
             if !code.contains(&(oi, ci)) {
                 let name = functions.get(ci);
-                println!("removing unused section {}:({name})", member(&o.name));
+                bald_wasm_options::trace::print_line(&format!(
+                    "removing unused section {}:({name})",
+                    member(&o.name)
+                ));
             }
         }
         drop(functions);
         for (di, name) in o.data_names.iter().enumerate() {
             if !data.contains(&(oi, di)) {
-                println!("removing unused section {}:({name})", member(&o.name));
+                bald_wasm_options::trace::print_line(&format!(
+                    "removing unused section {}:({name})",
+                    member(&o.name)
+                ));
             }
         }
         let mut global_names =
             crate::gc_names::Names::<2>::new(&o.symbols, o.globals.len(), o.defined_globals.len());
         for gi in (0..o.defined_globals.len()).filter(|gi| !globals.contains(&(oi, *gi))) {
             let name = global_names.get(gi);
-            println!("removing unused section {}:({name})", member(&o.name));
+            bald_wasm_options::trace::print_line(&format!(
+                "removing unused section {}:({name})",
+                member(&o.name)
+            ));
         }
         drop(global_names);
         let mut tag_names =
             crate::gc_names::Names::<4>::new(&o.symbols, o.tag_imports.len(), o.tags.len());
         for ti in (0..o.tags.len()).filter(|ti| !tags.contains(&(oi, *ti))) {
             let name = tag_names.get(ti);
-            println!("removing unused section {}:({name})", member(&o.name));
+            bald_wasm_options::trace::print_line(&format!(
+                "removing unused section {}:({name})",
+                member(&o.name)
+            ));
         }
     }
 }
@@ -527,7 +541,10 @@ pub fn map(
         }
     }
     if opts.print_map {
-        print!("{text}");
+        use std::io::Write;
+        std::io::stdout()
+            .lock()
+            .write_all(&bald_input_file_name::restore(text.as_bytes()))?;
     }
     if let Some(path) = &opts.map {
         write_report(path, &text)?;

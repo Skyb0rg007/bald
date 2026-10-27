@@ -2,6 +2,8 @@
 
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
+#[cfg(test)]
+use bald_response_bytes::decode as decode_response;
 
 /// Enough nesting for generated build-system response trees while keeping a
 /// self-reference or mutual cycle far from exhausting the process stack.
@@ -269,16 +271,9 @@ impl Arguments {
     fn push_environment_args(&mut self) -> Result<Vec<Span>> {
         let mut arguments = std::env::args_os();
         self.program = arguments.next().map(Program::Environment);
-        let native: Vec<_> = arguments.collect();
-        let arguments = if native.iter().all(|argument| argument.to_str().is_some()) {
-            native
-                .into_iter()
-                .map(|argument| argument.into_string().unwrap())
-                .collect()
-        } else {
-            self.native_argv = true;
-            bald_native_argv::transport(native).map_err(anyhow::Error::msg)?
-        };
+        let (arguments, native) =
+            bald_native_argv::text_arguments(arguments.collect()).map_err(anyhow::Error::msg)?;
+        self.native_argv |= native;
         Ok(self.push_joined(&arguments))
     }
 
@@ -345,8 +340,15 @@ impl Arguments {
                 self.text(argument)
             );
         }
-        let (data, truncated) = decode_response(bytes, self.gnu_response)
-            .with_context(|| format!("cannot decode {}", self.text(argument)))?;
+        let (data, truncated) =
+            match bald_response_bytes::read(bytes, self.gnu_response, self.quoting_open)
+                .with_context(|| format!("cannot decode {}", self.text(argument)))?
+            {
+                bald_response_bytes::Content::Text(data, truncated) => (data, truncated),
+                bald_response_bytes::Content::Native(bytes) => {
+                    return self.expand_native_response(&bytes, response_depth);
+                }
+            };
         let buffer = self.buffers.len();
         self.buffers.push(data);
         // A command line all in a response file (`bald @link.rsp`): the first
@@ -371,6 +373,44 @@ impl Arguments {
             self.tokenize_response(buffer)?
         };
         self.expand_all(spans, response_depth + 1)
+    }
+
+    fn expand_native_response(&mut self, bytes: &[u8], depth: usize) -> Result<()> {
+        if std::mem::take(&mut self.quoting_open) {
+            self.windows_quoting = bald_response_bytes::tokens(bytes, true, self.gnu_response)?
+                .iter()
+                .any(|arg| names_lld_link_output(arg.as_bytes()));
+            self.gnu_response &= !self.windows_quoting;
+        }
+        let mut tokens =
+            bald_response_bytes::tokens(bytes, self.windows_quoting, self.gnu_response)?;
+        let header = tokens
+            .iter()
+            .position(|token| token == bald_native_argv::HEADER)
+            .expect("native transport header");
+        tokens.remove(header);
+        if !self.native_argv {
+            for index in 0..self.expanded.len() {
+                if let Some(literal) =
+                    bald_native_argv::escape_response(self.text(self.expanded[index]))
+                {
+                    self.expanded[index] = self.push_joined(&[literal])[0];
+                }
+            }
+            let header = self.push_joined(&[bald_native_argv::HEADER])[0];
+            self.expanded.insert(0, header);
+            self.native_argv = true;
+        }
+        let spans = self.push_joined(&tokens);
+        // These tokens have already passed transport's literal escaping.
+        for span in spans {
+            if self.text(span).starts_with('@') {
+                self.expand_response(span, depth + 1)?;
+            } else {
+                self.expanded.push(span);
+            }
+        }
+        Ok(())
     }
 
     fn tokenize_response(&mut self, buffer: usize) -> Result<Vec<Span>> {
@@ -564,45 +604,6 @@ pub fn flavor_program(name: &str) -> Option<&'static str> {
 pub fn names_lld_link_output(text: &[u8]) -> bool {
     text.len() >= 5
         && (text[..5].eq_ignore_ascii_case(b"/out:") || text[..5].eq_ignore_ascii_case(b"-out:"))
-}
-
-// The boolean records a GNU-only fallback: bytes after a terminating NUL
-// cannot invalidate its UTF-8 prefix. A later PE inference must reject that
-// fallback instead of silently discarding bytes belonging to a Windows token.
-fn decode_response(bytes: Vec<u8>, gnu: bool) -> Result<(String, bool)> {
-    if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
-        if !bytes.len().is_multiple_of(2) {
-            bail!("truncated UTF-16 response file");
-        }
-        let little = bytes[0] == 0xff;
-        let words: Vec<u16> = bytes[2..]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| {
-                if little {
-                    u16::from_le_bytes([b[0], b[1]])
-                } else {
-                    u16::from_be_bytes([b[0], b[1]])
-                }
-            })
-            .collect();
-        Ok((String::from_utf16(&words)?, false))
-    } else {
-        let (mut text, truncated) = match String::from_utf8(bytes) {
-            Ok(text) => (text, false),
-            Err(error) if gnu && nul_len(error.as_bytes()) < error.utf8_error().valid_up_to() => {
-                let mut bytes = error.into_bytes();
-                bytes.truncate(nul_len(&bytes));
-                (String::from_utf8(bytes)?, true)
-            }
-            Err(error) => return Err(error.into()),
-        };
-        if text.starts_with('\u{feff}') {
-            text.drain(..3);
-        }
-        Ok((text, truncated))
-    }
 }
 
 fn nul_len(bytes: &[u8]) -> usize {

@@ -84,9 +84,8 @@ impl<'a> Archive<'a> {
                     anyhow::anyhow!("invalid archive member header at {off:#x}")
                 }
             })?;
-            let name = std::str::from_utf8(header.name_field())
-                .unwrap_or("<non-UTF-8>")
-                .trim_end();
+            let name_bytes = header.name_field().trim_ascii_end();
+            let name = std::str::from_utf8(name_bytes).unwrap_or("<native-name>");
             let size_text = std::str::from_utf8(header.size_field())
                 .context("archive member size is not ASCII")?
                 .trim();
@@ -98,15 +97,15 @@ impl<'a> Archive<'a> {
             let stored_size = if external { 0 } else { size };
             let body = bald_ar::member_body(data, body_off, stored_size)
                 .with_context(|| format!("archive member at {off:#x} extends past end of file"))?;
-            let (name, body) = if name.starts_with("#1/") && !thin {
+            let (name, name_bytes, body) = if name.starts_with("#1/") && !thin {
                 let member = header
                     .regular_member(data, &mut long_names)
                     .context("invalid BSD archive inline member name")?;
-                let name =
-                    std::str::from_utf8(member.name.unwrap_or_default()).unwrap_or("<non-UTF-8>");
-                (name, member.data)
+                let bytes = member.name.unwrap_or_default();
+                let name = std::str::from_utf8(bytes).unwrap_or("<native-name>");
+                (name, bytes, member.data)
             } else {
-                (name, body)
+                (name, name_bytes, body)
             };
             let member = if matches!(
                 name,
@@ -183,8 +182,8 @@ impl<'a> Archive<'a> {
             names.push(match member {
                 Member::Meta => "".into(),
                 Member::Thin(path) => path_identity(path),
-                Member::Coff(_) | Member::Import(_) => bald_input_name::stable_input_name(
-                    member_name(name, long_names)
+                Member::Coff(_) | Member::Import(_) => stable_name(
+                    member_name(name_bytes, long_names)
                         .context("invalid or unterminated archive member name")?,
                 ),
             });
@@ -249,31 +248,31 @@ pub fn thin_path(bytes: &[u8]) -> Result<&std::path::Path> {
 /// native manifest reopening to fall back rather than open a different file.
 #[inline]
 pub fn path_identity(path: &std::path::Path) -> std::borrow::Cow<'_, str> {
-    if let Some(path) = path.to_str() {
-        return path.into();
-    }
-    raw_path_identity(path).into()
+    bald_input_file_name::of_path(path)
 }
 
-#[cold]
-fn raw_path_identity(path: &std::path::Path) -> String {
-    use std::fmt::Write;
-    let mut label = String::from("\0raw-path:");
-    for byte in path.as_os_str().as_encoded_bytes() {
-        write!(label, "{byte:02x}").unwrap();
+fn stable_name(name: &[u8]) -> std::borrow::Cow<'_, str> {
+    match bald_input_file_name::encode(name) {
+        std::borrow::Cow::Borrowed(text) => bald_input_name::stable_input_name(text),
+        std::borrow::Cow::Owned(text) => bald_input_name::stable_input_name(&text)
+            .into_owned()
+            .into(),
     }
-    label
 }
 
-/// A member header's name: inline (`name/` in GNU archives) or, as `/N`, the
-/// entry at offset N of the long-name member.
-fn member_name<'a>(field: &'a str, long_names: &'a [u8]) -> Option<&'a str> {
-    let Some(offset) = field.strip_prefix('/') else {
-        return Some(field.strip_suffix('/').unwrap_or(field));
+/// A header's inline bytes or its entry in the GNU long-name table.
+fn member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Option<&'a [u8]> {
+    let Some(offset) = field.strip_prefix(b"/") else {
+        return Some(field.strip_suffix(b"/").unwrap_or(field));
     };
-    let entry = long_names.get(offset.trim().parse::<usize>().ok()?..)?;
+    let offset = std::str::from_utf8(offset)
+        .ok()?
+        .trim()
+        .parse::<usize>()
+        .ok()?;
+    let entry = long_names.get(offset..)?;
     let end = bald_ar::long_name_end(entry, 0)?;
-    Some(std::str::from_utf8(&entry[..end]).unwrap_or("<non-UTF-8>"))
+    Some(&entry[..end])
 }
 
 fn parse_first_linker_member<'a>(

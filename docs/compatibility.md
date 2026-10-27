@@ -3782,3 +3782,25 @@ defines, the stack pointer, `__memory_base` (0), `__table_base` and the
 Exports follow wasm-ld's symbol order: memory first, early linker symbols,
 input names in their first-seen order, then optional linker symbols and
 writer-generated symbols. Data-address globals follow that order too.
+
+### Compatibility option spellings
+
+Bald accepts the GNU, gold, mold and LLVM option vocabulary in either ELF
+personality; values and target-specific effects still follow the selected
+frontend. The additional spellings include mold's `-nopie`/`--nopie`, gold's
+`--no-threads`, and gold's `--demangle[=STYLE]` with `none`, `auto`, `gnu-v3`, `java`, `gnat`, `dlang`
+or `rust`. Obsolete `gnu` and unknown style names are rejected. Gold forwards `--plugin-opt`
+values to its plugin; mold accepts unknown values without applying them when
+there is no LTO input. Bald retains these spellings on that basis. Native IR
+still passes its options to the selected backend for validation.
+
+These spellings were checked with GNU gold 1.16 (binutils 2.42) and mold
+2.30.0. Gold's option definitions are in
+[gold/options.h](https://sourceware.org/git/?p=binutils-gdb.git;a=blob;f=gold/options.h),
+and mold describes its compatibility vocabulary in its
+[manual](https://github.com/rui314/mold/blob/main/docs/mold.md).
+GNU numeric options use the pre-C23 `strtoul` grammar: leading ASCII space,
+an optional sign, `0x` hexadecimal, a leading zero for octal, or decimal.
+GNU `0b` behavior depends on the reference's C library build and is not
+promised. LLVM integer options use their signed or unsigned decimal/base-zero
+reader, including `0b` and lowercase `0o`, without leading spaces or plus.

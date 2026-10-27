@@ -18,6 +18,9 @@ pub fn apply(
     {
         *format_selected = true;
         if let Some(raw) = bald_args_elf_formats::RawFormat::from_name(name) {
+            if raw != bald_args_elf_formats::RawFormat::Binary {
+                bail!("unknown output format: {name}");
+            }
             elf.optimization.oformat.get_or_insert(raw);
         } else {
             elf.script.script_targets.push(name.to_owned());

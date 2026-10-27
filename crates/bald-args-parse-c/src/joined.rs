@@ -125,6 +125,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             &s["--defsym=".len()..],
             state.common.lld,
             state.input.inputs.len(),
+            state.input.group(),
             diagnostics,
         )?,
         // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib,
@@ -134,7 +135,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--compress-debug-sections" => state.elf_layout.compress_debug = DebugCompress::Zlib,
         s if s.starts_with("--compress-debug-sections=") => {
             state.elf_layout.compress_debug = match &s["--compress-debug-sections=".len()..] {
-                "zlib" | "zlib-gabi" => DebugCompress::Zlib,
+                "zlib" => DebugCompress::Zlib,
+                "zlib-gabi" if !state.common.lld => DebugCompress::Zlib,
                 "zstd" => DebugCompress::Zstd,
                 "none" => DebugCompress::None,
                 other => bail!("unsupported --compress-debug-sections mode: {other}"),
@@ -279,6 +281,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
     if state.common.lld {
         bald_args_defsym_order::implicit::before_script(state.elf_dynamic);
     }
+    let group = state.input.group();
     apply_linker_script(
         path,
         LinkerScriptState {
@@ -317,11 +320,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             copy_needed: state.input.copy_needed,
             whole_archive: state.input.whole_archive,
             link_static: state.input.link_static,
-            group: if state.input.in_group {
-                state.input.groups
-            } else {
-                0
-            },
+            group,
             lazy: state.input.lazy_objects,
         },
     )?;
@@ -332,12 +331,13 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             script
                 .symbols()
                 .into_iter()
-                .map(|(name, provide, _)| (name.to_vec(), position, provide)),
+                .map(|(name, provide, _)| (name.to_vec(), position, provide, group)),
         );
     }
     if !default && state.script.script_position.is_none() && state.script.script_sections.is_some()
     {
         state.script.script_position = Some(state.input.inputs.len());
+        state.script.script_group = group;
     }
     bald_args_defsym_order::implicit::record_script_counts(state.elf_dynamic, default);
     Ok(())

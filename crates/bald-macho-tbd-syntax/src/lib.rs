@@ -1,6 +1,7 @@
 //! Streaming scalar and target handling for TAPI YAML text stubs.
 
 pub mod properties;
+pub mod schema;
 
 /// A dotted version packed into 16 major, 8 minor and 8 patch bits.
 #[inline]
