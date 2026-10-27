@@ -7,6 +7,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
+use bald_test_support_base::elf_tools::clang_object;
 use bald_test_support_elf::elf_script::system_ld;
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::Path;
@@ -122,4 +123,37 @@ fn positional_script_search_dir_reaches_later_libraries() {
             &["main.o", "-lfoo", "sd.ld"],
         ],
     );
+}
+
+/// An input script's SEARCH_DIR also serves the libraries an extracted
+/// member asks for through `.deplibs` (ld.lld; GNU ld reads no `.deplibs`).
+#[test]
+fn positional_script_search_dir_reaches_dependent_libraries() {
+    let Some(mut t) = fixture() else { return };
+    t.obj("main.s", ".globl _start\n_start: call wants\n ret\n", &[]);
+    let wants = ".globl wants\nwants: call dep\n ret\n\
+        .section .deplibs,\"MS\",@llvm_dependent_libraries,1\n.asciz \"dep\"\n";
+    let wants = clang_object(&t.path("wants.s"), wants, &["--target=x86_64-linux-gnu"]);
+    let dep = t.obj("dep.s", ".globl dep\ndep: ret\n", &[]);
+    std::fs::create_dir(t.path("libdir")).unwrap();
+    for (archive, member) in [("libwants.a", &wants), ("libdir/libdep.a", &dep)] {
+        let status = Command::new("ar")
+            .arg("rcs")
+            .arg(t.path(archive))
+            .arg(member)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    std::fs::write(t.path("sd.ld"), "SEARCH_DIR(libdir)\n").unwrap();
+    for args in [
+        ["main.o", "sd.ld", "libwants.a"],
+        ["sd.ld", "libwants.a", "main.o"],
+    ] {
+        let Some((reference, candidate)) = compare(&t, true, &args) else {
+            return;
+        };
+        assert_eq!(candidate, reference, "{args:?}");
+        assert_eq!(candidate, "_start dep wants");
+    }
 }

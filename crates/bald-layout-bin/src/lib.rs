@@ -55,6 +55,8 @@ pub struct BinFinishOptions<'a> {
     pub x86: bool,
     /// The AArch64 property space applies (`-z force-bti`, `pac-plt`, `gcs`).
     pub aarch64: bool,
+    /// `--just-symbols` files, whose program properties merge too.
+    pub just_symbols: &'a [String],
     /// SFrame FDE start relocation; None without merging (no SFrame, `-r`, script).
     pub sframe_relocation: Option<u32>,
     pub elf32: bool,
@@ -447,10 +449,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         diagnostics,
         files,
         &property_inputs,
+        opts.just_symbols,
         opts.cet,
-        opts.x86,
-        opts.aarch64,
-        opts.lld,
+        bald_gnu_properties::Target {
+            x86: opts.x86,
+            aarch64: opts.aarch64,
+            lld: opts.lld,
+        },
     )?;
     if opts.lld && opts.x86 {
         gnu_properties

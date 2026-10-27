@@ -531,6 +531,7 @@ pub fn finish_link_expanded<'link>(
                 path: &args.common.output,
                 compress: compress.then_some(&scheme as &bald_output_rel_compress::Scheme<'_>),
                 transaction: output_transaction,
+                stack_note: args.elf.linking.ld_lld || opts.image.gnu_stack.is_some(),
                 symbols: bald_output_rel_metadata::SymbolOptions {
                     elf32: arch.is_32bit(),
                     lld: args.elf.linking.ld_lld,
@@ -713,6 +714,7 @@ pub fn finish_link_expanded<'link>(
                 print_memory_usage: args.elf.optimization.print_memory_usage,
                 exec_stack: bald_elf_diagnostics::ExecStackOptions {
                     requested: args.elf.layout.execstack,
+                    missing: opts.image.missing_stack_note,
                     explicit: args.elf.diagnostics.warn_execstack_explicit,
                     // `-z execstack-if-needed` asked for exactly this.
                     warn: args.elf.diagnostics.warn_execstack
