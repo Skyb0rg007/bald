@@ -43,7 +43,7 @@ use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::ScriptItem;
 
 fn host(bin: &Bin<'_>, section: OutputSectionId) -> Option<OutputSectionId> {
-    let name = &bin.outsecs.secs[section.index()].name;
+    let name = &bin.outsecs.secs[section].name;
     bin.script_plans
         .iter()
         .find(|plan| {
@@ -94,7 +94,7 @@ pub fn hidden_sections(bin: &Bin<'_>) -> Vec<bool> {
 
 fn suppressed(bin: &Bin<'_>, section: OutputSectionId) -> bool {
     let output = host(bin, section).unwrap_or(section);
-    bin.outsecs.secs[output.index()].is_nobits()
+    bin.outsecs.secs[output].is_nobits()
         || bin
             .script_plans
             .iter()
@@ -110,9 +110,9 @@ fn offset(
     let (section, relative) = match host(bin, section).filter(|host| *host != section) {
         Some(host) => (
             host,
-            bin.outsecs.secs[section.index()]
+            bin.outsecs.secs[section]
                 .addr
-                .checked_sub(bin.outsecs.secs[host.index()].addr)
+                .checked_sub(bin.outsecs.secs[host].addr)
                 .context("script note lies before its output section")?,
         ),
         None => (
@@ -430,7 +430,7 @@ pub fn common_symbol(
             SymbolSection::Real(shndx[section.index()]),
             offset.context("allocated common symbol has no output offset")?
                 + if tls {
-                    bin.outsecs.secs[section.index()].size - tls_bytes
+                    bin.outsecs.secs[section].size - tls_bytes
                 } else {
                     0
                 },

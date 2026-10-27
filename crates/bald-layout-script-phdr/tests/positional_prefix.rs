@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_phdr::apply_at_padding;
@@ -12,8 +14,8 @@ fn output(name: &[u8], address: u64, lma: u64, offset: u64, command: Option<u32>
         size: if name == b".text" { 43 } else { 1 },
         entsize: 0,
         addr: address,
-        lma,
-        offset,
+        lma: Lma::new(lma),
+        offset: FileOffset::new(offset),
         rank: 0,
         inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_name_primary: true,
@@ -60,18 +62,24 @@ fn physical_prefix_rebase_retains_logical_queries_and_default_rodata_offsets() {
         }];
         let mut file_end = 0x701001;
         apply_at_padding(&script, &mut sections, &order, &mut headers, &mut file_end).unwrap();
-        assert_eq!(sections[0].offset, 4096);
-        assert_eq!(sections[0].lma, 0x400000);
+        assert_eq!(sections[0].offset, FileOffset::new(4096));
+        assert_eq!(sections[0].lma, Lma::new(0x400000));
         if rodata {
-            assert_eq!((sections[1].offset, sections[1].lma), (8192, 0x401000));
+            assert_eq!(
+                (sections[1].offset.get(), sections[1].lma.get()),
+                (8192, 0x401000)
+            );
         }
         let probe = sections.len() - 2;
         assert_eq!(
-            (sections[probe].offset, sections[probe].lma),
+            (sections[probe].offset.get(), sections[probe].lma.get()),
             (0x101000, 0xa00000)
         );
         assert_eq!(
-            (sections[probe + 1].offset, sections[probe + 1].lma),
+            (
+                sections[probe + 1].offset.get(),
+                sections[probe + 1].lma.get()
+            ),
             (0x201000, 0xb00000)
         );
         assert_eq!(

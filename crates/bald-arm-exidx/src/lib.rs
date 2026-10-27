@@ -378,7 +378,7 @@ pub fn finish(
         let section = &outsecs[table];
         let offset = placements[file][index].offset;
         let size = files[file].sections[index].sh_size / 8 * 8;
-        let start = (section.offset + offset) as usize;
+        let start = (section.offset + offset).get() as usize;
         let entries = out
             .get(start..start + size as usize)
             .filter(|_| offset + size <= section.size)
@@ -440,7 +440,7 @@ fn write_table(
     big: bool,
     merge: bool,
 ) -> Result<()> {
-    let start = section.offset as usize;
+    let start = section.offset.get() as usize;
     let table = out
         .get_mut(start..start + section.size as usize)
         .ok_or_else(|| bald_error::internal(".ARM.exidx is outside the output"))?;

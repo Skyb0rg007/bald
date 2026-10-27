@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_abi::Sym;
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
@@ -72,8 +74,8 @@ fn exercise<const PREPARED: bool>(base: u64, shift: u32) {
         size: 128,
         entsize: 1,
         addr: base,
-        lma: base,
-        offset: 0,
+        lma: Lma::new(base),
+        offset: FileOffset::new(0),
         rank: 0,
         inputs: bald_output_section_bits::HostedInputs::MERGED,
         script_name_primary: true,

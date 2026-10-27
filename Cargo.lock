@@ -74,6 +74,7 @@ dependencies = [
  "bald-test-support-base",
  "bald-test-support-dynamic",
  "bald-test-support-elf",
+ "bald-test-support-elf-rewrite",
  "bald-test-support-incremental",
  "bald-test-support-lld",
  "bald-test-support-lto",
@@ -120,6 +121,10 @@ dependencies = [
  "bald-elf-types",
  "bald-reloc-records",
 ]
+
+[[package]]
+name = "bald-address-domains"
+version = "1.0.0"
 
 [[package]]
 name = "bald-alloc-pages"
@@ -1215,6 +1220,7 @@ name = "bald-elf-cross-refs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
@@ -1241,6 +1247,7 @@ name = "bald-elf-diagnostics"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-dynamic",
@@ -3463,6 +3470,7 @@ name = "bald-layout-assign-sections"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arithmetic",
@@ -3519,6 +3527,7 @@ name = "bald-layout-assign-symbols"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-bumpalloc",
  "bald-elf-abi",
  "bald-elf-ppc32",
@@ -3546,6 +3555,7 @@ name = "bald-layout-assign-values"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-folded-sections",
@@ -3929,6 +3939,7 @@ name = "bald-layout-builtin-reuse"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arithmetic",
@@ -3965,6 +3976,7 @@ dependencies = [
 name = "bald-layout-builtin-step"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-args-elf",
  "bald-arithmetic",
  "bald-bumpalloc",
@@ -4309,6 +4321,7 @@ name = "bald-layout-emit-relocs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-types",
  "bald-folded-sections",
  "bald-input-types",
@@ -4360,6 +4373,7 @@ name = "bald-layout-merge-types"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-types",
  "bald-error",
  "bald-id",
@@ -4434,6 +4448,7 @@ dependencies = [
 name = "bald-layout-relax-drift"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-elf-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -4514,6 +4529,7 @@ dependencies = [
 name = "bald-layout-script-early"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-error",
  "bald-layout-merge-types",
  "bald-layout-script-state",
@@ -4527,6 +4543,7 @@ dependencies = [
 name = "bald-layout-script-flags"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-elf-types",
  "bald-input-origin",
  "bald-input-types",
@@ -4625,6 +4642,7 @@ name = "bald-layout-script-output"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
@@ -4678,6 +4696,7 @@ name = "bald-layout-script-phdr"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-layout-merge-types",
@@ -4778,6 +4797,7 @@ name = "bald-layout-script-segments"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",
@@ -4793,6 +4813,7 @@ name = "bald-layout-script-state"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
@@ -4836,6 +4857,7 @@ name = "bald-layout-script-walk"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-arithmetic",
  "bald-elf-types",
  "bald-error",
@@ -4869,6 +4891,7 @@ dependencies = [
 name = "bald-layout-section-init"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-layout-merge-types",
  "bald-output-section-bits",
 ]
@@ -4878,6 +4901,7 @@ name = "bald-layout-segments"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arithmetic",
@@ -4964,6 +4988,7 @@ name = "bald-layout-user-placement"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-arithmetic",
  "bald-bumpalloc",
  "bald-elf-types",
@@ -5519,6 +5544,8 @@ name = "bald-macho-copy-shape"
 version = "1.0.0"
 dependencies = [
  "bald-ar",
+ "bald-binary-read",
+ "bald-macho-read",
  "bald-macho-types",
 ]
 
@@ -5917,6 +5944,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-binary-read",
  "bald-execution",
  "bald-macho-commands",
  "bald-macho-core",
@@ -5929,6 +5957,7 @@ dependencies = [
  "bald-macho-linkedit",
  "bald-macho-map",
  "bald-macho-names",
+ "bald-macho-read",
  "bald-macho-sign",
  "bald-macho-types",
  "bald-macho-write",
@@ -6164,6 +6193,7 @@ version = "1.0.0"
 dependencies = [
  "bald-binary-read",
  "bald-macho-core",
+ "bald-macho-read",
  "bald-macho-types",
  "bald-rayon",
  "libc",
@@ -6692,6 +6722,7 @@ name = "bald-macho-patch-proof"
 version = "1.0.0"
 dependencies = [
  "bald-ar",
+ "bald-binary-read",
  "bald-execution",
  "bald-fast-relink-plan",
  "bald-input-archive",
@@ -6703,6 +6734,7 @@ dependencies = [
  "bald-macho-incr-image",
  "bald-macho-input",
  "bald-macho-patch-snapshot",
+ "bald-macho-read",
  "bald-macho-sign",
  "bald-macho-types",
  "bald-rayon",
@@ -6729,6 +6761,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-names",
+ "bald-macho-read",
  "bald-macho-types",
  "bald-rayon",
  "rustc-hash",
@@ -7441,6 +7474,7 @@ name = "bald-output-apply-merge"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-abi",
  "bald-input-parse",
  "bald-input-storage",
@@ -7660,6 +7694,7 @@ name = "bald-output-build"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-args-elf",
  "bald-arithmetic",
  "bald-debug-compress",
@@ -7710,6 +7745,7 @@ dependencies = [
 name = "bald-output-code-fill"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-bucket-sort",
  "bald-elf-code-fill",
  "bald-elf-types",
@@ -7793,6 +7829,7 @@ name = "bald-output-content-tables"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-arch-dynamic",
  "bald-elf-byteorder",
  "bald-elf-types",
@@ -7877,6 +7914,7 @@ name = "bald-output-dyn-meta"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-binary-read",
  "bald-binary-write",
  "bald-elf-abi",
@@ -8208,6 +8246,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-address-domains",
  "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
@@ -8256,6 +8295,7 @@ name = "bald-output-prepare"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-bucket-sort",
  "bald-elf-code-fill",
  "bald-elf-types",
@@ -8300,6 +8340,7 @@ name = "bald-output-record-copy"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-abi",
  "bald-layout-types",
  "bald-rayon",
@@ -8472,6 +8513,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-aarch64-errata",
  "bald-aarch64-errata-types",
+ "bald-address-domains",
  "bald-arithmetic",
  "bald-arm-a8",
  "bald-arm-errata",
@@ -12698,6 +12740,7 @@ dependencies = [
 name = "bald-veneer-ranges"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-bumpalloc",
  "bald-elf-types",
  "bald-layout-merge-types",

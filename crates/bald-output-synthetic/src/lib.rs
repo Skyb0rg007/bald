@@ -101,7 +101,7 @@ fn code_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
             && addr >= s.addr
             && addr - s.addr < s.size
     })?;
-    Some((sec.offset + (addr - sec.addr)) as usize)
+    Some((sec.offset + (addr - sec.addr)).get() as usize)
 }
 
 /// File offset of `veneer`, in its own output section when it names one:
@@ -117,7 +117,7 @@ pub fn offset_in(outsecs: &[OutputSection], section: u32, addr: u64) -> Option<u
         return code_offset(outsecs, addr);
     };
     let at = addr.checked_sub(sec.addr).filter(|&at| at < sec.size);
-    Some((sec.offset + at.filter(|_| !sec.is_nobits())?) as usize)
+    Some((sec.offset + at.filter(|_| !sec.is_nobits())?).get() as usize)
 }
 
 #[derive(Clone, Copy)]
@@ -174,7 +174,7 @@ fn write_debug_blobs(out: &mut [u8], outsecs: &[OutputSection], debug_blobs: &[D
     // zlib stream) was assembled before the write; drop it in verbatim. The
     // section carries no copy jobs, so this is the only writer of its bytes.
     for blob in debug_blobs {
-        let off = outsecs[blob.section.index()].offset as usize;
+        let off = outsecs[blob.section].offset.get() as usize;
         copy_bytes(&mut out[off..off + blob.bytes.len()], &blob.bytes);
     }
 }
@@ -186,8 +186,8 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
     // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
     // the latter is emitted in write_dynamic.
     let sections = layout.sections;
-    let iplt = &layout.outsecs[sections.iplt.index()];
-    let igot = &layout.outsecs[sections.igot.index()];
+    let iplt = &layout.outsecs[sections.iplt];
+    let igot = &layout.outsecs[sections.igot];
     // ppc32's stubs are PLT entries; everyone else's fit in 16 bytes.
     let stride = if layout.arch == Arch::Ppc32 {
         bald_elf_ppc32::PLT_ENTRY_SIZE
@@ -203,7 +203,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             _ => layout.arch.word_size(),
         };
         let slot_addr = igot.addr + i as u64 * word;
-        let stub = (iplt.offset + i as u64 * stride) as usize;
+        let stub = (iplt.offset + i as u64 * stride).get() as usize;
         if layout.arch == Arch::Ppc32 {
             out[stub..stub + stride as usize]
                 .copy_from_slice(&bald_elf_ppc32::load_stub(stub_addr, slot_addr));
@@ -295,7 +295,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 bald_elf_sparc64::iplt_stub(iplt.addr, count, i as u64, slot_addr);
             let mut put = |at: u64, words: &[u32]| {
                 for (k, word) in words.iter().enumerate() {
-                    let o = (iplt.offset + at) as usize + k * 4;
+                    let o = (iplt.offset + at).get() as usize + k * 4;
                     out[o..o + 4].copy_from_slice(&word.to_be_bytes());
                 }
             };
@@ -357,14 +357,14 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         // ELFv1 descriptor): harmless before startup processing, and where a
         // REL record's addend lives. In the target's order directly: on ARM
         // the dynamic writer puts the same value here concurrently.
-        let slot_off = (igot.offset + i as u64 * word) as usize;
+        let slot_off = (igot.offset + i as u64 * word).get() as usize;
         let word = word.min(layout.arch.word_size());
         let big = layout.arch.big_endian();
         if !layout.unapplied {
             bald_elf_byteorder::write(out, slot_off, word as usize, big, resolver);
         }
         if let Some(rela_sec) = sections.rela_iplt {
-            let rela = &layout.outsecs[rela_sec.index()];
+            let rela = &layout.outsecs[rela_sec];
             let r = Rela {
                 r_offset: slot_addr,
                 r_info: r_irelative(layout.arch) as u64,
@@ -374,13 +374,13 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 // REL: the resolver address is already in the
                 // slot above, which is where the startup code
                 // reads it from. RV32 says it in its RELA addend.
-                let off = (rela.offset + i as u64 * layout.arch.reloc_entry_size()) as usize;
+                let off = (rela.offset + i as u64 * layout.arch.reloc_entry_size()).get() as usize;
                 let len = bald_elf_abi::put_reloc32(&mut out[off..], &r, layout.arch.uses_rela())?;
                 if big {
                     swap_records(&mut out[off..off + len], reloc_fields(layout.arch));
                 }
             } else {
-                let off = (rela.offset + i as u64 * 24) as usize;
+                let off = (rela.offset + i as u64 * 24).get() as usize;
                 out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
                 if big {
                     swap_records(&mut out[off..off + 24], reloc_fields(layout.arch));
@@ -391,7 +391,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
     if sections.retpoline {
         let thunk = iplt.offset + layout.resolvers.len() as u64 * 16;
         bald_x86_retpoline::write_iplt_thunk(
-            &mut out[thunk as usize..],
+            &mut out[thunk.get() as usize..],
             layout.arch == Arch::X86_64,
         );
     }
@@ -550,7 +550,7 @@ pub fn note_offset(
         .iter()
         .find(|(id, _, _)| *id == section)
         .map_or(0, |(_, start, _)| *start);
-    (outsecs[section.index()].offset + relative) as usize
+    (outsecs[section].offset + relative).get() as usize
 }
 
 fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, u64, u64)]) {
@@ -561,7 +561,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
     };
     // --- Merged .note.gnu.property contents.
     if let Some(properties) = layout.gnu_property
-        && !layout.outsecs[properties.section.index()].is_nobits()
+        && !layout.outsecs[properties.section].is_nobits()
     {
         let o = note_offset(layout.outsecs, own, properties.section);
         write32(out, o, 4); // namesz "GNU\0"
@@ -592,7 +592,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         }
     }
     if let Some(attributes) = layout.riscv_attributes
-        && !layout.outsecs[attributes.section.index()].is_nobits()
+        && !layout.outsecs[attributes.section].is_nobits()
     {
         let offset = note_offset(layout.outsecs, own, attributes.section);
         out[offset..offset + attributes.value.len()].copy_from_slice(attributes.value);
@@ -601,7 +601,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
     // --- Package metadata note: "FDO" plus the distribution's JSON,
     // NUL-terminated, which is the whole of what the note is.
     if let Some(package) = layout.package
-        && !layout.outsecs[package.section.index()].is_nobits()
+        && !layout.outsecs[package.section].is_nobits()
     {
         let o = note_offset(layout.outsecs, own, package.section);
         let json = package.value;
@@ -618,7 +618,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
     // --- Android memory-tagging note: "Android\0" and four bytes
     // saying which mode the loader should run this program in.
     if let Some(memtag) = layout.memtag
-        && !layout.outsecs[memtag.section.index()].is_nobits()
+        && !layout.outsecs[memtag.section].is_nobits()
     {
         let o = note_offset(layout.outsecs, own, memtag.section);
         write32(out, o, 8); // namesz "Android\0"
@@ -630,7 +630,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
 
     // --- Build-ID note header (descriptor filled after the file is complete).
     if let Some(build_id) = layout.build_id
-        && !layout.outsecs[build_id.section.index()].is_nobits()
+        && !layout.outsecs[build_id.section].is_nobits()
     {
         let o = note_offset(layout.outsecs, own, build_id.section);
         write32(out, o, 4); // namesz "GNU\0"
@@ -660,8 +660,8 @@ pub fn write_auxiliary(
     script_writes: &[ScriptWrite],
 ) -> anyhow::Result<()> {
     for relocations in emit_relocs {
-        let section = &outsecs[relocations.section.index()];
-        let start = section.offset as usize;
+        let section = &outsecs[relocations.section];
+        let start = section.offset.get() as usize;
         let narrowed: Vec<Rel32>;
         let narrowed_rela: Vec<Rela32>;
         let bytes: &[u8] = if arch.is_32bit() && arch.uses_rela() {
@@ -691,11 +691,11 @@ pub fn write_auxiliary(
     }
 
     for write in script_writes {
-        let section = &outsecs[write.out_sec.index()];
+        let section = &outsecs[write.out_sec];
         if section.is_nobits() || write.pattern.is_empty() {
             continue;
         }
-        let start = (section.offset + write.offset) as usize;
+        let start = (section.offset + write.offset).get() as usize;
         let end = start + write.len as usize;
         if end > out.len() {
             continue;
@@ -722,6 +722,7 @@ pub fn write_auxiliary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_address_domains::{FileOffset, Lma};
     use bald_elf_arm::branch::ThunkStyle;
 
     #[test]
@@ -734,7 +735,7 @@ mod tests {
             size,
             entsize: 0,
             addr,
-            lma: addr,
+            lma: Lma::at_vma(addr),
             offset,
             rank: 0,
             inputs: bald_output_section_bits::HostedInputs::NONE,
@@ -746,8 +747,14 @@ mod tests {
         // As in Chrome ARM64, the debug range precedes a later executable
         // section in the internal table and numerically covers its address.
         let sections = [
-            section(b".debug_gnu_pubnames", 0, 0, 64, 256),
-            section(b"malloc_hook", SHF_ALLOC | SHF_EXECINSTR, 128, 0, 32),
+            section(b".debug_gnu_pubnames", 0, 0, FileOffset::new(64), 256),
+            section(
+                b"malloc_hook",
+                SHF_ALLOC | SHF_EXECINSTR,
+                128,
+                FileOffset::new(0),
+                32,
+            ),
         ];
         let mut bytes = vec![0xa5; 320];
         write_veneers(
@@ -787,8 +794,8 @@ mod tests {
             size: 256,
             entsize: 0,
             addr: 0x1000,
-            lma: 0x1000,
-            offset: 0,
+            lma: Lma::new(0x1000),
+            offset: FileOffset::new(0),
             rank: 0,
             inputs: bald_output_section_bits::HostedInputs::NONE,
             script_command: None,

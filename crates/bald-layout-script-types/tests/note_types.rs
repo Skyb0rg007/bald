@@ -34,7 +34,7 @@ fn check_notes(count: usize) {
             );
             assert_eq!(sections.by_name[b".note.mix".as_slice()], first);
             if lld {
-                assert_eq!(sections.secs[first.index()].sh_type, SHT_PROGBITS);
+                assert_eq!(sections.secs[first].sh_type, SHT_PROGBITS);
             }
         }
     }

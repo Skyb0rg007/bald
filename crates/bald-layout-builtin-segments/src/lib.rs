@@ -274,7 +274,7 @@ pub fn layout_reusing(
             // it out. -N/-n images promise no alignment at all.
             let widest = order[seg.first..=seg.last]
                 .iter()
-                .map(|section| outsecs[section.index()].align)
+                .map(|section| outsecs[*section].align)
                 .max()
                 .unwrap_or(1);
             if magic == Magic::Normal && widest > page && !leads_headers {
@@ -300,7 +300,7 @@ pub fn layout_reusing(
             let mut wrote_writable = false;
             let mut tbss_cursor = None;
             for &sec in &order[seg.first..=seg.last] {
-                let section = &mut outsecs[sec.index()];
+                let section = &mut outsecs[sec];
                 let relro = relro_enabled && in_relro(section, now);
                 bald_layout_builtin_step::place(
                     bald_layout_builtin_step::Step {
@@ -419,7 +419,7 @@ pub fn headers_apart(
     let mapped = |n: &str| {
         (segments.iter())
             .flat_map(|seg| &order[seg.first..=seg.last])
-            .any(|o| outsecs[o.index()].name.as_ref() == n.as_bytes())
+            .any(|o| outsecs[*o].name.as_ref() == n.as_bytes())
     };
     segments[index].flags & PF_X != 0
         && addr & !(page - 1) >= page
@@ -461,7 +461,7 @@ fn lower(
         seg.vaddr -= delta;
         seg.paddr -= delta;
         for &sec in &order[seg.first..=seg.last] {
-            let section = &mut outsecs[sec.index()];
+            let section = &mut outsecs[sec];
             section.addr -= delta;
             section.lma -= delta;
         }
@@ -527,7 +527,7 @@ fn relro_base(
 ) -> u64 {
     let relro: Vec<&OutputSection> = sections
         .iter()
-        .map(|section| &outsecs[section.index()])
+        .map(|section| &outsecs[*section])
         .take_while(|section| is_ld_relro(&section.name, section.flags, now))
         .collect();
     // A `.tbss` takes no address space in the segment.

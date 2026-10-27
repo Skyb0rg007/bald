@@ -54,7 +54,7 @@ pub fn write_plt_i386(
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let slot_addr = gp.addr + (3 + i as u64) * 4;
         let r = symbols.jump_slot(Arch::X86, gidx, slot_addr, 0);
-        let mut at = (rp.offset + i as u64 * 8) as usize;
+        let mut at = (rp.offset + i as u64 * 8).get() as usize;
         put_reloc(out, Arch::X86, None, &mut at, r)?;
     }
     Ok(())
@@ -67,7 +67,7 @@ fn write_plt_i386_classic(
     gp: &OutputSection,
     pic: bool,
 ) {
-    let p0 = plt.offset as usize;
+    let p0 = plt.offset.get() as usize;
     if pic {
         // ff b3 04 00 00 00   push 4(%ebx)
         // ff a3 08 00 00 00   jmp  *8(%ebx)
@@ -88,7 +88,7 @@ fn write_plt_i386_classic(
         let entry_addr = plt.addr + (1 + i as u64) * 16;
         let slot_off = (3 + i as u64) * 4;
         let slot_addr = gp.addr + slot_off;
-        let e = (plt.offset + (1 + i as u64) * 16) as usize;
+        let e = (plt.offset + (1 + i as u64) * 16).get() as usize;
         if pic {
             // ff a3 <slot-GOT>    jmp *slot(%ebx)
             out[e..e + 2].copy_from_slice(&[0xff, 0xa3]);
@@ -114,7 +114,7 @@ fn write_plt_i386_classic(
         write_word(
             out,
             Arch::X86,
-            (gp.offset + slot_off) as usize,
+            (gp.offset + slot_off).get() as usize,
             entry_addr + 6,
         );
     }
@@ -131,7 +131,7 @@ fn write_plt_i386_ibt(
     pic: bool,
 ) {
     const ENDBR32: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfb];
-    let p0 = plt.offset as usize;
+    let p0 = plt.offset.get() as usize;
     out[p0..p0 + 4].copy_from_slice(&ENDBR32);
     out[p0 + 4] = 0x51; // push %ecx
     if pic {
@@ -151,7 +151,7 @@ fn write_plt_i386_ibt(
     for i in 0..symbols.symbols.len() {
         let slot_off = (3 + i as u64) * 4;
         let slot_addr = gp.addr + slot_off;
-        let e = (plt.offset + (1 + i as u64) * 16) as usize;
+        let e = (plt.offset + (1 + i as u64) * 16).get() as usize;
         out[e..e + 4].copy_from_slice(&ENDBR32);
         // b9 <reloc offset>    mov $reloc_offset, %ecx
         out[e + 4] = 0xb9;
@@ -164,7 +164,12 @@ fn write_plt_i386_ibt(
             write32(out, e + 11, slot_addr as u32);
         }
         out[e + 15] = 0xcc;
-        write_word(out, Arch::X86, (gp.offset + slot_off) as usize, plt.addr);
+        write_word(
+            out,
+            Arch::X86,
+            (gp.offset + slot_off).get() as usize,
+            plt.addr,
+        );
     }
 }
 
@@ -219,13 +224,13 @@ pub fn write_plt_aarch64(
         add(16, 16, got2),
         0xd61f_0220, // br x17
     ]);
-    put(out, plt.offset as usize, &plt0);
+    put(out, plt.offset.get() as usize, &plt0);
 
     let entry_size = if pads || pac { 24 } else { 16 };
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + 32 + i as u64 * entry_size;
         let slot_addr = gp.addr + (3 + i as u64) * 8;
-        let e = (plt.offset + 32 + i as u64 * entry_size) as usize;
+        let e = (plt.offset + 32 + i as u64 * entry_size).get() as usize;
         let mut entry = [BTI_C, NOP, NOP, NOP, NOP, NOP];
         entry[lead..lead + 3].copy_from_slice(&[
             adrp(16, entry_addr + 4 * lead as u64, slot_addr),
@@ -237,9 +242,13 @@ pub fn write_plt_aarch64(
         entry[branch] = 0xd61f_0220; // br x17
         put(out, e, &entry[..entry_size as usize / 4]);
         // Lazy slot: initially points at PLT0 so the first call resolves.
-        write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
+        write64(
+            out,
+            (gp.offset + (3 + i as u64) * 8).get() as usize,
+            plt.addr,
+        );
         let r = symbols.jump_slot(Arch::Aarch64, gidx, slot_addr, 0);
-        let off = (rp.offset + i as u64 * 24) as usize;
+        let off = (rp.offset + i as u64 * 24).get() as usize;
         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
     }
 }
@@ -268,7 +277,7 @@ pub fn write_plt_riscv64(
         (0x0003_be03, 0x0013_5313, 0x0082_b283, 0x000e_3e03)
     };
     // PLT0: derive &.got.plt PC-relatively from the first instruction.
-    let p0 = plt.offset as usize;
+    let p0 = plt.offset.get() as usize;
     let v = gp.addr as i64 - plt.addr as i64;
     write32(out, p0, hi20(0x0000_0397, v)); // auipc t2, %pcrel_hi(.got.plt)
     write32(out, p0 + 4, 0x41c3_0333); // sub t1, t1, t3
@@ -322,7 +331,7 @@ pub fn write_plt_sh4(
     let write32 = |out: &mut [u8], at: usize, value: u32| {
         bald_elf_byteorder::write(out, at, 4, big, value.into());
     };
-    let p0 = plt.offset as usize;
+    let p0 = plt.offset.get() as usize;
     if pic {
         // mova 1f,r0; mov.l 1f,r2; add r0,r2; mov.l @(8,r2),r0;
         // mov.l @(4,r2),r2; jmp @r0; mov #0,r0; nop
@@ -341,10 +350,10 @@ pub fn write_plt_sh4(
         write32(out, p0 + 12, gp.addr as u32);
     }
     let entry = plt_entry_size(Arch::Sh4);
-    let mut at = rp.offset as usize;
+    let mut at = rp.offset.get() as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let slot_off = (3 + i as u64) * 4;
-        let e = (plt.offset + header_size + i as u64 * entry) as usize;
+        let e = (plt.offset + header_size + i as u64 * entry).get() as usize;
         let base = if pic {
             // mova 1f,r0; mov.l 1f,r1; mov.l @(r0,r1),r0;
             // jmp @r0; mov.l 2f,r1 (delay slot); nop
@@ -360,7 +369,12 @@ pub fn write_plt_sh4(
             e + 16,
             (i as u64 * Arch::Sh4.reloc_entry_size()) as u32,
         );
-        write_word(out, Arch::Sh4, (gp.offset + slot_off) as usize, plt.addr);
+        write_word(
+            out,
+            Arch::Sh4,
+            (gp.offset + slot_off).get() as usize,
+            plt.addr,
+        );
         let r = symbols.jump_slot(Arch::Sh4, gidx, gp.addr + slot_off, 0);
         at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
     }
@@ -382,7 +396,7 @@ pub fn write_plt_loongarch(
 ) -> Result<(), Elf32RangeError> {
     use bald_elf_loongarch::{plt_entry, plt0};
     let la32 = arch.is_32bit();
-    let p0 = plt.offset as usize;
+    let p0 = plt.offset.get() as usize;
     for (k, word) in plt0(gp.addr, plt.addr, la32).iter().enumerate() {
         write32(out, p0 + k * 4, *word);
     }
@@ -423,7 +437,7 @@ pub fn write_plt_arm(
 ) -> anyhow::Result<()> {
     let arch = if big { Arch::ArmBe } else { Arch::Arm };
     let stride = if long { 20 } else { 16 };
-    let p0 = plt.offset as usize;
+    let p0 = plt.offset.get() as usize;
     write32(out, p0, 0xe52d_e004); // push {lr}
     write32(out, p0 + 4, 0xe59f_e004); // ldr lr, [pc, #4]
     write32(out, p0 + 8, 0xe08f_e00e); // add lr, pc, lr
@@ -472,11 +486,11 @@ pub fn write_plt_arm(
         // Lazy slot: PLT0 until the loader binds it.
         write32(
             out,
-            (gp.offset + (3 + i as u64) * 4) as usize,
+            (gp.offset + (3 + i as u64) * 4).get() as usize,
             plt.addr as u32,
         );
         let r = symbols.jump_slot(Arch::Arm, gidx, slot, 0);
-        let mut at = (rp.offset + i as u64 * 8) as usize;
+        let mut at = (rp.offset + i as u64 * 8).get() as usize;
         put_reloc(out, arch, None, &mut at, r)?;
     }
     Ok(())
@@ -555,13 +569,13 @@ pub fn write_plt_s390x(
         0x07, 0xf1, // br    %r1
         0x00, 0x00, 0x00, 0x00,
     ];
-    let p0 = plt.offset as usize;
+    let p0 = plt.offset.get() as usize;
     out[p0..p0 + 48].copy_from_slice(&PLT0);
     out[p0 + 26..p0 + 30].copy_from_slice(&halfwords(plt.addr + 24, gp.addr).to_be_bytes());
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + 48 + i as u64 * 16;
         let slot_addr = gp.addr + (3 + i as u64) * 8;
-        let e = (plt.offset + 48 + i as u64 * 16) as usize;
+        let e = (plt.offset + 48 + i as u64 * 16).get() as usize;
         out[e..e + 16].copy_from_slice(&[
             0xc0, 0x10, 0, 0, 0, 0, // larl  %r1, slot
             0xe3, 0x10, 0x10, 0x00, 0x00, 0x04, // lg    %r1, 0(%r1)
@@ -570,9 +584,13 @@ pub fn write_plt_s390x(
         ]);
         out[e + 2..e + 6].copy_from_slice(&halfwords(entry_addr, slot_addr).to_be_bytes());
         // Lazy slot: PLT0 until the loader binds it.
-        write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
+        write64(
+            out,
+            (gp.offset + (3 + i as u64) * 8).get() as usize,
+            plt.addr,
+        );
         let r = symbols.jump_slot(Arch::S390x, gidx, slot_addr, 0);
-        let off = (rp.offset + i as u64 * 24) as usize;
+        let off = (rp.offset + i as u64 * 24).get() as usize;
         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
     }
 }
@@ -596,12 +614,13 @@ pub fn write_plt_sparc64(
     use bald_elf_sparc64_plt as sparc_plt;
     let count = symbols.symbols.len() as u64;
     let words = |out: &mut [u8], at: u64, words: &[u32]| {
-        let at = (plt.offset + at) as usize;
+        let at = (plt.offset + at).get() as usize;
         for (i, word) in words.iter().enumerate() {
             out[at + i * 4..at + i * 4 + 4].copy_from_slice(&word.to_be_bytes());
         }
     };
-    out[plt.offset as usize..(plt.offset + sparc_plt::PLT_HEADER_SIZE) as usize].fill(0);
+    out[plt.offset.get() as usize..(plt.offset + sparc_plt::PLT_HEADER_SIZE).get() as usize]
+        .fill(0);
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let index = i as u64;
         let entry = plt.addr + sparc_plt::plt_entry_offset(index);
@@ -621,12 +640,12 @@ pub fn write_plt_sparc64(
             );
             // Until the loader binds it, the word leads to `.PLT0`.
             let call = entry + 4;
-            let at = (plt.offset + data) as usize;
+            let at = (plt.offset + data).get() as usize;
             out[at..at + 8].copy_from_slice(&plt.addr.wrapping_sub(call).to_be_bytes());
             (plt.addr + data, call.wrapping_neg() as i64)
         };
         let r = symbols.jump_slot(Arch::Sparc64, gidx, r_offset, r_addend);
-        let off = (rp.offset + index * 24) as usize;
+        let off = (rp.offset + index * 24).get() as usize;
         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
     }
 }
@@ -649,7 +668,7 @@ pub fn write_plt_m68k(
     let be32 = |out: &mut [u8], at: usize, v: u64| {
         out[at..at + 4].copy_from_slice(&(v as u32).to_be_bytes());
     };
-    let p0 = plt.offset as usize;
+    let p0 = plt.offset.get() as usize;
     out[p0..p0 + 18].copy_from_slice(&[
         0x2f, 0x00, // move.l %d0, -(%sp)
         0x2f, 0x3b, 0x01, 0x70, 0, 0, 0, 0, // move.l (.got.plt+4, %pc), -(%sp)
@@ -659,11 +678,11 @@ pub fn write_plt_m68k(
     be32(out, p0 + 6, gp.addr.wrapping_sub(plt.addr));
     be32(out, p0 + 14, gp.addr.wrapping_sub(plt.addr + 4));
     let entry = plt_entry_size(Arch::M68k);
-    let mut at = rp.offset as usize;
+    let mut at = rp.offset.get() as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let slot_off = (3 + i as u64) * 4;
         let entry_off = plt0_size(Arch::M68k) + i as u64 * entry;
-        let e = (plt.offset + entry_off) as usize;
+        let e = (plt.offset + entry_off).get() as usize;
         out[e..e + 14].copy_from_slice(&[
             0x20, 0x3c, 0, 0, 0, 0, // move.l #reloc_offset, %d0
             0x4e, 0xfb, 0x01, 0x71, 0, 0, 0, 0, // jmp ([slot, %pc])
@@ -675,7 +694,12 @@ pub fn write_plt_m68k(
             (gp.addr + slot_off).wrapping_sub(plt.addr + entry_off + 8),
         );
         // Lazy slot: PLT0 until the loader binds it.
-        write_word(out, Arch::M68k, (gp.offset + slot_off) as usize, plt.addr);
+        write_word(
+            out,
+            Arch::M68k,
+            (gp.offset + slot_off).get() as usize,
+            plt.addr,
+        );
         let r = symbols.jump_slot(Arch::M68k, gidx, gp.addr + slot_off, 0);
         at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
     }
@@ -695,9 +719,9 @@ pub fn write_plt_ppc32(
     dynamic_addr: u64,
 ) -> Result<(), Elf32RangeError> {
     use bald_elf_ppc32::{PLT_HEADER_SIZE, load_stub, plt_header};
-    let p0 = plt.offset as usize;
+    let p0 = plt.offset.get() as usize;
     out[p0..p0 + PLT_HEADER_SIZE as usize].copy_from_slice(&plt_header(plt.addr, gp.addr));
-    write_word(out, Arch::Ppc32, gp.offset as usize, dynamic_addr);
+    write_word(out, Arch::Ppc32, gp.offset.get() as usize, dynamic_addr);
     write_lazy_entries(
         out,
         Arch::Ppc32,
@@ -722,17 +746,17 @@ fn write_lazy_entries(
     let reserved = arch.got_plt_reserved();
     let word = arch.word_size();
     let stride = plt_entry_size(arch);
-    let mut at = rp.offset as usize;
+    let mut at = rp.offset.get() as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry = plt0_size(arch) + i as u64 * stride;
         let slot = (reserved + i as u64) * word;
-        let e = (plt.offset + entry) as usize;
+        let e = (plt.offset + entry).get() as usize;
         encode(
             &mut out[e..e + stride as usize],
             plt.addr + entry,
             gp.addr + slot,
         );
-        write_word(out, arch, (gp.offset + slot) as usize, plt.addr);
+        write_word(out, arch, (gp.offset + slot).get() as usize, plt.addr);
         let r = symbols.jump_slot(arch, gidx, gp.addr + slot, 0);
         put_reloc(out, arch, None, &mut at, r)?;
     }
@@ -752,7 +776,7 @@ fn addr_to_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
         .find(|o| {
             o.flags & SHF_ALLOC != 0 && !o.is_nobits() && addr >= o.addr && addr < o.addr + o.size
         })
-        .map(|o| (o.offset + (addr - o.addr)) as usize)
+        .map(|o| (o.offset + (addr - o.addr)).get() as usize)
 }
 
 /// i386's and ARM's REL addends, which go in the places themselves. Those

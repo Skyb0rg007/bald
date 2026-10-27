@@ -42,7 +42,7 @@ impl<'a, 'link> Calls<'a, 'link> {
             preemptible: dynamic.map(|dynamic| &dynamic.metadata.preemptible),
             plt: dynamic.and_then(|dynamic| {
                 let plt = dynamic.layout.plt.entries()?;
-                let code = &outsecs[plt.code.index()];
+                let code = &outsecs[plt.code];
                 Some((code.addr + plt.header_size, &dynamic.metadata.plt_map))
             }),
         }

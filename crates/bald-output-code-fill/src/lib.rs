@@ -1,3 +1,4 @@
+use bald_address_domains::FileOffset;
 use rayon::prelude::*;
 
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR};
@@ -129,12 +130,13 @@ pub fn write_code_fill(
                 file.found
                     .iter()
                     .filter(|&&(sec, _, _)| jumbled[sec.index()])
-                    .map(|&(sec, off, size)| (layout.outsecs[sec.index()].offset + off, size, sec))
+                    .map(|&(sec, off, size)| (layout.outsecs[sec].offset + off, size, sec))
                     .collect()
             })
             .collect();
-        let mut pieces: Vec<(u64, u64, OutputSectionId)> = bald_parallel_write::par_flatten(pieces);
-        bald_bucket_sort::sort_by_position(&mut pieces, |&(at, _, _)| at);
+        let mut pieces: Vec<(FileOffset, u64, OutputSectionId)> =
+            bald_parallel_write::par_flatten(pieces);
+        bald_bucket_sort::sort_by_position(&mut pieces, |&(at, _, _)| at.get());
         jumbled_fills = jumbled_gaps(&pieces, layout.outsecs);
     }
     let stubs = layout.stubs.veneers.iter().filter_map(|veneer| {
@@ -159,31 +161,32 @@ pub fn write_code_fill(
         match host {
             Some(h) if s.offset + s.size <= h.offset + h.size => {
                 if h.flags & SHF_EXECINSTR != 0 {
-                    veneer_spans.push((s.offset as usize, (s.offset + s.size) as usize));
+                    veneer_spans
+                        .push((s.offset.get() as usize, (s.offset + s.size).get() as usize));
                 }
             }
             _ => host = Some(s),
         }
     }
     for &(section, start, end) in layout.linker_contents {
-        let at = layout.outsecs[section.index()].offset as usize;
+        let at = layout.outsecs[section].offset.get() as usize;
         veneer_spans.push((at + start as usize, at + end as usize));
     }
     // `BYTE(1) . = ALIGN(8);` in code: ld pads after the byte, so the no-ops
     // restart there rather than running under it.
     for write in layout.script_writes {
         if exec.get(write.out_sec.index()).is_some_and(|&e| e) && !write.pattern.is_empty() {
-            let at = (layout.outsecs[write.out_sec.index()].offset + write.offset) as usize;
+            let at = (layout.outsecs[write.out_sec].offset + write.offset).get() as usize;
             veneer_spans.push((at, at + write.len as usize));
         }
     }
     for map in layout.merge {
-        let section = &layout.outsecs[map.outsec.index()];
+        let section = &layout.outsecs[map.outsec];
         if section.inputs.merged() && section.flags & SHF_EXECINSTR != 0 {
             let frags = map.fragments();
             let start = frags.iter().map(|f| f.out_off).min().unwrap_or(0);
             let end = frags.iter().map(|f| f.out_off + f.len).max().unwrap_or(0);
-            let at = section.offset as usize;
+            let at = section.offset.get() as usize;
             veneer_spans.push((at + start as usize, at + end as usize));
         }
     }
@@ -193,13 +196,13 @@ pub fn write_code_fill(
     // Only x86's no-ops vary in length; elsewhere the split changes nothing.
     if layout.image.incremental && matches!(layout.arch, Arch::X86_64 | Arch::X86) {
         let slotted = |section: OutputSectionId| {
-            exec[section.index()] && layout.outsecs[section.index()].name.starts_with(b".text")
+            exec[section.index()] && layout.outsecs[section].name.starts_with(b".text")
         };
         let ends = (per_file.iter().flat_map(|file| &file.found))
             .filter(|&&(section, _, size)| size > 0 && slotted(section))
             .map(|&(section, offset, size)| {
-                let at = layout.outsecs[section.index()].offset + offset;
-                let end = (at + bald_input_types::incremental_slot_of(size)) as usize;
+                let at = layout.outsecs[section].offset + offset;
+                let end = (at + bald_input_types::incremental_slot_of(size)).get() as usize;
                 (end, end)
             });
         veneer_spans.extend(ends);
@@ -222,8 +225,8 @@ pub fn write_code_fill(
     let outsecs = &layout.outsecs;
     let veneer_spans = &veneer_spans;
     let fill_gap = |&(sec, offset, len): &(OutputSectionId, u64, u64)| {
-        let osec = &outsecs[sec.index()];
-        let start = (osec.offset + offset) as usize;
+        let osec = &outsecs[sec];
+        let start = (osec.offset + offset).get() as usize;
         let end = (start + len as usize).min(out_len);
         let mut at = start;
         // SAFETY: `start..end` is a gap between two contributions of one
@@ -261,7 +264,7 @@ pub fn write_code_fill(
 /// Chrome orders a million functions, so chunks of the pieces find their
 /// gaps in parallel, each starting from where the pieces before it end.
 fn jumbled_gaps(
-    pieces: &[(u64, u64, OutputSectionId)],
+    pieces: &[(FileOffset, u64, OutputSectionId)],
     outsecs: &[OutputSection],
 ) -> Vec<Vec<(OutputSectionId, u64, u64)>> {
     let chunk = pieces
@@ -273,7 +276,7 @@ fn jumbled_gaps(
     // chunk reach, as an offset in the section. Sections occupy disjoint
     // file ranges, so a chunk whose last section continues the one before
     // it holds no other.
-    let reach = |s: OutputSectionId, at: u64, size: u64| at - outsecs[s.index()].offset + size;
+    let reach = |s: OutputSectionId, at: FileOffset, size: u64| at - outsecs[s].offset + size;
     let summaries: Vec<(OutputSectionId, u64)> = chunks
         .par_iter()
         .map(|chunk| {
@@ -298,7 +301,7 @@ fn jumbled_gaps(
         });
     }
     let tail = |(section, at): (OutputSectionId, u64)| {
-        let size = outsecs[section.index()].size;
+        let size = outsecs[section].size;
         (size > at).then_some((section, at, size - at))
     };
     let mut gaps: Vec<Vec<_>> = chunks
@@ -307,7 +310,7 @@ fn jumbled_gaps(
         .map(|(chunk, mut current)| {
             let mut gaps = Vec::new();
             for &(at, size, s) in chunk.iter() {
-                let off = at - outsecs[s.index()].offset;
+                let off = at - outsecs[s].offset;
                 if current.is_none_or(|(section, _)| section != s) {
                     gaps.extend(current.and_then(tail));
                     current = Some((s, 0));
@@ -338,7 +341,7 @@ fn write_filler(out: &mut [u8], layout: &CodeFillLayout<'_, '_>, byte: u8) {
         .outsecs
         .iter()
         .filter(|s| !s.is_nobits() && s.size > 0)
-        .map(|s| (s.offset, s.offset + s.size))
+        .map(|s| (s.offset.get(), (s.offset + s.size).get()))
         .collect();
     taken.sort_unstable();
     let len = out.len() as u64;
@@ -383,22 +386,24 @@ impl FileFill {
 #[cfg(test)]
 mod tests {
     use super::jumbled_gaps;
+    use bald_address_domains::FileOffset;
+    use bald_address_domains::Lma;
     use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
     /// The single-threaded scan `jumbled_gaps` replaced.
     fn serial(
-        pieces: &[(u64, u64, OutputSectionId)],
+        pieces: &[(FileOffset, u64, OutputSectionId)],
         outsecs: &[OutputSection],
     ) -> Vec<(OutputSectionId, u64, u64)> {
         let mut fills = Vec::new();
         let mut current: Option<(OutputSectionId, u64)> = None;
         for &(at, size, s) in pieces {
-            let off = at - outsecs[s.index()].offset;
+            let off = at - outsecs[s].offset;
             if current.is_none_or(|(section, _)| section != s) {
                 if let Some((section, at)) = current
-                    && outsecs[section.index()].size > at
+                    && outsecs[section].size > at
                 {
-                    fills.push((section, at, outsecs[section.index()].size - at));
+                    fills.push((section, at, outsecs[section].size - at));
                 }
                 current = Some((s, 0));
             }
@@ -409,9 +414,9 @@ mod tests {
             *at = (*at).max(off + size);
         }
         if let Some((section, at)) = current
-            && outsecs[section.index()].size > at
+            && outsecs[section].size > at
         {
-            fills.push((section, at, outsecs[section.index()].size - at));
+            fills.push((section, at, outsecs[section].size - at));
         }
         fills
     }
@@ -429,8 +434,8 @@ mod tests {
                 size,
                 entsize: 0,
                 addr: 0,
-                lma: 0,
-                offset,
+                lma: Lma::new(0),
+                offset: FileOffset::new(offset),
                 rank: 0,
                 inputs: bald_output_section_bits::HostedInputs::NONE,
                 script_command: None,

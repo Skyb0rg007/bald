@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-address-domains = { path = "../bald-address-domains" }
 anyhow.workspace = true
 bald-layout-types = { path = "../bald-layout-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }

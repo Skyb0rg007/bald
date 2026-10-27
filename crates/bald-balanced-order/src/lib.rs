@@ -84,7 +84,7 @@ pub fn order(input: Input<'_, '_>) -> Result<Vec<InputSectionId>> {
             else {
                 continue;
             };
-            if !placement::movable(file, section.index(), &input.outsecs[out.index()]) {
+            if !placement::movable(file, section.index(), &input.outsecs[out]) {
                 continue;
             }
             let index = *sections.entry(id).or_insert_with(|| {

@@ -236,7 +236,7 @@ pub fn kept_twin(
     });
     let twin = twins.get(&InputSectionId::new(job.section.file(), section))?;
     let placement = layout.placements[twin.file().index()][twin.section().index()];
-    let output = &layout.outsecs[placement.out_sec.output_section()?.index()];
+    let output = &layout.outsecs[placement.out_sec.output_section()?];
     Some(output.addr + placement.offset + obj.symbols[sym_idx].st_value)
 }
 

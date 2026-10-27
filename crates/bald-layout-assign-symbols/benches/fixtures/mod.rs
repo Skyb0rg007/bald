@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_input_name::NameHashKeys;
 use bald_layout_merge_types::OutputSection;
 use bald_resolve_types::{Global, RejectedSymbols, Resolution};
@@ -44,8 +46,8 @@ pub fn section(
         size,
         align,
         addr,
-        lma: addr,
-        offset: 0,
+        lma: Lma::at_vma(addr),
+        offset: FileOffset::new(0),
         inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_command: None,
         entsize: 0,

@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_types::{SHF_ALLOC, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_segments::drop_empty_sections;
@@ -31,8 +33,8 @@ fn lld_retains_only_the_empty_overlay_lead_header_while_gnu_and_ordinary_empty_s
                 size: 0,
                 entsize: 0,
                 addr: 0x500000,
-                lma: 0x500000,
-                offset: 0x1000,
+                lma: Lma::new(0x500000),
+                offset: FileOffset::new(0x1000),
                 rank: 0,
                 inputs: bald_output_section_bits::HostedInputs::NONE,
                 script_name_primary: true,

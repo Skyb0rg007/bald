@@ -423,17 +423,13 @@ pub fn assign_addresses<'link>(
                     .sections
                     .order
                     .iter()
-                    .find(|s| {
-                        layout.sections.outsecs[s.index()].flags & bald_elf_types::SHF_ALLOC != 0
-                    })
+                    .find(|s| layout.sections.outsecs[**s].flags & bald_elf_types::SHF_ALLOC != 0)
                     .copied(),
                 b"_TLS_MODULE_BASE_" if !options.sections.lld => layout
                     .sections
                     .order
                     .iter()
-                    .find(|s| {
-                        layout.sections.outsecs[s.index()].flags & bald_elf_types::SHF_TLS != 0
-                    })
+                    .find(|s| layout.sections.outsecs[**s].flags & bald_elf_types::SHF_TLS != 0)
                     .copied(),
                 b"_GLOBAL_OFFSET_TABLE_" => layout
                     .synthetic

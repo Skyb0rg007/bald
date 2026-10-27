@@ -35,7 +35,7 @@ pub fn sort_init_priority(
     let targets: Vec<OutputSectionId> = (0..outsecs.secs.len())
         .map(OutputSectionId::from_usize_unchecked)
         .filter(|&section| {
-            let n = &outsecs.secs[section.index()].name;
+            let n = &outsecs.secs[section].name;
             // Under a script, `KEEP(*(SORT_BY_NAME(.init_array.*)))` — or its
             // absence — is the answer; this implicit sort would fight it and
             // would resize the section from a contributor list the script's
@@ -71,7 +71,7 @@ pub fn sort_init_priority(
             let t = if os == t0 { 0 } else { 1 };
             let obj = &files[section.file().index()];
             let inm = obj.section_name(&obj.sections[section.section().index()]);
-            let oname = &outsecs.secs[os.index()].name;
+            let oname = &outsecs.secs[os].name;
             per_target[t].push((section, init_priority(inm, oname, lld)));
         }
         for (t, &output_section) in targets.iter().enumerate() {
@@ -93,7 +93,7 @@ pub fn sort_init_priority(
                 });
             }
             // No code goes here: nothing takes a slot.
-            outsecs.secs[output_section.index()].size = lay_out(
+            outsecs.secs[output_section].size = lay_out(
                 files,
                 deletions,
                 placements,
@@ -379,7 +379,7 @@ pub fn apply_section_order(
             for (fi, file) in placements.iter().enumerate() {
                 for (shndx, p) in file.iter().enumerate() {
                     if let Some(output_section) = p.out_sec.output_section()
-                        && !fixed(&outsecs.secs[output_section.index()].name)
+                        && !fixed(&outsecs.secs[output_section].name)
                     {
                         members
                             .entry(output_section)
@@ -436,7 +436,7 @@ pub fn apply_section_order(
                     }),
                     bald_args_elf::SectionOrder::Input => {}
                 }
-                let output = &outsecs.secs[output_section.index()];
+                let output = &outsecs.secs[output_section];
                 let size = lay_out(
                     files,
                     deletions,
@@ -444,7 +444,7 @@ pub fn apply_section_order(
                     list.iter().map(|&(_, section)| section),
                     incremental.then_some(&output.name[..]),
                 );
-                outsecs.secs[output_section.index()].size = size;
+                outsecs.secs[output_section].size = size;
             }
         }
     }
@@ -535,7 +535,7 @@ pub fn apply_link_order(
             .collect();
         for out_idx in outs {
             let contribs = by_out.remove(&out_idx).unwrap();
-            let name = String::from_utf8_lossy(&outsecs.secs[out_idx.index()].name).into_owned();
+            let name = String::from_utf8_lossy(&outsecs.secs[out_idx].name).into_owned();
             if total[&out_idx] != contribs.len() {
                 diagnostics.warn(format_args!(
                     "{name}: mixes SHF_LINK_ORDER sections with ordinary ones; \
@@ -577,7 +577,7 @@ pub fn apply_link_order(
             // known (`bald_arm_exidx`), whatever its name: describing code
             // in several output sections, it names the first, as lld does.
             const SHT_ARM_EXIDX: u32 = 0x7000_0001;
-            let exidx = outsecs.secs[out_idx.index()].sh_type == SHT_ARM_EXIDX;
+            let exidx = outsecs.secs[out_idx].sh_type == SHT_ARM_EXIDX;
             if mixed && !exidx {
                 diagnostics.warn(format_args!(
                     "{name}: its SHF_LINK_ORDER sections point into several output sections"
@@ -590,7 +590,7 @@ pub fn apply_link_order(
             }
             keyed.par_sort_unstable();
             // `lay_out`, with each section's (cold) header read in parallel.
-            let output_name = &outsecs.secs[out_idx.index()].name;
+            let output_name = &outsecs.secs[out_idx].name;
             let geometry: Vec<(u64, u64)> = keyed
                 .par_iter()
                 .map(|&(_, _, section)| {
@@ -612,7 +612,7 @@ pub fn apply_link_order(
                 placements[section.file().index()][section.section().index()].offset = size;
                 size += sec_size;
             }
-            outsecs.secs[out_idx.index()].size = size;
+            outsecs.secs[out_idx].size = size;
         }
     }
     link_order_targets

@@ -128,7 +128,7 @@ pub fn allocate(
             (b".bss", SHT_NOBITS)
         };
         let id = outsecs.get_sec(name, SHF_ALLOC | SHF_WRITE, ty);
-        let section = &mut outsecs.secs[id.index()];
+        let section = &mut outsecs.secs[id];
         section.align = section.align.max(slot.alignment);
         section.size = align_up(section.size, slot.alignment);
         addresses.push(section.size);

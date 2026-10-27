@@ -284,7 +284,7 @@ impl<'a, 'link, const PREPARED: bool> MergeState<'a, 'link, PREPARED> {
             } else {
                 let placement = &layout.placements[job.section.file().index()][shndx.index()];
                 let fm = &layout.merge[placement.merge_map().index()];
-                let base = layout.outsecs[fm.outsec.index()].addr;
+                let base = layout.outsecs[fm.outsec].addr;
                 self.last_shndx.set(shndx);
                 self.last_map = fm;
                 self.last_base = base;

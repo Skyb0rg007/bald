@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
 use bald_script_env::SectionRef;
@@ -38,8 +40,8 @@ fn lld_restores_nonalloc_dot_without_restoring_the_current_output_owner() {
                     size,
                     entsize: 0,
                     addr: 0,
-                    lma: 0,
-                    offset: 0,
+                    lma: Lma::new(0),
+                    offset: FileOffset::new(0),
                     rank: 0,
                     inputs: bald_output_section_bits::HostedInputs::ORDINARY,
                     script_name_primary: true,

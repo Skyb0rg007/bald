@@ -733,8 +733,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     for (ni, &nm) in names.iter().enumerate() {
         let (fl, ty) = name_meta[ni];
         let idx = outsecs.get_sec(nm, fl, ty);
-        outsecs.secs[idx.index()].flags |= fl & (SHF_ALLOC | SHF_EXECINSTR);
-        outsecs.secs[idx.index()].align = outsecs.secs[idx.index()].align.max(name_align[ni]);
+        outsecs.secs[idx].flags |= fl & (SHF_ALLOC | SHF_EXECINSTR);
+        outsecs.secs[idx].align = outsecs.secs[idx].align.max(name_align[ni]);
         osec_of.push(idx);
     }
     let mut entry_sizes = vec![None; names.len()];
@@ -761,7 +761,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         .collect();
     for (id, size) in osec_of.iter().zip(entry_sizes) {
         if let Some((size, flags)) = size {
-            let section = &mut outsecs.secs[id.index()];
+            let section = &mut outsecs.secs[*id];
             section.entsize = if section.size == 0 { size } else { 0 };
             section.flags &= !(bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS);
             if section.entsize != 0 {
@@ -810,7 +810,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
             let outsec = osec_of[ni];
             let base = shard_base[outsec.index()][sh] as u32;
-            merge_writes.push_rebased(outsec, writes, base, outsecs.secs[outsec.index()].size)?;
+            merge_writes.push_rebased(outsec, writes, base, outsecs.secs[outsec].size)?;
         }
     }
 
@@ -930,7 +930,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             .collect();
         for streams in rebuilt {
             for (outsec, writes) in streams? {
-                merge_writes.push(outsec, writes, outsecs.secs[outsec.index()].size)?;
+                merge_writes.push(outsec, writes, outsecs.secs[outsec].size)?;
             }
         }
     }

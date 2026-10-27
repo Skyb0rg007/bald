@@ -1,4 +1,6 @@
 //! Complete auxiliary writer; inputs, allocation, oracle and checksum are untimed.
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_abi::{Rel32, Rela, Rela32};
 use bald_elf_byteorder::{Class, swap_records};
 use bald_elf_types::{Arch, SHT_NOBITS, SHT_PROGBITS};
@@ -20,8 +22,8 @@ fn section(offset: u64, nobits: bool) -> OutputSection {
         size: 0,
         entsize: 0,
         addr: 0,
-        lma: 0,
-        offset,
+        lma: Lma::new(0),
+        offset: FileOffset::new(offset),
         rank: 0,
         inputs: bald_output_section_bits::HostedInputs::NONE,
         script_command: None,
@@ -39,7 +41,7 @@ fn reference(
     writes: &[ScriptWrite],
 ) {
     for rel in relocs {
-        let start = sections[rel.section.index()].offset as usize;
+        let start = sections[rel.section.index()].offset.get() as usize;
         let narrow: Vec<Rel32>;
         let narrow_a: Vec<Rela32>;
         let class = Class::of(arch.is_32bit());
@@ -79,7 +81,7 @@ fn reference(
         if sec.is_nobits() || write.pattern.is_empty() {
             continue;
         }
-        let start = (sec.offset + write.offset) as usize;
+        let start = (sec.offset + write.offset).get() as usize;
         let end = start + write.len as usize;
         if end > out.len() {
             continue;
@@ -134,7 +136,7 @@ fn main() {
     }
     let mut output = vec![0xa5; (sites * (length + 3) + 32).max(2048)];
     if shape == "outside" {
-        sections[0].offset = output.len() as u64;
+        sections[0].offset = FileOffset::new(output.len() as u64);
     }
     let relocs = if shape.starts_with("rel") {
         vec![OutputRelocationSection {

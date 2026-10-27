@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_script_phdr::{DeclaredPhdrInputs, declared_phdrs, phdr_count};
@@ -26,8 +28,8 @@ fn output(offset: u64) -> OutputSection {
         size: 12,
         entsize: 0,
         addr: 0x400000,
-        lma: 0x400000,
-        offset,
+        lma: Lma::new(0x400000),
+        offset: FileOffset::new(offset),
         rank: 0,
         inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_name_primary: true,
@@ -177,7 +179,7 @@ fn backwards_gnu_at_retains_physical_extent_and_moves_file_payload() {
         ),
         (4096, 0x400000, 0, 0x40000c, 0x40000c)
     );
-    assert_eq!(outputs[0].offset, 0x401000);
+    assert_eq!(outputs[0].offset, FileOffset::new(0x401000));
     assert_eq!(end, 0x40100c);
 }
 
@@ -228,7 +230,7 @@ fn default_prefix_joins_later_load_tags_only_when_they_are_referenced() {
         sections.default_precedes = true;
         let mut prefix = output(4096);
         prefix.addr = 0x401000;
-        prefix.lma = prefix.addr;
+        prefix.lma = Lma::at_vma(prefix.addr);
         prefix.script_command = None;
         let mut outputs = vec![prefix];
         if extra {
@@ -236,7 +238,7 @@ fn default_prefix_joins_later_load_tags_only_when_they_are_referenced() {
             appended.name = b".extra".to_vec().into_boxed_slice();
             appended.size = 1;
             appended.addr = 0x601000;
-            appended.lma = appended.addr;
+            appended.lma = Lma::at_vma(appended.addr);
             appended.script_command = std::num::NonZeroU32::new(2);
             outputs.push(appended);
         }
@@ -321,7 +323,7 @@ fn load_memory_extent_follows_physical_group_order() {
     let sections = bald_script_parse::parse("PHDRS { text PT_LOAD FLAGS(5); } SECTIONS { .text : { BYTE(1) } :text .extra : { BYTE(31) } :text }").unwrap().sections.unwrap();
     let mut high = output(8192);
     high.addr = 0x401000;
-    high.lma = high.addr;
+    high.lma = Lma::at_vma(high.addr);
     let mut low = output(4096);
     low.name = b".extra".to_vec().into_boxed_slice();
     low.size = 1;
@@ -351,7 +353,7 @@ fn physical_load_holes_survive_independent_virtual_region_placement() {
         probe.size = 1;
         probe.align = 1;
         probe.addr = 0x500000;
-        probe.lma = 0x800000;
+        probe.lma = Lma::new(0x800000);
         probe.sh_type = if nobits { 8 } else { 1 };
         probe.script_command = std::num::NonZeroU32::new(3);
         let mut segment = load(4096);
@@ -377,13 +379,13 @@ fn load_memory_extent_uses_placed_lmas_instead_of_output_order() {
     sections.default_precedes = true;
     let mut text = output(0x7a4a000);
     text.addr = 0x8049000;
-    text.lma = text.addr;
+    text.lma = Lma::at_vma(text.addr);
     text.script_command = None;
     let mut extra = output(4096);
     extra.name = b".extra".to_vec().into_boxed_slice();
     extra.size = 1;
     extra.addr = 0x601000;
-    extra.lma = extra.addr;
+    extra.lma = Lma::at_vma(extra.addr);
     extra.script_command = std::num::NonZeroU32::new(2);
     let outputs = [text, extra];
     let length = 0x804900c - 0x601000;

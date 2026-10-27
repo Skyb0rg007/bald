@@ -193,7 +193,7 @@ pub struct DynamicLayout<'a> {
 impl DynamicLayout<'_> {
     #[inline]
     pub fn plt_addr(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
-        let section = &outsecs[self.plt_sec?.index()];
+        let section = &outsecs[self.plt_sec?];
         let entry = *self.plt_map.get(&global)?;
         if self.arch == Arch::Sparc64 {
             // Past the small entries, SPARC's come in blocks.
@@ -344,7 +344,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 .then_some(&layout.relocations.branch_routes),
             veneer_route: &layout.relocations.veneer_route,
             dynamic_addr: layout.dynamic.info.as_ref().map_or(0, |dynamic| {
-                layout.sections.outsecs[dynamic.layout.dynamic_sec.index()].addr
+                layout.sections.outsecs[dynamic.layout.dynamic_sec].addr
             }),
             global_flags: &layout.relocations.global_flags,
             files,

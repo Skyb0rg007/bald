@@ -336,6 +336,8 @@ impl Source<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::OutputIndex;
+    use bald_address_domains::FileOffset;
+    use bald_address_domains::Lma;
     use bald_layout_merge_types::OutputSection;
     use std::cell::OnceCell;
 
@@ -357,8 +359,8 @@ mod tests {
             size: 0,
             align: 1,
             addr: 0,
-            lma: 0,
-            offset: 0,
+            lma: Lma::new(0),
+            offset: FileOffset::new(0),
             inputs: bald_output_section_bits::HostedInputs::NONE,
             script_command: None,
             entsize: 0,

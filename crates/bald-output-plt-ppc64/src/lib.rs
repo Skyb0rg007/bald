@@ -67,7 +67,7 @@ pub(crate) fn write_jump_slot(
         r_info: (u64::from(dynsym_map.index(global).get()) << 32) | u64::from(R_PPC64_JMP_SLOT),
         r_addend: 0,
     };
-    let at = (rela_plt.offset + 24 * index) as usize;
+    let at = (rela_plt.offset + 24 * index).get() as usize;
     out[at..at + 24].copy_from_slice(bytemuck::bytes_of(&r));
 }
 
@@ -98,7 +98,7 @@ pub fn write_plt<A: Abi>(
         header_size,
         got_addr,
     } = sections;
-    let base = plt.offset as usize;
+    let base = plt.offset.get() as usize;
     let tail = plt.addr + PLT_TAIL;
     write_tail::<A>(out, base + PLT_TAIL as usize);
 
@@ -160,7 +160,7 @@ pub fn write_iplt_stub<A: Abi>(
     got_addr: u64,
 ) {
     let count = count as u64;
-    let base = iplt.offset as usize;
+    let base = iplt.offset.get() as usize;
     let address_tail = 16 * count;
     let toc_stubs = bald_elf_ppc64::iplt_toc_shift(count);
     let toc_tail = toc_stubs + 16 * count;

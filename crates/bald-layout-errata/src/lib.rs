@@ -47,7 +47,7 @@ impl<'view, 'link> ErrataLayout<'view, 'link> {
     pub fn of(layout: &'view Layout<'link>, resolution: &'view Resolution<'link>) -> Self {
         let plt = (layout.dynamic.info.as_ref())
             .and_then(|dynamic| dynamic.layout.plt.entries())
-            .map(|plt| &layout.sections.outsecs[plt.code.index()])
+            .map(|plt| &layout.sections.outsecs[plt.code])
             .map(|plt| (plt.addr, plt.size));
         Self {
             incremental: layout.image.incremental && layout.target.arch.is_aarch64(),
@@ -192,8 +192,7 @@ impl Patches {
             let output = placement.out_sec.output_section().ok_or_else(|| {
                 bald_error::internal("a Cortex-A53 erratum site left its output section")
             })?;
-            let address =
-                layout.outsecs[output.index()].addr + placement.offset + u64::from(site.offset);
+            let address = layout.outsecs[output].addr + placement.offset + u64::from(site.offset);
             sites.push((output, address, site));
         }
         sites.sort_unstable();
@@ -237,7 +236,7 @@ impl Patches {
             sites = ordinary;
         }
         for (output, last) in outputs.into_iter().zip(last) {
-            let osec = &layout.outsecs[output.index()];
+            let osec = &layout.outsecs[output];
             let padding = |position: u64| stub_padding(osec.align, position);
             let bytes = |count: usize, position: u64| {
                 let size = padding(position) + count as u64 * self.stub_size;
@@ -324,7 +323,7 @@ impl Patches {
         // The section's size, which the replay gives where it made room.
         for &(output, _, bytes, scripted) in &opened {
             if !scripted {
-                bin.outsecs.secs[output.index()].size += bytes;
+                bin.outsecs.secs[output].size += bytes;
             }
         }
         let mut sections: Vec<(OutputSectionId, Vec<u64>, Vec<u64>)> = Vec::new();
@@ -395,7 +394,7 @@ impl Patches {
         let mut patches = Vec::with_capacity(self.sites.len());
         for group in &self.groups {
             let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
-            let osec = &layout.outsecs[group.output.index()];
+            let osec = &layout.outsecs[group.output];
             let start = osec.addr + layout.placements[file][section].offset + group.start;
             let mut stub = bald_arithmetic::align_up_pow2(start, 4);
             if stub + group.sites.len() as u64 * self.stub_size > start + group.bytes {
@@ -533,7 +532,7 @@ fn scan_file(
         let Some(output) = placement.out_sec.output_section() else {
             continue;
         };
-        let osec = &layout.outsecs[output.index()];
+        let osec = &layout.outsecs[output];
         let shdr = &obj.sections[section];
         if osec.flags & SHF_EXECINSTR == 0
             || shdr.sh_type != SHT_PROGBITS
@@ -664,7 +663,7 @@ fn scan_file_a8(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Resu
             continue;
         };
         let shdr = &obj.sections[section];
-        if layout.outsecs[output.index()].flags & SHF_EXECINSTR != 0
+        if layout.outsecs[output].flags & SHF_EXECINSTR != 0
             && shdr.sh_type == SHT_PROGBITS
             && shdr.sh_flags & SHF_EXECINSTR != 0
             && !layout.folded(file, section)
@@ -682,14 +681,14 @@ fn scan_file_a8(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Resu
         let Some(output) = placement.out_sec.output_section() else {
             continue;
         };
-        let osec = &layout.outsecs[output.index()];
+        let osec = &layout.outsecs[output];
         let base = osec.addr + placement.offset;
         let bytes = obj.section_bytes(section)?;
         let relocations = obj.relas_for(section)?;
         let big = layout.big_endian;
         bald_arm_a8::scan(bytes, base, (start, end), big, |offset| {
             let site = base + offset as u64;
-            let at = || osec.offset + placement.offset + offset as u64;
+            let at = || (osec.offset + placement.offset + offset as u64).get();
             if layout.veneer_route.get_at(site, at).is_some() {
                 return;
             }
@@ -917,7 +916,7 @@ fn pool_capacity(
         && bald_layout_bin_names::incremental_pad_eligible(
             header.sh_type,
             header.sh_flags,
-            &layout.outsecs[output.index()].name,
+            &layout.outsecs[output].name,
         ))
     .then(|| bald_input_types::incremental_slot_of(object.section_geometry(section).0))
 }

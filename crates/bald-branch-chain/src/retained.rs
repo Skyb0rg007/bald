@@ -27,7 +27,7 @@ pub(super) fn rewrite<'link>(
             let Some(out) = placement.out_sec.output_section() else {
                 continue;
             };
-            let base = view.outsecs[out.index()].addr + placement.offset;
+            let base = view.outsecs[out].addr + placement.offset;
             let id = bald_input_types::InputSectionId::from_usize_unchecked(fi, si);
             for original in file.relas_for(si)? {
                 if view

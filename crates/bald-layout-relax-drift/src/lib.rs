@@ -96,7 +96,7 @@ impl Drift {
             let mut align = 1;
             for id in order.get(seg.first..=seg.last).unwrap_or_default() {
                 segment[id.index()] = index as u32;
-                align = align.max(outsecs[id.index()].align);
+                align = align.max(outsecs[*id].align);
             }
             segment_align.push(align);
         }
@@ -179,6 +179,8 @@ pub fn reaches(d: i64, margin: u64, lo: i64, hi: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_address_domains::FileOffset;
+    use bald_address_domains::Lma;
 
     fn section(name: &str, addr: u64, size: u64, align: u64, flags: u64) -> OutputSection {
         OutputSection {
@@ -189,8 +191,8 @@ mod tests {
             size,
             entsize: 0,
             addr,
-            lma: addr,
-            offset: addr,
+            lma: Lma::at_vma(addr),
+            offset: FileOffset::new(addr),
             rank: 0,
             inputs: bald_output_section_bits::HostedInputs::NONE,
             script_command: None,

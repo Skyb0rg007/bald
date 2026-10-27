@@ -41,7 +41,7 @@ pub fn of<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
         }),
         gnu_property_sec: layout.metadata.gnu_property.as_ref().and_then(|_| {
             layout.sections.order.iter().copied().find(|section| {
-                let output = &layout.sections.outsecs[section.index()];
+                let output = &layout.sections.outsecs[*section];
                 output.name.as_ref() == b".note.gnu.property"
                     && output.flags & bald_elf_types::SHF_ALLOC != 0
             })

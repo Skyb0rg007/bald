@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_segments::validate_tls_adjacent;
@@ -33,8 +35,8 @@ fn section(i: usize, kind: usize, geometry: usize, len: usize) -> OutputSection 
                 _ => ((i * 3) % 7) * 64,
             } as u64,
         align: [0, 1, 3, 64][i % 4],
-        lma: 0,
-        offset: 0,
+        lma: Lma::new(0),
+        offset: FileOffset::new(0),
         script_command: None,
         entsize: 0,
         rank: 0,

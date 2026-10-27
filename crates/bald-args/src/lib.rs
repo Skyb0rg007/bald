@@ -203,6 +203,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
                 elf_dynamic: &mut state.elf_dynamic,
                 diagnostics: &mut state.diagnostics,
                 macho: &mut state.macho,
+                pe_gnu,
             },
         )? {
             ParseAction::Handled => continue,

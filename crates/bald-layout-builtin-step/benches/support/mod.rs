@@ -1,4 +1,6 @@
 //! Whole ELF placement steps; cache construction and validation are untimed.
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_args_elf::Magic;
 use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_env::CacheMode;
@@ -37,8 +39,8 @@ fn section() -> OutputSection {
         size: 35,
         entsize: 0,
         addr: 91,
-        lma: 92,
-        offset: 93,
+        lma: Lma::new(92),
+        offset: FileOffset::new(93),
         rank: 0,
         inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_name_primary: false,
@@ -49,8 +51,8 @@ fn section() -> OutputSection {
 fn snapshot(s: &Step<'_>) -> [u64; 12] {
     [
         s.section.addr,
-        s.section.lma,
-        s.section.offset,
+        s.section.lma.get(),
+        s.section.offset.get(),
         *s.address,
         *s.offset,
         s.relro_start.unwrap_or(0),
@@ -143,8 +145,8 @@ pub fn run() {
     let key = legacy_key(&s);
     let mut call = |reuse| {
         s.section.addr = initial[0];
-        s.section.lma = initial[1];
-        s.section.offset = initial[2];
+        s.section.lma = Lma::new(initial[1]);
+        s.section.offset = FileOffset::new(initial[2]);
         *s.address = initial[3];
         *s.offset = initial[4];
         *s.relro_start = (initial[6] != 0).then_some(initial[5]);
