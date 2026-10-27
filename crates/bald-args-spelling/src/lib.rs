@@ -571,16 +571,23 @@ pub fn gnu_abbreviation(arg: &str) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let resolve = |second: bool| {
-        let mut matches = GNU_LONG_OPTIONS.iter().filter(|(full, identity)| {
-            identity.starts_with("two@") == second && full.starts_with(name)
-        });
-        let Some(&(full, identity)) = matches.next() else {
+        let mut matches = GNU_LONG_OPTIONS
+            .iter()
+            .filter_map(|&(start, len, identity)| {
+                if (identity & 1 != 0) != second {
+                    return None;
+                }
+                let start = usize::from(start);
+                let full = &GNU_OPTION_NAMES[start..start + usize::from(len)];
+                full.starts_with(name).then_some((full, identity))
+            });
+        let Some((full, identity)) = matches.next() else {
             return Ok(None);
         };
         if full == name {
             return Ok(None);
         }
-        if matches.any(|(_, other)| *other != identity) {
+        if matches.any(|(_, other)| other != identity) {
             return Err(format!("option `{arg}` is ambiguous"));
         }
         Ok(Some(full))

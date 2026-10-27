@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 fn scan(path: &Path, names: &mut BTreeSet<String>, single: &mut BTreeSet<String>, skip_pe: bool) {
@@ -102,11 +102,22 @@ fn main() {
         .iter()
         .map(|name| format!("  --{name}\n"))
         .collect::<String>();
+    // Integer slices into one blob avoid hundreds of PIE loader relocations.
+    let mut option_names = String::new();
+    let mut identities = BTreeMap::new();
     let options = options
         .lines()
         .filter(|line| !line.starts_with('#'))
         .filter_map(|line| line.split_once(' '))
-        .map(|(name, identity)| format!("({name:?}, {identity:?})"))
+        .map(|(name, identity)| {
+            let start = u16::try_from(option_names.len()).expect("GNU option blob exceeds u16");
+            let len = u8::try_from(name.len()).expect("GNU option name exceeds u8");
+            option_names.push_str(name);
+            let next = u16::try_from(identities.len() * 2).expect("too many GNU option identities")
+                | u16::from(identity.starts_with("two@"));
+            let identity = *identities.entry(identity).or_insert(next);
+            format!("({start},{len},{identity})")
+        })
         .collect::<Vec<_>>()
         .join(",");
     let output = Path::new(&std::env::var_os("OUT_DIR").unwrap()).to_path_buf();
@@ -116,5 +127,5 @@ fn main() {
     )
     .unwrap();
     std::fs::write(output.join("driver_options.rs"),
-        format!("fn parsed_single_option(name: &str) -> bool {{ matches!(name, {single_patterns}) }}\npub const LONG_OPTIONS_HELP: &str = {help:?};\nconst GNU_LONG_OPTIONS: &[(&str, &str)] = &[{options}];\n")).unwrap();
+        format!("fn parsed_single_option(name: &str) -> bool {{ matches!(name, {single_patterns}) }}\npub const LONG_OPTIONS_HELP: &str = {help:?};\nconst GNU_LONG_OPTIONS: &[(u16, u8, u16)] = &[{options}];\nconst GNU_OPTION_NAMES: &str = {option_names:?};\n")).unwrap();
 }
