@@ -1,5 +1,4 @@
 mod branches;
-mod ppc;
 
 use bald_elf_types::{
     Arch, ET_REL, GRP_COMDAT, R_386_32, R_386_NONE, R_386_PC32, R_386_PLT32, R_AARCH64_ABS16,
@@ -120,7 +119,7 @@ fn riscv_alloc_width(rtype: u32) -> Option<usize> {
 }
 
 /// Sorted old-output ranges retained instead of new input. Allocated
-/// relocations use `win_range`; RISC-V ALIGN covers its full NOP run,
+/// relocations use `win_range`, or on x86-64 and PPC64 the bytes they rewrite; RISC-V ALIGN covers its full NOP run,
 /// including deletions. Nonallocated relocations retain only their written
 /// field, so adjacent MD5/line bytes can change without a full link.
 pub fn relocation_windows(
@@ -180,10 +179,15 @@ fn windows_of(
             continue;
         }
         let riscv_alloc = alloc && arch == Arch::Riscv64;
-        if alloc && arch == Arch::Ppc64 {
-            if let Some(window) = ppc::window(rtype, offset, section_len) {
-                windows.push(window);
-            }
+        let exact = if alloc && arch == Arch::Ppc64 {
+            Some(bald_elf_ppc64::patch::window(rtype, offset, section_len))
+        } else if alloc && arch == Arch::X86_64 {
+            Some(bald_elf_x86_64::patch_window(rtype, offset, section_len))
+        } else {
+            None
+        };
+        if let Some(window) = exact {
+            windows.extend(window);
             continue;
         }
         let width = if riscv_alloc {
@@ -875,10 +879,16 @@ mod tests {
         ];
         let exact = [(8, 16), (20, 34), (40, 42), (44, 54), (60, 64)];
         assert_eq!(windows(Arch::Riscv64, &relocations, true).unwrap(), exact);
-        // x86-64 keeps the wide relaxation reach.
+        // x86-64 protects a call's field, a GOT load's instruction, and a
+        // TLS sequence's whole reach.
+        let x86_64 = [
+            (8, bald_elf_types::R_X86_64_PLT32, 0),
+            (24, bald_elf_types::R_X86_64_REX_GOTPCRELX, 0),
+            (40, bald_elf_types::R_X86_64_TLSGD, 0),
+        ];
         assert_eq!(
-            windows(Arch::X86_64, &[(8, 4, 0)], true).unwrap(),
-            [(0, 24)]
+            windows(Arch::X86_64, &x86_64, true).unwrap(),
+            [(8, 12), (20, 28), (32, 56)]
         );
         // ALIGN padding past the section end is malformed.
         assert!(windows(Arch::Riscv64, &[(60, R_RISCV_ALIGN, 6)], true).is_none());

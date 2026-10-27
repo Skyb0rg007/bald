@@ -107,6 +107,7 @@ fn transplant_from(
         new_chash: 0,
         new_patch_check: 0,
         additional_checks: Vec::new(),
+        key_renames: Vec::new(),
         verified_time: None,
     });
     let (operations, _) = validate_patch_plan(&map, &plan)?.into_parts();

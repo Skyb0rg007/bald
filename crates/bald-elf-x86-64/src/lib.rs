@@ -1,5 +1,5 @@
-//! x86-64 relocation names for diagnostics, kept out of `bald-elf-types`, whose
-//! size the targets share.
+//! x86-64 relocation names for diagnostics, and the bytes each one rewrites,
+//! kept out of `bald-elf-types`, whose size the targets share.
 
 use bald_elf_types::{
     R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
@@ -82,4 +82,28 @@ pub fn rtype_name(rtype: u32) -> String {
     NAMES
         .get(ordinal)
         .map_or_else(|| format!("R_X86_64_<{rtype}>"), str::to_owned)
+}
+
+/// The bytes of an allocated section at `at..` that applying `rtype` reads
+/// or rewrites: its field, a GOT load's whole instruction (relaxation reads
+/// and rewrites the prefix, opcode and ModRM, or a direct call's NOP pad),
+/// or for TLS and any other type the surrounding sequence. `None` for a
+/// relocation that writes nothing.
+pub fn patch_window(rtype: u32, at: usize, len: usize) -> Option<(usize, usize)> {
+    let (before, after) = match rtype {
+        R_X86_64_NONE => return None,
+        R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_32 | R_X86_64_32S | R_X86_64_SIZE32 => (0, 4),
+        R_X86_64_64 | R_X86_64_PC64 | R_X86_64_SIZE64 => (0, 8),
+        R_X86_64_GOTPCREL
+        | R_X86_64_GOTPCRELX
+        | R_X86_64_REX_GOTPCRELX
+        | R_X86_64_CODE_4_GOTPCRELX => (4, 4),
+        R_X86_64_CODE_5_GOTPCRELX => (5, 4),
+        R_X86_64_CODE_6_GOTPCRELX => (6, 4),
+        _ => (8, 16),
+    };
+    Some((
+        at.saturating_sub(before).min(len),
+        at.saturating_add(after).min(len),
+    ))
 }

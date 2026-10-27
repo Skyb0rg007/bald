@@ -185,6 +185,7 @@ pub(super) fn build(
         new_chash: hash,
         new_patch_check: bald_input_cache_check::blob_check(entry.patch),
         additional_checks: Vec::new(),
+        key_renames: Vec::new(),
         verified_time: time,
     })
 }

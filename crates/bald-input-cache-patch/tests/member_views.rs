@@ -61,6 +61,7 @@ fn archive_selectors_use_each_members_own_path_names_flags_and_ids() {
             new_chash: 0,
             new_patch_check: 0,
             additional_checks: Vec::new(),
+            key_renames: Vec::new(),
             verified_time: None,
         }],
     };
