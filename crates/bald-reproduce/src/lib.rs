@@ -240,38 +240,40 @@ pub fn write(
         // by the link, so matching the recorded path alone would rewrite
         // `-dynamic-linker /lib64/ld-linux-x86-64.so.2` into a relative path
         // and produce a program the loader cannot start.
-        const KEEPS_ITS_VALUE: &[&str] = &[
-            "-o",
-            "--output",
-            "-dynamic-linker",
-            "--dynamic-linker",
-            "-I",
-            "-soname",
-            "-h",
-            "--soname",
-            "-rpath",
-            "--rpath",
-            "-R",
-            "-rpath-link",
-            "--rpath-link",
-            "-object_path_lto",
-            "-add_ast_path",
-            "-Map",
-            "-map",
-            "--Map",
-            "--dependency-file",
-            "--why-extract",
-            "--print-archive-stats",
-            "--print-symbol-counts",
-            "--time-trace",
-            "--separate-debug-file",
-            "--package-metadata",
-            "-e",
-            "--entry",
-            "-init",
-            "-fini",
-        ];
-        if KEEPS_ITS_VALUE.contains(arg) {
+        let keeps_value = |arg: &str| {
+            matches!(
+                arg,
+                "-o" | "--output"
+                    | "-dynamic-linker"
+                    | "--dynamic-linker"
+                    | "-I"
+                    | "-soname"
+                    | "-h"
+                    | "--soname"
+                    | "-rpath"
+                    | "--rpath"
+                    | "-R"
+                    | "-rpath-link"
+                    | "--rpath-link"
+                    | "-object_path_lto"
+                    | "-add_ast_path"
+                    | "-Map"
+                    | "-map"
+                    | "--Map"
+                    | "--dependency-file"
+                    | "--why-extract"
+                    | "--print-archive-stats"
+                    | "--print-symbol-counts"
+                    | "--time-trace"
+                    | "--separate-debug-file"
+                    | "--package-metadata"
+                    | "-e"
+                    | "--entry"
+                    | "-init"
+                    | "-fini"
+            )
+        };
+        if keeps_value(arg) {
             skip_value = true;
             name_only = names_a_report(arg);
             just_symbols_value = *arg == "-R";
@@ -338,7 +340,7 @@ pub fn write(
         } else if let Some(replacement) = rewritten.get(*arg) {
             replacement.clone()
         } else if let Some((flag, value)) = arg.split_once('=')
-            && !KEEPS_ITS_VALUE.contains(&flag)
+            && !keeps_value(flag)
             && let Some(replacement) = rewritten.get(value)
         {
             format!("{flag}={replacement}")

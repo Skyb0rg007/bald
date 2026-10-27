@@ -584,14 +584,14 @@ impl Arguments {
 /// The program name of lld's personality for `-flavor NAME`, as lld's
 /// getFlavor() reads NAME (in any case).
 pub fn flavor_program(name: &str) -> Option<&'static str> {
-    let is = |names: &[&str]| names.iter().any(|n| name.eq_ignore_ascii_case(n));
-    if is(&["gnu", "ld", "ld.lld"]) {
+    let is = |n: &str| name.eq_ignore_ascii_case(n);
+    if is("gnu") || is("ld") || is("ld.lld") {
         Some("ld.lld")
-    } else if is(&["link"]) {
+    } else if is("link") {
         Some("lld-link")
-    } else if is(&["darwin", "ld64", "ld64.lld"]) {
+    } else if is("darwin") || is("ld64") || is("ld64.lld") {
         Some("ld64.lld")
-    } else if is(&["wasm", "ld-wasm"]) {
+    } else if is("wasm") || is("ld-wasm") {
         Some("wasm-ld")
     } else {
         None
