@@ -191,9 +191,20 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && (want.e_machine(), want.is_32bit(), want.big_endian())
             != (arch.e_machine(), arch.is_32bit(), arch.big_endian())
     {
-        return Err(bald_error::invalid_invocation(format!(
-            "the -m emulation names {want:?}, but the inputs are {arch:?}"
-        )));
+        // When only the byte order differs, say so, as GNU ld does ("compiled
+        // for a big endian system and target is little endian").
+        let order = |big: bool| if big { "big-endian" } else { "little-endian" };
+        return Err(bald_error::invalid_invocation(
+            if (want.e_machine(), want.is_32bit()) == (arch.e_machine(), arch.is_32bit()) {
+                format!(
+                    "the -m emulation names {want:?}, a {} target, but the inputs are {} ({arch:?})",
+                    order(want.big_endian()),
+                    order(arch.big_endian()),
+                )
+            } else {
+                format!("the -m emulation names {want:?}, but the inputs are {arch:?}")
+            },
+        ));
     }
     // Big-endian ARM objects are BE32; a final link makes them BE8, turning
     // the code around (mold's form, and the only one ARMv7 runs). A BE32
