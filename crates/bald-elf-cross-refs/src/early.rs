@@ -10,6 +10,7 @@ use bald_script_expr::{Env, SectionRef, SymbolOrigin, eval::SymbolSection};
 use bald_script_sections::{Command, Sections};
 use bald_script_symbol_types::snapshots::Region;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::OnceCell;
 
 type Values = FxHashMap<Vec<u8>, (u64, SymbolSection)>;
 
@@ -40,24 +41,11 @@ pub(super) fn sections<'link>(
         })
         .collect();
     let mut assigned = FxHashSet::default();
-    // The diagnostic is opt-in, but scripts with many ADDR assignments must
-    // still be linear rather than scanning every output for every leaf.
-    let mut output_index: FxHashMap<&[u8], Option<u32>> = script
-        .commands
-        .iter()
-        .filter_map(|command| {
-            if let Command::Output(output) = command {
-                Some((output.name.as_bytes(), None))
-            } else {
-                None
-            }
-        })
-        .collect();
-    for (index, output) in input.sections.iter().enumerate() {
-        if output.script_name_primary {
-            output_index.insert(output.name.as_ref(), Some(index as u32));
-        }
-    }
+    let output_index = OutputIndex {
+        script,
+        outputs: input.sections,
+        entries: OnceCell::new(),
+    };
     let source = Source {
         input,
         resolution,
@@ -116,19 +104,52 @@ pub(super) fn sections<'link>(
         .collect())
 }
 
-struct Phase<'a, 'link> {
+struct Phase<'a, 'script, 'link> {
     script: &'a Sections,
     source: &'a Source<'a, 'link>,
     values: &'a Values,
     assigned: &'a FxHashSet<Vec<u8>>,
     outputs: &'a [OutputSection],
-    output_index: &'a FxHashMap<&'a [u8], Option<u32>>,
+    output_index: &'a OutputIndex<'script>,
     regions: &'a [Region],
     page: u64,
     headers: u64,
 }
 
-impl Env for Phase<'_, '_> {
+/// Alias-only checks need no section-name index. Section queries share a lazy
+/// index so scripts with many ADDR leaves still have linear construction cost.
+struct OutputIndex<'a> {
+    script: &'a Sections,
+    outputs: &'a [OutputSection],
+    entries: OnceCell<FxHashMap<&'a [u8], Option<u32>>>,
+}
+
+impl OutputIndex<'_> {
+    fn get(&self) -> &FxHashMap<&[u8], Option<u32>> {
+        self.entries.get_or_init(|| {
+            let mut index: FxHashMap<_, _> = self
+                .script
+                .commands
+                .iter()
+                .filter_map(|command| {
+                    if let Command::Output(output) = command {
+                        Some((output.name.as_bytes(), None))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for (at, output) in self.outputs.iter().enumerate() {
+                if output.script_name_primary {
+                    index.insert(output.name.as_ref(), Some(at as u32));
+                }
+            }
+            index
+        })
+    }
+}
+
+impl Env for Phase<'_, '_, '_> {
     fn lld(&self) -> bool {
         true
     }
@@ -180,10 +201,11 @@ impl Env for Phase<'_, '_> {
         self.section_exists(name).then_some((0, 0))
     }
     fn section_exists(&self, name: &[u8]) -> bool {
-        self.output_index.contains_key(name)
+        self.output_index.get().contains_key(name)
     }
     fn section_identity(&self, name: &[u8]) -> SectionRef {
         self.output_index
+            .get()
             .get(name)
             .copied()
             .flatten()
@@ -198,6 +220,7 @@ impl Env for Phase<'_, '_> {
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
         self.output_index
+            .get()
             .get(name)
             .copied()
             .flatten()
@@ -306,5 +329,53 @@ impl Source<'_, '_> {
             Definition::Dynamic { .. } | Definition::DiscardedCommon { .. } => (0, None),
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OutputIndex;
+    use bald_layout_merge_types::OutputSection;
+    use std::cell::OnceCell;
+
+    #[test]
+    fn output_queries_lazily_keep_declarations_and_last_primary_identity() {
+        let script = bald_script_parse::parse_linking_for(
+            "SECTIONS { .empty : {} .same : {} .same : {} }",
+            None,
+            false,
+            true,
+        )
+        .unwrap()
+        .sections
+        .unwrap();
+        let outputs = [true, false, true, false].map(|primary| OutputSection {
+            name: b".same".as_slice().into(),
+            flags: 0,
+            sh_type: 1,
+            size: 0,
+            align: 1,
+            addr: 0,
+            lma: 0,
+            offset: 0,
+            inputs: 0,
+            script_command: None,
+            entsize: 0,
+            rank: 0,
+            script_name_primary: primary,
+            backend_metadata: 0,
+            script_input_policy: 0,
+        });
+        let index = OutputIndex {
+            script: &script,
+            outputs: &outputs,
+            entries: OnceCell::new(),
+        };
+        assert!(index.entries.get().is_none());
+        assert_eq!(index.get().get(b".empty".as_slice()), Some(&None));
+        assert_eq!(index.get().get(b".same".as_slice()), Some(&Some(2)));
+        assert_eq!(index.get().get(b".missing".as_slice()), None);
+        let initialized = index.get() as *const _;
+        assert_eq!(index.get() as *const _, initialized);
     }
 }
