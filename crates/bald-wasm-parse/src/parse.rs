@@ -169,22 +169,28 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                         }
                     }
                     "producers" => {
-                        let mut fields = hashbrown::HashSet::new();
+                        let mut fields = 0u8;
                         for _ in 0..s.u32()? {
                             let field = s.name_ref()?;
+                            let bit = match field {
+                                "language" => 1,
+                                "processed-by" => 2,
+                                "sdk" => 4,
+                                _ => bail!(
+                                    "producers section field is not named one of language, processed-by, or sdk"
+                                ),
+                            };
                             ensure!(
-                                matches!(field, "language" | "processed-by" | "sdk"),
-                                "producers section field is not named one of language, processed-by, or sdk"
-                            );
-                            ensure!(
-                                fields.insert(field),
+                                fields & bit == 0,
                                 "producers section contains repeated field"
                             );
+                            fields |= bit;
+                            let count = s.u32()?;
                             let mut tools = hashbrown::HashSet::new();
-                            for _ in 0..s.u32()? {
+                            for _ in 0..count {
                                 let tool = s.name_ref()?;
                                 ensure!(
-                                    tools.insert(tool),
+                                    count <= 1 || tools.insert(tool),
                                     "producers section contains repeated producer"
                                 );
                                 o.producers
