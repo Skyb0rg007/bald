@@ -470,9 +470,9 @@ fn r_makes_private_externs_static() {
     );
 }
 
-/// DWARF cannot be concatenated, so `-r` drops `__DWARF`, as ld64 does.
+/// Partial output preserves self-contained DWARF and rebases its section references.
 #[test]
-fn r_drops_dwarf_rather_than_concatenating_it() {
+fn r_preserves_dwarf_for_self_contained_relinking() {
     if !have_tools() {
         eprintln!("skipping: no cross toolchain");
         return;
@@ -490,13 +490,26 @@ fn r_drops_dwarf_rather_than_concatenating_it() {
     let (_, secs) = macho_sections(&std::fs::read(&partial).unwrap());
     let dwarf: Vec<_> = secs.iter().filter(|s| s.segment == "__DWARF").collect();
     assert!(
-        dwarf.is_empty(),
-        "-r kept __DWARF sections it cannot merge: {dwarf:?}"
+        dwarf.iter().any(|section| section.name == "__debug_info"),
+        "-r lost its compilation units: {dwarf:?}"
     );
     assert!(
         secs.iter().any(|s| s.name == "__text"),
-        "everything was dropped, not just DWARF"
+        "partial output lost its code"
     );
+    assert!(
+        !symbol_table(&std::fs::read(&partial).unwrap())
+            .iter()
+            .any(|symbol| symbol.n_type == 0x66)
+    );
+    std::fs::remove_file(a).unwrap();
+    std::fs::remove_file(b).unwrap();
+    let output = Command::new("llvm-dwarfdump")
+        .arg("--verify")
+        .arg(&partial)
+        .output()
+        .unwrap();
+    assert_success(&output, "partial DWARF verification after removing inputs");
 }
 
 /// Weak definitions that lose the merge are left out of a `-r` output

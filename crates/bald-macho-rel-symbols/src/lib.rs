@@ -3,7 +3,7 @@
 pub mod commons;
 
 use anyhow::{Context, Result, bail};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_core::MachoPlacements;
 use bald_macho_ids::{AtomId, GlobalId, InputSymbolId, OutputSymbolId};
@@ -37,7 +37,79 @@ pub struct MergedGlobals<'a> {
     demoted: Vec<InputSymbolId>,
 }
 
+/// A discarded weak atom whose section-relative debug addresses can follow
+/// one surviving atom with a constant offset correction.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct DebugAlias {
+    pub target: AtomId,
+    pub adjustment: i64,
+}
+
 impl MergedGlobals<'_> {
+    pub fn debug_aliases(&self, objects: &[MachoObject<'_>]) -> FxHashMap<AtomId, DebugAlias> {
+        let mut aliases = FxHashMap::default();
+        if !objects.iter().any(|object| {
+            object
+                .sections
+                .iter()
+                .any(|section| section.segname == "__DWARF")
+        }) {
+            return aliases;
+        }
+        let mut conflicts = FxHashSet::default();
+        for &loser in &self.demoted {
+            let object = &objects[loser.object().index()];
+            let symbol = &object.symbols[loser.symbol().index()];
+            let Some(section) = object.sym_sect.get(loser.symbol().index()).copied() else {
+                continue;
+            };
+            // Instruction ranges and line programs can contain advances from
+            // a CU base. Keep their pinned bodies contiguous; plain data
+            // addresses instead follow their canonical storage directly.
+            if object.sections[section.index()].flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS
+                != 0
+            {
+                continue;
+            }
+            let atom = AtomId::new(loser.object(), section);
+            if conflicts.contains(&atom) {
+                continue;
+            }
+            let winner = self
+                .global_of
+                .get(object.sym_name(symbol))
+                .and_then(|id| self.globals[id.index()].def);
+            let alias = winner.and_then(|winner| {
+                let target = &objects[winner.object().index()];
+                let target_symbol = &target.symbols[winner.symbol().index()];
+                let target_section = *target.sym_sect.get(winner.symbol().index())?;
+                let target_header = target.sections.get(target_section.index())?;
+                Some(DebugAlias {
+                    target: AtomId::new(winner.object(), target_section),
+                    adjustment: target_symbol
+                        .n_value
+                        .wrapping_sub(target_header.addr)
+                        .wrapping_sub(
+                            symbol
+                                .n_value
+                                .wrapping_sub(object.sections[section.index()].addr),
+                        ) as i64,
+                })
+            });
+            if let Some(alias) = alias {
+                if aliases.get(&atom).is_some_and(|old| *old != alias) {
+                    aliases.remove(&atom);
+                    conflicts.insert(atom);
+                } else {
+                    aliases.insert(atom, alias);
+                }
+            } else {
+                aliases.remove(&atom);
+                conflicts.insert(atom);
+            }
+        }
+        aliases
+    }
     pub fn demoted(&self) -> &[InputSymbolId] {
         &self.demoted
     }
@@ -265,8 +337,17 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         let Some((sect, value)) = located(oi, si, sym) else {
             continue;
         };
+        let section = objects[oi].sym_sect[si].index();
+        let code =
+            objects[oi].sections[section].flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0;
+        // A pinned losing body needs an atom boundary, not a second symbol
+        // with the winner's name. It remains removable by final dead stripping.
+        let generated = code.then(|| format!("l$discarded$weak${oi}${si}"));
+        let name = generated
+            .as_ref()
+            .map_or(objects[oi].sym_name(sym), |name| name.as_bytes());
         syms.push(Nlist64 {
-            n_strx: local_name(objects[oi].sym_name(sym), &mut strtab)?,
+            n_strx: local_name(name, &mut strtab)?,
             // Local, and never dead-strip-exempt: the whole point is that a
             // final link may drop it.
             n_type: N_SECT,

@@ -198,7 +198,14 @@ fn rewrite_section(
             target_section.sectname,
         );
     }
-    let Some(target) = place.get(AtomId::new(object_index, target_section_id)) else {
+    let atom = AtomId::new(object_index, target_section_id);
+    let target = place.get(atom).or_else(|| {
+        let alias = live.debug_aliases.get(&atom)?;
+        let mut target = place.get(alias.target)?;
+        target.offset = target.offset.wrapping_add_signed(alias.adjustment);
+        Some(target)
+    });
+    let Some(target) = target else {
         bail!(
             "{}: relocation in ({},{}) points into ({},{}), which -r drops",
             object.name,
@@ -208,8 +215,10 @@ fn rewrite_section(
             target_section.sectname,
         );
     };
-    let target_delta =
-        (out[target.out_sec.index()].addr + target.offset).wrapping_sub(target_section.addr);
+    let target_delta = out[target.out_sec.index()]
+        .addr
+        .wrapping_add(target.offset)
+        .wrapping_sub(target_section.addr);
     let field = address as usize;
     let width = relocation.field_width();
     if out[output_index.index()].zerofill || field + width > out[output_index.index()].bytes.len() {
