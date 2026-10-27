@@ -14,10 +14,10 @@ pub fn validate(
 ) -> anyhow::Result<()> {
     let describes =
         |cmd: &Command| matches!(cmd, Command::Output(os) if os.name.as_bytes() == anchor);
-    if sc.commands[commands.clone()].iter().any(describes)
+    if sc.commands()[commands.clone()].iter().any(describes)
         && (sc.lld || !default_anchor(arch, anchor))
         && !sc
-            .commands
+            .commands()
             .iter()
             .enumerate()
             .any(|(index, cmd)| !commands.contains(&index) && describes(cmd))
@@ -127,7 +127,7 @@ pub fn group_order(
         if !sc.lld && default_anchor(arch, anchor) {
             continue;
         }
-        let external = sc.commands.iter().enumerate().rfind(|(ci, command)| {
+        let external = sc.commands().iter().enumerate().rfind(|(ci, command)| {
             !own.contains(ci)
                 && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)
         });
@@ -174,7 +174,7 @@ pub fn effective_anchor<'a>(
     present: impl Fn(usize) -> bool,
 ) -> (&'a [u8], bool) {
     for _ in sc.insert_groups() {
-        let Some(ci) = sc.commands.iter().enumerate().find_map(|(ci, command)| {
+        let Some(ci) = sc.commands().iter().enumerate().find_map(|(ci, command)| {
             (!sc.dropped(ci)
                 && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor))
             .then_some(ci)
@@ -195,7 +195,7 @@ pub fn effective_anchor<'a>(
             .last();
         let following = range.find(|&i| i > ci && present(i));
         if let Some(neighbor) = preceding.or(following) {
-            let Command::Output(output) = &sc.commands[neighbor] else {
+            let Command::Output(output) = &sc.commands()[neighbor] else {
                 break;
             };
             return (output.name.as_bytes(), preceding.is_some());
@@ -208,7 +208,7 @@ pub fn effective_anchor<'a>(
 
 pub fn permits_absent(sc: &Sections, arch: Arch, anchor: &[u8]) -> bool {
     (!sc.lld && default_anchor(arch, anchor))
-        || sc.commands.iter().enumerate().any(|(ci, command)| {
+        || sc.commands().iter().enumerate().any(|(ci, command)| {
             !sc.dropped(ci)
                 && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)
         })

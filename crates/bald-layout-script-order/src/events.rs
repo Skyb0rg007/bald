@@ -16,7 +16,7 @@ pub fn events(
     anchors: &[i64],
     placements: &[&mut [bald_layout_placement::Placement]],
 ) -> Vec<Event> {
-    let commands = &sections.commands;
+    let commands = &sections.commands();
     let empty = if commands
         .iter()
         .any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan))

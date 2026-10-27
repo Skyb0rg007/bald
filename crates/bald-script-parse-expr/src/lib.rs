@@ -4,9 +4,8 @@ use bald_script_fold::fold_constants_for;
 use bald_script_name::Name;
 use bald_script_operators::{BinOp, ConstantKind};
 use bald_script_parse_state::{Parser, Result, ident_char, section_flag};
-use bald_script_sections::{
-    DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
-};
+use bald_script_sections::{DataCommand, Fill, InputSpec, InputSpecId, SecCommand};
+use bald_script_sort_kind::{FileSort, SortKind};
 /// Bound recursive parsing, folding and evaluation.
 pub const MAX_EXPR_DEPTH: u32 = 256;
 pub enum AssignmentOrName {

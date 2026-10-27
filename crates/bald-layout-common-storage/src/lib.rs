@@ -26,7 +26,7 @@ pub fn selected(script: &Sections) -> bool {
                     .is_some_and(|scope| scope.common_is_selected()))
     };
     script
-        .commands
+        .commands()
         .iter()
         .enumerate()
         .any(|(index, command)| match command {
@@ -322,7 +322,7 @@ pub fn constrained_inputs(script: &Sections, files: &[FileRef]) -> Vec<(bool, Ve
         .filter(|file| file.symbols.iter().any(|symbol| symbol.is_common()))
     {
         let mut descriptions = Vec::new();
-        for (index, command) in script.commands.iter().enumerate() {
+        for (index, command) in script.commands().iter().enumerate() {
             match command {
                 Command::Discard(specs) if specs.iter().any(|spec| spec.common && spec.matches_common_file(file.origin.source(file.name))) => break,
                 Command::Output(output) if output.body.iter().any(|item| matches!(item, SecCommand::Input(spec) if spec.common && spec.matches_common_file(file.origin.source(file.name)) && spec.matches_flags(0))) => {

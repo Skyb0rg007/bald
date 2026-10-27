@@ -15,15 +15,12 @@ bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }
 bald-lto-symbols = { path = "../bald-lto-symbols" }
-bald-execution = { path = "../bald-execution" }
-bald-error = { path = "../bald-error" }
 bald-input-origin = { path = "../bald-input-origin" }
 bald-gcc-lto-discovery = { path = "../bald-gcc-lto-discovery" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }
 bald-args-common = { path = "../bald-args-common" }
 bald-dynamic = { path = "../bald-dynamic" }
 anyhow.workspace = true
-bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
 bald-input = { path = "../bald-input" }
 bald-input-rank = { path = "../bald-input-rank" }
 bald-input-load = { path = "../bald-input-load" }

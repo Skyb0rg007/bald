@@ -30,7 +30,7 @@ fn gnu_region_and_alias_bytes_remain_distinct_from_utf8_decoys() {
             assert_eq!(sections.region_of(b"a\xff"), name);
             assert_ne!(sections.region_of(b"a\xff"), b"replacement");
             let output = sections
-                .commands
+                .commands()
                 .iter()
                 .find_map(|c| match c {
                     Command::Output(output) => Some(output),
@@ -62,7 +62,7 @@ fn declaration_quotes_and_keyword_names_follow_the_frontend() {
             assert_eq!(sections.regions()[0].origin, Expr::Num(2));
             assert_eq!(sections.regions()[1].name.as_bytes(), b"INCLUDE");
         }
-        let Command::Output(output) = &sections.commands[0] else {
+        let Command::Output(output) = &sections.commands()[0] else {
             panic!("output")
         };
         assert_eq!(output.region.as_deref(), Some(b"ram".as_slice()));

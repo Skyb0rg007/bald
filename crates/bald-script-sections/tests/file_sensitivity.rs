@@ -1,6 +1,7 @@
 use bald_input_origin::Origin;
 use bald_script_file_match::FilePattern;
-use bald_script_sections::{Command, FileSort, InputSpec, InputSpecId, Sections, SortKind};
+use bald_script_sections::{Command, InputSpec, InputSpecId, Sections};
+use bald_script_sort_kind::{FileSort, SortKind};
 use bald_symbol_pattern::Pattern;
 
 fn spec() -> InputSpec {

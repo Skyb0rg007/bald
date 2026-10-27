@@ -26,7 +26,7 @@ fn explicit_script_precedes_positional_commands_and_ids_remain_unique() {
     assert!(merged.output(b".later").unwrap().at.is_some());
     let mut assignments = Vec::new();
     let mut data = Vec::new();
-    for command in &merged.commands {
+    for command in merged.commands().iter() {
         match command {
             Command::Assign(assign) => assignments.push(assign.id),
             Command::Output(output) => {
@@ -104,7 +104,7 @@ fn merged_parser_seed_avoids_cold_lookahead_after_id_renumbering() {
     );
     let visits = Cell::new(0);
     let assignments = merged
-        .commands
+        .commands()
         .iter()
         .filter_map(|command| match command {
             Command::Assign(assignment) => Some(assignment),
@@ -113,6 +113,6 @@ fn merged_parser_seed_avoids_cold_lookahead_after_id_renumbering() {
         .inspect(|_| visits.set(visits.get() + 1));
     let count = assignments.clone().count();
     visits.set(0);
-    assert!(merged.commands.effective(assignments).count() < count);
+    assert!(merged.commands().effective(assignments).count() < count);
     assert_eq!(visits.get(), count);
 }

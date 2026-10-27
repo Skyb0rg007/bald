@@ -154,7 +154,7 @@ fn data_writes_for(
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
     let mut by_id: FxHashMap<DataCommandId, &DataCommand> = FxHashMap::default();
-    for cmd in &sc.commands {
+    for cmd in sc.commands().iter() {
         if let Command::Output(os) = cmd {
             for c in &os.body {
                 if let SecCommand::Data(d) = c
@@ -231,23 +231,6 @@ fn data_writes_for(
         });
     }
     Ok(out)
-}
-
-/// A region that has been spent past its LENGTH is an error where the
-/// script wrote it, not an overlap discovered when the image is flashed.
-pub fn region_fits(r: &Region, section: &[u8]) -> Result<()> {
-    // In 128 bits: a region may end at the very top of the address space.
-    let end = u128::from(r.origin) + u128::from(r.length);
-    if u128::from(r.cursor) > end {
-        return Err(bald_error::invalid_invocation(format!(
-            "linker script: section `{}' will not fit in region `{}': \
-             overflowed by {} bytes",
-            String::from_utf8_lossy(section),
-            r.name,
-            u128::from(r.cursor) - end
-        )));
-    }
-    Ok(())
 }
 
 /// The smallest file offset that is at least `min` and congruent to `addr`

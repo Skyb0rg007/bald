@@ -194,7 +194,7 @@ impl Env for MemoryEnv<'_> {
         } else {
             usize::MAX
         };
-        self.sections.commands.iter().take(at).any(|command| match command {
+        self.sections.commands().iter().take(at).any(|command| match command {
             Command::Assign(assign) => assign.name.as_bytes() == name && !assign.provide,
             Command::Output(output) => output.body.iter().any(|command| {
                 matches!(command, SecCommand::Assign(assign) if assign.name.as_bytes() == name && !assign.provide)
@@ -298,7 +298,7 @@ pub fn evaluate_defined_at(
             .collect());
     }
     let mut assignments = FxHashMap::default();
-    for (index, command) in sections.commands.iter().enumerate() {
+    for (index, command) in sections.commands().iter().enumerate() {
         match command {
             Command::Assign(assign) if !assign.is_dot() => {
                 assignments.insert(assign.name.as_bytes(), (index, &assign.expr));

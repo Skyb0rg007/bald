@@ -2,9 +2,8 @@ use bald_script_name_lex::{self as gnu_name, EXPRESSION, SCRIPT, WILD};
 use rustc_hash::FxHashMap;
 
 use bald_script_decls::{Insert, MemoryRegion, PhdrDecl};
-use bald_script_sections::{
-    Command, FileSort, InputSpec, InputSpecId, OutputSection, SecCommand, Sections, SortKind,
-};
+use bald_script_sections::{Command, InputSpec, InputSpecId, OutputSection, SecCommand, Sections};
+use bald_script_sort_kind::{FileSort, SortKind};
 use bald_script_types::{IncludeLoader, NoCrossRefs, Script};
 
 static COMMENT_END: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
@@ -225,7 +224,7 @@ impl Acc {
             );
             // Removed/replaced bodies may have contained an explicit override.
             if seed_unchanged {
-                sections.commands.seed(st.overlay_selection);
+                sections.seed_assignments(st.overlay_selection);
             }
             sections.lld = st.lld;
             sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
@@ -586,10 +585,6 @@ impl<'a> Parser<'a> {
     pub fn wild_slice(&mut self) -> Result<&'a [u8]> {
         self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
     }
-    pub fn wild_bytes(&mut self) -> Result<bald_script_name::Name> {
-        self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
-            .map(Into::into)
-    }
     /// An expression-mode identifier (or the location counter, `.`).
     pub fn ident(&mut self) -> Result<String> {
         self.token(ident_char, "a symbol name")
@@ -880,17 +875,6 @@ impl<'a> Parser<'a> {
             "a filename",
         )?;
         bald_script_text::native_path(bytes).map_err(Into::into)
-    }
-
-    pub fn file_words(&mut self) -> Result<Vec<std::path::PathBuf>> {
-        self.expect("(")?;
-        let mut paths = Vec::new();
-        while !self.eat(")") {
-            if !self.eat(",") {
-                paths.push(self.file_word()?);
-            }
-        }
-        Ok(paths)
     }
 
     pub fn skip_file_noise(&mut self) {

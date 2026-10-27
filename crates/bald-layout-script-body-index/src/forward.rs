@@ -25,7 +25,7 @@ fn independent(expr: &Expr) -> bool {
 
 fn assignment<'a>(sections: &'a Sections, event: &Event) -> Option<&'a Assign> {
     match event {
-        Event::Command(index) => match &sections.commands[*index] {
+        Event::Command(index) => match &sections.commands()[*index] {
             Command::Assign(a) if !a.is_dot() && !a.provide => Some(a),
             _ => None,
         },
@@ -49,7 +49,7 @@ pub fn order(sections: &Sections, events: &mut [Event]) {
         return;
     }
     let mut counts: FxHashMap<&[u8], usize> = FxHashMap::default();
-    for command in &sections.commands {
+    for command in sections.commands().iter() {
         match command {
             Command::Assign(a) => *counts.entry(&a.name).or_default() += 1,
             Command::Output(output) => {

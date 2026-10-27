@@ -58,7 +58,7 @@ impl LldLoadLmas {
             matches!(
                 outputs[section.index()]
                     .script_index()
-                    .and_then(|index| sc.commands.get(index)),
+                    .and_then(|index| sc.commands().get(index)),
                 Some(Command::Output(output)) if output.at.is_some() || output.lma_region.is_some()
             )
         }) {

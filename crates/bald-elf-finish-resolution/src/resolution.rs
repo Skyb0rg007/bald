@@ -479,7 +479,7 @@ pub fn run<'link>(
 /// is an error and a weak one is zero.
 fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: ResolveOptions<'_>) {
     if !sections
-        .commands
+        .commands()
         .iter()
         .any(|c| matches!(c, Command::Output(os) if os.only_if_write.is_some()))
     {
@@ -523,7 +523,7 @@ fn script_reads(sections: &Sections) -> resolve_run::ScriptReads<'_> {
         }
     }
     let mut reads = resolve_run::ScriptReads::default();
-    for command in &sections.commands {
+    for command in sections.commands().iter() {
         match command {
             Command::Assign(a) => assignment(a, &mut reads),
             Command::Assert(e, _) => e.value_refs(&mut reads.always),

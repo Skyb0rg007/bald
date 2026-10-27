@@ -13,28 +13,31 @@ use bald_symbol_pattern::Pattern;
 
 pub fn apply(sections: &mut Sections, by_alignment: bool) {
     let mut ranks = Vec::new();
-    for command in &mut sections.commands {
-        let Command::Output(output) = command else {
-            continue;
-        };
-        for item in &mut output.body {
-            let SecCommand::Input(spec) = item else {
+    sections.edit_commands(|commands| {
+        for command in commands {
+            let Command::Output(output) = command else {
                 continue;
             };
-            if spec.pattern_sorts.is_empty() {
-                spec.pattern_sorts
-                    .resize(spec.sections.len(), (spec.sort, false));
-            }
-            for (pattern, (kind, none)) in spec.sections.iter().zip(&mut spec.pattern_sorts) {
-                if matches!(pattern, Pattern::Exact(name) if name == ".init" || name == ".fini") {
+            for item in &mut output.body {
+                let SecCommand::Input(spec) = item else {
                     continue;
+                };
+                if spec.pattern_sorts.is_empty() {
+                    spec.pattern_sorts
+                        .resize(spec.sections.len(), (spec.sort, false));
                 }
-                *kind = bald_script_sort_policy::with_command_line(*kind, *none, by_alignment);
+                for (pattern, (kind, none)) in spec.sections.iter().zip(&mut spec.pattern_sorts) {
+                    if matches!(pattern, Pattern::Exact(name) if name == ".init" || name == ".fini")
+                    {
+                        continue;
+                    }
+                    *kind = bald_script_sort_policy::with_command_line(*kind, *none, by_alignment);
+                }
+                spec.sort = bald_script_sort_policy::summary(&spec.pattern_sorts);
+                ranks.push((spec.rank, spec.sort));
             }
-            spec.sort = bald_script_sort_policy::summary(&spec.pattern_sorts);
-            ranks.push((spec.rank, spec.sort));
         }
-    }
+    });
     for (rank, kind) in ranks {
         sections.set_sort_kind(rank, kind);
     }

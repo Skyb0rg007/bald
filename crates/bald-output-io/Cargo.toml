@@ -11,22 +11,18 @@ edition.workspace = true
 bald-output-clone = { path = "../bald-output-clone" }
 bald-output-stage = { path = "../bald-output-stage" }
 anyhow.workspace = true
-libc.workspace = true
 memmap2.workspace = true
 bald-error = { path = "../bald-error" }
 bald-special-output = { path = "../bald-special-output" }
 
 [dev-dependencies]
+libc.workspace = true
 tempfile.workspace = true
 rayon.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rayon.workspace = true
-windows-sys = { version = "0.61.2", features = [
-    "Win32_Storage_FileSystem",
-    "Wdk_System_SystemServices",
-    "Win32_System_SystemInformation",
-] }
+bald-output-windows-map = { path = "../bald-output-windows-map" }
 
 [lints]
 workspace = true

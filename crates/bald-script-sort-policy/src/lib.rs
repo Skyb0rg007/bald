@@ -1,5 +1,5 @@
 //! Frontend-specific section sort grammar and composed stable ordering.
-use bald_script_sections::{FileSort, SectionOrder, SortKind};
+use bald_script_sort_kind::{FileSort, SectionOrder, SortKind};
 use std::cmp::Ordering;
 
 // LLD: Default, None, Name, Alignment, Priority, Reverse, packed outer/inner.

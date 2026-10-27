@@ -1,5 +1,5 @@
 //! Bounded order proofs committed with the main state instead of a side store.
-use super::{MAGIC, archive, decode, encode, indices};
+use super::{MAGIC, admit_owner, decode, dirty_owners, encode, indices};
 use bald_cache_codec::{Cursor, write_usize};
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRead;
@@ -192,19 +192,7 @@ pub(super) fn prepare(
         small.promote(state, cache, pending)?;
         return Ok(false);
     }
-    let retired = objects
-        .iter()
-        .any(|(oi, _)| state.objects[*oi].name == "<removed>");
-    if retired && needs_guid_order {
-        return Err(
-            "archive selection dependencies changed: GUID owner retirement needs current selection"
-                .into(),
-        );
-    }
-    let independent = objects
-        .iter()
-        .filter(|(oi, _)| semantic(&state.objects[*oi].name))
-        .all(|(_, o)| namespace::native_order_independent(o));
+    let (retired, independent) = dirty_owners(state, objects, needs_guid_order)?;
     let native_selection = !needs_guid_order && independent && small.flags & NATIVE != 0;
     let mut valid = small.flags & COMMUTATIVE != 0 && !retired;
     let mut born = false;
@@ -220,24 +208,7 @@ pub(super) fn prepare(
                 return Err("selected namespace owner is stale".into());
             }
         } else {
-            let new_cgu = state.objects[*oi].digest == [0; 16] && object.name.ends_with(".rcgu.o");
-            let new_member =
-                archive(&object.name, state).is_some() && state.objects[*oi].digest == digest;
-            if (*oi as u64) < small.ceiling
-                || !(new_cgu || new_member)
-                || needs_guid_order
-                || state
-                    .roots
-                    .as_ref()
-                    .unwrap()
-                    .selection_order
-                    .as_ref()
-                    .unwrap()
-                    .owners
-                    .is_some()
-            {
-                return Err("selected namespace owner is absent".into());
-            }
+            admit_owner(state, *oi, object, digest, small.ceiling, needs_guid_order)?;
             born = true;
             valid = false;
         }

@@ -60,7 +60,7 @@ fn native_file_tokens_survive_exact_exclusion_and_gnu_file_sort_parsing() {
         false,
     )
     .unwrap();
-    let Command::Output(output) = &script.sections.unwrap().commands[0] else {
+    let Command::Output(output) = &script.sections.as_ref().unwrap().commands()[0] else {
         panic!()
     };
     let SecCommand::Input(input) = &output.body[0] else {
@@ -79,7 +79,7 @@ fn lld_contiguous_patterns_share_order_and_exclusion_scope() {
             lld,
         )
         .unwrap();
-        let Command::Output(mut output) = script.sections.unwrap().commands.remove(0) else {
+        let Command::Output(mut output) = script.sections.unwrap().into_commands().remove(0) else {
             panic!()
         };
         let SecCommand::Input(input) = output.body.remove(0) else {

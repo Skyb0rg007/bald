@@ -116,32 +116,32 @@ pub fn order_against_script(
 /// expressions and DEFINED must still observe them before overwriting them.
 fn prepend_assignments(sections: &mut Sections, preceding: Vec<Assign>) {
     let count = preceding.len();
-    let mut commands: Vec<_> = preceding.into_iter().map(Command::Assign).collect();
-    commands.append(&mut sections.commands);
-    sections.replace_commands(commands);
     for insert in &mut sections.inserts {
         insert.end += count;
     }
-    // Keep assignment identities unique and in the new document order,
-    // including assignments within output-section bodies.
-    let mut next = 0;
-    let mut renumber = |assign: &mut Assign| {
-        assign.id = AssignId::from_u32(next);
-        next += 1;
-    };
-    for command in &mut sections.commands {
-        match command {
-            Command::Assign(assign) => renumber(assign),
-            Command::Output(output) => {
-                for command in &mut output.body {
-                    if let SecCommand::Assign(assign) = command {
-                        renumber(assign);
+    sections.edit_commands(|commands| {
+        commands.splice(0..0, preceding.into_iter().map(Command::Assign));
+        // Keep assignment identities unique and in the new document order,
+        // including assignments within output-section bodies.
+        let mut next = 0;
+        let mut renumber = |assign: &mut Assign| {
+            assign.id = AssignId::from_u32(next);
+            next += 1;
+        };
+        for command in commands {
+            match command {
+                Command::Assign(assign) => renumber(assign),
+                Command::Output(output) => {
+                    for command in &mut output.body {
+                        if let SecCommand::Assign(assign) = command {
+                            renumber(assign);
+                        }
                     }
                 }
+                Command::Discard(_) | Command::Assert(..) => {}
             }
-            Command::Discard(_) | Command::Assert(..) => {}
         }
-    }
+    });
 }
 
 /// Remove the `removed` indices of `items`, returning each old index's new one.
@@ -182,30 +182,36 @@ pub fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>)
         };
         Sections::from_parsed(Vec::new(), Vec::new(), vec![insert], vec![], vec![], vec![])
     });
-    let ids = sections.commands.iter().flat_map(|command| match command {
-        Command::Assign(assign) => vec![assign.id.get()],
-        Command::Output(output) => (output.body.iter())
-            .filter_map(|command| match command {
-                SecCommand::Assign(assign) => Some(assign.id.get()),
-                _ => None,
-            })
-            .collect(),
-        Command::Discard(_) | Command::Assert(..) => vec![],
-    });
+    let ids = sections
+        .commands()
+        .iter()
+        .flat_map(|command| match command {
+            Command::Assign(assign) => vec![assign.id.get()],
+            Command::Output(output) => (output.body.iter())
+                .filter_map(|command| match command {
+                    SecCommand::Assign(assign) => Some(assign.id.get()),
+                    _ => None,
+                })
+                .collect(),
+            Command::Discard(_) | Command::Assert(..) => vec![],
+        });
     let first = ids.max().map_or(0, |id| id + 1);
-    let len = sections.commands.len();
-    for (id, assign) in (first..).zip(assigns) {
-        sections.commands.push(Command::Assign(Assign {
-            id: AssignId::from_u32(id),
-            ..assign
-        }));
-    }
+    let len = sections.commands().len();
+    sections.edit_commands(|commands| {
+        for (id, assign) in (first..).zip(assigns) {
+            commands.push(Command::Assign(Assign {
+                id: AssignId::from_u32(id),
+                ..assign
+            }));
+        }
+    });
+    let new_len = sections.commands().len();
     if let [insert] = sections.inserts.as_mut_slice()
         && insert.section.is_empty()
         && insert.end == len
         && len > 0
     {
-        insert.end = sections.commands.len();
+        insert.end = new_len;
     }
     synthetic
 }
@@ -241,7 +247,7 @@ mod tests {
     use bald_script_sections::Command;
 
     fn values(sections: &bald_script_sections::Sections) -> Vec<(&[u8], &Expr)> {
-        (sections.commands.iter())
+        (sections.commands().iter())
             .filter_map(|command| match command {
                 Command::Assign(assign) => Some((assign.name.as_bytes(), &assign.expr)),
                 _ => None,
@@ -282,7 +288,7 @@ mod tests {
             ]
         );
         // The appended assignment joins the script's anchorless INSERT.
-        assert_eq!(sections.inserts[0].end, sections.commands.len());
+        assert_eq!(sections.inserts[0].end, sections.commands().len());
     }
 
     #[test]

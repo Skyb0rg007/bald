@@ -27,24 +27,28 @@ fn main() {
         })
         .collect();
     let mut script = Sections::default();
-    script.commands.push(Command::Assign(Assign {
-        id: AssignId::from_u32(0),
-        name: "root".into(),
-        expr: Expr::Num(42),
-        overlay_boundary: false,
-        provide: false,
-        hidden: false,
-    }));
+    script.edit_commands(|commands| {
+        commands.push(Command::Assign(Assign {
+            id: AssignId::from_u32(0),
+            name: "root".into(),
+            expr: Expr::Num(42),
+            overlay_boundary: false,
+            provide: false,
+            hidden: false,
+        }))
+    });
     if shape == "unused" {
-        script
-            .commands
-            .push(Command::Assert(Expr::Sym("external".into()), "".into()));
+        script.edit_commands(|commands| {
+            commands.push(Command::Assert(Expr::Sym("external".into()), "".into()))
+        });
     } else if shape != "unread" {
         for i in 0..count {
-            script.commands.push(Command::Assert(
-                Expr::Sym(format!("a{i}").into()),
-                "".into(),
-            ));
+            script.edit_commands(|commands| {
+                commands.push(Command::Assert(
+                    Expr::Sym(format!("a{i}").into()),
+                    "".into(),
+                ))
+            });
         }
     }
     let mut elapsed = Duration::ZERO;

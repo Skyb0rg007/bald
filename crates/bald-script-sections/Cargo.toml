@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-sort-kind = { path = "../bald-script-sort-kind" }
 bald-script-aliases = { path = "../bald-script-aliases" }
 bald-script-assignments = { path = "../bald-script-assignments" }
 bald-script-linker-made = { path = "../bald-script-linker-made" }
@@ -19,7 +20,6 @@ bald-id = { path = "../bald-id" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-decls = { path = "../bald-script-decls" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-rustc-hash.workspace = true
 
 [lints]
 workspace = true

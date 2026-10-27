@@ -594,7 +594,7 @@ pub fn bind_linker_file(
                 spec.matches(file, name, flags) != spec.matches("".into(), name, flags)
             })
     };
-    if script.commands.iter().any(|command| match command {
+    if script.commands().iter().any(|command| match command {
         bald_script_sections::Command::Discard(specs) => specs.iter().any(differs),
         bald_script_sections::Command::Output(output) => output.body.iter().any(
             |item| matches!(item, bald_script_sections::SecCommand::Input(spec) if differs(spec)),

@@ -43,7 +43,7 @@ pub fn script_symbols(
         .collect();
     let mut assigned: Vec<(&[u8], &Expr)> = Vec::new();
     let mut last: FxHashMap<&[u8], usize> = FxHashMap::default();
-    for assign in script.commands.iter().flat_map(|command| {
+    for assign in script.commands().iter().flat_map(|command| {
         let (top, body): (Option<_>, &[SecCommand]) = match command {
             Command::Assign(a) => (Some(a), &[]),
             Command::Output(o) if !ld_lld => (None, &o.body),

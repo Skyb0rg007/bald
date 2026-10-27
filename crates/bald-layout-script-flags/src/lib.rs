@@ -76,18 +76,26 @@ pub fn clear_contents(plan: &ScriptSecPlan, replayed: &mut ReplayOut) {
 
 /// Avoid per-input script queries when no NOLOAD description exists.
 pub fn has_noload(script: &Sections) -> bool {
-    script.commands.iter().enumerate().any(|(index, command)| {
-        !script.dropped(index) && matches!(command, Command::Output(o) if o.noload)
-    })
+    script
+        .commands()
+        .iter()
+        .enumerate()
+        .any(|(index, command)| {
+            !script.dropped(index) && matches!(command, Command::Output(o) if o.noload)
+        })
 }
 
 /// Can [`input_relocations_discarded`] hold for any input? Only NOLOAD
 /// descriptions and `/DISCARD/` suppress relocations.
 pub fn may_discard_relocations(script: &Sections) -> bool {
     has_noload(script)
-        || script.commands.iter().enumerate().any(|(index, command)| {
-            !script.dropped(index) && matches!(command, Command::Discard(_))
-        })
+        || script
+            .commands()
+            .iter()
+            .enumerate()
+            .any(|(index, command)| {
+                !script.dropped(index) && matches!(command, Command::Discard(_))
+            })
 }
 
 /// Does the script suppress the relocations in this input section?
@@ -98,7 +106,7 @@ pub fn input_relocations_discarded(
     flags: u64,
 ) -> bool {
     match script.place(file, name, flags) {
-        Some(Place::Into { rank, .. }) => script.commands.iter().enumerate().any(|(index, command)| {
+        Some(Place::Into { rank, .. }) => script.commands().iter().enumerate().any(|(index, command)| {
             matches!(command, Command::Output(output) if !script.dropped(index) && output.noload && output.body.iter().any(|item| matches!(item, SecCommand::Input(spec) if spec.rank == rank)))
         }),
         Some(Place::Discard) => true,
@@ -186,7 +194,7 @@ pub fn name_flags(name: &[u8], lld: bool, x86_64: bool) -> u64 {
 #[cold]
 pub fn addressed_outputs(script: &Sections) -> Vec<&[u8]> {
     let mut names = Vec::new();
-    for command in &script.commands {
+    for command in script.commands().iter() {
         match command {
             Command::Assign(assignment) => assignment.expr.section_address_refs(&mut names),
             Command::Assert(expr, _) => expr.section_address_refs(&mut names),
@@ -214,32 +222,6 @@ pub fn addressed_outputs(script: &Sections) -> Vec<&[u8]> {
         }
     }
     names
-}
-
-/// Inputless overwrite descriptions inherit allocation and writability from
-/// the preceding description with input, as LLD does before orphan sorting.
-pub fn overwrite_flags(
-    script: &Sections,
-    outsecs: &[OutputSection],
-    command: usize,
-    fed: impl Fn(usize) -> bool,
-) -> u64 {
-    outsecs
-        .iter()
-        .enumerate()
-        .filter_map(|(oi, output)| {
-            let ci = output.script_index()?;
-            (ci < command
-                && matches!(script.commands.get(ci), Some(Command::Output(_)))
-                && (fed(oi) || output.backend_metadata != 0 || output.inputs & 2 != 0))
-                .then_some((
-                    ci,
-                    std::cmp::Reverse(oi),
-                    output.flags & (SHF_ALLOC | SHF_WRITE),
-                ))
-        })
-        .max_by_key(|&(ci, oi, _)| (ci, oi))
-        .map_or(SHF_ALLOC, |(_, _, flags)| flags)
 }
 
 #[cfg(test)]

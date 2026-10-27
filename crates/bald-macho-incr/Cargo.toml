@@ -18,15 +18,11 @@ bald-macho-incr-objc = { path = "../bald-macho-incr-objc" }
 bald-macho-incr-body = { path = "../bald-macho-incr-body" }
 bald-relink-reason = { path = "../bald-relink-reason" }
 bald-macho-incr-imports = { path = "../bald-macho-incr-imports" }
-bald-input-name = { path = "../bald-input-name" }
 bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
 bald-macho-incr-exports = { path = "../bald-macho-incr-exports" }
 bald-macho-incr-next = { path = "../bald-macho-incr-next" }
 bald-macho-incr-slots = { path = "../bald-macho-incr-slots" }
 bald-output-retain = { path = "../bald-output-retain" }
-rayon.workspace = true
-bald-input-archive = { path = "../bald-input-archive" }
-bald-macho-input = { path = "../bald-macho-input" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-macho-types = { path = "../bald-macho-types" }
 memmap2.workspace = true

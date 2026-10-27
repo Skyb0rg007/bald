@@ -24,7 +24,7 @@ fn lld_restores_nonalloc_dot_without_restoring_the_current_output_owner() {
             .into_iter()
             .map(|(name, size, flags)| {
                 let command = script
-                    .commands
+                    .commands()
                     .iter()
                     .position(|c| matches!(c, Command::Output(o) if o.name.as_bytes() == name))
                     .unwrap();

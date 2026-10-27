@@ -12,7 +12,7 @@ pub mod side;
 
 use std::path::{Path, PathBuf};
 
-const HAS_CLONE_BACKEND: bool = cfg!(any(target_vendor = "apple", windows));
+const HAS_CLONE_BACKEND: bool = cfg!(any(target_vendor = "apple", windows, target_os = "linux"));
 
 /// Where the copy of the output a cache describes is kept.
 pub fn path_beside(cache: &Path) -> PathBuf {
@@ -44,9 +44,41 @@ fn clone(from: &Path, to: &Path) -> bool {
     std::fs::hard_link(from, to).is_ok()
 }
 
-#[cfg(not(any(target_vendor = "apple", windows)))]
+/// An independent copy (`copy_file_range`, a reflink where the file system
+/// shares extents) keeping the source's modification time, as `clonefile`
+/// does: the kept copy's own stamp then guards it like any other.
+#[cfg(target_os = "linux")]
+fn clone(from: &Path, to: &Path) -> bool {
+    let copied = std::fs::metadata(from)
+        .and_then(|metadata| metadata.modified())
+        .and_then(|mtime| {
+            std::fs::copy(from, to)?;
+            std::fs::File::options()
+                .write(true)
+                .open(to)?
+                .set_modified(mtime)
+        });
+    if copied.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    copied.is_ok()
+}
+
+#[cfg(not(any(target_vendor = "apple", windows, target_os = "linux")))]
 fn clone(_from: &Path, _to: &Path) -> bool {
     false
+}
+
+/// Whether a link's direct inputs are rustc's: its per-link temporary
+/// directory or codegen-unit objects. rustc deletes its output before every
+/// link, so only these links need a kept copy to relink from.
+pub fn driven_by_rustc<'a>(mut inputs: impl Iterator<Item = &'a str>) -> bool {
+    inputs.any(|path| {
+        matches!(
+            bald_input_name::stable_input_name(path),
+            std::borrow::Cow::Owned(_)
+        )
+    })
 }
 
 /// The kept copy's stamp: its size, mtime, inode, device and ctime as
@@ -82,6 +114,16 @@ fn stamp_path(kept: &Path) -> PathBuf {
 
 /// Copy `output` to `kept` and record the copy's stamp beside it.
 fn keep(output: &Path, kept: &Path) {
+    // A null link leaves the output, or the copy restored from `kept`, as
+    // it was; only Windows' hard link is free to remake.
+    let identity =
+        |path: &Path| bald_input_cache_io::stat_path(path).map(|(_, id)| (id.size, id.mtime_ns));
+    if !cfg!(windows)
+        && intact(kept)
+        && identity(kept).is_some_and(|id| identity(output) == Some(id))
+    {
+        return;
+    }
     let stamp_at = stamp_path(kept);
     let _ = std::fs::remove_file(&stamp_at);
     let _ = std::fs::remove_file(kept);

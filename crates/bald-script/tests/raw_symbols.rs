@@ -50,7 +50,7 @@ fn raw_assignment_and_expression_names_retain_exact_bytes() {
                 let script = bald_script::parse_linking_bytes_for(&text, None, false, lld).unwrap();
                 let sections = script.sections.unwrap();
                 let assignments: Vec<_> = sections
-                    .commands
+                    .commands()
                     .iter()
                     .flat_map(|command| match command {
                         Command::Assign(a) => vec![a],
@@ -111,7 +111,7 @@ fn next_raw_assignment_is_not_decoded_by_section_trailer_lookahead() {
             text.extend(b"\"made_\xff\" = 17; chosen = \"made_\xff\"; }");
             let script = bald_script::parse_linking_bytes_for(&text, None, false, lld).unwrap();
             let sections = script.sections.unwrap();
-            let Command::Assign(assignment) = &sections.commands[1] else {
+            let Command::Assign(assignment) = &sections.commands()[1] else {
                 panic!("missing assignment");
             };
             assert_eq!(assignment.name.as_bytes(), b"made_\xff");

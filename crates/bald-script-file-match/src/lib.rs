@@ -142,10 +142,6 @@ impl FilePattern {
             _ => {}
         }
     }
-    /// Select the named file by the path its search opened it by.
-    pub fn rename_named_file(&mut self, path: &str) {
-        self.rename_named_file_bytes(&bald_input_file_name::decode(path));
-    }
 
     pub fn scopes(&self) -> Option<&ScopedExclusions> {
         match self {

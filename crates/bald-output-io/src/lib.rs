@@ -37,8 +37,13 @@ struct TransactionState {
     status: TransactionStatus,
     touched: Vec<TrackedOutput>,
     displaced: Vec<DisplacedOutput>,
-    after_publish: Vec<Box<dyn FnOnce() + Send>>,
+    after_publish: Vec<(Effect, Effect)>,
+    /// Retractions of the deferred records a publish ran; a rollback runs
+    /// them, and commit, the terminal success, discards them.
+    published: Vec<Effect>,
 }
+
+type Effect = Box<dyn FnOnce() + Send>;
 
 impl TransactionState {
     fn require_open(&self) -> Result<()> {
@@ -201,19 +206,41 @@ impl OutputTransaction {
         }
         let after_publish = std::mem::take(after_publish);
         drop(state);
-        for record in after_publish {
-            record();
+        if after_publish.is_empty() {
+            return Ok(());
         }
+        let mut retractions = Vec::with_capacity(after_publish.len());
+        for (record, retract) in after_publish {
+            record();
+            retractions.push(retract);
+        }
+        let mut state = self.state();
+        if state.status == TransactionStatus::RolledBack {
+            // A concurrent rollback already ran: withdraw these records too.
+            drop(state);
+            retractions.into_iter().rev().for_each(|retract| retract());
+            return Err(bald_error::internal("output transaction has ended"));
+        }
+        state.published.extend(retractions);
         Ok(())
     }
     /// Run `record` once every output is in place at its path, after the
     /// next successful `publish`: what it reads (a ctime the rename moves)
-    /// is then what a later link will see. Rollback drops the callback;
-    /// registering or publishing after commit/rollback returns an error.
-    pub fn after_publish(&self, record: impl FnOnce() + Send + 'static) -> Result<()> {
+    /// is then what a later link will see. Publication precedes the
+    /// invocation's success, so a rollback after `record` ran runs `retract`
+    /// (newest first, before outputs are restored) to withdraw what `record`
+    /// wrote; a rollback before it drops both. Commit discards `retract`.
+    /// Registering or publishing after commit/rollback returns an error.
+    pub fn after_publish(
+        &self,
+        record: impl FnOnce() + Send + 'static,
+        retract: impl FnOnce() + Send + 'static,
+    ) -> Result<()> {
         let mut state = self.state();
         state.require_open()?;
-        state.after_publish.push(Box::new(record));
+        state
+            .after_publish
+            .push((Box::new(record), Box::new(retract)));
         Ok(())
     }
     /// Publish every tracked output and make it durable from the
@@ -222,16 +249,17 @@ impl OutputTransaction {
     pub fn commit(&self) -> Result<()> {
         self.publish()?;
         let mut state = self.state();
-        debug_assert_eq!(state.status, TransactionStatus::Open);
+        state.require_open()?;
         state.status = TransactionStatus::Committed;
         state.touched.clear();
+        state.published.clear();
         Ok(())
     }
     /// Remove outputs this link touched and restore any predecessor which was
     /// renamed aside. Identity checks prevent deleting an unrelated file that
     /// replaced the output path concurrently.
     pub fn rollback(&self) -> Result<()> {
-        let (touched, displaced) = {
+        let (touched, displaced, published) = {
             let mut state = self.state();
             match state.status {
                 TransactionStatus::RolledBack => return Ok(()),
@@ -247,8 +275,13 @@ impl OutputTransaction {
             (
                 std::mem::take(&mut state.touched),
                 std::mem::take(&mut state.displaced),
+                std::mem::take(&mut state.published),
             )
         };
+        // Withdraw records of the abandoned generation before its files go.
+        for retract in published.into_iter().rev() {
+            retract();
+        }
 
         let mut failures = Vec::new();
         for output in touched.into_iter().rev() {
@@ -406,8 +439,8 @@ fn write_file_mode(
     let (mut file, _) = open_output_mode(path, transaction, mode, reuse)?;
     #[cfg(windows)]
     if bytes.len() >= 64 * 1024 * 1024
-        && windows_image_mapping_supported()
-        && windows_local_mapping(transaction, path, &file)
+        && bald_output_windows_map::image_mapping_supported()
+        && bald_output_windows_map::local_mapping(&transaction.resolve(path), &file)
     {
         use rayon::prelude::*;
         file.set_len(bytes.len() as u64)?;
@@ -621,7 +654,9 @@ pub fn write_pdb_artifact(
 ) -> Result<()> {
     let mut file = create_artifact(path, transaction)?;
     #[cfg(windows)]
-    if size >= 4 * 1024 * 1024 && windows_local_mapping(transaction, path, &file) {
+    if size >= 4 * 1024 * 1024
+        && bald_output_windows_map::local_mapping(&transaction.resolve(path), &file)
+    {
         file.set_len(size as u64)?;
         // SAFETY: a fresh, zero-filled transaction-owned file, with its exact
         // length fixed before mapping and no concurrent file writers.
@@ -634,72 +669,6 @@ pub fn write_pdb_artifact(
     populate(&mut bytes)?;
     file.write_all(&bytes)
         .with_context(|| format!("cannot write PDB {}", path.display()))
-}
-
-// Windows before 10.0.17763 needs an executable-specific flush workaround
-// after unmapping (see LLVM Windows/Path.inc). Retain WriteFile on those hosts
-// and on version-query failure. RtlGetVersion avoids application-manifest lies.
-#[cfg(windows)]
-fn windows_image_mapping_supported() -> bool {
-    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SUPPORTED.get_or_init(|| {
-        use windows_sys::{
-            Wdk::System::SystemServices::RtlGetVersion,
-            Win32::System::SystemInformation::OSVERSIONINFOW,
-        };
-        let mut version = OSVERSIONINFOW {
-            dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: the writable version structure has the required size field.
-        (unsafe { RtlGetVersion(&mut version) == 0 })
-            && (
-                version.dwMajorVersion,
-                version.dwMinorVersion,
-                version.dwBuildNumber,
-            ) >= (10, 0, 17763)
-    })
-}
-
-/// Restrict mapped outputs to local NTFS/ReFS volumes. Keep WriteFile for network/shared-folder
-/// drivers, where mapping/rename coherence can differ. Executable mappings additionally require the
-/// fixed Windows kernel version. LLVM documents the older Windows executable-only flush workaround
-/// here: https://github.com/llvm/llvm-project/blob/main/llvm/lib/Support/Windows/Path.inc
-#[cfg(windows)]
-fn windows_local_mapping(
-    transaction: &OutputTransaction,
-    path: &Path,
-    file: &std::fs::File,
-) -> bool {
-    use std::os::windows::{ffi::OsStrExt, io::AsRawHandle};
-    use windows_sys::Win32::Storage::FileSystem::{
-        GetDriveTypeW, GetVolumeInformationByHandleW, GetVolumePathNameW,
-    };
-    // The output is at its working file until published.
-    let Ok(path) = std::fs::canonicalize(transaction.resolve(path)) else {
-        return false;
-    };
-    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut volume = vec![0u16; 32768];
-    let mut filesystem = [0u16; 32];
-    // SAFETY: all output buffers have the stated capacity, the path is NUL
-    // terminated, and the borrowed file handle stays open throughout the calls.
-    unsafe {
-        if GetVolumePathNameW(path.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) == 0
-            || GetDriveTypeW(volume.as_ptr()) != 3 // DRIVE_FIXED
-            || GetVolumeInformationByHandleW(file.as_raw_handle() as _, std::ptr::null_mut(), 0,
-                std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(),
-                filesystem.as_mut_ptr(), filesystem.len() as u32) == 0
-        {
-            return false;
-        }
-    }
-    let end = filesystem
-        .iter()
-        .position(|&c| c == 0)
-        .unwrap_or(filesystem.len());
-    let filesystem = String::from_utf16_lossy(&filesystem[..end]);
-    filesystem.eq_ignore_ascii_case("NTFS") || filesystem.eq_ignore_ascii_case("ReFS")
 }
 
 fn path_key(path: &Path) -> Result<PathBuf> {
@@ -917,80 +886,4 @@ fn open_staged(
     drop(change);
     transaction.track(path, Some(working), &file)?;
     Ok(Some((file, false)))
-}
-
-#[cfg(all(test, windows))]
-mod windows_artifact_tests {
-    use super::*;
-
-    #[test]
-    fn mapped_artifacts_are_readable_and_rollback_preserves_hardlink_peer() {
-        let nonce = std::time::SystemTime::UNIX_EPOCH
-            .elapsed()
-            .unwrap()
-            .as_nanos();
-        let directory =
-            std::env::temp_dir().join(format!("bald-pdb-map-{}-{nonce}", std::process::id()));
-        std::fs::create_dir(&directory).unwrap();
-        let peer = directory.join("peer.pdb");
-        let output = directory.join("output.pdb");
-        std::fs::write(&peer, b"previous pdb").unwrap();
-        std::fs::hard_link(&peer, &output).unwrap();
-        let mut bytes = vec![0u8; 64 * 1024 * 1024 + 117];
-        for (i, byte) in bytes.iter_mut().enumerate() {
-            *byte = (i as u8).wrapping_mul(37);
-        }
-        let magic = b"Microsoft C/C++ MSF 7.00";
-        bytes[..magic.len()].copy_from_slice(magic);
-        let transaction = OutputTransaction::default();
-        assert!(
-            windows_local_mapping(
-                &transaction,
-                &output,
-                &std::fs::File::open(&output).unwrap()
-            ),
-            "mapping regression requires local NTFS/ReFS temporary storage"
-        );
-        write_pdb_artifact(&output, bytes.len(), &transaction, &mut |out| {
-            out.copy_from_slice(&bytes);
-            Ok(())
-        })
-        .unwrap();
-        transaction.publish().unwrap();
-        assert_eq!(std::fs::read(&output).unwrap(), bytes);
-        assert_eq!(std::fs::read(&peer).unwrap(), b"previous pdb");
-        transaction.rollback().unwrap();
-        assert_eq!(std::fs::read(&output).unwrap(), b"previous pdb");
-        let transaction = OutputTransaction::default();
-        write_file(&output, &bytes, &transaction, OutputMode::Regular).unwrap();
-        transaction.publish().unwrap();
-        assert_eq!(std::fs::read(&output).unwrap(), bytes);
-        assert_eq!(std::fs::read(&peer).unwrap(), b"previous pdb");
-        transaction.rollback().unwrap();
-        assert_eq!(std::fs::read(&output).unwrap(), b"previous pdb");
-        let transaction = OutputTransaction::default();
-        assert!(
-            write_pdb_artifact(&output, bytes.len(), &transaction, &mut |out| {
-                out[..magic.len()].copy_from_slice(magic);
-                anyhow::bail!("injected population failure")
-            })
-            .is_err()
-        );
-        transaction.rollback().unwrap();
-        assert_eq!(std::fs::read(&output).unwrap(), b"previous pdb");
-        assert_eq!(std::fs::read(&peer).unwrap(), b"previous pdb");
-        // Reusing a single-link output must replace every byte and truncate
-        // stale tails, including when both versions take the mapped path.
-        std::fs::remove_file(&output).unwrap();
-        let transaction = OutputTransaction::default();
-        write_file(&output, &bytes, &transaction, OutputMode::Regular).unwrap();
-        transaction.commit().unwrap();
-        bytes.truncate(bytes.len() - 113);
-        bytes.fill(0xa7);
-        let transaction = OutputTransaction::default();
-        write_file(&output, &bytes, &transaction, OutputMode::Regular).unwrap();
-        transaction.commit().unwrap();
-        assert_eq!(std::fs::read(&output).unwrap(), bytes);
-        std::fs::remove_dir_all(directory).unwrap();
-    }
 }

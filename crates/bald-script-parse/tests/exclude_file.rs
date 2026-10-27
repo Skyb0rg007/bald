@@ -49,7 +49,7 @@ fn scoped_exclusions_stay_listed() {
     let script = "SECTIONS { .x : { *(.a EXCLUDE_FILE(*aa.o) .b) } }";
     let sections = parse(script).unwrap().sections.unwrap();
     assert!(sections.file_sensitive());
-    let bald_script_sections::Command::Output(output) = &sections.commands[0] else {
+    let bald_script_sections::Command::Output(output) = &sections.commands()[0] else {
         panic!("no output section");
     };
     let bald_script_sections::SecCommand::Input(spec) = &output.body[0] else {

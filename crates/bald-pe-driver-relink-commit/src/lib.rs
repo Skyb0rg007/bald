@@ -8,9 +8,13 @@ use bald_pe_relink_artifact::{Proof, Update};
 use std::path::{Path, PathBuf};
 pub const PDB_KEPT: &str = ".pdb-output";
 /// Keep the image and PDB beside the cache, so a relink can patch them after
-/// rustc deletes them. Run once the outputs are in place.
+/// rustc deletes them. Run once the outputs are in place. Only Windows keeps
+/// the image: the side-output proof needs its file identity, which only a
+/// hard link preserves, so a restored copy would still link in full.
 pub fn retain_outputs(output: &Path, pdb: Option<&Path>, cache: &Path) {
-    bald_output_retain::retain(output, cache);
+    if cfg!(windows) {
+        bald_output_retain::retain(output, cache);
+    }
     if let Some(pdb) = pdb {
         bald_output_retain::retain_side(pdb, cache, PDB_KEPT);
     }

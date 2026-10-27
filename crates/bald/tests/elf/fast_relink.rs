@@ -774,6 +774,47 @@ fn fast_relink_patches_sections_with_neighbouring_relocations() {
 }
 
 #[test]
+fn rustc_shaped_relinks_restore_the_deleted_output() {
+    if !x86_64_host() {
+        return;
+    }
+    // rustc puts `symbols.o` and an empty `raw-dylibs` search directory in a
+    // fresh `rustcXXXXXX` directory, and deletes the output, before each link.
+    let mut t = TestDir::new();
+    t.compile("a.s", FAST_A_ASM, &[]);
+    t.compile("start.s", FAST_START_ASM, &[]);
+    let symbols = t.obj("symbols.s", "", &[]);
+    let link = |t: &mut TestDir, temp: &str| {
+        let dir = t.path(temp);
+        std::fs::create_dir_all(dir.join("raw-dylibs")).unwrap();
+        let moved = dir.join("symbols.o");
+        std::fs::copy(&symbols, &moved).unwrap();
+        t.objects.retain(|o| !o.ends_with("symbols.o"));
+        t.objects.push(moved);
+        let search = format!("-L{}", dir.join("raw-dylibs").display());
+        let _ = std::fs::remove_file(t.path("out"));
+        let out = t.link(&["--no-fork", "--incremental", "--stats", &search]);
+        std::fs::remove_dir_all(dir).unwrap();
+        out
+    };
+    let (_, out) = link(&mut t, "rustcAAAAAA");
+    assert_verdict(&out, "full");
+    let (exe, out) = link(&mut t, "rustcBBBBBB");
+    assert_verdict(&out, "null");
+    assert_eq!(run(&exe).status.code(), Some(0x2a));
+
+    t.obj("a.s", &FAST_A_ASM.replace("$0x2a", "$0x4d"), &[]);
+    let (exe, out) = link(&mut t, "rustcCCCCCC");
+    assert_verdict(&out, "patch");
+    assert_eq!(run(&exe).status.code(), Some(0x4d));
+    let image = std::fs::read(&exe).unwrap();
+    t.objects.retain(|o| !o.ends_with("symbols.o"));
+    t.objects.push(symbols);
+    let args = ["--no-fork", "--incremental"];
+    assert_eq!(image, link_image(&t, "scratch", &args, UNCACHED));
+}
+
+#[test]
 fn fast_relink_follows_positional_input_renames() {
     if !x86_64_host() {
         return;

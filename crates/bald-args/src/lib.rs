@@ -1,23 +1,23 @@
 //! Command-line argument parsing.
 //! Accept implemented GNU ld options and invariants; reject unsupported behavior.
 use anyhow::{Context, Result, bail};
-use bald_args_pe_options::slash;
-use bald_error::{ErrorKind, ResultExt as _};
-use std::ops::ControlFlow;
-use std::path::PathBuf;
 use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{
     Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, Magic,
     OptimizationArgs, OrphanHandling, OutputKind, ScriptArgs, SectionOrder,
 };
-use bald_args_types::Args;
+use bald_args_pe_options::slash;
 use bald_args_spelling::{canonical_option, names_ld_lld};
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
     OptimizationState, ParseAction, ParseState, PrintRequest, ScriptState,
 };
+use bald_args_types::Args;
 use bald_args_values::{VERSION, expand_sysroot_path, print_text};
+use bald_error::{ErrorKind, ResultExt as _};
+use std::ops::ControlFlow;
+use std::path::PathBuf;
 /// A link to execute, or stdout requested by an informational option.
 pub type ParseOutcome<'arg> = ControlFlow<String, Args<'arg>>;
 pub fn parse<'arg, I: Iterator<Item = &'arg str>>(

@@ -1,10 +1,11 @@
 //! Per-pattern sorting policy for a script input description.
 use bald_input_origin::Source;
-use bald_script_sections::{Command, InputSpec, SecCommand, Sections, SortKind};
+use bald_script_sections::{Command, InputSpec, SecCommand, Sections};
+use bald_script_sort_kind::SortKind;
 
 pub fn specs(sections: &Sections) -> Vec<Option<&InputSpec>> {
     let mut specs = vec![None; sections.spec_count()];
-    for command in &sections.commands {
+    for command in sections.commands().iter() {
         match command {
             Command::Output(output) => {
                 for item in &output.body {

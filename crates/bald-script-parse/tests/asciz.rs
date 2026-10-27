@@ -10,7 +10,7 @@ fn bytes(text: &str, lld: bool) -> Vec<u8> {
 fn raw_bytes(source: &[u8], lld: bool) -> Vec<u8> {
     let script = parse_linking_bytes_for(source, None, false, lld).unwrap();
     let sections = script.sections.unwrap();
-    let Command::Output(output) = &sections.commands[0] else {
+    let Command::Output(output) = &sections.commands()[0] else {
         panic!()
     };
     output

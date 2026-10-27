@@ -1,4 +1,5 @@
-use bald_script_sections::{Command, InputSpecId, SecCommand, SortKind};
+use bald_script_sections::{Command, InputSpecId, SecCommand};
+use bald_script_sort_kind::SortKind;
 
 /// `--sort-section` sorts an unsorted description, but not one whose
 /// section patterns sit inside an explicit `SORT_NONE`; one that only
@@ -29,7 +30,7 @@ fn mixed_sort_none_patterns_stay_unsorted_in_both_frontends() {
         .unwrap();
         sections.lld = lld;
         bald_script_sort_section::apply(&mut sections, true);
-        let Command::Output(output) = &sections.commands[0] else {
+        let Command::Output(output) = &sections.commands()[0] else {
             panic!("output");
         };
         let SecCommand::Input(spec) = &output.body[0] else {

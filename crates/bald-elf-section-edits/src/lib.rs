@@ -35,7 +35,7 @@ pub fn discard_common(
     if !selected && !all {
         return Ok(());
     }
-    if selected && !script.commands.iter().any(|command| matches!(command, bald_script_sections::Command::Discard(specs) if specs.iter().any(|spec| spec.common))) {
+    if selected && !script.commands().iter().any(|command| matches!(command, bald_script_sections::Command::Discard(specs) if specs.iter().any(|spec| spec.common))) {
         return Ok(());
     }
     let mut need_owners = selected;
@@ -138,7 +138,7 @@ pub fn check_script_discarded_references(
     };
     let script = script.filter(|script| {
         script
-            .commands
+            .commands()
             .iter()
             .any(|command| matches!(command, bald_script_sections::Command::Discard(_)))
     });

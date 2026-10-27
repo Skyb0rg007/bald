@@ -160,7 +160,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             }
         }
     }
-    let patcher = bald_wasm_image_patch::Context {
+    let patcher = bald_wasm_patch::Patcher {
         call_imports: &call_imports,
         opts,
         objects,

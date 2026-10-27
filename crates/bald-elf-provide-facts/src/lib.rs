@@ -1,23 +1,11 @@
 //! Cold activation of GNU positional PROVIDEs by earlier selected inputs.
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
+use bald_input_script::provide::bound;
 use bald_input_script::{PositionalProvide, ProvidePhase};
 use bald_script_early::{DefaultPhase, Defined, FactKind};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-fn bound(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"_end"
-            | b"end"
-            | b"_edata"
-            | b"edata"
-            | b"__bss_start"
-            | b"_etext"
-            | b"etext"
-            | b"__etext"
-    )
-}
 pub fn record(
     storage: &bald_input_storage::LinkStorage,
     args: &LinkArgs<'_, '_>,
@@ -88,7 +76,7 @@ pub fn record(
     for provider in positions.iter().filter(|provider| {
         effective.contains(&provider.assignment) && provider.phase == ProvidePhase::AfterDefault
     }) {
-        let command = script.commands.iter().position(|command| match command {
+        let command = script.commands().iter().position(|command| match command {
             bald_script_sections::Command::Assign(assign) => assign.id == provider.assignment,
             bald_script_sections::Command::Output(output) => output.body.iter().any(|command| matches!(command, bald_script_sections::SecCommand::Assign(assign) if assign.id == provider.assignment)),
             _ => false,

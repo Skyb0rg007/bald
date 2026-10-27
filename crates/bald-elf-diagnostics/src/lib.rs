@@ -86,7 +86,7 @@ pub struct MapOptions<'a> {
     pub path: Option<&'a Path>,
     pub print: bool,
     /// GNU ld's opening section: archive members and their references.
-    pub archive_members: &'a str,
+    pub archive_members: &'a [u8],
 }
 
 #[derive(Clone, Copy)]
@@ -532,13 +532,17 @@ fn write_map(
     if options.path.is_none() && !options.print {
         return Ok(());
     }
-    let map = options.archive_members.to_string() + &render_map(files, resolution, layout);
+    let map = [
+        options.archive_members,
+        &render_map(files, resolution, layout),
+    ]
+    .concat();
     if let Some(path) = options.path {
-        bald_output_io::write_artifact(path, map.as_bytes(), output_transaction)
+        bald_output_io::write_artifact(path, &map, output_transaction)
             .with_context(|| format!("cannot write map file {}", path.display()))?;
     }
     if options.print {
-        print!("{map}");
+        std::io::Write::write_all(&mut std::io::stdout().lock(), &map)?;
     }
     Ok(())
 }

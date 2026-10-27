@@ -123,7 +123,7 @@ fn quoted_top_commands_remain_symbol_or_section_names() {
         )
         .unwrap();
         let sections = script.sections.unwrap();
-        let Command::Output(output) = &sections.commands[0] else {
+        let Command::Output(output) = &sections.commands()[0] else {
             panic!()
         };
         assert_eq!(output.name.as_bytes(), b"ENTRY");
@@ -195,7 +195,7 @@ fn quoted_body_keywords_remain_input_names_after_dispatch() {
             );
             let script = parse(&source, lld).unwrap();
             let sections = script.sections.unwrap();
-            let Command::Output(output) = &sections.commands[0] else {
+            let Command::Output(output) = &sections.commands()[0] else {
                 panic!()
             };
             assert_eq!(output.body.len(), 1, "{keyword}");
@@ -215,7 +215,7 @@ fn body_include_probe_preserves_quoted_assignments_and_real_includes() {
             "SECTIONS { .text : { \"INCLUDE\" = 3; INCLUDE /* quoted operand */ \"child.ld\" } }";
         let script = parse_linking_for(source, Some(&load), false, lld).unwrap();
         let sections = script.sections.unwrap();
-        let Command::Output(output) = &sections.commands[0] else {
+        let Command::Output(output) = &sections.commands()[0] else {
             panic!()
         };
         assert!(

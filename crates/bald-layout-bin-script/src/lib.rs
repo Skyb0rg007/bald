@@ -12,7 +12,8 @@ use bald_layout_script_types::{
     LinkerMade, OutSecs, ReplayOut, ScriptInputKey, ScriptItem, ScriptOrderGroup, ScriptSecPlan,
     SortedInputs, header_align,
 };
-use bald_script_sections::{FileSort, InputSpecId, Sections, SortKind};
+use bald_script_sections::{Command, InputSpecId, SecCommand, Sections};
+use bald_script_sort_kind::{FileSort, SortKind};
 use bald_script_sort_policy::tie;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -150,7 +151,6 @@ impl ScriptBuckets {
     }
 }
 fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
-    use bald_script_sections::{Command, SecCommand};
     let count = sc.spec_count();
     if count > u32::MAX as usize {
         return Err(bald_error::internal(format!(
@@ -173,7 +173,7 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
         }
         Ok(())
     };
-    for command in &sc.commands {
+    for command in sc.commands().iter() {
         match command {
             Command::Discard(specs) => {
                 for spec in specs {
@@ -211,7 +211,6 @@ pub fn apply_script_order(
     link_order_inputs: &[InputSectionId],
     (relocatable, lld, notes): (bool, bool, bald_layout_bin_names::SyntheticNotes),
 ) -> Result<Vec<ScriptSecPlan>> {
-    use bald_script_sections::{Command, SecCommand};
     let cenv = bald_script_expr::ConstEnv {
         lld,
         max_page_size: page_size,
@@ -415,7 +414,7 @@ pub fn apply_script_order(
         fed[input.out_sec.index()] = true;
     }
     let mut inherited_flags = SHF_ALLOC;
-    for (ci, cmd) in sc.commands.iter().enumerate() {
+    for (ci, cmd) in sc.commands().iter().enumerate() {
         let Command::Output(os) = cmd else {
             continue;
         };
@@ -963,8 +962,7 @@ pub fn apply_backend_inputs(
         }
     }
     if let Some(command) = outsecs[plan.out_sec.index()].script_command
-        && let bald_script_sections::Command::Output(description) =
-            &sc.commands[command.get() as usize - 1]
+        && let Command::Output(description) = &sc.commands()[command.get() as usize - 1]
     {
         bald_layout_script_flags::apply(
             &mut outsecs[plan.out_sec.index()],

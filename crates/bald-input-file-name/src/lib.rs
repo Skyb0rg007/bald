@@ -59,6 +59,44 @@ pub fn path(name: &str) -> Cow<'_, Path> {
     }
 }
 
+/// The retained spelling of an opened or probed path: UTF-8 borrows unchanged.
+pub fn of_path(path: &Path) -> Cow<'_, str> {
+    encode(path.as_os_str().as_encoded_bytes())
+}
+
+/// Whether a retained negative probe still holds. A native name this platform
+/// cannot reopen losslessly fails closed rather than probing a lossy alias.
+pub fn absent(name: &str) -> bool {
+    (cfg!(unix) || !name.starts_with('\0')) && !path(name).exists()
+}
+
+/// Diagnostic text with each embedded native name restored to the bytes
+/// GNU ld and LLD print. Text without NUL, every ordinary message, borrows.
+pub fn restore(text: &[u8]) -> Cow<'_, [u8]> {
+    if !text.contains(&0) {
+        return text.into();
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.iter().position(|&byte| byte == 0) {
+        out.extend_from_slice(&rest[..at]);
+        let hex = &rest[at + 1..];
+        let digits = hex
+            .iter()
+            .take_while(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            .count()
+            & !1;
+        if digits == 0 {
+            out.push(0);
+        }
+        let name = std::str::from_utf8(&rest[at..at + 1 + digits]).expect("ASCII hex");
+        out.extend_from_slice(&decode(name)[..digits / 2]);
+        rest = &hex[digits..];
+    }
+    out.extend_from_slice(rest);
+    out.into()
+}
+
 pub fn compare(a: &str, b: &str) -> std::cmp::Ordering {
     if a.starts_with('\0') || b.starts_with('\0') {
         decode(a).cmp(&decode(b))
@@ -82,5 +120,43 @@ mod tests {
             assert_eq!(decode(&encode(bytes)).as_ref(), bytes);
         }
         assert_ne!(encode(b"x\xff.o"), encode(b"x\xef\xbf\xbd.o"));
+    }
+
+    #[test]
+    fn diagnostics_restore_embedded_native_names_and_keep_decoys() {
+        let raw = encode(b"a\xff.o");
+        let text = format!("defined in {raw}\n>>> defined in a\u{fffd}.o\nlib.a({raw}):x");
+        assert_eq!(
+            &*super::restore(text.as_bytes()),
+            b"defined in a\xff.o\n>>> defined in a\xef\xbf\xbd.o\nlib.a(a\xff.o):x"
+        );
+        let plain = b"plain message";
+        assert!(matches!(
+            super::restore(plain),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        assert_eq!(&*super::restore(b"nul\0z"), b"nul\0z");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retained_probes_reopen_native_bytes_not_their_lossy_alias() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("bald-file-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join(std::ffi::OsStr::from_bytes(b"x\xff.o"));
+        let decoy = dir.join("x\u{fffd}.o");
+        let name = super::of_path(&raw).into_owned();
+        assert!(super::absent(&name));
+        std::fs::write(&decoy, []).unwrap();
+        assert!(super::absent(&name));
+        std::fs::write(&raw, []).unwrap();
+        assert!(!super::absent(&name));
+        assert!(!super::absent(&super::of_path(&decoy)));
+        assert!(matches!(
+            super::of_path(&decoy),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

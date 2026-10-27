@@ -11,20 +11,20 @@ edition.workspace = true
 bald-macho-sign-reuse = { path = "../bald-macho-sign-reuse" }
 bald-input-copy-hash = { path = "../bald-input-copy-hash" }
 bald-name-table = { path = "../bald-name-table" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-macho-read = { path = "../bald-macho-read" }
 bytemuck.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-fat = { path = "../bald-macho-fat" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 memchr.workspace = true
-bald-macho-names = { path = "../bald-macho-names" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-fat = { path = "../bald-macho-fat" }
+bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-test-support-codecs = { path = "../bald-test-support-codecs" }

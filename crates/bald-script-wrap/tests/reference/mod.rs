@@ -47,31 +47,33 @@ pub fn rename_implicit(script: &mut ImplicitScript, wrap: &[String]) {
 }
 
 fn rename_sections(wrapped: &FxHashSet<&str>, sections: &mut Sections) {
-    for command in &mut sections.commands {
-        match command {
-            Command::Assign(assign) => rename_expr(wrapped, &mut assign.expr),
-            Command::Assert(expr, _) => rename_expr(wrapped, expr),
-            Command::Output(output) => {
-                let heads = [
-                    &mut output.addr,
-                    &mut output.align,
-                    &mut output.subalign,
-                    &mut output.at,
-                ];
-                for expr in heads.into_iter().flatten() {
-                    rename_expr(wrapped, expr);
-                }
-                for command in &mut output.body {
-                    match command {
-                        SecCommand::Assign(assign) => rename_expr(wrapped, &mut assign.expr),
-                        SecCommand::Data(data) => rename_expr(wrapped, &mut data.expr),
-                        SecCommand::Input(_) | SecCommand::Fill(_) => {}
+    sections.edit_commands(|commands| {
+        for command in commands {
+            match command {
+                Command::Assign(assign) => rename_expr(wrapped, &mut assign.expr),
+                Command::Assert(expr, _) => rename_expr(wrapped, expr),
+                Command::Output(output) => {
+                    let heads = [
+                        &mut output.addr,
+                        &mut output.align,
+                        &mut output.subalign,
+                        &mut output.at,
+                    ];
+                    for expr in heads.into_iter().flatten() {
+                        rename_expr(wrapped, expr);
+                    }
+                    for command in &mut output.body {
+                        match command {
+                            SecCommand::Assign(assign) => rename_expr(wrapped, &mut assign.expr),
+                            SecCommand::Data(data) => rename_expr(wrapped, &mut data.expr),
+                            SecCommand::Input(_) | SecCommand::Fill(_) => {}
+                        }
                     }
                 }
+                Command::Discard(_) => {}
             }
-            Command::Discard(_) => {}
         }
-    }
+    });
 }
 
 /// `foo` becomes `__wrap_foo` and `__real_foo` becomes `foo`.

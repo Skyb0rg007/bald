@@ -85,7 +85,7 @@ fn discarded_sections_parse_single_load_clauses_and_reject_the_conflict() {
             assert_eq!(result.is_ok(), valid, "lld={lld}: {header} {trailer}");
             if let Ok(script) = result {
                 assert!(matches!(
-                    script.sections.unwrap().commands[0],
+                    script.sections.unwrap().commands()[0],
                     bald_script_sections::Command::Discard(_)
                 ));
             }

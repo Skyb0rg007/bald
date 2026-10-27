@@ -18,7 +18,7 @@ pub(super) fn value_refs<'a>(script: &'a Sections) -> Vec<&'a [u8]> {
         read(&region.origin);
         read(&region.length);
     }
-    for command in &script.commands {
+    for command in script.commands().iter() {
         match command {
             Command::Assign(assignment) => read(&assignment.expr),
             Command::Assert(expression, _) => read(expression),

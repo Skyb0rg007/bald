@@ -23,7 +23,7 @@ pub fn needs_check(expr: &Expr) -> bool {
 
 /// Ignore arithmetic whose divisors are already proven nonzero literals.
 pub fn script_needs_check(sections: &bald_script_sections::Sections) -> bool {
-    sections.commands.iter().any(|command| {
+    sections.commands().iter().any(|command| {
         match command {
         Command::Assign(assignment) => needs_check(&assignment.expr),
         Command::Output(output) => output.body.iter().any(|command| {
@@ -59,7 +59,7 @@ pub fn check(
 ) -> Result<(), bald_error::Diagnostic> {
     let assignments = || {
         sections
-            .commands
+            .commands()
             .iter()
             .flat_map(|command| {
                 let (top, body) = match command {

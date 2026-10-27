@@ -158,7 +158,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         match event {
             Event::Command(index) => {
-                let command = &script.commands[index];
+                let command = &script.commands()[index];
                 if script.insert_trailing().start == index {
                     self.dot = 0;
                 }
@@ -171,7 +171,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.handle_command(index)?;
                     self.ignored_dot = Some(self.dot);
                     self.dot = sizing;
-                    if matches!(&script.commands[index],Command::Assign(a) if a.is_dot()) {
+                    if matches!(&script.commands()[index],Command::Assign(a) if a.is_dot()) {
                         self.handle_command(index)?;
                     }
                     return Ok(());
@@ -184,7 +184,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.rejected_resume = None;
                 }
                 if self.section_resume.is_some() {
-                    match &script.commands[index] {
+                    match &script.commands()[index] {
                         Command::Assign(_) | Command::Assert(_, _) => self.section_resume = None,
                         Command::Output(_) => {
                             if let Some(resume) = self.section_resume.take() {
@@ -227,7 +227,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn handle_command(&mut self, index: usize) -> Result<()> {
         if self.inputs.layout.sections.dropped(index) {
             let inputs = self.inputs;
-            if let Command::Output(output) = &inputs.layout.sections.commands[index] {
+            if let Command::Output(output) = &inputs.layout.sections.commands()[index] {
                 let before = self.dot;
                 self.dot = bald_script_rejected::walk(
                     &output.body,
@@ -255,7 +255,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
             return Ok(());
         }
-        match &self.inputs.layout.sections.commands[index] {
+        match &self.inputs.layout.sections.commands()[index] {
             Command::Assign(assignment) => {
                 if self.inputs.unused_provide(assignment)
                     || self
@@ -349,7 +349,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok(())
     }
     fn read_placed_section(&mut self, section: usize) -> Result<()> {
-        let commands = &self.inputs.layout.sections.commands;
+        let commands = &self.inputs.layout.sections.commands();
         if let Some(Command::Output(output)) = self.outsecs[section]
             .script_index()
             .and_then(|command| commands.get(command))
@@ -423,7 +423,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = 0;
             vma_region = None;
         } else if let Some(Command::Output(output)) =
-            cmd.and_then(|index| script.commands.get(index))
+            cmd.and_then(|index| script.commands().get(index))
         {
             let fixed_address = output.addr.is_some() || start.is_some();
             let explicit_region = declared_region(script, &self.regions, output)?;
@@ -487,7 +487,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = self.regions[index].cursor;
             }
         }
-        if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands.get(index)) {
+        if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands().get(index)) {
             if let Some(expression) = &output.align {
                 declared_align =
                     output_alignment(self.eval(expression, self.dot)?, self.inputs.lld)?;
@@ -497,7 +497,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
             }
         }
-        if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands.get(index))
+        if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands().get(index))
             && (output.addr.is_some()
                 || start.is_some()
                 || (output.overlay.is_some() && self.overlay.group == output.overlay))
@@ -643,7 +643,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         let Some(Command::Output(output)) =
-            command.and_then(|index| self.inputs.layout.sections.commands.get(index))
+            command.and_then(|index| self.inputs.layout.sections.commands().get(index))
         else {
             return Ok(());
         };
@@ -680,7 +680,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     ) -> Result<()> {
         let script = self.inputs.layout.sections;
         let output = command
-            .and_then(|index| script.commands.get(index))
+            .and_then(|index| script.commands().get(index))
             .and_then(|command| match command {
                 Command::Output(output) => Some(output),
                 _ => None,

@@ -4,18 +4,21 @@ use bald_script_sections::{Command, Sections};
 fn script(assigned: &[&str], reads: &[&str]) -> Sections {
     let mut s = Sections::default();
     for (i, name) in assigned.iter().enumerate() {
-        s.commands.push(Command::Assign(Assign {
-            id: AssignId::from_u32(i as u32),
-            name: (*name).into(),
-            expr: Expr::Num(42),
-            overlay_boundary: false,
-            provide: false,
-            hidden: false,
-        }));
+        s.edit_commands(|commands| {
+            commands.push(Command::Assign(Assign {
+                id: AssignId::from_u32(i as u32),
+                name: (*name).into(),
+                expr: Expr::Num(42),
+                overlay_boundary: false,
+                provide: false,
+                hidden: false,
+            }))
+        });
     }
     for name in reads {
-        s.commands
-            .push(Command::Assert(Expr::Sym((*name).into()), "".into()));
+        s.edit_commands(|commands| {
+            commands.push(Command::Assert(Expr::Sym((*name).into()), "".into()))
+        });
     }
     s
 }

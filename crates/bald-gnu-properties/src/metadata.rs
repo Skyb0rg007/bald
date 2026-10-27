@@ -37,13 +37,15 @@ pub fn read(
     data: &[u8],
     big: bool,
     elf32: bool,
+    sh_addralign: u64,
     four_byte: impl Fn(u32) -> bool,
 ) -> Result<(Vec<(u32, u32)>, Metadata), String> {
-    let records = bald_elf_property_read::read(data, big, elf32, |kind, size| match kind {
-        1 => size == if elf32 { 4 } else { 8 },
-        2 => size == 0,
-        _ => !four_byte(kind) || size == 4,
-    })?;
+    let records =
+        bald_elf_property_read::read(data, big, elf32, sh_addralign, |kind, size| match kind {
+            1 => size == if elf32 { 4 } else { 8 },
+            2 => size == 0,
+            _ => !four_byte(kind) || size == 4,
+        })?;
     let mut words = Vec::new();
     let mut metadata = Metadata::default();
     for (kind, bytes) in records {
@@ -117,13 +119,25 @@ mod tests {
         for elf32 in [false, true] {
             for big in [false, true] {
                 let large = if elf32 { 0x111100 } else { 0x1234_0000_1111 };
-                let mut merged = read(&note(elf32, big, large, false), big, elf32, |_| false)
-                    .unwrap()
-                    .1;
+                let mut merged = read(
+                    &note(elf32, big, large, false),
+                    big,
+                    elf32,
+                    if elf32 { 4 } else { 8 },
+                    |_| false,
+                )
+                .unwrap()
+                .1;
                 merged.merge(
-                    read(&note(elf32, big, 0x800, true), big, elf32, |_| false)
-                        .unwrap()
-                        .1,
+                    read(
+                        &note(elf32, big, 0x800, true),
+                        big,
+                        elf32,
+                        if elf32 { 4 } else { 8 },
+                        |_| false,
+                    )
+                    .unwrap()
+                    .1,
                 );
                 let mut props = Vec::new();
                 merged.append(&mut props, elf32);
@@ -145,8 +159,8 @@ mod tests {
     fn rejects_malformed_sizes_and_truncated_notes() {
         let mut data = note(false, false, 8, true);
         data[20..24].copy_from_slice(&4u32.to_le_bytes());
-        assert!(read(&data, false, false, |_| false).is_err());
+        assert!(read(&data, false, false, 8, |_| false).is_err());
         let data = note(false, false, 8, true);
-        assert!(read(&data[..data.len() - 1], false, false, |_| false).is_err());
+        assert!(read(&data[..data.len() - 1], false, false, 8, |_| false).is_err());
     }
 }

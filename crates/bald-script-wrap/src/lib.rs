@@ -27,7 +27,7 @@ pub fn rename_references(
         rename(&wrapped, target);
     }
     if let Some(sections) = sections {
-        rename_sections(&wrapped, sections, &mut Vec::new());
+        sections.edit_commands(|commands| rename_sections(&wrapped, commands, &mut Vec::new()));
     }
 }
 
@@ -43,16 +43,16 @@ pub fn rename_implicit(script: &mut ImplicitScript, wrap: &[String]) {
         rename_expr(&wrapped, &mut assign.expr, &mut pending);
     }
     if let Some(sections) = &mut script.sections {
-        rename_sections(&wrapped, sections, &mut pending);
+        sections.edit_commands(|commands| rename_sections(&wrapped, commands, &mut Vec::new()));
     }
 }
 
 fn rename_sections<'a>(
     wrapped: &FxHashSet<&str>,
-    sections: &'a mut Sections,
+    commands: &'a mut [Command],
     pending: &mut Vec<&'a mut Expr>,
 ) {
-    for command in &mut sections.commands {
+    for command in commands {
         match command {
             Command::Assign(assign) => rename_expr(wrapped, &mut assign.expr, pending),
             Command::Assert(expr, _) => rename_expr(wrapped, expr, pending),

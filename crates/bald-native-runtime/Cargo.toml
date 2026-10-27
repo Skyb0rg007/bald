@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-link-outcome = { path = "../bald-link-outcome" }
+bald-output-retain = { path = "../bald-output-retain" }
 bald-relink-strategy = { path = "../bald-relink-strategy" }
 bald-args-spelling = { path = "../bald-args-spelling" }
 bald-execution = { path = "../bald-execution" }
@@ -34,7 +36,6 @@ bald-args-common = { path = "../bald-args-common" }
 bald-chroot = { path = "../bald-chroot" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
 bald-input-load = { path = "../bald-input-load" }
 bald-relink-args = { path = "../bald-relink-args" }
 bald-input-storage = { path = "../bald-input-storage" }

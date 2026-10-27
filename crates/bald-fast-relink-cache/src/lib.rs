@@ -13,10 +13,9 @@ use bald_fast_relink_plan::{
     ForeignVerdict,
 };
 use bald_input_cache_format::Loaded;
-use bald_input_cache_io::stat_path;
+use bald_input_cache_io::{is_loaded_output, stat_path};
 use bald_input_cache_patch::{BuildIdDescriptor, PatchPlan};
 use bald_input_cache_state::{CacheRead, args_identity, output_digests};
-use bald_input_name::MetadataIdentity;
 use bald_performance_policy::fast_relink::PRODUCTION as FAST_RELINK_POLICY;
 
 /// Prove whether the existing output can be reused or incrementally patched.
@@ -230,22 +229,9 @@ fn prove<'arg, P: Send>(
 }
 
 fn output_is_current(loaded: &Loaded<'_>, output: &std::path::Path) -> bool {
-    // Inode and device are part of the identity, so a recreated output with a
-    // copied timestamp cannot pass this check.
-    let Some((metadata, identity)) = stat_path(output) else {
-        return false;
-    };
-    let expected = MetadataIdentity {
-        size: loaded.out_size,
-        mtime_ns: loaded.out_mtime_ns,
-        inode: loaded.out_ino,
-        device: loaded.out_dev,
-    };
-    // The ctime catches an in-place edit that put the mtime back (`touch
-    // -r`, a tool preserving timestamps); zero where the platform has none.
-    metadata.is_file()
-        && identity == expected
-        && bald_input_name::change_time_ns(&metadata) == loaded.out_ctime_ns
+    stat_path(output).is_some_and(|(metadata, identity)| {
+        metadata.is_file() && is_loaded_output(loaded, &metadata, identity, false)
+    })
 }
 
 /// Whether the previous invocation completed a null or patch relink.

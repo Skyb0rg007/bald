@@ -9,51 +9,7 @@ bald_id::define_u32_id! {
     /// Document-order identity of an input-section specification.
     pub struct InputSpecId;
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SectionOrder {
-    None,
-    Name,
-    Alignment,
-    Priority,
-    Reverse,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SortKind {
-    /// Input order (command line, then section index).
-    #[default]
-    None,
-    /// `SORT` / `SORT_BY_NAME`: by input section name.
-    ByName,
-    /// `SORT_BY_ALIGNMENT`: strictest alignment first.
-    ByAlignment,
-    ByAlignmentWithReverse,
-    /// `SORT_BY_INIT_PRIORITY`: by the numeric `.init_array.NNN` priority.
-    ByInitPriority,
-    /// `SORT_BY_NAME(SORT_BY_ALIGNMENT(...))`: by name, then descending alignment.
-    ByNameThenAlignment,
-    /// `SORT_BY_ALIGNMENT(SORT_BY_NAME(...))`: descending alignment, then name.
-    ByAlignmentThenName,
-    /// `REVERSE(...)`, alone or around `SORT_BY_NAME`: by name, descending.
-    ByNameReverse,
-    /// `SORT_BY_INIT_PRIORITY(REVERSE(...))`: highest priority number first.
-    ByInitPriorityReverse,
-    ByNameReverseThenAlignment,
-    ByAlignmentThenNameReverse,
-    Lld {
-        outer: SectionOrder,
-        inner: Option<SectionOrder>,
-    },
-}
-/// `SORT(*)(...)` and `REVERSE(*)(...)` order files before ordering their sections.
-/// Without one, sections sort across every file at once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FileSort {
-    #[default]
-    None,
-    /// By archive (or file) name, then by member name.
-    ByName,
-    ByNameReverse,
-}
+use bald_script_sort_kind::{FileSort, SortKind};
 /// One `*(...)` input section description.
 #[derive(Clone, Debug)]
 pub struct InputSpec {
@@ -377,15 +333,17 @@ fn command_bloom(cmd: &Command) -> u64 {
 pub struct Sections {
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
-    pub has_deferred_types: bool,
+    has_deferred_types: bool,
     /// GNU positional sections follow the built-in descriptions.
     pub default_precedes: bool,
     /// GNU -r has no built-in COMMON allocation before positional descriptions.
     pub common_before_default: bool,
     /// Shared GNU scripts provide their bounds instead of overriding definitions.
     pub default_bounds_provided: bool,
-    pub has_output_addresses: bool,
-    pub commands: bald_script_assignments::commands::Commands<Command>,
+    has_output_addresses: bool,
+    /// Private with everything derived from it below: mutation goes through
+    /// [`Self::edit_commands`], which rebuilds them all.
+    commands: bald_script_assignments::commands::Commands<Command>,
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
     pub inserts: Vec<Insert>,
@@ -420,18 +378,9 @@ impl Sections {
         aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
-        let bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
-        let (index, file_sensitive) = spec_index(&commands);
-        let constrained = commands
-            .iter()
-            .any(|c| matches!(c, Command::Output(os) if os.only_if_write.is_some()));
-        let has_deferred_types = commands
-            .iter()
-            .any(|c| matches!(c, Command::Output(output) if output.type_expression.is_some()));
-        let has_output_addresses = commands.iter().any(|command| matches!(command, Command::Output(output) if output.has_fixed_addr() || output.region.is_some() || output.lma_region.is_some() || output.at.is_some()));
-        Self {
-            has_output_addresses,
-            has_deferred_types,
+        let mut sections = Self {
+            has_output_addresses: false,
+            has_deferred_types: false,
             default_precedes: false,
             common_before_default: false,
             default_bounds_provided: false,
@@ -447,29 +396,85 @@ impl Sections {
             lld: false,
             common_page_size: 0x1000,
             norelro: false,
-            bloom,
-            index,
-            constrained,
-            file_sensitive,
+            bloom: 0,
+            index: SpecIndex::default(),
+            constrained: false,
+            file_sensitive: false,
             overrides: AddressOverrides::default(),
             dropped: std::sync::OnceLock::new(),
             linker_file: std::sync::OnceLock::new(),
             lazy_warnings: Default::default(),
-        }
+        };
+        sections.rebuild();
+        sections
     }
-    /// Reorder commands during argument preparation, before deciding input
-    /// constraints. Existing input selectors must stay unchanged.
+    /// Every fact derived from the commands, recomputed from scratch.
+    fn rebuild(&mut self) {
+        let commands = &self.commands;
+        self.bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
+        (self.index, self.file_sensitive) = spec_index(commands);
+        let outputs = || {
+            commands.iter().filter_map(|c| match c {
+                Command::Output(os) => Some(os),
+                _ => None,
+            })
+        };
+        self.constrained = outputs().any(|os| os.only_if_write.is_some());
+        self.has_deferred_types = outputs().any(|os| os.type_expression.is_some());
+        self.has_output_addresses = outputs().any(|os| {
+            os.has_fixed_addr() || os.region.is_some() || os.lma_region.is_some() || os.at.is_some()
+        });
+    }
+    /// The commands in document order; [`Self::edit_commands`] changes them.
+    pub fn commands(&self) -> &bald_script_assignments::commands::Commands<Command> {
+        &self.commands
+    }
+    /// Change the commands during argument preparation (renumber, reorder,
+    /// rewrite expressions or selectors), then rebuild every derived index,
+    /// filter and flag. `inserts` positions remain the caller's to keep.
     ///
-    /// Panics after `decide_constraints`: those facts use command indices and
-    /// cannot be interpreted after a reorder without recollecting input facts.
-    pub fn replace_commands(&mut self, commands: Vec<Command>) {
+    /// Panics after `decide_constraints`, whose decisions are indexed by
+    /// command and drawn from input facts this cannot recollect.
+    pub fn edit_commands<R>(&mut self, edit: impl FnOnce(&mut Vec<Command>) -> R) -> R {
         assert!(
             self.dropped.get().is_none(),
-            "cannot reorder script commands after deciding constraints"
+            "cannot change script commands after deciding constraints"
         );
-        // Reordered, not changed: the bloom and file sensitivity still hold.
-        self.index = spec_index(&commands).0;
-        self.commands = commands.into();
+        let result = edit(&mut self.commands);
+        self.rebuild();
+        result
+    }
+    pub fn into_commands(self) -> Vec<Command> {
+        self.commands.into_vec()
+    }
+    pub fn replace_commands(&mut self, commands: Vec<Command>) {
+        self.edit_commands(|current| *current = commands);
+    }
+    /// Seed the generated-name selection from the walk that numbered these
+    /// commands (see `bald_script_assignments::commands::Commands::seed`).
+    pub fn seed_assignments(&mut self, parsed: bald_script_assignments::parsed::Parsed) {
+        self.commands.seed(parsed);
+    }
+    /// Set each deferred `TYPE` from its expression. No derived fact reads a
+    /// section type, so this rebuilds nothing and is valid in any phase.
+    pub fn resolve_types<E>(
+        &mut self,
+        mut eval: impl FnMut(&Expr) -> Result<u32, E>,
+    ) -> Result<(), E> {
+        for command in self.commands.iter_mut() {
+            if let Command::Output(os) = command
+                && let Some(expression) = os.type_expression.as_deref()
+            {
+                os.sh_type = Some(eval(expression)?);
+            }
+        }
+        Ok(())
+    }
+    pub fn has_deferred_types(&self) -> bool {
+        self.has_deferred_types
+    }
+    pub fn has_output_addresses(&self) -> bool {
+        self.has_output_addresses
     }
     /// Which output section an input section belongs to, or None when the
     /// script names nothing that matches it (an orphan, placed by the
@@ -481,12 +486,7 @@ impl Sections {
         section: &[u8],
         flags: u64,
     ) -> Option<Place<'_>> {
-        let claimed = if self.file_sensitive {
-            self.claim_impl::<true>(&file.into(), section, flags)
-        } else {
-            self.claim_impl::<false>(&"".into(), section, flags)
-        };
-        claimed.or_else(|| self.unclaimed())
+        (self.claim(file.into(), section, flags)).or_else(|| self.unclaimed())
     }
     pub fn file_sensitive(&self) -> bool {
         self.file_sensitive

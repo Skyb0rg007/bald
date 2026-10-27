@@ -29,7 +29,7 @@ fn phdr_names_keep_bytes_and_frontend_declaration_spelling() {
                 if lld { &quoted } else { name }
             );
             if !lld {
-                let Command::Output(output) = &sections.commands[0] else {
+                let Command::Output(output) = &sections.commands()[0] else {
                     panic!()
                 };
                 assert_eq!(output.phdrs[0].as_bytes(), name);
@@ -46,7 +46,7 @@ fn raw_phdr_name_is_distinct_from_replacement_character_decoy() {
     ).unwrap();
     let sections = script.sections.unwrap();
     assert_ne!(sections.phdrs()[0].name, sections.phdrs()[1].name);
-    let Command::Output(output) = &sections.commands[0] else {
+    let Command::Output(output) = &sections.commands()[0] else {
         panic!()
     };
     assert_eq!(output.phdrs[0], sections.phdrs()[0].name);

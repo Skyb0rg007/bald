@@ -11,7 +11,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
     phdrs.extend_from_slice(after.phdrs());
     let mut flags = Vec::new();
     for source in [&before, &after] {
-        for spec in source.commands.iter().flat_map(Command::input_specs) {
+        for spec in source.commands().iter().flat_map(Command::input_specs) {
             flags.push((
                 spec.keep,
                 source.sort_kind(spec.rank),
@@ -19,8 +19,8 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
             ));
         }
     }
-    let mut commands = std::mem::take(&mut before.commands);
-    commands.append(&mut after.commands);
+    let mut commands = before.edit_commands(std::mem::take);
+    commands.append(&mut after.edit_commands(std::mem::take));
     let mut selection = bald_script_assignments::parsed::Parsed::default();
     let (mut assignment, mut data, mut spec) = (0, 0, 0);
     let mut renumber_spec = |input: &mut InputSpec| {
@@ -63,9 +63,8 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
             end: commands.len(),
         }];
     }
-    let mut combined =
-        Sections::from_parsed(commands.into_vec(), flags, inserts, regions, aliases, phdrs);
-    combined.commands.seed(selection);
+    let mut combined = Sections::from_parsed(commands, flags, inserts, regions, aliases, phdrs);
+    combined.seed_assignments(selection);
     combined.default_precedes = before.default_precedes;
     combined.common_before_default = before.common_before_default;
     combined.check_assignment_arithmetic =

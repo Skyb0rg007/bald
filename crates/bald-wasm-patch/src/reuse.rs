@@ -4,7 +4,7 @@ use crate::Patcher;
 use bald_relink_reuse::Key;
 use bald_wasm_compress::compress::locations::Locations;
 use bald_wasm_object::object::Chunk;
-impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_, R, S> {
+impl Patcher<'_, '_> {
     pub(super) fn reuse_key(
         &self,
         oi: usize,
@@ -64,7 +64,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 continue;
             }
             let source = &self.objects[oi].symbols[relocation.index()];
-            let target = (self.resolve)((oi, relocation.index()));
+            let target = self.resolve((oi, relocation.index()));
             let object = &self.objects[target.0];
             let symbol = &object.symbols[target.1];
             key.bytes(symbol.name.as_bytes());
@@ -93,7 +93,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             key.optional(self.synthetic_global_indices.get(symbol.name).copied());
             if let Some(value) = value {
                 key.optional(self.table_ids.get(value).copied());
-                key.word(u64::from((self.is_stub)(value)));
+                key.word(u64::from(self.is_stub(value)));
             }
             if symbol.kind == 1 && !symbol.undefined() && !symbol.common() && !symbol.absolute() {
                 let index = symbol.index as usize;

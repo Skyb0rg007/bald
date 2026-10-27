@@ -10,7 +10,6 @@ edition.workspace = true
 [dependencies]
 bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-script-decls = { path = "../bald-script-decls" }
-bald-script-name = { path = "../bald-script-name" }
 bald-script-early = { path = "../bald-script-early" }
 bald-script-relro-types = { path = "../bald-script-relro-types" }
 bald-script-memory = { path = "../bald-script-memory" }

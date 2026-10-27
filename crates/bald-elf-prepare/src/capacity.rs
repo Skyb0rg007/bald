@@ -17,7 +17,7 @@ pub fn validate(
         total.checked_add(file.sections.len() as u64)
     });
     let input_sections = input_sections.context("input-section count overflows u64")?;
-    let script_commands = script.map_or(0, |script| script.commands.len() as u64);
+    let script_commands = script.map_or(0, |script| script.commands().len() as u64);
     validate_elf_id_counts(input_sections, script_commands, emit_relocs)
 }
 fn validate_elf_id_counts(

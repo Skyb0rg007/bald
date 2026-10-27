@@ -80,15 +80,16 @@ pub fn merge(
         .map(
             |&section| -> Result<(Vec<(u32, u32)>, metadata::Metadata)> {
                 let file = &files[section.file().index()];
-                let data = file.section_bytes(section.section().index())?;
+                let index = section.section().index();
+                let data = file.section_bytes(index)?;
+                let align = file.sections.get(index).map_or(0, |shdr| shdr.sh_addralign);
                 // As GNU ld does, warn and ignore the file's properties.
                 Ok(
-                    metadata::read(data, file.big_endian, file.elf32, four_byte).unwrap_or_else(
-                        |corrupt| {
+                    metadata::read(data, file.big_endian, file.elf32, align, four_byte)
+                        .unwrap_or_else(|corrupt| {
                             diagnostics.warn(format_args!("{}: {corrupt}", file.name));
                             Default::default()
-                        },
-                    ),
+                        }),
                 )
             },
         )

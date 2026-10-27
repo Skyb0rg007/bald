@@ -5,7 +5,11 @@ use anyhow::{Context, Result, bail, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_compress::compress::locations::Locations;
 use bald_wasm_object::object::Chunk;
-pub struct Patcher<'ctx, 'a, R, S> {
+type Ref = (usize, usize);
+/// Concrete image relocation state shared by section and code emitters.
+/// Resolution and stub tests are direct methods, so the relocation path
+/// makes no indirect calls.
+pub struct Patcher<'ctx, 'a> {
     pub opts: &'ctx bald_wasm_options::Options,
     pub objects: &'ctx [bald_wasm_object::object::Object<'a>],
     pub type_maps: &'ctx [Vec<u32>],
@@ -25,11 +29,16 @@ pub struct Patcher<'ctx, 'a, R, S> {
     pub tls_debug: bool,
     pub data_addrs: &'ctx bald_ragged_table::RaggedTable<Option<u64>>,
     pub function_ids: &'ctx bald_ragged_table::RaggedTable<Option<u32>>,
+    pub defs: &'ctx bald_wasm_definitions::definitions::Definitions<'a>,
+    pub resolution_cache: &'ctx bald_wasm_values::values::FrozenResolution,
+    pub weak_start: u32,
+    /// The end of the stubs of missing functions that have no table
+    /// slot (see bald-wasm-image-layout).
+    pub weak_end: u32,
+    pub signature_stub_ids: &'ctx hashbrown::HashSet<u64>,
     /// Output indices of the linker's synthetic (or, for PIC, imported)
     /// globals, by name.
     pub synthetic_global_indices: &'ctx hashbrown::HashMap<String, u64>,
-    pub resolve: R,
-    pub is_stub: S,
 }
 /// The tombstone wasm-ld writes for relocations against dead symbols in the
 /// custom section `name`; 0 means the relocation's addend is used instead.
@@ -51,7 +60,22 @@ fn truncate(width: usize, value: u64) -> u64 {
         value
     }
 }
-impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_, R, S> {
+impl Patcher<'_, '_> {
+    pub fn resolve(&self, r: Ref) -> Ref {
+        self.resolution_cache.resolve(r, || {
+            bald_wasm_resolution::link::resolve(self.objects, self.defs, r)
+        })
+    }
+    pub fn function_value(&self, r: Ref) -> Option<u64> {
+        self.call_imports
+            .get(&r)
+            .map(|&i| u64::from(i))
+            .or_else(|| self.values.get(&r).copied())
+    }
+    pub fn is_stub(&self, value: u64) -> bool {
+        (u64::from(self.weak_start)..u64::from(self.weak_end)).contains(&value)
+            || self.signature_stub_ids.contains(&value)
+    }
     pub fn in_place(
         &self,
         oi: usize,
@@ -106,8 +130,8 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         let address_limit = self.address_limit;
         let tls_base = self.tls_base;
         let data_addrs = self.data_addrs;
-        let resolve = &self.resolve;
-        let is_stub = &self.is_stub;
+        let resolve = |r| self.resolve(r);
+        let is_stub = |value| self.is_stub(value);
         for r in objects[oi].relocs(c) {
             if opts.pic() && !debug && matches!(r.kind, 2 | 5 | 16 | 19) {
                 ensure!(
@@ -375,7 +399,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             if !matches!(r.kind, 5 | 16) {
                 continue;
             }
-            let t = (self.resolve)((oi, r.index()));
+            let t = self.resolve((oi, r.index()));
             let symbol = &self.objects[t.0].symbols[t.1];
             if symbol.kind != 1
                 || symbol.flags & 0x100 == 0

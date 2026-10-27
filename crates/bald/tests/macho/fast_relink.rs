@@ -806,9 +806,9 @@ fn incremental_moved_function_patch_classic_images() {
 /// relink with nothing changed still skips the link.
 #[test]
 fn incremental_patches_an_output_the_build_deleted() {
-    // The copy kept beside the cache is a clone, which only macOS makes.
-    if !cfg!(target_os = "macos") {
-        eprintln!("skipping: the kept copy of an incremental output needs macOS clonefile");
+    // The copy kept beside the cache is a clone on macOS and a copy on Linux.
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        eprintln!("skipping: no kept copy of an incremental output on this host");
         return;
     }
     let Some(p) = Project::with_sdk() else { return };

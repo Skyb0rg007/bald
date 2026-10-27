@@ -8,7 +8,6 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-text = { path = "../bald-script-text" }
 bstr.workspace = true
 bald-input-script = { path = "../bald-input-script" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }

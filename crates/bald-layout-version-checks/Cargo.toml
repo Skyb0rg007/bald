@@ -11,7 +11,6 @@ edition.workspace = true
 bstr.workspace = true
 anyhow.workspace = true
 bald-version-script = { path = "../bald-version-script" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-itanium-demangle = { path = "../bald-itanium-demangle" }
 bald-error = { path = "../bald-error" }

@@ -58,14 +58,16 @@ fn main() {
                 "unary" => Expr::Neg(Box::new(leaf())),
                 _ => Expr::Cond(Box::new(leaf()), Box::new(leaf()), Box::new(leaf())),
             };
-            base.commands.push(Command::Assign(Assign {
-                id: AssignId::from_u32(i),
-                name: format!("out{i}").into(),
-                expr,
-                overlay_boundary: false,
-                provide: false,
-                hidden: false,
-            }));
+            base.edit_commands(|commands| {
+                commands.push(Command::Assign(Assign {
+                    id: AssignId::from_u32(i),
+                    name: format!("out{i}").into(),
+                    expr,
+                    overlay_boundary: false,
+                    provide: false,
+                    hidden: false,
+                }))
+            });
         }
         let mut candidate = base.clone();
         let before = count(|| reference::rename_references(Some(&mut base), &mut [], &wrap));
@@ -80,7 +82,7 @@ fn main() {
             before.0, before.1, after.0, after.1
         );
         let assignments = base
-            .commands
+            .commands()
             .iter()
             .filter_map(|c| match c {
                 Command::Assign(a) => Some(a.clone()),

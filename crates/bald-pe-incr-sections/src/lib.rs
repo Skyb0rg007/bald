@@ -8,11 +8,9 @@ use bald_pe_incr_state::state::State;
 use bald_pe_incr_tables::headers::{Headers, SectionHeader};
 
 fn read32(image: &Image<'_>, at: usize) -> Result<u32, String> {
-    Ok(u32::from_le_bytes(
-        image.read(at, 4).ok_or("unreadable PE header")?[..]
-            .try_into()
-            .unwrap(),
-    ))
+    image
+        .read_u32(at)
+        .ok_or_else(|| "unreadable PE header".into())
 }
 fn put32(image: &mut Image<'_>, at: usize, value: u32) -> Result<(), String> {
     image.write(at, &value.to_le_bytes())

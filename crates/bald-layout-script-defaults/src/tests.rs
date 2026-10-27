@@ -219,7 +219,7 @@ fn positional_entry_distinguishes_early_tail_and_leading_command_phases() {
         cursor.prepare(&script);
         let mut pending = true;
         let mut dots = DotSections::default();
-        let actual: Vec<_> = (0..script.commands.len())
+        let actual: Vec<_> = (0..script.commands().len())
             .map(|index| cursor.enter(Event::Command(index), &mut dots, &mut pending))
             .collect();
         assert_eq!(actual, expected, "{body}");

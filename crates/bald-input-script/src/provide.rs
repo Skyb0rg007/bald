@@ -16,7 +16,7 @@ pub struct Capture {
 }
 
 fn assignments(sections: &Sections) -> impl Iterator<Item = &Assign> {
-    sections.commands.iter().flat_map(|command| {
+    sections.commands().iter().flat_map(|command| {
         let (top, body): (Option<&Assign>, &[SecCommand]) = match command {
             Command::Assign(assign) => (Some(assign), &[]),
             Command::Output(output) => (None, &output.body),
@@ -50,7 +50,8 @@ fn position(source: &ImplicitScript, assignment: AssignId) -> usize {
         .max(source.load_position + offset)
 }
 
-fn bound(name: &[u8]) -> bool {
+/// The GNU ld symbols that name a layout boundary of the image.
+pub fn bound(name: &[u8]) -> bool {
     matches!(
         name,
         b"_end"
@@ -94,7 +95,7 @@ impl Capture {
         let command = if synthetic {
             0
         } else {
-            previous.map_or(0, |s| s.commands.len())
+            previous.map_or(0, |s| s.commands().len())
         };
         opening(
             layout
@@ -169,7 +170,7 @@ impl Capture {
     pub fn before_append(&mut self, sections: Option<&Sections>) {
         if !self.pending.is_empty() || !self.pending_defaults.is_empty() {
             self.pending_base = sections.map_or(0, |s| assignments(s).count());
-            self.pending_command_base = sections.map_or(0, |s| s.commands.len());
+            self.pending_command_base = sections.map_or(0, |s| s.commands().len());
         }
     }
 

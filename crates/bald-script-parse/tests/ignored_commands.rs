@@ -13,7 +13,7 @@ fn ignored_elf_commands_do_not_enter_the_fill_stream() {
         )
         .unwrap();
         let sections = script.sections.unwrap();
-        let Command::Output(output) = &sections.commands[0] else {
+        let Command::Output(output) = &sections.commands()[0] else {
             panic!()
         };
         assert_eq!(output.body.len(), 2);
@@ -38,7 +38,7 @@ fn lld_squad_has_no_data_ids_or_evaluation_effects() {
         let source = format!("SECTIONS {{ .data : {{ BYTE(1) SQUAD({operand}) BYTE(2) }} }}");
         let script = parse_linking_for(&source, None, false, true).unwrap();
         let sections = script.sections.unwrap();
-        let Command::Output(output) = &sections.commands[0] else {
+        let Command::Output(output) = &sections.commands()[0] else {
             panic!()
         };
         assert_eq!(output.body.len(), 2, "{operand}");
@@ -50,7 +50,7 @@ fn lld_squad_has_no_data_ids_or_evaluation_effects() {
     let script =
         parse_linking_for("SECTIONS { .data : { SQUAD(7) } }", None, false, false).unwrap();
     let sections = script.sections.unwrap();
-    let Command::Output(output) = &sections.commands[0] else {
+    let Command::Output(output) = &sections.commands()[0] else {
         panic!()
     };
     assert!(matches!(&output.body[0], SecCommand::Data(data) if data.size == 8));
@@ -95,7 +95,7 @@ fn lld_squad_ignores_raw_quoted_literal_bytes() {
     )
     .unwrap();
     let sections = script.sections.unwrap();
-    let Command::Output(output) = &sections.commands[0] else {
+    let Command::Output(output) = &sections.commands()[0] else {
         panic!()
     };
     assert_eq!(output.body.len(), 2);

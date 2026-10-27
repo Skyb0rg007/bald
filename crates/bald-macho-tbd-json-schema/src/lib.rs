@@ -215,12 +215,6 @@ pub fn validate(root: &Value) -> Result<()> {
     validate_impl::<true>(root)
 }
 
-/// Structural validation for consumers that call `version` for both version
-/// fields on EVERY library before selection, avoiding a duplicate numeric pass.
-pub fn validate_structure(root: &Value) -> Result<()> {
-    validate_impl::<false>(root)
-}
-
 /// Fuse required target validation with selection. Every record is checked,
 /// including records after a matching architecture. Versions remain the
 /// consuming parser's responsibility before acting on the returned selection.

@@ -322,7 +322,7 @@ impl CommandOrder {
                             .map(Command::Assign)
                             .collect()
                     },
-                    |s| s.commands.to_vec(),
+                    |s| s.commands().to_vec(),
                 )
             });
         if commands.is_empty() {
@@ -409,7 +409,7 @@ pub fn record_explicit(
         })
         .unwrap_or(0);
     if deferred && !boundaries.is_empty() {
-        let end = sections.map_or(start, |s| s.commands.len());
+        let end = sections.map_or(start, |s| s.commands().len());
         order
             .events
             .push((position, CliScriptEvent::DeferredScript(end)));
@@ -420,7 +420,7 @@ pub fn record_explicit(
             .events
             .push((position + input, CliScriptEvent::Script(start + end)));
     }
-    let end = sections.map_or(start, |s| s.commands.len());
+    let end = sections.map_or(start, |s| s.commands().len());
     order
         .events
         .push((position + boundaries.len(), CliScriptEvent::Script(end)));
@@ -449,14 +449,14 @@ pub fn applied_order(path: &str, script: &Script, position: usize) -> Vec<Implic
     else {
         return Vec::new();
     };
-    if sections.commands.is_empty() {
+    if sections.commands().is_empty() {
         return Vec::new();
     }
     vec![ImplicitScript {
         position,
         path: path.to_string(),
         input_command_ends: script.input_command_ends.clone(),
-        command_fragment: Some((0, sections.commands.to_vec())),
+        command_fragment: Some((0, sections.commands().to_vec())),
         applied_fragment: true,
         ..Default::default()
     }]

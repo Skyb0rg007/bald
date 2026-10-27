@@ -15,7 +15,7 @@ pub fn resolve(
         .script
         .script_sections
         .as_ref()
-        .is_some_and(|script| script.has_deferred_types)
+        .is_some_and(|script| script.has_deferred_types())
     {
         return Ok(None);
     }

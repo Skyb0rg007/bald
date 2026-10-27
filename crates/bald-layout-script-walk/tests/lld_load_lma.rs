@@ -130,7 +130,7 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
         .into_iter()
         .map(|(name, size)| {
             let command = sections
-                .commands
+                .commands()
                 .iter()
                 .position(
                     |command| matches!(command, Command::Output(section) if section.name == name),

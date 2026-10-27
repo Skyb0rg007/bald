@@ -158,9 +158,9 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
             order
                 .original_sections
                 .as_ref()
-                .map_or(0, |s| s.commands.len())
+                .map_or(0, |s| s.commands().len())
         },
-        |index| scripts[index].sections.as_ref().unwrap().commands.len(),
+        |index| scripts[index].sections.as_ref().unwrap().commands().len(),
     );
     let mut ordered = OrderedCommands {
         commands: Vec::new(),
@@ -183,7 +183,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     let original = order
         .original_sections
         .as_ref()
-        .map(|s| s.commands.as_slice())
+        .map(|s| s.commands().as_slice())
         .unwrap_or_default();
     let mut start = 0;
     for (index, script) in scripts.iter().enumerate() {
@@ -207,7 +207,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
             }
             ordered.extend(commands, source_path == Some(script.path.as_str()), *start);
         } else if let Some(layout) = &script.sections {
-            ordered.extend(&layout.commands, source == Some(index), 0);
+            ordered.extend(layout.commands(), source == Some(index), 0);
         } else {
             ordered
                 .commands

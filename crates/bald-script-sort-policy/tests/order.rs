@@ -1,4 +1,4 @@
-use bald_script_sections::{SectionOrder, SortKind};
+use bald_script_sort_kind::{SectionOrder, SortKind};
 use bald_script_sort_policy::{section, summary, with_command_line};
 
 fn words(list: &[&str]) -> Vec<String> {
