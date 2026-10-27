@@ -41,6 +41,19 @@ pub fn parse_archive<'link>(
         .map(|archive| archive.members)
 }
 
+/// Expand an archive with its original filesystem path. The display name is
+/// diagnostic only and must never determine where thin members are opened.
+pub fn parse_archive_at_path<'link>(
+    context: &InputContext<'link>,
+    name: &'link str,
+    path: &Path,
+    data: &'link [u8],
+    thin: bool,
+) -> Result<Vec<Member<'link>>> {
+    parse_archive_impl::<false>(context, name, data, thin, true, false, Some(path))
+        .map(|archive| archive.members)
+}
+
 /// Expand an archive opened through a native script path. The textual name
 /// is diagnostic only; thin members resolve against the original native path.
 pub fn parse_archive_at_path_with_stats<'link>(

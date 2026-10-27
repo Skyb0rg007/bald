@@ -32,17 +32,14 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
         return None;
     }
     let mut metadata = [0..end, 0..0, 0..0];
-    let mut at = 32;
     let mut ordinal = 0;
     let mut body = None;
     let mut empty_sections = Vec::new();
     let mut symtab = None;
-    for _ in 0..count {
-        let kind = word(data, at)?;
-        let size = word(data, at + 4)? as usize;
-        if size < 8 || at.checked_add(size)? > end {
-            return None;
-        }
+    let header: bald_macho_types::MachHeader64 = bald_binary_read::pod(data, 0)?;
+    // Every command lies within, and together they cover, the declared table.
+    for (at, command, bytes) in bald_macho_read::command_iter(data, &header).ok()? {
+        let (kind, size) = (command.cmd, bytes.len());
         match kind {
             LC_SEGMENT_64 => {
                 if size < 72 {
@@ -119,14 +116,12 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
             }
             _ => return None,
         }
-        at += size;
     }
     let (body, ordinal, address) = body?;
     let (symbols, string_len, symbols_count) = symtab?;
-    if at != end
-        || metadata
-            .iter()
-            .any(|range| range.start < body.end && body.start < range.end)
+    if metadata
+        .iter()
+        .any(|range| range.start < body.end && body.start < range.end)
     {
         return None;
     }

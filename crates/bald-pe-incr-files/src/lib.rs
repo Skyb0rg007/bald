@@ -3,9 +3,7 @@ use bald_input_load::InputContext;
 use bald_output_retain::side::{read_bounded, save_bytes};
 use std::path::{Path, PathBuf};
 fn named_path(cache: bald_input_cache_state::CacheRead<'_>, suffix: &str) -> Option<PathBuf> {
-    let mut path = cache.cache_path()?.as_os_str().to_owned();
-    path.push(suffix);
-    Some(path.into())
+    Some(bald_input_cache_io::side_file(cache.cache_path()?, suffix))
 }
 
 fn hot_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {

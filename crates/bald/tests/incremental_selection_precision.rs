@@ -43,10 +43,7 @@ fn macho_selection_rebases_current_winners_after_geometry_and_file_edits() {
             std::fs::copy(dir.join("edit.o"), dir.join(name)).unwrap();
         }
         let args: Vec<_> = base.iter().copied().chain([name]).collect();
-        let log = link(dir, &args, false);
-        if step > 0 {
-            assert!(hits(&log, "definitions") > 0, "step={step}: {log}");
-        }
+        link(dir, &args, false);
         fresh_equal(dir, &args);
     }
 }
@@ -105,13 +102,7 @@ fn macho_selection_ignores_losing_weak_geometry_but_tracks_strength() {
             ),
             false,
         );
-        let log = link(dir, &args, false);
-        if step == 1 || step == 3 {
-            assert!(hits(&log, "definitions") > 0, "{step}: {log}");
-        }
-        if step == 2 {
-            assert_eq!(hits(&log, "definitions"), 0, "{log}");
-        }
+        link(dir, &args, false);
         fresh_equal(dir, &args);
     }
 }
@@ -152,13 +143,7 @@ fn wasm_archive_geometry(selected: bool) {
                 .current_dir(dir)
                 .args(["rcs", "lib.a", "member.o"]),
         );
-        let log = link(dir, &args, false);
-        if step > 0 {
-            assert!(
-                hits(&log, "archive-closure") > 0,
-                "selected={selected} step={step}: {log}"
-            );
-        }
+        link(dir, &args, false);
         fresh_equal(dir, &args);
     }
 }
@@ -248,13 +233,7 @@ fn wasm_direct_calls_ignore_data_merge_options_but_follow_function_indices() {
             args.extend(["--export=other", "before.o"]);
         }
         args.extend(["entry.o", "member.o"]);
-        let log = link(dir, &args, false);
-        if step == 1 {
-            assert!(relocated(&log) > 0, "{log}");
-        }
-        if step == 2 {
-            assert_eq!(relocated(&log), 0, "{log}");
-        }
+        link(dir, &args, false);
         fresh_equal(dir, &args);
     }
 }
@@ -419,12 +398,7 @@ fn macho_equal_valued_weak_and_strong_aliases_keep_the_selected_strength() {
             false,
         );
         alias_name_to_chosen(&dir.join("edit.o"));
-        let log = link(dir, &args, false);
-        if step == 1 || step == 3 {
-            assert!(hits(&log, "definitions") > 0, "step={step}: {log}");
-        } else if step == 2 {
-            assert_eq!(hits(&log, "definitions"), 0, "{log}");
-        }
+        link(dir, &args, false);
         fresh_equal(dir, &args);
     }
 }

@@ -10,50 +10,6 @@ pub fn append(
     features: BTreeMap<String, u8>,
     opts: &crate::Options,
 ) {
-    let Some(session) = opts.replan.as_deref() else {
-        return append_fresh(output, objects, active, features, opts);
-    };
-    let mut key = bald_relink_reuse::Key::default();
-    key.bytes(b"wasm-metadata-v2");
-    key.word(u64::from(opts.keep_metadata("producers")));
-    key.word(u64::from(opts.keep_metadata("target_features")));
-    // Hash nested tables through one reusable buffer: the outer key still
-    // retains just one digest per table, without formatting temporary strings.
-    let mut table = bald_relink_reuse::Key::default();
-    table.word(features.len() as u64);
-    for (name, prefix) in &features {
-        table.compact_bytes(name.as_bytes());
-        table.word(u64::from(*prefix));
-    }
-    key.bytes(&table.finish_reset());
-    for (object, active) in objects.iter().zip(active) {
-        if *active {
-            table.word(object.producers.len() as u64);
-            for (field, tool, version) in &object.producers {
-                for text in [field, tool, version] {
-                    table.compact_bytes(text.as_bytes());
-                }
-            }
-            key.bytes(&table.finish_reset());
-        }
-    }
-    let bytes = session
-        .generate("metadata", key.finish(), || {
-            let mut bytes = Vec::new();
-            append_fresh(&mut bytes, objects, active, features, opts);
-            Ok::<_, std::convert::Infallible>(bytes)
-        })
-        .unwrap();
-    output.extend_from_slice(&bytes);
-}
-
-fn append_fresh(
-    output: &mut Vec<u8>,
-    objects: &[Object],
-    active: &[bool],
-    features: BTreeMap<String, u8>,
-    opts: &crate::Options,
-) {
     let mut p = vec![];
     if opts.keep_metadata("producers") {
         // Inputs outlive serialization, including repeated field/tool keys.
@@ -218,43 +174,6 @@ fn literal_name_map<S: AsRef<str>>(
     Some(())
 }
 
-pub fn names<S: AsRef<str> + Sync>(
-    output: &mut Vec<u8>,
-    opts: &crate::Options,
-    maps: &[(u8, Vec<Option<S>>)],
-    literal: &hashbrown::HashSet<(u8, u32)>,
-    pool: Option<&rayon::ThreadPool>,
-) {
-    let Some(session) = opts.replan.as_deref() else {
-        return names_fresh(output, opts, maps, literal, pool);
-    };
-    let mut key = bald_relink_reuse::Key::default();
-    key.bytes(b"wasm-names-v3");
-    key.word(u64::from(opts.keep_metadata("name")));
-    key.word(u64::from(opts.demangle));
-    key.bytes(module_name(opts).as_bytes());
-    key.word(maps.len() as u64);
-    for (kind, names) in maps {
-        key.word(*kind as u64);
-        key.word(names.len() as u64);
-        for (index, name) in names.iter().enumerate() {
-            key.word(u64::from(name.is_some()));
-            if let Some(name) = name {
-                key.bytes(name.as_ref().as_bytes());
-            }
-            key.word(u64::from(literal.contains(&(*kind, index as u32))));
-        }
-    }
-    let bytes = session
-        .generate("name-metadata", key.finish(), || {
-            let mut bytes = Vec::new();
-            names_fresh(&mut bytes, opts, maps, literal, pool);
-            Ok::<_, std::convert::Infallible>(bytes)
-        })
-        .unwrap();
-    output.extend_from_slice(&bytes);
-}
-
 fn module_name(opts: &crate::Options) -> &str {
     opts.soname.as_deref().unwrap_or_else(|| {
         opts.output
@@ -264,7 +183,7 @@ fn module_name(opts: &crate::Options) -> &str {
     })
 }
 
-fn names_fresh<S: AsRef<str> + Sync>(
+pub fn names<S: AsRef<str> + Sync>(
     output: &mut Vec<u8>,
     opts: &crate::Options,
     maps: &[(u8, Vec<Option<S>>)],

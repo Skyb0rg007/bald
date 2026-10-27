@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-spelling = { path = "../bald-args-spelling" }
 bald-input-script = { path = "../bald-input-script" }
 bald-args-defsym-lex = { path = "../bald-args-defsym-lex" }
 bald-args-elf-formats = { path = "../bald-args-elf-formats" }
@@ -21,3 +22,6 @@ getrandom = "0.4.3"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-args-pe-values = { path = "../bald-args-pe-values" }

@@ -1,4 +1,6 @@
 //! Retain the built-in ELF address plan by geometry rather than object bytes.
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_layout_builtin_segments::BuiltinLayout;
 use bald_layout_placement::Segment;
 use bald_relink_reuse::{Key, Session};
@@ -62,8 +64,8 @@ fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
             s.align,
             s.size,
             s.addr,
-            s.lma,
-            s.offset,
+            s.lma.get(),
+            s.offset.get(),
         ] {
             k.word(n);
         }
@@ -74,7 +76,7 @@ fn snapshot(i: &BuiltinLayout<'_, '_>) -> State {
     (
         i.outsecs
             .iter()
-            .map(|s| [s.addr, s.lma, s.offset])
+            .map(|s| [s.addr, s.lma.get(), s.offset.get()])
             .collect(),
         i.segments.iter().map(segment).collect(),
         [*i.base, *i.vaddr, *i.off, *i.relro_end],
@@ -109,8 +111,8 @@ fn restore(bytes: &[u8], i: &mut BuiltinLayout<'_, '_>) -> Option<()> {
         .collect::<Option<Vec<_>>>()?;
     for (s, values) in i.outsecs.iter_mut().zip(sections) {
         s.addr = values[0];
-        s.lma = values[1];
-        s.offset = values[2];
+        s.lma = Lma::new(values[1]);
+        s.offset = FileOffset::new(values[2]);
     }
     *i.segments = segments;
     *i.base = state[0];
@@ -236,7 +238,7 @@ pub fn positional_snapshot(
     let relro_enabled = relro && (dynamic || !headerless);
     let ordinary_relro = relro_enabled
         && order.iter().any(|id| {
-            let section = &outsecs[id.index()];
+            let section = &outsecs[*id];
             section.flags & bald_elf_types::SHF_ALLOC != 0
                 && section.size != 0
                 && in_relro(section, now)

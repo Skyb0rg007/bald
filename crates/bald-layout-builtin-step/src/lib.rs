@@ -1,4 +1,5 @@
 //! One built-in ELF layout transition, retained by its incoming state.
+use bald_address_domains::{FileOffset, Lma};
 use bald_args_elf::Magic;
 use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::{SHF_TLS, SHF_WRITE};
@@ -26,8 +27,8 @@ pub struct Step<'a> {
 fn snapshot(s: &Step<'_>) -> [u64; 12] {
     [
         s.section.addr,
-        s.section.lma,
-        s.section.offset,
+        s.section.lma.get(),
+        s.section.offset.get(),
         *s.address,
         *s.offset,
         s.relro_start.unwrap_or(0),
@@ -74,8 +75,8 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
         let chunks = bytes.as_chunks::<8>().0;
         let words: [u64; 12] = std::array::from_fn(|i| u64::from_le_bytes(chunks[i]));
         s.section.addr = words[0];
-        s.section.lma = words[1];
-        s.section.offset = words[2];
+        s.section.lma = Lma::new(words[1]);
+        s.section.offset = FileOffset::new(words[2]);
         *s.address = words[3];
         *s.offset = words[4];
         *s.relro_start = (words[6] != 0).then_some(words[5]);
@@ -95,8 +96,8 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
     if s.section.flags & SHF_TLS != 0 && s.section.is_nobits() {
         s.section.addr = align_up(s.tbss_cursor.unwrap_or(*s.address), s.section.align)?;
         *s.tbss_cursor = Some(s.section.addr.checked_add(s.section.size)?);
-        s.section.lma = s.section.addr;
-        s.section.offset = *s.offset;
+        s.section.lma = Lma::at_vma(s.section.addr);
+        s.section.offset = FileOffset::new(*s.offset);
     } else {
         let this_relro = s.relro && (s.section.size > 0 || *s.previous_relro);
         if *s.previous_relro && !this_relro {
@@ -112,15 +113,15 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
         let pad = align_up(*s.address, s.section.align)? - *s.address;
         *s.address = s.address.checked_add(pad)?;
         s.section.addr = *s.address;
-        s.section.lma = *s.address;
+        s.section.lma = Lma::new(*s.address);
         if s.section.is_nobits() {
-            s.section.offset = *s.offset;
+            s.section.offset = FileOffset::new(*s.offset);
         } else {
             *s.offset = s.offset.checked_add(pad)?.max(
                 s.segment_offset
                     .checked_add(s.address.checked_sub(s.segment_address)?)?,
             );
-            s.section.offset = *s.offset;
+            s.section.offset = FileOffset::new(*s.offset);
             *s.offset = s.offset.checked_add(s.section.size)?;
         }
         *s.address = s.address.checked_add(s.section.size)?;
@@ -143,6 +144,7 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::{Step, place};
+    use bald_address_domains::{FileOffset, Lma};
     use bald_args_elf::Magic;
     use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
     use bald_layout_merge_types::OutputSection;
@@ -157,13 +159,13 @@ mod tests {
             size,
             entsize: 0,
             addr: 0,
-            lma: 0,
-            offset: 0,
+            lma: Lma::new(0),
+            offset: FileOffset::new(0),
             rank: 0,
-            inputs: 1,
+            inputs: bald_output_section_bits::HostedInputs::ORDINARY,
             script_name_primary: false,
-            backend_metadata: 0,
-            script_input_policy: 0,
+            backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+            script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
         }
     }
 

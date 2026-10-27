@@ -87,37 +87,52 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             | R_ARM_JUMP24
             | R_ARM_PLT32
             | R_ARM_THM_CALL
+            | bald_elf_arm::R_ARM_PC24
+            | bald_elf_arm::R_ARM_THM_JUMP8
+            | bald_elf_arm::R_ARM_THM_JUMP11
             | bald_elf_arm::R_ARM_THM_JUMP19
             | R_ARM_THM_JUMP24
     );
     // A call to a preemptible export of this library goes through its PLT
     // entry; the addend keeps the assembler's pipeline bias. So does an
     // unwind table's reference to its personality routine.
-    // A conditional Thumb B.W reaches a PLT entry too, through its Thumb
-    // stub, but has no thunk.
-    let plt_branch = branch || rtype == bald_elf_arm::R_ARM_THM_JUMP19;
     let mut s = symbol;
-    if (plt_branch || rtype == bald_elf_arm::R_ARM_PREL31)
+    if (branch || rtype == bald_elf_arm::R_ARM_PREL31)
         && let Some(dynamic) = shared_dyn
         && let Some(global) = global
         && let Some(address) = dynamic.preemptible_plt(layout.outsecs, global)
     {
         s = address as i64;
     }
-    let plt_entry = plt_branch
+    let plt_entry = branch
         && layout
             .dynamic
             .as_ref()
             .and_then(|dynamic| dynamic.plt_sec)
-            .map(|plt| &layout.outsecs[plt.index()])
+            .map(|plt| &layout.outsecs[plt])
             .is_some_and(|plt| (plt.addr..plt.addr + plt.size).contains(&(s as u64)));
-    let undef_weak = s == 0
-        && global.is_some_and(|global| {
-            matches!(
-                resolution.globals[global.index()].def,
-                bald_resolve_types::Definition::WeakUndef
-            )
-        });
+    // LLD preserves an ignored strong branch as a branch to the following
+    // instruction; GNU retains its zero target. Neither is a weak-call NOP.
+    if branch
+        && s == 0
+        && layout.lld
+        && global.is_some_and(|g| {
+            let g = &resolution.globals[g.index()];
+            g.is_undefined_weak() && !g.is_unbound_weak()
+        })
+    {
+        let size = if matches!(
+            rtype,
+            bald_elf_arm::R_ARM_THM_JUMP8 | bald_elf_arm::R_ARM_THM_JUMP11
+        ) {
+            2
+        } else {
+            4
+        };
+        s = place + size + i64::from(bald_elf_arm::branch::is_thumb_reloc(rtype));
+    }
+    let undef_weak =
+        s == 0 && global.is_some_and(|global| resolution.globals[global.index()].is_unbound_weak());
     // A place has no Thumb bit: a local, or a global defined in an object,
     // that is no function or IFUNC (lld: "interworking not performed").
     let place_symbol = match global.map(|global| &resolution.globals[global.index()].def) {

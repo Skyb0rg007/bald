@@ -129,6 +129,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             GotEntry::Addr(_)
             | GotEntry::AddrAt(..)
             | GotEntry::TpOff(_)
+            | GotEntry::TpOffAt(..)
             | GotEntry::NegTpOff(_)
             | GotEntry::DtpOff(_)
             | GotEntry::DtpOffAt(..) => word,
@@ -198,7 +199,11 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     put(output, output_offset(), value);
                 }
             }
-            GotEntry::TpOff(target) => {
+            GotEntry::TpOff(_) | GotEntry::TpOffAt(..) => {
+                let (target, addend) = layout
+                    .got
+                    .tpoff_entry(entry)
+                    .context("missing GOT TP-relative target")?;
                 if !(layout.shared || loader_bound(target)) {
                     // An undefined weak AArch64 thread-local nothing bound
                     // sits at TP offset 0, as GNU ld and lld load it (and as
@@ -211,7 +216,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     } else {
                         target_value(target)?.wrapping_sub(layout.tp_addr)
                     };
-                    put(output, output_offset(), value);
+                    put(output, output_offset(), value.wrapping_add_signed(addend));
                 }
             }
             GotEntry::NegTpOff(target) => {

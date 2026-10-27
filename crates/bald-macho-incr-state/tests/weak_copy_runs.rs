@@ -27,7 +27,7 @@ fn empty_missing_and_repeated_copy_runs_preserve_order_visibility_and_counts() {
             .map(|name| GlobalState {
                 name: name.into(),
                 addr: 42,
-                definer: u32::MAX,
+                definer: None,
                 flags: GlobalState::WEAK,
             })
             .collect(),

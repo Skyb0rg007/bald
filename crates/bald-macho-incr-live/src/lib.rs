@@ -155,7 +155,7 @@ pub fn live_atoms(
                     .ok()
                     .and_then(|name| state.global(name))
                     .is_some_and(|g| {
-                        g.definer != u32::MAX
+                        g.definer.is_some()
                             && g.flags
                                 & (bald_macho_incr_state::GlobalState::ABSOLUTE
                                     | bald_macho_incr_state::GlobalState::COMMON)

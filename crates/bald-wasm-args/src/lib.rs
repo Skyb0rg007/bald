@@ -98,16 +98,23 @@ fn option_key(key: &str) -> &str {
     }
 }
 
+fn integer<T: std::str::FromStr>(text: &str) -> Result<T> {
+    ensure!(
+        !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()),
+        "number expected: {text}"
+    );
+    text.parse()
+        .map_err(|_| anyhow::anyhow!("number expected: {text}"))
+}
+
 fn lto_level(text: &str) -> Result<u8> {
-    let level = text
-        .parse::<u8>()
-        .context("invalid LTO optimization level")?;
+    let level = integer::<u8>(text).context("invalid LTO optimization level")?;
     ensure!(level <= 3, "LTO optimization level must be 0 through 3");
     Ok(level)
 }
 
 fn codegen_level(text: &str) -> Result<u8> {
-    let level = text.parse()?;
+    let level = integer::<u8>(text)?;
     ensure!(level <= 3, "LTO code-generation level must be 0 through 3");
     Ok(level)
 }
@@ -236,21 +243,20 @@ pub fn parse(
             "--build-id" => opts.build_id = build_id::BuildId::parse(inline.unwrap_or("fast"))?,
             "--wasm" => {}
             "-O" => {
-                opts.optimize = value()?
-                    .parse::<u32>()
+                opts.optimize = integer::<u32>(value()?)
                     .context("invalid optimization level")?
                     .min(255) as u8
             }
             "-mllvm" | "--mllvm" => opts.llvm_args.push(value()?.to_owned()),
             "--page-size" => {
-                opts.page_size = value()?.parse().context("invalid memory page size")?;
+                opts.page_size = integer(value()?).context("invalid memory page size")?;
                 ensure!(
                     matches!(opts.page_size, 1 | 65536),
                     "memory page size must be 1 or 65536"
                 );
             }
             "--initial-heap" => {
-                opts.initial_heap = value()?.parse().context("invalid initial heap")?
+                opts.initial_heap = integer(value()?).context("invalid initial heap")?
             }
             "-r" | "--relocatable" => {
                 opts.relocatable = true;
@@ -281,7 +287,7 @@ pub fn parse(
             "--cooperative-threading" => opts.cooperative_threading = true,
             "--compress-relocations" => opts.compress_relocations = true,
             "--no-growable-memory" => opts.no_growable_memory = true,
-            "--table-base" => opts.table_base = value()?.parse().context("invalid table base")?,
+            "--table-base" => opts.table_base = integer(value()?).context("invalid table base")?,
             "--keep-section" => {
                 opts.keep_sections.insert(value()?.to_owned());
             }
@@ -328,7 +334,7 @@ pub fn parse(
                 opts.lto_threads = if jobs == "all" {
                     Some(std::thread::available_parallelism()?.get())
                 } else {
-                    let n = jobs.parse().context("invalid ThinLTO job count")?;
+                    let n = integer(jobs).context("invalid ThinLTO job count")?;
                     (n != 0).then_some(n)
                 };
             }
@@ -340,7 +346,7 @@ pub fn parse(
             "--global-base" => {
                 // As in wasm-ld, a zero base is no base: data starts at its
                 // default address.
-                let base = value()?.parse().context("invalid global base")?;
+                let base = integer(value()?).context("invalid global base")?;
                 opts.global_base = (base != 0).then_some(base);
             }
             "--help" | "-h" => {
@@ -376,7 +382,7 @@ pub fn parse(
             "--no-fatal-warnings" => opts.fatal_warnings = false,
             "--no-shlib-sigcheck" => opts.check_shared_signatures = false,
             "--error-limit" => {
-                opts.error_limit = value()?.parse().context("invalid error limit")?
+                opts.error_limit = integer(value()?).context("invalid error limit")?
             }
             "--color-diagnostics" => {
                 use std::io::IsTerminal;
@@ -422,7 +428,7 @@ pub fn parse(
                 opts.entry = Some(value()?.to_owned()).filter(|entry| !entry.is_empty());
             }
             "--threads" => {
-                let n: usize = value()?.parse().context("invalid thread count")?;
+                let n: usize = integer(value()?).context("invalid thread count")?;
                 ensure!(n != 0, "thread count must be positive");
                 opts.threads = Some(n);
             }
@@ -488,11 +494,11 @@ pub fn parse(
             "--strip-debug" | "-S" => opts.strip_debug = true,
             // As in wasm-ld, a zero size leaves the limit to the layout.
             "--initial-memory" => {
-                let bytes = value()?.parse().context("invalid initial memory")?;
+                let bytes = integer(value()?).context("invalid initial memory")?;
                 opts.initial_memory = (bytes != 0).then_some(bytes);
             }
             "--max-memory" => {
-                let bytes = value()?.parse().context("invalid maximum memory")?;
+                let bytes = integer(value()?).context("invalid maximum memory")?;
                 opts.max_memory = (bytes != 0).then_some(bytes);
             }
             "-z" => {

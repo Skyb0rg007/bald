@@ -52,17 +52,9 @@ impl LldPattern {
         }
     }
     pub fn matches(&self, source: Source<'_>) -> bool {
-        let native = source.origin.native(source.name);
-        let decoded_archive;
-        let decoded_member;
-        let (archive, member) = if let Some(native) = &native {
-            native.parts()
-        } else {
-            let (archive, member) = source.origin.file_names(source.name);
-            decoded_archive = bald_input_file_name::decode(archive);
-            decoded_member = member.map(bald_input_file_name::decode);
-            (decoded_archive.as_ref(), decoded_member.as_deref())
-        };
+        source.with_native_parts(|archive, member| self.matches_parts(archive, member))
+    }
+    fn matches_parts(&self, archive: &[u8], member: Option<&[u8]>) -> bool {
         if self.kind == 1 {
             return member.is_some() && self.pattern.matches(archive);
         }

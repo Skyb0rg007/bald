@@ -105,7 +105,7 @@ pub fn undefined_weak(
     let global = resolution.file_globals[job.section.file().index()]
         [sym_idx.checked_sub(obj.first_global)?];
     let global_ref = &resolution.globals[global.index()];
-    global_ref.is_undefined_weak().then_some(global)
+    global_ref.is_unbound_weak().then_some(global)
 }
 
 /// A noncanonical PLT entry, including imports whose address value stays zero.
@@ -236,7 +236,7 @@ pub fn kept_twin(
     });
     let twin = twins.get(&InputSectionId::new(job.section.file(), section))?;
     let placement = layout.placements[twin.file().index()][twin.section().index()];
-    let output = &layout.outsecs[placement.out_sec.output_section()?.index()];
+    let output = &layout.outsecs[placement.out_sec.output_section()?];
     Some(output.addr + placement.offset + obj.symbols[sym_idx].st_value)
 }
 

@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-script-relro-types = { path = "../bald-script-relro-types" }
+bald-script-parse = { path = "../bald-script-parse" }
 bald-script-clause-policy = { path = "../bald-script-clause-policy" }
 bald-script-append = { path = "../bald-script-append" }
 bald-args-startup = { path = "../bald-args-startup" }

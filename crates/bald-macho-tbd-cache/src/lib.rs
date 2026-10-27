@@ -37,9 +37,7 @@ fn path(cache: &Path, key: &[u8; 32]) -> PathBuf {
     for byte in key {
         write!(suffix, "{byte:02x}").expect("string write");
     }
-    let mut path = cache.as_os_str().to_owned();
-    path.push(suffix);
-    PathBuf::from(path)
+    bald_input_cache_io::side_file(cache, &suffix)
 }
 
 /// A hit still parses the current bytes' identity. Callers apply directives,

@@ -192,6 +192,7 @@ mod tests {
             shared_plt: None,
             weak_plt: None,
             bti: false,
+            lld: false,
         }
     }
 

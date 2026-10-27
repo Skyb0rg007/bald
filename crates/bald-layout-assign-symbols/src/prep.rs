@@ -152,7 +152,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // them. A `.tbss` takes no room in the image.
     let image: Vec<&OutputSection> = order
         .iter()
-        .map(|section| &outsecs[section.index()])
+        .map(|section| &outsecs[*section])
         .filter(|s| {
             s.flags & SHF_ALLOC != 0 && s.size != 0 && !(s.flags & SHF_TLS != 0 && s.is_nobits())
         })
@@ -163,7 +163,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let file_backed_end = image.iter().rfind(|s| !s.is_nobits()).map_or(base, end_of);
     let bss_start = by_name
         .get(b".bss".as_slice())
-        .map(|section| outsecs[section.index()].addr)
+        .map(|section| outsecs[*section].addr)
         .unwrap_or(file_backed_end);
     // End of the executable region, for the traditional etext/_etext/__etext:
     // the last of the first run of code sections.
@@ -211,7 +211,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         by_name
             .get(b".sdata".as_slice())
             .or_else(|| by_name.get(b".data".as_slice()))
-            .map(|section| outsecs[section.index()].addr)
+            .map(|section| outsecs[*section].addr)
             .unwrap_or(bss_start)
             .wrapping_add(0x800)
     });
@@ -237,7 +237,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             copy.address += if copy.readonly {
                 by_name
                     .get(b".data.rel.ro".as_slice())
-                    .map_or(0, |s| outsecs[s.index()].addr)
+                    .map_or(0, |s| outsecs[*s].addr)
             } else {
                 bss_start
             };
@@ -279,10 +279,10 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             Some((sec, base)) if sec == section => base,
             _ => 0,
         };
-        outsecs[section.index()].addr + shift
+        outsecs[section].addr + shift
     });
-    let tls_base = tls_common_sec
-        .map(|section| outsecs[section.index()].addr + outsecs[section.index()].size - tls_bytes);
+    let tls_base =
+        tls_common_sec.map(|section| outsecs[section].addr + outsecs[section].size - tls_bytes);
     if tls_base.is_none() {
         if let Some(base) = common_base {
             for (gidx, offset) in common_offsets {

@@ -16,3 +16,13 @@ pub struct ZRelro {
     /// `-z now`: lld ranks an orphan `.got.plt` as RELRO.
     pub now: bool,
 }
+
+impl ZRelro {
+    /// The flags for `-z relro` (`relro`) or `-z norelro`, and `-z now`.
+    pub fn new(relro: bool, now: bool) -> Self {
+        Self {
+            norelro: !relro,
+            now,
+        }
+    }
+}

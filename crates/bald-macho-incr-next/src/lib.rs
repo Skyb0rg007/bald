@@ -1,6 +1,7 @@
 //! The incremental state a patch leaves for the next one: the changed
 //! objects' atoms, names and references in place of their old selves'.
 
+use bald_id::NonMaxU32;
 use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_state::{
     AtomState, GlobalState, IncrState, ObjectState, SectionState, StateView,
@@ -107,7 +108,10 @@ pub fn next_state(
     let mut globals: Vec<GlobalState> = (0..state.global_count())
         .map(|index| state.global_at(index))
         .filter(|global| {
-            !old_definers.contains(&global.definer) && !redefined.contains(global.name.as_bytes())
+            !global
+                .definer
+                .is_some_and(|d| old_definers.contains(&d.get()))
+                && !redefined.contains(global.name.as_bytes())
         })
         .map(|global| GlobalState {
             name: global.name.to_owned(),
@@ -136,7 +140,7 @@ pub fn next_state(
             globals.push(GlobalState {
                 name: spelled,
                 addr: symbol.n_value,
-                definer: changed[object_index].index as u32,
+                definer: NonMaxU32::new(changed[object_index].index as u32),
                 flags: (flags & !(GlobalState::WEAK | GlobalState::THUNK | GlobalState::COMMON))
                     | GlobalState::ABSOLUTE,
             });
@@ -173,7 +177,7 @@ pub fn next_state(
                 },
                 |thunk| thunk.at,
             ),
-            definer: changed[obj.index()].index as u32,
+            definer: NonMaxU32::new(changed[obj.index()].index as u32),
             name: spelled,
             flags,
         });

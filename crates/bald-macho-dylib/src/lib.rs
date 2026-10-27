@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use std::path::Path;
 
+mod reexports;
 mod tbd_v5;
 use bald_macho_tbd_syntax::{matches_platform, matches_target, tbd_list, tbd_records, tbd_unquote};
 
@@ -383,6 +384,8 @@ fn parse_yaml_records<const EXPORTS: bool>(
     let mut document_live = true;
     let mut document_tls_start = 0;
     let mut document_reexport_start = 0;
+    let mut root_reexported = Vec::new();
+    let mut child_ranges = Vec::new();
     // None until the first document states one; a stub that says nothing
     // means 1.0.0, which is what ld64 records.
     let mut tbd_compat: Option<u32> = None;
@@ -402,6 +405,9 @@ fn parse_yaml_records<const EXPORTS: bool>(
     // `reexported-libraries` lists LIBRARY PATHS, not symbols, so it needs
     // its own state rather than joining the exports blocks.
     let mut in_reex_libs = false;
+    let mut client_entry_live = true;
+    let mut client_record_start = 0;
+    let mut client_policy_before_record = false;
     let mut entry_live = true; // current "- targets/archs:" entry matches
 
     for raw in tbd_records(text) {
@@ -422,14 +428,16 @@ fn parse_yaml_records<const EXPORTS: bool>(
                 reexported.truncate(document_reexport_start);
             }
             document_tls_start = thread_local_exports.len();
-            document_reexport_start = reexported.len();
             if let Some(name) = document_install_name.take() {
                 if doc_index == 0 {
                     install_name = Some(name);
+                    root_reexported = std::mem::take(&mut reexported);
                 } else if document_live {
+                    child_ranges.push(document_reexport_start..reexported.len());
                     inlined.push(end_document(document, name, &exports, &weak_exports));
                 }
             }
+            document_reexport_start = reexported.len();
             document = Inlined {
                 exports: exports.len()..0,
                 weak_exports: weak_exports.len()..0,
@@ -468,9 +476,12 @@ fn parse_yaml_records<const EXPORTS: bool>(
             in_reex_libs = trimmed == "reexported-libraries:";
             in_clients = trimmed.starts_with("allowable-clients:")
                 || trimmed.starts_with("allowed-clients:");
-            if in_clients && doc_index <= 0 && document_live {
+            if in_clients {
                 let value = trimmed.split_once(':').unwrap().1;
-                allowable_clients.extend(tbd_list(value).map(str::to_owned));
+                document.allowable_clients |= value.trim_ascii_start().starts_with('[');
+                if doc_index <= 0 && document_live {
+                    allowable_clients.extend(tbd_list(value).map(str::to_owned));
+                }
             }
             if let Some(v) = trimmed.strip_prefix("tbd-version:")
                 && let Ok(n) = v.trim().parse::<u32>()
@@ -501,8 +512,6 @@ fn parse_yaml_records<const EXPORTS: bool>(
             if let Some(v) = trimmed.strip_prefix("install-name:") {
                 document_install_name = Some(tbd_unquote(v).to_string());
             }
-            document.allowable_clients |= trimmed.starts_with("allowable-clients:")
-                || trimmed.starts_with("allowed-clients:");
             if let Some(v) = trimmed.strip_prefix("current-version:") {
                 document.current_version =
                     bald_macho_tbd_syntax::parse_version(v).context("invalid current-version")?;
@@ -522,13 +531,25 @@ fn parse_yaml_records<const EXPORTS: bool>(
         if in_clients {
             if trimmed.starts_with("- ") {
                 entry_live = true;
+                client_record_start = allowable_clients.len();
+                client_policy_before_record = document.allowable_clients;
             }
             let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
             if let Some((key, value)) = body.split_once(':') {
                 match key.trim() {
-                    // Client restrictions apply to the whole library, unlike exports.
-                    "clients" if doc_index <= 0 && document_live => {
-                        allowable_clients.extend(tbd_list(value).map(str::to_owned));
+                    // Nonempty targets remain library-wide, including foreign ones.
+                    "targets" | "archs" => {
+                        entry_live = tbd_list(value).next().is_some();
+                        if !entry_live {
+                            allowable_clients.truncate(client_record_start);
+                            document.allowable_clients = client_policy_before_record;
+                        }
+                    }
+                    "clients" if document_live && entry_live => {
+                        document.allowable_clients = true;
+                        if doc_index <= 0 {
+                            allowable_clients.extend(tbd_list(value).map(str::to_owned));
+                        }
                     }
                     _ => {}
                 }
@@ -558,14 +579,24 @@ fn parse_yaml_records<const EXPORTS: bool>(
         // the same line as the dash.
         if trimmed.starts_with("- ") {
             entry_live = true;
+            client_entry_live = true;
+            client_record_start = allowable_clients.len();
+            client_policy_before_record = document.allowable_clients;
         }
         let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
         let Some((key, value)) = body.split_once(':') else {
             continue;
         };
         match key.trim() {
-            "targets" | "archs" => entry_live = arch_matches(value),
-            "allowable-clients" | "allowed-clients" if document_live => {
+            "targets" | "archs" => {
+                entry_live = arch_matches(value);
+                client_entry_live = tbd_list(value).next().is_some();
+                if !client_entry_live {
+                    allowable_clients.truncate(client_record_start);
+                    document.allowable_clients = client_policy_before_record;
+                }
+            }
+            "allowable-clients" | "allowed-clients" if document_live && client_entry_live => {
                 document.allowable_clients = true;
                 if doc_index <= 0 {
                     allowable_clients.extend(tbd_list(value).map(str::to_owned));
@@ -633,20 +664,18 @@ fn parse_yaml_records<const EXPORTS: bool>(
     if let Some(name) = document_install_name {
         if doc_index <= 0 {
             install_name = Some(name);
+            root_reexported = std::mem::take(&mut reexported);
         } else if document_live {
+            child_ranges.push(document_reexport_start..reexported.len());
             inlined.push(end_document(document, name, &exports, &weak_exports));
         }
     }
 
-    for library in &mut inlined {
-        library.reexported = reexported.contains(&library.install_name);
-    }
-    reexported.retain(|name| !inlined.iter().any(|library| library.install_name == *name));
     let install_name =
         install_name.ok_or_else(|| anyhow::anyhow!("text stub has no install-name"))?;
-    Ok(MachoDylib {
+    let mut dylib = MachoDylib {
         thread_local_exports,
-        reexported,
+        reexported: root_reexported,
         install_name,
         own_exports: exports.len(),
         exports,
@@ -655,7 +684,9 @@ fn parse_yaml_records<const EXPORTS: bool>(
         current_version: tbd_current.unwrap_or(0x1_0000),
         inlined,
         allowable_clients,
-    })
+    };
+    reexports::resolve(&mut dylib, &mut reexported, &child_ranges);
+    Ok(dylib)
 }
 
 /// An inlined document read to its end: its exports run to the lists' ends.

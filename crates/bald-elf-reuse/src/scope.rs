@@ -154,6 +154,13 @@ impl Scope {
                     | bald_elf_ppc64::R_PPC64_GOT_DTPREL16_HA => {
                         l.got.dtpoff_offset(target, rela.r_addend).ok()
                     }
+                    bald_elf_ppc64::R_PPC64_GOT_TPREL16_DS
+                    | bald_elf_ppc64::R_PPC64_GOT_TPREL16_LO_DS
+                    | bald_elf_ppc64::R_PPC64_GOT_TPREL16_HI
+                    | bald_elf_ppc64::R_PPC64_GOT_TPREL16_HA
+                    | bald_elf_ppc64::R_PPC64_GOT_TPREL_PCREL34 => {
+                        l.got.tpoff_offset(target, rela.r_addend).ok()
+                    }
                     _ => l.got.address_offset(target, rela.r_addend).ok(),
                 };
                 special.word(rela.r_offset);

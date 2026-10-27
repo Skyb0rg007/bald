@@ -27,6 +27,7 @@ pub fn header(
     machine: u16,
     objects: &[bald_coff::CoffObject<'_>],
     strip_all: bool,
+    ld_lld: bool,
 ) -> Header {
     let mut header = Header {
         os_version: pe_args.os_version,
@@ -36,7 +37,8 @@ pub fn header(
         characteristics: 0,
     };
     let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
-    if pe_args.lld_link || !(i386 || machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64) {
+    if pe_args.lld_link || ld_lld || !(i386 || machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64)
+    {
         return header;
     }
     let unset = |bit: u8| pe_args.gnu_explicit & bit == 0;

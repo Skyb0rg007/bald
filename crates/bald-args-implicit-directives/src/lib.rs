@@ -8,13 +8,20 @@ pub fn apply(
     common: &mut CommonArgs<'_>,
     elf: &mut ElfArgs,
     script: &mut ImplicitScript,
+    format_selected: &mut bool,
 ) -> Result<()> {
     if elf.linking.ld_lld
+        && !*format_selected
         && elf.script.script_targets.is_empty()
         && let Some((explicit, format)) = script.output_format.take()
         && let Some(name) = selected_target(explicit, &format, elf.optimization.big_endian)?
     {
-        elf.script.script_targets.push(name.to_owned());
+        *format_selected = true;
+        if let Some(raw) = bald_args_elf_formats::RawFormat::from_name(name) {
+            elf.optimization.oformat.get_or_insert(raw);
+        } else {
+            elf.script.script_targets.push(name.to_owned());
+        }
     }
     if let Some(output) = script.output.take()
         && elf.linking.ld_lld
@@ -94,11 +101,18 @@ enum FormatReplay<'script> {
     Replace(Option<&'script str>),
 }
 impl FormatReplay<'_> {
-    fn changes(&self, targets: &[String]) -> bool {
+    fn changes(&self, elf: &ElfArgs) -> bool {
+        let targets = &elf.script.script_targets;
         match self {
             Self::Keep => false,
             Self::Replace(None) => !targets.is_empty(),
-            Self::Replace(Some(name)) => targets.len() != 1 || targets[0] != *name,
+            Self::Replace(Some(name)) => {
+                if bald_args_elf_formats::RawFormat::from_name(name).is_some() {
+                    !targets.is_empty() || elf.optimization.oformat.is_none()
+                } else {
+                    targets.len() != 1 || targets[0] != *name
+                }
+            }
         }
     }
 }
@@ -168,7 +182,7 @@ pub fn replay(
     {
         return Ok(Replay::Directives);
     }
-    let formats_change = format_replay(elf, scripts)?.changes(&elf.script.script_targets);
+    let formats_change = format_replay(elf, scripts)?.changes(elf);
     if let Some(sections) = elf.script.script_sections.as_deref()
         && scripts
             .iter()

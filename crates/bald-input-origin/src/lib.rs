@@ -81,7 +81,7 @@ impl Origin {
 /// A filename and the provenance that distinguishes objects from archive members.
 #[derive(Clone, Copy)]
 pub struct Source<'a> {
-    pub name: &'a str,
+    name: &'a str,
     pub origin: Origin,
 }
 
@@ -93,6 +93,12 @@ impl Origin {
 }
 
 impl<'a> Source<'a> {
+    /// The encoded file (or archive) and member names: this link's keys for
+    /// grouping and lookup. Decode them, or use [`Self::display_bytes`],
+    /// before showing them.
+    pub fn encoded_parts(self) -> (&'a str, Option<&'a str>) {
+        self.origin.file_names(self.name)
+    }
     /// The native archive and member bytes, split by provenance rather than
     /// by display punctuation. UTF-8 names borrow; only native ones decode.
     pub fn native_parts(self) -> (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>) {
@@ -111,6 +117,46 @@ impl<'a> Source<'a> {
             (archive, None) => archive,
             (archive, Some(member)) => [&archive[..], b"(", &member, b")"].concat().into(),
         }
+    }
+}
+
+impl Source<'_> {
+    /// Calls `f` with the file (or archive) and member names as native
+    /// bytes, which selectors match: never the display spelling or the
+    /// link's encoding of a non-UTF-8 name.
+    pub fn with_native_parts<R>(self, f: impl FnOnce(&[u8], Option<&[u8]>) -> R) -> R {
+        if let Some(native) = self.origin.native(self.name) {
+            let (archive, member) = native.parts();
+            return f(archive, member);
+        }
+        let (archive, member) = self.origin.file_names(self.name);
+        let member = member.map(bald_input_file_name::decode);
+        f(&bald_input_file_name::decode(archive), member.as_deref())
+    }
+    /// This source kept beyond the input it borrows from.
+    pub fn to_owned_source(self) -> OwnedSource {
+        OwnedSource {
+            name: self.name.to_owned(),
+            origin: self.origin,
+        }
+    }
+    /// The identity of the exact name buffer this source borrows, for
+    /// registries that recorded that buffer.
+    pub fn buffer_key(self) -> (usize, usize) {
+        (self.name.as_ptr() as usize, self.name.len())
+    }
+}
+
+/// A [`Source`] that owns its name.
+#[derive(Clone, Debug)]
+pub struct OwnedSource {
+    name: String,
+    origin: Origin,
+}
+
+impl OwnedSource {
+    pub fn source(&self) -> Source<'_> {
+        self.origin.source(&self.name)
     }
 }
 

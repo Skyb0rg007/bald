@@ -1,6 +1,7 @@
 //! Output-file opening, copy planning, mapping, and page preparation.
 
 use anyhow::{Context, Result};
+use bald_address_domains::FileOffset;
 use bald_error::InternalErrorExt as _;
 use memmap2::MmapMut;
 use rayon::prelude::*;
@@ -134,22 +135,20 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     let nested = if reused {
         let mut nested = nested_ranges(job_layout.outsecs);
         for &(section, start, end) in job_layout.linker_contents {
-            let offset = job_layout.outsecs[section.index()].offset;
-            let contents = (offset + start, offset + end);
+            let offset = job_layout.outsecs[section].offset;
+            let contents = ((offset + start).get(), (offset + end).get());
             let at = nested.partition_point(|&range| range < contents);
             nested.insert(at, contents);
         }
         // So are a script's data commands in code: no-op padding restarts
         // after `BYTE(1)` as in a fresh output (ranges kept disjoint).
         for write in job_layout.script_writes {
-            let output = &job_layout.outsecs[write.out_sec.index()];
+            let output = &job_layout.outsecs[write.out_sec];
             if output.flags & bald_elf_types::SHF_EXECINSTR == 0 || write.pattern.is_empty() {
                 continue;
             }
-            let contents = (
-                output.offset + write.offset,
-                output.offset + write.offset + write.len,
-            );
+            let start = output.offset + write.offset;
+            let contents = (start.get(), (start + write.len).get());
             let at = nested.partition_point(|&range| range < contents);
             if nested.get(at).is_none_or(|next| next.0 >= contents.1)
                 && (at == 0 || nested[at - 1].1 <= contents.0)
@@ -176,7 +175,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             bald_bucket_sort::sort_slice_by_key(section_jobs, |job| job.output.start() as u64);
         }
         if reused {
-            let output = &job_layout.outsecs[span.output_section.index()];
+            let output = &job_layout.outsecs[span.output_section];
             let pieces_to = if output.flags & bald_elf_types::SHF_EXECINSTR != 0 {
                 &mut upfront_code
             } else {
@@ -268,15 +267,12 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                 .outsecs
                 .get(span.output_section.index())
                 .internal_context("internal error: copy span references missing output section")?;
-            if output.offset > cursor {
-                upfront.push((cursor, output.offset));
+            if output.offset > FileOffset::new(cursor) {
+                upfront.push((cursor, output.offset.get()));
             }
-            cursor = cursor.max(
-                output
-                    .offset
-                    .checked_add(output.size)
-                    .internal_context("internal error: output-section range overflows")?,
-            );
+            let end = (output.offset.checked_add(output.size))
+                .internal_context("internal error: output-section range overflows")?;
+            cursor = cursor.max(end.get());
         }
         // The tail writer starts at the aligned symbol-table offset. Clear
         // the intervening padding too: reused files otherwise retain old
@@ -298,14 +294,14 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             .groups()
             .iter()
             .filter_map(|group| {
-                let section = &job_layout.outsecs[group.outsec.index()];
+                let section = &job_layout.outsecs[group.outsec];
                 if section.flags & bald_elf_types::SHF_COMPRESSED != 0 {
                     return None;
                 }
                 let (start, end) = group.contiguous_range()?;
                 Some((
-                    section.offset + u64::from(start),
-                    section.offset + u64::from(end),
+                    (section.offset + u64::from(start)).get(),
+                    (section.offset + u64::from(end)).get(),
                 ))
             })
             .collect();
@@ -327,7 +323,7 @@ fn nested_ranges(outsecs: &[bald_layout_merge_types::OutputSection]) -> Vec<(u64
     let mut ranges: Vec<(u64, u64)> = outsecs
         .iter()
         .filter(|o| o.flags & bald_elf_types::SHF_ALLOC != 0 && !o.is_nobits() && o.size != 0)
-        .map(|o| (o.offset, o.offset + o.size))
+        .map(|o| (o.offset.get(), (o.offset + o.size).get()))
         .collect();
     ranges.sort_unstable_by_key(|&(start, end)| (start, std::cmp::Reverse(end)));
     let mut nested = Vec::new();

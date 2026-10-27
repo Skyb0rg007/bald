@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::{EmptySections, LayoutEnv};
 use bald_script_env::Env;
@@ -16,13 +18,13 @@ fn only_lld_partial_loadaddr_reads_vma_across_expression_phases() {
         size: 4,
         entsize: 0,
         addr: 0x500000,
-        lma: 0x800000,
-        offset: 0,
+        lma: Lma::new(0x800000),
+        offset: FileOffset::new(0),
         rank: 0,
-        inputs: 1,
+        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     };
     let outputs = [output];
     let snapshots = [(

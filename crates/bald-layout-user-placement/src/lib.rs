@@ -5,6 +5,7 @@
 
 pub mod order;
 
+use bald_address_domains::Lma;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{PF_R, PF_X, SHF_ALLOC};
 use bald_layout_control::{LayoutControl, SeparateCode};
@@ -130,7 +131,7 @@ pub fn apply_physical_image_base(
             .iter()
             .find(|seg| seg.vaddr <= section.addr && section.addr < seg.vaddr + seg.memsz.max(1))
         {
-            section.lma = seg.paddr + (section.addr - seg.vaddr);
+            section.lma = Lma::new(seg.paddr + (section.addr - seg.vaddr));
         }
     }
 }

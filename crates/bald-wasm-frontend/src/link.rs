@@ -21,6 +21,7 @@ pub fn link(
     opts: &Options,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     argv: &[&str],
+    done: Option<i32>,
     publish: impl FnOnce(Linked, Option<&OutputDigests>) -> Result<()>,
 ) -> Result<()> {
     let storage = bald_input_storage::LinkStorage::new();
@@ -79,6 +80,16 @@ pub fn link(
         });
     let result = result.map(|placed| {
         timer.phase("wasm-write");
+        // What was reused is known; report it while the build still listens.
+        if opts.stats
+            && let Some(reuse) = &opts.replan
+        {
+            reuse.report_with(opts.archive_order_reuse.as_deref());
+        }
+        // The output is complete: release the waiting parent.
+        if let Some(fd) = done {
+            let _ = bald_subprocess::notify_parent(fd);
+        }
         let map_manifest = opts
             .map
             .as_ref()
@@ -100,9 +111,6 @@ pub fn link(
         }
         if let Some(reuse) = &opts.replan {
             reuse.save();
-            if opts.stats {
-                reuse.report_with(opts.archive_order_reuse.as_deref());
-            }
         }
     });
     timer.phase("wasm-finish");
@@ -199,23 +207,25 @@ fn link_impl<'a>(
         variants,
         wrapped,
         lto_rounds: _,
-    }) = bald_wasm_archive_plan::run(bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
-        archive_pool,
-        diagnostics,
-        environment,
-        input_names,
-        lazy,
-        lazy_positions,
-        bitcode_positions,
-        library_positions,
-        lto,
-        objects,
-        opts,
-        shared_definitions,
-        storage,
-        stubs,
-        timer,
-    })?
+    }) = bald_wasm_archive_resolve::archive_resolve::run(
+        bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
+            archive_pool,
+            diagnostics,
+            environment,
+            input_names,
+            lazy,
+            lazy_positions,
+            bitcode_positions,
+            library_positions,
+            lto,
+            objects,
+            opts,
+            shared_definitions,
+            storage,
+            stubs,
+            timer,
+        },
+    )?
     else {
         return Ok(Linked::new(Vec::new()));
     };

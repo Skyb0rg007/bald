@@ -286,32 +286,19 @@ impl Snapshot {
 
     /// Replace the snapshot at `path` atomically.
     pub fn save(&self, path: &std::path::Path) -> Option<()> {
-        use std::io::Write as _;
-        bald_atomic_write::replace_with(path, |file| file.write_all(&self.encode())).ok()
+        bald_atomic_write::replace(path, &self.encode()).ok()
     }
 }
 
 /// Where the snapshot for the relink cache at `cache` lives.
 pub fn path_beside(cache: &std::path::Path) -> std::path::PathBuf {
-    let mut path = cache.as_os_str().to_owned();
-    path.push(".macho-patch");
-    path.into()
+    bald_input_cache_io::side_file(cache, ".macho-patch")
 }
 
 /// The `LC_UUID` of a Mach-O image, from its load commands.
 pub fn image_uuid(image: &[u8]) -> Option<[u8; 16]> {
-    const LC_UUID: u32 = 0x1b;
-    let read = |at: usize| bald_binary_read::read_u32_le(image, at);
-    let commands = read(16)? as usize;
-    let mut at = 32;
-    for _ in 0..commands {
-        let (command, size) = (read(at)?, read(at + 4)? as usize);
-        if command == LC_UUID {
-            return image.get(at + 8..at + 24)?.try_into().ok();
-        }
-        at = at.checked_add(size).filter(|_| size >= 8)?;
-    }
-    None
+    let field = bald_macho_read::uuid_field(image)?;
+    image.get(field..field + 16)?.try_into().ok()
 }
 
 #[cfg(test)]

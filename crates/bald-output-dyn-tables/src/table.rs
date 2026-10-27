@@ -98,7 +98,7 @@ pub fn write(
     android_relr_tags: bool,
     layout: TableLayout<'_>,
 ) -> Result<()> {
-    let section = |index: OutputSectionId| &outsecs[index.index()];
+    let section = |index: OutputSectionId| &outsecs[index];
     // i386 is the one REL target; RV32 is ELFCLASS32 and RELA.
     let rel = !arch.uses_rela();
     let mut entries = Vec::with_capacity(layout.dyn_count as usize);
@@ -366,7 +366,7 @@ pub fn write(
     } else {
         bytemuck::cast_slice(&entries)
     };
-    let start = dynamic_section.offset as usize;
+    let start = dynamic_section.offset.get() as usize;
     out[start..start + bytes.len()].copy_from_slice(bytes);
     Ok(())
 }

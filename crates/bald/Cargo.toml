@@ -56,6 +56,7 @@ bald-test-support-macho = { path = "../bald-test-support-macho" }
 bald-test-support-pe = { path = "../bald-test-support-pe" }
 bald-test-support-lto = { path = "../bald-test-support-lto" }
 bald-test-support-lld = { path = "../bald-test-support-lld" }
+bald-test-support-elf-rewrite = { path = "../bald-test-support-elf-rewrite" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-args = { path = "../bald-args" }
 libc.workspace = true
@@ -210,6 +211,10 @@ path = "tests/elf/linker_scripts.rs"
 [[test]]
 name = "elf_linker_script_semantics"
 path = "tests/elf/linker_script_semantics.rs"
+
+[[test]]
+name = "elf_script_program_headers"
+path = "tests/elf/script_program_headers.rs"
 
 [[test]]
 name = "elf_eh_frame"

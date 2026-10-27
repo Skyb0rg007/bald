@@ -318,7 +318,7 @@ fn placed<'a>(
     section: usize,
 ) -> Option<(&'a OutputSection, u64)> {
     let placement = layout.placements.get(file)?.get(section)?;
-    let output = &layout.outsecs[placement.out_sec.output_section()?.index()];
+    let output = &layout.outsecs[placement.out_sec.output_section()?];
     Some((output, placement.offset))
 }
 

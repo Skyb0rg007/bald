@@ -41,7 +41,7 @@ pub fn check<'link>(
     groups: &[(bool, Vec<Vec<u8>>)],
     bounds: BoundPolicy,
 ) -> Result<()> {
-    let outsec_name = |id: OutputSectionId| outsecs[id.index()].name.as_ref();
+    let outsec_name = |id: OutputSectionId| outsecs[id].name.as_ref();
     for (to_only, sections) in groups {
         // Output section indices in this group, by their position in it.
         let member = |osec: OutputSectionId| -> Option<usize> {

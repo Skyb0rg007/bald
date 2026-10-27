@@ -255,7 +255,7 @@ pub fn load_archive<'link>(
         .storage()
         .retain(path.display().to_string())
         .as_str();
-    let mut members = archive::parse_archive(input_context, name, data, thin)?;
+    let mut members = archive::parse_archive_at_path(input_context, name, path, data, thin)?;
     members.retain(|member| {
         let supported = bald_llvm_lto::is_bitcode(member.data)
             || bald_macho_read::filetype(member.data) == bald_macho_types::MH_OBJECT;

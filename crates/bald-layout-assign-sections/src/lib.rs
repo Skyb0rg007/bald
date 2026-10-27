@@ -1,5 +1,6 @@
 //! Output-section ordering, segment construction, and address placement.
 use anyhow::{Context, Result};
+use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -15,7 +16,8 @@ use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{
-    BASE_ADDR, Deletions, LldSegments, Placement, Segment, SegmentRules, ehdr_size, phdr_size,
+    BASE_ADDR, Deletions, LldSegments, Placement, Segment, SegmentRules, ehdr_size, header_segment,
+    phdr_size,
 };
 use bald_layout_script_order::rank::{builtin_tie_rank, section_rank};
 use bald_layout_script_order::{
@@ -30,11 +32,11 @@ use bald_layout_segments::{
     validate_section_addresses, validate_tls_adjacent,
 };
 use bald_layout_user_placement as user_placement;
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 use bald_script_early::with_dso_definitions;
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
     pub no_cross_refs: bool,
@@ -103,7 +105,7 @@ fn order_sections(
         // INSERT moves script sections after ordinary ranking.
         script => {
             order.sort_by_key(|id| {
-                let s = &outsecs[id.index()];
+                let s = &outsecs[*id];
                 (s.rank, builtin_tie_rank(&s.name, s.flags, s.sh_type))
             });
             if let Some(sc) = script {
@@ -122,9 +124,9 @@ fn order_sections(
     if let Some(align) = tls_align
         && let Some(&first) = order
             .iter()
-            .find(|section| outsecs[section.index()].flags & SHF_TLS != 0)
+            .find(|section| outsecs[**section].flags & SHF_TLS != 0)
     {
-        let osec = &mut outsecs[first.index()];
+        let osec = &mut outsecs[first];
         osec.align = osec.align.max(align);
     }
     Ok((order, script_anchors))
@@ -268,7 +270,7 @@ fn assign_addresses(
                         order,
                         script_dots,
                         object_symbols: script_objsyms,
-                        provided_symbols: &provided_syms(sc, resolution),
+                        provided_symbols: &bald_layout_script_imports::provided(sc, resolution),
                         base,
                         page,
                         segments: SegmentRules::gnu(control.script_separate_code(arch)),
@@ -328,7 +330,7 @@ fn assign_addresses(
                 && relro_addr < section.addr + section.size
         })
         .map(|section| section.offset + (relro_addr - section.addr))
-        .unwrap_or(relro_addr.saturating_sub(base));
+        .unwrap_or(FileOffset::new(relro_addr.saturating_sub(base)));
     layout_non_allocated_sections(outsecs, order, &mut off);
     if script_plans
         .first()
@@ -349,7 +351,7 @@ fn assign_addresses(
         script_syms,
         script_sym_sections,
         relro_addr,
-        relro_offset,
+        relro_offset: relro_offset.get(),
         relro_size,
     })
 }
@@ -390,7 +392,7 @@ fn ordered_addresses(
     let relro_offset = outsecs
         .iter()
         .find(|s| s.flags & SHF_ALLOC != 0 && !s.is_nobits() && s.addr == relro_addr)
-        .map_or(0, |s| s.offset);
+        .map_or(0, |s| s.offset.get());
     AssignedAddresses {
         headers_addr: ordered.headers_addr,
         segments: ordered.segments,
@@ -411,13 +413,13 @@ fn layout_non_allocated_sections(
     off: &mut u64,
 ) {
     for &i in order {
-        let section = &mut outsecs[i.index()];
+        let section = &mut outsecs[i];
         if section.flags & SHF_ALLOC == 0 && !section.is_nobits() {
             *off = align_up(*off, section.align.max(1));
-            section.offset = *off;
+            section.offset = FileOffset::new(*off);
             *off += section.size;
         } else if section.flags & SHF_ALLOC == 0 {
-            section.offset = *off;
+            section.offset = FileOffset::new(*off);
         }
     }
 }
@@ -489,8 +491,7 @@ pub fn prepare<'link>(
     script::keep_empty_common(
         &mut script_plans,
         common_sec,
-        !common_offsets.is_empty()
-            && common_sec.is_some_and(|id| outsecs.secs[id.index()].size == 0),
+        !common_offsets.is_empty() && common_sec.is_some_and(|id| outsecs.secs[id].size == 0),
         opts.script,
     );
     let OutSecs {
@@ -573,7 +574,7 @@ pub fn prepare<'link>(
         order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types)?;
     let has_tls = outsecs
         .iter()
-        .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
+        .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs.any()));
     let replacing_script = opts
         .script
         .filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
@@ -590,7 +591,7 @@ pub fn prepare<'link>(
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
-                let section = &outsecs[id.index()];
+                let section = &outsecs[id];
                 section.flags & SHF_ALLOC != 0 && section.size > 0 && in_relro(section, opts.now)
             }));
     let interp_phdr = bald_layout_script_types::interpreter_section(
@@ -606,7 +607,7 @@ pub fn prepare<'link>(
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
         // ld writes PT_GNU_PROPERTY only for a section of that name.
-        + metadata.gnu_property.as_ref().is_some_and(|_| order.iter().any(|id| outsecs[id.index()].name.as_ref() == b".note.gnu.property" && outsecs[id.index()].flags & SHF_ALLOC != 0)) as u64
+        + metadata.gnu_property.as_ref().is_some_and(|_| order.iter().any(|id| outsecs[*id].name.as_ref() == b".note.gnu.property" && outsecs[*id].flags & SHF_ALLOC != 0)) as u64
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
@@ -702,7 +703,7 @@ pub fn prepare<'link>(
                     order: &order,
                     script_dots: script_aux.dots(),
                     object_symbols: script_objsyms,
-                    provided_symbols: &provided_syms(sc, resolution),
+                    provided_symbols: &bald_layout_script_imports::provided(sc, resolution),
                     base,
                     page,
                     segments: SegmentRules {
@@ -725,7 +726,15 @@ pub fn prepare<'link>(
             }
             extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch)
                 - u64::from(relro_phdr && assigned.plan.relro.is_none());
-            (Some(assigned.plan), assigned.object_symbols)
+            // GNU ld and lld give headers the script left out of every LOAD
+            // no PT_PHDR, nor a slot for one (an interpreter needs them).
+            let mut plan = assigned.plan;
+            let slot = dyn_info.is_some() && interp_phdr.is_none() && plan.phdrs.is_none();
+            let headers = (ehdr_size(arch), plan.headers_size);
+            let unmapped = slot && header_segment(&plan.segments, headers.0, headers.1).is_none();
+            plan.phnum -= u64::from(unmapped);
+            extra_phdrs -= u64::from(unmapped);
+            (Some(plan), assigned.object_symbols)
         }
         None => (None, script_objsyms),
     };
@@ -857,9 +866,7 @@ pub fn prepare<'link>(
     }
     validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
     validate_tls_adjacent(&outsecs, &order)?;
-    let got_addr = got_sec
-        .map(|section| outsecs[section.index()].addr)
-        .unwrap_or(0);
+    let got_addr = got_sec.map(|section| outsecs[section].addr).unwrap_or(0);
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
         dyn_info
             .as_ref()
@@ -871,21 +878,21 @@ pub fn prepare<'link>(
                     .or(d.layout.plt.reserved())
             })
             .or_else(|| by_name.get(b".got.plt".as_slice()).copied())
-            .map(|section| outsecs[section.index()].addr)
+            .map(|section| outsecs[section].addr)
             .unwrap_or(got_addr)
     } else {
         got_addr
     };
     let iplt_addr = ifunc_sections
-        .map(|sections| outsecs[sections.iplt.index()].addr)
+        .map(|sections| outsecs[sections.iplt].addr)
         .unwrap_or(0);
     let igot_addr = ifunc_sections
-        .map(|sections| outsecs[sections.igot.index()].addr)
+        .map(|sections| outsecs[sections.igot].addr)
         .unwrap_or(0);
     let rela_iplt_bounds = ifunc_sections
         .and_then(|sections| sections.rela_iplt)
         .map(|section| {
-            let s = &outsecs[section.index()];
+            let s = &outsecs[section];
             (s.addr, s.addr + s.size)
         })
         .unwrap_or((0, 0));
@@ -985,15 +992,4 @@ pub fn prepare<'link>(
         },
         emit_reloc_secs,
     })
-}
-fn provided_syms(sc: &Sections, resolution: &Resolution) -> FxHashSet<bald_script_expr::AssignId> {
-    sc.effective_assignments()
-        .filter(|a| a.provide)
-        .filter(|a| {
-            resolution
-                .lookup(a.name.as_bytes())
-                .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
-        })
-        .map(|a| a.id)
-        .collect()
 }

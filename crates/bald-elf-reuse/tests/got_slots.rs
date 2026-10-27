@@ -41,7 +41,10 @@ fn every_got_slot_kind_is_bound_by_the_proofs() {
                 GotEntry::NegTpOff(_) => arch == Arch::X86,
                 GotEntry::DtpOff(_) => arch.is_ppc64(),
                 // Bound by the module word and by Scope::complete.
-                GotEntry::TlsLdIndex | GotEntry::AddrAt(..) | GotEntry::DtpOffAt(..) => false,
+                GotEntry::TlsLdIndex
+                | GotEntry::AddrAt(..)
+                | GotEntry::DtpOffAt(..)
+                | GotEntry::TpOffAt(..) => false,
             };
             assert_eq!(keyed, expected, "entry {index} on {arch:?}");
         }

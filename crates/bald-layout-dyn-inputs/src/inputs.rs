@@ -95,7 +95,8 @@ pub fn collect(
         toc_base |= scan.toc_base;
         for key in scan.got {
             if let bald_got_types::GotEntry::AddrAt(file, site)
-            | bald_got_types::GotEntry::DtpOffAt(file, site) = key
+            | bald_got_types::GotEntry::DtpOffAt(file, site)
+            | bald_got_types::GotEntry::TpOffAt(file, site) = key
             {
                 let object = &files[file.index()];
                 let relocation = object
@@ -111,6 +112,8 @@ pub fn collect(
                 };
                 if matches!(key, bald_got_types::GotEntry::DtpOffAt(..)) {
                     got.add_dtpoff_at(key, target, relocation.r_addend);
+                } else if matches!(key, bald_got_types::GotEntry::TpOffAt(..)) {
+                    got.add_tpoff_at(key, target, relocation.r_addend);
                 } else {
                     got.add_address_at(key, target, relocation.r_addend);
                 }

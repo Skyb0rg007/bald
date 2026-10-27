@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use bald_address_domains::Lma;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
 use bald_layout_bin_script::{output_alignment, power_of_two};
@@ -766,10 +767,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 lma
             }
         });
-        self.outsecs[section].lma = self
-            .load_lmas
-            .as_mut()
-            .map_or(lma, |groups| groups.place(section, address, lma));
+        self.outsecs[section].lma = Lma::new(
+            (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma)),
+        );
         if self
             .inputs
             .restore_empty_cursor(section, &self.outsecs[section], |id| {

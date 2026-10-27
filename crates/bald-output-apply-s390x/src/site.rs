@@ -88,7 +88,7 @@ pub fn apply_site(
         _ => None,
     };
     let definition = global.map(|global| resolution.globals[global.index()].def);
-    let undef_weak = matches!(definition, Some(Definition::WeakUndef));
+    let undef_weak = global.is_some_and(|g| resolution.globals[g.index()].is_unbound_weak());
     // Every PLT form names L, including literals outside executable input.
     // Weak imports keep S == 0 even when the scan allocated a callable L.
     let mut s = symbol;

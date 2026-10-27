@@ -13,6 +13,7 @@ pub fn of<'view, 'link>(
 ) -> bald_veneer_calls::VeneerLayout<'view, 'link> {
     let (dynamic, arch) = (layout.dynamic.info.as_ref(), layout.target.arch);
     bald_veneer_calls::VeneerLayout {
+        lld: layout.target.lld,
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
@@ -20,7 +21,7 @@ pub fn of<'view, 'link>(
         arm: arch.is_arm().then(|| bald_elf_arm::branch::BranchContext {
             plt: (layout.dynamic.info.as_ref())
                 .and_then(|dynamic| dynamic.layout.plt.entries())
-                .map(|plt| &layout.sections.outsecs[plt.code.index()])
+                .map(|plt| &layout.sections.outsecs[plt.code])
                 .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
             shared: layout.dynamic.shared,
             no_blx: bald_elf_arm::branch::BranchContext::no_blx(
@@ -42,7 +43,7 @@ pub fn of<'view, 'link>(
                 &layout.sections.outsecs,
                 dynamic.and_then(|dynamic| {
                     let plt = dynamic.layout.plt.entries()?;
-                    let code = &layout.sections.outsecs[plt.code.index()];
+                    let code = &layout.sections.outsecs[plt.code];
                     Some((code.addr + plt.header_size, &dynamic.metadata.plt_map))
                 }),
                 layout.target.arch == Arch::Ppc64V1,

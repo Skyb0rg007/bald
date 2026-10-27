@@ -21,9 +21,10 @@ fn offset(sections: &[OutputSection], section: u32, address: u64) -> Option<u64>
     } else {
         sections.get(section as usize)?
     };
-    section
+    let offset = section
         .offset
-        .checked_add(address.checked_sub(section.addr)?)
+        .checked_add(address.checked_sub(section.addr)?)?;
+    Some(offset.get())
 }
 pub(crate) fn word(image: &[u8], at: u64) -> Option<u32> {
     let at = usize::try_from(at).ok()?;

@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use bald_input_cache_state as cache;
 #[cfg(windows)]
 use bald_input_io::chunks::{READ_CHUNK, read_in_chunks};
+use bald_input_io::locks::LockIgnoringPoison;
 use bald_input_io::read_full;
 use bald_input_name::{NoteTime, changed_recently, note_time};
 use bald_input_storage::LinkStorage;
@@ -13,17 +14,8 @@ use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
-/// Recover poisoned guards so the original thread's panic can surface.
-trait LockIgnoringPoison<T> {
-    fn lock_ignoring_poison(&self) -> MutexGuard<'_, T>;
-}
-impl<T> LockIgnoringPoison<T> for Mutex<T> {
-    fn lock_ignoring_poison(&self) -> MutexGuard<'_, T> {
-        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-}
 pub type Remap<'a> = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync + 'a>;
 #[cfg(target_os = "linux")]
 type MappingKey = (u64, u64, u64, i64, i64, i64, i64);
@@ -40,6 +32,7 @@ fn load_shard(key: &impl std::hash::Hash) -> usize {
 pub struct InputContext<'a> {
     lld: bool,
     script_pages: Option<Box<(Option<u64>, Option<u64>)>>,
+    script_memory: Option<Box<bald_script_types::memory::Order>>,
     pub script_format: bald_script_targets::InputFormatPolicy,
     literal_input_mode: Option<Box<bald_args_common::NamedFilePosition>>,
     storage: &'a LinkStorage,
@@ -84,6 +77,7 @@ impl<'a> InputContext<'a> {
         Self {
             lld: false,
             script_pages: None,
+            script_memory: None,
             script_format: bald_script_targets::InputFormatPolicy::default(),
             literal_input_mode: None,
             storage,
@@ -114,8 +108,15 @@ impl<'a> InputContext<'a> {
         &self.native_sources
     }
     pub fn note_search_dirs(&self, rank: u32, position: usize, dirs: &[PathBuf]) {
+        if dirs.is_empty() {
+            return;
+        }
         let mut noted = self.search_dirs.lock_ignoring_poison();
         noted.extend(dirs.iter().map(|dir| (rank, position, dir.clone())));
+    }
+    pub fn forget_search_dirs(&self, position: usize) {
+        let mut noted = self.search_dirs.lock_ignoring_poison();
+        noted.retain(|(_, p, _)| *p != position);
     }
     pub fn search_dirs(&self) -> Vec<PathBuf> {
         let dirs = self.script_search_dirs();
@@ -199,6 +200,13 @@ impl<'a> InputContext<'a> {
     }
     pub fn script_pages(&self) -> (Option<u64>, Option<u64>) {
         self.script_pages.as_deref().map_or((None, None), |p| *p)
+    }
+    pub fn with_script_memory(mut self, memory: Option<bald_script_types::memory::Order>) -> Self {
+        self.script_memory = memory.map(Box::new);
+        self
+    }
+    pub fn script_memory(&self) -> Option<&bald_script_types::memory::Order> {
+        self.script_memory.as_deref()
     }
     pub fn lld(&self) -> bool {
         self.lld

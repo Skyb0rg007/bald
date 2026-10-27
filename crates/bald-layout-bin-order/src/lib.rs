@@ -103,7 +103,7 @@ fn place(
                 section,
             )
         });
-        let output = &outsecs[out_idx.index()];
+        let output = &outsecs[out_idx];
         let size = lay_out(
             files,
             deletions,
@@ -111,7 +111,7 @@ fn place(
             list.iter().map(|&(_, section)| section),
             incremental.then_some(&output.name[..]),
         );
-        outsecs[out_idx.index()].size = size;
+        outsecs[out_idx].size = size;
     }
 }
 

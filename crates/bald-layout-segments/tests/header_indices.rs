@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_types::{SHF_ALLOC, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_segments::header_indices;
@@ -17,15 +19,15 @@ fn section(i: usize, kind: usize, geometry: usize, len: usize) -> OutputSection 
         } as u64,
         sh_type: SHT_PROGBITS,
         align: 8,
-        lma: 0,
-        offset: 0,
+        lma: Lma::new(0),
+        offset: FileOffset::new(0),
         script_command: None,
         entsize: 0,
         rank: 0,
-        inputs: 1,
+        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
 

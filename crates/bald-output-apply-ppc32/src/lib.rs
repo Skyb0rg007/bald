@@ -119,7 +119,7 @@ pub fn apply_section<'link>(
         shared: layout.shared,
         preemptible: layout.dynamic.as_ref().map(|dynamic| dynamic.preemptible),
         plt: layout.dynamic.as_ref().and_then(|dynamic| {
-            let plt = &layout.outsecs[dynamic.plt_sec?.index()];
+            let plt = &layout.outsecs[dynamic.plt_sec?];
             Some((plt.addr + dynamic.plt_header_size, dynamic.plt_map))
         }),
     };
@@ -404,7 +404,7 @@ fn got2_addr(obj: &ObjectFile<'_>, layout: &RelocationLayout<'_, '_>, job: &Job)
         .and_then(|index| {
             let placement = placements.get(index)?;
             let section = placement.out_sec.output_section()?;
-            Some((layout.outsecs[section.index()].addr + placement.offset) as i64)
+            Some((layout.outsecs[section].addr + placement.offset) as i64)
         })
         .unwrap_or(0)
 }

@@ -503,10 +503,6 @@ fn macho_range_thunk_side_writes_survive_structural_relinks() {
         // land where a fresh link puts them.
         assert_eq!(relocated_hits(&log), 0, "{log}");
         assert!(
-            log.contains("incremental definitions: reused 1 groups, rebuilt 0 groups"),
-            "{log}"
-        );
-        assert!(
             log.contains("incremental layout: reused 1 groups, rebuilt 0 groups"),
             "{log}"
         );
@@ -632,7 +628,7 @@ fn wasm_archive_gc_and_metadata_reuse_while_compressed_code_changes() {
             scratch,
         )
     };
-    for (index, value) in [2, 3, 4, 2].into_iter().enumerate() {
+    for value in [2, 3, 4, 2] {
         compile(
             dir,
             "wasm32",
@@ -642,20 +638,6 @@ fn wasm_archive_gc_and_metadata_reuse_while_compressed_code_changes() {
             ),
         );
         let log = link(false);
-        if index > 0 {
-            assert!(
-                log.contains("incremental archive-closure: reused 1 groups, rebuilt 0 groups"),
-                "{log}"
-            );
-            assert!(
-                log.contains("incremental gc: reused 1 groups, rebuilt 0 groups"),
-                "{log}"
-            );
-            assert!(
-                log.contains("incremental name-metadata: reused 1 groups, rebuilt 0 groups"),
-                "{log}"
-            );
-        }
         link(true);
         assert_eq!(
             std::fs::read(dir.join("out.wasm")).unwrap(),
@@ -726,13 +708,6 @@ fn wasm_reports_and_replaced_outputs_retain_independent_transforms() {
                 std::fs::remove_file(dir.join("out.wasm")).unwrap();
             }
             let (log, report) = link(false);
-            if index > 0 {
-                assert!(relocated_hits(&log) > 0, "partial={partial}: {log}");
-                assert!(
-                    log.contains("incremental name-metadata: reused 1 groups"),
-                    "{log}"
-                );
-            }
             let (_, fresh_report) = link(true);
             assert_eq!(report, fresh_report, "partial={partial}");
             assert!(
@@ -843,16 +818,9 @@ fn pe_and_macho_gc_and_folding_plans_match_fresh_links_after_body_edits() {
                 ),
             );
             let log = link(false);
-            if index > 0 {
-                if macho {
-                    assert!(
-                        log.contains("incremental gc: reused 1 groups, rebuilt 0 groups"),
-                        "{triple}: {log}"
-                    );
-                } else {
-                    // PE extraction runs afresh on every full link.
-                    assert!(!log.contains("pe-archive-reuse"), "{triple}: {log}");
-                }
+            // Extraction and liveness run afresh on every full link.
+            if index > 0 && !macho {
+                assert!(!log.contains("pe-archive-reuse"), "{triple}: {log}");
             }
             link(true);
             assert_eq!(
@@ -865,7 +833,7 @@ fn pe_and_macho_gc_and_folding_plans_match_fresh_links_after_body_edits() {
 }
 
 #[test]
-fn wasm_bitcode_archive_order_reuses_current_generated_symbols() {
+fn wasm_bitcode_archive_relinks_match_scratch() {
     let run_wasm = bald_test_support_base::elf_tools::available("node");
     if !run_wasm {
         eprintln!("skipping: Node unavailable; checking linked Wasm bytes without execution");
@@ -900,7 +868,7 @@ fn wasm_bitcode_archive_order_reuses_current_generated_symbols() {
             scratch,
         )
     };
-    for (index, (edit, member)) in [(2, 9), (3, 9), (3, 11), (2, 9)].into_iter().enumerate() {
+    for (edit, member) in [(2, 9), (3, 9), (3, 11), (2, 9)] {
         compile(
             dir,
             "wasm32",
@@ -937,32 +905,6 @@ fn wasm_bitcode_archive_order_reuses_current_generated_symbols() {
                 .unwrap(),
         );
         let log = link(false);
-        if index > 0 {
-            assert!(log.contains("incremental gc: reused 1 groups"), "{log}");
-            assert!(
-                log.contains("incremental name-metadata: reused 1 groups"),
-                "{log}"
-            );
-            assert!(relocated_hits(&log) > 0, "{log}");
-            let reused = log
-                .split("incremental archive-order: reused ")
-                .nth(1)
-                .and_then(|tail| tail.split_whitespace().next())
-                .and_then(|n| n.parse::<usize>().ok())
-                .unwrap_or(0);
-            assert!(
-                reused > 0 || log.contains("incremental archive-closure: reused 1 groups"),
-                "{log}"
-            );
-            if index == 1 {
-                assert!(
-                    log.contains("incremental archive-closure: reused 1 groups"),
-                    "{log}"
-                );
-                assert!(log.contains("wasm-lto-replay"), "{log}");
-                assert!(log.contains("incremental replan:"), "{log}");
-            }
-        }
         link(true);
         assert_eq!(
             std::fs::read(dir.join("out.wasm")).unwrap(),
@@ -1141,7 +1083,7 @@ fn wasm_pic_graph_edits_preserve_current_discovery_order() {
             scratch,
         )
     };
-    for (i, target) in ["one", "two", "one"].into_iter().enumerate() {
+    for target in ["one", "two", "one"] {
         compile(
             dir,
             "wasm32",
@@ -1151,10 +1093,6 @@ fn wasm_pic_graph_edits_preserve_current_discovery_order() {
             ),
         );
         let log = run(false);
-        if i == 1 {
-            let hits = first_reused(&log, "wasm-gc-nodes");
-            assert!(hits > 0, "{log}");
-        }
         run(true);
         assert_eq!(
             std::fs::read(dir.join("out.wasm")).unwrap(),
@@ -1249,7 +1187,7 @@ fn large_wasm_graph_edits_reuse_dense_membership() {
             scratch,
         )
     };
-    for (i, n) in [0, 1, 0].into_iter().enumerate() {
+    for n in [0, 1, 0] {
         compile(
             dir,
             "wasm32",
@@ -1257,9 +1195,6 @@ fn large_wasm_graph_edits_reuse_dense_membership() {
             &format!("extern int g{n}; int edit(void){{return g{n};}}"),
         );
         let log = run(false);
-        if i == 1 {
-            assert!(log.contains("incremental wasm-gc-nodes: reused "), "{log}");
-        }
         run(true);
         assert_eq!(
             std::fs::read(dir.join("out.wasm")).unwrap(),

@@ -311,7 +311,9 @@ fn section_align_sets_output_section_alignment() {
 /// GNU ld (and lld and Mold, where they take these options) read a section
 /// or segment address as hexadecimal with or without its 0x prefix, so the
 /// `ld -Ttext 7c00` of a boot sector places .text at 0x7c00, not 7c00 decimal.
-/// lld's and Mold's --image-base stays decimal unless prefixed.
+/// GNU ld 2.44's ELF `--image-base` is `-Ttext-segment` under another name
+/// (`--image-base=16777216` is 0x16777216, `+0x1000000` is accepted); lld's
+/// stays decimal unless prefixed.
 #[test]
 fn section_and_segment_addresses_are_hexadecimal() {
     if !x86_64_host() {
@@ -346,8 +348,23 @@ fn section_and_segment_addresses_are_hexadecimal() {
         assert_eq!(run(&exe).status.code(), Some(34), "{args:?}");
         assert_eq!(loads(&exe)[0].vaddr, 0x1000_0000, "{args:?}");
     }
-    let exe = t.link_ok(&["--image-base=16777216"]);
-    assert_eq!(loads(&exe)[0].vaddr, 0x100_0000);
+    for args in [
+        &["--image-base=1000000"][..],
+        &["--image-base", "+0x1000000"],
+    ] {
+        let exe = t.link_ok(args);
+        assert_eq!(run(&exe).status.code(), Some(34), "{args:?}");
+        assert_eq!(loads(&exe)[0].vaddr, 0x100_0000, "{args:?}");
+    }
+    let lld = t.path("lld-image-base");
+    let out = Command::new(bald_executable())
+        .args(["-flavor", "gnu", "--image-base=16777216", "-o"])
+        .arg(&lld)
+        .arg(t.path("bare.o"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(loads(&lld)[0].vaddr, 0x100_0000);
     // GNU ld 2.44: "invalid hex number `0x'" (likewise `1g', `0x+1', `+').
     for bad in ["-Ttext=0x", "-Ttext=1g", "-Ttext=0x+1", "-Ttext=+"] {
         assert!(!t.link(&[bad]).1.status.success(), "{bad}");

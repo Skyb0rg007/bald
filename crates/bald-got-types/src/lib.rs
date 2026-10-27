@@ -35,6 +35,8 @@ pub enum GotEntry {
     AddrAt(FileId, SectionRelocationId),
     /// The symbol's TP-relative offset (initial-exec, GOTTPOFF).
     TpOff(GotTarget),
+    /// GNU PPC64 initial-exec offset keyed by symbol and addend.
+    TpOffAt(FileId, SectionRelocationId),
     /// That offset negated, for i386 code that subtracts it from the
     /// thread pointer (R_386_TLS_IE_32, filled by R_386_TLS_TPOFF32).
     NegTpOff(GotTarget),
@@ -63,11 +65,13 @@ impl Hash for GotEntry {
             Self::TlsIndex(target) => (4, target),
             Self::TlsDesc(target) => (6, target),
             Self::DtpOff(target) => (7, target),
-            Self::AddrAt(file, site) | Self::DtpOffAt(file, site) => {
+            Self::AddrAt(file, site) | Self::DtpOffAt(file, site) | Self::TpOffAt(file, site) => {
                 let kind = if matches!(self, Self::AddrAt(..)) {
                     1u64
-                } else {
+                } else if matches!(self, Self::DtpOffAt(..)) {
                     8
+                } else {
+                    9
                 };
                 state.write_u64((kind << 32) | u64::from(file.get()));
                 state.write_u64(
@@ -98,6 +102,7 @@ impl GotEntry {
             GotEntry::Addr(_)
             | GotEntry::AddrAt(..)
             | GotEntry::TpOff(_)
+            | GotEntry::TpOffAt(..)
             | GotEntry::NegTpOff(_)
             | GotEntry::DtpOff(_)
             | GotEntry::DtpOffAt(..) => word,
@@ -121,9 +126,16 @@ pub struct GotTable {
     pub addends: Option<Box<GotAddends>>,
 }
 const _: [(); 16] = [(); std::mem::size_of::<GotEntry>()];
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum AddendKind {
+    Address,
+    ModuleOffset,
+    ThreadOffset,
+}
+
 #[derive(Clone, Default)]
 pub struct GotAddends {
-    offsets: FxHashMap<(bool, GotTarget, i64), u64>,
+    offsets: FxHashMap<(AddendKind, GotTarget, i64), u64>,
     targets: FxHashMap<GotEntry, (GotTarget, i64)>,
 }
 
@@ -153,17 +165,49 @@ impl GotTable {
     }
     /// Intern an addended PPC64 address without changing ordinary entry layout.
     pub fn add_address_at(&mut self, entry: GotEntry, target: GotTarget, addend: i64) {
-        self.add_addended(entry, target, addend, false);
+        self.add_addended(entry, target, addend, AddendKind::Address);
     }
     pub fn add_dtpoff_at(&mut self, entry: GotEntry, target: GotTarget, addend: i64) {
-        self.add_addended(entry, target, addend, true);
+        self.add_addended(entry, target, addend, AddendKind::ModuleOffset);
     }
-    fn add_addended(&mut self, entry: GotEntry, target: GotTarget, addend: i64, dtp: bool) {
+    pub fn add_tpoff_at(&mut self, entry: GotEntry, target: GotTarget, addend: i64) {
+        self.add_addended(entry, target, addend, AddendKind::ThreadOffset);
+    }
+    #[inline]
+    pub fn tpoff_entry(&self, entry: GotEntry) -> Option<(GotTarget, i64)> {
+        match entry {
+            GotEntry::TpOff(target) => Some((target, 0)),
+            GotEntry::TpOffAt(..) => self.addends.as_ref()?.targets.get(&entry).copied(),
+            GotEntry::Addr(_)
+            | GotEntry::AddrAt(..)
+            | GotEntry::NegTpOff(_)
+            | GotEntry::TlsIndex(_)
+            | GotEntry::TlsLdIndex
+            | GotEntry::TlsDesc(_)
+            | GotEntry::DtpOff(_)
+            | GotEntry::DtpOffAt(..) => None,
+        }
+    }
+    pub fn tpoff_offset(&self, target: GotTarget, addend: i64) -> anyhow::Result<u64> {
+        if addend == 0 {
+            return self.offset_of(GotEntry::TpOff(target));
+        }
+        self.addends
+            .as_ref()
+            .and_then(|entries| {
+                entries
+                    .offsets
+                    .get(&(AddendKind::ThreadOffset, target, addend))
+            })
+            .copied()
+            .ok_or_else(missing_got_entry)
+    }
+    fn add_addended(&mut self, entry: GotEntry, target: GotTarget, addend: i64, kind: AddendKind) {
         let addends = self.addends.get_or_insert_with(Default::default);
-        if addends.offsets.contains_key(&(dtp, target, addend)) {
+        if addends.offsets.contains_key(&(kind, target, addend)) {
             return;
         }
-        addends.offsets.insert((dtp, target, addend), self.size);
+        addends.offsets.insert((kind, target, addend), self.size);
         addends.targets.insert(entry, (target, addend));
         self.add(entry);
     }
@@ -172,6 +216,7 @@ impl GotTable {
             GotEntry::Addr(target) => Some((target, 0)),
             GotEntry::AddrAt(..) => self.addends.as_ref()?.targets.get(&entry).copied(),
             GotEntry::TpOff(_)
+            | GotEntry::TpOffAt(..)
             | GotEntry::NegTpOff(_)
             | GotEntry::TlsIndex(_)
             | GotEntry::TlsLdIndex
@@ -187,6 +232,7 @@ impl GotTable {
             GotEntry::Addr(_)
             | GotEntry::AddrAt(..)
             | GotEntry::TpOff(_)
+            | GotEntry::TpOffAt(..)
             | GotEntry::NegTpOff(_)
             | GotEntry::TlsIndex(_)
             | GotEntry::TlsLdIndex
@@ -199,7 +245,11 @@ impl GotTable {
         }
         self.addends
             .as_ref()
-            .and_then(|entries| entries.offsets.get(&(true, target, addend)))
+            .and_then(|entries| {
+                entries
+                    .offsets
+                    .get(&(AddendKind::ModuleOffset, target, addend))
+            })
             .copied()
             .ok_or_else(missing_got_entry)
     }
@@ -218,7 +268,7 @@ impl GotTable {
         }
         self.addends
             .as_ref()
-            .and_then(|entries| entries.offsets.get(&(false, target, addend)))
+            .and_then(|entries| entries.offsets.get(&(AddendKind::Address, target, addend)))
             .copied()
             .ok_or_else(missing_got_entry)
     }

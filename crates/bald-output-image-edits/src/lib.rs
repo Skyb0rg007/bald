@@ -65,7 +65,7 @@ impl ImageEdits {
     /// whole image for it cost the digest's full pass after the copy.
     pub fn redigest(self, layout: &Layout<'_>) -> Option<std::ops::Range<usize>> {
         let exidx = bald_arm_exidx::segment(&layout.sections.outsecs).filter(|_| self.arm_exidx)?;
-        Some(exidx.offset as usize..(exidx.offset + exidx.size) as usize)
+        Some(exidx.offset.get() as usize..(exidx.offset + exidx.size).get() as usize)
     }
 
     /// What the edits can learn from the inputs and the layout alone, while

@@ -52,13 +52,13 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
             ),
         ] {
             let id = outputs.add_unique(name, flags, kind);
-            outputs.secs[id.index()].addr = address;
-            outputs.secs[id.index()].size = size;
+            outputs.secs[id].addr = address;
+            outputs.secs[id].size = size;
             order.push(id);
         }
         let owner = if program.contains(".extra") || program.contains(".marker") {
             let probe = outputs.add_unique(b".probe", 0, SHT_PROGBITS);
-            outputs.secs[probe.index()].size = 16;
+            outputs.secs[probe].size = 16;
             order.push(probe);
             probe
         } else {

@@ -12,9 +12,8 @@
 //! Local dynamic becomes `addis r3, r13, 0; addi r3, r3, 0x1000` — the
 //! address `__tls_get_addr` would have returned for offset 0, which is
 //! tp - 0x7000 + 0x8000 — and the DTP-relative accesses after it stay as they
-//! are. An initial-exec load followed by an access marked `R_PPC64_TLS`
-//! becomes an `addis` from r13 and the access's D-form twin. The Power10
-//! PC-relative forms collapse the same way into a `paddi` from r13.
+//! are. Initial-exec loads become `addis` from r13; marked accesses use their
+//! D-form twins. LLD also relaxes unmarked loads. Power10 uses `paddi` from r13.
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
@@ -194,7 +193,7 @@ pub(crate) fn initial_exec<A: Abi>(
         if rtype == R_PPC64_TLS {
             return Ok(());
         }
-        let slot = s.slot(sym, GotEntry::TpOff)?.wrapping_add(rela.r_addend);
+        let slot = s.tls_offset_slot(sym, rela.r_addend, true)?;
         if rtype == R_PPC64_GOT_TPREL_PCREL34 {
             return put34::<A>(s, dst, off, slot.wrapping_sub(p), rtype, sym);
         }

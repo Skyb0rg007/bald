@@ -70,7 +70,12 @@ fn snapshots(outsecs: &[OutputSection]) -> FxHashMap<Vec<u8>, SectionSnapshot> {
     outsecs
         .iter()
         .filter(|o| o.script_name_primary)
-        .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
+        .map(|o| {
+            (
+                o.name.to_vec(),
+                SectionSnapshot::new(o.addr, o.lma.get(), o.size),
+            )
+        })
         .collect()
 }
 
@@ -239,7 +244,7 @@ pub fn assign(
         .transpose()?;
     let mut nseg = order
         .iter()
-        .filter(|section| outsecs[section.index()].flags & SHF_ALLOC != 0)
+        .filter(|section| outsecs[**section].flags & SHF_ALLOC != 0)
         .count()
         .clamp(1, 8) as u64;
     // The walk is iterated rather than solved: the header size depends on how
@@ -327,7 +332,7 @@ pub fn assign(
             .iter()
             .map(|section| SectionAddress {
                 virtual_address: section.addr,
-                load_address: section.lma,
+                load_address: section.lma.get(),
             })
             .collect();
         // A region lld's RELRO rule took from the sections moves no
@@ -507,12 +512,10 @@ pub fn symbols(
     // before their file offsets are assigned, so replay them at their VMA.
     let replay_nonallocated = plans
         .iter()
-        .any(|plan| outsecs[plan.out_sec.index()].flags & SHF_ALLOC == 0);
+        .any(|plan| outsecs[plan.out_sec].flags & SHF_ALLOC == 0);
     let replayed_sections: FxHashSet<_> = plans
         .iter()
-        .filter(|plan| {
-            plan.address_sensitive && outsecs[plan.out_sec.index()].flags & SHF_ALLOC == 0
-        })
+        .filter(|plan| plan.address_sensitive && outsecs[plan.out_sec].flags & SHF_ALLOC == 0)
         .map(|plan| plan.out_sec)
         .collect();
     let bounds = linker_bounds(inputs.sections, outsecs, inputs.base, inputs.object_symbols);
@@ -747,7 +750,7 @@ pub fn initialize_attribute_hosts(
         if !plan.items.iter().any(|item| matches!(item, ScriptItem::Synthetic { name } if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")))
             { continue; }
         plan.zero_contents |= plan.noload();
-        let output = &mut outsecs[plan.out_sec.index()];
+        let output = &mut outsecs[plan.out_sec];
         if plan.items.iter().any(|item| {
             matches!(
                 item,

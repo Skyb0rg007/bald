@@ -1,4 +1,5 @@
-//! Complete ELF images for symbol and relocation rewriting checks.
+//! Complete ELF images for symbol and relocation rewriting checks, and
+//! relocation retyping for assembler-made fixtures.
 use bald_binary_read::endian::Endian;
 use bald_elf_section_table::{format::Format, write_shdr};
 use bald_elf_types::{
@@ -131,4 +132,67 @@ pub fn fixture(
         .patch_header(&mut out, shoff, bodies.len() as u16, 6)
         .unwrap();
     out
+}
+
+/// Rewrite relocation types in every `SHT_REL`/`SHT_RELA` table of the
+/// relocatable ELF object at `object`, mapping each `(from, to)` pair.
+///
+/// Fixtures use this for relocations the installed assembler cannot name:
+/// they emit a stand-in type it knows and retype the record here. Panics
+/// unless every `from` type occurs exactly once, so a stand-in the assembler
+/// dropped or duplicated cannot pass unnoticed.
+pub fn retype_relocations(object: &std::path::Path, map: &[(u32, u32)]) {
+    let mut bytes = std::fs::read(object).unwrap();
+    let (is64, little) = (bytes[4] == 2, bytes[5] == 1);
+    let read = |b: &[u8], at: usize, size: usize| {
+        let mut word = [0; 8];
+        if little {
+            word[..size].copy_from_slice(&b[at..at + size]);
+            u64::from_le_bytes(word)
+        } else {
+            word[8 - size..].copy_from_slice(&b[at..at + size]);
+            u64::from_be_bytes(word)
+        }
+    };
+    let word = if is64 { 8 } else { 4 };
+    // e_shoff, e_shentsize, e_shnum; then sh_offset, sh_size, sh_entsize.
+    let (shoff, shentsize, shnum) = if is64 { (40, 58, 60) } else { (32, 46, 48) };
+    let (sh_offset, sh_size, sh_entsize) = if is64 { (24, 32, 56) } else { (16, 20, 36) };
+    let shoff = read(&bytes, shoff, word) as usize;
+    let shentsize = read(&bytes, shentsize, 2) as usize;
+    let mut rewritten = vec![0; map.len()];
+    for i in 0..read(&bytes, shnum, 2) as usize {
+        let h = shoff + shentsize * i;
+        if !matches!(read(&bytes, h + 4, 4) as u32, SHT_REL | SHT_RELA) {
+            continue;
+        }
+        let offset = read(&bytes, h + sh_offset, word) as usize;
+        let size = read(&bytes, h + sh_size, word) as usize;
+        let step = read(&bytes, h + sh_entsize, word) as usize;
+        for record in (offset..offset + size).step_by(step) {
+            // ELF64 keeps the type in r_info's low 32 bits, ELF32 in its low
+            // byte: the little end of the word after r_offset.
+            let width = if is64 { 4 } else { 1 };
+            let at = record + word + if little { 0 } else { word - width };
+            let rtype = read(&bytes, at, width) as u32;
+            if let Some(n) = map.iter().position(|&(from, _)| from == rtype) {
+                let to = map[n].1;
+                assert!(width == 4 || to < 256, "ELF32 type {to} does not fit");
+                let new = if little {
+                    to.to_le_bytes()
+                } else {
+                    to.to_be_bytes()
+                };
+                let new = if little {
+                    &new[..width]
+                } else {
+                    &new[4 - width..]
+                };
+                bytes[at..at + width].copy_from_slice(new);
+                rewritten[n] += 1;
+            }
+        }
+    }
+    assert!(rewritten.iter().all(|&n| n == 1), "{map:?}: {rewritten:?}");
+    std::fs::write(object, &bytes).unwrap();
 }

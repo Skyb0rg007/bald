@@ -55,7 +55,7 @@ pub fn load_commands<'a>(data: &'a [u8], header: &MachHeader64) -> Result<&'a [u
 pub fn command_iter<'a>(
     data: &'a [u8],
     header: &MachHeader64,
-) -> Result<impl Iterator<Item = (usize, LoadCommand, &'a [u8])>> {
+) -> Result<impl Iterator<Item = (usize, LoadCommand, &'a [u8])> + use<'a>> {
     let commands = load_commands(data, header)?;
     let mut offset = 32;
     Ok(std::iter::from_fn(move || {
@@ -68,6 +68,18 @@ pub fn command_iter<'a>(
         offset += command.cmdsize as usize;
         Some((start, command, &commands[start..offset]))
     }))
+}
+
+/// The offset of the 16 `LC_UUID` bytes in `image`. Walks the commands
+/// rather than trusting a computed position: the command set varies with
+/// output kind, chained-vs-classic fixups and dylib count, and a stale
+/// offset would silently stamp the UUID over something else.
+pub fn uuid_field(image: &[u8]) -> Option<usize> {
+    let header: MachHeader64 = read_at(image, 0, "Mach-O header").ok()?;
+    let (at, _, command) = command_iter(image, &header)
+        .ok()?
+        .find(|(_, command, _)| command.cmd == bald_macho_types::LC_UUID)?;
+    (command.len() >= 24).then_some(at + 8)
 }
 
 /// Read a fixed-size Pod struct at `off`, bounds-checked. A malformed object

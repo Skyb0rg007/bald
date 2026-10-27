@@ -3,10 +3,9 @@ use bald_script_expr::{AssignId, DataCommandId};
 use bald_script_sections::{Command, InputSpec, InputSpecId, SecCommand, Sections};
 
 pub fn append(mut before: Sections, mut after: Sections) -> Sections {
-    let mut regions = before.regions().to_vec();
-    regions.extend_from_slice(after.regions());
-    let mut aliases = before.aliases().to_vec();
-    aliases.extend_from_slice(after.aliases());
+    let mut memory = bald_script_types::memory::Memory::capture(Some(&before)).unwrap_or_default();
+    memory.observe(&after);
+    let (regions, aliases) = (memory.regions, memory.aliases);
     let mut phdrs = before.phdrs().to_vec();
     phdrs.extend_from_slice(after.phdrs());
     let mut flags = Vec::new();

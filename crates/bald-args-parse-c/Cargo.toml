@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-pe-values = { path = "../bald-args-pe-values" }
 bald-args-defsym-order = { path = "../bald-args-defsym-order" }
 bald-chroot = { path = "../bald-chroot" }
 anyhow.workspace = true

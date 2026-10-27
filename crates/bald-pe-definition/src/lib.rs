@@ -380,10 +380,7 @@ fn image_version(source: &str, line: usize, tokens: &[Token], gnu: bool) -> Resu
             // Preserve the existing GNU policy independently of LLVM's reader.
             part.parse::<u16>().ok()
         } else {
-            // LLVM reads unsigned decimal u32, then narrows the PE fields.
-            (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| part.parse::<u32>().ok().map(|n| n as u16))
-                .flatten()
+            bald_args_spelling::numbers::decimal_version(part)
         };
         value.with_context(|| format!("{source}:{line}: invalid VERSION `{version}`"))
     };

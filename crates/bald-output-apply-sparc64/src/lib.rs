@@ -45,7 +45,7 @@ use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, TlsForm, tls_form,
 };
 use bald_reloc_scan_sparc64::{GotData, gotdata_form, tls_get_addr_symbol};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 
 /// `add %g7, %o0, %o0`: the delay slot of a general-dynamic call relaxed
 /// to initial-exec, adding the loaded TP offset to the thread pointer.
@@ -152,11 +152,7 @@ impl Section<'_, '_> {
             let routed = if dynamic.shared {
                 dynamic.preemptible.contains(&g)
             } else {
-                value == 0
-                    && matches!(
-                        self.resolution.globals[g.index()].def,
-                        Definition::WeakUndef
-                    )
+                value == 0 && self.resolution.globals[g.index()].is_unbound_weak()
             };
             if routed && let Some(plt) = dynamic.plt_addr(self.layout.outsecs, g) {
                 return plt;

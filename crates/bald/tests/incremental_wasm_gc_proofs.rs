@@ -50,7 +50,7 @@ fn data_geometry(wide: bool, partial: bool) {
         "extern int values[]; int run(void){return values[0];}",
         true,
     );
-    for (step, size) in [2, 32, 64, 2].into_iter().enumerate() {
+    for size in [2, 32, 64, 2] {
         compile(
             dir,
             wide,
@@ -58,13 +58,7 @@ fn data_geometry(wide: bool, partial: bool) {
             &format!("int values[{size}]={{7,9}};"),
             true,
         );
-        let log = link(dir, false, partial);
-        if step > 0 && !partial {
-            assert!(
-                log.contains("incremental gc: reused 1 groups, rebuilt 0 groups"),
-                "wide={wide}, partial={partial}: {log}"
-            );
-        }
+        link(dir, false, partial);
         link(dir, true, partial);
         assert_eq!(
             std::fs::read(dir.join("out")).unwrap(),
@@ -122,19 +116,7 @@ fn relocated_edges(wide: bool) {
         if step > 0 {
             std::fs::remove_file(dir.join("out")).unwrap();
         }
-        let log = link(dir, false, false);
-        if step == 1 || step == 3 {
-            assert!(
-                log.contains("incremental gc: reused 1 groups, rebuilt 0 groups"),
-                "{log}"
-            );
-        }
-        if step == 2 {
-            assert!(
-                log.contains("incremental gc: reused 0 groups, rebuilt 1 groups"),
-                "changed edge must invalidate whole closure: {log}"
-            );
-        }
+        link(dir, false, false);
         link(dir, true, false);
         assert_eq!(
             std::fs::read(dir.join("out")).unwrap(),

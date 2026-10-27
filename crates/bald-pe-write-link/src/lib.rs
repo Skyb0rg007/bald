@@ -14,13 +14,16 @@ use bald_pe_write_headers::{HeaderInputs, write_headers};
 use bald_pe_write_plan::{LinkOutput, PeOptions};
 use bald_pe_write_prepare::{PrepareOptions, SyntheticOptions, prepare_timed};
 
+/// Link without a PDB writer, writing images up to the given size, if a
+/// writer is given, while the next patch's state is recorded.
 pub fn link_with_pdb_timed<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
     opts: &PeOptions,
     timer: &mut bald_timing::Timer,
+    image_writer: Option<(&ImageWriter<'_>, usize)>,
 ) -> Result<LinkOutput> {
-    link_output(objects, imports, opts, Some(timer), None, None)
+    link_output(objects, imports, opts, Some(timer), None, image_writer)
 }
 
 /// Link while writing the PDB through a caller-owned output transaction.
@@ -484,8 +487,9 @@ fn link_output<'a>(
                     .unwrap_or_default();
                 let digests: Vec<[u8; 16]> = prepared.debug_plan.as_ref().map_or_else(
                     || {
+                        use rayon::prelude::*;
                         objects
-                            .iter()
+                            .par_iter()
                             .map(bald_pe_write_plan::coff_content_digest)
                             .collect()
                     },

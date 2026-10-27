@@ -157,17 +157,25 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
     // IE → LE, exactly where the scan left out the slot.
     if !layout.shared
         && !imported(input)
-        && let Some(rewrite) =
-            bald_reloc_scan::gottpoff_relaxable(rtype, src, rela.r_offset, addend)
+        && let Some(rewrite) = bald_reloc_scan::gottpoff_relaxable(rtype, src, rela.r_offset)
     {
         let apx = rtype == bald_elf_types::R_X86_64_CODE_4_GOTTPOFF;
         bald_reloc_scan::rewrite_gottpoff(dst, off, src, rela.r_offset as usize, rewrite, apx);
-        return put_i32(
-            dst,
-            input,
-            symbol.wrapping_sub(thread_pointer),
-            "TP offset out of range",
-        );
+        let bias = if layout.lld {
+            addend.wrapping_add(4)
+        } else {
+            0
+        };
+        let offset = symbol.wrapping_sub(thread_pointer).wrapping_add(bias);
+        return put_i32(dst, input, offset, "TP offset out of range");
+    }
+    if addend != -4 {
+        return Err(reloc_err(
+            input.obj,
+            rtype,
+            input.sym_idx,
+            "initial-exec TLS GOT relocation requires the PC-relative -4 addend",
+        ));
     }
     let slot = got_entry(input, GotEntry::TpOff)?;
     put_i32(

@@ -193,7 +193,7 @@ pub struct DynamicLayout<'a> {
 impl DynamicLayout<'_> {
     #[inline]
     pub fn plt_addr(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
-        let section = &outsecs[self.plt_sec?.index()];
+        let section = &outsecs[self.plt_sec?];
         let entry = *self.plt_map.get(&global)?;
         if self.arch == Arch::Sparc64 {
             // Past the small entries, SPARC's come in blocks.
@@ -344,7 +344,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 .then_some(&layout.relocations.branch_routes),
             veneer_route: &layout.relocations.veneer_route,
             dynamic_addr: layout.dynamic.info.as_ref().map_or(0, |dynamic| {
-                layout.sections.outsecs[dynamic.layout.dynamic_sec.index()].addr
+                layout.sections.outsecs[dynamic.layout.dynamic_sec].addr
             }),
             global_flags: &layout.relocations.global_flags,
             files,
@@ -380,6 +380,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         };
         let global = resolution.file_globals[symbol.file.index()][index];
         self.global_flags[global.index()] & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
+            && resolution.globals[global.index()].is_unbound_weak()
     }
 
     /// The address of `symbol`'s GOT entry of one kind (allocated in scan).

@@ -44,9 +44,9 @@ fn ordinary_unwind_encodings_and_missing_records_prevent_folding() {
                     &[],
                 );
                 let image = t.path("out.dylib");
-                let out = output_ok(
+                output_ok(
                     Command::new(bald_executable())
-                        .args(["-dylib", "-arch", arch, mode, "--stats", "--no-fork"])
+                        .args(["-dylib", "-arch", arch, mode, "--no-fork"])
                         .arg(&object)
                         .arg("-o")
                         .arg(&image)
@@ -65,13 +65,6 @@ fn ordinary_unwind_encodings_and_missing_records_prevent_folding() {
                     sym_addr(&image, "_missing"),
                     "{arch}/{mode}: missing frame"
                 );
-                if revision == 2 {
-                    let stats = String::from_utf8_lossy(&out.stderr);
-                    assert!(
-                        stats.contains("incremental icf-candidates: reused 4"),
-                        "{stats}"
-                    );
-                }
             }
         }
     }

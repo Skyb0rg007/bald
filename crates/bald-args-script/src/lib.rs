@@ -209,15 +209,50 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         texts.borrow_mut().push(text.clone());
         Ok(text)
     };
-    let mut script = bald_script::parse_linking_bytes_with_pages(
+    let mut memory = bald_script_types::memory::Memory::capture(state.sections.as_ref());
+    let mut parsed = bald_script_parse::parse_linking_bytes_with_memory(
         &text,
         Some(&load),
         state.linker_version,
         state.lld,
         state.pages,
         state.default_max_page_size,
-    )
-    .with_context(|| format!("failed to parse linker script {path}"))?;
+        memory.as_ref(),
+    );
+    if parsed.is_err() && state.lld {
+        let (prior, files) = bald_args_script_files::memory::before(
+            state.inputs,
+            root,
+            memory.as_ref(),
+            state.pages,
+            Some(&load),
+        );
+        if prior.is_some() {
+            memory = prior;
+            for (file, bytes) in files {
+                state.aux_files.push(file);
+                include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
+            }
+            parsed = bald_script_parse::parse_linking_bytes_with_memory(
+                &text,
+                Some(&load),
+                state.linker_version,
+                true,
+                state.pages,
+                state.default_max_page_size,
+                memory.as_ref(),
+            );
+        }
+    }
+    let replay_memory = memory.as_ref().map(|memory| {
+        memory.without_declarations(
+            state
+                .cli_script_order
+                .as_ref()
+                .and_then(|order| order.memory.last().map(|(_, memory)| memory)),
+        )
+    });
+    let mut script = parsed.with_context(|| format!("failed to parse linker script {path}"))?;
     if script.invalid_input_target {
         bail!("{path}: INPUT uses an unsupported TARGET");
     }
@@ -255,13 +290,14 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         text = [earlier.text, vec![b'\n'], text].concat();
         includes = [earlier.includes, includes].concat();
         *replay.borrow_mut() = includes.clone().into_iter();
-        let joined = bald_script::parse_linking_bytes_with_pages(
+        let joined = bald_script_parse::parse_linking_bytes_with_memory(
             &text,
             Some(&load),
             state.linker_version,
             state.lld,
             state.pages,
             state.default_max_page_size,
+            replay_memory.as_ref(),
         )
         .with_context(|| format!("failed to parse linker script {path}"))?;
         script.sections = joined.sections;
@@ -290,6 +326,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             state.sections.as_ref(),
             &script.input_command_ends,
             script.output.is_some(),
+            replay_memory.as_ref(),
         );
     }
     if let Some(e) = script.entry {
@@ -672,11 +709,12 @@ pub fn apply_implicit_scripts(
     let mut assigns = Vec::new();
     let mut literal_bindings = None;
     let wrap = elf.dynamic.wrap.clone();
+    let mut format_selected = false;
     for mut script in scripts {
         if let Some(bindings) = script.bindings.take() {
             literal_bindings = Some(bindings);
         }
-        bald_args_implicit_directives::apply(common, elf, &mut script)?;
+        bald_args_implicit_directives::apply(common, elf, &mut script, &mut format_selected)?;
         bald_script_wrap::rename_implicit(&mut script, &wrap);
         if let Some(layout) = script.sections.take() {
             if let Some(capture) = &mut provides {
@@ -778,11 +816,9 @@ pub fn apply_implicit_scripts(
 }
 
 /// An input script's SECTIONS command. GNU ld warns that `-T` was likely
-/// meant and appends it to its default script. Bald does too, as an INSERT
-/// after the last allocated section, when the script only adds sections;
-/// one that also sets addresses or describes the default script's sections
-/// it applies as `-T` would, as lld applies any. Assignments `--defsym`
-/// made into a script of their own move into it.
+/// meant and appends it after its default script, retaining its tail cursor.
+/// LLD applies the positional layout as `-T`. Assignments `--defsym` made
+/// into a script of their own move into it.
 fn replace_layout(
     elf: &mut bald_args_elf::ElfArgs,
     common: &bald_args_common::CommonArgs<'_>,
@@ -829,7 +865,7 @@ fn replace_layout(
         layout.default_precedes = true;
         layout.common_before_default = elf.output_kind.is_relocatable();
     }
-    if layout.inserts.is_empty() && (layout.default_precedes || only_adds_sections(&layout)) {
+    if !elf.linking.ld_lld && layout.inserts.is_empty() && layout.default_precedes {
         layout.inserts.push(bald_script_decls::Insert {
             after: true,
             section: Default::default(),
@@ -853,24 +889,6 @@ fn replace_layout(
     }
     elf.script.script_sections = Some(std::sync::Arc::new(layout));
     Ok(())
-}
-
-/// Whether a SECTIONS command only adds output sections to a default
-/// layout: it moves no address and names no section of GNU ld's script.
-fn only_adds_sections(layout: &Sections) -> bool {
-    layout.regions().is_empty()
-        && layout.phdrs().is_empty()
-        && layout.commands().iter().all(|command| match command {
-            Command::Assign(assign) => !assign.is_dot(),
-            Command::Output(output) => {
-                !bald_script_decls::default_script_section(output.name.as_bytes())
-                    && output.addr.is_none()
-                    && output.region.is_none()
-                    && output.lma_region.is_none()
-                    && output.at.is_none()
-            }
-            Command::Discard(_) | Command::Assert(..) => true,
-        })
 }
 
 /// Load the files the `-T` script's input descriptions name literally.
@@ -926,10 +944,8 @@ pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
     if let Some(sections) = state.script.script_sections.as_mut() {
         let starts = &state.elf_layout.section_start;
         let control = &state.elf_layout.control;
-        sections.z = bald_script_relro_types::ZRelro {
-            norelro: !state.elf_link.z.relro,
-            now: state.elf_link.z.now,
-        };
+        sections.z =
+            bald_script_relro_types::ZRelro::new(state.elf_link.z.relro, state.elf_link.z.now);
         set_address_overrides(sections, starts, state.common.image_base, control);
     }
 }

@@ -1,7 +1,7 @@
 use bald_macho_dylib::parse_tbd_text;
 #[test]
 fn excluded_documents_rollback_every_contribution_in_both_routes() {
-    let root = "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: /root\nexports:\n - targets: [ arm64-macos ]\n   symbols: [ _root ]\n";
+    let root = "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: /root\nreexported-libraries:\n - libraries: [ /inline ]\nexports:\n - targets: [ arm64-macos ]\n   symbols: [ _root ]\n";
     for legacy in [false, true] {
         for live in [false, true] {
             for late in [false, true] {
@@ -38,7 +38,15 @@ fn excluded_documents_rollback_every_contribution_in_both_routes() {
                         }
                         .unwrap();
                         assert_eq!(d.weak_exports.len(), usize::from(live), "{text}");
-                        assert_eq!(d.reexported.len(), usize::from(live), "{text}");
+                        assert_eq!(
+                            d.reexported,
+                            if live {
+                                vec!["/dependency"]
+                            } else {
+                                vec!["/inline"]
+                            },
+                            "{text}"
+                        );
                         assert_eq!(
                             d.thread_local_exports.len(),
                             usize::from(live && !metadata),

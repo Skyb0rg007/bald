@@ -5,9 +5,10 @@ use bald_pe_driver_types::LinkRequest;
 use std::path::{Path, PathBuf};
 
 fn proof_path(cache: CacheRead<'_>) -> Option<PathBuf> {
-    let mut path = cache.cache_path()?.as_os_str().to_owned();
-    path.push(".pe-outputs");
-    Some(path.into())
+    Some(bald_input_cache_io::side_file(
+        cache.cache_path()?,
+        ".pe-outputs",
+    ))
 }
 
 mod payload;

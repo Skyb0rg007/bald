@@ -362,6 +362,17 @@ pub fn prepare(
     needs_guid_order: bool,
     pending: &mut Option<Pending>,
 ) -> Result<(), String> {
+    // Placement refuses a changed object whose DWARF the image keeps. Say so
+    // first: a changed selection would instead retry after extraction, only
+    // to be refused the same way.
+    if let Some(name) = objects
+        .iter()
+        .find_map(|(oi, object)| kept_dwarf(state, *oi, object).then_some(object.name.as_str()))
+    {
+        return Err(format!(
+            "{name} has DWARF sections a patch would not rewrite"
+        ));
+    }
     if active(state).is_none() {
         return Ok(());
     }
@@ -549,4 +560,21 @@ fn prepare_present(
         .unwrap()
         .root = tree.root();
     Ok(())
+}
+
+/// `bald_pe_incr_place::place`'s DWARF refusal: a patch leaves kept DWARF out.
+fn kept_dwarf(state: &State<'_>, oi: usize, object: &CoffObject<'_>) -> bool {
+    let dwarf = |name: &[u8]| name.starts_with(b".debug_");
+    state
+        .objects
+        .get(oi)
+        .and_then(|o| o.detail.as_ref())
+        .is_some_and(|detail| {
+            detail
+                .sections
+                .iter()
+                .any(|s| dwarf(&state.outputs[s.out as usize].name))
+                || state.outputs.iter().any(|o| dwarf(&o.name))
+                    && (0..object.sections.len()).any(|si| dwarf(object.section_name_at(si)))
+        })
 }

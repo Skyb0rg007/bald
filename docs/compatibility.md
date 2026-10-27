@@ -896,7 +896,13 @@ their own sections below.
   not, and switch off its address-overlap check.
   A region declared twice is GNU ld's warning:
   the later `ORIGIN` and `LENGTH` apply, and both attribute lists (lld
-  refuses the script). `objcopy -O binary` images are byte-identical
+  refuses the script). Region and alias identities carry across separately
+  opened scripts, including nested input scripts. GNU reads explicit `-T`
+  declarations before positional inputs; LLD keeps their input positions.
+  Section `TYPE` expressions can read these regions and aliases. GNU uses
+  final region declarations and page constants; LLD evaluates at the parser
+  phase. Region expressions depending on script symbols remain unsupported
+  in `TYPE`, as before. `objcopy -O binary` images are byte-identical
   to GNU ld's; a fuzzer compares against ld.
 - `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`, `:NONE`). As in GNU ld, a
   declared LOAD lays its sections out in the file by load address
@@ -1025,14 +1031,14 @@ their own sections below.
   and its assignments outside `SECTIONS`, `PROVIDE` and expressions over the
   link's symbols included, as top-level script assignments: like a `-T`
   script's, an absolute one may be reached PC-relative from a PIE.
-  `OUTPUT_FORMAT`/`OUTPUT_ARCH` there are ignored; a `-r` link takes only
+  GNU ignores `OUTPUT_FORMAT`/`OUTPUT_ARCH` there; `ld.lld` applies the first
+  `OUTPUT_FORMAT`, including raw binary output. A `-r` link takes only
   constant assignments from one. A `SECTIONS` command describing output
-  sections there draws GNU ld's "did you forget -T?" warning. One that only
-  adds output sections (no `.` assignment, no address, region or `AT`, no
-  section GNU ld's default script names) joins the built-in layout after its
-  last allocated section, as GNU ld appends it to its default script; any
-  other becomes the layout as with `-T`, as in lld. A second `SECTIONS`
-  script is an error.
+  sections there draws GNU ld's "did you forget -T?" warning. GNU positional
+  output sections follow the built-in script and its final location counter,
+  including when they only introduce new section names. In the `ld.lld`
+  personality, positional `SECTIONS` replaces the built-in layout as `-T`
+  does. Explicit and positional layouts compose in source order.
 - `ADDR`, `LOADADDR`, `SIZEOF` and `ALIGNOF` of a section that does not exist
   are ld's "undefined section" error only where they are evaluated: an
   untaken `?:` arm or an unused `PROVIDE` may name anything. The sections GNU
@@ -1913,7 +1919,15 @@ ones, from COFF objects, import libraries and static archives.
   line-numbers-stripped flag; the debug-stripped flag whenever the image
   keeps no debug section, as bfd's `!hasdebug`; with `-s` the
   local-symbols-stripped flag) unless the command line sets them;
-  lld-link-style links and ARM64 keep lld's 6.0 versions and 1 MiB stack.
+  lld-link-style links, the `ld.lld` MinGW personality and ARM64 keep
+  LLD's 6.0 versions and 1 MiB stack. `ld.lld` also uses LLD's PE
+  characteristics and debug-directory defaults. Its MinGW OS/subsystem
+  versions use decimal u32 components narrowed to 16 bits; image-version
+  switches are accepted and ignored, matching LLD 18 and 23. Repeated
+  `--stack`, `--heap` and `--subsystem` reset omitted fields in `ld.lld`;
+  GNU mode retains the earlier fields. GNU PE numbers use C base-zero
+  parsing with leading ASCII whitespace and signs; LLD numbers use LLVM's
+  strict base-zero grammar. Neither trims trailing or Unicode whitespace.
   GNU-style links also follow GNU ld in these: a `--version-script` that
   makes a symbol local keeps it out of the automatic exports (explicit
   exports stay; i386 names match without their leading underscore;

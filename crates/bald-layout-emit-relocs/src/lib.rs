@@ -1,6 +1,8 @@
 //! Plan the output relocation sections requested by `--emit-relocs`.
 
 use anyhow::Result;
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf_types::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
@@ -99,7 +101,7 @@ pub fn plan_sections(
                 (b".rel".as_slice(), SHT_REL)
             };
             let entsize = arch.reloc_entry_size();
-            let name = [prefix, outsecs[target.index()].name.as_ref()]
+            let name = [prefix, outsecs[target].name.as_ref()]
                 .concat()
                 .into_boxed_slice();
             let section = OutputSectionId::from_usize_unchecked(outsecs.len());
@@ -112,14 +114,14 @@ pub fn plan_sections(
                 size: count as u64 * entsize,
                 entsize,
                 addr: 0,
-                lma: 0,
-                offset: 0,
+                lma: Lma::new(0),
+                offset: FileOffset::new(0),
                 rank: 0,
-                inputs: 0,
+                inputs: bald_output_section_bits::HostedInputs::NONE,
                 script_command: None,
                 script_name_primary: true,
-                backend_metadata: 0,
-                script_input_policy: 0,
+                backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+                script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
             });
             OutputRelocationPlan {
                 section,

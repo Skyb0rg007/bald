@@ -1,5 +1,6 @@
 //! lld-link option values, as the command line and `.drectve` sections both
 //! spell them: numbers, version pairs, sizes, subsystems and `/DEBUG` kinds.
+pub mod mingw;
 use anyhow::{Result, bail};
 use bald_args_pe::PeArgs;
 
@@ -68,7 +69,16 @@ pub fn number(value: &str) -> Result<u64> {
 /// `major[.minor]`.
 pub fn version_pair(value: &str) -> Result<(u16, u16)> {
     let (major, minor) = value.split_once('.').unwrap_or((value, "0"));
-    Ok((major.parse()?, minor.parse()?))
+    Ok((
+        version_component(major)?,
+        version_component(if minor.is_empty() { "0" } else { minor })?,
+    ))
+}
+
+/// A decimal u32 narrowed to the version field, as LLVM's PE readers do.
+pub fn version_component(value: &str) -> Result<u16> {
+    bald_args_spelling::numbers::decimal_version(value)
+        .ok_or_else(|| anyhow::anyhow!("invalid version component: {value}"))
 }
 
 /// Apply `/DEBUG[:values]` as lld-link does: each comma-separated value in

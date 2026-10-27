@@ -5,9 +5,9 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Result<()> {
     let placed: Vec<&OutputSection> = order
         .iter()
-        .map(|section| &outsecs[section.index()])
+        .map(|section| &outsecs[*section])
         .filter(|s| {
-            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs != 0)
+            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any())
         })
         .collect();
     let is_tls = |s: &&OutputSection| s.flags & SHF_TLS != 0;

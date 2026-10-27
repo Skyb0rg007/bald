@@ -4,7 +4,7 @@
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA,
 };
-use bald_got_types::GotTable;
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{IPLT_ENTRY_SIZE, IfuncSections, IpltTable};
@@ -66,7 +66,7 @@ pub fn configure_ifunc_sections(
     let iplt_section = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
 
     // ppc64 has an address stub and two call stubs per IFUNC.
-    outsecs.secs[iplt_section.index()].size = match arch {
+    outsecs.secs[iplt_section].size = match arch {
         Arch::Ppc64 | Arch::Ppc64Be => bald_elf_ppc64::iplt_size(count),
         Arch::Ppc64V1 => bald_elf_ppc64::v1_iplt_size(count),
         // SPARC's canonical stubs call bodies placed after them.
@@ -79,7 +79,7 @@ pub fn configure_ifunc_sections(
         _ => count * IPLT_ENTRY_SIZE,
     };
 
-    outsecs.secs[iplt_section.index()].set_generated_alignment(16);
+    outsecs.secs[iplt_section].set_generated_alignment(16);
     let igot_section = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
 
     // An ELFv1 slot is a function descriptor, which the loader fills.
@@ -87,8 +87,8 @@ pub fn configure_ifunc_sections(
         Arch::Ppc64V1 => bald_elf_ppc64::V1_DESCRIPTOR,
         _ => word,
     };
-    outsecs.secs[igot_section.index()].size = count * slot;
-    outsecs.secs[igot_section.index()].set_generated_alignment(word);
+    outsecs.secs[igot_section].size = count * slot;
+    outsecs.secs[igot_section].set_generated_alignment(word);
 
     let rela_iplt = if routing.in_jmprel || routing.in_rela_dyn {
         None
@@ -100,8 +100,8 @@ pub fn configure_ifunc_sections(
         };
         let section_index = outsecs.get_sec(name, SHF_ALLOC, section_type);
 
-        outsecs.secs[section_index.index()].size = count * rel_bytes;
-        outsecs.secs[section_index.index()].set_generated_alignment(word);
+        outsecs.secs[section_index].size = count * rel_bytes;
+        outsecs.secs[section_index].set_generated_alignment(word);
         Some(section_index)
     };
     Some(IfuncSections {
@@ -132,7 +132,7 @@ pub fn configure_got_section(
         SHF_ALLOC
     };
     let index = outsecs.get_sec(b".got", flags, SHT_PROGBITS);
-    let section = &mut outsecs.secs[index.index()];
+    let section = &mut outsecs.secs[index];
     section.flags |= flags;
     // A script's `.got` that `*.got` made the COMMON home is NOBITS; the
     // GOT's slots are file contents.
@@ -156,4 +156,35 @@ pub const fn plt_tags(arch: Arch, pads: bool, pac: bool) -> u64 {
         Arch::Aarch64 | Arch::Aarch64Be => pads as u64 + pac as u64,
         _ => 0,
     }
+}
+
+/// Count loader TLS records from the same GOT contributor set the writer visits.
+pub fn count_tls_relocations(
+    got: &GotTable,
+    shared: bool,
+    loader: bool,
+    uses_dynsym: impl Fn(GotTarget) -> bool,
+) -> u64 {
+    got.entries
+        .iter()
+        .map(|&(entry, _)| match entry {
+            GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
+                u64::from(uses_dynsym(target) || shared)
+            }
+            GotEntry::TpOffAt(..) => {
+                let target = got.tpoff_entry(entry).expect("interned TP offset").0;
+                u64::from(shared || uses_dynsym(target))
+            }
+            GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => u64::from(
+                got.dtpoff_entry(entry)
+                    .is_some_and(|(target, _)| uses_dynsym(target)),
+            ),
+            // A symbolic tls_index always needs both module and offset, even without PT_INTERP (the loader can be invoked directly).
+            GotEntry::TlsIndex(target) if uses_dynsym(target) => 2,
+            GotEntry::TlsIndex(_) => u64::from(loader),
+            GotEntry::TlsLdIndex => u64::from(loader),
+            GotEntry::TlsDesc(_) => 1,
+            GotEntry::Addr(_) | GotEntry::AddrAt(..) => 0,
+        })
+        .sum()
 }

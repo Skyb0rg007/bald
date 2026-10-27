@@ -47,6 +47,26 @@ pub fn parse_linking_bytes_with_pages(
     pages: (Option<u64>, Option<u64>),
     default_max_page_size: u64,
 ) -> bald_error::Result<Script> {
+    parse_linking_bytes_with_memory(
+        text,
+        load,
+        linker_version,
+        lld,
+        pages,
+        default_max_page_size,
+        None,
+    )
+}
+
+pub fn parse_linking_bytes_with_memory(
+    text: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+    lld: bool,
+    pages: (Option<u64>, Option<u64>),
+    default_max_page_size: u64,
+    memory: Option<&bald_script_types::memory::Memory>,
+) -> bald_error::Result<Script> {
     parse_with_inner(
         text,
         load,
@@ -54,6 +74,7 @@ pub fn parse_linking_bytes_with_pages(
         lld,
         pages,
         default_max_page_size,
+        memory,
     )
     .map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic))
 }
@@ -96,6 +117,7 @@ fn parse_with_inner(
     lld: bool,
     pages: (Option<u64>, Option<u64>),
     default_max_page_size: u64,
+    memory: Option<&bald_script_types::memory::Memory>,
 ) -> std::result::Result<Script, bald_error::Diagnostic> {
     let mut state = State {
         pages,
@@ -106,6 +128,17 @@ fn parse_with_inner(
         ..State::default()
     };
     let mut acc = Acc::default();
+    if let Some(memory) = memory {
+        acc.regions = memory.regions.clone();
+        acc.aliases.extend(
+            memory
+                .aliases
+                .iter()
+                .map(|(alias, target)| (alias.as_bytes().into(), target.as_bytes().into())),
+        );
+        state.fill_regions = memory.regions.clone();
+        state.fill_aliases = memory.aliases.clone();
+    }
     {
         let mut parser = Parser {
             src: text,
@@ -118,6 +151,22 @@ fn parse_with_inner(
         if let Err(error) = parser.script_into(&mut acc) {
             return Err(error.at_if_missing(parser.pos));
         }
+    }
+    // An inherited namespace must not turn an empty/INPUT-only script into
+    // a new layout, or turn plain assignments into MEMORY-only placement.
+    if !acc.saw_sections
+        && memory.is_some_and(|memory| {
+            acc.regions == memory.regions
+                && acc.aliases.len() == memory.aliases.len()
+                && memory.aliases.iter().all(|(alias, target)| {
+                    acc.aliases
+                        .get(alias.as_bytes())
+                        .is_some_and(|name| name.as_ref() == target.as_bytes())
+                })
+        })
+    {
+        acc.regions.clear();
+        acc.aliases.clear();
     }
     let check_arithmetic = state.check_assignment_arithmetic;
     let mut script = acc.finish(state)?;

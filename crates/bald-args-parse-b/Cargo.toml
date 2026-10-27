@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-pe-values = { path = "../bald-args-pe-values" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-package-metadata = { path = "../bald-args-package-metadata" }
 bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }

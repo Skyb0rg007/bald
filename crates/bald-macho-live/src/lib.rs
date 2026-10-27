@@ -1,6 +1,5 @@
 //! Dead-strip reachability for Mach-O atoms.
 mod graph;
-mod incremental;
 pub mod roots;
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
@@ -42,7 +41,7 @@ pub fn compute_with_edges(
     UnwindEdges(edges): UnwindEdges,
     record_parents: bool,
 ) -> LiveSections {
-    compute_reusing(
+    compute_rooted(
         objects,
         root_candidates,
         roots::Globals {
@@ -52,19 +51,16 @@ pub fn compute_with_edges(
         (names, object_names),
         UnwindEdges(edges),
         record_parents,
-        None,
         &[],
     )
 }
-#[expect(clippy::too_many_arguments)]
-pub fn compute_reusing(
+pub fn compute_rooted(
     objects: &[MachoObject],
     root_candidates: &[&[u8]],
     globals: roots::Globals<'_>,
     (names, object_names): (&NameTable, &ObjectNames),
     UnwindEdges(edges): UnwindEdges,
     record_parents: bool,
-    reuse: Option<&bald_relink_reuse::Session>,
     aliases: &[(String, String)],
 ) -> LiveSections {
     let mut definitions = graph::definitions(objects, object_names, names);
@@ -87,30 +83,17 @@ pub fn compute_reusing(
             taken[name.index()].store(true, Ordering::Relaxed);
         }
     }
-    let mut live = if let Some(session) = reuse {
-        incremental::compute(
-            objects,
-            object_names,
-            &definitions,
-            &edges,
-            &roots,
-            &taken,
-            record_parents,
-            session,
-        )
-    } else {
-        reachable(
-            objects,
-            object_names,
-            &graph::Taken {
-                definitions: &definitions,
-                taken: Some(&taken),
-            },
-            &edges,
-            roots,
-            record_parents,
-        )
-    };
+    let mut live = reachable(
+        objects,
+        object_names,
+        &graph::Taken {
+            definitions: &definitions,
+            taken: Some(&taken),
+        },
+        &edges,
+        roots,
+        record_parents,
+    );
     live.names = (!globals.all || private_common).then(|| {
         let mut referenced: Vec<bool> = taken
             .iter()

@@ -16,13 +16,7 @@ const HAS_CLONE_BACKEND: bool = cfg!(any(target_vendor = "apple", windows, targe
 
 /// Where the copy of the output a cache describes is kept.
 pub fn path_beside(cache: &Path) -> PathBuf {
-    named_beside(cache, ".output")
-}
-
-fn named_beside(cache: &Path, suffix: &str) -> PathBuf {
-    let mut path = cache.as_os_str().to_owned();
-    path.push(suffix);
-    PathBuf::from(path)
+    bald_input_cache_io::side_file(cache, ".output")
 }
 
 #[cfg(target_vendor = "apple")]
@@ -200,7 +194,7 @@ pub fn forget(cache: &Path) {
 
 /// Keep a copy of a side output, such as a PDB, beside `cache` under `suffix`.
 pub fn retain_side(output: &Path, cache: &Path, suffix: &str) {
-    keep(output, &named_beside(cache, suffix));
+    keep(output, &bald_input_cache_io::side_file(cache, suffix));
 }
 
 /// Put a side output's kept copy back at `output` if it is gone. The caller
@@ -209,7 +203,7 @@ pub fn restore_side(output: &Path, cache: &Path, suffix: &str) -> bool {
     if !HAS_CLONE_BACKEND {
         return false;
     }
-    let kept = named_beside(cache, suffix);
+    let kept = bald_input_cache_io::side_file(cache, suffix);
     std::fs::symlink_metadata(output).is_err() && intact(&kept) && clone(&kept, output)
 }
 

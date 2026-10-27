@@ -1,4 +1,4 @@
-use bald_input_origin::{Origin, Source};
+use bald_input_origin::Source;
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
 use bald_script_expr::{Assign, Expr};
 use bald_script_file_match::FilePattern;
@@ -389,7 +389,7 @@ pub struct Sections {
     overrides: AddressOverrides,
     #[expect(clippy::box_collection)]
     dropped: std::sync::OnceLock<Box<Vec<bool>>>,
-    linker_file: std::sync::OnceLock<Box<(String, Origin)>>,
+    linker_file: std::sync::OnceLock<Box<bald_input_origin::OwnedSource>>,
     pub lazy_warnings: bald_script_decls::LazyWarnings,
 }
 const SHF_WRITE: u64 = 0x1;
@@ -512,14 +512,10 @@ impl Sections {
         self.file_sensitive
     }
     pub fn set_linker_file(&self, file: Source<'_>) {
-        let _ = self
-            .linker_file
-            .set(Box::new((file.name.to_owned(), file.origin)));
+        let _ = self.linker_file.set(Box::new(file.to_owned_source()));
     }
     pub fn linker_file(&self) -> Source<'_> {
-        self.linker_file
-            .get()
-            .map_or_else(|| "".into(), |file| file.1.source(&file.0))
+        (self.linker_file.get()).map_or_else(|| "".into(), |file| file.source())
     }
     /// Where a section the linker makes itself goes when a pattern of this
     /// (replacing) script claims it for another output section or for

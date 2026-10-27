@@ -588,6 +588,29 @@ fn run(
             parsed.elf.linking.verbose,
             input_remap,
         )
+        .with_script_memory(
+            bald_script_types::memory::Memory::capture(
+                parsed.elf.script.script_sections.as_deref(),
+            )
+            .map(|memory| {
+                if parsed.elf.linking.ld_lld {
+                    bald_script_types::memory::Order {
+                        initial: None,
+                        events: parsed
+                            .elf
+                            .script
+                            .cli_script_order
+                            .as_ref()
+                            .map_or_else(Vec::new, |order| order.memory.clone()),
+                    }
+                } else {
+                    bald_script_types::memory::Order {
+                        initial: Some(memory),
+                        events: Vec::new(),
+                    }
+                }
+            }),
+        )
         .with_lld(parsed.elf.linking.ld_lld)
         .with_literal_input_mode(parsed.elf.script.literal_input_mode)
         .with_script_pages((

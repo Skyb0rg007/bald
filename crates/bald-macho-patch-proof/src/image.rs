@@ -53,10 +53,9 @@ impl OutputImage {
         head.resize(32 + commands_size, 0);
         file.read_exact_at(&mut head[32..], 32).ok()?;
         let (mut uuid_field, mut symtab, mut signature) = (None, None, None);
-        let mut at = 32;
-        for _ in 0..u32_le(&head, 16)? {
-            let (command, size) = (u32_le(&head, at)?, u32_le(&head, at + 4)?);
-            match command {
+        let header: bald_macho_types::MachHeader64 = bald_binary_read::pod(&head, 0)?;
+        for (at, command, _) in bald_macho_read::command_iter(&head, &header).ok()? {
+            match command.cmd as usize {
                 LC_UUID => uuid_field = Some(at + 8),
                 LC_SYMTAB => {
                     symtab = Some((
@@ -69,7 +68,6 @@ impl OutputImage {
                 LC_CODE_SIGNATURE => signature = Some(u32_le(&head, at + 8)?),
                 _ => {}
             }
-            at = at.checked_add(size).filter(|_| size >= 8)?;
         }
         let uuid_field = uuid_field?;
         let uuid = head.get(uuid_field..uuid_field + 16)?.try_into().ok()?;

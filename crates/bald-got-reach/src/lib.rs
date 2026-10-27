@@ -117,7 +117,7 @@ fn file_far_targets(
         let Some(out_sec) = placement.out_sec.output_section() else {
             continue;
         };
-        let osec = &layout.sections.outsecs[out_sec.index()];
+        let osec = &layout.sections.outsecs[out_sec];
         if osec.flags & SHF_ALLOC == 0 {
             continue;
         }

@@ -7,7 +7,7 @@ pub fn write_binary_image(path: &Path, outsecs: &[OutputSection]) -> Result<()> 
     let mut parts: Vec<(u64, u64, u64)> = outsecs
         .iter()
         .filter(|o| o.flags & SHF_ALLOC != 0 && !o.is_nobits() && o.size > 0)
-        .map(|o| (o.lma, o.offset, o.size))
+        .map(|o| (o.lma.get(), o.offset.get(), o.size))
         .collect();
     if parts.is_empty() {
         std::fs::write(path, [])?;

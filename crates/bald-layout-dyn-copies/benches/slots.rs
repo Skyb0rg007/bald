@@ -159,8 +159,8 @@ fn main() {
     let mut outsecs = OutSecs::default();
     let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
     let relro = outsecs.get_sec(b".data.rel.ro", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-    outsecs.secs[bss.index()].size = 3;
-    outsecs.secs[relro.index()].size = 5;
+    outsecs.secs[bss].size = 3;
+    outsecs.secs[relro].size = 5;
     let mut expected_copies = copies.clone();
     let mut expected_aliases = aliases.clone();
     let mut expected_sections = outsecs.clone();
@@ -195,8 +195,8 @@ fn main() {
     );
     let start = Instant::now();
     for _ in 0..iterations {
-        outsecs.secs[bss.index()].size = 3;
-        outsecs.secs[relro.index()].size = 5;
+        outsecs.secs[bss].size = 3;
+        outsecs.secs[relro].size = 5;
         allocate(
             black_box(&mut copies),
             black_box(&displaced),
