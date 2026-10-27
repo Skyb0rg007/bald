@@ -186,26 +186,12 @@ impl FilePattern {
             return scoped.0.matches(file);
         }
         if let Self::Registered(registered) = self {
-            return registered
-                .1
-                .binary_search(&(file.name.as_ptr() as usize, file.name.len()))
-                .is_ok();
+            return registered.1.binary_search(&file.buffer_key()).is_ok();
         }
         if let Self::Lld(pattern) = self {
             return pattern.matches(file);
         }
-        let native = file.origin.native(file.name);
-        let decoded_archive;
-        let decoded_member;
-        let (archive, member) = if let Some(native) = &native {
-            native.parts()
-        } else {
-            let (archive, member) = file.origin.file_names(file.name);
-            decoded_archive = bald_input_file_name::decode(archive);
-            decoded_member = member.map(bald_input_file_name::decode);
-            (decoded_archive.as_ref(), decoded_member.as_deref())
-        };
-        match self {
+        file.with_native_parts(|archive, member| match self {
             Self::Name(pattern) => {
                 matches_name(pattern, archive)
                     || member.is_some_and(|member| matches_name(pattern, member))
@@ -224,7 +210,7 @@ impl FilePattern {
                         && (is_empty(&patterns.1) || matches_name(&patterns.1, archive))
                 }
             },
-        }
+        })
     }
 }
 

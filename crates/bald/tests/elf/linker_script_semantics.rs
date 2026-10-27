@@ -9150,3 +9150,36 @@ fn insert_groups_can_own_their_anchor() {
         }
     }
 }
+
+/// In an output section an unspaced `sym=.;` is one filename token to both
+/// reference lexers: GNU ld 2.44 fails with "cannot find empty_start=.",
+/// and LLD 23 links, matching no file and leaving the symbol undefined.
+#[test]
+fn unspaced_output_section_assignment_is_a_filename() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let script = "SECTIONS { .text : { empty_start=.; *(.text) } }";
+    let err = link_err(&t, "unspaced", script, &[]);
+    assert!(err.contains("empty_start=."), "{err}");
+    let spaced = link_ok(&t, "spaced", &script.replace('=', " = "), &[]);
+    let text = section_table(&spaced)
+        .into_iter()
+        .find(|section| section.0 == ".text")
+        .unwrap();
+    assert_eq!(sym(&spaced, "empty_start"), text.1);
+    let path = write_file(&t, "lld.ld", script);
+    let exe = t.path("lld-out");
+    let out = std::process::Command::new(bald_test_support_base::bald_executable())
+        .args(["-flavor", "gnu", "-T"])
+        .arg(&path)
+        .arg("-o")
+        .arg(&exe)
+        .arg(t.path("a.o"))
+        .output()
+        .unwrap();
+    assert_success(&out);
+    assert_eq!(symbol_value(&exe, "empty_start"), None);
+}

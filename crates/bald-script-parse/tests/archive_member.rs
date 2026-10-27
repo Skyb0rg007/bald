@@ -38,7 +38,12 @@ fn archive_member_patterns() {
         ("EXCLUDE_FILE(:mm.o) *(.text.*)", member, true),
         ("EXCLUDE_FILE(:mm.o) *(.text.*)", plain, false),
     ] {
-        assert_eq!(claims(body, file), expected, "{body} on {}", file.name);
+        assert_eq!(
+            claims(body, file),
+            expected,
+            "{body} on {:?}",
+            file.encoded_parts()
+        );
     }
 }
 

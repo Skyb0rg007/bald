@@ -94,3 +94,50 @@ fn provide_and_hidden_keep_their_separate_assignment_grammar() {
         }
     }
 }
+
+/// In an output section a statement starts with a filename token, which
+/// takes `=` and most operator bytes: GNU ld 2.44 reads `foo=7;` as the file
+/// `foo=7` ("cannot find foo=7") and LLD 23 as a file pattern matching
+/// nothing; neither defines `foo`. GNU ld also needs the operator to end
+/// its own token (`foo =7;` names the file `foo`), which LLD does not.
+#[test]
+fn output_section_assignments_follow_the_filename_lexer() {
+    // (statement, GNU assigns, LLD assigns), each checked against both
+    // reference linkers.
+    for (statement, gnu, lld) in [
+        ("foo=7;", false, false),
+        ("foo= 7;", false, false),
+        ("foo=-7;", false, false),
+        ("foo =7;", false, true),
+        ("foo = 7;", true, true),
+        ("foo = -7;", true, true),
+        ("foo =(7);", true, true),
+        ("foo /* x */ = 7;", true, true),
+        ("\"foo\"=7;", false, true),
+        ("\"foo\" = 7;", true, true),
+        ("foo+=7;", false, false),
+        ("foo +=7;", false, true),
+        ("foo += 7;", true, true),
+        ("foo^=7;", false, false),
+        ("foo ^=7;", false, true),
+        ("foo ^= 7;", true, true),
+        ("foo*=7;", false, false),
+        ("foo *= 7;", true, true),
+        ("foo&=7;", true, true),
+        ("foo |=7;", true, true),
+        ("foo<<=1;", true, true),
+    ] {
+        for (frontend, assigns) in [(false, gnu), (true, lld)] {
+            let text = format!("SECTIONS {{ .text : {{ *(.text) {statement} }} }}");
+            let defined = parse_linking_for(&text, None, false, frontend).is_ok_and(|script| {
+                script
+                    .sections
+                    .unwrap()
+                    .symbols()
+                    .iter()
+                    .any(|symbol| symbol.0 == b"foo")
+            });
+            assert_eq!(defined, assigns, "lld={frontend}: {text}");
+        }
+    }
+}
