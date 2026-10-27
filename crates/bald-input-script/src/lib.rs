@@ -21,6 +21,7 @@ pub mod registration;
 pub struct ImplicitScript {
     /// Original top-level input index, shared by scripts nested through INPUT.
     pub position: usize,
+    pub replay_search_dirs: Option<Vec<std::path::PathBuf>>,
     /// Expanded raw-unit boundary at script opening, relative until flattened.
     pub load_position: usize,
     pub opening_phase: ProvidePhase,
@@ -47,8 +48,7 @@ pub struct ImplicitScript {
     pub entry: Option<bald_script_name::Name>,
     /// `EXTERN(symbol ...)`: undefined references, as `-u` makes.
     pub externs: Vec<bald_script_name::Name>,
-    /// Assignments outside SECTIONS (`PROVIDE` and `HIDDEN` too), which
-    /// join the link's top-level script assignments as `--defsym`'s do.
+    /// Assignments outside SECTIONS, joining the link like `--defsym`.
     pub assignments: Vec<Assign>,
     /// A SECTIONS command that describes output sections: GNU ld warns
     /// that `-T` was probably meant, and lld applies it as `-T` would.
@@ -80,9 +80,8 @@ impl ImplicitScript {
     }
 }
 
-/// Parse text that may be a linker script. Returns None for data that
-/// cannot be one. A script that asks nothing of the link (empty, comments
-/// only, or only `TARGET(...)`) is still one, as GNU ld and lld accept it.
+/// Parse possible linker-script text, including scripts without directives.
+/// Return None for data that cannot be a script.
 /// Syntax errors stay errors so their precise diagnostics are not replaced
 /// by a generic "unrecognized file type".
 /// `load` reads the files its `INCLUDE`s name.
@@ -157,6 +156,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
         Some(None) => (Vec::new(), script.sections.take()),
     };
     Ok(ImplicitScript {
+        replay_search_dirs: None,
         position: 0,
         load_position: 0,
         opening_phase: ProvidePhase::BeforeDefault,

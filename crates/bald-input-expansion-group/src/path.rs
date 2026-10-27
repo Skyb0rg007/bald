@@ -90,3 +90,24 @@ pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) ->
         Target::of(&head)
     })
 }
+
+/// Searched DSOs without DT_SONAME retain the library basename in DT_NEEDED.
+pub fn searched_library<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    resolved: PathBuf,
+) -> (FilePath<'link>, Option<&'link str>) {
+    let identity = name.strip_prefix(':').map_or_else(
+        || {
+            resolved
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
+        },
+        str::to_string,
+    );
+    (
+        retain_file_path(storage, resolved),
+        Some(storage.retain(identity).as_str()),
+    )
+}
