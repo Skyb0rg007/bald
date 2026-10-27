@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
 use bald_layout_bin_script::{output_alignment, power_of_two};
@@ -7,11 +7,11 @@ use bald_layout_placement::Placement;
 use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::events;
-use bald_layout_script_output::is_tbss;
+use bald_layout_script_output::{is_tbss, pass};
 use bald_layout_script_regions::RegionChecks;
 use bald_layout_script_state::{
-    EmptySections, Event, LayoutEnv, PassInputs, PassResult, RelroBounds, Replayed,
-    declared_region, layout_regions, region_index,
+    EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, declared_region,
+    layout_regions, region_index,
 };
 use bald_layout_script_types::{LoadTracking, ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
 use bald_script_eval_reuse::eval_in_section;
@@ -296,6 +296,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     0
                 } else if let Some(index) = region.filter(|_| assigns.clone().next().is_some()) {
                     self.regions[index].cursor
+                } else if output.overlay.is_some() && output.overlay == self.overlay.group {
+                    self.overlay.vma
                 } else {
                     self.dot
                 };
@@ -313,8 +315,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     (self.empty.listed).insert(output.name.clone().into_bytes(), place);
                     body_dot = place.0;
                 }
-                if let Some(at) = &output.at {
-                    let load = self.eval(at, body_dot)?;
+                let at = output
+                    .at
+                    .as_ref()
+                    .map(|at| self.eval(at, body_dot))
+                    .transpose()?;
+                if let Some(load) = at {
                     self.empty.load_addresses.insert(output.name.to_vec(), load);
                 }
                 let has_assignments = assigns.clone().next().is_some();
@@ -333,6 +339,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     let result =
                         bald_layout_script_defaults::empty_body(result, &section, inputs, owner);
                     self.define(&assignment.name, result, Some(&section));
+                }
+                if let Some(group) = output
+                    .overlay
+                    .filter(|&g| !inputs.lld || self.overlay.group == Some(g))
+                {
+                    let last = &mut self.loads.last[region_slot(region)];
+                    let member = (body_dot, at);
+                    self.dot = pass::absent_overlay_member(&mut self.overlay, last, group, member);
+                    return Ok(());
                 }
                 self.dot = if !has_assignments && inputs.lld {
                     before
@@ -939,25 +954,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     regions: &self.regions,
                 },
             )?;
-            let adjusted = self.inputs.gnu_relro_adjusted();
-            let relro = match (self.data_segment.get(), self.relro_end.get()) {
-                (Some((start, _)), Some((end, pad_end, prefix))) if start <= end || adjusted => {
-                    let inside = (self.outsecs.iter())
-                        .filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
-                    let live = inside.clone().any(|o| o.size > 0 && o.addr < prefix);
-                    (live || adjusted).then(|| RelroBounds {
-                        start,
-                        content_end: end,
-                        prefix_end: prefix,
-                        region_end: pad_end,
-                        align: inside.fold(1, |align, o| align.max(o.align)),
-                    })
-                }
-                (_, Some(_)) if !self.inputs.lld => {
-                    bail!("linker script: invalid assignment to location counter")
-                }
-                _ => None,
-            };
+            let relro = pass::relro_bounds(
+                self.outsecs,
+                (self.data_segment.get(), self.relro_end.get()),
+                (self.inputs.gnu_relro_adjusted(), self.inputs.lld),
+            )?;
             (segments, offset, image_end, relro)
         } else {
             (Vec::new(), 0, 0, None)
