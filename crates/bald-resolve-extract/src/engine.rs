@@ -192,7 +192,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                         ExtractionView::Summary { syms, lazy: false, .. } => syms.iter().any(|symbol| {
                             matches!(symbol, LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) if *n == name.as_slice())
                         }),
-                        _ => false,
+                        ExtractionView::Summary { .. } | ExtractionView::Dso(_) => false,
                     }
                 });
             if prior_definition {
@@ -266,7 +266,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             ExtractionView::Summary {
                 lazy: true, data, ..
             } => data.len(),
-            _ => 0,
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {
+                0
+            }
         })
     });
     let link = Link {
@@ -763,7 +765,7 @@ where
             lazy: true,
             ..
         } => Some((syms, meta, resolved.member(index))),
-        _ => None,
+        ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => None,
     };
     bald_resolve_extract_drain::drain(
         &members,

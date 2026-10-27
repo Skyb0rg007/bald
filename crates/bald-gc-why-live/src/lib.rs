@@ -51,7 +51,13 @@ pub fn why_live(
                 .get(sym - obj.first_global)?;
             match resolution.globals.get(gidx.index())?.def {
                 Definition::Section(r) => r,
-                _ => return None,
+                Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => return None,
             }
         } else {
             InputSymbolId::from_usize_unchecked(fi, sym)
@@ -85,7 +91,13 @@ pub fn why_live(
         Definition::Section(r) => files[r.file.index()]
             .sym_real_section(r.sym.index())
             .map(|s| InputSectionId::new(r.file, s)),
-        _ => None,
+        Definition::Common { .. }
+        | Definition::LinkerDefined
+        | Definition::Absolute { .. }
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::Dynamic { .. }
+        | Definition::DiscardedCommon { .. } => None,
     });
     let patterns: Vec<Pattern> = patterns.iter().map(|p| Pattern::parse(p)).collect();
     let mut out = Vec::new();

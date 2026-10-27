@@ -132,7 +132,13 @@ impl<'a, 'link> Calls<'a, 'link> {
                         Some(def) => (r.file.index(), *def, r.sym.index()),
                         None => return Ok(None),
                     },
-                    _ => return Ok(None),
+                    Definition::Common { .. }
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => return Ok(None),
                 }
             }
             None => (file, obj, sym),

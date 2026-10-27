@@ -165,7 +165,7 @@ fn prepare_present(
             },
             |key| match shared.borrow().resolve_key(key)? {
                 Resolved::Address(rva) | Resolved::Defined { rva, .. } => u32::try_from(rva).ok(),
-                _ => None,
+                Resolved::Absolute(_) | Resolved::Gone => None,
             },
         )
         .map_err(|miss| {
@@ -173,7 +173,7 @@ fn prepare_present(
                 match miss {
                     Miss::Capacity => Kind::Capacity,
                     Miss::Ledger => Kind::State,
-                    _ => Kind::Proof,
+                    Miss::Allocation | Miss::Import => Kind::Proof,
                 },
                 format!("runtime pseudo-relocation transaction: {miss:?}"),
             )

@@ -25,7 +25,7 @@ fn fill(
         .iter()
         .find_map(|command| match command {
             SecCommand::Fill(fill) => Some(fill.bytes.clone()),
-            _ => None,
+            SecCommand::Assign(_) | SecCommand::Input(_) | SecCommand::Data(_) => None,
         })
         .unwrap())
 }

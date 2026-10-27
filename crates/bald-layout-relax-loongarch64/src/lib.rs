@@ -351,7 +351,7 @@ fn plan_section(
                         remove(4, &mut deleted);
                     }
                 }
-                _ => remove(4, &mut deleted),
+                TlsDescForm::InitialExec | TlsDescForm::LocalExec => remove(4, &mut deleted),
             },
             R_LARCH_TLS_DESC_PC_LO12
                 if tlsdesc_form(inputs.shared, cx.interposable(sym)) != TlsDescForm::Descriptor =>

@@ -29,6 +29,7 @@ const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
     clippy::too_many_arguments,
     reason = "the parallel phase boundary has eight independent narrow inputs"
 )]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub(super) fn bin<'link>(
     storage: &'link LinkStorage,
     cache: bald_input_cache_state::CacheRecorder<'link>,

@@ -241,6 +241,7 @@ pub fn extract_archive_members_cached<'link>(
     Ok(remaining)
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn load_archive<'link>(
     input_context: &InputContext<'link>,
     path: &std::path::Path,

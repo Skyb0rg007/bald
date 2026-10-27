@@ -328,7 +328,9 @@ fn dependent_library_inputs<'link>(
                 }
                 continue;
             }
-            _ => continue,
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => {
+                continue;
+            }
         };
         for (i, shdr) in obj.sections.iter().enumerate() {
             if shdr.sh_type != bald_elf_types::SHT_LLVM_DEPENDENT_LIBRARIES {
@@ -366,7 +368,7 @@ fn dependent_library_inputs<'link>(
                     .file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|file| file == name || file.starts_with(&format!("lib{name}."))),
-                _ => false,
+                InputKind::NativeFile(_) | InputKind::Framework(_) => false,
             })
         };
     Ok(named
@@ -429,7 +431,7 @@ impl DependentLibraries {
             || !(input_context.storage().has_dependent_libraries()
                 || source.unwrap_or(raw).iter().any(|unit| match unit {
                     RawInput::Object(object) => object.has_deplibs,
-                    _ => false,
+                    RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => false,
                 }))
         {
             return Ok(raw.len() - original_len);
@@ -441,7 +443,7 @@ impl DependentLibraries {
             raw.iter().filter_map(|unit| match unit {
                 RawInput::Member(member) => Some(member.syms),
                 RawInput::Lto(unit) => unit.syms,
-                _ => None,
+                RawInput::Object(_) | RawInput::Dso(_) => None,
             }),
         );
         undefined.extend_from_slice(roots.undefined);
@@ -477,7 +479,10 @@ impl DependentLibraries {
                     .seen
                     .get_or_insert_with(Default::default)
                     .insert(name.clone()),
-                _ => true,
+                InputKind::File(_)
+                | InputKind::NativeFile(_)
+                | InputKind::ScriptFile(_)
+                | InputKind::Framework(_) => true,
             });
             if extra.is_empty() {
                 return Ok(raw.len() - original_len);
@@ -498,7 +503,9 @@ impl DependentLibraries {
                     let what = match &input.kind {
                         InputKind::Lib(name) => format!("-l{name}"),
                         InputKind::File(path) => path.to_string(),
-                        _ => continue,
+                        InputKind::NativeFile(_)
+                        | InputKind::ScriptFile(_)
+                        | InputKind::Framework(_) => continue,
                     };
                     eprintln!("bald: adding {what}, asked for through .deplibs");
                 }
@@ -689,7 +696,9 @@ mod tests {
         match kind {
             InputKind::File(path) => format!("file {path}"),
             InputKind::Lib(name) => format!("-l{name}"),
-            _ => unreachable!(),
+            InputKind::NativeFile(_) | InputKind::ScriptFile(_) | InputKind::Framework(_) => {
+                unreachable!()
+            }
         }
     }
 

@@ -59,7 +59,7 @@ fn closure_covers_backward_duplicate_and_wrapped_providers_and_whole_archives() 
                 .map(|symbol| {
                     let name = match symbol {
                         StrongDef(name) | StrongUndef(name) | Common(name) => name,
-                        _ => unreachable!(),
+                        LazySym::WeakUndef(_) | LazySym::Def(_) => unreachable!(),
                     };
                     GsymMeta {
                         len: name.len() as u32,
@@ -178,7 +178,9 @@ fn large_parallel_frontier_matches_depth_first_closure() {
                 .map(|sym| {
                     let name = match sym {
                         LazySym::StrongDef(n) | LazySym::StrongUndef(n) => n,
-                        _ => unreachable!(),
+                        LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::Common(_) => {
+                            unreachable!()
+                        }
                     };
                     GsymMeta {
                         c: name_confirm(keys, name),
@@ -255,7 +257,9 @@ fn renamed_tracking_names_do_not_skip_chained_wrap_provider_discovery() {
                 .map(|symbol| {
                     let name = match symbol {
                         LazySym::StrongDef(name) | LazySym::StrongUndef(name) => *name,
-                        _ => unreachable!(),
+                        LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::Common(_) => {
+                            unreachable!()
+                        }
                     };
                     GsymMeta {
                         len: name.len() as u32,

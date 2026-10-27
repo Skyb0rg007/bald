@@ -209,7 +209,9 @@ impl Arena {
                         false,
                         work,
                     )?,
-                    _ => self.render_type(input, (inner, 0), &p, out, depth + 1, false, work)?,
+                    Kind::Atom { .. } | Kind::Pointer { .. } => {
+                        self.render_type(input, (inner, 0), &p, out, depth + 1, false, work)?
+                    }
                 }
             }
             Kind::Array { inner, dims } => {

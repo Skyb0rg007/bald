@@ -49,7 +49,9 @@ pub fn resolve<'a>(
         let definitions = shared.into_icf(kept, |definition| match definition {
             gc::Definition::Section(input, value) => section_target(input, value),
             gc::Definition::Absolute(value) => Target::Absolute(value),
-            _ => unreachable!("shared ICF map contains only live sections and absolutes"),
+            gc::Definition::Common | gc::Definition::Alternatives(_) => {
+                unreachable!("shared ICF map contains only live sections and absolutes")
+            }
         });
         phase("pe-icf-reused-definitions");
         definitions

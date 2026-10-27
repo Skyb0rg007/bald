@@ -107,7 +107,9 @@ fn file_and_member_aliases_preserve_complete_snapshots() {
                             InputKind::Archive(members) => {
                                 placed_names.extend(members.iter().map(|&(name, _)| name))
                             }
-                            _ => placed_names.push(file.path.as_str()),
+                            InputKind::Object | InputKind::Opaque => {
+                                placed_names.push(file.path.as_str())
+                            }
                         }
                     }
                 }

@@ -115,6 +115,7 @@ impl Arch {
     /// The target an input names, byte order included: a machine bald links
     /// in both orders has a variant for each (ppc64's big-endian one is
     /// ELFv1).
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn from_ident(m: u16, elf32: bool, big_endian: bool) -> Option<Arch> {
         let arch = Self::from_machine_class(m, elf32)?;
         let twin = match arch {
@@ -262,6 +263,7 @@ impl Arch {
     }
     /// Where a non-PIE executable is loaded when nothing says otherwise.
     /// i386 has its own historical base, and ld still uses it.
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn default_image_base(self) -> u64 {
         match self {
             Arch::X86 => 0x0804_8000,
@@ -281,6 +283,7 @@ impl Arch {
     /// 64 KiB so they load on kernels with any of the 4/16/64 KiB page sizes;
     /// riscv64 uses 4 KiB like x86-64. LoongArch kernels run 4, 16 or 64 KiB
     /// pages, so mold aligns its segments for the largest; SPARC's are 8 KiB.
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn default_max_page_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::X86 | Arch::S390x => 0x1000,
@@ -294,6 +297,7 @@ impl Arch {
     /// Words reserved at the head of `.got`: ppc64's TOC pointer, SPARC's
     /// and ppc32's `_DYNAMIC` (glibc's static-PIE start-up reads it), and the
     /// three the s390x psABI keeps (`_DYNAMIC` first).
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub const fn got_reserved(self) -> u64 {
         match self {
             Arch::Aarch64
@@ -314,6 +318,7 @@ impl Arch {
     /// Number of reserved leading .got.plt entries. x86-64/aarch64/ppc32 reserve 3
     /// (&_DYNAMIC, link_map, resolver); riscv64 reserves 2 (resolver,
     /// link_map — both loader-filled, so its .got.plt[0] is not &_DYNAMIC).
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn got_plt_reserved(self) -> u64 {
         match self {
             Arch::Sparc64 => 0,

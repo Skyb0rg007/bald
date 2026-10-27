@@ -19,7 +19,7 @@ pub fn fold_reusing(
                 .chain(&nodes[i].children)
                 .filter_map(|target| match target {
                     Target::Candidate(node, _) => Some(*node as usize),
-                    _ => None,
+                    Target::Section(..) | Target::Absolute(_) | Target::Name(_) => None,
                 })
         },
         |i, classes| {

@@ -77,7 +77,7 @@ fn check(names: &[String], gnu: bool, metadata: usize, thin: bool) {
                 assert!(!thin);
                 assert_eq!(*body, format!("payload_{i}").as_bytes());
             }
-            _ => panic!("unexpected member kind"),
+            Member::Import(_) | Member::Meta => panic!("unexpected member kind"),
         }
     }
 }

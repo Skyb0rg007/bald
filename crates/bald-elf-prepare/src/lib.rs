@@ -100,7 +100,9 @@ pub fn prepare_link_expanded<'link>(
     let line: Vec<_> = (raw.iter())
         .filter_map(|unit| match unit {
             input_types::RawInput::Dso(dso) => Some(&**dso),
-            _ => None,
+            input_types::RawInput::Object(_)
+            | input_types::RawInput::Lto(_)
+            | input_types::RawInput::Member(_) => None,
         })
         .collect();
     let mut needed = bald_elf_needed::load(input_context, args, &line)?;
@@ -130,7 +132,7 @@ pub fn prepare_link_expanded<'link>(
                 raw.iter().filter_map(|unit| match unit {
                     input_types::RawInput::Member(member) => Some(member.syms),
                     input_types::RawInput::Lto(unit) => unit.syms,
-                    _ => None,
+                    input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) => None,
                 }),
             );
             lto_roots.extend(extract_only.iter().cloned());
@@ -233,7 +235,9 @@ pub fn prepare_link_expanded<'link>(
                         .iter()
                         .filter_map(|unit| match unit {
                             input_types::RawInput::Dso(dso) => Some(&**dso),
-                            _ => None,
+                            input_types::RawInput::Object(_)
+                            | input_types::RawInput::Lto(_)
+                            | input_types::RawInput::Member(_) => None,
                         })
                         .collect();
                     needed = bald_elf_needed::load(input_context, args, &line)?;
@@ -451,7 +455,7 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
             dso.name.as_str(),
             Arch::from_header(dso.e_machine, dso.elf32, dso.big_endian, dso.e_flags)?,
         )),
-        _ => None,
+        RawInput::Lto(_) | RawInput::Member(_) => None,
     });
     for (index, unit) in raw.iter().enumerate() {
         let RawInput::Lto(unit) = unit else {
@@ -546,7 +550,9 @@ fn copy_needed<'link>(
     let line: Vec<_> = (raw.iter())
         .filter_map(|unit| match unit {
             input_types::RawInput::Dso(dso) => Some(&**dso),
-            _ => None,
+            input_types::RawInput::Object(_)
+            | input_types::RawInput::Lto(_)
+            | input_types::RawInput::Member(_) => None,
         })
         .collect();
     if !line.iter().any(|dso| dso.copy_needed) {

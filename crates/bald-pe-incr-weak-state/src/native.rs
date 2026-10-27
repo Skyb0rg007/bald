@@ -461,7 +461,7 @@ impl Prepared {
                         offset,
                     )
                     .ok_or("weak selected private section is unproved")?,
-                    _ => return Err("weak fallback placement is unproved".into()),
+                    Source::Undefined => return Err("weak fallback placement is unproved".into()),
                 }
             };
             if state.resolve_key(key) != Some(value) {

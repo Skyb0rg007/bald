@@ -333,7 +333,12 @@ impl ScriptSecPlan {
                     .iter()
                     .find(|input| input.name == *name)
                     .map_or(1, |input| input.align),
-                _ => 1,
+                ScriptItem::Align(_)
+                | ScriptItem::SetDot { .. }
+                | ScriptItem::Advance(_)
+                | ScriptItem::Data { .. }
+                | ScriptItem::Symbol { .. }
+                | ScriptItem::Fill { .. } => 1,
             })
             .max()
             .unwrap_or(1)
@@ -744,7 +749,12 @@ pub fn update_attribute_flags(
                 }
                 return false;
             }
-            _ => {}
+            ScriptItem::Align(_)
+            | ScriptItem::SetDot { .. }
+            | ScriptItem::Advance(_)
+            | ScriptItem::Data { .. }
+            | ScriptItem::Symbol { .. }
+            | ScriptItem::Fill { .. } => {}
         }
     }
     let Some(attribute_type) = attribute_type else {

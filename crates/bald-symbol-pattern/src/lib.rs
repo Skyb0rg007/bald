@@ -28,6 +28,20 @@ pub enum Pattern {
 }
 
 impl Pattern {
+    /// The exact name this pattern matches, or the pattern itself when it
+    /// can match more than one name.
+    pub fn into_exact(self) -> Result<Vec<u8>, Self> {
+        match self {
+            Pattern::Exact(name) => Ok(name.into_bytes()),
+            Pattern::Raw(raw) if raw.exact => Ok(raw.bytes),
+            Pattern::Raw(_)
+            | Pattern::Prefix(_)
+            | Pattern::Suffix(_)
+            | Pattern::Any
+            | Pattern::StarGlob(_)
+            | Pattern::Glob(_) => Err(self),
+        }
+    }
     #[inline]
     pub fn parse_bytes(bytes: &[u8], lld: bool) -> Result<Self, &'static str> {
         if let Ok(text) = std::str::from_utf8(bytes) {
@@ -55,13 +69,23 @@ impl Pattern {
         match self {
             Self::Exact(text) => Some(text.as_bytes()),
             Self::Raw(raw) if raw.exact => Some(&raw.bytes),
-            _ => None,
+            Self::Raw(_)
+            | Self::Prefix(_)
+            | Self::Suffix(_)
+            | Self::Any
+            | Self::StarGlob(_)
+            | Self::Glob(_) => None,
         }
     }
     pub fn expression_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
         match self {
             Self::Raw(raw) => raw.bytes.as_slice().into(),
-            _ => match self.expression() {
+            Self::Exact(_)
+            | Self::Prefix(_)
+            | Self::Suffix(_)
+            | Self::Any
+            | Self::StarGlob(_)
+            | Self::Glob(_) => match self.expression() {
                 std::borrow::Cow::Borrowed(text) => text.as_bytes().into(),
                 std::borrow::Cow::Owned(text) => text.into_bytes().into(),
             },
@@ -147,7 +171,11 @@ impl Pattern {
         match self {
             Pattern::Prefix(s) => format!("{s}*").into(),
             Pattern::Suffix(s) => format!("*{s}").into(),
-            _ => self.text().into(),
+            Pattern::Raw(_)
+            | Pattern::Exact(_)
+            | Pattern::Any
+            | Pattern::StarGlob(_)
+            | Pattern::Glob(_) => self.text().into(),
         }
     }
 }

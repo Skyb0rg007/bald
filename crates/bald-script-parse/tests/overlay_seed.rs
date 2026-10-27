@@ -36,7 +36,7 @@ fn completed_parser_seeds_first_symbol_iteration_without_lookahead() {
         .iter()
         .filter_map(|command| match command {
             Command::Assign(assignment) => Some(assignment),
-            _ => None,
+            Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
         })
         .inspect(|_| visits.set(visits.get() + 1));
     let count = assignments.clone().count();

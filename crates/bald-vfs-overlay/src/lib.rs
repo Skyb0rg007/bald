@@ -473,6 +473,7 @@ fn absolute(path: &Path, base: &Path) -> PathBuf {
         base.join(path)
     })
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn normalize(path: &Path) -> PathBuf {
     #[cfg(unix)]
     {

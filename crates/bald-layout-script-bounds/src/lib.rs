@@ -76,7 +76,11 @@ impl Bound {
             .filter(|(_, section)| match self {
                 Self::FileBackedEnd => !section.is_nobits(),
                 Self::ExecEnd => section.flags & SHF_EXECINSTR != 0,
-                _ => true,
+                Self::Base(_)
+                | Self::BssStart
+                | Self::ImageEnd
+                | Self::Start(_)
+                | Self::Stop(_) => true,
             })
             .max_by_key(|&(index, section)| (section.addr + section.size, section.size != 0, index))
             .map(|(index, _)| OutputSectionId::from_usize_unchecked(index))

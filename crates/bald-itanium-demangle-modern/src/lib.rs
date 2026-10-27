@@ -98,6 +98,7 @@ fn template_parm_inner(p: &mut Parser<'_>) -> R<Option<Id>> {
 }
 
 /// Print one of this crate's components; anything else fails.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn print(p: &mut Printer<'_, '_>, id: Id) {
     let node = *p.tree.node(id);
     match node.kind {

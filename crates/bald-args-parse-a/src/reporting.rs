@@ -97,7 +97,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 Some((glob, value)) => {
                     let mut rules = match &state.elf_layout.section_order {
                         SectionOrder::ShuffleMatching(rules) => rules.to_vec(),
-                        _ => Vec::new(),
+                        SectionOrder::Input
+                        | SectionOrder::Reverse
+                        | SectionOrder::Shuffle(_)
+                        | SectionOrder::SortByName
+                        | SectionOrder::SortByAlignment => Vec::new(),
                     };
                     rules.push((glob.into(), seed(value)?));
                     SectionOrder::ShuffleMatching(rules.into())

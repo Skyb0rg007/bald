@@ -726,6 +726,7 @@ pub fn prepare_note_types(
 
 /// Restore attribute-host allocation before orphan placement sees the section.
 #[cold]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn initialize_attribute_hosts(
     plans: &mut [ScriptSecPlan],
     outsecs: &mut [OutputSection],

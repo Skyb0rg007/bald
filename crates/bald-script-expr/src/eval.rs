@@ -95,7 +95,13 @@ impl<'a> Evaluator<'a> {
             {
                 v.value.wrapping_add(self.vma(s))
             }
-            _ => v.value,
+            Base::Number
+            | Base::Absolute
+            | Base::ForcedAbsolute(_)
+            | Base::ForcedOffset(_)
+            | Base::DotSection(_)
+            | Base::Offset(_)
+            | Base::Section(_) => v.value,
         };
         Val {
             value,
@@ -165,6 +171,7 @@ impl<'a> Evaluator<'a> {
         }
         (l, r)
     }
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn binary_right(&mut self, op: BinOp, l: Val, rhs: &Expr) -> Result<Val, Error> {
         let skip = self.lld
             && match op {
@@ -179,6 +186,7 @@ impl<'a> Evaluator<'a> {
         };
         self.binary(op, l, r)
     }
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn binary(&mut self, op: BinOp, l: Val, r: Val) -> Result<Val, Error> {
         if !self.lld {
             let (l, mut r) = self.unify(l, r);
@@ -240,7 +248,7 @@ impl<'a> Evaluator<'a> {
                     _ => value,
                 }
             }
-            _ => {
+            Base::Number | Base::Absolute => {
                 self.from_dot = false;
                 value
             }
@@ -248,6 +256,7 @@ impl<'a> Evaluator<'a> {
         Ok(Val { value, base })
     }
     #[inline(never)]
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn leaf(&mut self, e: &Expr) -> Result<Val, Error> {
         let env = self.env;
         if let Expr::Addr(name) | Expr::LoadAddr(name) | Expr::SizeOf(name) | Expr::AlignOf(name) =
@@ -345,6 +354,7 @@ impl<'a> Evaluator<'a> {
         })
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn eval(&mut self, e: &Expr) -> Result<Val, Error> {
         let env = self.env;
         Ok(match e {
@@ -444,7 +454,7 @@ impl<'a> Evaluator<'a> {
                             Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => {
                                 Base::ForcedAbsolute(s)
                             }
-                            _ => Base::Absolute,
+                            Base::Number | Base::Absolute => Base::Absolute,
                         },
                     }
                 } else {

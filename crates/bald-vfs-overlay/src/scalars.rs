@@ -13,6 +13,7 @@ struct Scalars {
 
 impl MarkedEventReceiver for Scalars {
     #[inline(always)]
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn on_event(&mut self, mut event: Event, mark: Marker) {
         match &mut event {
             Event::Scalar(_, style, _, _) if *style == TScalarStyle::Plain => {
@@ -44,7 +45,12 @@ pub(super) fn load(text: &str) -> Result<YamlLoader> {
             }
             Event::SequenceEnd | Event::MappingEnd => depth -= 1,
             Event::StreamEnd => break,
-            _ => {}
+            Event::Nothing
+            | Event::StreamStart
+            | Event::DocumentStart
+            | Event::DocumentEnd
+            | Event::Alias(_)
+            | Event::Scalar(..) => {}
         }
         let document_end = event == Event::DocumentEnd;
         receiver.on_event(event, mark);
@@ -103,7 +109,7 @@ pub(super) fn contained(path: &std::path::Path) -> bool {
             Component::Normal(_) => depth += 1,
             Component::CurDir => {}
             Component::ParentDir if depth > 0 => depth -= 1,
-            _ => return false,
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => return false,
         }
     }
     true

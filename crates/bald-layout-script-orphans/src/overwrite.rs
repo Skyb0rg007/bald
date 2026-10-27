@@ -164,7 +164,7 @@ fn plan(
                     _ => 13,
                 }
             }
-            _ => 0,
+            Entry::Command(_) | Entry::Orphan(_) | Entry::Empty(..) => 0,
         };
         (rank_of(entry), ci, synthetic)
     });

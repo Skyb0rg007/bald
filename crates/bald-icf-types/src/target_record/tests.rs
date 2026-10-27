@@ -238,7 +238,13 @@ fn inline_boundaries_and_pool_fallback_keep_every_original_bit() {
         assert_eq!(record.seed(&context), super::static_seed(view));
         match view {
             Target::Cand(id, offset) => assert_eq!(record.candidate(), Some((id, offset))),
-            _ => {
+            Target::Absolute(..)
+            | Target::Global(..)
+            | Target::Section(..)
+            | Target::Merge(..)
+            | Target::UnmappedMerge(..)
+            | Target::Indirect(..)
+            | Target::Lsda(_) => {
                 let pooled = context.store(view);
                 assert!(record.same_static(pooled, &context));
                 assert!(record.candidate().is_none());

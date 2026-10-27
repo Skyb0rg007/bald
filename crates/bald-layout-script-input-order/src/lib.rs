@@ -143,7 +143,13 @@ fn insert_rebuilt(
                     };
                     input.align
                 }
-                _ => {
+                ScriptItem::Align(_)
+                | ScriptItem::SetDot { .. }
+                | ScriptItem::Advance(_)
+                | ScriptItem::Data { .. }
+                | ScriptItem::Symbol { .. }
+                | ScriptItem::Fill { .. }
+                | ScriptItem::Commons { .. } => {
                     to += 1;
                     continue;
                 }
@@ -170,7 +176,7 @@ fn insert_rebuilt(
                         .position(|(n, _)| n == name)
                         .unwrap_or(usize::MAX),
                 ),
-                _ => std::cmp::Ordering::Equal,
+                ScriptInputKey::Input(_) | ScriptInputKey::Other => std::cmp::Ordering::Equal,
             });
             if order.is_lt() {
                 break;
@@ -232,7 +238,12 @@ pub fn order(
                             (*align, true)
                         }
                         ScriptItem::Commons { align, size } => (*align, *size != 0),
-                        _ => (1, false),
+                        ScriptItem::Align(_)
+                        | ScriptItem::SetDot { .. }
+                        | ScriptItem::Advance(_)
+                        | ScriptItem::Data { .. }
+                        | ScriptItem::Symbol { .. }
+                        | ScriptItem::Fill { .. } => (1, false),
                     };
                     (source_name(*key, files), align, available, source)
                 })
@@ -327,7 +338,13 @@ pub fn order(
                         }
                         break;
                     }
-                    _ => {}
+                    ScriptItem::Align(_)
+                    | ScriptItem::SetDot { .. }
+                    | ScriptItem::Advance(_)
+                    | ScriptItem::Symbol { .. }
+                    | ScriptItem::Fill { .. }
+                    | ScriptItem::Commons { .. }
+                    | ScriptItem::Synthetic { .. } => {}
                 }
             }
         }
@@ -358,7 +375,7 @@ fn remember_types(
                         ScriptOrderGroup::Sorted(group) if group.range.contains(&index) => {
                             group.keys.get(index - group.range.start)
                         }
-                        _ => None,
+                        ScriptOrderGroup::Unsorted(_) | ScriptOrderGroup::Sorted(_) => None,
                     });
                     Some(match key {
                         Some(ScriptInputKey::Input(section)) => {
@@ -383,7 +400,12 @@ fn remember_types(
                         }
                     }),
                 ScriptItem::Commons { size: 1.., .. } => Some(bald_elf_types::SHT_NOBITS),
-                _ => None,
+                ScriptItem::Align(_)
+                | ScriptItem::SetDot { .. }
+                | ScriptItem::Advance(_)
+                | ScriptItem::Symbol { .. }
+                | ScriptItem::Fill { .. }
+                | ScriptItem::Commons { .. } => None,
             });
         output.remember_script_input_type(if plan.noload() {
             Some(output.sh_type)
@@ -474,7 +496,7 @@ pub fn compare_sections(kind: SortKind, a: (&[u8], u64), b: (&[u8], u64)) -> std
                 SectionOrder::Name => by_name(false),
                 SectionOrder::Alignment => by_alignment(),
                 SectionOrder::Priority => lld_priority(a.0).cmp(&lld_priority(b.0)),
-                _ => std::cmp::Ordering::Equal,
+                SectionOrder::None | SectionOrder::Reverse => std::cmp::Ordering::Equal,
             };
             if outer == SectionOrder::None {
                 return std::cmp::Ordering::Equal;

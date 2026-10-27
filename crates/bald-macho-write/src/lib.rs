@@ -495,7 +495,7 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
             .iter()
             .filter_map(|event| match event {
                 records::Event::Defined(name, symbol) => Some((name.to_vec(), *symbol)),
-                _ => None,
+                records::Event::Symbol { .. } | records::Event::Intern(_) => None,
             })
             .collect()
     };

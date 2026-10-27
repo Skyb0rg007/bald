@@ -52,7 +52,11 @@ pub fn dynamic_metadata(
                 sym_type: global.unresolved_type(),
                 size: 0,
             }),
-            _ => None,
+            Definition::Section(_)
+            | Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::DiscardedCommon { .. } => None,
         }
     })
 }
@@ -69,7 +73,11 @@ pub fn undef_overrides(
                 resolution.globals[global_index.index()].unresolved_type(),
                 0,
             ),
-            _ => continue,
+            Definition::Section(_)
+            | Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::DiscardedCommon { .. } => continue,
         };
         let selected = (metadata.sym_type, metadata.size);
         if selected != original {

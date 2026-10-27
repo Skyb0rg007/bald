@@ -34,7 +34,7 @@ fn gnu_region_and_alias_bytes_remain_distinct_from_utf8_decoys() {
                 .iter()
                 .find_map(|c| match c {
                     Command::Output(output) => Some(output),
-                    _ => None,
+                    Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
                 })
                 .unwrap();
             assert_eq!(output.region.as_deref(), Some(b"a\xff".as_slice()));

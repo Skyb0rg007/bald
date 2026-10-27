@@ -66,6 +66,7 @@ pub fn default_dirs(arch: Arch, sysroot: &str) -> Vec<String> {
 
 /// Whether GNU ld for `arch` would be a native linker on this host, which
 /// is what lets it search `LD_RUN_PATH` and `LD_LIBRARY_PATH`.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn native(arch: Arch) -> bool {
     cfg!(target_os = "linux")
         && match arch {

@@ -216,6 +216,11 @@ pub fn definition_file<'link>(
                 })
                 .then_some(*file)
         }),
-        _ => None,
+        Definition::LinkerDefined
+        | Definition::Absolute { .. }
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::Dynamic { .. }
+        | Definition::DiscardedCommon { .. } => None,
     }
 }

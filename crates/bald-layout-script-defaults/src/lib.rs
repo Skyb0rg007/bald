@@ -58,7 +58,7 @@ impl DefaultCursor {
                     leading = true;
                     EntryCommand::Dot
                 }
-                _ => {
+                Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {
                     leading = true;
                     EntryCommand::Leading
                 }
@@ -85,7 +85,7 @@ impl DefaultCursor {
         let index = match event {
             bald_layout_script_state::Event::Command(index)
             | bald_layout_script_state::Event::Section(_, Some(index)) => index,
-            _ => return None,
+            bald_layout_script_state::Event::Section(..) => return None,
         };
         if !self.entry.has_output {
             *pending = false;

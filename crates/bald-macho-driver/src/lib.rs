@@ -119,6 +119,7 @@ pub fn link(
         .with_kind(ErrorKind::MalformedInput)
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn link_inner(
     input_context: &InputContext<'_>,
     cache_commit: bald_input_cache_state::CacheCommit<'_>,

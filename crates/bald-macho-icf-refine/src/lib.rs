@@ -50,7 +50,12 @@ pub fn fold_reusing(
             |i| {
                 prepared[i].1.iter().filter_map(|t| match t {
                     RefinementTarget::Candidate(id, _) => Some(*id),
-                    _ => None,
+                    RefinementTarget::Local(..)
+                    | RefinementTarget::Name(_)
+                    | RefinementTarget::Slot(_)
+                    | RefinementTarget::Constant(_)
+                    | RefinementTarget::Metadata(_)
+                    | RefinementTarget::Missing => None,
                 })
             },
             |i, classes| {
@@ -59,7 +64,12 @@ pub fn fold_reusing(
                     .iter()
                     .fold(classes[i] as u64, |h, t| match t {
                         RefinementTarget::Candidate(id, _) => hash(h, classes[*id] as u64),
-                        _ => h,
+                        RefinementTarget::Local(..)
+                        | RefinementTarget::Name(_)
+                        | RefinementTarget::Slot(_)
+                        | RefinementTarget::Constant(_)
+                        | RefinementTarget::Metadata(_)
+                        | RefinementTarget::Missing => h,
                     })
             },
             |a, b, classes| {

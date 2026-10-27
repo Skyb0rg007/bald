@@ -51,7 +51,9 @@ pub fn phdr_members(
         .enumerate()
         .find_map(|(index, command)| match command {
             Command::Output(os) if !sc.dropped(index) && !os.phdrs.is_empty() => Some(assigned(os)),
-            _ => None,
+            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {
+                None
+            }
         })
         .transpose()?
         .flatten()

@@ -194,6 +194,7 @@ fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -
     clippy::too_many_arguments,
     reason = "dynamic layout consumes independent narrow phase inputs"
 )]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn build_dynamic_shape(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],

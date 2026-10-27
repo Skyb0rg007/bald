@@ -15,7 +15,7 @@ pub fn refresh(
     let size = match id {
         BuildId::Fast => 16,
         BuildId::Sha1 => 20,
-        _ => return Ok(()),
+        BuildId::Uuid | BuildId::Hex(_) => return Ok(()),
     };
     let mut section = Vec::new();
     id.append(&mut section).map_err(|e| e.to_string())?;

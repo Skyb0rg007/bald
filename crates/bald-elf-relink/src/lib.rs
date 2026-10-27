@@ -125,7 +125,7 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
         map = bald_relink_artifact::load(cache).and_then(|bytes| match &verdict {
             FastVerdict::Null(plan) if plan.rename.is_none() => Some(bytes),
             FastVerdict::Patch(plan) if plan.cache.rename.is_none() => map::rewrite(&bytes, plan),
-            _ => None,
+            FastVerdict::Full(_) | FastVerdict::Null(_) | FastVerdict::Patch(_) => None,
         });
         if map.is_none() {
             verdict = FastVerdict::Full(FastRelinkMiss::MapNeedsRebuild);
@@ -148,6 +148,7 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {
     let verdict = cached_fast_relink(cache, &args.common.inputs);
     if !renames_are_name_free(&verdict, cache.chroot()) {

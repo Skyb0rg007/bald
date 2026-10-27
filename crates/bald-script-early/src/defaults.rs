@@ -30,15 +30,19 @@ fn assignments(script: &Sections) -> impl Iterator<Item = &Assign> {
         let (top, body): (Option<&Assign>, &[SecCommand]) = match command {
             Command::Assign(a) if !a.is_dot() => (Some(a), &[]),
             Command::Output(output) => (None, &output.body),
-            _ => (None, &[]),
+            Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => (None, &[]),
         };
         top.into_iter()
             .chain(body.iter().filter_map(|command| match command {
                 SecCommand::Assign(a) if !a.is_dot() => Some(a),
-                _ => None,
+                SecCommand::Assign(_)
+                | SecCommand::Input(_)
+                | SecCommand::Data(_)
+                | SecCommand::Fill(_) => None,
             }))
     })
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn references(script: &Sections, values: bool) -> u8 {
     script
         .refs(|expression, names| match expression {

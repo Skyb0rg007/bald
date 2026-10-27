@@ -85,7 +85,7 @@ fn visit<'link>(
                     emit(Candidate::Summary(symbols, unit.name, position, loaded))?;
                 }
             }
-            _ => {}
+            RawInput::Member(_) | RawInput::Dso(_) => {}
         }
     }
     Ok(())
@@ -144,7 +144,7 @@ pub fn select<'link: 'names, 'names, 'keys>(
                 object,
                 position: *position,
             }),
-            _ => None,
+            Candidate::Member(..) | Candidate::Summary(..) => None,
         })
         .collect();
     // A single IR file cannot lose to another IR group. For ordinary weak
@@ -200,7 +200,7 @@ pub fn preserve<'link, 'keys>(
         .iter()
         .filter_map(|unit| match unit {
             RawInput::Object(object) => Some(*object),
-            _ => None,
+            RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
         })
         .collect();
     let ir: Vec<_> = claimed

@@ -189,7 +189,10 @@ pub fn positions(
             }
             Entry::Command(ci) => match &commands[ci] {
                 Command::Output(os) if !sc.dropped(ci) => (ci, os.name.as_bytes(), &os.body),
-                _ => return None,
+                Command::Assign(_)
+                | Command::Output(_)
+                | Command::Discard(_)
+                | Command::Assert(..) => return None,
             },
         };
         let named = CLASSES

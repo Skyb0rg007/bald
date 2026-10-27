@@ -165,7 +165,13 @@ impl Field {
             Field::Byte => 1,
             Field::ThumbBranch12 | Field::ThumbBranch9 | Field::ThumbImm8 | Field::Half => 2,
             Field::Pc(pc) => pc.width(),
-            _ => 4,
+            Field::Word
+            | Field::Prel31
+            | Field::ArmBranch
+            | Field::ArmMov
+            | Field::ThumbBranch25
+            | Field::ThumbBranch21
+            | Field::ThumbMov => 4,
         }
     }
     /// A 32-bit Thumb-2 instruction: two halfwords, not one word.

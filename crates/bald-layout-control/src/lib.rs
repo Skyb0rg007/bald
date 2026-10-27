@@ -120,7 +120,10 @@ impl LayoutControl {
     pub fn order_symbols(&self) -> impl Iterator<Item = &str> {
         self.section_order.iter().filter_map(|token| match token {
             OrderToken::Symbol(name) => Some(name.as_str()),
-            _ => None,
+            OrderToken::Group(_)
+            | OrderToken::Section(_)
+            | OrderToken::Addr(_)
+            | OrderToken::Align(_) => None,
         })
     }
 }

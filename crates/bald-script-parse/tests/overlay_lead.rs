@@ -21,7 +21,7 @@ fn only_the_first_member_leads_an_overlay_group() {
                     output.addr.is_some(),
                     output.at.is_some(),
                 )),
-                _ => None,
+                Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
             })
             .collect();
         // The lead carries the group's address and load address.

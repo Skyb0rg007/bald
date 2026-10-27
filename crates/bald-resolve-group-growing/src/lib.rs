@@ -171,7 +171,7 @@ impl<'link> GrowingPasses<'link> {
                     (renamed.unwrap_or(name), false, renamed.is_some())
                 }
                 LazySym::Common(name) => (*name, true, false),
-                _ => continue,
+                LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => continue,
             };
             let hash = hash(index, name, renamed);
             if lazy.may_query(hash)

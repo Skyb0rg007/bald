@@ -1,6 +1,7 @@
 //! Output writing with parallel copy, relocation, metadata, and hashing phases.
 
 use anyhow::Result;
+use bald_args_elf::BuildId;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_cache_io::output_digest::{OutputDigests, needed};
@@ -185,7 +186,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         .is_none_or(|d| d.layout.android_reloc_count == 0)
         && boundary_chunk > 1
         && layout.metadata.build_id.as_ref().is_some_and(|metadata| {
-            matches!(&metadata.value, bald_args_elf::BuildId::Hash(n)
+            matches!(&metadata.value, BuildId::Hash(n)
                 if *n <= bald_layout_types::BUILD_ID_LEN)
                 && !layout.sections.outsecs[metadata.section.index()].is_nobits()
         })
@@ -444,7 +445,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
 struct BuildIdRequest<'a, 'link> {
     cache: cache::CacheRecorder<'link>,
     out: &'a mut [u8],
-    build_id: Option<(usize, &'a bald_args_elf::BuildId)>,
+    build_id: Option<(usize, &'a BuildId)>,
     content_partials: &'a Option<Vec<DigestPartial>>,
     tail_partials: &'a Option<Vec<DigestPartial>>,
     boundary_chunk: usize,
@@ -477,8 +478,8 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         return whole(out);
     };
     let kind = match build_id {
-        bald_args_elf::BuildId::Hash(_) => bald_cache_metadata_types::BuildIdKind::Hash,
-        _ => bald_cache_metadata_types::BuildIdKind::Hex,
+        BuildId::Hash(_) => bald_cache_metadata_types::BuildIdKind::Hash,
+        BuildId::Hex(_) | BuildId::Uuid(_) => bald_cache_metadata_types::BuildIdKind::Hex,
     };
     let sha256 = build_id.verbatim().is_none() && build_id.len() > bald_layout_types::BUILD_ID_LEN;
     let descriptor_len = if sha256 {

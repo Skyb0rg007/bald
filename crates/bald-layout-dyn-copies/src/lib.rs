@@ -28,7 +28,7 @@ pub fn displaced_commons(
     let commons: FxHashSet<GlobalId> = (resolution.positional_history.iter())
         .filter_map(|history| match *history {
             PositionalHistory::CommonDefinition { global } => Some(global),
-            _ => None,
+            PositionalHistory::Demand { .. } | PositionalHistory::WeakDefinition { .. } => None,
         })
         .collect();
     if commons.is_empty() {

@@ -98,6 +98,7 @@ pub fn evaluate(mut expression: Expr, env: &FillEnv<'_>) -> bald_script_parse_st
     prepare(&mut expression, env)?;
     bald_script_expr::eval(&expression, env).map_err(|error| error.to_string().into())
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn validate_regions(e: &Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<()> {
     match e {
         Expr::Origin(name) | Expr::Length(name) => {
@@ -148,6 +149,7 @@ fn validate_regions(e: &Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Res
     Ok(())
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn prepare(e: &mut Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<()> {
     let lld = env.lld;
     match e {
@@ -365,6 +367,7 @@ pub fn type_preview(
         Err(error) => Err(error),
     }
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn contains_pages(e: &Expr) -> bool {
     match e {
         Expr::Constant(_) => true,

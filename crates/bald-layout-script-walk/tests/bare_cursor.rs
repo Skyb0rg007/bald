@@ -104,7 +104,7 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
             SymbolSection::BodyDot(owner)
             | SymbolSection::Section(owner)
             | SymbolSection::DotIn(owner) => Some(owner),
-            _ => None,
+            SymbolSection::Absolute | SymbolSection::Dot => None,
         };
         assert_eq!(
             actual_owner,

@@ -181,7 +181,12 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                             .copied()
                             .context("script IFUNC without an evaluated resolver");
                     }
-                    _ => {
+                    Definition::Common { .. }
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => {
                         return Err(bald_error::internal("ifunc symbol without a definition"));
                     }
                 },

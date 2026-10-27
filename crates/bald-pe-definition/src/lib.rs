@@ -169,7 +169,7 @@ impl Token<'_> {
     fn word(&self) -> Option<(&BStr, bool)> {
         match self {
             Token::Word { text, quoted } => Some((text, *quoted)),
-            _ => None,
+            Token::Equal | Token::EqualEqual | Token::Comma => None,
         }
     }
 

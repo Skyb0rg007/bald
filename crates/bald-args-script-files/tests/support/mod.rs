@@ -35,7 +35,7 @@ pub fn load_first<'arg>(
             InputKind::File(path) => path.as_bytes(),
             InputKind::NativeFile(path) => path.as_os_str().as_encoded_bytes(),
             InputKind::ScriptFile(file) => file.registration.as_os_str().as_encoded_bytes(),
-            _ => continue,
+            InputKind::Lib(_) | InputKind::Framework(_) => continue,
         };
         index.entry(name).or_insert(at);
     }
@@ -96,7 +96,7 @@ pub fn load_first<'arg>(
             }
             InputKind::File(path) => marked_file(PathBuf::from(path.into_owned())),
             InputKind::NativeFile(path) => marked_file(path),
-            _ => unreachable!(),
+            InputKind::Lib(_) | InputKind::Framework(_) => unreachable!(),
         };
     }
     let original = inputs.len();

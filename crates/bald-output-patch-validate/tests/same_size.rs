@@ -70,7 +70,9 @@ fn both_modes_validate_output_and_slot_bounds() {
         let (output, slot) = match &operations[0] {
             ValidatedPatchOperation::Window(patch) => (patch.output(), patch.slot()),
             ValidatedPatchOperation::Gaps(patch) => (patch.output(), patch.slot()),
-            _ => panic!("unexpected patch operation"),
+            ValidatedPatchOperation::CodeRewrites(_)
+            | ValidatedPatchOperation::FieldWrite(_)
+            | ValidatedPatchOperation::Resize(_) => panic!("unexpected patch operation"),
         };
         assert_eq!(output.as_range(), 8..16);
         assert_eq!(slot.as_range(), 8..16);

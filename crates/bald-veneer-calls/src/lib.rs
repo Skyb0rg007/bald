@@ -390,7 +390,13 @@ fn is_place(files: &[FileRef], layout: VeneerLayout<'_, '_>, file_idx: usize, sy
             files[id.file.index()].symbols[id.sym.index()].sym_type(),
             STT_FUNC | STT_GNU_IFUNC
         ),
-        _ => false,
+        bald_resolve_types::Definition::Common { .. }
+        | bald_resolve_types::Definition::LinkerDefined
+        | bald_resolve_types::Definition::Absolute { .. }
+        | bald_resolve_types::Definition::WeakUndef
+        | bald_resolve_types::Definition::DeferredUndef
+        | bald_resolve_types::Definition::Dynamic { .. }
+        | bald_resolve_types::Definition::DiscardedCommon { .. } => false,
     }
 }
 

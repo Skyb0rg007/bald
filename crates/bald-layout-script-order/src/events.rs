@@ -109,7 +109,9 @@ pub fn events(
                     .map_or(Event::Command(command), |section| {
                         Event::Section(section, Some(command))
                     }),
-                _ => Event::Command(command),
+                Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {
+                    Event::Command(command)
+                }
             });
             cursors[group] += 1;
         }

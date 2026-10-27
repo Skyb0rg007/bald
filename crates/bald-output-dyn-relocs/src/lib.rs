@@ -252,6 +252,7 @@ fn write_imports_and_ifuncs(
     Ok(())
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn write_ifunc_records(
     out: &mut [u8],
     layout: RelocationLayout<'_, '_>,

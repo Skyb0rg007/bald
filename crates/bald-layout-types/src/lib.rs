@@ -192,13 +192,13 @@ impl DynamicPlt {
     pub fn entries(self) -> Option<PltSections> {
         match self {
             Self::Entries(entries) => Some(entries),
-            _ => None,
+            Self::None | Self::Reserved(_) => None,
         }
     }
     pub fn reserved(self) -> Option<OutputSectionId> {
         match self {
             Self::Reserved(section) => Some(section),
-            _ => None,
+            Self::None | Self::Entries(_) => None,
         }
     }
 }

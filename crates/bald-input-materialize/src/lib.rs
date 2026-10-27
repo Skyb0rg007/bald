@@ -193,6 +193,7 @@ impl<'link> MaterializedInputs<'link> {
 /// per-member analyses prepared beside parsing; dynamic layout uses both
 /// vectors to preserve positional `--as-needed` decisions after the two input
 /// kinds have been split apart.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn materialize_pre_indexed<'link>(
     storage: &'link LinkStorage,
     loaded: Vec<LoadedFile<'link>>,
@@ -246,7 +247,7 @@ pub fn materialize_pre_indexed<'link>(
             objs.into_iter()
                 .map(|(i, f)| match f {
                     LoadedFile::Eager(obj) => (i, obj),
-                    _ => unreachable!(),
+                    LoadedFile::Lazy(_) | LoadedFile::Dso(_) => unreachable!(),
                 })
                 .collect()
         };
@@ -260,6 +261,7 @@ pub fn materialize_pre_indexed<'link>(
 /// them after extraction. The raw summaries are already sufficient for the
 /// fixpoint; this consumes its live mask and parses just the selected rows,
 /// retaining original indices for the parse/merge/GC pipelines.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn materialize_selected_raw<'link>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,

@@ -296,6 +296,7 @@ pub fn nopie_weak_words(arch: Arch) -> bool {
 /// narrow or PC-relative fields naming a loader-bound weak reference (GNU
 /// ld's position-dependent executable), LoongArch's TLS_DTPREL32/64.
 #[inline]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
     use bald_elf_loongarch::{R_LARCH_TLS_DTPREL32, R_LARCH_TLS_DTPREL64};
     use bald_elf_m68k::{R_68K_8, R_68K_16, R_68K_PC32};
@@ -722,7 +723,7 @@ pub fn rewrite_gottpoff(
         let base = (prefix >> 2) & 1;
         match rewrite {
             GotTpRewrite::LeaDisp => prefix | base,
-            _ => 0x48 | base,
+            GotTpRewrite::MovImm | GotTpRewrite::AddImm => 0x48 | base,
         }
     };
     let (opcode, modrm) = match rewrite {

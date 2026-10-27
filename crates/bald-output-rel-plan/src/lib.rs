@@ -331,7 +331,14 @@ pub fn plan<'link>(
                     {
                         Some(off + size)
                     }
-                    _ => None,
+                    Definition::Section(_)
+                    | Definition::Common { .. }
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => None,
                 }
             })
             .max()

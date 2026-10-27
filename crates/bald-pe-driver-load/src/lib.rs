@@ -141,7 +141,9 @@ pub fn load<'link>(
                             file.path.display()
                         )
                     })?,
-                    _ => unreachable!(),
+                    InputKind::NativeFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => {
+                        unreachable!()
+                    }
                 };
                 let mut path = std::path::PathBuf::from(p);
                 // Native link commands name SDK libraries directly. As with

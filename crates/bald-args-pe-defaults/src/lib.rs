@@ -28,7 +28,7 @@ pub fn apply(state: &mut ParseState<'_>) {
             match &input.kind {
                 InputKind::File(path) => Some(PathBuf::from(path.as_ref())),
                 InputKind::ScriptFile(file) => Some(file.path.clone()),
-                _ => None,
+                InputKind::NativeFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => None,
             }
             .filter(|path| !state.pe.definitions.contains(path))
         })

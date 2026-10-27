@@ -13,6 +13,7 @@ use bald_resolve_types::Resolution;
 /// The report lines, in input order, for an output named `output`. Empty
 /// unless the image has a loader to relocate it and RELATIVE records to
 /// show (RELR replaces them).
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn report(
     output: &str,
     files: &[FileRef<'_>],

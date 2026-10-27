@@ -147,7 +147,12 @@ impl BaseEnv for Condition<'_, '_> {
                 let symbol = &self.files[r.file.index()].symbols[r.sym.index()];
                 symbol.is_abs().then_some(symbol.st_value)
             }
-            _ => None,
+            Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::Dynamic { .. }
+            | Definition::DiscardedCommon { .. } => None,
         }
     }
     fn defined(&self, name: &[u8]) -> bool {

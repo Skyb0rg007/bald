@@ -111,6 +111,7 @@ fn eval_phase(expression: &Expr, phase: &Phase<'_>) -> bald_error::Result<u64> {
         bald_script_expr::eval(expression, phase)
     }
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn explicit_align(expression: &mut Expr) {
     match expression {
         Expr::Align(value, alignment) => {

@@ -71,13 +71,12 @@ pub fn target(
 
 // AArch64 instructions are little endian even for big-endian data targets.
 fn opcode(arch: Arch, bytes: &[u8], at: usize) -> bool {
-    match arch {
-        Arch::X86_64 => bytes.get(at) == Some(&0xe9) && bytes.len().saturating_sub(at) >= 5,
-        Arch::Aarch64 => bytes.get(at..at.saturating_add(4)).is_some_and(|b| {
+    if arch == Arch::Aarch64 {
+        return bytes.get(at..at.saturating_add(4)).is_some_and(|b| {
             u32::from_le_bytes(b.try_into().unwrap()) & 0xfc00_0000 == 0x1400_0000
-        }),
-        _ => false,
+        });
     }
+    arch == Arch::X86_64 && bytes.get(at) == Some(&0xe9) && bytes.len().saturating_sub(at) >= 5
 }
 
 #[cfg(test)]

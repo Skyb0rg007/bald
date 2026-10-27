@@ -10,6 +10,7 @@ use bald_script_expr::AssignId;
 /// `. = ALIGN(n)` inside a body aligns an address, so the same body produces
 /// different offsets at different addresses — which is why this is a
 /// function of the address and not a fact binning could settle alone.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn replay_script_section(
     plan: &ScriptSecPlan,
     sec_addr: u64,

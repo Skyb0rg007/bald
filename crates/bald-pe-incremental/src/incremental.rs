@@ -96,7 +96,7 @@ pub fn archive_digest_of(archive: &bald_coff_archive::Archive<'_>) -> Option<[u8
                     blob(&mut proof, bitcode);
                 }
             }
-            _ => {}
+            bald_coff_archive::Member::Thin(_) | bald_coff_archive::Member::Meta => {}
         }
     }
     Some(hash(&proof).to_le_bytes())

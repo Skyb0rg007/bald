@@ -45,7 +45,7 @@ pub(crate) const fn got_slot_kind(op: Op) -> Option<GotSlot> {
         Op::TlsIe => Some(GotSlot::TpOff),
         Op::TlsGd => Some(GotSlot::TlsIndex),
         Op::TlsLdm => Some(GotSlot::TlsLdIndex),
-        _ => None,
+        Op::Abs | Op::Pc | Op::Plt | Op::PltOff | Op::TlsLdo | Op::TlsLe => None,
     }
 }
 

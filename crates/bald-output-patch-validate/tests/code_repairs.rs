@@ -114,7 +114,10 @@ fn transplant_from(
         .iter()
         .find_map(|operation| match operation {
             ValidatedPatchOperation::Resize(patch) => Some(patch.writes()[0].bytes().to_vec()),
-            _ => None,
+            ValidatedPatchOperation::CodeRewrites(_)
+            | ValidatedPatchOperation::Window(_)
+            | ValidatedPatchOperation::Gaps(_)
+            | ValidatedPatchOperation::FieldWrite(_) => None,
         })
         .expect("missing resize operation"))
 }

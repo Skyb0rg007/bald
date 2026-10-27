@@ -86,6 +86,7 @@ fn referenced(layout: EndbrLayout<'_, '_>, record: bool) -> References {
 
 /// Rewrite unreachable landing pads in `out`, the whole output image;
 /// `kept` is what `referenced` found.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn rewrite(
     out: &mut [u8],
     layout: EndbrLayout<'_, '_>,

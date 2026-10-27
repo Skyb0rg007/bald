@@ -97,7 +97,7 @@ impl<'a> MemoryEnv<'a> {
                     );
                     result = Ok(if origin { 0 } else { u64::MAX });
                 }
-                _ => {}
+                Node::Origin(_) | Node::Length(_) => {}
             }
         }
         if let Ok(value) = result {
@@ -200,7 +200,7 @@ impl BaseEnv for MemoryEnv<'_> {
             Command::Output(output) => output.body.iter().any(|command| {
                 matches!(command, SecCommand::Assign(assign) if assign.name.as_bytes() == name && !assign.provide)
             }),
-            _ => false,
+            Command::Discard(_) | Command::Assert(..) => false,
         })
     }
     fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
@@ -318,7 +318,7 @@ pub fn evaluate_defined_at(
                     }
                 }
             }
-            _ => {}
+            Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {}
         }
     }
     let environment = MemoryEnv {

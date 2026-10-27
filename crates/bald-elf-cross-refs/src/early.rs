@@ -328,7 +328,7 @@ impl Source<'_, '_> {
                 )
             }
             Definition::Dynamic { .. } | Definition::DiscardedCommon { .. } => (0, None),
-            _ => return None,
+            Definition::WeakUndef | Definition::DeferredUndef => return None,
         })
     }
 }

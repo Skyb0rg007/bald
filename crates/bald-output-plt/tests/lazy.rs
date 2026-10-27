@@ -33,6 +33,7 @@ fn section(offset: u64, addr: u64) -> OutputSection {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn write(arch: Arch, base: u64, count: usize) -> Result<Vec<u8>, Elf32RangeError> {
     let plt = section(16, base);
     let got = section(160, base + 0x8000);
@@ -60,6 +61,7 @@ fn write(arch: Arch, base: u64, count: usize) -> Result<Vec<u8>, Elf32RangeError
 }
 
 #[test]
+#[expect(clippy::wildcard_enum_match_arm)]
 fn lazy_slots_and_relocations_follow_symbol_order_at_each_width() {
     for arch in ARCHES {
         let base = if arch.is_32bit() {

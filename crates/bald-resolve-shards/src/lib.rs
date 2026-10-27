@@ -789,7 +789,13 @@ pub fn resolve_mid<'link>(
                         } else {
                             match g.def {
                                 Definition::Section(r) => files[r.file.index()].name,
-                                _ => "<internal>",
+                                Definition::Common { .. }
+                                | Definition::LinkerDefined
+                                | Definition::Absolute { .. }
+                                | Definition::WeakUndef
+                                | Definition::DeferredUndef
+                                | Definition::Dynamic { .. }
+                                | Definition::DiscardedCommon { .. } => "<internal>",
                             }
                         };
                         errors.push(format!(
@@ -822,7 +828,13 @@ pub fn resolve_mid<'link>(
                         let lost_unique = if g.unique == UniqueState::SELECTED {
                             match g.def {
                                 Definition::Section(r) => UniqueState::lost(r.file.index()),
-                                _ => unreachable!(),
+                                Definition::Common { .. }
+                                | Definition::LinkerDefined
+                                | Definition::Absolute { .. }
+                                | Definition::WeakUndef
+                                | Definition::DeferredUndef
+                                | Definition::Dynamic { .. }
+                                | Definition::DiscardedCommon { .. } => unreachable!(),
                             }
                         } else {
                             g.unique
@@ -935,7 +947,12 @@ fn record_tls_definition(
                 !is_tls(files[previous.file.index()], previous.sym.index())
             }
             Definition::Common { .. } => plain_common,
-            _ => false,
+            Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::Dynamic { .. }
+            | Definition::DiscardedCommon { .. } => false,
         };
         if plain {
             global.tls |= TLS_PLAIN_REFERENCE;

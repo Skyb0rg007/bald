@@ -180,7 +180,12 @@ pub fn pcrel_linktime_const(
             def.st_shndx != SHN_ABS && def.sym_type() != STT_GNU_IFUNC
         }
         Definition::Common { .. } => true,
-        _ => false,
+        Definition::LinkerDefined
+        | Definition::Absolute { .. }
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::Dynamic { .. }
+        | Definition::DiscardedCommon { .. } => false,
     }
 }
 

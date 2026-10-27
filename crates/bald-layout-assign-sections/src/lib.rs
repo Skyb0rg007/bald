@@ -460,7 +460,7 @@ pub fn prepare<'link>(
         | Arch::Sparc64
         | Arch::M68k
         | Arch::Ppc32 => opts.arch.default_image_base(),
-        _ => BASE_ADDR,
+        Arch::X86_64 | Arch::Aarch64 | Arch::Sh4 | Arch::Aarch64Be | Arch::Sh4Be => BASE_ADDR,
     };
     let base: u64 = opts
         .image_base

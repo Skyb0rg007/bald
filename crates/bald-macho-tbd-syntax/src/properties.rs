@@ -19,19 +19,19 @@ impl Node {
                 matches!(pair[0].as_ref(), Self::Scalar(name) if name == key)
                     .then_some(pair[1].as_ref())
             }),
-            _ => None,
+            Self::Scalar(_) | Self::Sequence(_) => None,
         }
     }
     fn scalar(&self) -> Result<&str> {
         match self {
             Self::Scalar(value) => Ok(value),
-            _ => bail!("text stub expected scalar"),
+            Self::Sequence(_) | Self::Mapping(_) => bail!("text stub expected scalar"),
         }
     }
     fn sequence(&self) -> Result<&[Arc<Node>]> {
         match self {
             Self::Sequence(value) => Ok(value),
-            _ => bail!("text stub expected sequence"),
+            Self::Scalar(_) | Self::Mapping(_) => bail!("text stub expected sequence"),
         }
     }
 }
@@ -112,7 +112,7 @@ impl MarkedEventReceiver for Tree {
                     }
                 }
             }
-            _ => {}
+            Event::Nothing | Event::StreamStart | Event::StreamEnd => {}
         }
         self.invalid |= self.stack.len() > 128;
     }

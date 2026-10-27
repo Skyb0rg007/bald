@@ -546,7 +546,7 @@ impl Image {
             for global in &unit.globals {
                 let name = match global.kind {
                     Kind::Tls => format!("_{}$tlv$init", global.name),
-                    _ => format!("_{}", global.name),
+                    Kind::Data | Kind::Rodata | Kind::Bss => format!("_{}", global.name),
                 };
                 let Some(&address) = by_name.get(name.as_str()) else {
                     continue;

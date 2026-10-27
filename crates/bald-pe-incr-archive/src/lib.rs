@@ -114,7 +114,7 @@ fn prove<const SELECT: bool>(
                 Some(bitcode) => bitcode,
                 None => continue,
             },
-            _ => continue,
+            Member::Thin(_) | Member::Meta => continue,
         };
         if let Some(digest) = &mut digest {
             digest.write(&length(body.len()));
@@ -197,7 +197,9 @@ fn import_at<'a>(archive: &bald_coff_archive::Archive<'a>, offset: u64) -> Optio
         .ok()?;
     match archive.members[at].1 {
         bald_coff_archive::Member::Import(body) => Some(body),
-        _ => None,
+        bald_coff_archive::Member::Coff(_)
+        | bald_coff_archive::Member::Thin(_)
+        | bald_coff_archive::Member::Meta => None,
     }
 }
 
@@ -366,7 +368,7 @@ mod tests {
                     }
                 }
                 bald_coff_archive::Member::Thin(_) => continue,
-                _ => continue,
+                bald_coff_archive::Member::Meta => continue,
             };
             rest.push(1);
             rest.extend_from_slice(&(body.len() as u64).to_le_bytes());
@@ -539,7 +541,7 @@ mod tests {
                 {
                     Some(*body)
                 }
-                _ => None,
+                Member::Coff(_) | Member::Thin(_) | Member::Import(_) | Member::Meta => None,
             })
             .unwrap();
         let import = || Archive {

@@ -9,6 +9,7 @@ pub(super) enum Parsed<'a> {
     Unsupported(String),
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Parsed<'a>> {
     let mut nodes: Vec<Node<'a>> = Vec::new();
     let header = dwarf.unit_header(DebugInfoOffset(usize::try_from(requested.offset)?))?;

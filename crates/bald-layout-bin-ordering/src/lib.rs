@@ -297,7 +297,9 @@ pub fn apply_call_graph_order(
             }
             let order = match profile_sort {
                 CallGraphProfileSort::Cdsort => cgsort::cdsort::sort(&sizes, &graph),
-                _ => cgsort::sort(&sizes, &graph),
+                CallGraphProfileSort::None | CallGraphProfileSort::Hfsort => {
+                    cgsort::sort(&sizes, &graph)
+                }
             };
             let order: Vec<InputSectionId> =
                 order.into_iter().map(|node| nodes[node.index()]).collect();
@@ -448,6 +450,7 @@ pub fn apply_section_order(
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn apply_link_order(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],

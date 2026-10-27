@@ -327,7 +327,6 @@ impl BaseEnv for LayoutEnv<'_> {
                 .and_then(|symbol| symbol.value(self.outsecs))
         })
     }
-
     fn defined(&self, name: &[u8]) -> bool {
         self.body.contains_key(name)
             || self.syms.contains_key(name)
@@ -339,6 +338,7 @@ impl BaseEnv for LayoutEnv<'_> {
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
         self.symbol_provenance(name).1 != bald_script_env::SymbolOrigin::Ordinary
     }
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn symbol_provenance(
         &self,
         name: &[u8],
@@ -734,6 +734,7 @@ pub fn validate(
     }
     Ok(())
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn object_symbols(
     sc: Option<&Sections>,
     resolution: &Resolution,
@@ -863,7 +864,7 @@ impl PassInputs<'_> {
             SymbolSection::Section(reference)
             | SymbolSection::BodyDot(reference)
             | SymbolSection::DotIn(reference) => reference,
-            _ => return None,
+            SymbolSection::Absolute | SymbolSection::Dot => return None,
         };
         let index = match reference {
             bald_script_env::SectionRef::Output(index) => Some(*index as usize),

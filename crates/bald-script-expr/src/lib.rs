@@ -50,6 +50,7 @@ pub fn eval(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
 }
 
 /// DATA_SEGMENT commands yield absolute addresses outside output sections.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
     Ok(match e {
         Expr::DataSegmentAlign(max, common) => {
@@ -90,6 +91,7 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
 
 impl Expr {
     /// The direct subexpressions, in source order.
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn children(&self) -> impl Iterator<Item = &Expr> {
         let (a, b, c): (Option<&Expr>, Option<&Expr>, Option<&Expr>) = match self {
             Expr::Neg(a)
@@ -159,6 +161,7 @@ impl Expr {
     }
 
     /// GNU derives relocation bases from expressions, never numeric addresses.
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn is_place_relative(&self) -> bool {
         match self {
             Expr::Dot
@@ -190,6 +193,7 @@ impl Expr {
         self.guarded_refs(out, &mut Vec::new());
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn guarded_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>, defined: &mut Vec<&'a [u8]>) {
         match self {
             Expr::Sym(n) if !defined.contains(&n.as_bytes()) => out.push(n),
@@ -219,6 +223,7 @@ impl Expr {
     }
 
     /// Walk both branches and retain reference order, including duplicates.
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn symbol_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         match self {
             Expr::Sym(n) | Expr::Defined(n) => out.push(n),
@@ -259,6 +264,7 @@ pub struct Assign {
 
 impl Assign {
     /// GNU default-script empty-section dot markers keep nothing.
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn is_dot_marker(&self) -> bool {
         self.is_dot()
             && !match &self.expr {

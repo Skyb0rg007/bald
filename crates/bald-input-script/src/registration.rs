@@ -105,7 +105,7 @@ pub fn bind_sections(sections: &mut Sections, sources: &Bindings) {
                         bind(spec);
                     }
                 }),
-                _ => {}
+                Command::Assign(_) | Command::Assert(..) => {}
             }
         }
     });

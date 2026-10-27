@@ -42,6 +42,7 @@ pub(super) fn effective_dynamic(
     }
     effective
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn original_metadata(global: &Global) -> EffectiveDynamic {
     match global.def {
         Definition::Dynamic {

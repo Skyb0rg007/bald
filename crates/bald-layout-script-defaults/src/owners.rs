@@ -49,7 +49,7 @@ impl BodyOwners {
                 Command::Output(output) => {
                     primary.get(output.name.as_bytes()).copied().unwrap_or(0)
                 }
-                _ => 0,
+                Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => 0,
             })
             .collect();
         let mut following = vec![[None; 4]; outputs.len()];

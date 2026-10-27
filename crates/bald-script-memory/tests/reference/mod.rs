@@ -173,7 +173,7 @@ pub fn evaluate(
                     }
                 }
             }
-            _ => {}
+            Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {}
         }
     }
     let environment = MemoryEnv {

@@ -75,7 +75,13 @@ pub fn check<'link>(
                                 })
                                 .and_then(|placement| placement.out_sec.output_section())
                                 .map(TargetSection::Output),
-                            _ => target_section(
+                            Definition::Common { .. }
+                            | Definition::LinkerDefined
+                            | Definition::Absolute { .. }
+                            | Definition::WeakUndef
+                            | Definition::DeferredUndef
+                            | Definition::Dynamic { .. }
+                            | Definition::DiscardedCommon { .. } => target_section(
                                 files, resolution, placements, outsecs, base, bounds, global,
                             ),
                         },

@@ -19,7 +19,7 @@ pub fn extract<'link>(storage: &'link LinkStorage, raw: &mut [RawInput<'link>]) 
                 member.archive_name_len,
                 member.rank,
             ),
-            _ => continue,
+            RawInput::Lto(_) | RawInput::Dso(_) => continue,
         };
         let Some((index, _)) = object
             .sections

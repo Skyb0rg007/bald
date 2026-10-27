@@ -177,7 +177,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 Definition::Section(r) => {
                     self.files[r.file.index()].symbols[r.sym.index()].sym_type()
                 }
-                _ => STT_NOTYPE,
+                Definition::Absolute { .. } | Definition::WeakUndef | Definition::DeferredUndef => {
+                    STT_NOTYPE
+                }
             };
             let mut copy = Global {
                 name: global.name,

@@ -48,7 +48,7 @@ pub fn trailing_object_floor(
         InputKind::File(path) => Path::new(&**path),
         InputKind::NativeFile(path) => path,
         InputKind::ScriptFile(file) if !file.producer => &file.path,
-        _ => return None,
+        InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => return None,
     };
     let mapped = context.remap_path(path);
     let mut file = std::fs::File::open(context.resolve(&mapped)).ok()?;
@@ -79,7 +79,10 @@ pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) ->
         let path = match &input.kind {
             InputKind::File(path) => Path::new(&**path),
             InputKind::ScriptFile(file) if !file.producer => file.path.as_path(),
-            _ => return None,
+            InputKind::NativeFile(_)
+            | InputKind::ScriptFile(_)
+            | InputKind::Lib(_)
+            | InputKind::Framework(_) => return None,
         };
         let mut head = [0u8; 20];
         let mut file = std::fs::File::open(input_context.resolve(path)).ok()?;

@@ -54,6 +54,7 @@ struct Node<'a> {
 type Read<'a> = EndianSlice<'a, RunTimeEndian>;
 
 /// Decline unless every requested unit can be indexed completely.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn discover(
     sections: &DebugSections<'_>,
     strings: &Strings<'_>,

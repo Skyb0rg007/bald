@@ -22,7 +22,7 @@ fn swap_targets(value: &mut Value, arch: &str) {
                 swap_targets(value, arch);
             }
         }
-        _ => {}
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
 

@@ -56,7 +56,7 @@ pub fn elf_input_names_matter(
             Command::Discard(specs) => specs.iter().any(named),
             Command::Output(section) => section.body.iter().any(|command| match command {
                 SecCommand::Input(spec) => named(spec),
-                _ => false,
+                SecCommand::Assign(_) | SecCommand::Data(_) | SecCommand::Fill(_) => false,
             }),
             Command::Assign(_) | Command::Assert(..) => false,
         })

@@ -159,7 +159,9 @@ pub(crate) fn location(
                 .unwrap_or_else(|| std::path::Path::new("."))
                 .join(name),
         ),
-        _ => None,
+        bald_coff_archive::Member::Coff(_)
+        | bald_coff_archive::Member::Import(_)
+        | bald_coff_archive::Member::Meta => None,
     };
     let name = match &external {
         Some(path) => format!("{archive}({})", bald_coff_archive::path_identity(path)),

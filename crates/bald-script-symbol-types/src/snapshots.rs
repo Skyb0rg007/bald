@@ -19,6 +19,7 @@ impl SectionSnapshot {
 const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
 
 /// The always-made sections of `arch` (GNU ld 2.42's x86 backends).
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn made_sections(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
     match arch {
         bald_elf_types::Arch::X86_64 => &[

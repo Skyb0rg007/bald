@@ -60,7 +60,10 @@ fn input_named_as_output(
         .iter()
         .filter_map(|input| match &input.kind {
             bald_args_common::InputKind::File(path) => Some(path.as_ref()),
-            _ => None,
+            bald_args_common::InputKind::NativeFile(_)
+            | bald_args_common::InputKind::ScriptFile(_)
+            | bald_args_common::InputKind::Lib(_)
+            | bald_args_common::InputKind::Framework(_) => None,
         });
     let resolve = |name| bald_chroot::resolve(root, std::path::Path::new(name));
     // An input through a symbolic link of another name is caught as the ELF

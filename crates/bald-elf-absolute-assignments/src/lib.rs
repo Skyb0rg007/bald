@@ -56,13 +56,13 @@ pub fn absolute_assignments(
             Command::Output(o) if !script.dropped(command_index) => {
                 (None, o.body.as_slice(), Some(o.name.as_bytes()))
             }
-            _ => continue,
+            Command::Output(_) | Command::Discard(_) | Command::Assert(..) => continue,
         };
         for assign in top
             .into_iter()
             .chain(body.iter().filter_map(|item| match item {
                 SecCommand::Assign(a) => Some(a),
-                _ => None,
+                SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
             }))
         {
             if assign.is_dot() || (assign.provide && !effective.contains(&assign.id)) {
@@ -163,6 +163,7 @@ pub fn absolute_assignments(
 /// `MAX(_start, 1)`, `_start * 2`, `0 - _start`. Such a value is no address
 /// in the image even when it changes with one, so nothing relocates it.
 /// False means "not known": `dv + 8` and `dv - dv` are left to the probes.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn absolute_result(expr: &Expr) -> bool {
     use bald_script_operators::BinOp;
     // ld and lld keep the left operand's section through `+`, `-` (from an
@@ -226,7 +227,7 @@ impl Probe<'_, '_> {
             Definition::Absolute { value, .. } => Some(value),
             Definition::Common { .. } | Definition::DiscardedCommon { .. } => Some(0),
             Definition::WeakUndef | Definition::DeferredUndef => None,
-            _ => Some(self.base),
+            Definition::LinkerDefined | Definition::Dynamic { .. } => Some(self.base),
         }
     }
     // Symbol reads request work rather than recursively entering another

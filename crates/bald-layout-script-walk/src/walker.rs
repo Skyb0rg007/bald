@@ -128,7 +128,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .enumerate()
             .filter_map(|(at, event)| match event {
                 Event::Section(index, _) => Some((at, *index)),
-                _ => None,
+                Event::Command(_) => None,
             })
             .peekable();
         for (at, &event) in events.iter().enumerate() {
@@ -247,7 +247,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                             SecCommand::Data(d) => {
                                 self.eval(&d.expr, dot)?;
                             }
-                            _ => unreachable!(),
+                            SecCommand::Input(_) | SecCommand::Fill(_) => unreachable!(),
                         }
                         Ok(())
                     },
@@ -288,9 +288,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
             Command::Output(output) => {
                 let (before, inputs) = (self.dot, self.inputs);
-                let assigns = output.body.iter().filter_map(|command| match command {
-                    SecCommand::Assign(a) if !a.is_dot() && !inputs.unused_provide(a) => Some(a),
-                    _ => None,
+                let assigns = output.body.iter().filter_map(|command| {
+                    command
+                        .assign()
+                        .filter(|a| !a.is_dot() && !inputs.unused_provide(a))
                 });
                 let region = declared_region(inputs.layout.sections, &self.regions, output)?;
                 let start = if output.overwrite_orphan && output.nonalloc {
@@ -697,10 +698,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let script = self.inputs.layout.sections;
         let output = command
             .and_then(|index| script.commands().get(index))
-            .and_then(|command| match command {
-                Command::Output(output) => Some(output),
-                _ => None,
-            });
+            .and_then(Command::output);
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
         if !is_tbss(&self.outsecs[section]) && address.checked_add(size).is_none() {
             return Err(bald_error::invalid_invocation(format!(

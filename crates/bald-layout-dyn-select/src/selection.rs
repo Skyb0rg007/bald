@@ -271,6 +271,7 @@ fn collect_history_events<'link>(
         }
     }
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn mark_referenced_dso_definitions(
     dsos: &[SharedObject],
     resolution: &Resolution,
@@ -582,6 +583,7 @@ fn record_strong_references<'link>(
         }
     }
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn regular_definition_available<'link>(
     name: &[u8],
     dso_position: InputBoundary,

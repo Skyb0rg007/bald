@@ -359,7 +359,7 @@ pub fn assign_addresses<'link>(
                         ))
                         .then_some((global, bald_resolve_types::SCRIPT_ABSOLUTE));
                     }
-                    _ => return None,
+                    SymbolSection::Dot => return None,
                 };
                 let index = match section {
                     SectionRef::Output(index) => *index as usize,
@@ -797,7 +797,12 @@ fn moved_from_removed_sections(
         ) {
             *section = match section {
                 SymbolSection::BodyDot(_) => SymbolSection::BodyDot(SectionRef::Output(kept.get())),
-                _ => SymbolSection::Section(SectionRef::Output(kept.get())),
+                SymbolSection::Absolute
+                | SymbolSection::Dot
+                | SymbolSection::DotIn(_)
+                | SymbolSection::Section(_) => {
+                    SymbolSection::Section(SectionRef::Output(kept.get()))
+                }
             };
         }
     }

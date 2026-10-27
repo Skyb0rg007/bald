@@ -57,14 +57,9 @@ impl DynamicList {
         Ok(())
     }
     pub fn add(&mut self, pattern: Pattern) {
-        match pattern {
-            Pattern::Exact(name) => {
-                self.exact.insert(name.into_bytes());
-            }
-            Pattern::Raw(raw) if raw.exact => {
-                self.exact.insert(raw.bytes);
-            }
-            glob => self.globs.push(glob),
+        match pattern.into_exact() {
+            Ok(name) => _ = self.exact.insert(name),
+            Err(glob) => self.globs.push(glob),
         }
     }
     pub fn add_str(&mut self, pattern: &str) {

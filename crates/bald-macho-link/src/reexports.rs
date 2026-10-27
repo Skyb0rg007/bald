@@ -64,7 +64,7 @@ pub(crate) fn plan<'a>(
             Some(id) if globals.contains_key(&id) => {
                 let from = match globals[&id] {
                     Def::Section { obj, .. } => objects[obj.index()].name.as_str(),
-                    _ => "the linker",
+                    Def::Common { .. } | Def::Absolute { .. } => "the linker",
                 };
                 bail!("requested re-export symbol {name} is not from a dylib, but from {from}");
             }

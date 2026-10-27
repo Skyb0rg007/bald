@@ -9,6 +9,7 @@ use bald_script_sections::{Command, SecCommand};
 use std::cell::{Cell, RefCell};
 
 /// A literal nonzero divisor cannot acquire an early zero diagnostic.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn needs_check(expr: &Expr) -> bool {
     expr.any(&|node| match node {
         Expr::Bin(BinOp::Div | BinOp::Mod, _, divisor) => {
@@ -30,7 +31,7 @@ pub fn script_needs_check(sections: &bald_script_sections::Sections) -> bool {
         Command::Output(output) => output.body.iter().any(|command| {
             matches!(command, SecCommand::Assign(assignment) if needs_check(&assignment.expr))
         }),
-        _ => false,
+        Command::Discard(_) | Command::Assert(..) => false,
     }
     })
 }
@@ -66,12 +67,12 @@ pub fn check(
                 let (top, body) = match command {
                     Command::Assign(assignment) => (Some((assignment, false)), &[][..]),
                     Command::Output(output) => (None, output.body.as_slice()),
-                    _ => (None, &[][..]),
+                    Command::Discard(_) | Command::Assert(..) => (None, &[][..]),
                 };
                 top.into_iter()
                     .chain(body.iter().filter_map(|command| match command {
                         SecCommand::Assign(assignment) => Some((assignment, true)),
-                        _ => None,
+                        SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
                     }))
             })
             .filter(|(assignment, _)| used(assignment) && (!assignment.provide || lld))

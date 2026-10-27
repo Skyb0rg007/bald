@@ -372,7 +372,7 @@ pub fn write_symbols<'link>(
                     {
                         match resolution.globals[target.index()].def {
                             Definition::Dynamic { sym_type, .. } => sym_type,
-                            _ => STT_OBJECT,
+                            Definition::Section(_) | Definition::Common { .. } | Definition::LinkerDefined | Definition::Absolute { .. } | Definition::WeakUndef | Definition::DeferredUndef | Definition::DiscardedCommon { .. } => STT_OBJECT,
                         }
                     } else {
                         // A script assignment's, as in .symtab.
@@ -426,7 +426,7 @@ pub fn write_symbols<'link>(
                                 resolution.globals[base.index()].value.resolved_value(),
                             )
                             .unwrap_or(SHN_ABS),
-                            _ => SHN_ABS,
+                            ScriptSection::Evaluated | ScriptSection::Absolute => SHN_ABS,
                         }
                     }
                     None if resolution.absolute_assigned.binary_search(&gidx).is_ok() => SHN_ABS,

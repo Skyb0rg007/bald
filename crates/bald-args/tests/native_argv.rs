@@ -32,7 +32,7 @@ fn native_positional_files_preserve_modes_order_and_valid_decoys() {
         .map(|input| match &input.kind {
             InputKind::NativeFile(path) => path.as_os_str().as_bytes(),
             InputKind::File(path) => path.as_bytes(),
-            _ => panic!(),
+            InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => panic!(),
         })
         .collect();
     assert_eq!(

@@ -445,7 +445,7 @@ pub fn map(
                         Location::Data { address, .. } => {
                             Some(address.saturating_sub(s.input_offset))
                         }
-                        _ => None,
+                        Location::Function(_) | Location::Index(_) => None,
                     })
                     .min()
                     .unwrap_or(0)
@@ -453,7 +453,7 @@ pub fn map(
             for ((segment, name), rows) in groups {
                 let address = |s: &MapSymbol| match s.location {
                     Location::Data { address, .. } => address,
-                    _ => 0,
+                    Location::Function(_) | Location::Index(_) => 0,
                 };
                 let offset = |s: &MapSymbol| match s.location {
                     Location::Data {
@@ -461,7 +461,7 @@ pub fn map(
                         offset,
                         ..
                     } => offsets.get(i as usize).copied().unwrap_or(0) + offset,
-                    _ => 0,
+                    Location::Function(_) | Location::Data { .. } | Location::Index(_) => 0,
                 };
                 let begin = rows
                     .iter()

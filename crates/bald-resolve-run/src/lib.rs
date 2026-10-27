@@ -645,7 +645,7 @@ fn diagnose_undefined<'link>(
             Unresolved::IgnoreInObjectFiles => {
                 matches!(reference, StrongReference::File(_))
             }
-            _ => false,
+            Unresolved::Default | Unresolved::ReportAll | Unresolved::IgnoreInSharedLibs => false,
         } || inputs
             .ignore_unresolved
             .iter()

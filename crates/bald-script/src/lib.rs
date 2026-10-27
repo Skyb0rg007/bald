@@ -471,6 +471,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn asciz_and_linker_version_write_bytes() {
         let bytes = |src: &str, linker_version: bool| -> Vec<u8> {
             let s = super::parse_linking(src, None, linker_version).unwrap();
@@ -811,7 +812,7 @@ mod tests {
             .iter()
             .filter_map(|c| match c {
                 SecCommand::Data(d) => Some(d.size),
-                _ => None,
+                SecCommand::Assign(_) | SecCommand::Input(_) | SecCommand::Fill(_) => None,
             })
             .collect();
         assert_eq!(sizes, [4, 1, 2, 8]);

@@ -72,19 +72,16 @@ impl RefFlags {
         }
     }
 }
-
 /// Sparse or per-global reference flags.
 pub enum ImportFlags {
     Sparse(FxHashMap<GlobalId, RefFlags>),
     Dense(Vec<RefFlags>),
 }
-
 impl Default for ImportFlags {
     fn default() -> Self {
         Self::Sparse(FxHashMap::default())
     }
 }
-
 impl ImportFlags {
     pub fn contains_key(&self, global: &GlobalId) -> bool {
         match self {

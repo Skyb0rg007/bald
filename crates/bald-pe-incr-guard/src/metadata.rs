@@ -127,7 +127,7 @@ fn address(
             });
             (kind == 1 || !slot).then_some(rva)
         }
-        _ => None,
+        Resolved::Absolute(_) | Resolved::Gone => None,
     }
 }
 

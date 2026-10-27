@@ -222,6 +222,7 @@ pub enum Value {
 /// Read one attribute value, returning what it is and leaving the cursor
 /// after it. Forms whose value cannot matter here are skipped. `version` is
 /// the unit's: DWARF 2's DW_FORM_ref_addr is address-sized, not offset-sized.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn read_form(
     r: &mut Reader<'_>,
     form: u64,

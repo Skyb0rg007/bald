@@ -24,7 +24,7 @@ fn raw_bytes(source: &[u8], lld: bool) -> Vec<u8> {
                 };
                 u8::try_from(value).unwrap()
             }
-            _ => panic!(),
+            SecCommand::Assign(_) | SecCommand::Input(_) | SecCommand::Fill(_) => panic!(),
         })
         .collect()
 }

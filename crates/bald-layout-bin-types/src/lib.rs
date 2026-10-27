@@ -204,6 +204,7 @@ impl<'link> Bin<'link> {
     /// included, lands after it. At the first input section, the bytes go
     /// right before it. Whether the body makes the room, and with it the
     /// section's size, which replaying the body gives.
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn insert_in_script(&mut self, output: OutputSectionId, position: u64, bytes: u64) -> bool {
         let plan = (self.script_plans.iter_mut()).find(|plan| plan.out_sec == output);
         let Some(plan) = plan else {

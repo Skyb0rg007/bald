@@ -30,7 +30,6 @@ fn override_sizes(
         *commit = new_commit;
     }
 }
-
 /// The most loose objects an incremental link records in detail.
 const MAX_DETAILED_LOOSE_OBJECTS: usize = 4096;
 pub fn finish<'link>(

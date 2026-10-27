@@ -491,7 +491,7 @@ fn run_cached<'ctx, 'a>(
                             .iter()
                             .filter_map(|state| match state.source {
                                 Source::Member(index) => Some(index),
-                                _ => None,
+                                Source::Eager(_) | Source::Generated(..) => None,
                             })
                             .collect();
                         let mut facts = vec![None; result.lazy.len()];

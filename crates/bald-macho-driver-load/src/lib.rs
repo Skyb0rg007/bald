@@ -167,7 +167,10 @@ fn dylibs_preceding_members(loaded: &[LoadedInput<'_>]) -> Option<Vec<usize>> {
         LoadedInput::ObjcArchive(_, members) | LoadedInput::ArchiveBitcode { members, .. } => {
             members.len()
         }
-        _ => 0,
+        LoadedInput::Object(_)
+        | LoadedInput::Dylib(..)
+        | LoadedInput::WholeArchive(_)
+        | LoadedInput::Bitcode(..) => 0,
     };
     let first_dylib = (loaded.iter()).position(|input| matches!(input, LoadedInput::Dylib(..)))?;
     if !loaded[first_dylib..]

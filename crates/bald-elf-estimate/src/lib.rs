@@ -165,7 +165,7 @@ fn object_file(input: &Input) -> bool {
             .path
             .to_str()
             .is_some_and(|path| !names_shared_library(path)),
-        _ => false,
+        InputKind::NativeFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => false,
     }
 }
 

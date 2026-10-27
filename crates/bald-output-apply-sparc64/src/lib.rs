@@ -474,7 +474,7 @@ pub fn apply_section<'link>(
                 }
                 let value = match form {
                     GotData::Slot => s.slot(sym, GotEntry::Addr)?.wrapping_sub(got),
-                    _ => check(
+                    GotData::Absolute | GotData::GotRelative => check(
                         sa.wrapping_sub(base) as i64,
                         fits_signed(sa.wrapping_sub(base) as i64, 33),
                     )? as u64,

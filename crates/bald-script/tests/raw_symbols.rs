@@ -60,10 +60,12 @@ fn raw_assignment_and_expression_names_retain_exact_bytes() {
                             .iter()
                             .filter_map(|command| match command {
                                 SecCommand::Assign(a) => Some(a),
-                                _ => None,
+                                SecCommand::Input(_)
+                                | SecCommand::Data(_)
+                                | SecCommand::Fill(_) => None,
                             })
                             .collect(),
-                        _ => Vec::new(),
+                        Command::Discard(_) | Command::Assert(..) => Vec::new(),
                     })
                     .collect();
                 assert_eq!(assignments[0].name.as_bytes(), name);

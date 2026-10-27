@@ -183,7 +183,7 @@ impl<'a> Archive<'a> {
             names.push(match member {
                 Member::Meta => "".into(),
                 Member::Thin(path) => path_identity(path),
-                _ => bald_input_name::stable_input_name(
+                Member::Coff(_) | Member::Import(_) => bald_input_name::stable_input_name(
                     member_name(name, long_names)
                         .context("invalid or unterminated archive member name")?,
                 ),

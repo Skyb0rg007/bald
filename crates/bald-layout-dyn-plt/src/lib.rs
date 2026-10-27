@@ -32,6 +32,7 @@ pub struct PltProtection {
 }
 
 /// Size `.rel[a].plt` and the PLT's code and slot sections.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn configure_plt_relocations(
     metadata: &DynamicMetadata,
     outsecs: &mut OutSecs,

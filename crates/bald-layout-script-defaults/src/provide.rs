@@ -70,7 +70,7 @@ pub fn enter(
     use bald_script_early::{DefaultPhase, FactKind};
     let command = match event {
         Event::Command(command) | Event::Section(_, Some(command)) => command,
-        _ => return,
+        Event::Section(..) => return,
     };
     let (Some(cursor), Some(facts)) = (cursor, inputs.layout.early_defined) else {
         return;

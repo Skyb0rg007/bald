@@ -492,7 +492,9 @@ pub fn sized_elf_builder(
                 .path
                 .to_str()
                 .is_some_and(|path| path.ends_with(".a") || path.ends_with(".rlib")),
-            _ => false,
+            bald_args_common::InputKind::NativeFile(_)
+            | bald_args_common::InputKind::Lib(_)
+            | bald_args_common::InputKind::Framework(_) => false,
         })
     {
         return builder;

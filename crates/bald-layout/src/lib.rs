@@ -80,6 +80,7 @@ struct LayoutPlan<'a, 'link> {
     retry: RetryOptions,
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn layout_plan<'a, 'opts, 'link>(inputs: LayoutInputs<'a, 'opts, 'link>) -> LayoutPlan<'a, 'link>
 where
     'opts: 'a,

@@ -20,7 +20,7 @@ impl Keep {
     pub fn offer<T>(self, slot: &mut Option<T>, value: T) -> Option<T> {
         match self {
             Keep::First if slot.is_some() => Some(value),
-            _ => slot.replace(value),
+            Keep::First | Keep::Last => slot.replace(value),
         }
     }
 }
