@@ -4618,9 +4618,11 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-decls",
+ "bald-script-env-methods",
  "bald-script-expr",
  "bald-script-memory",
  "bald-script-operators",
+ "bald-script-relro-types",
  "bald-script-sections",
  "bald-script-symbol-types",
  "rustc-hash",
@@ -4682,6 +4684,7 @@ name = "bald-layout-script-phdr-expr"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-script-env-methods",
  "bald-script-expr",
  "bald-script-parse",
  "bald-script-sections",
@@ -11999,11 +12002,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-env-methods"
+version = "1.0.0"
+dependencies = [
+ "bald-script-env-methods",
+ "bald-script-expr",
+ "bald-script-relro-types",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-script-eval-reuse"
 version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-relink-reuse",
+ "bald-script-env-methods",
  "bald-script-expr",
  "bald-script-name",
  "bald-script-operators",

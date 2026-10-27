@@ -1,0 +1,23 @@
+[package]
+name = "bald-script-env-methods"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[features]
+# A probe environment whose every member differs from the trait default.
+probe = []
+
+[dependencies]
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-relro-types = { path = "../bald-script-relro-types" }
+serde_json = "1"
+
+[dev-dependencies]
+bald-script-env-methods = { path = ".", features = ["probe"] }
+
+[lints]
+workspace = true
