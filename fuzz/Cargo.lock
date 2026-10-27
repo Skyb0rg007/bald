@@ -209,6 +209,9 @@ dependencies = [
 [[package]]
 name = "bald-args-elf-formats"
 version = "1.0.0"
+dependencies = [
+ "anyhow",
+]
 
 [[package]]
 name = "bald-args-gnu-defaults"
