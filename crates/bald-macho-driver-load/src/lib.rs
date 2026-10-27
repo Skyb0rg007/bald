@@ -504,9 +504,7 @@ fn add_autolinked_libraries<'link>(
     // Every command-line input, archives too: as in ld64, a library already
     // loaded is not loaded again, which for one loaded whole (as
     // `-force_load_swift_libs` loads `-lswift*`) would define it all twice.
-    let mut seen: FxHashSet<String> = (paths.iter())
-        .map(|(path, _, _)| path.display().to_string())
-        .collect();
+    let mut seen: FxHashSet<PathBuf> = (paths.iter()).map(|(path, _, _)| path.clone()).collect();
     let options = |objects: &[macho_input::MachoObject<'link>],
                    members: &[ArchiveMember<'link>]| {
         objects
@@ -549,7 +547,7 @@ fn add_autolinked_libraries<'link>(
                 ));
                 continue;
             };
-            if !seen.insert(path.display().to_string()) {
+            if !seen.insert(path.clone()) {
                 continue;
             }
             // -force_load_swift_libs: lld loads `-lswift*` archives whole.

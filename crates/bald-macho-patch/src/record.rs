@@ -160,7 +160,8 @@ fn input_bytes<'link>(
         return None;
     }
     let name = context.storage().retain(name.to_owned()).as_str();
-    let members = bald_input_archive::parse_archive(context, name, data, thin).ok()?;
+    let members =
+        bald_input_archive::parse_archive_at_path(context, name, path, data, thin).ok()?;
     Some(InputFile {
         path: name.to_owned(),
         data,
