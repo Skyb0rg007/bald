@@ -7,7 +7,10 @@ license-file.workspace = true
 description.workspace = true
 edition.workspace = true
 [dependencies]
+bald-execution = { path = "../bald-execution" }
 anyhow.workspace = true
 libc.workspace = true
+[dev-dependencies]
+rayon.workspace = true
 [lints]
 workspace = true

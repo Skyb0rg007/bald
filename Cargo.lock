@@ -1761,6 +1761,7 @@ dependencies = [
  "bald-link-isolate",
  "bald-lto",
  "bald-native-types",
+ "tempfile",
 ]
 
 [[package]]
@@ -5578,6 +5579,8 @@ name = "bald-locale-fnmatch"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-execution",
+ "bald-rayon",
  "libc",
 ]
 

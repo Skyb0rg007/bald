@@ -84,3 +84,19 @@ fn sidecar_jobs_keep_the_callers_budget_and_report_unjoined_panics() {
     })
     .unwrap();
 }
+
+#[test]
+fn generations_distinguish_calls_and_restore_nested_scopes() {
+    assert_eq!(bald_execution::generation(), None);
+    let outer = Scope::enter(None).unwrap();
+    let first = bald_execution::generation().unwrap();
+    let inner = Scope::enter(None).unwrap();
+    assert_ne!(bald_execution::generation(), Some(first));
+    drop(inner);
+    assert_eq!(bald_execution::generation(), Some(first));
+    drop(outer);
+    let next = Scope::enter(None).unwrap();
+    assert_ne!(bald_execution::generation(), Some(first));
+    drop(next);
+    assert_eq!(bald_execution::generation(), None);
+}

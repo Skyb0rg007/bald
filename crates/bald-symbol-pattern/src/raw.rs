@@ -40,6 +40,9 @@ impl RawPattern {
             display,
         })
     }
+    pub(super) fn needs_locale(&self) -> bool {
+        !self.lld && !self.exact && crate::locale_syntax(&self.bytes)
+    }
     pub fn matches(&self, name: &[u8]) -> bool {
         if self.exact {
             self.bytes == name
