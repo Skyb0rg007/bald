@@ -370,6 +370,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         diagnostics.warn(format_args!("unrecognized --build-id style ignored"));
     }
     (state.script.warnings.drain(..)).for_each(|w| diagnostics.warn(format_args!("{w}")));
+    (state.optimization.memtag).settle(|w| diagnostics.warn(format_args!("{w}")));
     bald_args_script::check_insert_phdrs(state.script.script_sections.as_ref())?;
     match (
         state.elf_link.orphan_handling,

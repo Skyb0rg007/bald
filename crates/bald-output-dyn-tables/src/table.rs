@@ -79,6 +79,8 @@ pub struct TableLayout<'a> {
     /// The AArch64 PLT's landing pads and pointer authentication, announced
     /// by `DT_AARCH64_BTI_PLT` and `DT_AARCH64_PAC_PLT` as GNU ld and lld do.
     pub plt_protection: (bool, bool),
+    /// `-z memtag-mode=`: the DT_AARCH64_MEMTAG_* values, as LLD 23 writes them.
+    pub memtag: Option<[bool; 3]>,
 }
 
 #[inline]
@@ -299,6 +301,11 @@ pub fn write(
                 push(&mut entries, bald_aarch64_encoding::DT_AARCH64_PAC_PLT, 0);
             }
         }
+    }
+    for (tag, value) in (bald_args_elf_formats::DT_AARCH64_MEMTAG.into_iter())
+        .zip(layout.memtag.into_iter().flatten())
+    {
+        push(&mut entries, tag, u64::from(value));
     }
     if let Some(version_sec) = layout.sections.gnu_version {
         push(&mut entries, DT_VERSYM, section(version_sec).addr);

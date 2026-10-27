@@ -299,6 +299,9 @@ dependencies = [
 [[package]]
 name = "bald-args-elf-formats"
 version = "1.0.0"
+dependencies = [
+ "anyhow",
+]
 
 [[package]]
 name = "bald-args-gnu-defaults"
@@ -8305,6 +8308,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
  "bald-android-relocs",
+ "bald-args-elf-formats",
  "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-ppc32",

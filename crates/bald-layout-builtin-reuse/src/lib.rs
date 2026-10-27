@@ -226,12 +226,12 @@ pub fn positional_snapshot(
     );
     let apart = magic == bald_args_elf::Magic::Normal
         && !headerless
-        && control.script_separate_code(arch)
+        && control.headers_off_code(arch)
         && headers_apart(
             &segments,
             outsecs,
             order,
-            (section_start, control),
+            (section_start, control, rosegment),
             base,
             page,
         );
@@ -279,7 +279,7 @@ pub fn positional_snapshot(
             SeparateCode::Code
         }
         (true, None) => SeparateCode::Off,
-        _ => control.separate_code(),
+        _ => control.builtin_separate_code(arch, execute_only),
     };
     let (mut relro_start, mut relro_end) = (None, 0);
     bald_layout_builtin_segments::layout_reusing(

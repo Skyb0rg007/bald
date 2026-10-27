@@ -46,9 +46,7 @@ pub struct BinFinishOptions<'a> {
     pub force_common: bool,
     pub sort_common: bald_args_elf::SortCommon,
     pub package_metadata: Option<&'a str>,
-    pub memtag_mode: Option<bald_args_elf_formats::MemtagMode>,
-    pub memtag_heap: bool,
-    pub memtag_stack: bool,
+    pub memtag: bald_args_elf_formats::Memtag,
     /// `-z ibt`, `-z shstk`, `-z cet-report=` and the ISA-level requests.
     pub cet: bald_args_elf::CetOptions,
     /// The GNU x86 property space applies (x86-64 or i386 output).
@@ -551,17 +549,17 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         });
     // --- Android's memory-tagging note: four bytes telling the loader which
     // mode to run this program in, and whether to tag the heap and stack.
+    // LLD 23 writes it only into an AArch64 image.
     let memtag = opts
-        .memtag_mode
+        .memtag
+        .note_bits(opts.aarch64 && !relocatable)
         .filter(|_| !discarded(b".note.android.memtag"))
-        .map(|mode| {
+        .map(|bits| {
             let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
             let osec = &mut outsecs.secs[s];
             osec.set_metadata_alignment(4);
             // namesz/descsz/type + "Android\0" + the four-byte descriptor.
             osec.size = 12 + 8 + 4;
-            let bits =
-                mode.bits() | u32::from(opts.memtag_heap) << 2 | u32::from(opts.memtag_stack) << 3;
             MetadataSection::new(s, bits)
         });
     let metadata = MetadataLayout {

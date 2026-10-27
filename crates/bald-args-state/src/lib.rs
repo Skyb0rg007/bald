@@ -3,7 +3,7 @@ use bald_args_elf::{
     Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, OrphanHandling,
     SectionOrder, UndefAction, Unresolved, ZFlags,
 };
-use bald_args_elf_formats::MemtagMode;
+use bald_args_elf_formats::Memtag;
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
@@ -716,9 +716,7 @@ pub struct OptimizationState {
     pub emulation_error: Option<String>,
     pub remap_inputs: Vec<(Vec<u8>, PathBuf)>,
     pub android_relr_tags: bool,
-    pub memtag_mode: Option<MemtagMode>,
-    pub memtag_heap: bool,
-    pub memtag_stack: bool,
+    pub memtag: Memtag,
     pub execute_only: bool,
     pub balanced_order: bald_balanced_order_types::BalancedOrder,
     pub call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort,
@@ -944,9 +942,7 @@ impl Default for OptimizationState {
             emulation_error: None,
             remap_inputs: Vec::new(),
             android_relr_tags: false,
-            memtag_mode: None,
-            memtag_heap: false,
-            memtag_stack: false,
+            memtag: Memtag::default(),
             execute_only: false,
             balanced_order: Default::default(),
             call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort::Hfsort,

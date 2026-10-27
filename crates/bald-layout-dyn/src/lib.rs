@@ -57,6 +57,8 @@ pub struct DynamicOutputOptions<'a> {
     pub pac_plt: bool,
     pub retpoline_plt: bool,
     pub spare_dynamic_tags: u64,
+    /// DT_AARCH64_MEMTAG_MODE, HEAP and STACK values.
+    pub memtag: Option<[bool; 3]>,
     pub placed_sections: bool,
 }
 /// Everything phase 2 decides.
