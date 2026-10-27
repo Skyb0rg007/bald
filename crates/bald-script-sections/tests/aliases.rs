@@ -27,6 +27,9 @@ fn alias_search_preserves_byte_identity_and_first_duplicate() {
     assert_eq!(sections.region_of(b"a\xef\xbf\xbd"), b"a\xef\xbf\xbd");
     assert_eq!(sections.region_of(b"chain"), b"r127");
     assert_eq!(sections.region_of(b"missing"), b"missing");
+    // Resolving aliases must not reorder their externally visible slice.
+    assert_eq!(sections.aliases()[0].0, "a127");
+    assert_eq!(sections.aliases().last().unwrap().0, "chain");
 }
 
 #[test]

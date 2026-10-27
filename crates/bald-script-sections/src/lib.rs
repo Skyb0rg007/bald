@@ -384,8 +384,7 @@ pub struct Sections {
     /// Insert descriptions into the built-in layout, or replace it when absent.
     pub inserts: Vec<Insert>,
     regions: Vec<MemoryRegion>,
-    /// Stable bytewise order preserves first-declared duplicate precedence.
-    aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
+    aliases: bald_script_aliases::Aliases,
     phdrs: Vec<PhdrDecl>,
     discard_orphans: bool,
     sane_expr: bool,
@@ -412,10 +411,9 @@ impl Sections {
         spec_flags: Vec<(bool, SortKind, FileSort)>,
         inserts: Vec<Insert>,
         regions: Vec<MemoryRegion>,
-        mut aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
+        aliases: Vec<(bald_script_name::Name, bald_script_name::Name)>,
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
-        aliases.sort_by(|(left, _), (right, _)| left.cmp(right));
         let bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
         let (index, file_sensitive) = spec_index(&commands);
         let constrained = commands
@@ -436,7 +434,7 @@ impl Sections {
             spec_flags,
             inserts,
             regions,
-            aliases,
+            aliases: bald_script_aliases::Aliases::new(aliases),
             phdrs,
             discard_orphans: false,
             sane_expr: false,
@@ -898,7 +896,7 @@ impl Sections {
     }
 
     pub fn aliases(&self) -> &[(Name, Name)] {
-        &self.aliases
+        self.aliases.as_slice()
     }
     pub fn discards_orphans(&self) -> bool {
         self.discard_orphans
@@ -925,16 +923,9 @@ impl Sections {
     }
 
     /// The region a name refers to, following `REGION_ALIAS`.
+    #[inline]
     pub fn region_of<'a>(&'a self, name: &'a [u8]) -> &'a [u8] {
-        let mut name = name;
-        for _ in 0..8 {
-            let at = self.aliases.partition_point(|(a, _)| a.as_bytes() < name);
-            match self.aliases.get(at).filter(|(a, _)| a.as_bytes() == name) {
-                Some((_, target)) => name = target.as_bytes(),
-                None => break,
-            }
-        }
-        name
+        self.aliases.region_of(name)
     }
     /// Script-declared program headers.
     pub fn phdrs(&self) -> &[PhdrDecl] {
