@@ -190,6 +190,7 @@ done
 # F398–F451: test both the dispatcher and the shipping format-specific drivers.
 for binary in target/release/bald target/release/bald-elf; do
     python3 scripts/test-correctness-audit-arguments.py "$binary" || exit 1
+    python3 scripts/test-correctness-locale-cache.py "$binary" || exit 1
 done
 python3 scripts/test-correctness-audit-inputs.py target/release/bald || exit 1
 for format in macho wasm; do

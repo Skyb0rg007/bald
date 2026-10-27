@@ -16,6 +16,7 @@ pub struct ElfBuildStates {
     pub optimization: OptimizationState,
 }
 
+#[inline(always)]
 pub fn build_elf_args(
     states: ElfBuildStates,
     output_kind: OutputKind,

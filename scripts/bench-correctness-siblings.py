@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import statistics
 import struct
@@ -221,7 +222,7 @@ def main():
                     linked = checked(command, env=envs[arm])
                     elapsed = (time.perf_counter_ns()-start)/1_000_000
                     stderr = linked.stderr.decode(errors='replace')
-                    null = 'null-link' in stderr or 'null link' in stderr
+                    null = re.search(r'(?m)^bald: null-link:\s+[0-9.]+\s+ms\b', stderr) is not None
                     if route == 'null' and not null:
                         raise RuntimeError(f'{name}/{arm}: expected actual null route; got {stderr}')
                     if route == 'cold' and null:
@@ -237,7 +238,7 @@ def main():
                     wall_linked = checked(wall_commands[arm], env=wall_envs[arm])
                     wall_elapsed = (time.perf_counter_ns()-wall_start)/1_000_000
                     wall_stderr = wall_linked.stderr.decode(errors='replace')
-                    wall_null = 'null-link' in wall_stderr or 'null link' in wall_stderr
+                    wall_null = re.search(r'(?m)^bald: null-link:\s+[0-9.]+\s+ms\b', wall_stderr) is not None
                     if (route == 'null') != wall_null:
                         raise RuntimeError(f'{name}/{arm}: incorrect direct-wall route: {wall_stderr}')
                     output_hash = digest(folder/'out')
