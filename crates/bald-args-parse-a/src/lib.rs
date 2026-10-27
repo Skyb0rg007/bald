@@ -26,6 +26,7 @@ pub struct State<'state, 'arg> {
     pub elf_dynamic: &'state mut ElfDynamicState,
     pub diagnostics: &'state mut DiagnosticsState,
     pub macho: &'state mut MachoArgs,
+    pub pe_gnu: bool,
 }
 
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
@@ -75,6 +76,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             elf_dynamic: &mut *state.elf_dynamic,
             elf_layout: &mut *state.elf_layout,
             elf_link: &mut *state.elf_link,
+            pe_gnu: state.pe_gnu,
         },
     )? {
         return Ok(ParseAction::Handled);
