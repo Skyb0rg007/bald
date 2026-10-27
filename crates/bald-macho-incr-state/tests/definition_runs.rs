@@ -1,3 +1,4 @@
+use bald_id::NonMaxU32;
 use bald_macho_incr_state::{GlobalState, IncrState, ObjectState, StateView};
 #[test]
 fn definition_runs_keep_empty_objects_name_order_and_foreign_definers() {
@@ -23,7 +24,7 @@ fn definition_runs_keep_empty_objects_name_order_and_foreign_definers() {
         .map(|(name, definer)| GlobalState {
             name: name.into(),
             addr: 17,
-            definer,
+            definer: NonMaxU32::new(definer),
             flags: 0,
         })
         .collect(),
@@ -47,6 +48,6 @@ fn definition_runs_keep_empty_objects_name_order_and_foreign_definers() {
     }
     // Name-sorted globals are a,b,m,x,y,z. Linker-made/out-of-range definers stay globals.
     assert_eq!(view.global_count(), 6);
-    assert_eq!(view.global_at(3).definer, u32::MAX);
-    assert_eq!(view.global_at(4).definer, 100);
+    assert_eq!(view.global_at(3).definer, None);
+    assert_eq!(view.global_at(4).definer, NonMaxU32::new(100));
 }

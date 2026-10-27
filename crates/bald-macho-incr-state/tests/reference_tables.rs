@@ -47,7 +47,7 @@ fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
             .map(|(name, definer)| GlobalState {
                 name: name.into(),
                 addr: 123,
-                definer,
+                definer: bald_id::NonMaxU32::new(definer),
                 flags: 1,
             })
             .collect(),

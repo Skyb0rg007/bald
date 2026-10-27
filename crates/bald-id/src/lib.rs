@@ -51,6 +51,62 @@ macro_rules! define_u32_id {
     };
 }
 
+/// A `u32` that is never `u32::MAX`. `Option<NonMaxU32>` keeps four bytes,
+/// as the `u32::MAX` sentinel did, but a reader must decide the `None` case
+/// instead of indexing with the sentinel. The value is stored inverted, so
+/// each conversion costs one `not`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub struct NonMaxU32(std::num::NonZeroU32);
+
+impl NonMaxU32 {
+    #[inline]
+    pub const fn new(value: u32) -> Option<Self> {
+        match std::num::NonZeroU32::new(!value) {
+            Some(inverted) => Some(Self(inverted)),
+            None => None,
+        }
+    }
+    #[inline]
+    pub const fn get(self) -> u32 {
+        !self.0.get()
+    }
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.get() as usize
+    }
+    /// The encoding that used `u32::MAX` for none, as stored records keep it.
+    #[inline]
+    pub const fn encode(value: Option<Self>) -> u32 {
+        match value {
+            Some(value) => value.get(),
+            None => u32::MAX,
+        }
+    }
+}
+
+impl std::fmt::Debug for NonMaxU32 {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.get().fmt(formatter)
+    }
+}
+
+impl Ord for NonMaxU32 {
+    #[inline]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.get().cmp(&other.get())
+    }
+}
+
+impl PartialOrd for NonMaxU32 {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<Option<NonMaxU32>>()];
+
 #[cfg(test)]
 mod tests {
     crate::define_u32_id! {
@@ -65,5 +121,21 @@ mod tests {
         assert_eq!(TestId::from_u32(9).index(), 9);
         assert_eq!(TestId::from_usize_unchecked(11).get(), 11);
         assert_eq!(std::mem::size_of::<TestId>(), std::mem::size_of::<u32>());
+    }
+
+    #[test]
+    fn non_max_values_round_trip_and_order_by_value() {
+        use super::NonMaxU32;
+        assert_eq!(NonMaxU32::new(u32::MAX), None);
+        for value in [0, 1, 7, u32::MAX - 1] {
+            let wrapped = NonMaxU32::new(value).unwrap();
+            assert_eq!(wrapped.get(), value);
+            assert_eq!(
+                NonMaxU32::new(NonMaxU32::encode(Some(wrapped))),
+                Some(wrapped)
+            );
+        }
+        assert_eq!(NonMaxU32::encode(None), u32::MAX);
+        assert!(NonMaxU32::new(1) < NonMaxU32::new(2));
     }
 }

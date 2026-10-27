@@ -6090,6 +6090,7 @@ version = "1.0.0"
 dependencies = [
  "bald-ar",
  "bald-fast-relink-plan",
+ "bald-id",
  "bald-input-archive",
  "bald-input-fingerprint",
  "bald-input-load",
@@ -6204,6 +6205,7 @@ dependencies = [
 name = "bald-macho-incr-live"
 version = "1.0.0"
 dependencies = [
+ "bald-id",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-incr-state",
@@ -6220,6 +6222,7 @@ dependencies = [
 name = "bald-macho-incr-next"
 version = "1.0.0"
 dependencies = [
+ "bald-id",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-incr-changed",
@@ -6292,6 +6295,7 @@ name = "bald-macho-incr-refs"
 version = "1.0.0"
 dependencies = [
  "bald-code-addresses",
+ "bald-id",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-incr-slots-state",
@@ -6342,6 +6346,7 @@ version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
  "bald-bumpalloc",
+ "bald-id",
  "bald-macho-incr-slots-state",
  "rustc-hash",
  "twox-hash",
@@ -12609,6 +12614,7 @@ dependencies = [
 name = "bald-veneer-bins"
 version = "1.0.0"
 dependencies = [
+ "bald-id",
  "bald-layout-merge-types",
  "bald-parallel-write",
  "bald-rayon",
@@ -12631,6 +12637,7 @@ dependencies = [
  "anyhow",
  "bald-elf-arm",
  "bald-elf-types",
+ "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",

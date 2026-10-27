@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-id = { path = "../bald-id" }
 bald-atomic-write = { path = "../bald-atomic-write" }
 bald-macho-incr-slots-state = { path = "../bald-macho-incr-slots-state" }
 rustc-hash.workspace = true

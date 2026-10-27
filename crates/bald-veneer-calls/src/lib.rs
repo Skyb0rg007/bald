@@ -4,6 +4,7 @@
 use bald_elf_arm::branch::{place_state, thunk_target};
 use bald_elf_arm::{R_ARM_CALL, R_ARM_JUMP24, R_ARM_PC24, R_ARM_PLT32};
 use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR, STT_FUNC, STT_GNU_IFUNC};
+use bald_id::NonMaxU32;
 use bald_input_types::{FileRef, GlobalId, SymbolId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
@@ -296,13 +297,15 @@ pub fn file_calls(
                         };
                         let origin = (u32::try_from(shndx).ok())
                             .zip(u32::try_from(rela.r_offset).ok())
-                            .zip(u32::try_from(sym).ok().filter(|&sym| sym != u32::MAX))
+                            .zip(u32::try_from(sym).ok().and_then(NonMaxU32::new))
                             .zip(i32::try_from(rela.r_addend).ok())
-                            .map_or(Origin::UNKNOWN, |(((shndx, at), sym), addend)| Origin {
-                                shndx,
-                                at,
-                                sym,
-                                addend,
+                            .map_or(Origin::UNKNOWN, |(((shndx, at), sym), addend)| {
+                                Origin::Known {
+                                    shndx,
+                                    at,
+                                    sym,
+                                    addend,
+                                }
                             });
                         calls(Call {
                             index: 0,

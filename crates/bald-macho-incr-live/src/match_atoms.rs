@@ -58,7 +58,7 @@ pub fn anchor_atoms(
                     return None;
                 }
                 let global = state.global_at(global_index(object_index, index)?);
-                let owner = *changed_of.get(&(global.definer as usize))?;
+                let owner = *changed_of.get(&global.definer?.index())?;
                 let start = global.addr.checked_sub(symbol.n_value - atom.addr)?;
                 let (changed, old_index) = *by_addr.get(&start)?;
                 let old_atom = &old_atoms[changed][old_index];
