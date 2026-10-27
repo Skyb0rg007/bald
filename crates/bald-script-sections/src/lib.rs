@@ -378,8 +378,8 @@ pub struct Sections {
     discard_orphans: bool,
     sane_expr: bool,
     common_page_size: u64,
-    /// GNU ld's `-z norelro`: the DATA_SEGMENT commands make no RELRO region.
-    pub norelro: bool,
+    /// `-z norelro` and `-z now`.
+    pub z: bald_script_relro_types::ZRelro,
     /// Whole-script section-name bloom filter.
     bloom: u64,
     index: SpecIndex,
@@ -420,7 +420,7 @@ impl Sections {
             sane_expr: false,
             lld: false,
             common_page_size: 0x1000,
-            norelro: false,
+            z: Default::default(),
             bloom: 0,
             index: SpecIndex::default(),
             constrained: false,

@@ -926,7 +926,10 @@ pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
     if let Some(sections) = state.script.script_sections.as_mut() {
         let starts = &state.elf_layout.section_start;
         let control = &state.elf_layout.control;
-        sections.norelro = !state.elf_link.z.relro && !state.common.lld;
+        sections.z = bald_script_relro_types::ZRelro {
+            norelro: !state.elf_link.z.relro,
+            now: state.elf_link.z.now,
+        };
         set_address_overrides(sections, starts, state.common.image_base, control);
     }
 }

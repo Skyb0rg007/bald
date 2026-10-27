@@ -485,6 +485,7 @@ dependencies = [
  "bald-script-expr",
  "bald-script-fold",
  "bald-script-name",
+ "bald-script-relro-types",
  "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-types",
@@ -4605,6 +4606,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
+ "bald-script-relro-types",
  "bald-script-sections",
 ]
 
@@ -12277,6 +12279,7 @@ dependencies = [
  "bald-script-file-match",
  "bald-script-linker-made",
  "bald-script-name",
+ "bald-script-relro-types",
  "bald-script-sort-kind",
  "bald-script-spec-index",
  "bald-symbol-pattern",
