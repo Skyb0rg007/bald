@@ -487,15 +487,14 @@ pub fn finish<'link>(
     };
     // Windows application links and Linux COFF benchmarks support bounded
     // overlap. Chromium-sized images regressed in native trials, so keep
-    // their established late-write path.
+    // their established late-write path. Without a PDB, the image is
+    // written while the next patch's state is recorded.
     const MAX_PARALLEL_IMAGE_BYTES: usize = 256 * 1024 * 1024;
     let overlap_image = cfg!(any(windows, target_os = "linux"))
         && rayon::current_num_threads() > 1
         && conventional(output, &["exe", "dll"])
-        && pe_args
-            .pdb
-            .as_ref()
-            .is_some_and(|path| conventional(path, &["pdb"]));
+        && (pe_args.pdb.as_ref())
+            .map_or(opts.incremental_record, |path| conventional(path, &["pdb"]));
     let write_image = |image: &[u8]| {
         bald_output_io::write_fresh_file(
             output,
@@ -555,7 +554,9 @@ pub fn finish<'link>(
                 link_with_pdb_output_timed(&objects, &imports, &opts, timer, &mut write_pdb)?
             }
         } else {
-            link_with_pdb_timed(&objects, &imports, &opts, timer)?
+            let image: &bald_pe_write_link::ImageWriter<'_> = &write_image;
+            let image = overlap_image.then_some((image, MAX_PARALLEL_IMAGE_BYTES));
+            link_with_pdb_timed(&objects, &imports, &opts, timer, image)?
         })
     })?;
     timer.phase("pe-link");
