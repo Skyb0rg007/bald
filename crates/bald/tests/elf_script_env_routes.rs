@@ -64,3 +64,40 @@ fn memory_origins_read_command_line_segment_starts() {
         }
     }
 }
+
+/// The early division check must not see a zero that the command line
+/// replaces: GNU ld divides by the `-Ttext-segment` base.
+#[test]
+fn early_division_checks_read_command_line_segment_starts() {
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let script = "SECTIONS { . = SEGMENT_START(\"text-segment\", 0x10000);\n\
+                  .text : { *(.text) } .data : { *(.data) } }\n\
+                  ratio = 0x800000 / SEGMENT_START(\"text-segment\", 0);\n";
+    let args = ["-Ttext-segment=0x400000"];
+    let bald = bald_test_support_base::bald_executable();
+    let image = link(Path::new(&bald), &t, "bald", script, &args);
+    let ratio = symbol_value(&image, "ratio");
+    if let Some(ld) = system_ld() {
+        let reference = link(Path::new(ld), &t, "gnu", script, &args);
+        assert_eq!(ratio, symbol_value(&reference, "ratio"));
+    }
+    assert_eq!(symbol_value(&image, "_start"), Some(0x400000));
+    // Without the option the script's own zero still fails, as in GNU ld.
+    std::fs::write(t.path("default.t"), script).unwrap();
+    let output = Command::new(&bald)
+        .env("BALD_CACHE", "off")
+        .arg("-T")
+        .arg(t.path("default.t"))
+        .args(&t.objects)
+        .arg("-o")
+        .arg(t.path("default"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("division by zero"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
