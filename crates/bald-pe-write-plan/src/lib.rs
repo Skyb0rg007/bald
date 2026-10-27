@@ -91,23 +91,13 @@ pub fn validate_options<'a>(
     }
     let file_align = opts.file_alignment as u64;
     let sect_align = opts.section_alignment as u64;
-    // lld-link takes a file alignment below 512 when the section alignment
-    // equals it (the image is then laid out as it is mapped).
-    if !(0x200..=0x1_0000).contains(&opts.file_alignment)
-        && !(opts.file_alignment < 0x200 && opts.section_alignment == opts.file_alignment)
-        || !opts.file_alignment.is_power_of_two()
-    {
-        bail!(
-            "PE file alignment must be a power of two from 512 through 65536, or below 512 and equal to the section alignment"
-        );
+    // Both frontends serialize these independent powers of two, even when
+    // the resulting image requires a specialized loader.
+    if !opts.file_alignment.is_power_of_two() {
+        bail!("PE file alignment must be a power of two");
     }
-    if !opts.section_alignment.is_power_of_two()
-        || opts.section_alignment < opts.file_alignment
-        || (opts.section_alignment < 0x1000 && opts.section_alignment != opts.file_alignment)
-    {
-        bail!(
-            "PE section alignment must be a power of two at least as large as file alignment; below 4096 they must be equal"
-        );
+    if !opts.section_alignment.is_power_of_two() {
+        bail!("PE section alignment must be a power of two");
     }
     // A commit above its reserve is written as given, as lld-link and GNU ld
     // write it: the loader rounds the reserve up to cover the commit.
