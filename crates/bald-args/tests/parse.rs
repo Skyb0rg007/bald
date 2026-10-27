@@ -1641,3 +1641,22 @@ fn empty_macho_filelists_still_count_as_explicit_inputs() {
     assert!(p(&["-filelist", list.to_str().unwrap()]).is_err());
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn late_libraries_inherit_final_search_mode_separately_from_static_output() {
+    for (flags, explicit_static, late_static) in [
+        (vec!["a.o", "-Bstatic"], false, true),
+        (vec!["-Bstatic", "a.o", "-Bdynamic"], false, false),
+        (vec!["-static", "a.o", "-Bdynamic"], true, false),
+        (vec!["-static", "-Bdynamic", "a.o", "-Bstatic"], true, true),
+        (
+            vec!["--push-state", "-Bstatic", "a.o", "--pop-state"],
+            false,
+            false,
+        ),
+    ] {
+        let args = ok(&flags);
+        assert_eq!(args.elf.linking.static_mode, explicit_static, "{flags:?}");
+        assert_eq!(args.elf.linking.late_static, late_static, "{flags:?}");
+    }
+}

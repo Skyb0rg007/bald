@@ -7,6 +7,7 @@ BALD_AUDIT_REFERENCE_ONLY=1 qualifies fixtures against GNU ld and pinned LLVM.
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -200,6 +201,54 @@ class Arguments(Audit):
         output, _ = self.compare('bald', [main], static_flags)
         self.executes(reference, 11)
         self.executes(output, 11)
+
+    def test_elf_F430_plugin_libraries_inherit_final_Bstatic(self):
+        if not shutil.which('gcc') or os.uname().machine != 'x86_64':
+            self.skipTest('requires host x86-64 GCC LTO')
+        plugin = Path(self.checked(['gcc', '--print-file-name=liblto_plugin.so']).decode().strip())
+        if not plugin.is_file():
+            self.skipTest('requires GCC linker plugin')
+        source = self.root/'plugin.c'
+        source.write_text('char buf[4096];\nint main(int c, char **v) {\n'
+                          'for (int i=0;i<4096;i++) buf[i]=c; return buf[100]+2; }\n')
+        obj = self.root/'plugin.o'
+        self.checked(['gcc', '-O2', '-flto', '-c', source, '-o', obj])
+        toolchain = self.root/'toolchain'
+        toolchain.mkdir()
+        (toolchain/'ld').symlink_to(self.binary)
+        for reference in [True, False]:
+            flags = [] if reference or REFERENCE_ONLY else ['-B'+str(toolchain)+'/']
+            output = self.root/('plugin-reference' if reference else 'plugin-candidate')
+            result = self.tool(['gcc', *flags, '-O2', '-flto', '-no-pie', '-static-libgcc',
+                                '-o', output, obj, '-Wl,-Bstatic', '-Wl,--trace'])
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+            trace = result.stdout + result.stderr
+            self.assertIn(b'libc.a', trace)
+            self.assertNotIn(b'.so', trace)
+            self.assertNotIn(3, [row[0] for row in elf(output)['programs']])  # PT_INTERP
+            self.executes(output, 3)
+
+    def test_elf_F430_dependent_libraries_use_final_search_state(self):
+        main = self.obj('dependent', '.text\n.globl _start\n_start: call foo\n'
+                        'mov %eax,%edi\nmov $60,%eax\nsyscall\n'
+                        '.section .deplibs,"MS",@llvm_dependent_libraries,1\n.asciz "foo"\n')
+        obj = self.obj('dynamic', '.text\n.globl foo\nfoo: mov $99,%eax\nret\n')
+        self.checked(['ld', '-shared', obj, '-o', self.root/'libfoo.so'])
+        self.archive('libfoo.a', 11)
+        # GNU ld ignores .deplibs; LLVM is the reference for this supported
+        # GNU-frontend extension. Toggle after the last input in both directions.
+        for prefix, suffix, dynamic in [([], ['-Bstatic'], False),
+                                        (['-Bstatic'], ['-Bdynamic'], True),
+                                        ([], ['--push-state', '-Bstatic', '--pop-state'], True)]:
+            for mode in ['bald', 'ld.lld']:
+                inputs = [*prefix, main]
+                flags = ['-L'+str(self.root), *suffix]
+                reference = self.expect_reference('ld.lld', inputs, flags)
+                output, _ = self.compare(mode, inputs, flags)
+                for image in [reference, output]:
+                    self.assertEqual('.dynamic' in elf(image)['sections'], dynamic)
+                    if not dynamic:
+                        self.executes(image, 11)
 
     def test_elf_F431_version_is_recognisable_to_kernel_and_GCC(self):
         for mode in ['bald', 'ld.lld']:

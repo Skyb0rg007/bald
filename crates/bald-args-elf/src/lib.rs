@@ -1,10 +1,8 @@
 use bald_args_common::CommonArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
 use std::path::{Path, PathBuf};
-/// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
-/// order of input sections inside their output section. A debugging aid —
-/// code that depends on an order nothing promised shows up as a program that
-/// behaves differently when the order changes.
+/// `--reverse-sections` / `--shuffle-sections[=SEED]`: disturb input-section
+/// order to expose programs that depend on an order the linker never promised.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum SectionOrder {
     /// Preserve input order for reproducibility.
@@ -380,6 +378,8 @@ pub struct LinkingArgs {
     pub standard_library_dirs: bool,
     /// Leading -static forbids shared objects; search state stays positional.
     pub static_mode: bool,
+    /// Positional library-search mode after the final argument, for late inputs.
+    pub late_static: bool,
     /// What an undefined reference does: fail (the default),
     /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.
     pub undef_action: UndefAction,

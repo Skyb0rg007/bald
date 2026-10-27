@@ -23,6 +23,7 @@ pub fn build_elf_args(
     separate_debug_file: Option<PathBuf>,
     aux_hash: u64,
     standard_library_dirs: bool,
+    late_static: bool,
 ) -> ElfArgs {
     let ElfBuildStates {
         layout,
@@ -247,6 +248,7 @@ pub fn build_elf_args(
         linking: LinkingArgs {
             standard_library_dirs: standard_library_dirs && !replaces_default_script,
             static_mode,
+            late_static,
             undef_action,
             verbose,
             gc_keep_exported,

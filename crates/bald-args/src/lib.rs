@@ -631,7 +631,7 @@ fn finish_parse<'arg>(
         as_needed: _,
         copy_needed: _,
         whole_archive: _,
-        link_static: _,
+        link_static,
         binary_format: _,
         lazy_objects: _,
         in_group: _,
@@ -677,6 +677,7 @@ fn finish_parse<'arg>(
         separate_debug_file,
         aux_hash,
         standard_library_dirs,
+        link_static,
     );
     let mut elf = elf;
     elf.linking.lld_bracket_error = lld_bracket_error;
