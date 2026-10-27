@@ -9,13 +9,14 @@
 //! link where some input has the note, or `-z stack-size` was given, has a
 //! stack header at all: PT_GNU_STACK in an image, `.note.GNU-stack` in a
 //! relocatable output, so a partial link keeps "no input said" for the next.
-//! (An allocated `.note.GNU-stack`, which no assembler writes, is not read
-//! as the note here.)
+//! The note is the first unallocated PROGBITS or NOTE section of the name,
+//! which the parser records in `SectionFeatures` (an allocated one, which no
+//! assembler writes, is not read as the note).
 #![forbid(unsafe_code)]
 
 use bald_elf_types::{
-    EM_AARCH64, EM_LOONGARCH, EM_PPC64, EM_RISCV, SHF_ALLOC, SHF_EXECINSTR, SHT_NOBITS, SHT_NOTE,
-    SHT_NULL, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    EM_AARCH64, EM_LOONGARCH, EM_PPC64, EM_RISCV, SHT_NULL, SHT_REL, SHT_RELA, SHT_STRTAB,
+    SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_input_types::FileRef;
 
@@ -83,24 +84,16 @@ pub fn gnu<'link>(
     let implied = default_execstack(machine) && !notes_only;
     let (mut note, mut missing) = (false, None);
     for &file in files.iter().filter(|&&file| contributes(file)) {
-        // Only an unallocated data section can be the note; the header test
-        // keeps relocation, symbol and code sections' names unread.
-        // Assemblers emit it after the code sections, so search from the
-        // end (GNU ld reads the first of several, which no tool writes).
-        let stack = (file.sections.iter().rev()).find(|section| {
-            section.sh_flags & SHF_ALLOC == 0
-                && matches!(section.sh_type, SHT_PROGBITS | SHT_NOTE | SHT_NOBITS)
-                && file.section_name(section) == b".note.GNU-stack"
-        });
-        match stack {
-            Some(section) if section.sh_flags & SHF_EXECINSTR != 0 => {
+        // The parser's header walk recorded the note.
+        match file.section_features.stack_note() {
+            Some(true) => {
                 return GnuStack {
                     header: true,
                     exec: true,
                     missing: None,
                 };
             }
-            Some(_) => note = true,
+            Some(false) => note = true,
             None if implied => missing = Some(file.name),
             None => {}
         }

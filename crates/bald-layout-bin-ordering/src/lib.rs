@@ -249,7 +249,8 @@ pub fn apply_call_graph_order(
     // profile can supply the same graph as text. Either way the hot chains
     // are clustered and placed first, by the same pass the symbol ordering
     // file uses.
-    let any_profile = profile_sort.enabled() && files.iter().any(|f| f.has_cg_profile);
+    let any_profile =
+        profile_sort.enabled() && files.iter().any(|f| f.section_features.has_cg_profile());
     if (any_profile || !text_edges.is_empty()) && !relocatable && !scripted {
         let edges = collect_call_graph(
             diagnostics,

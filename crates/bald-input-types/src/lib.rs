@@ -516,16 +516,12 @@ pub struct ObjectFile<'link> {
     pub origin: bald_input_origin::Origin,
     /// The GNU ABI flag required by UNIQUE and IFUNC inputs.
     pub gnu_osabi: bool,
-    /// Parse-time summary of legacy COMDAT, split-stack and exclusion markers;
-    /// final-link checks skip objects without the relevant sections.
+    /// Parse-time summary of legacy COMDAT, split-stack, exclusion,
+    /// call-graph-profile and GNU stack markers; final-link checks skip
+    /// objects without the relevant sections without a second header walk.
     pub section_features: bald_section_class::features::SectionFeatures,
     /// Internally allocated COMMON storage: owning input index plus one.
     pub common_storage: Option<std::num::NonZeroU32>,
-    /// Whether this object carries LLVM's `.llvm.call-graph-profile`. The
-    /// call-graph sort is on by default, so a link with no profile anywhere
-    /// must be able to skip the pass without walking every section header a
-    /// second time — the same reason `section_features` is answered here.
-    pub has_cg_profile: bool,
     /// Whether this object carries `SHT_LLVM_DEPENDENT_LIBRARIES` — a list
     /// of libraries it asks the link to add. bald does not add them, and
     /// says so; finding out costs one more section type in the header walk.

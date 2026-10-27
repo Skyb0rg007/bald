@@ -177,48 +177,8 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         dependency_group: (input_context.begin_dependency_batch(), 0),
         after_default: false,
     };
-    let resolve = |(input, &rank): (&Input<'arg>, &u32),
-                   libraries: &LibrarySearch<'_>|
-     -> Result<ExpansionPath<'link>> {
-        // Direct files stay borrowed; resolved -l paths use link storage.
-        let (p, dso_name): (FilePath<'link>, Option<&'link str>) = match &input.kind {
-            InputKind::File(Cow::Borrowed(p)) => (FilePath::Text(p), None),
-            InputKind::NativeFile(path) => (
-                FilePath::Native(input_context.storage().retain(path.clone())),
-                None,
-            ),
-            InputKind::File(Cow::Owned(p)) => (
-                FilePath::Text(retain_string(input_context.storage(), p.clone())),
-                None,
-            ),
-            InputKind::Lib(name) => {
-                let resolved =
-                    libraries.find(input_context, name, static_mode || input.link_static)?;
-                searched_library(input_context.storage(), name, resolved)
-            }
-            InputKind::ScriptFile(file) => (
-                retain_file_path(input_context.storage(), file.path.clone()),
-                None,
-            ),
-            InputKind::Framework(name) => {
-                bail!("-framework {name} is a Mach-O option, but this is an ELF link")
-            }
-        };
-        Ok(ExpansionPath {
-            path: p,
-            dso_name,
-            as_needed: input.as_needed,
-            copy_needed: input.copy_needed,
-            whole_archive: input.whole_archive,
-            binary: input.binary,
-            // --whole-archive leaves --start-lib objects lazy, as in lld.
-            lazy: input.lazy,
-            link_static: input.link_static,
-            rank,
-            grouped: input.group != 0,
-            checks_entries: !input.direct,
-            script_applied: input.script_applied,
-        })
+    let resolve = |input, libraries: &LibrarySearch<'_>| {
+        resolve_input(input_context, static_mode, input, libraries)
     };
 
     let _prefetch = (inputs.len() >= bald_input_prefetch::MIN_INPUTS).then(|| {
@@ -258,7 +218,11 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     // A positional script's SEARCH_DIR applies to each later -l, after the
     // other directories, as in GNU ld and ld.lld, which read it in turn.
     let script_dirs = input_context.script_search_dirs();
-    for (index, group) in groups.iter_mut().enumerate() {
+    for (index, group) in groups
+        .iter_mut()
+        .enumerate()
+        .filter(|_| !script_dirs.is_empty())
+    {
         if group.is_ok() || !matches!(inputs[index].kind, InputKind::Lib(_)) {
             continue;
         }
@@ -416,6 +380,54 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         units: out,
         object_bytes: object_bytes.saturating_sub(removed),
         scripts,
+    })
+}
+/// An input's path and flags: a `-l` searched in `libraries`. Inlined into
+/// both the parallel pass and the script-directory retry.
+#[inline(always)]
+fn resolve_input<'arg: 'link, 'link>(
+    input_context: &InputContext<'link>,
+    static_mode: bool,
+    (input, &rank): (&Input<'arg>, &u32),
+    libraries: &LibrarySearch<'_>,
+) -> Result<ExpansionPath<'link>> {
+    // Direct files stay borrowed; resolved -l paths use link storage.
+    let (p, dso_name): (FilePath<'link>, Option<&'link str>) = match &input.kind {
+        InputKind::File(Cow::Borrowed(p)) => (FilePath::Text(p), None),
+        InputKind::NativeFile(path) => (
+            FilePath::Native(input_context.storage().retain(path.clone())),
+            None,
+        ),
+        InputKind::File(Cow::Owned(p)) => (
+            FilePath::Text(retain_string(input_context.storage(), p.clone())),
+            None,
+        ),
+        InputKind::Lib(name) => {
+            let resolved = libraries.find(input_context, name, static_mode || input.link_static)?;
+            searched_library(input_context.storage(), name, resolved)
+        }
+        InputKind::ScriptFile(file) => (
+            retain_file_path(input_context.storage(), file.path.clone()),
+            None,
+        ),
+        InputKind::Framework(name) => {
+            bail!("-framework {name} is a Mach-O option, but this is an ELF link")
+        }
+    };
+    Ok(ExpansionPath {
+        path: p,
+        dso_name,
+        as_needed: input.as_needed,
+        copy_needed: input.copy_needed,
+        whole_archive: input.whole_archive,
+        binary: input.binary,
+        // --whole-archive leaves --start-lib objects lazy, as in lld.
+        lazy: input.lazy,
+        link_static: input.link_static,
+        rank,
+        grouped: input.group != 0,
+        checks_entries: !input.direct,
+        script_applied: input.script_applied,
     })
 }
 /// Searched DSOs without DT_SONAME retain the library basename in DT_NEEDED.
