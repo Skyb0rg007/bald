@@ -147,7 +147,20 @@ impl RelocScan for Ppc32 {
             // library the loader may interpose. The PLTREL24 addend (r30's
             // offset into `.got2`) is not needed: bald's PLT entries find
             // their slots themselves.
-            R_PPC_REL24 | R_PPC_PLTREL24 | R_PPC_PLTREL32 => out.call(s),
+            R_PPC_REL24 | R_PPC_PLTREL24 | R_PPC_PLTREL32 => {
+                let relaxed = s.cx.common.lld
+                    && !shared
+                    && gd_marker(s.relas, s.index).is_some_and(|marker| {
+                        s.cx.with_flag(
+                            s.cx.global(marker.sym() as usize),
+                            bald_reloc_scan::GF_INTERPOSABLE,
+                        )
+                        .is_none()
+                    });
+                if !relaxed {
+                    out.call(s);
+                }
+            }
             // `bl x@local` binds to this module's definition.
             // `-mbss-plt` PIC code finds the GOT by calling a `blrl` the
             // linker puts at `_GLOBAL_OFFSET_TABLE_ - 4`, in an
@@ -165,6 +178,8 @@ impl RelocScan for Ppc32 {
             // forms (`-mlongcall`, relative to r30) to the same slot.
             R_PPC_GOT16 | R_PPC_GOT16_LO | R_PPC_GOT16_HI | R_PPC_GOT16_HA | R_PPC_PLT16_LO
             | R_PPC_PLT16_HI | R_PPC_PLT16_HA | R_PPC_PLT32 => out.got_address(s),
+            R_PPC_GOT_TLSGD16 | R_PPC_GOT_TPREL16
+                if s.cx.common.lld && !shared && s.interposable().is_none() => {}
             R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSGD16_LO | R_PPC_GOT_TLSGD16_HI
             | R_PPC_GOT_TLSGD16_HA => out.tls_index(s),
             R_PPC_GOT_TLSLD16 | R_PPC_GOT_TLSLD16_LO | R_PPC_GOT_TLSLD16_HI
@@ -244,4 +259,17 @@ impl RelocScan for Ppc32 {
             _ => EhField::Other,
         })
     }
+}
+
+/// A GD call marker and its branch relocation share an offset and are
+/// adjacent in the input. Inspect only those neighbors, never rescan a
+/// section for each branch.
+pub fn gd_marker(relas: &Relocations<'_>, index: usize) -> Option<Rela> {
+    let offset = relas.at(index).r_offset;
+    [index.checked_sub(1), index.checked_add(1)]
+        .into_iter()
+        .flatten()
+        .filter(|&i| i < relas.len())
+        .map(|i| relas.at(i))
+        .find(|r| r.r_offset == offset && r.rtype() == R_PPC_TLSGD)
 }

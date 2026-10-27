@@ -284,7 +284,7 @@ impl RelocScan for I386 {
             // names the slot by its absolute address, which a PIC image has
             // not got: an executable's own thread-local relaxes to
             // local-exec instead (GNU ld and lld), and lld refuses the rest.
-            R_386_TLS_IE if !shared && s.interposable().is_none() => {}
+            R_386_TLS_IE | R_386_TLS_GOTIE if !shared && s.interposable().is_none() => {}
             R_386_TLS_IE if s.cx.common.pic => {
                 return Err(bald_reloc_scan::pic_error(
                     bald_elf_i386::rtype_name,

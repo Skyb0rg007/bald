@@ -46,27 +46,74 @@ pub fn apply_site(
         .map(|ifunc| ifunc_slot(&site, ifunc))
         .transpose()?;
     let imported = || layout.tls_loader_bound(obj, resolution, target);
+    let tls_slot = |kind, policy| -> Result<u64> {
+        let key = bald_reloc::got_target(obj, resolution, target)?;
+        Ok(layout.got_addr + layout.got.tls_offset(key, kind, site.addend, policy)?)
+    };
+    use bald_got_types::tls::Addend;
     // The GOT-relative forms name a slot allocated during the scan.
     let got_slot = match rtype {
         // A TLS descriptor, kept only in a library; an executable relaxes
         // it to initial-exec for an import, to local-exec (no slot) for its
         // own thread-local, as the scan decided.
-        R_386_TLS_GOTDESC if layout.shared => Some(slot_of(GotEntry::TlsDesc)?),
-        R_386_TLS_GOTDESC if imported() => Some(slot_of(GotEntry::TpOff)?),
+        R_386_TLS_GOTDESC if layout.shared => Some(tls_slot(GotEntry::TlsDesc, Addend::Address)?),
+        R_386_TLS_GOTDESC if imported() => Some(tls_slot(
+            GotEntry::TpOff,
+            if rtype == R_386_TLS_GOTDESC {
+                if layout.lld {
+                    Addend::Address
+                } else {
+                    Addend::Ignore
+                }
+            } else {
+                Addend::Reject
+            },
+        )?),
         R_386_GOT32 | R_386_GOT32X => Some(match ifunc {
             Some((slot, _)) => slot,
             None => slot_of(GotEntry::Addr)?,
         }),
         // An executable relaxes `@indntpoff` to local-exec for its own
         // thread-local, as the scan decided: no slot.
-        R_386_TLS_IE if !layout.shared && !imported() => None,
-        R_386_TLS_IE | R_386_TLS_GOTIE => Some(slot_of(GotEntry::TpOff)?),
-        R_386_TLS_IE_32 => Some(slot_of(GotEntry::NegTpOff)?),
-        R_386_TLS_GD | R_386_TLS_GD_32 => Some(slot_of(GotEntry::TlsIndex)?),
-        R_386_TLS_LDM | R_386_TLS_LDM_32 => {
-            Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?)
-        }
+        R_386_TLS_IE | R_386_TLS_GOTIE if !layout.shared && !imported() => None,
+        R_386_TLS_IE | R_386_TLS_GOTIE => Some(tls_slot(
+            GotEntry::TpOff,
+            if rtype == R_386_TLS_GOTDESC {
+                if layout.lld {
+                    Addend::Address
+                } else {
+                    Addend::Ignore
+                }
+            } else {
+                Addend::Reject
+            },
+        )?),
+        R_386_TLS_IE_32 => Some(tls_slot(GotEntry::NegTpOff, Addend::Reject)?),
+        R_386_TLS_GD | R_386_TLS_GD_32 => Some(tls_slot(GotEntry::TlsIndex, Addend::Address)?),
+        R_386_TLS_LDM | R_386_TLS_LDM_32 => Some(
+            (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?)
+                .wrapping_add_signed(site.addend),
+        ),
         _ => None,
+    };
+    // Only an LE rewrite carries a symbol offset. A GNU descriptor-to-IE
+    // rewrite discards it; kept symbol-keyed IE slots refuse it.
+    let local_ie = matches!(rtype, R_386_TLS_IE | R_386_TLS_GOTIE) && got_slot.is_none();
+    let tls = matches!(
+        rtype,
+        R_386_TLS_GOTDESC
+            | R_386_TLS_IE
+            | R_386_TLS_GOTIE
+            | R_386_TLS_IE_32
+            | R_386_TLS_GD
+            | R_386_TLS_GD_32
+            | R_386_TLS_LDM
+            | R_386_TLS_LDM_32
+    );
+    let addend = if tls && got_slot.is_some() || local_ie && !layout.lld {
+        0
+    } else {
+        site.addend
     };
     // A word the loader binds symbolically holds just its addend (REL).
     let symbolic = rtype == R_386_32 && {
@@ -143,7 +190,7 @@ pub fn apply_site(
             offset,
             rtype,
             symbol,
-            addend: site.addend,
+            addend,
             place: (job.addr + offset as u64) as i64,
             thread_pointer: layout.tp_addr as i64,
             tls_base: layout.tls_vaddr as i64,

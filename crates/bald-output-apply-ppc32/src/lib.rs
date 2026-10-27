@@ -124,13 +124,26 @@ pub fn apply_section<'link>(
         }),
     };
     let mut weak_cache = u64::MAX;
-    for rela in relas {
+    for (index, rela) in relas.iter().enumerate() {
         let rela = &rela;
         let rtype = rela.rtype();
         if matches!(
             rtype,
-            R_PPC_NONE | R_PPC_TLS | R_PPC_TLSGD | R_PPC_TLSLD | R_PPC_PLTSEQ | R_PPC_PLTCALL
+            R_PPC_NONE | R_PPC_TLSLD | R_PPC_PLTSEQ | R_PPC_PLTCALL
         ) {
+            continue;
+        }
+        if layout.lld
+            && !layout.shared
+            && matches!(rtype, R_PPC_REL24 | R_PPC_PLTREL24)
+            && bald_reloc_scan_ppc32::gd_marker(relas, index).is_some_and(|marker| {
+                !layout.tls_loader_bound(
+                    obj,
+                    resolution,
+                    InputSymbolId::new(file, SymbolId::from_u32(marker.sym())),
+                )
+            })
+        {
             continue;
         }
         let sym = SymbolId::from_u32(rela.sym()).index();
@@ -207,6 +220,40 @@ pub fn apply_section<'link>(
                 }
                 _ => return Err(err("is not allowed in a non-allocated section")),
             }
+            continue;
+        }
+        let local_tls = layout.lld
+            && !layout.shared
+            && !layout.tls_loader_bound(
+                obj,
+                resolution,
+                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+            );
+        if local_tls
+            && matches!(
+                rtype,
+                R_PPC_GOT_TPREL16 | R_PPC_GOT_TLSGD16 | R_PPC_TLS | R_PPC_TLSGD
+            )
+        {
+            let v = (s + a - tp) as u64;
+            let at = off & !3;
+            match rtype {
+                R_PPC_GOT_TLSGD16 => write32_be(dst, at, 0x3c62_0000 | u32::from(ha(v))),
+                R_PPC_TLSGD => write32_be(dst, at, 0x3863_0000 | u32::from(lo(v))),
+                R_PPC_GOT_TPREL16 => {
+                    let rt = read32_be(dst, at) & 0x03e0_0000;
+                    write32_be(dst, at, 0x3c02_0000 | rt | u32::from(ha(v)));
+                }
+                _ => {
+                    let insn = read32_be(dst, at);
+                    let op = ppc_tls_d_form(insn)
+                        .ok_or_else(|| err("marks an instruction with no TLS D-form equivalent"))?;
+                    write32_be(dst, at, op | (insn & 0x03ff_0000) | u32::from(lo(v)));
+                }
+            }
+            continue;
+        }
+        if matches!(rtype, R_PPC_TLS | R_PPC_TLSGD) {
             continue;
         }
         let fits16 = |v: i64| (-0x8000..0x8000).contains(&v);
@@ -309,14 +356,42 @@ pub fn apply_section<'link>(
                         s + a - dtp
                     }
                     R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSGD16_LO | R_PPC_GOT_TLSGD16_HI
-                    | R_PPC_GOT_TLSGD16_HA => slot(sym, GotEntry::TlsIndex)? + a - got,
+                    | R_PPC_GOT_TLSGD16_HA => {
+                        let target = bald_reloc::got_target(
+                            obj,
+                            resolution,
+                            InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+                        )?;
+                        (layout.got_addr
+                            + layout.got.tls_offset(
+                                target,
+                                GotEntry::TlsIndex,
+                                a,
+                                bald_got_types::tls::Addend::Reject,
+                            )?) as i64
+                            - got
+                    }
                     R_PPC_GOT_TLSLD16 | R_PPC_GOT_TLSLD16_LO | R_PPC_GOT_TLSLD16_HI
                     | R_PPC_GOT_TLSLD16_HA => {
                         (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64 + a
                             - got
                     }
                     R_PPC_GOT_TPREL16 | R_PPC_GOT_TPREL16_LO | R_PPC_GOT_TPREL16_HI
-                    | R_PPC_GOT_TPREL16_HA => slot(sym, GotEntry::TpOff)? + a - got,
+                    | R_PPC_GOT_TPREL16_HA => {
+                        let target = bald_reloc::got_target(
+                            obj,
+                            resolution,
+                            InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+                        )?;
+                        (layout.got_addr
+                            + layout.got.tls_offset(
+                                target,
+                                GotEntry::TpOff,
+                                a,
+                                bald_got_types::tls::Addend::Reject,
+                            )?) as i64
+                            - got
+                    }
                     R_PPC_PLT32 => {
                         let v = slot(sym, GotEntry::Addr)? - inline_plt_base(a, &mut got2);
                         write32_be(dst, off, v as u32);
@@ -407,4 +482,28 @@ fn got2_addr(obj: &ObjectFile<'_>, layout: &RelocationLayout<'_, '_>, job: &Job)
             Some((layout.outsecs[section].addr + placement.offset) as i64)
         })
         .unwrap_or(0)
+}
+
+/// X-form TLS access to D-form: add, integer loads and stores. Other
+/// instructions are diagnosed rather than silently retaining a GOT read.
+fn ppc_tls_d_form(insn: u32) -> Option<u32> {
+    if insn >> 26 != 31 {
+        return None;
+    }
+    let opcode = match (insn >> 1) & 0x3ff {
+        266 => 14,
+        23 => 32,
+        87 => 34,
+        151 => 36,
+        215 => 38,
+        279 => 40,
+        343 => 42,
+        407 => 44,
+        535 => 48,
+        599 => 50,
+        663 => 52,
+        727 => 54,
+        _ => return None,
+    };
+    Some(opcode << 26)
 }

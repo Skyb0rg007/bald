@@ -85,8 +85,16 @@ impl Reuse {
             return None;
         }
         let mut key = Key::default();
-        key.bytes(b"elf-section-transform-v6");
+        key.bytes(b"elf-section-transform-v7");
         key.word(layout.arch as u64);
+        let options = bald_output_apply_types::options::RelocationOptions::of(layout);
+        for word in options.words() {
+            key.word(word);
+        }
+        for (name, value) in options.dead_reloc {
+            key.bytes(name.as_bytes());
+            key.word(*value);
+        }
         key.byte_pair(source, relaxed);
         key.word(job.output.len() as u64);
         key.bytes(object.section_name(header));
@@ -152,15 +160,6 @@ impl Reuse {
             return Some(key.finish());
         }
         key.word(header.sh_flags);
-        for word in [
-            layout.shared as u64,
-            layout.pie as u64,
-            layout.x86_relax as u64,
-            layout.x86_call_nop.byte as u64,
-            layout.x86_call_nop.suffix as u64,
-        ] {
-            key.word(word);
-        }
         state::unapplied(&mut key, layout, &scope);
         if scope.needs.got {
             key.word(layout.got_addr);

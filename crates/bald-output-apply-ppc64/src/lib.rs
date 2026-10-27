@@ -1,8 +1,6 @@
 //! PowerPC64 relocation application for both byte orders and ELFv1/v2.
-
 use bald_got_types::{GotEntry, GotTarget};
 mod tls;
-
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::field::{branch14, patch, write_ds, write16, write32, write64};
@@ -39,7 +37,6 @@ use bald_elf_ppc64::{
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::Arch;
 use bald_input_types::{InputSymbolId, ObjectFile, SectionId, SymbolId};
-
 use bald_output_apply_routing::{discarded, tls::dtp_base};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_ppc64_calls::Calls;
@@ -50,7 +47,6 @@ use bald_reloc_scan_ppc64::{
     section_has_tls_markers,
 };
 use bald_resolve_types::{Definition, Resolution};
-
 pub(crate) struct Section<'a, 'link> {
     pub job: &'a Job,
     pub obj: &'a ObjectFile<'link>,
@@ -61,7 +57,6 @@ pub(crate) struct Section<'a, 'link> {
     pub dtp: i64,
     pub calls: Calls<'a, 'link>,
 }
-
 impl Section<'_, '_> {
     fn err(&self, rtype: u32, sym: usize, what: &str) -> anyhow::Error {
         let name = rtype_name(rtype).map_or_else(|| format!("type {rtype}"), str::to_owned);
@@ -237,25 +232,29 @@ impl Section<'_, '_> {
         Ok((self.layout.got_addr + self.layout.got.address_offset(target, addend)?) as i64)
     }
     fn tls_offset_slot(&self, sym: usize, addend: i64, tp: bool) -> Result<i64> {
-        if self.layout.lld || addend == 0 {
-            let entry = if tp {
-                GotEntry::TpOff
-            } else {
-                GotEntry::DtpOff
-            };
-            return Ok(self.slot(sym, entry)?.wrapping_add(addend));
-        }
         let target = got_target(
             self.obj,
             self.resolution,
             InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym)),
         )?;
-        Ok((self.layout.got_addr
-            + if tp {
-                self.layout.got.tpoff_offset(target, addend)?
+        let offset = if tp {
+            let policy = if self.layout.lld {
+                bald_got_types::tls::Addend::Reject
             } else {
-                self.layout.got.dtpoff_offset(target, addend)?
-            }) as i64)
+                bald_got_types::tls::Addend::ThreadOffset
+            };
+            self.layout
+                .got
+                .tls_offset(target, GotEntry::TpOff, addend, policy)?
+        } else if self.layout.lld {
+            self.layout
+                .got
+                .offset_of(GotEntry::DtpOff(target))?
+                .wrapping_add_signed(addend)
+        } else {
+            self.layout.got.dtpoff_offset(target, addend)?
+        };
+        Ok((self.layout.got_addr + offset) as i64)
     }
     fn tld_slot(&self) -> Result<i64> {
         Ok((self.layout.got_addr + self.layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64)

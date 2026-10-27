@@ -25,20 +25,6 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
     let unallocated = l.files[scope.file].sections[scope.section.section().index()].sh_flags
         & bald_elf_types::SHF_ALLOC
         == 0;
-    if unallocated {
-        // LLD's debug TLS offsets and ICF tombstones differ from GNU mode.
-        k.word(l.lld as u64);
-    }
-    for n in [
-        l.arch as u64,
-        l.shared as u64,
-        l.pie as u64,
-        l.x86_relax as u64,
-        l.x86_call_nop.byte as u64,
-        l.x86_call_nop.suffix as u64,
-    ] {
-        k.word(n);
-    }
     if scope.needs.got {
         k.word(l.got_addr);
         k.word(l.got_base);
@@ -48,7 +34,6 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
         k.word(l.tls_vaddr);
     }
     k.optional(l.gp_addr);
-    k.bytes(format!("{:?}", l.arm).as_bytes());
     for &i in &scope.outputs {
         let s = &l.outsecs[i];
         k.word(i as u64);
@@ -157,10 +142,6 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
         }
     }
     unapplied(&mut k, l, scope);
-    for (name, value) in l.dead_reloc {
-        k.bytes(name.as_bytes());
-        k.word(*value);
-    }
     for &i in &scope.globals {
         k.word(i as u64);
         k.word(l.global_flags[i] as u64);

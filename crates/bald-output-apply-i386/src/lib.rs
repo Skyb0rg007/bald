@@ -159,6 +159,13 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         // Initial-exec: the code loads the TP-relative offset out of a GOT
         // slot. `_32` spells the slot's offset from the GOT base, the plain
         // form its absolute address.
+        R_386_TLS_GOTIE if got_slot.is_none() => {
+            let modrm = desc_lea_operand(dst, off)
+                .ok_or_else(|| err("is not in a movl or addl TLS load"))?;
+            dst[off - 2] = if dst[off - 2] == 0x8b { 0xc7 } else { 0x81 };
+            dst[off - 1] = 0xc0 | ((modrm >> 3) & 7);
+            write32(dst, off, (s + a - tp) as u32);
+        }
         R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
             let v = slot("R_386_TLS_IE_32")? - got + a;
             write32(dst, off, v as u32);
@@ -242,6 +249,11 @@ fn ie_to_le(dst: &mut [u8], off: usize) -> Option<()> {
     };
     dst[off - 1] = 0xc0 | (modrm >> 3 & 7);
     Some(())
+}
+
+fn desc_lea_operand(dst: &[u8], off: usize) -> Option<u8> {
+    let (op, modrm) = (*dst.get(off.checked_sub(2)?)?, dst[off - 1]);
+    (matches!(op, 0x8b | 0x03) && modrm & 0xc0 == 0x80 && modrm & 7 != 4).then_some(modrm)
 }
 
 /// The ModRM byte of the `leal disp32(%reg), %reg` whose displacement is
