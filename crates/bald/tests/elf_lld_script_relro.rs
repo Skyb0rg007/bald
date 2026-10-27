@@ -84,8 +84,9 @@ fn link(t: &TestDir, linker: Linker, args: &[&str], out: &str) -> PathBuf {
 }
 
 /// Per LOAD and PT_GNU_RELRO, in order: its type and flags, and the
-/// non-empty sections it holds. For the PT_GNU_RELRO also whether it ends
-/// where its last section does (lld) or past it (GNU ld's page rounding).
+/// non-empty sections it holds, but lld's `.relro_padding` (bald pads
+/// without a section). For the PT_GNU_RELRO also whether it ends where its
+/// last section does, on a page, or elsewhere past it.
 fn shape(image: &Path) -> Vec<String> {
     let sizes: Vec<(String, u64, u64)> = readelf_stdout(&["-SW"], image)
         .lines()
@@ -118,6 +119,7 @@ fn shape(image: &Path) -> Vec<String> {
             let held: Vec<&str> = (sections.iter())
                 .copied()
                 .filter(|name| sizes.iter().any(|(n, _, size)| n == name && *size != 0))
+                .filter(|name| *name != ".relro_padding")
                 .collect();
             let flags: String = h[6..h.len() - 1].concat();
             let mut row = format!("{} {flags} {}", h[0], held.join(" "));
@@ -129,6 +131,8 @@ fn shape(image: &Path) -> Vec<String> {
                 let exact = last.is_some_and(|(_, addr, size)| addr + size == end);
                 row += if exact {
                     " (ends with its sections)"
+                } else if end % 0x1000 == 0 {
+                    " (ends on a page)"
                 } else {
                     " (ends past them)"
                 };
@@ -403,6 +407,64 @@ fn lld_script_relro_sections_end_a_load_and_make_a_gnu_relro() {
             "program",
         );
         assert_eq!(run(&program, &library_dir), Some(7), "{args:?}");
+    }
+}
+
+/// A GNU-style script with DATA_SEGMENT_ALIGN and DATA_SEGMENT_RELRO_END,
+/// run as ld.lld, laid out as lld 23 lays it out: DATA_SEGMENT_ALIGN is `.`
+/// aligned up to the page, DATA_SEGMENT_RELRO_END the next page, and the
+/// RELRO region runs (as lld's `.relro_padding`) to that page, where
+/// `.got.plt` starts a LOAD; under `-z now` `.got.plt` is RELRO too and the
+/// region ends with it. bald laid such a script out as GNU ld does, the
+/// RELRO sections moved up to end on the page and one RW LOAD for all.
+#[test]
+fn lld_data_segment_scripts_pad_relro_to_the_page() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let dynamic = t.obj("dynamic.s", DYNAMIC, &[]);
+    let library = t.obj("library.s", LIBRARY, &[]);
+    let dynamic = dynamic.to_str().unwrap();
+    link(
+        &t,
+        Linker::Lld,
+        &[
+            "-shared",
+            "-soname",
+            "libseven.so",
+            library.to_str().unwrap(),
+        ],
+        "libseven.so",
+    );
+    let library_dir = t.path("");
+    let search = format!("-L{}", library_dir.display());
+    let marked = |base: &str| {
+        format!(
+            "SECTIONS {{ {} . = DATA_SEGMENT_ALIGN(CONSTANT(MAXPAGESIZE), CONSTANT(COMMONPAGESIZE)); \
+             .init_array : {{ *(.init_array) }} .data.rel.ro : {{ *(.data.rel.ro) }} \
+             .dynamic : {{ *(.dynamic) }} .got : {{ *(.got) }} \
+             . = DATA_SEGMENT_RELRO_END(0, .); .got.plt : {{ *(.got.plt) }} \
+             .data : {{ *(.data) }} . = DATA_SEGMENT_END(.); }}",
+            dynamic_sections(base)
+        )
+    };
+    let fixed = script(&t, "marked.ld", &marked("0x400000"));
+    let pie = script(&t, "marked-pie.ld", &marked("0"));
+    let lib = ["-lseven", "-dynamic-linker", INTERP];
+    for (s, extra) in [
+        (&fixed, &[][..]),
+        (&fixed, &["-z", "now"]),
+        (&fixed, &["-z", "norelro"]),
+        (&pie, &["-pie"]),
+        (&pie, &["-pie", "-z", "now"]),
+    ] {
+        let args = [&["-T", s.as_str(), dynamic, &search][..], &lib, extra].concat();
+        let ours = link(&t, Linker::BaldLld, &args, "ours");
+        let theirs = link(&t, Linker::Lld, &args, "theirs");
+        assert_eq!(shape(&ours), shape(&theirs), "{args:?}");
+        assert_eq!(run(&ours, &library_dir), Some(7), "{args:?}");
+        assert_eq!(run(&theirs, &library_dir), Some(7), "lld {args:?}");
     }
 }
 
