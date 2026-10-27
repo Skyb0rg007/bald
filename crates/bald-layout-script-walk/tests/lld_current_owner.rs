@@ -77,7 +77,10 @@ fn lld_restores_nonalloc_dot_without_restoring_the_current_output_owner() {
                         provided_symbols: &provided,
                         base: 0,
                         page: 4096,
-                        separate_code: false,
+                        segments: bald_layout_placement::SegmentRules {
+                            separate_code: false,
+                            lld: bald_layout_placement::LldSegments::when(true, true),
+                        },
                         headerless: true,
                         load_headers: false,
                         always_made: &[],

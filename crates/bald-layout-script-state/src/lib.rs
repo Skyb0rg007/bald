@@ -533,8 +533,8 @@ pub struct ScriptLayoutInputs<'a> {
     pub provided_symbols: &'a rustc_hash::FxHashSet<bald_script_expr::AssignId>,
     pub base: u64,
     pub page: u64,
-    /// Code gets LOAD segments of its own (`-z separate-code`).
-    pub separate_code: bool,
+    /// Where LOAD segments end: `-z separate-code`, and lld's permission rule.
+    pub segments: bald_layout_placement::SegmentRules,
     /// Raw output does not allocate NOLOAD storage, including MEMORY cursors.
     pub headerless: bool,
     /// Interpreter/PT_PHDR or SIZEOF_HEADERS requests loaded headers when they fit.

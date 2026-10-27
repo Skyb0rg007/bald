@@ -224,10 +224,7 @@ pub fn positional_snapshot(
     );
     let apart = magic == bald_args_elf::Magic::Normal
         && !headerless
-        && control.script_separate_code(matches!(
-            arch,
-            bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
-        ))
+        && control.script_separate_code(arch)
         && headers_apart(
             &segments,
             outsecs,

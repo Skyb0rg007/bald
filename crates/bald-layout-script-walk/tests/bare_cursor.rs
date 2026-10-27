@@ -78,7 +78,7 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
                     provided_symbols: &Default::default(),
                     base: 0x400000,
                     page: 4096,
-                    separate_code: true,
+                    segments: bald_layout_placement::SegmentRules::gnu(true),
                     headerless: false,
                     load_headers: false,
                     always_made: &[],

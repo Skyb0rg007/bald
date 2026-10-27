@@ -141,7 +141,7 @@ pub fn for_pass(
         layout.sections,
         outputs,
         layout.order,
-        (arch, layout.page, layout.separate_code),
+        (arch, layout.page, layout.segments.separate_code),
     );
     if let Some(cursor) = cursor.as_mut() {
         cursor.queries = bald_script_early::defaults::Queries::new(
