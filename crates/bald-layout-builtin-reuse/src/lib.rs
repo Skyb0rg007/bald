@@ -226,12 +226,12 @@ pub fn positional_snapshot(
     );
     let apart = magic == bald_args_elf::Magic::Normal
         && !headerless
-        && control.script_separate_code(arch)
+        && control.headers_off_code(arch)
         && headers_apart(
             &segments,
             outsecs,
             order,
-            (section_start, control),
+            (section_start, control, rosegment),
             base,
             page,
         );

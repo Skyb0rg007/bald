@@ -1167,3 +1167,61 @@ fn read_only_loads_without_code_stay_non_executable() {
         assert_eq!(holder(".rodata").flags, "RE", "{flavor:?} {args:?}: {l:x?}");
     }
 }
+
+/// LLD 23 maps the ELF and program headers with its first segment, an R+X
+/// one under `--no-rosegment`, whatever `-z separate-code` says: two LOADs
+/// (R+X, RW) for a static executable. ld.lld mode matches it, and with the
+/// read-only segment keeps the headers out of the code as LLD does. (Under
+/// a `-Ttext` LLD stretches that LOAD from the image base up to the text;
+/// bald keeps the headers in an R LOAD of their own there, see
+/// `read_only_loads_without_code_stay_non_executable`.)
+#[test]
+fn lld_no_rosegment_maps_the_headers_with_the_code() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("noted-rw.s", &format!("{NOTED}.data\n.quad 0\n"), &[]);
+    for args in [
+        &["--no-rosegment"][..],
+        &["--no-rosegment", "-z", "separate-code"],
+        &["--no-rosegment", "-z", "separate-loadable-segments"],
+        &["--no-rosegment", "-z", "noseparate-code"],
+        &[],
+        &["-z", "separate-code"],
+        &["-z", "noseparate-code"],
+    ] {
+        let mut shapes = Vec::new();
+        for lld in [true, false] {
+            let exe = t.path(if lld { "lld-out" } else { "bald-out" });
+            let mut cmd = if lld {
+                bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld)
+            } else {
+                let mut cmd = Command::new(bald_executable());
+                cmd.args(["-flavor", "gnu"]);
+                cmd
+            };
+            let out = cmd
+                .args(args)
+                .arg("-o")
+                .arg(&exe)
+                .arg(t.path("noted-rw.o"))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+            assert_eq!(run(&exe).status.code(), Some(34), "lld={lld} {args:?}");
+            let l = loads(&exe);
+            assert_eq!(l[0].offset, 0, "lld={lld} {args:?}: {l:x?}");
+            shapes.push(l.into_iter().map(|load| load.flags).collect::<Vec<_>>());
+        }
+        if args.contains(&"--no-rosegment") {
+            assert_eq!(shapes[0], ["RE", "RW"], "LLD {args:?}");
+            assert_eq!(shapes[1], shapes[0], "{args:?}");
+        } else {
+            // LLD's R LOAD also holds the read-only data, which bald lays
+            // out after the code, as GNU ld does.
+            assert_eq!(shapes[0][0], "R", "LLD {args:?}: {shapes:?}");
+            assert_eq!(shapes[1][0], "R", "{args:?}: {shapes:?}");
+        }
+    }
+}

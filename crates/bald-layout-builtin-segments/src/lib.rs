@@ -382,7 +382,7 @@ pub fn headers_apart(
     segments: &[Segment],
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
-    (section_start, control): (&[(String, u64)], &LayoutControl),
+    (section_start, control, rosegment): (&[(String, u64)], &LayoutControl, bool),
     base: u64,
     page: u64,
 ) -> bool {
@@ -390,9 +390,12 @@ pub fn headers_apart(
         return false;
     }
     if section_start.is_empty() {
-        return segments
-            .first()
-            .is_some_and(|segment| segment.flags & PF_X != 0);
+        // lld maps the headers with its first segment, the R+X one under
+        // `--no-rosegment`, whatever `-z separate-code` says.
+        return (rosegment || !control.ld_lld)
+            && segments
+                .first()
+                .is_some_and(|segment| segment.flags & PF_X != 0);
     }
     let name = |seg: &Segment| &outsecs[order[seg.first].index()].name;
     let placed: Vec<Option<u64>> = (segments.iter())

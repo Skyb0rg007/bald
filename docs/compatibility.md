@@ -1061,7 +1061,8 @@ their own sections below.
   page-aligns data; `-N` packs it after text).
 - `--no-rosegment` merges read-only data into the executable segment; a
   LOAD with no code in it (the headers and notes ahead of a moved text)
-  stays read-only, as in GNU ld and lld.
+  stays read-only, as in GNU ld and lld. In ld.lld mode the headers
+  otherwise ride in the R+X LOAD, as lld maps them with its first segment.
 - `-z nosectionheader` omits section headers.
 - `--spare-program-headers=N` reserves PT_NULL entries.
 - `--unique=PATTERN` gives each matching input section its own output
