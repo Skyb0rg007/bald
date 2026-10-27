@@ -297,7 +297,13 @@ pub(super) fn bin<'link>(
                 .map(|(fi, obj)| {
                     let fb = &file_bins[fi];
                     let places = &chunk_places[fi];
-                    let mut out = Vec::new();
+                    // At most one contribution per visited section: sizing
+                    // up front avoids the growth copies, whose cost depends
+                    // on what the allocator handed out before.
+                    let visited = fb
+                        .active_secs
+                        .map_or(fb.classes.len(), |active| active.iter().len());
+                    let mut out = Vec::with_capacity(visited);
                     let mut visit = |shndx: usize| {
                         let SecClass::Normal { chunk, .. } = fb.classes[shndx].get() else {
                             return;

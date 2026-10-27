@@ -66,7 +66,12 @@ pub fn write_code_fill(
         .par_iter()
         .enumerate()
         .map(|(fi, file)| {
-            let mut fill = FileFill::default();
+            // At most one contribution per section; sizing up front avoids
+            // the growth copies.
+            let mut fill = FileFill {
+                found: Vec::with_capacity(file.len()),
+                ..FileFill::default()
+            };
             for (shndx, p) in file.iter().enumerate() {
                 let Some(section) = p.out_sec.output_section() else {
                     continue;
