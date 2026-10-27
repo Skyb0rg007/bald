@@ -1,4 +1,4 @@
-//! Frozen delimiter-scanning parser from c45258610.
+//! Delimiter-scanning baseline from c45258610, with F394 contract corrections.
 use anyhow::{Context, Result, bail};
 use bald_pe_export_request::ExportRequest;
 use bald_pe_write_types::ExportRenames;
@@ -34,7 +34,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     let mut data = false;
     let mut private = false;
     let mut constant = false;
-    let (mut export_as, mut import_name) = (None, None);
+    let (mut export_as, import_name) = (None, None);
     let mut rest = value.get(spec_end + 1..);
     while let Some(remaining) = rest {
         let (option, after) = match remaining.iter().position(|&byte| byte == b',') {
@@ -43,6 +43,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         };
         rest = after;
         if option.eq_ignore_ascii_case(b"noname") {
+            bald_pe_export_request::noname_requires_ordinal(true, ordinal).with_context(|| source.to_owned())?;
             noname = true;
         } else if option.eq_ignore_ascii_case(b"data") {
             data = true;
@@ -58,7 +59,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             export_as = Some(text(name));
             break;
         } else if let Some(import) = option.strip_prefix(b"==").filter(|name| !name.is_empty()) {
-            import_name = Some(text(import));
+            bail!("{source}: unsupported /EXPORT option `=={}`", text(import));
         } else if let Some(number) = option.strip_prefix(b"@") {
             let text = std::str::from_utf8(number)
                 .with_context(|| format!("{source}: /EXPORT ordinal is not ASCII"))?;

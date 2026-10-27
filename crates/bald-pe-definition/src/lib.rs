@@ -649,8 +649,9 @@ fn export_spec(
         *at += 1;
     }
     let ordinal = ordinal.filter(|&ordinal| ordinal != 0);
-    if !gnu && attributes.contains(&"NONAME") && ordinal.is_none() {
-        bail!("{source}:{line}: a NONAME export requires an explicit ordinal");
+    if !gnu {
+        bald_pe_export_request::noname_requires_ordinal(attributes.contains(&"NONAME"), ordinal)
+            .with_context(|| format!("{source}:{line}"))?;
     }
     Ok(ExportRequest {
         name: public.to_owned(),
