@@ -127,6 +127,7 @@ pub fn plan_with_security_timed<'a>(
         comdat_info,
         folds,
         discovery.guard_cf,
+        discovery.lld_link,
         slotted,
     )?;
     if discovery.warn_multiple {

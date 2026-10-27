@@ -120,9 +120,9 @@ fn write_plt_i386_classic(
     }
 }
 
-/// IBT form: each 16-byte entry starts with `endbr32`, puts its .rel.plt
-/// byte offset in %ecx and jumps through its slot; a lazy slot points at
-/// PLT0, which pushes %ecx and the link map before entering the resolver.
+/// Each IBT entry has separate bound and lazy landing pads. The bound
+/// path is only endbr32+jmp; the lazy path pushes the relocation offset.
+/// Neither path uses an argument register (including regparm's %ecx).
 fn write_plt_i386_ibt(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
@@ -132,43 +132,37 @@ fn write_plt_i386_ibt(
 ) {
     const ENDBR32: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfb];
     let p0 = plt.offset.get() as usize;
-    out[p0..p0 + 4].copy_from_slice(&ENDBR32);
-    out[p0 + 4] = 0x51; // push %ecx
-    if pic {
-        // 8d 8b 04 00 00 00   lea 4(%ebx), %ecx
-        out[p0 + 5..p0 + 7].copy_from_slice(&[0x8d, 0x8b]);
-        write32(out, p0 + 7, 4);
-        // ff 31               push (%ecx)
-        // ff 61 04            jmp *4(%ecx)
-        out[p0 + 11..p0 + 16].copy_from_slice(&[0xff, 0x31, 0xff, 0x61, 0x04]);
-    } else {
-        // b9 <got+4>          mov $.got.plt+4, %ecx
-        out[p0 + 5] = 0xb9;
-        write32(out, p0 + 6, (gp.addr + 4) as u32);
-        out[p0 + 10..p0 + 15].copy_from_slice(&[0xff, 0x31, 0xff, 0x61, 0x04]);
-        out[p0 + 15] = 0xcc;
-    }
+    out[p0..p0 + 2].copy_from_slice(&[0xff, if pic { 0xb3 } else { 0x35 }]);
+    write32(out, p0 + 2, if pic { 4 } else { (gp.addr + 4) as u32 });
+    out[p0 + 6..p0 + 8].copy_from_slice(&[0xff, if pic { 0xa3 } else { 0x25 }]);
+    write32(out, p0 + 8, if pic { 8 } else { (gp.addr + 8) as u32 });
+    out[p0 + 12..p0 + 16].fill(0x90);
     for i in 0..symbols.symbols.len() {
-        let slot_off = (3 + i as u64) * 4;
-        let slot_addr = gp.addr + slot_off;
-        let e = (plt.offset + (1 + i as u64) * 16).get() as usize;
+        let delta = 16 + i as u64 * 32;
+        let e = (plt.offset + delta).get() as usize;
+        let slot = (3 + i as u64) * 4;
         out[e..e + 4].copy_from_slice(&ENDBR32);
-        // b9 <reloc offset>    mov $reloc_offset, %ecx
-        out[e + 4] = 0xb9;
-        write32(out, e + 5, (i as u64 * 8) as u32);
-        if pic {
-            out[e + 9..e + 11].copy_from_slice(&[0xff, 0xa3]);
-            write32(out, e + 11, slot_off as u32);
-        } else {
-            out[e + 9..e + 11].copy_from_slice(&[0xff, 0x25]);
-            write32(out, e + 11, slot_addr as u32);
-        }
-        out[e + 15] = 0xcc;
+        out[e + 4..e + 6].copy_from_slice(&[0xff, if pic { 0xa3 } else { 0x25 }]);
+        write32(
+            out,
+            e + 6,
+            if pic {
+                slot as u32
+            } else {
+                (gp.addr + slot) as u32
+            },
+        );
+        out[e + 10..e + 14].copy_from_slice(&ENDBR32);
+        out[e + 14] = 0x68;
+        write32(out, e + 15, (i * 8) as u32);
+        out[e + 19] = 0xe9;
+        write32(out, e + 20, (0i64 - (delta + 24) as i64) as u32);
+        out[e + 24..e + 32].fill(0xcc);
         write_word(
             out,
             Arch::X86,
-            (gp.offset + slot_off).get() as usize,
-            plt.addr,
+            (gp.offset + slot).get() as usize,
+            plt.addr + delta + 10,
         );
     }
 }

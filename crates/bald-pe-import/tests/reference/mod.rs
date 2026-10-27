@@ -80,13 +80,18 @@ struct ImportPlan {
 }
 
 fn group(needed: &[Needed]) -> Vec<(String, Vec<Needed>)> {
-    // Group by DLL, preserving a deterministic (dll, symbol) order.
-    let mut by_dll: FxHashMap<String, Vec<Needed>> = FxHashMap::default();
+    // Independent, deliberately simple oracle for case-folded first appearance.
+    let mut groups: Vec<(String, Vec<Needed>)> = Vec::new();
     for n in needed {
-        by_dll.entry(n.dll.clone()).or_default().push(n.clone());
+        if let Some((_, imports)) = groups
+            .iter_mut()
+            .find(|(dll, _)| dll.eq_ignore_ascii_case(&n.dll))
+        {
+            imports.push(n.clone());
+        } else {
+            groups.push((n.dll.clone(), vec![n.clone()]));
+        }
     }
-    let mut groups: Vec<_> = by_dll.into_iter().collect();
-    groups.sort_unstable_by(|left, right| left.0.cmp(&right.0));
     for (_, imports) in &mut groups {
         imports.sort_by(|a, b| a.symbol.cmp(&b.symbol));
     }

@@ -1615,6 +1615,7 @@ dependencies = [
  "bald-input-cache-patch",
  "bald-input-cache-state",
  "bald-input-types",
+ "bald-output-apply-util",
  "bald-output-patch",
  "bald-relink-reuse",
  "bald-relink-state-map",
@@ -6903,6 +6904,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-literal-fold",
  "bald-macho-partial-reuse",
+ "bald-macho-rel-debug",
  "bald-macho-rel-support",
  "bald-macho-rel-symbols",
  "bald-macho-types",
@@ -6910,6 +6912,18 @@ dependencies = [
  "bald-relink-reuse",
  "bald-symbol-pattern",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-rel-debug"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-rel-support",
+ "gimli",
 ]
 
 [[package]]

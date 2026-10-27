@@ -133,6 +133,18 @@ pub fn check_i32(v: i64) -> std::result::Result<(), I32Overflow> {
     }
 }
 
+/// Check a 32-bit signed or unsigned field without truncating the value.
+#[inline]
+pub fn check_word32(value: i64, signed: bool) -> std::result::Result<(), I32Overflow> {
+    if signed {
+        check_i32(value)
+    } else if u32::try_from(value).is_ok() {
+        Ok(())
+    } else {
+        Err(I32Overflow)
+    }
+}
+
 /// Field bits for S + A - P in the target's wrapping 64-bit arithmetic.
 #[inline(always)]
 pub fn pc32_value(symbol: i64, addend: i64, place: i64) -> std::result::Result<u32, I32Overflow> {

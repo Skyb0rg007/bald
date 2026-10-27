@@ -22,10 +22,10 @@
 //! `BRANCH26`, where the value lives in instruction immediate bits — are
 //! rejected because this path does not implement those section-based encodings.
 //!
-//! Partial output drops `LC_LINKER_OPTIMIZATION_HINT` and `LC_DATA_IN_CODE`.
+//! Partial output drops `LC_LINKER_OPTIMIZATION_HINT`.
 //! Dropping optimization hints can prevent instruction optimizations at the
 //! subsequent final link. Bald's arm64 final linker does consume these hints
-//! when they are present. Data-in-code metadata is not preserved by this path.
+//! when they are present. Data-in-code and DWARF metadata are preserved.
 //!
 //! Identical C string literals are coalesced, which `S_CSTRING_LITERALS`
 //! permits by definition. What is not coalesced is ordinary `__const` data:
@@ -131,6 +131,7 @@ pub fn build_reusing(
         &sym_map,
         reuse,
     )?;
+    bald_macho_rel_debug::rebase(objects, &layout.place, &mut layout.out)?;
     bald_macho_rel_support::eh_frame::extern_eh_frame_pairs(
         arch,
         &mut layout.out,
@@ -142,6 +143,7 @@ pub fn build_reusing(
         objects,
         arch,
         platform_version,
+        placements: &layout.place,
         out: &mut layout.out,
         order: &layout.order,
         max_align: layout.max_align,

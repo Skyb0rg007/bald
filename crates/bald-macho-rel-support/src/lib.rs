@@ -293,6 +293,7 @@ pub struct OutputSpec<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub arch: Arch,
     pub platform_version: (u32, u32, u32),
+    pub placements: &'a bald_macho_core::MachoPlacements,
     pub out: &'a mut [OutSect],
     pub order: &'a [OutputSectionId],
     pub max_align: u32,
@@ -329,6 +330,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         objects,
         arch,
         platform_version,
+        placements,
         out,
         order,
         max_align,
@@ -360,12 +362,15 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
             .checked_add(linker_option_size(option)?)
             .context("Mach-O -r linker-option commands exceed u32")
     })?;
+    let data_in_code = data_in_code(objects, placements, out)?;
+    let dic_cmd_size = if data_in_code.is_empty() { 0 } else { 16 };
     let sizeofcmds = [
         seg_cmd_size,
         BUILD_VERSION_CMD_SIZE,
         SYMTAB_CMD_SIZE,
         DYSYMTAB_CMD_SIZE,
         lo_size,
+        dic_cmd_size,
     ]
     .into_iter()
     .try_fold(0u32, |total, size| {
@@ -375,7 +380,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     })?;
     let linker_option_count = u32::try_from(linker_options.len())
         .context("Mach-O -r linker-option command count exceeds u32")?;
-    let ncmds = 4u32
+    let ncmds = (4u32 + u32::from(dic_cmd_size != 0))
         .checked_add(linker_option_count)
         .context("Mach-O -r load-command count exceeds u32")?;
 
@@ -428,6 +433,10 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
             )
             .context("Mach-O -r relocation tables exceed u64")?;
     }
+    let dic_off = file_offset(cursor)?;
+    cursor = cursor
+        .checked_add(data_in_code.len() as u64)
+        .context("Mach-O -r data-in-code table exceeds u64")?;
     let symoff = checked_align_up(cursor, 8, "-r symbol table start")?;
     let symbol_count = u32::try_from(syms.len()).context("Mach-O -r symbol count exceeds u32")?;
     let symbol_bytes = u64::from(symbol_count)
@@ -571,6 +580,18 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         ..bytemuck::Zeroable::zeroed()
     };
     bald_macho_core::put(&mut buf, &mut off, bytemuck::bytes_of(&dysymtab));
+    if dic_cmd_size != 0 {
+        for word in [
+            bald_macho_types::LC_DATA_IN_CODE,
+            16,
+            dic_off,
+            data_in_code.len() as u32,
+        ] {
+            bald_macho_core::put(&mut buf, &mut off, &word.to_le_bytes());
+        }
+        let start = dic_off as usize;
+        buf[start..start + data_in_code.len()].copy_from_slice(&data_in_code);
+    }
     debug_assert_eq!(off, 32 + sizeofcmds as usize);
 
     // Contents, relocations, symbols, strings.
@@ -616,6 +637,49 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         .copy_from_slice(&strtab.bytes);
 
     Ok(buf)
+}
+
+// MH_OBJECT data-in-code offsets live in the object's section-address space,
+// as they do in clang objects, rather than the final image's file-offset space.
+fn data_in_code(
+    objects: &[MachoObject<'_>],
+    placements: &bald_macho_core::MachoPlacements,
+    out: &[OutSect],
+) -> Result<Vec<u8>> {
+    let mut entries = Vec::new();
+    for (oi, object) in objects.iter().enumerate() {
+        for (address, length, kind) in object.data_in_code() {
+            let address = u64::from(address);
+            let Some((si, section)) = object.sections.iter().enumerate().find(|(_, section)| {
+                address >= section.addr && address - section.addr < section.size
+            }) else {
+                continue;
+            };
+            let Some(place) =
+                placements.get(bald_macho_ids::AtomId::from_indices_unchecked(oi, si))
+            else {
+                continue;
+            };
+            anyhow::ensure!(
+                u64::from(length) <= section.size - (address - section.addr),
+                "Mach-O data-in-code entry extends past its section"
+            );
+            let offset = out[place.out_sec.index()]
+                .addr
+                .checked_add(place.offset)
+                .and_then(|base| base.checked_add(address - section.addr))
+                .context("Mach-O -r data-in-code address overflows")?;
+            entries.push((file_offset(offset)?, length, kind));
+        }
+    }
+    entries.sort_unstable();
+    let mut bytes = Vec::with_capacity(entries.len() * 8);
+    for (address, length, kind) in entries {
+        bytes.extend_from_slice(&u32::to_le_bytes(address));
+        bytes.extend_from_slice(&u16::to_le_bytes(length));
+        bytes.extend_from_slice(&u16::to_le_bytes(kind));
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]

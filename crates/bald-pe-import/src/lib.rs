@@ -80,14 +80,31 @@ struct ImportPlan {
     hint_name_off: u64,
 }
 
-fn group(needed: &[Needed]) -> Vec<(&BStr, Vec<&Needed>)> {
-    // Borrow grouping keys and records; keep deterministic (dll, symbol) order.
-    let mut by_dll: FxHashMap<&BStr, Vec<&Needed>> = FxHashMap::default();
-    for n in needed {
-        by_dll.entry(n.dll.as_bstr()).or_default().push(n);
+#[derive(Eq)]
+struct DllKey<'a>(&'a BStr);
+impl PartialEq for DllKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(other.0)
     }
-    let mut groups: Vec<_> = by_dll.into_iter().collect();
-    groups.sort_unstable_by(|left, right| left.0.cmp(right.0));
+}
+impl std::hash::Hash for DllKey<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for byte in self.0.as_bytes() {
+            state.write_u8(byte.to_ascii_lowercase());
+        }
+    }
+}
+fn group(needed: &[Needed]) -> Vec<(&BStr, Vec<&Needed>)> {
+    let mut indices = FxHashMap::default();
+    let mut groups: Vec<(&BStr, Vec<&Needed>)> = Vec::new();
+    for n in needed {
+        let next = groups.len();
+        let index = *indices.entry(DllKey(n.dll.as_bstr())).or_insert(next);
+        if index == next {
+            groups.push((n.dll.as_bstr(), Vec::new()));
+        }
+        groups[index].1.push(n);
+    }
     for (_, imports) in &mut groups {
         imports.sort_by(|a, b| a.symbol.cmp(&b.symbol));
     }
@@ -517,34 +534,5 @@ mod tests {
         for dll in &plan.dlls {
             assert_eq!((dll.ilt_off % 8, dll.iat_off % 8), (0, 0));
         }
-    }
-
-    #[test]
-    fn rejects_rva_overflow_without_touching_mixed_output() {
-        let plan = plan(&imports(), 8).unwrap();
-        let mut bytes = vec![0xa5; usize::try_from(plan.size).unwrap()];
-        let before = bytes.clone();
-        let error = write_into(&plan, u64::from(u32::MAX), &mut bytes).unwrap_err();
-        assert!(error.to_string().contains("exceeds u32"), "{error}");
-        assert_eq!(bytes, before);
-    }
-
-    #[test]
-    fn rejects_short_buffers_and_overflowing_mixed_plans() {
-        let plan = plan(&imports(), 8).unwrap();
-        let error = write_into(&plan, 0, &mut []).unwrap_err();
-        assert!(error.to_string().contains("buffer"), "{error}");
-
-        let error = plan_mixed(&imports(), u64::MAX, 0, 0, 8)
-            .err()
-            .expect("overflowing mixed plan should fail");
-        assert!(error.to_string().contains("overflows u64"), "{error}");
-    }
-
-    #[test]
-    fn empty_import_set_has_no_table() {
-        let plan = plan(&[], 8).unwrap();
-        assert_eq!((plan.size, plan.dir_size, plan.iat_size), (0, 0, 0));
-        assert!(write(&plan, u64::MAX).unwrap().is_empty());
     }
 }

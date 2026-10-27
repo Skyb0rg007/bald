@@ -9,7 +9,11 @@ use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
 use std::collections::BTreeMap;
 
-pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a>) -> Result<()> {
+pub(super) fn apply<'a>(
+    objects: &'a [CoffObject<'a>],
+    plan: &mut SectionPlan<'a>,
+    lld_link: bool,
+) -> Result<()> {
     let mut rules = BTreeMap::<&'a [u8], &'a [u8]>::new();
     for object in objects {
         for (option, value) in object.directives() {
@@ -44,6 +48,46 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
                     String::from_utf8_lossy(to),
                     String::from_utf8_lossy(previous)
                 ));
+            }
+        }
+    }
+    if lld_link {
+        for from in [
+            b".idata".as_slice(),
+            b".didat",
+            b".edata",
+            b".xdata",
+            b".00cfg",
+        ] {
+            rules.entry(from).or_insert(b".rdata");
+        }
+        rules.entry(b".bss").or_insert(b".data");
+        // These standard outputs have canonical permissions even if their
+        // only contents arrive through a default merge. Follow user chains
+        // before reserving them, so /merge:.rdata=X carries the tables too.
+        for (name, chars) in [(b".rdata".as_slice(), 0x4000_0040), (b".data", 0xc000_0040)] {
+            let mut target = name;
+            let mut steps = 0;
+            while let Some(&next) = rules.get(target) {
+                if next == target {
+                    break;
+                }
+                steps += 1;
+                ensure!(steps <= rules.len(), "cyclic /MERGE directives");
+                target = next;
+            }
+            if !plan.out_index.contains_key(target) {
+                let id = OutputSectionId::from_usize_unchecked(plan.outsecs.len());
+                plan.outsecs.push(OutSec {
+                    name: target.to_vec(),
+                    chars,
+                    align: 1,
+                    size: 0,
+                    rva: 0,
+                    file_off: 0,
+                    has_raw: false,
+                });
+                plan.out_index.insert(target, id);
             }
         }
     }

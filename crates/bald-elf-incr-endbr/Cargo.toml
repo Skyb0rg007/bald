@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-elf-incr-loader = { path = "../bald-elf-incr-loader" }
 bald-elf-incr-endbr-scalar = { path = "../bald-elf-incr-endbr-scalar" }
 bald-elf-image-headers = { path = "../bald-elf-image-headers" }
