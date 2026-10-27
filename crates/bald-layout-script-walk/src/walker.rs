@@ -939,7 +939,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let spent = bald_layout_script_regions::spent(&self.regions);
         let assign = self.inputs.assign_addresses && !self.inputs.relocatable;
         let (segments, file_offset, image_end, relro) = if assign {
-            let (segments, offset, image_end) = bald_layout_script_segments::layout(
+            let laid = bald_layout_script_segments::layout(
                 self.outsecs,
                 self.inputs.layout.order,
                 self.inputs.headers_size,
@@ -953,12 +953,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     regions: &self.regions,
                 },
             )?;
-            let relro = pass::relro_bounds(
-                self.outsecs,
-                (self.data_segment.get(), self.relro_end.get()),
-                (self.inputs.gnu_relro_adjusted(), self.inputs.lld),
-            )?;
-            (segments, offset, image_end, relro)
+            let relro = match laid.relro {
+                Some(relro) => Some(relro),
+                None => pass::relro_bounds(
+                    self.outsecs,
+                    (self.data_segment.get(), self.relro_end.get()),
+                    (self.inputs.gnu_relro_adjusted(), self.inputs.lld),
+                )?,
+            };
+            (laid.segments, laid.file_end, laid.image_end, relro)
         } else {
             (Vec::new(), 0, 0, None)
         };
