@@ -661,24 +661,22 @@ pub fn finish<'link>(
             .cache_recorder()
             .record_code_root(opts.incremental_generation);
     }
-    let packed = linked.incremental_state.as_deref().is_some_and(|bytes| {
-        match relink_files::save_state(
-            input_context,
-            bytes,
-            linked.incremental_uses.as_ref(),
-            linked.incremental.as_deref(),
-        ) {
-            Ok(packed) => packed,
-            Err(why) => {
-                diagnostics.warn(format_args!("{why}"));
-                false
-            }
+    // The next patch's state is written once the build is released.
+    let (state, uses, patch) = (
+        linked.incremental_state,
+        linked.incremental_uses,
+        linked.incremental,
+    );
+    let retain = patch.is_some();
+    input_context.defer_before_cache(move |context| {
+        let saved = state
+            .as_deref()
+            .map(|b| relink_files::save_state(context, b, uses.as_ref(), patch.as_deref()));
+        if let (Some(bytes), None | Some(Ok(false) | Err(_))) = (&patch, saved) {
+            relink_files::save_patch(context, bytes);
         }
     });
-    if let Some(bytes) = &linked.incremental {
-        if !packed {
-            relink_files::save_patch(input_context, bytes);
-        }
+    if retain {
         // Once committed, keep the outputs for a relink after rustc deletes them.
         if let Some(cache) = input_context.cache_read().cache_path() {
             let (output, pdb, cache) = (
