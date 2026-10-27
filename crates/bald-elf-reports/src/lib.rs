@@ -2,6 +2,7 @@ pub mod dependencies;
 pub mod symbol_trace;
 
 use anyhow::{Context, Result};
+use bald_input_origin::{Origin, Source};
 use bald_input_types as input;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
@@ -20,9 +21,9 @@ pub fn render_map(
     files: &[input::FileRef],
     resolution: &Resolution,
     layout: MapLayout<'_, '_>,
-) -> String {
-    use std::fmt::Write;
-    let mut out = String::new();
+) -> Vec<u8> {
+    use std::io::Write;
+    let mut out = Vec::new();
     let _ = writeln!(out, "{:<24} {:>18} {:>10}", "SECTION", "VMA", "SIZE");
     for &i in layout.order {
         let osec = &layout.outsecs[i.index()];
@@ -40,14 +41,15 @@ pub fn render_map(
                         input::SectionId::from_usize_unchecked(shndx),
                     );
                     let size = size - layout.deletions.map_or(0, |d| d.total(section));
-                    let _ = writeln!(
+                    let _ = write!(
                         out,
-                        "    {:<20} {:>#18x} {:>#10x} {}",
+                        "    {:<20} {:>#18x} {:>#10x} ",
                         String::from_utf8_lossy(obj.section_name(&obj.sections[shndx])),
                         osec.addr + p.offset,
                         size,
-                        obj.name,
                     );
+                    out.extend_from_slice(&obj.origin.source(obj.name).display_bytes());
+                    out.push(b'\n');
                 }
             }
         }
@@ -94,21 +96,28 @@ fn symtab_value(
     global.value.resolved_value()
 }
 
-pub fn raw_unit_name<'a>(unit: &'a input::RawInput<'_>) -> &'a str {
+/// A unit's name with the provenance that splits archive from member.
+pub fn raw_unit_name<'a>(unit: &'a input::RawInput<'_>) -> Source<'a> {
     match unit {
-        input::RawInput::Object(obj) => obj.name,
-        input::RawInput::Lto(u) => u.name,
-        input::RawInput::Member(u) => u.name,
-        input::RawInput::Dso(dso) => &dso.name,
+        input::RawInput::Object(obj) => obj.origin.source(obj.name),
+        input::RawInput::Lto(u) => member_source(u.name, u.archive_name_len),
+        input::RawInput::Member(u) => member_source(u.name, u.archive_name_len),
+        input::RawInput::Dso(dso) => Source::from(dso.name.as_str()),
     }
 }
 
-pub fn loaded_unit_name<'a>(file: &'a input::LoadedFile<'_>) -> &'a str {
+pub fn loaded_unit_name<'a>(file: &'a input::LoadedFile<'_>) -> Source<'a> {
     match file {
-        input::LoadedFile::Eager(obj) => obj.name,
-        input::LoadedFile::Lazy(member) => member.name,
-        input::LoadedFile::Dso(dso) => &dso.name,
+        input::LoadedFile::Eager(obj) => obj.origin.source(obj.name),
+        input::LoadedFile::Lazy(member) => member_source(member.name, member.archive_name_len),
+        input::LoadedFile::Dso(dso) => Source::from(dso.name.as_str()),
     }
+}
+
+fn member_source(name: &str, archive_name_len: u32) -> Source<'_> {
+    Origin::default()
+        .with_archive_name_len(archive_name_len)
+        .source(name)
 }
 
 /// `--why-extract` and `--print-archive-stats`, both answered from the
@@ -151,7 +160,7 @@ pub fn warn_backward_references<'a>(
     backward: &dyn Fn(input::FileId, input::FileId) -> bool,
     weak: &dyn Fn(input::FileId, &[u8]) -> bool,
     later: &dyn Fn(input::FileId, &[u8]) -> bool,
-    name_of: &dyn Fn(input::FileId) -> &'a str,
+    name_of: &dyn Fn(input::FileId) -> Source<'a>,
 ) {
     let exclude = diagnostics.backrefs_exclude().unwrap_or_default();
     for record in why {
@@ -164,14 +173,16 @@ pub fn warn_backward_references<'a>(
         {
             continue;
         }
-        let to = name_of(record.member);
-        let excluded = (exclude.iter())
-            .any(|pattern| bald_symbol_pattern::matches_glob(pattern, to.as_bytes()));
+        // LLD globs the member's native name, not the link-internal encoding.
+        let to = name_of(record.member).display_bytes();
+        let excluded =
+            (exclude.iter()).any(|pattern| bald_symbol_pattern::matches_glob(pattern, &to));
         if !excluded {
             diagnostics.warn(format_args!(
-                "backward reference detected: {} in {} refers to {to}",
+                "backward reference detected: {} in {} refers to {}",
                 String::from_utf8_lossy(record.symbol),
-                name_of(referrer),
+                String::from_utf8_lossy(&name_of(referrer).display_bytes()),
+                String::from_utf8_lossy(&to),
             ));
         }
     }
@@ -182,30 +193,27 @@ pub fn warn_backward_references<'a>(
 /// build finds the dynamic loader's archive members there).
 pub fn render_archive_members<'a>(
     why: &[WhyExtract],
-    name_of: &dyn Fn(input::FileId) -> &'a str,
-) -> String {
-    use std::fmt::Write;
-    let mut out = String::from("Archive member included to satisfy reference by file (symbol)\n\n");
+    name_of: &dyn Fn(input::FileId) -> Source<'a>,
+) -> Vec<u8> {
+    let mut out = b"Archive member included to satisfy reference by file (symbol)\n\n".to_vec();
     for record in why {
-        let member = name_of(record.member);
-        let _ = write!(out, "{member}");
+        let member = name_of(record.member).display_bytes();
+        out.extend_from_slice(&member);
         let mut column = member.len();
         if column >= 29 {
-            out.push('\n');
+            out.push(b'\n');
             column = 0;
         }
-        out.extend(std::iter::repeat_n(' ', 30 - column));
-        let reference = match record.referrer {
-            WhyReferrer::CommandLine => "--undefined",
-            WhyReferrer::File(file) => name_of(file),
-        };
-        let _ = writeln!(
-            out,
-            "{reference} ({})",
-            String::from_utf8_lossy(record.symbol)
-        );
+        out.extend(std::iter::repeat_n(b' ', 30 - column));
+        match record.referrer {
+            WhyReferrer::CommandLine => out.extend_from_slice(b"--undefined"),
+            WhyReferrer::File(file) => out.extend_from_slice(&name_of(file).display_bytes()),
+        }
+        out.extend_from_slice(b" (");
+        out.extend_from_slice(record.symbol);
+        out.extend_from_slice(b")\n");
     }
-    out.push('\n');
+    out.push(b'\n');
     out
 }
 
@@ -215,12 +223,18 @@ pub fn write_extraction_reports<'a>(
     live: &[bool],
     why: &[WhyExtract],
     units: usize,
-    name_of: &dyn Fn(input::FileId) -> &'a str,
+    name_of: &dyn Fn(input::FileId) -> Source<'a>,
 ) -> Result<Vec<(String, usize, usize)>> {
     use std::io::Write as _;
     if reports.trace != 0 {
         let mut out = std::io::stdout().lock();
-        out.write_all(render_trace(reports.trace, reports.lld, live, units, name_of).as_bytes())?;
+        out.write_all(&render_trace(
+            reports.trace,
+            reports.lld,
+            live,
+            units,
+            name_of,
+        ))?;
         out.flush()?;
     }
     if let Some(path) = reports.why_extract {
@@ -230,21 +244,20 @@ pub fn write_extraction_reports<'a>(
         );
         writeln!(out, "reference\textracted\tsymbol")?;
         for record in why {
-            let reference = match record.referrer {
+            match record.referrer {
                 WhyReferrer::CommandLine
                     if reports.entry.is_some_and(|entry| entry == record.symbol) =>
                 {
-                    "--entry"
+                    out.write_all(b"--entry")?
                 }
-                WhyReferrer::CommandLine => "<internal>",
-                WhyReferrer::File(file) => name_of(file),
-            };
-            writeln!(
-                out,
-                "{reference}\t{}\t{}",
-                name_of(record.member),
-                String::from_utf8_lossy(record.symbol)
-            )?;
+                WhyReferrer::CommandLine => out.write_all(b"<internal>")?,
+                WhyReferrer::File(file) => out.write_all(&name_of(file).display_bytes())?,
+            }
+            out.write_all(b"\t")?;
+            out.write_all(&name_of(record.member).display_bytes())?;
+            out.write_all(b"\t")?;
+            out.write_all(record.symbol)?;
+            out.write_all(b"\n")?;
         }
         out.flush()?;
     }
@@ -258,7 +271,9 @@ pub fn write_extraction_reports<'a>(
             );
             writeln!(out, "members\textracted\tarchive")?;
             for (archive, members, extracted) in &counts {
-                writeln!(out, "{members}\t{extracted}\t{archive}")?;
+                write!(out, "{members}\t{extracted}\t")?;
+                out.write_all(&bald_input_file_name::decode(archive))?;
+                out.write_all(b"\n")?;
             }
             out.flush()?;
         }
@@ -275,36 +290,33 @@ fn render_trace<'a>(
     lld: bool,
     live: &[bool],
     units: usize,
-    name_of: &dyn Fn(input::FileId) -> &'a str,
-) -> String {
-    let mut out = String::new();
+    name_of: &dyn Fn(input::FileId) -> Source<'a>,
+) -> Vec<u8> {
+    let mut out = Vec::new();
     let mut archive_open = None;
     for (i, &is_live) in live.iter().take(units).enumerate() {
-        let name = name_of(input::FileId::from_usize_unchecked(i));
-        let member = name.strip_suffix(')').and_then(|name| {
-            name.rfind('(')
-                .map(|open| (&name[..open], &name[open + 1..]))
-        });
-        match member {
-            Some((archive, member)) => {
+        // Provenance, not display punctuation, says which names are members.
+        let source = name_of(input::FileId::from_usize_unchecked(i));
+        match source.origin.file_names(source.name) {
+            (archive, Some(_)) => {
+                let (bytes, member) = source.native_parts();
                 if !lld && archive_open != Some(archive) {
-                    out.push_str(archive);
-                    out.push('\n');
+                    out.extend_from_slice(&bytes);
+                    out.push(b'\n');
                     archive_open = Some(archive);
                 }
-                if is_live {
-                    if lld {
-                        out.push_str(&format!("{archive}({member})\n"));
-                    } else if trace > 1 {
-                        out.push_str(&format!("({archive}){member}\n"));
-                    }
+                let member = member.unwrap_or_default();
+                if is_live && lld {
+                    out.extend_from_slice(&[&bytes[..], b"(", &member, b")\n"].concat());
+                } else if is_live && trace > 1 {
+                    out.extend_from_slice(&[b"(", &bytes[..], b")", &member, b"\n"].concat());
                 }
             }
-            None => {
+            (_, None) => {
                 archive_open = None;
                 if is_live {
-                    out.push_str(name);
-                    out.push('\n');
+                    out.extend_from_slice(&source.display_bytes());
+                    out.push(b'\n');
                 }
             }
         }
@@ -317,19 +329,15 @@ fn render_trace<'a>(
 fn archive_extraction_counts<'a>(
     live: &[bool],
     units: usize,
-    name_of: &dyn Fn(input::FileId) -> &'a str,
+    name_of: &dyn Fn(input::FileId) -> Source<'a>,
 ) -> Vec<(String, usize, usize)> {
     let mut order: Vec<&str> = Vec::new();
     let mut counts: rustc_hash::FxHashMap<&str, (usize, usize)> = Default::default();
     for (i, &is_live) in live.iter().take(units).enumerate() {
-        let name = name_of(input::FileId::from_usize_unchecked(i));
-        let Some(open) = name.rfind('(') else {
+        let source = name_of(input::FileId::from_usize_unchecked(i));
+        let (archive, Some(_)) = source.origin.file_names(source.name) else {
             continue;
         };
-        if !name.ends_with(')') {
-            continue;
-        }
-        let archive = &name[..open];
         let entry = counts.entry(archive).or_insert_with(|| {
             order.push(archive);
             (0, 0)
@@ -393,7 +401,9 @@ pub fn write_symbol_counts(
                 sym.st_shndx != bald_elf_types::SHN_UNDEF && !obj.sym_name(sym).is_empty()
             })
             .count();
-        writeln!(out, "symbols {} {defined} {}", obj.name, won_by_file[fi])?;
+        out.write_all(b"symbols ")?;
+        out.write_all(&obj.origin.source(obj.name).display_bytes())?;
+        writeln!(out, " {defined} {}", won_by_file[fi])?;
     }
     for (di, dso) in dsos.iter().enumerate() {
         // A versioned definition is interned twice, under `name@@VERSION`
@@ -403,10 +413,14 @@ pub fn write_symbol_counts(
         let plain = dso.defs.keys().filter(|name| !name.contains(&b'@')).count();
         let versioned = dso.defs.len() - plain;
         let defined = if versioned > 0 { versioned } else { plain };
-        writeln!(out, "symbols {} {defined} {}", dso.name, won_by_dso[di])?;
+        out.write_all(b"symbols ")?;
+        out.write_all(&bald_input_file_name::decode(&dso.name))?;
+        writeln!(out, " {defined} {}", won_by_dso[di])?;
     }
     for (archive, members, extracted) in archives {
-        writeln!(out, "archive {archive} {members} {extracted}")?;
+        out.write_all(b"archive ")?;
+        out.write_all(&bald_input_file_name::decode(archive))?;
+        writeln!(out, " {members} {extracted}")?;
     }
     out.flush()?;
     Ok(())

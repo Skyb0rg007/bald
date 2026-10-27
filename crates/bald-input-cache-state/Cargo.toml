@@ -24,6 +24,7 @@ bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-name = { path = "../bald-input-name" }
+bald-input-file-name = { path = "../bald-input-file-name" }
 
 [dev-dependencies]
 tempfile.workspace = true
