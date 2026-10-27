@@ -119,3 +119,59 @@ fn relink_rechecks_native_negative_library_probes() {
         }
     }
 }
+
+fn needed(dir: &Path, image: &str) -> Vec<Vec<u8>> {
+    let output = run(Command::new("readelf")
+        .current_dir(dir)
+        .args(["-dW", image]));
+    (output.stdout.split(|&b| b == b'\n'))
+        .filter(|line| count(line, b"(NEEDED)") == 1)
+        .filter_map(|line| {
+            let start = line.iter().position(|&b| b == b'[')? + 1;
+            Some(line[start..line.len() - 1].to_vec())
+        })
+        .collect()
+}
+
+/// The DT_NEEDED search looks for the entry's native bytes. A lossy search
+/// opens the U+FFFD decoy, which --copy-dt-needed-entries then names in the
+/// output (a library without DT_SONAME is needed by its file name).
+#[test]
+fn copied_needed_entries_name_native_libraries_by_their_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    assemble(dir, b"b.o", ".globl bfn\n.type bfn,@function\nbfn: ret\n");
+    assemble(dir, b"a.o", ".globl afn\n.type afn,@function\nafn: ret\n");
+    let decoy = [b"b".as_slice(), DECOY, b".so"].concat();
+    for name in [b"b\xff.so".as_slice(), &decoy] {
+        // Native option operands are unsupported; rename the output instead.
+        run(bald(dir).args(["-shared", "b.o", "-o", "b.so"]));
+        std::fs::rename(dir.join("b.so"), dir.join(native(name))).unwrap();
+    }
+    run(bald(dir)
+        .args(["-shared", "-soname", "liba.so", "a.o", "-o", "liba.so"])
+        .arg(native(b"b\xff.so")));
+    let start = ".globl _start\n_start: call afn@PLT\n call bfn@PLT\n mov $60, %eax\n syscall\n";
+    assemble(dir, b"main.o", start);
+    let args = [
+        "main.o",
+        "-rpath-link=.",
+        "--copy-dt-needed-entries",
+        "liba.so",
+        "-o",
+    ];
+    run(bald(dir).args(args).arg("bald"));
+    let expected = [b"liba.so".to_vec(), b"b\xff.so".to_vec()];
+    assert_eq!(needed(dir, "bald"), expected);
+    if let Some(ld) = system_ld() {
+        run(Command::new(ld).current_dir(dir).args(args).arg("gnu"));
+        assert_eq!(needed(dir, "gnu"), expected);
+    }
+}
+
+fn count(haystack: &[u8], needle: &[u8]) -> usize {
+    haystack
+        .windows(needle.len())
+        .filter(|w| *w == needle)
+        .count()
+}

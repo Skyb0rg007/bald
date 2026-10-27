@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-file-name = { path = "../bald-input-file-name" }
 anyhow.workspace = true
 bald-posix-glob = { path = "../bald-posix-glob" }
 bald-script-text = { path = "../bald-script-text" }
