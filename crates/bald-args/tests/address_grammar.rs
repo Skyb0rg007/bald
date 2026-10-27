@@ -73,6 +73,40 @@ fn gnu_segment_addresses_share_the_gnu_grammar() {
     }
 }
 
+/// GNU ld 2.44 reads an empty section or segment address as 0, as strtoul
+/// does, for `-Ttext`, `-Tdata`, `-Tbss`, `-Ttext-segment`, `--image-base`,
+/// `-Trodata-segment` and `-Tldata-segment`, joined or separate; only
+/// `--section-start=.text=` is "missing argument(s)". LLD 23 rejects them.
+#[test]
+fn gnu_reads_an_empty_address_as_zero() {
+    for flag in [
+        "-Ttext",
+        "-Tdata",
+        "-Tbss",
+        "-Ttext-segment",
+        "--image-base",
+        "-Trodata-segment",
+        "-Tldata-segment",
+    ] {
+        let joined = format!("{flag}=");
+        for options in [&[joined.as_str()][..], &[flag, ""]] {
+            assert!(accepted("ld", options), "ld {options:?}");
+            if matches!(flag, "-Ttext-segment" | "--image-base") {
+                assert_eq!(image_base("ld", options), Some(0), "ld {options:?}");
+            }
+            if !flag.ends_with("-segment") {
+                assert!(!accepted("ld.lld", options), "ld.lld {options:?}");
+            }
+        }
+    }
+    for program in ["ld", "ld.lld"] {
+        assert!(
+            !accepted(program, &["--section-start", ".text="]),
+            "{program}"
+        );
+    }
+}
+
 #[test]
 fn image_base_does_not_trim_significant_spelling() {
     for value in [

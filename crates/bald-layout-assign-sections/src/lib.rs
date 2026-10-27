@@ -16,7 +16,8 @@ use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{
-    BASE_ADDR, Deletions, LldSegments, Placement, Segment, SegmentRules, ehdr_size, phdr_size,
+    BASE_ADDR, Deletions, LldSegments, Placement, Segment, SegmentRules, ehdr_size, header_segment,
+    phdr_size,
 };
 use bald_layout_script_order::rank::{builtin_tie_rank, section_rank};
 use bald_layout_script_order::{
@@ -31,11 +32,11 @@ use bald_layout_segments::{
     validate_section_addresses, validate_tls_adjacent,
 };
 use bald_layout_user_placement as user_placement;
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 use bald_script_early::with_dso_definitions;
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
     pub no_cross_refs: bool,
@@ -269,7 +270,7 @@ fn assign_addresses(
                         order,
                         script_dots,
                         object_symbols: script_objsyms,
-                        provided_symbols: &provided_syms(sc, resolution),
+                        provided_symbols: &bald_layout_script_imports::provided(sc, resolution),
                         base,
                         page,
                         segments: SegmentRules::gnu(control.script_separate_code(arch)),
@@ -701,7 +702,7 @@ pub fn prepare<'link>(
                     order: &order,
                     script_dots: script_aux.dots(),
                     object_symbols: script_objsyms,
-                    provided_symbols: &provided_syms(sc, resolution),
+                    provided_symbols: &bald_layout_script_imports::provided(sc, resolution),
                     base,
                     page,
                     segments: SegmentRules {
@@ -724,7 +725,15 @@ pub fn prepare<'link>(
             }
             extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch)
                 - u64::from(relro_phdr && assigned.plan.relro.is_none());
-            (Some(assigned.plan), assigned.object_symbols)
+            // GNU ld and lld give headers the script left out of every LOAD
+            // no PT_PHDR, nor a slot for one (an interpreter needs them).
+            let mut plan = assigned.plan;
+            let slot = dyn_info.is_some() && interp_phdr.is_none() && plan.phdrs.is_none();
+            let headers = (ehdr_size(arch), plan.headers_size);
+            let unmapped = slot && header_segment(&plan.segments, headers.0, headers.1).is_none();
+            plan.phnum -= u64::from(unmapped);
+            extra_phdrs -= u64::from(unmapped);
+            (Some(plan), assigned.object_symbols)
         }
         None => (None, script_objsyms),
     };
@@ -982,15 +991,4 @@ pub fn prepare<'link>(
         },
         emit_reloc_secs,
     })
-}
-fn provided_syms(sc: &Sections, resolution: &Resolution) -> FxHashSet<bald_script_expr::AssignId> {
-    sc.effective_assignments()
-        .filter(|a| a.provide)
-        .filter(|a| {
-            resolution
-                .lookup(a.name.as_bytes())
-                .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
-        })
-        .map(|a| a.id)
-        .collect()
 }

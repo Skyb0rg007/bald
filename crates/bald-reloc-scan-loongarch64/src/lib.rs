@@ -539,3 +539,28 @@ impl LoongArch<'_> {
             if self.files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_GNU_IFUNC)
     }
 }
+
+/// A complete initial-exec PC-relative load whose two symbol/addend fields
+/// can become a local-exec constant without changing instruction count.
+pub fn tls_ie_low_index(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> Option<usize> {
+    let high = relas.get(i)?;
+    if high.rtype() != R_LARCH_TLS_IE_PC_HI20 {
+        return None;
+    }
+    let low_index = i + if relaxable(relas, i) { 2 } else { 1 };
+    let low = relas.get(low_index)?;
+    if low.rtype() != R_LARCH_TLS_IE_PC_LO12
+        || low.sym() != high.sym()
+        || low.r_addend != high.r_addend
+        || low.r_offset != high.r_offset.checked_add(4)?
+    {
+        return None;
+    }
+    let hi = read32(bytes, high.r_offset)?;
+    let lo = read32(bytes, low.r_offset)?;
+    (hi & 0xfe00_0000 == 0x1a00_0000
+        && bald_elf_loongarch::is_ld_d(lo)
+        && rd(hi) == rd(lo)
+        && rd(lo) == bald_elf_loongarch::rj(lo))
+    .then_some(low_index)
+}

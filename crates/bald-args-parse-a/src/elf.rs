@@ -21,7 +21,9 @@ pub(super) struct State<'state> {
 /// ld.lld and GNU ld's PE emulations read a C integer, decimal unless
 /// prefixed.
 fn image_base(text: &str, state: &State<'_>) -> Result<u64> {
-    if state.common.lld || state.pe_gnu {
+    if state.pe_gnu {
+        bald_args_pe_values::mingw::address(text, state.common.lld)
+    } else if state.common.lld {
         bald_args_values::parse_image_address(text)
     } else {
         parse_section_address(text, false)
@@ -163,11 +165,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.set_section_start(
                 (
                     format!(".{}", &which[2..]),
-                    if addr.is_empty() && !state.common.lld {
-                        0
-                    } else {
-                        parse_section_address(addr, state.common.lld)?
-                    },
+                    parse_section_address(addr, state.common.lld)?,
                 ),
                 true,
                 state.common.lld,

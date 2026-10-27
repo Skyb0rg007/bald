@@ -302,6 +302,12 @@ impl<'link> Global<'link> {
         }
     }
 
+    /// A genuinely weak unresolved target, excluding waived strong references.
+    #[inline]
+    pub fn is_unbound_weak(&self) -> bool {
+        self.strong_ref.is_none() && self.is_undefined_weak()
+    }
+
     /// Earliest strong regular-object reference, or a command-line `-u`
     /// reference. Dynamic dependency selection uses the file ordinal to keep
     /// `--as-needed` decisions positional after global resolution completes.

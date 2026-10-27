@@ -380,6 +380,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         };
         let global = resolution.file_globals[symbol.file.index()][index];
         self.global_flags[global.index()] & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
+            && resolution.globals[global.index()].is_unbound_weak()
     }
 
     /// The address of `symbol`'s GOT entry of one kind (allocated in scan).

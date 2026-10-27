@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 
 use bald_input_expansion_group::RawGroup;
 use bald_input_expansion_group::opening::GroupEnds;
-use bald_input_expansion_group::path::{FilePath, library_target, retain_file_path};
+use bald_input_expansion_group::path::{
+    FilePath, library_target, retain_file_path, searched_library,
+};
 use bald_input_expansion_group::registry::Registry;
+use bald_input_expansion_units::kind::{Kind, detect_kind};
 use bald_input_expansion_units::{
     binary_input, eager_unit, expand_object, lazy_object, lazy_unit, lto_unit,
 };
@@ -24,10 +27,7 @@ use bald_input_archive as archive;
 use bald_input_cache_state as cache;
 use bald_input_elf32 as elf32;
 
-use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
-
 use bald_args_common::{Input, InputKind};
-use bald_elf_types::{ELF_MAGIC, ET_DYN, ET_REL};
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
 /// driver interpose an LTO claim pass between expansion and parsing.
@@ -144,6 +144,7 @@ struct ExpansionContext<'work, 'link> {
     prefer_known_len: bool,
     dependency_group: (usize, usize),
     after_default: bool,
+    memory: Option<&'work bald_script_types::memory::Memory>,
 }
 
 fn expand_inputs_mode<'arg: 'link, 'link>(
@@ -176,6 +177,9 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         prefer_known_len,
         dependency_group: (input_context.begin_dependency_batch(), 0),
         after_default: false,
+        memory: input_context
+            .script_memory()
+            .and_then(|order| order.initial.as_ref()),
     };
     let resolve = |input, libraries: &LibrarySearch<'_>| {
         resolve_input(input_context, static_mode, input, libraries)
@@ -218,31 +222,58 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             expand_path(input, &context, 0, &mut { input.rank })
         })
         .collect();
-    // A positional script's SEARCH_DIR applies to each later -l, after the
-    // other directories, as in GNU ld and ld.lld, which read it in turn.
-    let script_dirs = input_context.script_search_dirs();
-    for (index, group) in groups
-        .iter_mut()
-        .enumerate()
-        .filter(|_| !script_dirs.is_empty())
-    {
-        if group.is_ok() || !matches!(inputs[index].kind, InputKind::Lib(_)) {
+    // Repair script-dependent searches in encounter order after the parallel
+    // object/archive fast path. A successful script must also be reconsidered:
+    // an earlier SEARCH_DIR takes precedence over that script's own directories.
+    let mut script_dirs = input_context.script_search_dirs();
+    let mut memory = context.memory.cloned();
+    let mut memory_cursor = 0;
+    for (index, group) in groups.iter_mut().enumerate() {
+        if let Some(order) = input_context.script_memory() {
+            order
+                .advance(&mut memory_cursor, index, &mut memory)
+                .map_err(anyhow::Error::msg)?;
+        }
+        if (group.is_ok() && !matches!(group, Ok(RawGroup::Script(..))))
+            || matches!(&inputs[index].kind, InputKind::ScriptFile(file) if file.producer)
+        {
             continue;
         }
         let limit = script_dirs.partition_point(|&(position, _)| position < index);
-        if limit == 0 {
+        if memory.is_none()
+            && (limit == 0
+                || group.as_ref().is_ok_and(|g| {
+                    g.search_dirs_redundant(libraries.dirs(), &script_dirs[..limit])
+                }))
+        {
+            if let Ok(group) = group {
+                group.observe_memory(&mut memory);
+            }
             continue;
         }
-        let later = script_dirs[..limit].iter().map(|(_, dir)| dir.clone());
-        let dirs: Vec<_> = libraries.dirs().iter().cloned().chain(later).collect();
+        let earlier = script_dirs[..limit].iter().map(|(_, dir)| dir.clone());
+        let dirs: Vec<_> = libraries.dirs().iter().cloned().chain(earlier).collect();
         let search = LibrarySearch::new(&dirs).with_target(libraries.target());
-        if let Ok(input) = resolve((&inputs[index], &ranks[index]), &search) {
-            let context = ExpansionContext {
-                dependency_group: (context.dependency_group.0, index),
-                ..context
-            };
-            *group = expand_path(input, &context, 0, &mut { input.rank });
+        let searched = ExpansionContext {
+            libraries: &search,
+            memory: memory.as_ref(),
+            dependency_group: (context.dependency_group.0, index),
+            ..context
+        };
+        input_context.forget_search_dirs(index);
+        *group = resolve((&inputs[index], &ranks[index]), &search)
+            .and_then(|input| expand_path(input, &searched, 0, &mut { input.rank }));
+        if let Ok(group) = group {
+            group.observe_memory(&mut memory);
         }
+        // Retrying can reach nested scripts that the speculative expansion
+        // could not open; their directories apply to subsequent input scripts.
+        script_dirs = input_context.script_search_dirs();
+    }
+    if let Some(order) = input_context.script_memory() {
+        order
+            .advance(&mut memory_cursor, inputs.len(), &mut memory)
+            .map_err(anyhow::Error::msg)?;
     }
     let mut literal_bindings = None;
     if let Some(mut registry) = Registry::new(&mut groups, inputs) {
@@ -433,26 +464,6 @@ fn resolve_input<'arg: 'link, 'link>(
         script_applied: input.script_applied,
     })
 }
-/// Searched DSOs without DT_SONAME retain the library basename in DT_NEEDED.
-fn searched_library<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    resolved: PathBuf,
-) -> (FilePath<'link>, Option<&'link str>) {
-    let identity = name.strip_prefix(':').map_or_else(
-        || {
-            resolved
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
-        },
-        str::to_string,
-    );
-    (
-        retain_file_path(storage, resolved),
-        Some(retain_string(storage, identity)),
-    )
-}
 
 fn retain_string(storage: &LinkStorage, value: String) -> &str {
     storage.retain(value).as_str()
@@ -603,11 +614,16 @@ fn expand_input_script<'link>(
             .with_kind(ErrorKind::Environment)?;
         Ok(text)
     };
-    let Some(mut script) = bald_input_script::parse_with_pages(
+    let Some(mut script) = bald_input_script::parse_with_memory(
         data,
         Some(&load),
         context.input.lld(),
         context.input.script_pages(),
+        if input.script_applied {
+            None
+        } else {
+            context.memory
+        },
     )
     .with_context(|| format!("{}: invalid linker script", path.as_path().display()))?
     else {
@@ -642,6 +658,8 @@ fn expand_input_script<'link>(
     let mut formats = formats.into_iter().peekable();
     let mut next_directive =
         bald_input_script::next_directive(&mut formats, output.is_some(), output_after);
+    let mut memory = bald_script_types::memory::Memory::capture(script.sections.as_ref())
+        .or_else(|| context.memory.cloned());
     let (mut scripts, command_order) = bald_input_script::ordered_directives(
         path.name(context.input.storage()),
         &mut script,
@@ -678,6 +696,7 @@ fn expand_input_script<'link>(
     let mut groups = bald_input_script::opening::Groups::default();
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
+    let mut nested_scripts = false;
     // SEARCH_DIR adds to the end of the path, for this script's libraries
     // and the ones the scripts it names name.
     let (dirs, libraries, searched);
@@ -801,6 +820,10 @@ fn expand_input_script<'link>(
             }
             (retain_file_path(storage, resolved), None)
         };
+        let nested = ExpansionContext {
+            memory: memory.as_ref(),
+            ..*context
+        };
         let group = expand_path(
             ExpansionPath {
                 path: resolved,
@@ -816,10 +839,12 @@ fn expand_input_script<'link>(
                 checks_entries: false,
                 script_applied: false,
             },
-            context,
+            &nested,
             depth + 1,
             cursor,
         )?;
+        nested_scripts |= matches!(group, RawGroup::Script(..));
+        group.observe_memory(&mut memory);
         if let Some(plan) = &mut registrations {
             plan.inputs.push(bald_input_script::registration::Entry {
                 path: entry.path,
@@ -856,6 +881,14 @@ fn expand_input_script<'link>(
         input.script_applied,
         &mut scripts,
     );
+    if depth == 0
+        && !input.script_applied
+        && !nested_scripts
+        && included.borrow().is_empty()
+        && let Some(first) = scripts.first_mut()
+    {
+        first.replay_search_dirs = Some(script.search_dirs);
+    }
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
 }
 
@@ -954,43 +987,4 @@ fn expand_path<'link>(
         }
         Kind::Unknown => expand_input_script(input, data, context, depth, cursor),
     }
-}
-
-enum Kind {
-    Object,
-    Archive,
-    ThinArchive,
-    SharedObject,
-    Bitcode,
-    Unknown,
-}
-
-fn detect_kind(data: &[u8]) -> Kind {
-    if data.starts_with(ARCHIVE_MAGIC) {
-        return Kind::Archive;
-    }
-    if data.starts_with(THIN_MAGIC) {
-        return Kind::ThinArchive;
-    }
-    if is_bitcode(data) {
-        return Kind::Bitcode;
-    }
-    if data.starts_with(&ELF_MAGIC)
-        && let Some(e_type) = bald_binary_read::read_u16_le(data, 16)
-            // e_type in a big-endian file's own order.
-            .map(|e_type| {
-                if data[5] == bald_elf_types::ELFDATA2MSB {
-                    e_type.swap_bytes()
-                } else {
-                    e_type
-                }
-            })
-    {
-        return match e_type {
-            ET_REL => Kind::Object,
-            ET_DYN => Kind::SharedObject,
-            _ => Kind::Unknown,
-        };
-    }
-    Kind::Unknown
 }

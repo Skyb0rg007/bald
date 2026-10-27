@@ -220,6 +220,7 @@ dependencies = [
  "bald-script-sort-section",
  "bald-script-wrap",
  "bald-version-script",
+ "tempfile",
 ]
 
 [[package]]
@@ -333,6 +334,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-macho",
  "bald-args-parse-macho",
+ "bald-args-pe-values",
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
@@ -352,6 +354,7 @@ dependencies = [
  "bald-args-package-metadata",
  "bald-args-pe",
  "bald-args-pe-gnu",
+ "bald-args-pe-values",
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
@@ -370,6 +373,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-macho",
  "bald-args-pe",
+ "bald-args-pe-values",
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
@@ -461,6 +465,7 @@ name = "bald-args-pe-values"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-pe",
  "bald-args-spelling",
 ]
@@ -490,6 +495,7 @@ dependencies = [
  "bald-script-expr",
  "bald-script-fold",
  "bald-script-name",
+ "bald-script-parse",
  "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-types",
@@ -514,9 +520,11 @@ dependencies = [
  "bald-args-common",
  "bald-args-values",
  "bald-chroot",
+ "bald-input-script",
  "bald-script",
  "bald-script-sections",
  "bald-script-text",
+ "bald-script-types",
  "rustc-hash",
  "tempfile",
 ]
@@ -578,6 +586,8 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-elf-formats",
+ "bald-args-pe-values",
+ "bald-args-spelling",
  "bald-args-state",
  "bald-elf-types",
  "bald-input-script",
@@ -2874,6 +2884,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-script-expr",
+ "bald-script-types",
 ]
 
 [[package]]
@@ -2881,6 +2892,9 @@ name = "bald-input-expansion-units"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
+ "bald-binary-read",
+ "bald-elf-types",
  "bald-input-binary-object",
  "bald-input-cache-format",
  "bald-input-cache-state",
@@ -2986,6 +3000,7 @@ dependencies = [
  "bald-rayon",
  "bald-script-targets",
  "bald-script-text",
+ "bald-script-types",
  "bald-special-output",
  "libc",
  "memmap2",
@@ -3185,6 +3200,7 @@ dependencies = [
  "bald-script",
  "bald-script-expr",
  "bald-script-name",
+ "bald-script-parse",
  "bald-script-sections",
  "bald-script-text",
  "bald-script-types",
@@ -4566,6 +4582,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-types",
  "bald-resolve-types",
+ "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -4627,6 +4644,7 @@ dependencies = [
  "bald-layout-script-orphans",
  "bald-layout-script-state",
  "bald-layout-script-types",
+ "bald-script-decls",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -7223,6 +7241,7 @@ dependencies = [
  "bald-rayon",
  "bald-relink-args",
  "bald-relink-strategy",
+ "bald-script-types",
  "bald-special-output",
  "bald-subprocess",
  "bald-timing",
@@ -11997,6 +12016,7 @@ dependencies = [
  "bald-script-expr",
  "bald-script-parse",
  "bald-script-sections",
+ "bald-script-types",
 ]
 
 [[package]]
@@ -12404,6 +12424,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-script-clause-policy",
+ "bald-script-decls",
  "bald-script-name",
  "bald-script-sections",
  "bald-version-script-lex",

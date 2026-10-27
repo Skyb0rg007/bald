@@ -61,9 +61,10 @@ pub fn retained(
         };
         if file.archive {
             let name = context.storage().retain(path.to_owned());
-            let members = bald_input_archive::parse_archive(
+            let members = bald_input_archive::parse_archive_at_path(
                 context,
                 name,
+                std::path::Path::new(path),
                 data,
                 data.starts_with(bald_ar::THIN_MAGIC),
             )

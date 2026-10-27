@@ -190,32 +190,7 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
             arch.unwrap_or_default()
         );
     }
-    if !dylib.inlined.is_empty() {
-        let mut pending = std::mem::take(&mut dylib.reexported);
-        let mut cursor = 0;
-        while cursor < pending.len() {
-            let name = &pending[cursor];
-            if *name != dylib.install_name {
-                if let Some(index) = dylib
-                    .inlined
-                    .iter()
-                    .position(|library| library.install_name == *name)
-                {
-                    if !dylib.inlined[index].reexported {
-                        dylib.inlined[index].reexported = true;
-                        if let Some(range) = child_ranges.get(index) {
-                            pending
-                                .extend(child_edges[range.clone()].iter_mut().map(std::mem::take));
-                        }
-                    }
-                } else if !dylib.reexported.contains(name) {
-                    dylib.reexported.push(std::mem::take(&mut pending[cursor]));
-                }
-            }
-            cursor += 1;
-        }
-    }
-    dylib.reexported.retain(|name| *name != dylib.install_name);
+    crate::reexports::resolve(&mut dylib, &mut child_edges, &child_ranges);
     dylib.own_exports = dylib.exports.len();
     Ok(dylib)
 }

@@ -124,8 +124,14 @@ pub fn check_archive_imports(
         };
         let path = context.storage().retain(file.path.clone());
         let thin = data.starts_with(bald_ar::THIN_MAGIC);
-        let members = bald_input_archive::parse_archive(context, path, data, thin)
-            .map_err(|_| "an archive's current providers cannot be parsed")?;
+        let members = bald_input_archive::parse_archive_at_path(
+            context,
+            path,
+            std::path::Path::new(current),
+            data,
+            thin,
+        )
+        .map_err(|_| "an archive's current providers cannot be parsed")?;
         for member in members {
             let defined = bald_macho_input::archive::scan_archive_symbols(member.name, member.data)
                 .map_err(|_| "an archive's current symbols cannot be read")?;

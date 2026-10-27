@@ -54,7 +54,7 @@ pub fn snapshot(sections: &Option<Sections>, state: &mut ElfDynamicState) {
             CliScriptEvent::Script(_) | CliScriptEvent::DeferredScript(_) => {}
         }
     }
-    if definitions {
+    if definitions || !order.memory.is_empty() {
         order.original_sections.clone_from(sections);
     } else {
         state.cli_script_order = None;

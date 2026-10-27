@@ -36,6 +36,7 @@ pub struct VeneerLayout<'view, 'link> {
     /// An aarch64 BTI image: a veneer's `br x16` needs a landing pad at its
     /// target (see `bald-veneer-pads`).
     pub bti: bool,
+    pub lld: bool,
 }
 
 impl VeneerLayout<'_, '_> {
@@ -190,7 +191,7 @@ impl<'view, 'link> WeakPlt<'view, 'link> {
             .resolution
             .globals
             .get(global.index())?
-            .is_undefined_weak()
+            .is_unbound_weak()
         {
             return None;
         }
@@ -319,6 +320,19 @@ pub fn file_calls(
                     let Some(mut value) = values.get(sym).and_then(|value| value.get()) else {
                         continue;
                     };
+                    // An ignored strong LLD branch targets the next instruction,
+                    // so it cannot need a range or interworking thunk.
+                    if value == 0
+                        && layout.lld
+                        && sym >= obj.first_global
+                        && layout.resolution.is_some_and(|resolution| {
+                            let g = resolution.file_globals[file_idx][sym - obj.first_global];
+                            let g = &resolution.globals[g.index()];
+                            g.is_undefined_weak() && !g.is_unbound_weak()
+                        })
+                    {
+                        continue;
+                    }
                     // ARM keeps its pipeline bias for a PLT entry too.
                     let plt = layout.shared_plt.zip(sym.checked_sub(obj.first_global));
                     let plt = plt.and_then(|(plt, at)| plt.entry(layout.outsecs, file_idx, at));
@@ -339,10 +353,7 @@ pub fn file_calls(
                         && sym >= obj.first_global
                         && layout.resolution.is_some_and(|resolution| {
                             let global = resolution.file_globals[file_idx][sym - obj.first_global];
-                            matches!(
-                                resolution.globals[global.index()].def,
-                                bald_resolve_types::Definition::WeakUndef
-                            )
+                            resolution.globals[global.index()].is_unbound_weak()
                         });
                     let Some(target) =
                         thunk_target(arm, rela.rtype(), value, rela.r_addend, place, undef_weak)

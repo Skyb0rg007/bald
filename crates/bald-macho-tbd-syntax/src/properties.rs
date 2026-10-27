@@ -322,8 +322,10 @@ pub fn as_json(text: &str, arch: Option<&str>) -> Result<Value> {
                 let selected = targets(entry)?;
                 symbols.push(json!({"targets": selected, "data": data}));
                 for key in ["allowable-clients", "allowed-clients"] {
-                    client_policy |= entry.get(key).is_some();
-                    clients.extend(strings(entry.get(key))?);
+                    if client_record_live(entry)? {
+                        client_policy |= entry.get(key).is_some();
+                        clients.extend(strings(entry.get(key))?);
+                    }
                 }
                 if let Some(names) = entry.get("re-exports") {
                     reexports
@@ -339,11 +341,14 @@ pub fn as_json(text: &str, arch: Option<&str>) -> Result<Value> {
         }
         for key in ["allowable-clients", "allowed-clients"] {
             if let Some(value) = node.get(key) {
-                client_policy = true;
-                for entry in value.sequence()? {
+                let records = value.sequence()?;
+                client_policy |= records.is_empty();
+                for entry in records {
                     if matches!(entry.as_ref(), Node::Scalar(_)) {
+                        client_policy = true;
                         clients.push(json!(entry.scalar()?));
-                    } else {
+                    } else if client_record_live(entry)? {
+                        client_policy = true;
                         clients.extend(strings(entry.get("clients"))?);
                     }
                 }
@@ -373,4 +378,12 @@ pub fn as_json(text: &str, arch: Option<&str>) -> Result<Value> {
     }
     let main = libraries.remove(0);
     Ok(json!({"tapi_tbd_version": 5, "main_library": main, "libraries": libraries}))
+}
+
+// Client selectors are library-wide, but an explicit empty target list is inactive.
+fn client_record_live(entry: &Node) -> Result<bool> {
+    entry
+        .get("targets")
+        .or_else(|| entry.get("archs"))
+        .map_or(Ok(true), |targets| Ok(!targets.sequence()?.is_empty()))
 }

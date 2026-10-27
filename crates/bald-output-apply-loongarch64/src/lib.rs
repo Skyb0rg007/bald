@@ -75,10 +75,7 @@ impl Calls<'_, '_, '_> {
                 let g = self.globals[sym - self.first_global];
                 self.cached.1 = if dynamic.shared {
                     dynamic.preemptible_plt(self.layout.outsecs, g)
-                } else if matches!(
-                    self.resolution.globals[g.index()].def,
-                    Definition::WeakUndef
-                ) {
+                } else if self.resolution.globals[g.index()].is_unbound_weak() {
                     dynamic.plt_addr(self.layout.outsecs, g)
                 } else {
                     None
@@ -86,9 +83,8 @@ impl Calls<'_, '_, '_> {
             }
             if value.wrapping_sub_signed(addend) == 0
                 && self.cached.1.is_none()
-                && self.layout.global_flags[self.globals[sym - self.first_global].index()]
-                    & bald_reloc_scan::GF_UNDEFINED_WEAK
-                    != 0
+                && self.resolution.globals[self.globals[sym - self.first_global].index()]
+                    .is_unbound_weak()
             {
                 self.cached.0 |= 1 << 63;
             }
@@ -603,7 +599,14 @@ pub fn apply_section<'link>(
             R_LARCH_PCADD_HI20..=R_LARCH_TLS_GD_PCADD_LO12 => {
                 let target = match rela.rtype() {
                     R_LARCH_GOT_PCADD_HI20 => got_entry(sym)?.wrapping_add_signed(a),
-                    R_LARCH_TLS_IE_PCADD_HI20 => slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a),
+                    R_LARCH_TLS_IE_PCADD_HI20 => {
+                        if a != 0 {
+                            return Err(err(
+                                "initial-exec TLS GOT relocation requires a zero addend",
+                            ));
+                        }
+                        slot(sym, GotEntry::TpOff)?
+                    }
                     R_LARCH_TLS_LD_PCADD_HI20 => (layout.got_addr
                         + layout.got.offset_of(GotEntry::TlsLdIndex)?)
                     .wrapping_add_signed(a),
@@ -629,6 +632,44 @@ pub fn apply_section<'link>(
                         k12(w, delta as u64)
                     }
                 });
+            }
+            R_LARCH_TLS_IE_PC_HI20
+                if layout.lld
+                    && layout.x86_relax
+                    && !layout.shared
+                    && !layout.tls_loader_bound(
+                        obj,
+                        resolution,
+                        InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+                    )
+                    && let Some(low) = bald_reloc_scan_loongarch64::tls_ie_low_index(
+                        relas,
+                        i - 1,
+                        obj.section_bytes(shndx)?,
+                    )
+                    && let Ok(offset) = i32::try_from(sa.wrapping_sub(tp) as i64)
+                    && off + 8 <= dst.len() =>
+            {
+                let offset = offset as u32;
+                let register = rd(read32(dst, off));
+                write32(
+                    dst,
+                    off,
+                    if offset < 4096 {
+                        0x0340_0000
+                    } else {
+                        j20(0x1400_0000 | register, u64::from(offset >> 12))
+                    },
+                );
+                write32(
+                    dst,
+                    off + 4,
+                    k12(
+                        0x0380_0000 | (if offset < 4096 { 0 } else { register << 5 }) | register,
+                        u64::from(offset),
+                    ),
+                );
+                i = low + 1;
             }
             R_LARCH_GOT_PC_HI20
             | R_LARCH_GOT_PC_LO12
@@ -659,11 +700,18 @@ pub fn apply_section<'link>(
                     | R_LARCH_GOT64_HI12 => {
                         (got_entry(sym)?, R_LARCH_GOT_PC_HI20, R_LARCH_GOT64_PC_LO20)
                     }
-                    _ => (
-                        slot(sym, GotEntry::TpOff)?,
-                        R_LARCH_TLS_IE_PC_HI20,
-                        R_LARCH_TLS_IE64_PC_LO20,
-                    ),
+                    _ => {
+                        if a != 0 {
+                            return Err(err(
+                                "initial-exec TLS GOT relocation requires a zero addend",
+                            ));
+                        }
+                        (
+                            slot(sym, GotEntry::TpOff)?,
+                            R_LARCH_TLS_IE_PC_HI20,
+                            R_LARCH_TLS_IE64_PC_LO20,
+                        )
+                    }
                 };
                 let g = g.wrapping_add_signed(a);
                 if rtype == high && far(layout.arch.is_32bit(), g, p, relas, i, upper) {

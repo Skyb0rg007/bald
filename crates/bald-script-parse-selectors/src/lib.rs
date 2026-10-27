@@ -147,28 +147,7 @@ pub fn filename_token<'a>(p: &mut Parser<'a>) -> Result<&'a [u8]> {
     }
     let start = p.pos;
     while let Some(&byte) = p.src.get(p.pos) {
-        if !(byte.is_ascii_alphanumeric()
-            || matches!(
-                byte,
-                b'_' | b'.'
-                    | b'/'
-                    | b'\\'
-                    | b'$'
-                    | b'~'
-                    | b'-'
-                    | b'+'
-                    | b':'
-                    | b'['
-                    | b']'
-                    | b'='
-                    | b'*'
-                    | b'?'
-                    | b'^'
-                    | b'!'
-            )
-            || !lld && byte == b',')
-            || byte == b'/' && p.src.get(p.pos + 1) == Some(&b'*')
-        {
+        if !filename_byte(byte, lld) || byte == b'/' && p.src.get(p.pos + 1) == Some(&b'*') {
             break;
         }
         p.pos += 1;
@@ -181,6 +160,65 @@ pub fn filename_token<'a>(p: &mut Parser<'a>) -> Result<&'a [u8]> {
         }
     }
     Ok(&p.src[start..p.pos])
+}
+
+/// The bytes of an unquoted filename token; GNU ld's also take `,`.
+fn filename_byte(byte: u8, lld: bool) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'_' | b'.'
+                | b'/'
+                | b'\\'
+                | b'$'
+                | b'~'
+                | b'-'
+                | b'+'
+                | b':'
+                | b'['
+                | b']'
+                | b'='
+                | b'*'
+                | b'?'
+                | b'^'
+                | b'!'
+        )
+        || !lld && byte == b','
+}
+
+/// Whether an output section's `name op ...`, read as an assignment with
+/// its name ending at `p.pos`, is one to the reference linker, whose lexer
+/// starts a statement there with a filename token. That token runs on
+/// through `=`, `+`, `*`, `/`, `^`, `!` and `~`: an unspaced `sym=.;` is the
+/// filename `sym=.` (GNU ld cannot find it; ld.lld matches no file). GNU ld
+/// reads `=`, `+=`, `-=`, `*=`, `/=` and `^=` as filename tokens too, so
+/// they must end there: `sym =.;` and `"sym"=.;` name the file `sym`, while
+/// ld.lld assigns both. Leaves `p.pos` where it was.
+pub fn assignment_boundaries(p: &mut Parser<'_>) -> bool {
+    let (lld, name_end) = (p.st.lld, p.pos);
+    let quoted = name_end > 0 && p.src[name_end - 1] == b'"';
+    if !quoted
+        && p.src
+            .get(name_end)
+            .is_some_and(|&byte| filename_byte(byte, lld))
+    {
+        return false;
+    }
+    if lld {
+        return true;
+    }
+    p.skip_ws();
+    let op = p.pos;
+    while p
+        .src
+        .get(p.pos)
+        .is_some_and(|&byte| filename_byte(byte, lld))
+    {
+        p.pos += 1;
+    }
+    let token = &p.src[op..p.pos];
+    p.pos = name_end;
+    token.is_empty() || matches!(token, b"=" | b"+=" | b"-=" | b"*=" | b"/=" | b"^=")
 }
 
 #[cfg(test)]

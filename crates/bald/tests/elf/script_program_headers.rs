@@ -1,0 +1,186 @@
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: the program headers of linker-script layouts,
+//! against GNU ld (bald run as ld) and lld (bald run as ld.lld).
+
+use bald_test_support_base::elf_core::{TestDir, run};
+use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_elf::elf_harness::{write_file, x86_64_host};
+use bald_test_support_elf::elf_script::system_ld;
+use bald_test_support_lld::{Flavor, reference_lld_path};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// Exits with the 32-bit value at `x` (7), read PC-relatively, so it runs
+/// as a PIE with no dynamic relocations.
+const PROGRAM: &str = ".text\n.globl _start\n_start: lea x(%rip), %rax\nmov (%rax), %edi\n\
+     mov $60, %eax\nsyscall\n.section .rodata,\"a\"\n.quad 1\n.data\n.p2align 2\nx: .long 7\n";
+
+/// One program header as readelf prints it.
+#[derive(Debug)]
+struct Phdr {
+    kind: String,
+    offset: u64,
+    vaddr: u64,
+    filesz: u64,
+}
+
+fn hex(field: &str) -> u64 {
+    u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap()
+}
+
+/// The program headers of `image`, in table order.
+fn phdrs(image: &Path) -> Vec<Phdr> {
+    let listing = readelf_stdout(&["-lW"], image);
+    listing
+        .lines()
+        .skip_while(|line| !line.starts_with("Program Headers:"))
+        .skip(2)
+        .take_while(|line| !line.trim().is_empty())
+        .filter(|line| !line.trim_start().starts_with('['))
+        .map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            Phdr {
+                kind: f[0].to_owned(),
+                offset: hex(f[1]),
+                vaddr: hex(f[2]),
+                filesz: hex(f[4]),
+            }
+        })
+        .collect()
+}
+
+fn kinds(image: &Path) -> Vec<String> {
+    phdrs(image).into_iter().map(|p| p.kind).collect()
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Linker {
+    /// bald run as ld.
+    Bald,
+    /// bald run as ld.lld.
+    BaldLld,
+    GnuLd,
+    Lld,
+}
+
+/// Link `inputs` with `linker` into `t`/`name`.
+fn link(t: &TestDir, linker: Linker, args: &[&str], inputs: &[&Path], name: &str) -> Output {
+    let program: PathBuf = match linker {
+        Linker::Bald => bald_test_support_base::bald_executable(),
+        Linker::BaldLld => {
+            let ld_lld = t.path("ld.lld");
+            if !ld_lld.exists() {
+                bald_test_support_base::fs::make_file_link(
+                    bald_test_support_base::bald_executable(),
+                    &ld_lld,
+                )
+                .unwrap();
+            }
+            ld_lld
+        }
+        Linker::GnuLd => system_ld().expect("GNU ld").into(),
+        Linker::Lld => reference_lld_path(Flavor::LdLld),
+    };
+    let out = Command::new(program)
+        .args(args)
+        .args(inputs)
+        .arg("-o")
+        .arg(t.path(name))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{linker:?} {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
+/// A dynamic image whose script leaves no room for the headers below its
+/// first section, and that has no interpreter (a PIE under
+/// `--no-dynamic-linker`, a shared library), gets no PT_PHDR from GNU ld or
+/// lld, and no entry in its place. bald wrote a PT_NULL where the PT_PHDR
+/// would have gone, run as ld and as ld.lld. With an interpreter the
+/// headers get a LOAD of their own below the first section, as in GNU ld
+/// (lld maps them nowhere and keeps PT_INTERP without PT_PHDR, an image
+/// glibc's loader cannot start), so PT_PHDR and PT_INTERP stay.
+#[test]
+fn script_without_room_for_headers_writes_no_null_program_header() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let obj = t.obj("p.s", PROGRAM, &[]);
+    let script = write_file(
+        &t,
+        "s.ld",
+        "SECTIONS { . = 0x10000; .text : { *(.text) } .rodata : { *(.rodata) }\n\
+         .data : { *(.data) } }\n",
+    );
+    let script = script.to_str().unwrap();
+    let have_gnu = system_ld().is_some();
+    for (args, runs) in [
+        (&["-pie", "--no-dynamic-linker"][..], true),
+        (&["-shared"][..], false),
+    ] {
+        let args: Vec<&str> = args.iter().copied().chain(["-T", script]).collect();
+        for linker in [Linker::Bald, Linker::BaldLld, Linker::GnuLd, Linker::Lld] {
+            if matches!(linker, Linker::GnuLd) && !have_gnu {
+                continue;
+            }
+            link(&t, linker, &args, &[&obj], "out");
+            let image = t.path("out");
+            let kinds = kinds(&image);
+            assert!(
+                !kinds.iter().any(|k| k == "NULL" || k == "PHDR"),
+                "{linker:?} {args:?}: {kinds:?}"
+            );
+            if runs && matches!(linker, Linker::Bald | Linker::BaldLld) {
+                assert_eq!(run(&image).status.code(), Some(7), "{linker:?} {args:?}");
+            }
+        }
+        // Run as ld, the table is GNU ld's (whose LOADs it shares here).
+        if have_gnu {
+            link(&t, Linker::Bald, &args, &[&obj], "ours");
+            link(&t, Linker::GnuLd, &args, &[&obj], "theirs");
+            let keep = |k: &String| k != "GNU_STACK";
+            let ours: Vec<String> = kinds(&t.path("ours")).into_iter().filter(keep).collect();
+            let theirs: Vec<String> = kinds(&t.path("theirs")).into_iter().filter(keep).collect();
+            assert_eq!(ours, theirs, "{args:?}");
+        }
+    }
+    let loader = "/lib64/ld-linux-x86-64.so.2";
+    let args = ["-pie", "--dynamic-linker", loader, "-T", script];
+    for linker in [Linker::Bald, Linker::BaldLld, Linker::GnuLd] {
+        if matches!(linker, Linker::GnuLd) && !have_gnu {
+            continue;
+        }
+        link(&t, linker, &args, &[&obj], "interp");
+        let image = t.path("interp");
+        let headers = phdrs(&image);
+        assert_eq!(
+            headers[..2]
+                .iter()
+                .map(|p| p.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["PHDR", "INTERP"],
+            "{linker:?}: {headers:?}"
+        );
+        // The LOAD of the headers starts the file, below 0x10000.
+        let load = headers.iter().find(|p| p.kind == "LOAD").unwrap();
+        assert!(
+            load.offset == 0 && load.vaddr < 0x10000 && load.filesz >= headers[0].filesz + 0x40,
+            "{linker:?}: {headers:?}"
+        );
+        if Path::new(loader).exists() && !matches!(linker, Linker::GnuLd) {
+            assert_eq!(run(&image).status.code(), Some(7), "{linker:?}");
+        }
+    }
+    link(&t, Linker::Lld, &args, &[&obj], "lld-interp");
+    let lld = kinds(&t.path("lld-interp"));
+    assert!(
+        lld.contains(&"INTERP".to_owned()) && !lld.contains(&"PHDR".to_owned()),
+        "{lld:?}"
+    );
+}

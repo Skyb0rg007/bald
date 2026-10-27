@@ -4,7 +4,7 @@
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA,
 };
-use bald_got_types::GotTable;
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{IPLT_ENTRY_SIZE, IfuncSections, IpltTable};
@@ -156,4 +156,35 @@ pub const fn plt_tags(arch: Arch, pads: bool, pac: bool) -> u64 {
         Arch::Aarch64 | Arch::Aarch64Be => pads as u64 + pac as u64,
         _ => 0,
     }
+}
+
+/// Count loader TLS records from the same GOT contributor set the writer visits.
+pub fn count_tls_relocations(
+    got: &GotTable,
+    shared: bool,
+    loader: bool,
+    uses_dynsym: impl Fn(GotTarget) -> bool,
+) -> u64 {
+    got.entries
+        .iter()
+        .map(|&(entry, _)| match entry {
+            GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
+                u64::from(uses_dynsym(target) || shared)
+            }
+            GotEntry::TpOffAt(..) => {
+                let target = got.tpoff_entry(entry).expect("interned TP offset").0;
+                u64::from(shared || uses_dynsym(target))
+            }
+            GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => u64::from(
+                got.dtpoff_entry(entry)
+                    .is_some_and(|(target, _)| uses_dynsym(target)),
+            ),
+            // A symbolic tls_index always needs both module and offset, even without PT_INTERP (the loader can be invoked directly).
+            GotEntry::TlsIndex(target) if uses_dynsym(target) => 2,
+            GotEntry::TlsIndex(_) => u64::from(loader),
+            GotEntry::TlsLdIndex => u64::from(loader),
+            GotEntry::TlsDesc(_) => 1,
+            GotEntry::Addr(_) | GotEntry::AddrAt(..) => 0,
+        })
+        .sum()
 }

@@ -310,3 +310,130 @@ fn discard_descriptions_end_trailer_expressions_without_narrowing_hex() {
         );
     }
 }
+
+#[test]
+fn section_type_reads_regions_and_canonical_aliases() {
+    for lld in [false, true] {
+        for (expression, want) in [
+            ("ORIGIN(R)", 7),
+            ("LENGTH(alias)", 19),
+            ("ORIGIN(alias) + LENGTH(R)", 26),
+        ] {
+            let text = format!(
+                "MEMORY {{ R : ORIGIN = 7, LENGTH = 19 }} REGION_ALIAS(\"alias\", R) SECTIONS {{ .probe (TYPE = {expression}) : {{ BYTE(1) }} }}"
+            );
+            let script = parse_linking_bytes_with_pages(
+                text.as_bytes(),
+                None,
+                false,
+                lld,
+                (None, None),
+                4096,
+            )
+            .unwrap();
+            assert_eq!(
+                script.sections.unwrap().output(b".probe").unwrap().sh_type,
+                Some(want)
+            );
+        }
+    }
+    let script = parse_linking_bytes_with_pages(b"MEMORY { R : ORIGIN = 7, LENGTH = 19 } REGION_ALIAS(\"alias\", R) SECTIONS { .probe (TYPE = ORIGIN(alias) + CONSTANT(MAXPAGESIZE)) : { BYTE(1) } }", None, false, false, (None, None), 4096).unwrap();
+    let mut sections = script.sections.unwrap();
+    bald_script_fill_eval::resolve_types(&mut sections, 8192, 4096).unwrap();
+    assert_eq!(sections.output(b".probe").unwrap().sh_type, Some(8199));
+}
+
+#[test]
+fn gnu_type_region_dependencies_follow_final_page_options() {
+    for query in ["ORIGIN(R)", "LENGTH(alias)", "ORIGIN(outer)"] {
+        let text = format!(
+            "MEMORY {{ R : ORIGIN = 0x70000000 + CONSTANT(MAXPAGESIZE), LENGTH = 0x70000000 + CONSTANT(COMMONPAGESIZE) outer : ORIGIN = ORIGIN(R), LENGTH = 16 }} REGION_ALIAS(\"alias\", R) SECTIONS {{ .probe (TYPE = {query}) : {{ BYTE(1) }} }}"
+        );
+        let script =
+            parse_linking_bytes_with_pages(text.as_bytes(), None, false, false, (None, None), 4096)
+                .unwrap();
+        let mut sections = script.sections.unwrap();
+        assert!(sections.has_deferred_types());
+        bald_script_fill_eval::resolve_types(&mut sections, 8192, 4096).unwrap();
+        let want = if query.starts_with("LENGTH") {
+            0x70001000
+        } else {
+            0x70002000
+        };
+        assert_eq!(sections.output(b".probe").unwrap().sh_type, Some(want));
+    }
+}
+
+#[test]
+fn gnu_type_regions_see_later_redeclarations_and_forward_definitions() {
+    for prefix in ["MEMORY { R : ORIGIN = 1, LENGTH = 16 }", ""] {
+        let text = format!(
+            "{prefix} SECTIONS {{ .before (TYPE = ORIGIN(R)) : {{ BYTE(1) }} }} MEMORY {{ R : ORIGIN = 7, LENGTH = 32 }} SECTIONS {{ .after (TYPE = ORIGIN(R)) : {{ BYTE(1) }} }}"
+        );
+        let script =
+            parse_linking_bytes_with_pages(text.as_bytes(), None, false, false, (None, None), 4096)
+                .unwrap();
+        let mut sections = script.sections.unwrap();
+        bald_script_fill_eval::resolve_types(&mut sections, 4096, 4096).unwrap();
+        assert_eq!(sections.output(b".before").unwrap().sh_type, Some(7));
+        assert_eq!(sections.output(b".after").unwrap().sh_type, Some(7));
+    }
+}
+
+#[test]
+fn gnu_type_region_failures_are_checked_after_the_final_namespace_is_known() {
+    for memory in ["", "MEMORY { R : ORIGIN = ORIGIN(R), LENGTH = 16 }"] {
+        let text = format!("{memory} SECTIONS {{ .probe (TYPE = ORIGIN(R)) : {{ BYTE(1) }} }}");
+        let script =
+            parse_linking_bytes_with_pages(text.as_bytes(), None, false, false, (None, None), 4096)
+                .unwrap();
+        assert!(
+            bald_script_fill_eval::resolve_types(&mut script.sections.unwrap(), 4096, 4096)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn lld_type_and_fill_recursive_regions_fail_without_exhausting_the_stack() {
+    for directive in [
+        ".probe (TYPE = ORIGIN(R)) : { BYTE(1) }",
+        ".probe : { BYTE(1) FILL(ORIGIN(R)) }",
+    ] {
+        let text = format!(
+            "MEMORY {{ R : ORIGIN = LENGTH(R), LENGTH = ORIGIN(R) }} SECTIONS {{ {directive} }}"
+        );
+        assert!(
+            parse_linking_bytes_with_pages(text.as_bytes(), None, false, true, (None, None), 4096)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn thousand_distinct_region_queries_fail_cleanly_on_the_default_test_stack() {
+    let mut memory = String::from("MEMORY { R0 : ORIGIN = 1, LENGTH = 16 ");
+    for index in 1..1000 {
+        memory.push_str(&format!(
+            "R{index} : ORIGIN = ORIGIN(R{}), LENGTH = 16 ",
+            index - 1
+        ));
+    }
+    memory.push_str("} ");
+    for lld in [false, true] {
+        let text = format!("{memory} SECTIONS {{ .probe (TYPE = ORIGIN(R999)) : {{ BYTE(1) }} }}");
+        let result =
+            parse_linking_bytes_with_pages(text.as_bytes(), None, false, lld, (None, None), 4096);
+        if lld {
+            assert!(result.is_err());
+        } else {
+            let mut sections = result.unwrap().sections.unwrap();
+            assert!(bald_script_fill_eval::resolve_types(&mut sections, 4096, 4096).is_err());
+        }
+    }
+    let fill = format!("{memory} SECTIONS {{ .probe : {{ BYTE(1) FILL(ORIGIN(R999)) }} }}");
+    assert!(
+        parse_linking_bytes_with_pages(fill.as_bytes(), None, false, true, (None, None), 4096)
+            .is_err()
+    );
+}

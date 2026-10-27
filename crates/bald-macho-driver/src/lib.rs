@@ -871,12 +871,12 @@ fn write_dependency_info(
         return Ok(());
     };
     let mut bytes = Vec::new();
-    let mut record = |opcode: u8, value: &str| {
+    let mut record = |opcode: u8, value: &[u8]| {
         bytes.push(opcode);
-        bytes.extend_from_slice(value.as_bytes());
+        bytes.extend_from_slice(value);
         bytes.push(0);
     };
-    record(0x00, &format!("bald {}", env!("CARGO_PKG_VERSION")));
+    record(0x00, concat!("bald ", env!("CARGO_PKG_VERSION")).as_bytes());
     let cwd = inputs
         .iter()
         .any(|input| input.is_relative())
@@ -893,9 +893,9 @@ fn write_dependency_info(
                 _ => input.clone(),
             },
         };
-        record(0x10, &absolute.display().to_string());
+        record(0x10, absolute.as_os_str().as_encoded_bytes());
     }
-    record(0x40, &output.display().to_string());
+    record(0x40, output.as_os_str().as_encoded_bytes());
     write_artifact(path, &bytes, output_transaction)
         .with_context(|| format!("cannot write -dependency_info {}", path.display()))
 }

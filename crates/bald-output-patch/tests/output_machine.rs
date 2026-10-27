@@ -10,6 +10,7 @@ fn generic_machine_header_preserves_relocation_architecture_shape() {
                 arch,
                 output_machine,
                 gnu_osabi: false,
+                lld: false,
                 pie: false,
                 gnu_pie_executable: false,
                 entry_addr: 0x1234,

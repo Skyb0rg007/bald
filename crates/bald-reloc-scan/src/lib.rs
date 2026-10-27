@@ -675,14 +675,9 @@ pub enum GotTpRewrite {
 
 /// The rewrite GNU ld and lld apply to an R_X86_64_GOTTPOFF (and mold to
 /// the APX `mov` form), or None when the instruction is not one of them.
-pub fn gottpoff_relaxable(
-    rtype: u32,
-    sec: &[u8],
-    r_offset: u64,
-    addend: i64,
-) -> Option<GotTpRewrite> {
+pub fn gottpoff_relaxable(rtype: u32, sec: &[u8], r_offset: u64) -> Option<GotTpRewrite> {
     let off = r_offset as usize;
-    if addend != -4 || off < 3 || off + 4 > sec.len() || sec[off - 1] & 0xc7 != 0x05 {
+    if off < 3 || off + 4 > sec.len() || sec[off - 1] & 0xc7 != 0x05 {
         return None;
     }
     let (prefix, opcode) = (sec[off - 3], sec[off - 2]);

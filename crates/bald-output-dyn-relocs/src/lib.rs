@@ -299,7 +299,15 @@ fn write_tls(
     for &(entry, got_offset) in &layout.got.entries {
         let address = layout.got_addr + got_offset;
         match entry {
-            GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
+            GotEntry::TpOff(_) | GotEntry::TpOffAt(..) | GotEntry::NegTpOff(_) => {
+                let (target, addend) = if let GotEntry::NegTpOff(target) = entry {
+                    (target, 0)
+                } else {
+                    layout
+                        .got
+                        .tpoff_entry(entry)
+                        .internal_context("internal error: missing GOT TP-relative target")?
+                };
                 // i386's negated slot has its own type, and the loader adds
                 // the block's offset where it subtracts it for the other.
                 let negated = matches!(entry, GotEntry::NegTpOff(_));
@@ -317,7 +325,7 @@ fn write_tls(
                         Rela {
                             r_offset: address,
                             r_info: ((symbol.get() as u64) << 32) | relocation_type,
-                            r_addend: 0,
+                            r_addend: addend,
                         },
                     )?;
                 } else if layout.shared {
@@ -333,6 +341,7 @@ fn write_tls(
                                 layout.values,
                             )
                             .wrapping_sub(tls_base) as i64)
+                                .wrapping_add(addend)
                                 .wrapping_mul(if negated { -1 } else { 1 }),
                         },
                     )?;

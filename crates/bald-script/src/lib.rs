@@ -559,6 +559,10 @@ mod tests {
             ),
             (
                 "OVERWRITE_SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;",
+                "unknown script command `INSERT`",
+            ),
+            (
+                "SECTIONS {} INSERT AFTER .text; OVERWRITE_SECTIONS { .foo : { *(.foo) } }",
                 "cannot be combined with INSERT",
             ),
         ] {

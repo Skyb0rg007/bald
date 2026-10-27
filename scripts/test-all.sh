@@ -152,6 +152,24 @@ uv run --managed-python --script scripts/test-z2.py target/release/bald || exit 
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
 echo
 
+echo "== correctness sibling repairs =="
+for binary in target/release/bald target/release/bald-elf; do
+    python3 scripts/test-correctness-script-siblings.py "$binary" || exit 1
+    python3 scripts/test-correctness-cross-script-memory.py "$binary" || exit 1
+    python3 scripts/test-correctness-search-dirs.py "$binary" || exit 1
+    python3 scripts/test-correctness-relocation-siblings.py "$binary" || exit 1
+done
+for binary in target/release/bald target/release/bald-macho; do
+    python3 scripts/test-correctness-macho-siblings.py "$binary" || exit 1
+done
+for binary in target/release/bald target/release/bald-pe; do
+    python3 scripts/test-correctness-pe-numeric-policies.py "$binary" || exit 1
+done
+for binary in target/release/bald target/release/bald-wasm; do
+    python3 scripts/test-correctness-wasm-integer-grammar.py "$binary" || exit 1
+done
+echo
+
 echo "== required native LTO helper =="
 # The LTO tests build their helper into the profile directory on demand;
 # this copy serves the scripts. Here a missing LLVM fails instead of skipping.

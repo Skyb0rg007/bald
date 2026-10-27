@@ -46,6 +46,7 @@ pub struct ElfHeaderLayout<'a> {
     pub arch: Arch,
     pub output_machine: u16,
     pub gnu_osabi: bool,
+    pub lld: bool,
     pub pie: bool,
     /// A GNU-mode PIE executable: ld writes ET_EXEC for one whose lowest
     /// PT_LOAD is not at 0 (`-pie -Ttext-segment=0x400000`).
@@ -149,15 +150,12 @@ pub fn write_elf_headers(
         // The table is wherever the LOAD that maps it puts it. A script
         // may leave the headers out of every LOAD, and then there is no
         // address to give: an image with an interpreter needs one, which ld
-        // reports as this error; anything else goes without, as ld's
-        // shared libraries always do, its slot left PT_NULL.
+        // reports as this error; anything else goes without PT_PHDR, as
+        // GNU ld and lld leave it out (layout counted no slot for it).
         let table_end = ehdr_len
             .checked_add(table_size)
             .context("program-header table size overflows")?;
-        let covering = layout.segments.iter().find(|seg| {
-            seg.offset <= ehdr_len && table_end <= seg.offset.saturating_add(seg.filesz)
-        });
-        match covering {
+        match bald_layout_placement::header_segment(layout.segments, ehdr_len, table_end) {
             Some(seg) => phdrs.push(readonly_phdr(
                 PT_PHDR,
                 ehdr_len,
@@ -171,10 +169,7 @@ pub fn write_elf_headers(
                      for the program headers below its first section",
                 ));
             }
-            None => phdrs.push(Phdr {
-                p_type: PT_NULL,
-                ..bytemuck::Zeroable::zeroed()
-            }),
+            None => {}
         }
         if let Some(is) = dynamic.interp {
             phdrs.push(section_phdr(
@@ -344,7 +339,11 @@ pub fn write_elf_headers(
         p_paddr: 0,
         p_filesz: 0,
         p_memsz: size,
-        p_align: 0,
+        p_align: if !layout.lld && arch == Arch::X86_64 {
+            16
+        } else {
+            0
+        },
     }));
     // A segment that describes sections inside a LOAD is loaded where they
     // are: its p_paddr follows the LOAD's, which a script's AT can move.
