@@ -674,7 +674,7 @@ mod tests {
             ("OVERLAY 0x10 : { .a { *(.a) } }", "SECTIONS"),
             // A :phdr with no PHDRS command to name.
             ("SECTIONS { .t : { *(.text) } :nodecl }", "PHDRS"),
-            ("MEMORY { ram : ORIGIN = 0 }", "near `}`"),
+            ("MEMORY { ram : ORIGIN = 0 }", "expects LENGTH"),
             (
                 "MEMORY { ram (rz) : ORIGIN = 0, LENGTH = 1K }",
                 "unknown MEMORY attribute `z`",

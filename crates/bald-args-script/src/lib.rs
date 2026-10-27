@@ -293,7 +293,8 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         );
     }
     if let Some(e) = script.entry {
-        state.entry.get_or_insert(e);
+        let keep = bald_script_clause_policy::Repeated::Entry.keep(state.lld);
+        let _discarded = keep.offer(state.entry, e);
     }
     state.targets.extend(script.target_constraints);
     if script.output_arch.is_some() {
@@ -692,8 +693,11 @@ pub fn apply_implicit_scripts(
         {
             capture.pending(assigns.len(), &script);
         }
+        // Implicit scripts load after every `-T`; LLD keeps the first entry.
+        let keep = bald_script_clause_policy::Repeated::Entry.keep(elf.linking.ld_lld);
         if let Some(entry) = script.entry
             && !common.entry_explicit
+            && (keep == bald_script_clause_policy::Keep::Last || !common.entry_from_script)
         {
             common.set_script_entry(entry.into_bytes());
         }

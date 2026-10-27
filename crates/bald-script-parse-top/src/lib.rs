@@ -63,7 +63,11 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 "ENTRY" => {
                     self.expect("(")?;
-                    self.st.entry = Some(self.symbol_name()?);
+                    let name = self.symbol_name()?;
+                    let lld = self.st.lld;
+                    let _discarded = bald_script_clause_policy::Repeated::Entry
+                        .keep(lld)
+                        .offer(&mut self.st.entry, name);
                     self.expect(")")?;
                 }
                 "INPUT" => {
@@ -337,10 +341,15 @@ impl<'a> TopParser for Parser<'a> {
                     self.eat(";");
                 }
                 // As anywhere else: GNU ld's grammar reads it as a
-                // statement that may stand inside SECTIONS.
-                "ENTRY" => {
+                // statement that may stand inside SECTIONS. LLD reads an
+                // output section named ENTRY there instead.
+                "ENTRY" if !self.st.lld => {
                     self.expect("(")?;
-                    self.st.entry = Some(self.symbol_name()?);
+                    let name = self.symbol_name()?;
+                    let lld = self.st.lld;
+                    let _discarded = bald_script_clause_policy::Repeated::Entry
+                        .keep(lld)
+                        .offer(&mut self.st.entry, name);
                     self.expect(")")?;
                     self.eat(";");
                 }
@@ -403,22 +412,22 @@ impl<'a> TopParser for Parser<'a> {
         };
         self.expect("{")?;
         self.section_contents(&mut sec)?;
-        let mut filled = false;
+        // Member trailers: PHDR memberships (repeatable), then one GNU fill.
+        let mut trailer = bald_script_clause_policy::Sequence::default();
         loop {
             self.skip_ws();
             if self.eat("=") {
                 if self.st.lld {
                     return Err("LLD OVERLAY members do not support fill".into());
                 }
-                if filled {
+                if !trailer.advance(2, false) {
                     return Err("repeated OVERLAY member fill".into());
                 }
-                filled = true;
                 sec.fill = Some(self.fill_value_for(true)?);
                 continue;
             }
             if self.peek() == Some(b':') {
-                if filled {
+                if !trailer.advance(1, true) {
                     return Err("OVERLAY member PHDR follows fill".into());
                 }
                 self.pos += 1;
@@ -520,7 +529,7 @@ impl<'a> TopParser for Parser<'a> {
             sec.addr = Some(address?);
         }
         // Header clauses have a fixed order, not last-value-wins semantics.
-        let mut header_stage = 0;
+        let mut header = bald_script_clause_policy::Sequence::default();
         loop {
             self.skip_ws();
             if self.eat("{") {
@@ -538,7 +547,7 @@ impl<'a> TopParser for Parser<'a> {
                 ("ONLY_IF_RW", true) => 5,
                 _ => return Err(format!("unexpected `{w}` before the body of {}", sec.name).into()),
             };
-            if stage <= header_stage {
+            if !header.advance(stage, false) {
                 if w == "ALIGN" && sec.align_with_input
                     || w == "ALIGN_WITH_INPUT" && sec.align.is_some()
                 {
@@ -546,7 +555,6 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 return Err(format!("repeated or misordered output-section option `{w}`").into());
             }
-            header_stage = stage;
             match w.as_str() {
                 "ALIGN" => sec.align = Some(self.paren_expr()?),
                 "SUBALIGN" => sec.subalign = Some(self.paren_expr()?),
@@ -604,7 +612,7 @@ fn discard_section(p: &mut Parser<'_>) -> Result<Vec<bald_script_sections::Input
 
 /// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`, `=fill`.
 fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
-    let mut stage = 0;
+    let mut stage = bald_script_clause_policy::Sequence::default();
     loop {
         p.skip_ws();
         if p.eat(">") {
@@ -649,11 +657,14 @@ fn trailer_name(p: &mut Parser<'_>) -> Result<bald_script_name::Name> {
     p.script_name_bytes()
 }
 
-fn trailer_stage(stage: &mut u8, next: u8, repeated: bool) -> Result<()> {
-    if next < *stage || next == *stage && !repeated {
+fn trailer_stage(
+    stage: &mut bald_script_clause_policy::Sequence,
+    next: u8,
+    repeated: bool,
+) -> Result<()> {
+    if !stage.advance(next, repeated) {
         return Err("repeated or misordered output-section trailer".into());
     }
-    *stage = next;
     Ok(())
 }
 

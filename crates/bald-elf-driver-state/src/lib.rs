@@ -24,7 +24,7 @@ pub struct PreparedLink<'link> {
     /// `--print-symbol-counts`, which needs it after resolution.
     pub archive_counts: Vec<(String, usize, usize)>,
     /// The map's archive-member section, when a map was asked for.
-    pub archive_members: Option<String>,
+    pub archive_members: Option<Vec<u8>>,
     pub files: Vec<input::FileRef<'link>>,
     pub file_indices: Vec<usize>,
     pub dsos: Vec<bald_dynamic::SharedObject<'link>>,

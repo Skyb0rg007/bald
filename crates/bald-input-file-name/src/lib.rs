@@ -59,6 +59,17 @@ pub fn path(name: &str) -> Cow<'_, Path> {
     }
 }
 
+/// The retained spelling of an opened or probed path: UTF-8 borrows unchanged.
+pub fn of_path(path: &Path) -> Cow<'_, str> {
+    encode(path.as_os_str().as_encoded_bytes())
+}
+
+/// Whether a retained negative probe still holds. A native name this platform
+/// cannot reopen losslessly fails closed rather than probing a lossy alias.
+pub fn absent(name: &str) -> bool {
+    (cfg!(unix) || !name.starts_with('\0')) && !path(name).exists()
+}
+
 pub fn compare(a: &str, b: &str) -> std::cmp::Ordering {
     if a.starts_with('\0') || b.starts_with('\0') {
         decode(a).cmp(&decode(b))
@@ -82,5 +93,27 @@ mod tests {
             assert_eq!(decode(&encode(bytes)).as_ref(), bytes);
         }
         assert_ne!(encode(b"x\xff.o"), encode(b"x\xef\xbf\xbd.o"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retained_probes_reopen_native_bytes_not_their_lossy_alias() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("bald-file-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join(std::ffi::OsStr::from_bytes(b"x\xff.o"));
+        let decoy = dir.join("x\u{fffd}.o");
+        let name = super::of_path(&raw).into_owned();
+        assert!(super::absent(&name));
+        std::fs::write(&decoy, []).unwrap();
+        assert!(super::absent(&name));
+        std::fs::write(&raw, []).unwrap();
+        assert!(!super::absent(&name));
+        assert!(!super::absent(&super::of_path(&decoy)));
+        assert!(matches!(
+            super::of_path(&decoy),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

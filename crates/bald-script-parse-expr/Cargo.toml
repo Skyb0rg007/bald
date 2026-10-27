@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-script-sort-kind = { path = "../bald-script-sort-kind" }
+bald-script-clause-policy = { path = "../bald-script-clause-policy" }
 bald-script-parse-selectors = { path = "../bald-script-parse-selectors" }
 bald-script-sort-policy = { path = "../bald-script-sort-policy" }
 bald-script-fill-eval = { path = "../bald-script-fill-eval" }

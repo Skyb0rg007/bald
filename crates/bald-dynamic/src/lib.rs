@@ -616,12 +616,13 @@ fn aarch64_features(data: &[u8], sections: &[Shdr], ehdr: &Ehdr) -> u32 {
         .filter(|shdr| shdr.sh_type == SHT_NOTE)
         .filter_map(|shdr| {
             let start = usize::try_from(shdr.sh_offset).ok()?;
-            data.get(start..start.checked_add(usize::try_from(shdr.sh_size).ok()?)?)
+            let end = start.checked_add(usize::try_from(shdr.sh_size).ok()?)?;
+            Some((data.get(start..end)?, shdr.sh_addralign))
         })
         // A corrupt note is not trusted: the library then lacks the bits.
         // AArch64 libraries are LP64 (ELFCLASS64).
-        .flat_map(|note| {
-            parse_gnu_properties(note, big, false, |kind| {
+        .flat_map(|(note, align)| {
+            parse_gnu_properties(note, big, false, align, |kind| {
                 kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND
             })
             .unwrap_or_default()

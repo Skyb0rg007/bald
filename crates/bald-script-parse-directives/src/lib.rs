@@ -227,6 +227,7 @@ fn phdr_expression(parser: &mut Parser<'_>, acc: &Acc) -> Result<Expr> {
 }
 
 fn parse_phdr_options(parser: &mut Parser<'_>, acc: &Acc, decl: &mut PhdrDecl) -> Result<()> {
+    let keep = bald_script_clause_policy::Repeated::PhdrAttribute.keep(parser.st.lld);
     loop {
         parser.skip_ws();
         if parser.eat(";") {
@@ -241,31 +242,33 @@ fn parse_phdr_options(parser: &mut Parser<'_>, acc: &Acc, decl: &mut PhdrDecl) -
             "FILEHDR" => decl.filehdr = true,
             "PHDRS" => decl.phdrs = true,
             "AT" => {
+                // A discarded GNU occurrence is never evaluated; LLD binds its
+                // MEMORY names while reading it (phdr_expression).
                 let expression = phdr_expression(parser, acc)?;
-                if parser.st.lld || decl.at.is_none() {
-                    decl.at = Some(expression);
-                }
+                let _discarded = keep.offer(&mut decl.at, expression);
             }
             "FLAGS" => {
                 let expression = phdr_expression(parser, acc)?;
-                if parser.st.lld {
+                let discarded = keep.offer(&mut decl.flags, expression);
+                if parser.st.lld
+                    && let Some(previous) = discarded
+                    && let Some(expression) = decl.flags.take()
+                {
                     // LLD checks every FLAGS operand even when a later clause
                     // replaces its value. Keep that evaluation in a flat chain:
                     // old & 0 | new. This adds work only for repeated clauses.
-                    decl.flags = Some(match decl.flags.take() {
+                    decl.flags = Some(match previous {
                         // A folded number has already passed every diagnostic.
-                        None | Some(Expr::Num(_)) => expression,
-                        Some(Expr::Chain(first, mut rest)) => {
+                        Expr::Num(_) => expression,
+                        Expr::Chain(first, mut rest) => {
                             rest.extend([(BinOp::And, Expr::Num(0)), (BinOp::Or, expression)]);
                             Expr::Chain(first, rest)
                         }
-                        Some(previous) => Expr::Chain(
+                        previous => Expr::Chain(
                             Box::new(previous),
                             vec![(BinOp::And, Expr::Num(0)), (BinOp::Or, expression)],
                         ),
                     });
-                } else if decl.flags.is_none() {
-                    decl.flags = Some(expression);
                 }
             }
             other => {

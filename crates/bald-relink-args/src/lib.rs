@@ -93,6 +93,23 @@ pub fn native_relink_hashes(
     keys
 }
 
+/// A search directory inside rustc's per-link temporary directory, named
+/// stably, when it is empty. rustc passes `-L <tmp>/rustcXXXXXX/raw-dylibs`
+/// on every link, so the literal path changed every time and no Rust relink
+/// could patch. An empty directory satisfies no search, so its name cannot
+/// change what the link reads; one holding raw-dylib stubs keeps its path.
+fn empty_rustc_search_dir(path: &str) -> Option<String> {
+    let stable = bald_input_name::stable_input_name(path);
+    if matches!(stable, std::borrow::Cow::Borrowed(_)) {
+        return None;
+    }
+    std::fs::read_dir(path)
+        .ok()?
+        .next()
+        .is_none()
+        .then(|| stable.into_owned())
+}
+
 /// Hash `argv` for the relink cache. `ignored_args` are original tokens the
 /// parser consumed as statistics/fork switches or GCC resolution-file options.
 /// `direct_inputs` are the direct input path arguments, in order, borrowed from
@@ -115,6 +132,7 @@ pub fn argument_hashes<'a>(
     let mut churn = strict;
     let mut next_direct = direct_inputs.next();
     let mut ignored = ignored_args.peekable();
+    let mut after_search_flag = false;
     for a in argv {
         // The parser identifies actual output-independent option tokens.
         // An equal spelling used as an operand or after `--` stays hashed.
@@ -130,6 +148,23 @@ pub fn argument_hashes<'a>(
         if is_direct {
             next_direct = direct_inputs.next();
         }
+        let search = if after_search_flag {
+            Some(*a)
+        } else {
+            a.strip_prefix("-L").filter(|path| !path.is_empty())
+        };
+        after_search_flag = !is_direct && *a == "-L";
+        let normalized = search
+            .filter(|_| !is_direct)
+            .and_then(empty_rustc_search_dir)
+            .map(|dir| {
+                if a.starts_with("-L") {
+                    format!("-L{dir}")
+                } else {
+                    dir
+                }
+            });
+        let a: &str = normalized.as_deref().unwrap_or(a);
         if is_direct {
             for &b in a.as_bytes() {
                 hash_byte(&mut strict, b);
@@ -151,7 +186,7 @@ pub fn argument_hashes<'a>(
             let named = if is_direct {
                 bald_input_name::stable_input_name(a)
             } else {
-                std::borrow::Cow::Borrowed(*a)
+                std::borrow::Cow::Borrowed(a)
             };
             for &b in named.as_bytes() {
                 hash_byte(&mut stable, b);
@@ -242,6 +277,33 @@ mod tests {
         let plain = hash(&a, false);
         assert_eq!((plain.strict, plain.rename), (ha.strict, ha.rename));
         assert_eq!((plain.stable, plain.churn), (0, 0));
+    }
+
+    #[test]
+    fn empty_rustc_search_dirs_keep_the_identity() {
+        let root = std::env::temp_dir().join(format!("bald-relink-args-{}", std::process::id()));
+        let dir = |name: &str, file: bool| {
+            let path = root.join(name).join("raw-dylibs");
+            std::fs::create_dir_all(&path).unwrap();
+            if file {
+                std::fs::write(path.join("libstub.so"), b"").unwrap();
+            }
+            path.to_str().unwrap().to_owned()
+        };
+        let hash = |argv: &[&str]| {
+            argument_hashes(argv, std::iter::empty(), std::iter::empty(), None, 0, false)
+        };
+        let (one, two) = (dir("rustcAbC123", false), dir("rustcXyZ789", false));
+        let joined = |path: &str| hash(&["-o", "out", &format!("-L{path}")]);
+        assert_eq!(joined(&one), joined(&two));
+        assert_eq!(hash(&["-L", &one]), hash(&["-L", &two]));
+        // A directory with stubs in it can change what a search finds.
+        let (full, other) = (dir("rustcStub01", true), dir("rustcStub02", true));
+        assert_ne!(joined(&full), joined(&other));
+        // Ordinary directories keep their literal names.
+        let (plain, renamed) = (dir("plain-one", false), dir("plain-two", false));
+        assert_ne!(joined(&plain), joined(&renamed));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

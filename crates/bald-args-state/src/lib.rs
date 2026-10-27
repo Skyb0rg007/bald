@@ -641,28 +641,25 @@ impl ParseState<'_> {
     pub fn finish_output_format(&mut self) -> anyhow::Result<()> {
         use bald_args_elf_formats::RawFormat;
         let targets = &mut self.script.script_targets;
-        let raw = targets.iter().find_map(|name| RawFormat::from_name(name));
+        let mut raw = targets.iter().find_map(|name| RawFormat::from_name(name));
         targets.retain(|name| RawFormat::from_name(name).is_none());
-        if !self.common.lld && !self.script.format_events.is_empty() {
+        // Both frontends take the first script OUTPUT_FORMAT, raw or native,
+        // and ignore later declarations (Repeated::OutputFormat).
+        let mut first = None;
+        for event in &self.script.format_events {
+            let keep = bald_script_clause_policy::Repeated::OutputFormat.keep(self.common.lld);
+            let _discarded = keep.offer(&mut first, event);
+        }
+        if let Some(event) = first {
             let big = self.optimization.big_endian;
-            let first = self.script.format_events.iter().find(|event| {
-                !event.format.uniform()
-                    || event
-                        .format
-                        .selected_text(big)
-                        .ok()
-                        .and_then(RawFormat::from_name)
-                        .is_none()
-            });
-            *targets = match first {
-                Some(event) => vec![
-                    event
-                        .format
-                        .selected_text(big)
-                        .map_err(|error| error.into_anyhow())?
-                        .to_owned(),
-                ],
-                None => Vec::new(),
+            let text = event
+                .format
+                .selected_text(big)
+                .map_err(|error| error.into_anyhow())?;
+            raw = RawFormat::from_name(text);
+            *targets = match raw {
+                Some(_) => Vec::new(),
+                None => vec![text.to_owned()],
             };
         }
 

@@ -214,7 +214,10 @@ fn search<'link>(
                 if input_context.verbose() {
                     eprintln!("bald: {text} needed by {}", parent.name);
                 }
-                match search.find(&text, parent_path, &runpath)? {
+                // Search for the entry's bytes: a lossy spelling opens a decoy.
+                let native = bald_input_file_name::encode(name);
+                let file = bald_input_file_name::path(&native);
+                match search.find(&file, parent_path, &runpath)? {
                     Some(Hit::Loaded(index)) => Found::Loaded(index),
                     Some(Hit::New(library, compatible, path)) => {
                         if input_context.verbose() {
@@ -248,7 +251,7 @@ impl<'link> Search<'_, 'link> {
     /// GNU ld's search for one entry: twice, the first time passing over a
     /// library that looks built against other versions of the libraries on
     /// the line.
-    fn find(&mut self, name: &str, by: &Path, runpath: &str) -> Result<Option<Hit<'link>>> {
+    fn find(&mut self, name: &Path, by: &Path, runpath: &str) -> Result<Option<Hit<'link>>> {
         for force in [false, true] {
             let mut lists = vec![self.rpath_link.clone(), self.rpath.clone()];
             lists.extend(self.environment.iter().cloned());
@@ -282,12 +285,12 @@ impl<'link> Search<'_, 'link> {
     fn search_list(
         &mut self,
         list: &str,
-        name: &str,
+        name: &Path,
         by: &Path,
         force: bool,
     ) -> Result<Option<Hit<'link>>> {
-        if name.starts_with('/') {
-            return self.try_in(Path::new(""), Path::new(name), force);
+        if name.as_os_str().as_encoded_bytes().first() == Some(&b'/') {
+            return self.try_in(Path::new(""), name, force);
         }
         if list.is_empty() {
             return Ok(None);
@@ -303,7 +306,7 @@ impl<'link> Search<'_, 'link> {
     fn search_dir(
         &mut self,
         dir: &Path,
-        name: &str,
+        name: &Path,
         by: &Path,
         force: bool,
     ) -> Result<Option<Hit<'link>>> {

@@ -167,44 +167,46 @@ pub fn write_dependency_file(
     aux_files: &[std::path::PathBuf],
     output_transaction: &bald_output_io::OutputTransaction,
 ) -> AnyResult<()> {
-    let escape = |text: &mut String, p: &std::path::Path, place| {
-        let path = p.to_string_lossy();
+    // Make reads bytes: name the native file, as GNU ld and lld do, rather
+    // than a lossy spelling that distinct inputs may share.
+    let escape = |text: &mut Vec<u8>, p: &std::path::Path, place| {
+        let path = native_bytes(p);
         let target = matches!(place, MakeToken::Target);
-        let escaped = (!matches!(place, MakeToken::FinalPrerequisite) && path.ends_with('\\'))
-            || path.bytes().any(|byte| {
+        let escaped = (!matches!(place, MakeToken::FinalPrerequisite) && path.ends_with(b"\\"))
+            || path.iter().any(|&byte| {
                 matches!(byte, b'$' | b' ' | b'\t' | b'#' | b':') || (target && byte == b'%')
             });
         if escaped {
-            text.push_str(&make_escape_for(&path, place));
+            make_escape_into(text, &path, place);
         } else {
-            text.push_str(&path);
+            text.extend_from_slice(&path);
         }
     };
     let mut seen = rustc_hash::FxHashSet::default();
     let all: Vec<&std::path::PathBuf> = (dependencies.iter().chain(aux_files))
         .filter(|dep| seen.insert(*dep))
         .collect();
-    let mut text = String::with_capacity(64 * (all.len() + 1));
+    let mut text = Vec::with_capacity(64 * (all.len() + 1));
     escape(&mut text, output, MakeToken::Target);
-    text.push(':');
+    text.push(b':');
     for (index, dep) in all.iter().enumerate() {
         let place = if index + 1 == all.len() {
             MakeToken::FinalPrerequisite
         } else {
             MakeToken::Prerequisite
         };
-        text.push_str(" \\\n  ");
+        text.extend_from_slice(b" \\\n  ");
         escape(&mut text, dep, place);
     }
     // Use the same whitespace delimiter after the last prerequisite as
     // between prerequisites, including names ending in backslashes.
-    text.push_str(" \n");
+    text.extend_from_slice(b" \n");
     for dep in &all {
-        text.push('\n');
+        text.push(b'\n');
         escape(&mut text, dep, MakeToken::Target);
-        text.push_str(":\n");
+        text.extend_from_slice(b":\n");
     }
-    bald_output_io::write_artifact(path, text.as_bytes(), output_transaction)
+    bald_output_io::write_artifact(path, &text, output_transaction)
         .with_context(|| format!("writing --dependency-file {}", path.display()))
 }
 
@@ -213,7 +215,21 @@ pub fn write_dependency_file(
 /// doubling the backslashes right before it. Any other backslash is literal
 /// to make — doubling it would name a different file.
 pub fn make_escape(path: &str) -> String {
-    make_escape_for(path, MakeToken::FinalPrerequisite)
+    let mut out = Vec::with_capacity(path.len() + 8);
+    make_escape_into(&mut out, path.as_bytes(), MakeToken::FinalPrerequisite);
+    String::from_utf8(out).expect("escaping inserts only ASCII")
+}
+
+/// Unix paths are bytes. Elsewhere a path that is not Unicode has no byte
+/// spelling make could reopen; keep the readable replacement there.
+fn native_bytes(path: &std::path::Path) -> std::borrow::Cow<'_, [u8]> {
+    #[cfg(unix)]
+    return std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).into();
+    #[cfg(not(unix))]
+    match path.to_string_lossy() {
+        std::borrow::Cow::Borrowed(text) => text.as_bytes().into(),
+        std::borrow::Cow::Owned(text) => text.into_bytes().into(),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -223,33 +239,33 @@ enum MakeToken {
     FinalPrerequisite,
 }
 
-fn make_escape_for(path: &str, place: MakeToken) -> String {
+// Every special character is ASCII, so multibyte UTF-8 and native bytes
+// pass through unchanged.
+fn make_escape_into(out: &mut Vec<u8>, path: &[u8], place: MakeToken) {
     let target = matches!(place, MakeToken::Target);
-    let mut out = String::with_capacity(path.len() + 8);
     let mut backslashes = 0;
-    for c in path.chars() {
+    for &c in path {
         match c {
-            '$' => out.push('$'),
-            '\t' if target => {
+            b'$' => out.push(b'$'),
+            b'\t' if target => {
                 // Make splits raw target tabs before removing backslashes.
                 // Expand the tab after that scan, then let target unquoting
                 // consume its escape just as it does for an ordinary space.
-                out.extend(std::iter::repeat_n('\\', backslashes + 1));
-                out.push_str("$(subst t,\t,t)");
+                out.extend(std::iter::repeat_n(b'\\', backslashes + 1));
+                out.extend_from_slice(b"$(subst t,\t,t)");
                 backslashes = 0;
                 continue;
             }
-            ' ' | '\t' | '#' | ':' => out.extend(std::iter::repeat_n('\\', backslashes + 1)),
-            '%' if target => out.extend(std::iter::repeat_n('\\', backslashes + 1)),
+            b' ' | b'\t' | b'#' | b':' => out.extend(std::iter::repeat_n(b'\\', backslashes + 1)),
+            b'%' if target => out.extend(std::iter::repeat_n(b'\\', backslashes + 1)),
             _ => {}
         }
-        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+        backslashes = if c == b'\\' { backslashes + 1 } else { 0 };
         out.push(c);
     }
     // Make unquotes before ':' and between prerequisites, but preserves a
     // final run after trimming the rule's trailing whitespace.
     if !matches!(place, MakeToken::FinalPrerequisite) {
-        out.extend(std::iter::repeat_n('\\', backslashes));
+        out.extend(std::iter::repeat_n(b'\\', backslashes));
     }
-    out
 }

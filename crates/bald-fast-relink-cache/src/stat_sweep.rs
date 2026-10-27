@@ -31,7 +31,7 @@ pub(crate) fn sweep<'a, 'link>(
             manifest
                 .misses
                 .par_iter()
-                .all(|path| !std::path::Path::new(path.as_ref()).exists()),
+                .all(|path| bald_input_file_name::absent(path)),
         )
     } else {
         (
@@ -43,7 +43,7 @@ pub(crate) fn sweep<'a, 'link>(
             manifest
                 .misses
                 .iter()
-                .all(|path| !std::path::Path::new(path.as_ref()).exists()),
+                .all(|path| bald_input_file_name::absent(path)),
         )
     };
     let verdicts = verdicts?;

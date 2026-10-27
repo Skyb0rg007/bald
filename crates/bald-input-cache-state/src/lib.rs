@@ -516,7 +516,7 @@ pub fn note_miss(cache: CacheRecorder<'_>, path: &Path) {
             .recording
             .misses
             .lock_ignoring_poison()
-            .push(path.to_string_lossy().into_owned());
+            .push(bald_input_file_name::of_path(path).into_owned());
     }
 }
 

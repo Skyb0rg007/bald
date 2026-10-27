@@ -480,6 +480,7 @@ dependencies = [
  "bald-layout-control",
  "bald-script",
  "bald-script-append",
+ "bald-script-clause-policy",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-fold",
@@ -560,6 +561,7 @@ dependencies = [
  "bald-input-script",
  "bald-layout-control",
  "bald-native-argv",
+ "bald-script-clause-policy",
  "bald-script-name",
  "bald-script-sections",
  "bald-script-types",
@@ -1128,6 +1130,7 @@ dependencies = [
  "bald-gc-pre",
  "bald-input-cache-state",
  "bald-input-materialize",
+ "bald-input-origin",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-merge-scan",
@@ -1751,6 +1754,7 @@ dependencies = [
  "bald-env",
  "bald-input-cache-state",
  "bald-input-elf32",
+ "bald-input-file-name",
  "bald-input-load",
  "bald-input-name",
  "bald-input-storage",
@@ -1960,6 +1964,8 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-types",
+ "bald-input-file-name",
+ "bald-input-origin",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -2115,6 +2121,7 @@ dependencies = [
  "bald-input-cache-notes",
  "bald-input-cache-patch",
  "bald-input-cache-state",
+ "bald-input-file-name",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-patch-bytes",
@@ -2745,6 +2752,7 @@ dependencies = [
  "bald-input-cache-notes",
  "bald-input-cache-types",
  "bald-input-copy-hash",
+ "bald-input-file-name",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-note",
@@ -3023,6 +3031,9 @@ dependencies = [
 [[package]]
 name = "bald-input-origin"
 version = "1.0.0"
+dependencies = [
+ "bald-input-file-name",
+]
 
 [[package]]
 name = "bald-input-parse"
@@ -7152,6 +7163,7 @@ dependencies = [
  "bald-memory-advice",
  "bald-native-types",
  "bald-output-io",
+ "bald-output-retain",
  "bald-output-stage",
  "bald-performance-policy",
  "bald-pool",
@@ -11936,6 +11948,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-clause-policy"
+version = "1.0.0"
+
+[[package]]
 name = "bald-script-decls"
 version = "1.0.0"
 dependencies = [
@@ -12099,6 +12115,7 @@ dependencies = [
 name = "bald-script-parse-directives"
 version = "1.0.0"
 dependencies = [
+ "bald-script-clause-policy",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-name",
@@ -12113,6 +12130,7 @@ dependencies = [
 name = "bald-script-parse-expr"
 version = "1.0.0"
 dependencies = [
+ "bald-script-clause-policy",
  "bald-script-expr",
  "bald-script-file-match",
  "bald-script-fill-eval",
@@ -12132,6 +12150,7 @@ dependencies = [
 name = "bald-script-parse-overlay"
 version = "1.0.0"
 dependencies = [
+ "bald-script-clause-policy",
  "bald-script-expr",
  "bald-script-name",
  "bald-script-operators",
@@ -12174,6 +12193,7 @@ name = "bald-script-parse-top"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-script-clause-policy",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-fill-eval",
@@ -12301,6 +12321,7 @@ name = "bald-script-types"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-script-clause-policy",
  "bald-script-name",
  "bald-script-sections",
  "bald-version-script-lex",
