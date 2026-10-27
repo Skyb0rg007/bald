@@ -11,8 +11,6 @@ bald-macho-live-state = { path = "../bald-macho-live-state" }
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-serde_json = "1"
-bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }

@@ -119,7 +119,6 @@ pub fn link<'link>(
         hidden_weak,
     } = prepare(
         PrepareOptions {
-            reuse: opts.replan.as_deref(),
             kind: opts.kind,
             entry: opts.entry,
             demangle: opts.demangle,

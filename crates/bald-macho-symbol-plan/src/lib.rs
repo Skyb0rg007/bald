@@ -1,4 +1,3 @@
-mod reuse;
 use anyhow::{Result, bail};
 use bald_macho_core::Def;
 use bald_macho_ids::{DylibOrdinal, InputSymbolId, ObjectId};
@@ -21,7 +20,6 @@ pub struct Plan {
 }
 
 pub struct ResolveInputs<'a, 'n> {
-    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub aliases: &'a [(String, String)],
     pub objects: &'a [MachoObject<'a>],
     pub base: u64,
@@ -40,7 +38,6 @@ pub struct ResolveInputs<'a, 'n> {
 
 pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     let ResolveInputs {
-        reuse,
         aliases,
         objects,
         base,
@@ -56,10 +53,13 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     // Weak imports read only the objects' references, so they are found
     // while definitions resolve.
     let (globals, weak_imports) = rayon::join(
-        || reuse::defined(reuse, objects, object_names, names, demangle),
+        || defined_symbols(objects, object_names, demangle),
         || weak_imports(objects, dylib_uses, import_ordinal, object_names),
     );
-    let (mut globals, hidden_weak) = globals?;
+    let (mut globals, weak) = globals?;
+    let hidden_weak: FxHashSet<NameId> = (weak.into_iter())
+        .filter_map(|(name, hidden)| hidden.then_some(name))
+        .collect();
     globals
         .entry(names.intern_unchecked(b"___dso_handle"))
         .or_insert(Def::Common { addr: base });

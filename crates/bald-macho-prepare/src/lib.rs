@@ -40,7 +40,6 @@ pub struct Prepared<'link> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
-    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub kind: OutputKind,
     pub entry: &'a str,
     pub demangle: bool,
@@ -141,7 +140,6 @@ pub fn prepare<'link>(
     // distinct names without regrowing.
     let mut names = NameTable::with_capacity(total_symbols / 2);
     let atom_options = atoms::AtomOptions {
-        reuse: opts.reuse,
         icf: opts.icf,
         flat_namespace: opts.flat_namespace && dylib,
         dead_strip: opts.dead_strip,
@@ -231,7 +229,6 @@ pub fn prepare<'link>(
         mut weak_imports,
         hidden_weak,
     } = symbols::resolve(symbols::ResolveInputs {
-        reuse: opts.reuse,
         aliases: opts.aliases,
         objects: &objects,
         base,

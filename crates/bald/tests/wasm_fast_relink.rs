@@ -886,22 +886,6 @@ fn structural_replans_reuse_bindings_and_rebuild_current_metadata() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("bald: incremental replan:"),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let diagnostic = String::from_utf8_lossy(&output.stderr);
-        let relocated = diagnostic
-            .split(" bytes; ")
-            .nth(1)
-            .unwrap()
-            .split(' ')
-            .next()
-            .unwrap()
-            .parse::<usize>()
-            .unwrap();
-        assert!(relocated > 0, "{diagnostic}");
         assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
         assert_eq!(
             std::fs::read(t.path("out.wasm")).unwrap(),

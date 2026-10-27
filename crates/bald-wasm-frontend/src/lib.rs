@@ -60,13 +60,38 @@ pub fn run_impl(args: &[&str], process: bool) -> Result<()> {
     opts.record_patch = relink::records_patches(&opts);
     opts.input_trace = (opts.trace || !opts.trace_symbols.is_empty())
         .then(|| std::sync::Arc::new(Default::default()));
-    let result = link::link(&opts, &diagnostics, args, |linked, digests| {
+    // A link that records patch state returns to the build once the output
+    // is written; the state is recorded in a child, as native links do.
+    // Fork before any thread exists.
+    let forks = process && opts.record_patch && opts.output.as_os_str() != "-";
+    // The child holds this lock until it has recorded: a relink of the same
+    // output waits for it rather than read a cache still being written.
+    let _recording = forks.then(|| recording_lock(&opts.output)).flatten();
+    let done = forks
+        .then(|| bald_subprocess::fork_early_exit(&opts.output))
+        .flatten();
+    let result = link::link(&opts, &diagnostics, args, done, |linked, digests| {
         publish(&opts, &diagnostics, linked, digests)
     });
     if let Some(trace) = &opts.input_trace {
         trace.flush();
     }
     result
+}
+
+/// Block until no other link of `output` is recording its cache, then hold
+/// the lock. A forked child inherits it and keeps it until it exits.
+fn recording_lock(output: &std::path::Path) -> Option<std::fs::File> {
+    let mut path = output.as_os_str().to_owned();
+    path.push(".bald-cache.lock");
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
 }
 
 /// Write a linked image to the output.

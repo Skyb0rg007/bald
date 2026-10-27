@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-mod reuse;
 
 use anyhow::{Context, Result, bail, ensure};
 use bald_input_archive::display_name as member;
@@ -85,27 +84,9 @@ impl Patcher<'_, '_> {
         code_offsets: &Locations,
         bytes: &mut [u8],
     ) -> Result<()> {
-        let key = self
-            .opts
-            .replan
-            .as_ref()
-            .map(|_| self.reuse_key(oi, c, data_index, tombstone, code_offsets, bytes));
-        if let Some((key, session)) = key.zip(self.opts.replan.as_ref())
-            && session.reuse(
-                key,
-                bytes,
-                self.objects[oi].relocs(c).iter().next().is_some(),
-            )
-        {
-            return Ok(());
-        }
-        let result = self.apply(oi, c, data_index, tombstone, code_offsets, bytes);
-        if result.is_ok()
-            && let Some((key, session)) = key.zip(self.opts.replan.as_ref())
-        {
-            session.record(key, bytes);
-        }
-        result
+        // Applied directly: proving and replaying a retained chunk cost twice
+        // the relocation it skips (a Rust program's emit: 127 ms against 46).
+        self.apply(oi, c, data_index, tombstone, code_offsets, bytes)
     }
     fn apply(
         &self,
