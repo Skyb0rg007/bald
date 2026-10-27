@@ -6676,6 +6676,7 @@ dependencies = [
  "bald-macho-types",
  "bald-output-clone",
  "bald-output-io",
+ "bald-output-patch-write",
  "bald-output-retain",
  "rustc-hash",
  "tempfile",
@@ -7693,6 +7694,7 @@ dependencies = [
 name = "bald-output-clone"
 version = "1.0.0"
 dependencies = [
+ "bald-output-patch-write",
  "bald-output-stage",
  "bald-rayon",
  "libc",
@@ -8168,13 +8170,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-output-patch-mapped"
-version = "1.0.0"
-dependencies = [
- "memmap2",
-]
-
-[[package]]
 name = "bald-output-patch-validate"
 version = "1.0.0"
 dependencies = [
@@ -8190,6 +8185,15 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-test-support-base",
+]
+
+[[package]]
+name = "bald-output-patch-write"
+version = "1.0.0"
+dependencies = [
+ "libc",
+ "memmap2",
+ "tempfile",
 ]
 
 [[package]]
@@ -9111,7 +9115,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-name",
  "bald-output-io",
- "bald-output-patch-mapped",
+ "bald-output-patch-write",
  "bald-output-retain",
  "bald-pdb-uses",
  "bald-pe-driver-types",
@@ -13365,6 +13369,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-name",
  "bald-output-io",
+ "bald-output-patch-write",
  "bald-output-stage",
  "bald-relink-reason",
  "bald-wasm-binary",

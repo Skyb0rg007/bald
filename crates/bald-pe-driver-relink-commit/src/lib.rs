@@ -143,9 +143,9 @@ pub fn commit(
                 bald_output_io::OutputMode::Regular,
             )?;
         }
-        bald_output_patch_mapped::write_mapped(&file, &c.writes, c.len)?;
+        bald_output_patch_write::write_mapped(&file, &c.writes, c.len)?;
         if let Some((_, pdb, writes)) = &pdb_file {
-            bald_output_patch_mapped::write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
+            bald_output_patch_write::write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
         }
         request.output_transaction.publish()?;
         if let Some(digests) = bald_input_cache_state::output_digests(c.cache.read()) {
