@@ -581,14 +581,17 @@ impl<'a> Parser<'a> {
     pub fn attribute_word(&mut self) -> Result<String> {
         self.token(|b| pattern_char(b) && b != b'!', "MEMORY attributes")
     }
-
     pub fn wild_word(&mut self) -> Result<String> {
-        self.token(|b| pattern_char(b) || b == b':', "a name")
+        String::from_utf8(self.wild_slice()?.to_vec())
+            .map_err(|_| "non-UTF-8 symbol or string in linker script".into())
     }
-
     /// Borrow the existing filename token; compiled patterns own their storage.
     pub fn wild_slice(&mut self) -> Result<&'a [u8]> {
-        self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
+        self.scan_token::<false>(|b| pattern_char(b) || b == b':', "a name")
+    }
+    /// [`Parser::word_bytes`] for a section pattern in a sort wrapper.
+    pub fn pattern_bytes(&mut self) -> Result<bald_script_name::Name> {
+        Ok(self.scan_token::<false>(pattern_char, "a name")?.into())
     }
     /// An expression-mode identifier (or the location counter, `.`).
     pub fn ident(&mut self) -> Result<String> {
@@ -830,6 +833,14 @@ impl<'a> Parser<'a> {
         })
     }
     fn token_bytes(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<&'a [u8]> {
+        self.scan_token::<true>(accept, what)
+    }
+    /// `COMMENTS`: an in-token `/*` opens a comment (GNU and LLD patterns: no).
+    fn scan_token<const COMMENTS: bool>(
+        &mut self,
+        accept: impl Fn(u8) -> bool,
+        what: &str,
+    ) -> Result<&'a [u8]> {
         if self.peek() == Some(b'"') {
             return self.quoted_bytes();
         }
@@ -837,7 +848,7 @@ impl<'a> Parser<'a> {
         let mut scan_classes = true;
         while self.pos < self.src.len()
             && accept(self.src[self.pos])
-            && !self.src[self.pos..].starts_with(b"/*")
+            && !(COMMENTS && self.src[self.pos..].starts_with(b"/*"))
         {
             if self.src[self.pos] == b'[' && scan_classes {
                 if let Some(len) = bald_symbol_pattern::character_class_len(&self.src[self.pos..]) {
