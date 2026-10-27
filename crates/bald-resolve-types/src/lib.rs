@@ -292,7 +292,13 @@ impl<'link> Global<'link> {
         match self.def {
             Definition::WeakUndef => true,
             Definition::Dynamic { weak: true, .. } => self.value.resolved_value() == 0,
-            _ => false,
+            Definition::Section(_)
+            | Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::DeferredUndef
+            | Definition::Dynamic { .. }
+            | Definition::DiscardedCommon { .. } => false,
         }
     }
 
@@ -531,7 +537,10 @@ impl<'link> Resolution<'link> {
                     return Some(index);
                 }
                 Definition::LinkerDefined => name = target,
-                _ => return None,
+                Definition::Section(_)
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef => return None,
             }
         }
         None
@@ -812,7 +821,11 @@ pub fn redirect_wrapped_definitions(
             let defined = match resolution.globals[wrapper.index()].def {
                 Definition::WeakUndef | Definition::DeferredUndef => false,
                 Definition::Dynamic { source, .. } => source != DynamicSource::UNRESOLVED,
-                _ => true,
+                Definition::Section(_)
+                | Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::DiscardedCommon { .. } => true,
             };
             (defined && real != wrapper).then_some((real, wrapper))
         })

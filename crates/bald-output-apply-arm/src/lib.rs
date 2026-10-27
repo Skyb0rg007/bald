@@ -221,7 +221,9 @@ pub fn apply<const BE: bool>(
             let fits = match pc {
                 PcField::ArmLdr => rem <= 0xfff,
                 PcField::ArmLdrs => rem <= 0xff,
-                _ => matches!(rtype, 57 | 59) || pc.read(new).unsigned_abs() == u64::from(rem),
+                PcField::ArmAlu | PcField::ThumbPc8 | PcField::ThumbAdr | PcField::ThumbLdr => {
+                    matches!(rtype, 57 | 59) || pc.read(new).unsigned_abs() == u64::from(rem)
+                }
             };
             if !fits {
                 return Err(err("is out of range"));

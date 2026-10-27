@@ -133,7 +133,7 @@ pub fn write(
             let mark = layout.mark_plt;
             write_x86_64_ibt(out, symbols, plt, got_plt, rela_plt, dynamic_addr, mark);
         }
-        _ => write_x86_64(
+        Arch::X86_64 => write_x86_64(
             out,
             symbols,
             plt,

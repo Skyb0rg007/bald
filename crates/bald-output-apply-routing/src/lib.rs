@@ -46,6 +46,7 @@ pub fn aarch64_call_plt(
 /// executable, when layout gave it one. Only call relocations route through
 /// it: an address reference must still read zero.
 #[cold]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn weak_call_plt(
     obj: &ObjectFile<'_>,
     resolution: &Resolution<'_>,

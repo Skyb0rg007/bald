@@ -218,11 +218,11 @@ pub fn addressed_outputs(script: &Sections) -> Vec<&[u8]> {
                             assignment.expr.section_address_refs(&mut names)
                         }
                         SecCommand::Data(data) => data.expr.section_address_refs(&mut names),
-                        _ => {}
+                        SecCommand::Input(_) | SecCommand::Fill(_) => {}
                     }
                 }
             }
-            _ => {}
+            Command::Discard(_) => {}
         }
     }
     names

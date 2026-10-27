@@ -289,10 +289,10 @@ pub fn write(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) -> i
     Ok(())
 }
 
-/// Write changed image pages followed by their signature, retaining the
-/// existing coalesced pwrite path outside Darwin. On Darwin `fresh` requires
-/// an empty inode and rewrites untouched bytes from `source` as well.
-#[cfg(unix)]
+/// Write changed image pages followed by their signature: positioned writes
+/// outside Darwin (`bald_output_patch_write::write_ranges`). On Darwin
+/// `fresh` requires an empty inode and rewrites untouched bytes from
+/// `source` as well.
 pub fn write_pages<'a>(
     file: &File,
     source: &File,
@@ -309,9 +309,9 @@ pub fn write_pages<'a>(
             "zero range exceeds signed body",
         ));
     }
-    let mut dirty = Vec::new();
     #[cfg(target_os = "macos")]
     {
+        let mut dirty = Vec::new();
         // Overlay pages can straddle the signature. Its complete final
         // bytes follow separately; truncate body pages at the code limit.
         let writes: Vec<_> = pages
@@ -340,77 +340,17 @@ pub fn write_pages<'a>(
         } else {
             write(file, source, &writes, signed + signature.len() as u64)?;
         }
+        Ok(dirty)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        use std::os::unix::fs::FileExt as _;
         let _ = (source, fresh, zeros);
-        let mut run = Vec::new();
-        let mut run_start = 0;
-        for (at, page) in pages {
-            dirty.push(at as usize..at as usize + page.len());
-            if run.is_empty() || run_start + run.len() as u64 != at || run.len() >= 8 << 20 {
-                if !run.is_empty() {
-                    file.write_all_at(&run, run_start)?;
-                }
-                run.clear();
-                run_start = at;
-            }
-            run.extend_from_slice(page);
-        }
-        if !run.is_empty() {
-            file.write_all_at(&run, run_start)?;
-        }
-        file.write_all_at(signature, signed)?;
-        dirty.push(signed as usize..signed as usize + signature.len());
-        file.set_len(signed + signature.len() as u64)?;
+        bald_output_patch_write::write_ranges(
+            file,
+            pages.chain(std::iter::once((signed, signature))),
+            Some(signed + signature.len() as u64),
+        )
     }
-    Ok(dirty)
-}
-
-/// Portable fallback for hosts without Unix positioned writes. The patch
-/// owns this output's cursor; restore it even when a write fails.
-pub fn write_pages_portable<'a>(
-    file: &File,
-    pages: impl Iterator<Item = (u64, &'a [u8])>,
-    signed: u64,
-    signature: &'a [u8],
-) -> io::Result<Vec<std::ops::Range<usize>>> {
-    use std::io::{Seek, SeekFrom, Write};
-    let mut cursor = file;
-    let original = cursor.stream_position()?;
-    let result = (|| {
-        let mut dirty = Vec::new();
-        for (at, bytes) in pages.chain(std::iter::once((signed, signature))) {
-            cursor.seek(SeekFrom::Start(at))?;
-            cursor.write_all(bytes)?;
-            dirty.push(at as usize..at as usize + bytes.len());
-        }
-        cursor.set_len(signed + signature.len() as u64)?;
-        Ok(dirty)
-    })();
-    let restored = cursor.seek(SeekFrom::Start(original));
-    match result {
-        Ok(dirty) => {
-            restored?;
-            Ok(dirty)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-#[cfg(not(unix))]
-pub fn write_pages<'a>(
-    file: &File,
-    source: &File,
-    pages: impl Iterator<Item = (u64, &'a [u8])>,
-    signed: u64,
-    signature: &'a [u8],
-    fresh: bool,
-    zeros: &[(u64, u64)],
-) -> io::Result<Vec<std::ops::Range<usize>>> {
-    let _ = (source, fresh, zeros);
-    write_pages_portable(file, pages, signed, signature)
 }
 
 /// Populate a fresh, empty inode sequentially when a dense signed patch would

@@ -761,6 +761,7 @@ pub fn requested(
 /// The errata a layout of `arch` keeps the binning for. 32-bit ARM's
 /// Cortex-A8 fix may depend on the merged attributes, known only once laid
 /// out, so it counts unless it is off.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn selected(arch: bald_elf_types::Arch, errata: Errata, cortex_a8: Option<bool>) -> Errata {
     use bald_elf_types::Arch;
     match arch {

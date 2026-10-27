@@ -79,7 +79,9 @@ fn main() {
                 .into_iter()
                 .map(|c| match c {
                     Command::Assign(a) => a,
-                    _ => unreachable!(),
+                    Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {
+                        unreachable!()
+                    }
                 })
                 .collect();
             implicit.sections = Some(std::mem::take(&mut script));

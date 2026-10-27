@@ -14,8 +14,9 @@ use bald_layout_script_state::{
     layout_regions, region_index,
 };
 use bald_layout_script_types::{LoadTracking, ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
+use bald_script_env::SectionRef;
 use bald_script_eval_reuse::eval_in_section;
-use bald_script_expr::{AssignId, Expr, SectionRef, eval::SymbolSection};
+use bald_script_expr::{AssignId, Expr, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
 use bald_script_symbol_types::offsets::{DotSections, capture, dot_in};
 use bald_script_symbol_types::snapshots::{Overlay, Region};
@@ -127,7 +128,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .enumerate()
             .filter_map(|(at, event)| match event {
                 Event::Section(index, _) => Some((at, *index)),
-                _ => None,
+                Event::Command(_) => None,
             })
             .peekable();
         for (at, &event) in events.iter().enumerate() {
@@ -246,7 +247,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                             SecCommand::Data(d) => {
                                 self.eval(&d.expr, dot)?;
                             }
-                            _ => unreachable!(),
+                            SecCommand::Input(_) | SecCommand::Fill(_) => unreachable!(),
                         }
                         Ok(())
                     },
@@ -287,9 +288,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
             Command::Output(output) => {
                 let (before, inputs) = (self.dot, self.inputs);
-                let assigns = output.body.iter().filter_map(|command| match command {
-                    SecCommand::Assign(a) if !a.is_dot() && !inputs.unused_provide(a) => Some(a),
-                    _ => None,
+                let assigns = output.body.iter().filter_map(|command| {
+                    command
+                        .assign()
+                        .filter(|a| !a.is_dot() && !inputs.unused_provide(a))
                 });
                 let region = declared_region(inputs.layout.sections, &self.regions, output)?;
                 let start = if output.overwrite_orphan && output.nonalloc {
@@ -696,10 +698,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let script = self.inputs.layout.sections;
         let output = command
             .and_then(|index| script.commands().get(index))
-            .and_then(|command| match command {
-                Command::Output(output) => Some(output),
-                _ => None,
-            });
+            .and_then(Command::output);
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
         if !is_tbss(&self.outsecs[section]) && address.checked_add(size).is_none() {
             return Err(bald_error::invalid_invocation(format!(
@@ -948,7 +947,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 bald_layout_script_segments::SegmentPolicy {
                     headerless: self.inputs.layout.headerless,
                     page: self.inputs.layout.page,
-                    separate_code: self.inputs.layout.separate_code,
+                    rules: self.inputs.layout.segments,
                     load_headers: self.inputs.layout.load_headers,
                     script: self.inputs.layout.sections,
                     regions: &self.regions,

@@ -130,7 +130,7 @@ impl<'link> DensePasses<'link> {
                     (renamed.unwrap_or(name), renamed.is_some())
                 }
                 LazySym::Common(name) => (*name, false),
-                _ => continue,
+                LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => continue,
             };
             let confirm = if renamed {
                 name_confirm(keys, name)

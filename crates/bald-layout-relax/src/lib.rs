@@ -415,7 +415,11 @@ fn movable_globals(layout: &RelaxLayout<'_, '_>) -> Vec<bool> {
         .map(|global| match global.def {
             Definition::Section(r) => !layout.files[r.file.index()].symbols[r.sym.index()].is_abs(),
             Definition::Common { .. } | Definition::Dynamic { .. } => true,
-            _ => false,
+            Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::DiscardedCommon { .. } => false,
         })
         .collect()
 }

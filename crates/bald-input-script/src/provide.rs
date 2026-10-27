@@ -25,7 +25,7 @@ fn assignments(sections: &Sections) -> impl Iterator<Item = &Assign> {
         top.into_iter()
             .chain(body.iter().filter_map(|command| match command {
                 SecCommand::Assign(assign) => Some(assign),
-                _ => None,
+                SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
             }))
     })
 }

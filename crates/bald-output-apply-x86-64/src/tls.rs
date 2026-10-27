@@ -131,7 +131,11 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
                     .wrapping_sub(dynamic_thread_pointer)) as u64,
             )
         },
-        _ => unreachable!(),
+        Kind::GotTpOffset
+        | Kind::GeneralDynamic
+        | Kind::LocalDynamic
+        | Kind::Descriptor
+        | Kind::DescriptorCall => unreachable!(),
     }
     Ok(())
 }

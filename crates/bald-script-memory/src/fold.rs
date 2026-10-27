@@ -1,7 +1,9 @@
 //! MEMORY field/symbol cursor phases, without changing ordinary evaluation.
 use anyhow::Result;
-use bald_script_expr::{Env, Expr};
+use bald_script_env::Env;
+use bald_script_expr::Expr;
 
+#[expect(clippy::wildcard_enum_match_arm)]
 pub(super) fn evaluate(expression: &Expr, env: &dyn Env, symbol: bool, cursor: u64) -> Result<u64> {
     let lld = env.lld();
     let dot = !lld || symbol;
@@ -21,6 +23,7 @@ pub(super) fn evaluate(expression: &Expr, env: &dyn Env, symbol: bool, cursor: u
         bald_script_expr::eval(expression, env).map_err(Into::into)
     }
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn fold(expression: &mut Expr, dot: bool, implicit_align: Option<u64>) {
     match expression {
         Expr::Dot if dot => *expression = Expr::Num(0),

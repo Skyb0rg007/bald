@@ -34,11 +34,11 @@ fn explicit_script_precedes_positional_commands_and_ids_remain_unique() {
                     match item {
                         SecCommand::Assign(assign) => assignments.push(assign.id),
                         SecCommand::Data(value) => data.push(value.id),
-                        _ => {}
+                        SecCommand::Input(_) | SecCommand::Fill(_) => {}
                     }
                 }
             }
-            _ => {}
+            Command::Discard(_) | Command::Assert(..) => {}
         }
     }
     assignments.sort();
@@ -108,7 +108,7 @@ fn merged_parser_seed_avoids_cold_lookahead_after_id_renumbering() {
         .iter()
         .filter_map(|command| match command {
             Command::Assign(assignment) => Some(assignment),
-            _ => None,
+            Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
         })
         .inspect(|_| visits.set(visits.get() + 1));
     let count = assignments.clone().count();

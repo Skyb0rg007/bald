@@ -6,6 +6,7 @@ use rustc_hash::FxHashMap;
 
 // Only value arithmetic is independent of document position. DEFINED, dot,
 // PROVIDE, section queries and reassignment histories keep their original order.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn independent(expr: &Expr) -> bool {
     match expr {
         Expr::Num(_) | Expr::Sym(_) => true,
@@ -27,9 +28,11 @@ fn assignment<'a>(sections: &'a Sections, event: &Event) -> Option<&'a Assign> {
     match event {
         Event::Command(index) => match &sections.commands()[*index] {
             Command::Assign(a) if !a.is_dot() && !a.provide => Some(a),
-            _ => None,
+            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {
+                None
+            }
         },
-        _ => None,
+        Event::Section(..) => None,
     }
 }
 
@@ -59,7 +62,7 @@ pub fn order(sections: &Sections, events: &mut [Event]) {
                     }
                 }
             }
-            _ => {}
+            Command::Discard(_) | Command::Assert(..) => {}
         }
     }
     let eligible = |event: &Event| {
@@ -180,7 +183,7 @@ mod tests {
                 super::order(&script, &mut events);
                 let first = match events[0] {
                     Event::Command(index) => index,
-                    _ => unreachable!(),
+                    Event::Section(..) => unreachable!(),
                 };
                 assert_eq!(
                     first,

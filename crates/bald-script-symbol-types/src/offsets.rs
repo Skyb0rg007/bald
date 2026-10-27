@@ -1,7 +1,8 @@
 //! Typed pre-placement offsets used by LLD partial script assignments.
 use bald_elf_types::{SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::OutputSection;
-use bald_script_expr::{SectionRef, eval::SymbolSection};
+use bald_script_env::SectionRef;
+use bald_script_expr::eval::SymbolSection;
 use rustc_hash::FxHashMap;
 
 type Values = FxHashMap<Vec<u8>, u64>;

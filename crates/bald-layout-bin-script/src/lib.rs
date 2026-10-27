@@ -187,7 +187,7 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
                     }
                 }
             }
-            _ => {}
+            Command::Assign(_) | Command::Assert(..) => {}
         }
     }
     if let Some(missing) = seen.iter().position(|present| !present) {
@@ -202,6 +202,7 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
 /// padding, data commands and symbol assignments between them. Ties inside
 /// one spec keep input order — or sort by name, alignment or constructor
 /// priority, as the spec asked.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn apply_script_order(
     sc: &bald_script_sections::Sections,
     outsecs: &mut OutSecs,
@@ -485,10 +486,7 @@ pub fn apply_script_order(
             None if relocatable && !os.body.iter().any(|command| matches!(command, SecCommand::Input(spec) if linker_made.iter().any(|(name, rank)| *rank == spec.rank && notes.contains(name)))) => continue,
             // Patterns may claim generated sections without ordinary inputs.
             None => {
-                let claims = os.body.iter().filter_map(|c| match c {
-                    SecCommand::Input(spec) => Some(spec.rank),
-                    _ => None,
-                });
+                let claims = os.body.iter().filter_map(|c| Some(c.input()?.rank));
                 let claimed: Vec<&(&[u8], u64)> = claims
                     .flat_map(|rank| linker_made.iter().filter(move |(_, r)| *r == rank))
                     .filter_map(|(name, _)| {
@@ -547,10 +545,7 @@ pub fn apply_script_order(
         let claimed: usize = os
             .body
             .iter()
-            .map(|c| match c {
-                SecCommand::Input(spec) => spec_range(spec.rank).len(),
-                _ => 1,
-            })
+            .map(|c| c.input().map_or(1, |spec| spec_range(spec.rank).len()))
             .sum();
         let mut items: Vec<ScriptItem> = Vec::with_capacity(claimed + 1);
         let mut order_groups = Vec::new();
@@ -735,6 +730,7 @@ pub fn power_of_two(n: u64) -> u64 {
 /// only among the positions they already occupy, so anything the script
 /// interleaved with them (a symbol assignment, a data command) stays where
 /// the script put it.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn order_link_order_items(
     files: &[FileRef],
     link_order_inputs: &[InputSectionId],
@@ -842,6 +838,7 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
 }
 /// Apply profile ranks only inside an unsorted input specification. Other
 /// commands and explicit SORT rules are barriers, as are fixed input sections.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn order_profile_inputs(
     files: &[FileRef],
     link_order_inputs: &[InputSectionId],
@@ -869,6 +866,7 @@ pub fn order_profile_inputs(
     order_link_order_items(files, link_order_inputs, plans)
 }
 #[cold]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn apply_backend_inputs(
     plan: &ScriptSecPlan,
     linker_made: &[bald_layout_script_types::LinkerMade],

@@ -78,7 +78,13 @@ pub fn folded_target(
             bald_resolve_types::Definition::Section(r) => layout.files[r.file.index()]
                 .sym_real_section(r.sym.index())
                 .map(|s| bald_input_types::InputSectionId::new(r.file, s)),
-            _ => None,
+            bald_resolve_types::Definition::Common { .. }
+            | bald_resolve_types::Definition::LinkerDefined
+            | bald_resolve_types::Definition::Absolute { .. }
+            | bald_resolve_types::Definition::WeakUndef
+            | bald_resolve_types::Definition::DeferredUndef
+            | bald_resolve_types::Definition::Dynamic { .. }
+            | bald_resolve_types::Definition::DiscardedCommon { .. } => None,
         }
     };
     section.is_some_and(|section| layout.icf_folded.contains(&section))

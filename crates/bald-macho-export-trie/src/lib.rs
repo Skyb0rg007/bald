@@ -29,7 +29,8 @@ fn read_uleb(blob: &[u8], pos: &mut usize) -> Result<u64> {
     }
     bald_binary_read::leb128::read_uleb128(blob, pos).map_err(|error| match error {
         bald_binary_read::leb128::Leb128Error::Truncated => anyhow::anyhow!("truncated ULEB"),
-        _ => anyhow::anyhow!("overflowing ULEB"),
+        bald_binary_read::leb128::Leb128Error::Overflow
+        | bald_binary_read::leb128::Leb128Error::TooLong => anyhow::anyhow!("overflowing ULEB"),
     })
 }
 

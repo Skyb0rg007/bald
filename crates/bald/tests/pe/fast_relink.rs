@@ -3916,3 +3916,60 @@ fn edits_to_unselected_native_thin_members_keep_the_fast_path() {
     assert_eq!(before, read(&t, "app.exe"));
     assert!(null(&link_nopdb(&t, &inputs)));
 }
+
+/// A crash after a patch wrote everything but the final output identity
+/// (`BALD_INTERNAL_TEST_COMMIT_CRASH`) must leave a cache no relink trusts,
+/// for the in-place patch and the re-placing one, and on whole-second
+/// timestamps too: the next link is full.
+#[cfg(unix)]
+#[test]
+fn a_crash_before_the_commit_marker_forces_a_full_link() {
+    use std::os::unix::process::ExitStatusExt as _;
+    if !tools() {
+        return;
+    }
+    let mount = CoarseMount::new();
+    for (coarse, replace) in [(false, false), (false, true), (true, false), (true, true)] {
+        let t = match (&mount, coarse) {
+            (_, false) => P {
+                dir: tempfile::tempdir().unwrap(),
+            },
+            (Some(mount), true) => P {
+                dir: tempfile::tempdir_in(mount.path()).unwrap(),
+            },
+            (None, true) => continue,
+        };
+        let context = format!("coarse: {coarse}, re-placing: {replace}");
+        let relink = |object: &Path| {
+            if replace {
+                link_replacing(&t, object, &[])
+            } else {
+                link(&t, object, &[])
+            }
+        };
+        let o = t.cc("entry.c", "int entry(void){return 42;}");
+        if coarse {
+            CoarseMount::start_of_second();
+        }
+        assert_full(&relink(&o), &context);
+        t.cc("entry.c", "int entry(void){return 43;}");
+        let mut crashed = incremental(&t, "app");
+        crashed
+            .arg("--stats")
+            .arg(&o)
+            .env_remove("BALD_CACHE")
+            .env("BALD_INTERNAL_TEST_COMMIT_CRASH", "1");
+        if !replace {
+            crashed.env("BALD_INTERNAL_TEST_PE_REPLACE", "0");
+        }
+        let crashed = crashed.output().unwrap();
+        assert_eq!(
+            crashed.status.signal(),
+            Some(libc::SIGABRT),
+            "{context}: the patch did not reach its commit: {}",
+            stderr(&crashed)
+        );
+        assert_full(&relink(&o), &context);
+        assert!(null(&relink(&o)), "{context}");
+    }
+}

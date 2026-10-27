@@ -1,6 +1,7 @@
 use bald_layout_script_state::{EmptySections, LayoutEnv, ObjSym, ScriptSymbols};
 use bald_script_decls::MemoryRegion;
-use bald_script_expr::{Env, Expr};
+use bald_script_env::Env;
+use bald_script_expr::Expr;
 use bald_script_sections::Sections;
 use bald_script_symbol_types::snapshots::Region;
 use rustc_hash::FxHashMap;

@@ -41,7 +41,9 @@ impl ScanOrder {
                 } => name
                     .get(..file.archive_name_len() as usize)
                     .filter(|archive| !archive.is_empty()),
-                _ => None,
+                ExtractionView::Object(_)
+                | ExtractionView::Summary { .. }
+                | ExtractionView::Dso(_) => None,
             };
             let archive = archive.map(|archive| (archive, rank[index]));
             match (archive, previous) {

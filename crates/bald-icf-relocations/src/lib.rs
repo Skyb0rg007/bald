@@ -38,6 +38,7 @@ use bald_elf_types::{
 /// Relocations whose value is the symbol's size rather than its address.
 /// SPARC resolves these statically, unlike x86's loader-bound SIZE sites.
 #[inline(always)]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn size_value(arch: Arch, kind: u32) -> bool {
     match arch {
         Arch::X86_64 => matches!(

@@ -387,7 +387,12 @@ pub fn write_symbol_counts(
                     *slot += 1;
                 }
             }
-            _ => {}
+            Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::DiscardedCommon { .. } => {}
         }
     }
     let mut out = std::io::BufWriter::new(

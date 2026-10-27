@@ -263,7 +263,10 @@ impl Acc {
                 {
                     Some(existing)
                 }
-                _ => None,
+                Command::Assign(_)
+                | Command::Output(_)
+                | Command::Discard(_)
+                | Command::Assert(..) => None,
             });
             if let Some(existing) = replaced {
                 output.overwrite_orphan = existing.overwrite_orphan;
@@ -291,7 +294,9 @@ impl Acc {
                 seen.push(output.name.clone());
                 !again
             }
-            _ => true,
+            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {
+                true
+            }
         });
         if self.commands.len() != before {
             self.renumber_specs(spec_flags);
@@ -316,7 +321,7 @@ impl Acc {
                     }
                 }
                 Command::Discard(specs) => specs.iter_mut().for_each(&mut renumber),
-                _ => {}
+                Command::Assign(_) | Command::Assert(..) => {}
             }
         }
     }

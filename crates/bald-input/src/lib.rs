@@ -187,7 +187,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 .iter()
                 .filter_map(|input| match &input.kind {
                     InputKind::File(path) => Some(PathBuf::from(&**path)),
-                    _ => None,
+                    InputKind::NativeFile(_)
+                    | InputKind::ScriptFile(_)
+                    | InputKind::Lib(_)
+                    | InputKind::Framework(_) => None,
                 })
                 .collect(),
         )

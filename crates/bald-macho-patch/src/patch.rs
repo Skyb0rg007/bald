@@ -6,6 +6,7 @@ use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
 use bald_macho_patch_snapshot::path_beside;
 use bald_output_io::OutputTransaction;
+#[cfg(target_os = "macos")]
 use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
@@ -157,10 +158,14 @@ fn commit_prepared(
         written.map_err(|error| format!("cannot write the signed patch: {error}"))?;
     }
     #[cfg(not(target_os = "macos"))]
-    for (at, bytes) in &writes {
-        file.write_all_at(bytes, *at as u64)
-            .map_err(|_| String::from("the output cannot be written"))?;
-    }
+    bald_output_patch_write::write_ranges(
+        file,
+        writes
+            .iter()
+            .map(|(at, bytes)| (*at as u64, bytes.as_ref())),
+        None,
+    )
+    .map_err(|_| String::from("the output cannot be written"))?;
     // Borrowed pages were signed before the output writer read them again.
     // Do not publish if their input identity moved during that interval.
     if writes

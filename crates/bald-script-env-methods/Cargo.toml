@@ -13,6 +13,7 @@ probe = []
 
 [dependencies]
 bald-script-expr = { path = "../bald-script-expr" }
+bald-script-env = { path = "../bald-script-env" }
 bald-script-relro-types = { path = "../bald-script-relro-types" }
 serde_json = "1"
 

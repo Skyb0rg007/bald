@@ -96,7 +96,7 @@ fn lld_mingw_appcontainer_sets_the_image_characteristic() {
         } else {
             let link = t.path(&format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
             bald_test_support_base::fs::make_file_link(
-                &bald_test_support_base::bald_executable(),
+                bald_test_support_base::bald_executable(),
                 &link,
             )
             .unwrap();

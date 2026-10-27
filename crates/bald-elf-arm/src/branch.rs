@@ -253,7 +253,7 @@ fn thumb_thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -
             }
             code.extend_from_slice(&data(target));
         }
-        _ => {
+        ThunkStyle::Interworking | ThunkStyle::PreV7 | ThunkStyle::ThumbV6m { .. } => {
             // push {r0}; ldr r0, 1f; mov ip, r0; pop {r0}; add pc, ip; nop;
             // 1: .word S - (P + 12)
             for half in [0xb401u16, 0x4802, 0x4684, 0xbc01, 0x44e7, 0x46c0] {

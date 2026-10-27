@@ -282,7 +282,7 @@ fn positional_providers_bind_final_ids_across_interleaved_layouts() {
                     }
                 }
             }
-            _ => {}
+            Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {}
         }
     }
     let recorded = &args

@@ -6,7 +6,8 @@ use anyhow::Result;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::ScriptSymbols;
 use bald_resolve_types::{CrossRefOwners, CrossRefTarget, Definition, Resolution, SCRIPT_ABSOLUTE};
-use bald_script_expr::{Env, SectionRef, SymbolOrigin, eval::SymbolSection};
+use bald_script_env::{BaseEnv, SectionRef, SymbolOrigin};
+use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::{Command, Sections};
 use bald_script_symbol_types::snapshots::Region;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -149,7 +150,7 @@ impl OutputIndex<'_> {
     }
 }
 
-impl Env for Phase<'_, '_, '_> {
+impl BaseEnv for Phase<'_, '_, '_> {
     fn lld(&self) -> bool {
         true
     }
@@ -327,7 +328,7 @@ impl Source<'_, '_> {
                 )
             }
             Definition::Dynamic { .. } | Definition::DiscardedCommon { .. } => (0, None),
-            _ => return None,
+            Definition::WeakUndef | Definition::DeferredUndef => return None,
         })
     }
 }

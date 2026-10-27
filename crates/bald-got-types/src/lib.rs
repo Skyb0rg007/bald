@@ -171,14 +171,26 @@ impl GotTable {
         match entry {
             GotEntry::Addr(target) => Some((target, 0)),
             GotEntry::AddrAt(..) => self.addends.as_ref()?.targets.get(&entry).copied(),
-            _ => None,
+            GotEntry::TpOff(_)
+            | GotEntry::NegTpOff(_)
+            | GotEntry::TlsIndex(_)
+            | GotEntry::TlsLdIndex
+            | GotEntry::TlsDesc(_)
+            | GotEntry::DtpOff(_)
+            | GotEntry::DtpOffAt(..) => None,
         }
     }
     pub fn dtpoff_entry(&self, entry: GotEntry) -> Option<(GotTarget, i64)> {
         match entry {
             GotEntry::DtpOff(target) => Some((target, 0)),
             GotEntry::DtpOffAt(..) => self.addends.as_ref()?.targets.get(&entry).copied(),
-            _ => None,
+            GotEntry::Addr(_)
+            | GotEntry::AddrAt(..)
+            | GotEntry::TpOff(_)
+            | GotEntry::NegTpOff(_)
+            | GotEntry::TlsIndex(_)
+            | GotEntry::TlsLdIndex
+            | GotEntry::TlsDesc(_) => None,
         }
     }
     pub fn dtpoff_offset(&self, target: GotTarget, addend: i64) -> anyhow::Result<u64> {

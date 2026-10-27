@@ -8,8 +8,9 @@ use bald_layout_script_types::{
     LinkerMade, MemoryRegionUsage, ReplayOut, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
 };
 use bald_resolve_types::{Definition, Resolution};
+use bald_script_env::{BaseEnv, SectionRef};
+use bald_script_expr::AssignId;
 use bald_script_expr::eval::SymbolSection;
-use bald_script_expr::{AssignId, Env, SectionRef};
 use bald_script_sections::Sections;
 use bald_script_symbol_types::snapshots::{Region, SectionSnapshot};
 use rustc_hash::FxHashMap;
@@ -267,7 +268,7 @@ impl LayoutEnv<'_> {
             .map(|(o, _)| o)
     }
 }
-impl Env for LayoutEnv<'_> {
+impl BaseEnv for LayoutEnv<'_> {
     fn lld(&self) -> bool {
         self.sc.lld
     }
@@ -281,9 +282,9 @@ impl Env for LayoutEnv<'_> {
     fn dot(&self) -> u64 {
         self.dot
     }
-    fn dot_section(&self) -> Option<bald_script_expr::SectionRef> {
+    fn dot_section(&self) -> Option<bald_script_env::SectionRef> {
         self.dot_section
-            .map(|i| bald_script_expr::SectionRef::Output(i as u32))
+            .map(|i| bald_script_env::SectionRef::Output(i as u32))
     }
     fn segment_start(&self, name: &str) -> Option<u64> {
         self.sc.overrides().segment(name)
@@ -326,7 +327,6 @@ impl Env for LayoutEnv<'_> {
                 .and_then(|symbol| symbol.value(self.outsecs))
         })
     }
-
     fn defined(&self, name: &[u8]) -> bool {
         self.body.contains_key(name)
             || self.syms.contains_key(name)
@@ -336,13 +336,14 @@ impl Env for LayoutEnv<'_> {
         self.symbol_provenance(name).0
     }
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
-        self.symbol_provenance(name).1 != bald_script_expr::SymbolOrigin::Ordinary
+        self.symbol_provenance(name).1 != bald_script_env::SymbolOrigin::Ordinary
     }
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn symbol_provenance(
         &self,
         name: &[u8],
-    ) -> (Option<SectionRef>, bald_script_expr::SymbolOrigin) {
-        use bald_script_expr::SymbolOrigin;
+    ) -> (Option<SectionRef>, bald_script_env::SymbolOrigin) {
+        use bald_script_env::SymbolOrigin;
         let relative = |section: &SymbolSection| match section {
             SymbolSection::Section(name) => (Some(name.clone()), SymbolOrigin::Ordinary),
             SymbolSection::BodyDot(name) => (Some(name.clone()), SymbolOrigin::Dot),
@@ -388,25 +389,25 @@ impl Env for LayoutEnv<'_> {
     fn relro_enabled(&self) -> bool {
         !self.sc.norelro
     }
-    fn section_identity(&self, name: &[u8]) -> bald_script_expr::SectionRef {
+    fn section_identity(&self, name: &[u8]) -> bald_script_env::SectionRef {
         self.outsecs
             .iter()
             .position(|output| output.script_name_primary && output.name.as_ref() == name)
             .map_or_else(
                 || name.into(),
-                |index| bald_script_expr::SectionRef::Output(index as u32),
+                |index| bald_script_env::SectionRef::Output(index as u32),
             )
     }
-    fn section_ref(&self, section: &bald_script_expr::SectionRef) -> Option<(u64, u64)> {
+    fn section_ref(&self, section: &bald_script_env::SectionRef) -> Option<(u64, u64)> {
         match section {
-            bald_script_expr::SectionRef::Undefined => Some((0, 0)),
-            bald_script_expr::SectionRef::Name(name) => self
+            bald_script_env::SectionRef::Undefined => Some((0, 0)),
+            bald_script_env::SectionRef::Name(name) => self
                 .empty
                 .listed
                 .get(name.as_bytes())
                 .map(|&(address, _)| (address, 0))
                 .or_else(|| self.section(name)),
-            bald_script_expr::SectionRef::Output(index) => {
+            bald_script_env::SectionRef::Output(index) => {
                 self.outsecs.get(*index as usize).map(|output| {
                     if output.size != 0 {
                         return (output.addr, output.size);
@@ -532,8 +533,8 @@ pub struct ScriptLayoutInputs<'a> {
     pub provided_symbols: &'a rustc_hash::FxHashSet<bald_script_expr::AssignId>,
     pub base: u64,
     pub page: u64,
-    /// Code gets LOAD segments of its own (`-z separate-code`).
-    pub separate_code: bool,
+    /// Where LOAD segments end: `-z separate-code`, and lld's permission rule.
+    pub segments: bald_layout_placement::SegmentRules,
     /// Raw output does not allocate NOLOAD storage, including MEMORY cursors.
     pub headerless: bool,
     /// Interpreter/PT_PHDR or SIZEOF_HEADERS requests loaded headers when they fit.
@@ -733,6 +734,7 @@ pub fn validate(
     }
     Ok(())
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn object_symbols(
     sc: Option<&Sections>,
     resolution: &Resolution,
@@ -862,14 +864,14 @@ impl PassInputs<'_> {
             SymbolSection::Section(reference)
             | SymbolSection::BodyDot(reference)
             | SymbolSection::DotIn(reference) => reference,
-            _ => return None,
+            SymbolSection::Absolute | SymbolSection::Dot => return None,
         };
         let index = match reference {
-            bald_script_expr::SectionRef::Output(index) => Some(*index as usize),
-            bald_script_expr::SectionRef::Name(name) => outsecs.iter().position(|output| {
+            bald_script_env::SectionRef::Output(index) => Some(*index as usize),
+            bald_script_env::SectionRef::Name(name) => outsecs.iter().position(|output| {
                 output.script_name_primary && output.name.as_ref() == name.as_bytes()
             }),
-            bald_script_expr::SectionRef::Undefined => None,
+            bald_script_env::SectionRef::Undefined => None,
         };
         index.filter(|&index| self.stripped_empty_section(index, &outsecs[index]))
     }

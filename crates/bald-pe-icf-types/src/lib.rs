@@ -8,6 +8,7 @@ pub enum Target<'a> {
 }
 
 impl Target<'_> {
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn refined(self, classes: &[u32]) -> Self {
         match self {
             Self::Candidate(node, value) => Self::Candidate(classes[node as usize], value),

@@ -315,7 +315,9 @@ fn compact_layout_prepopulate_mib(
                 let path = match &input.kind {
                     InputKind::File(path) => std::path::Path::new(path.as_ref()),
                     InputKind::ScriptFile(file) => &file.path,
-                    _ => return bytes,
+                    InputKind::NativeFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => {
+                        return bytes;
+                    }
                 };
                 if !path.extension().is_some_and(|extension| extension == "a") {
                     return bytes;

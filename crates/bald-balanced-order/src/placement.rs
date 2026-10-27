@@ -42,6 +42,7 @@ pub(super) fn movable(file: &FileRef<'_>, section: usize, output: &OutputSection
     clippy::too_many_arguments,
     reason = "placement keeps phase state and independent policies explicit"
 )]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn place(
     wanted: &mut [InputSectionId],
     files: &[FileRef],

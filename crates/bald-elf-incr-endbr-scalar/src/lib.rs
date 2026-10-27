@@ -184,7 +184,7 @@ pub fn prepare(
             let len = match section.mode {
                 PatchMode::Resize { slot, .. } => slot,
                 PatchMode::FieldWrites { .. } => 0,
-                _ => section.size,
+                PatchMode::Window { .. } | PatchMode::Gaps { .. } => section.size,
             };
             start < end && start.checked_add(len).is_none_or(|end| offset < end)
         })

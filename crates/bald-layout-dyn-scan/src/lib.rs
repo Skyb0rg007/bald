@@ -294,7 +294,13 @@ pub fn scan_prepare(
                                     files[r.file.index()].symbols[r.sym.index()].sym_type()
                                         == STT_OBJECT
                                 }
-                                _ => false,
+                                Definition::Common { .. }
+                                | Definition::LinkerDefined
+                                | Definition::Absolute { .. }
+                                | Definition::WeakUndef
+                                | Definition::DeferredUndef
+                                | Definition::Dynamic { .. }
+                                | Definition::DiscardedCommon { .. } => false,
                             }
                         },
                     )
@@ -346,7 +352,10 @@ pub fn scan_prepare(
                 // Other linker-defined symbols (_GLOBAL_OFFSET_TABLE_,
                 // __ehdr_start, …) are module-internal; real linkers keep
                 // them out of a shared library's exported dynsym.
-                _ => false,
+                Definition::LinkerDefined
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. } => false,
             }
         };
         if version_script.is_none() {
@@ -439,7 +448,13 @@ pub fn scan_prepare(
             let g = &resolution.globals[global.index()];
             let file = match g.def {
                 Definition::Section(r) => files[r.file.index()].name,
-                _ => "<internal>",
+                Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => "<internal>",
             };
             return Err(bald_error::message(
                 bald_error::ErrorKind::MalformedInput,
@@ -523,7 +538,9 @@ pub fn scan_prepare(
                             || bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name))
                 }
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
-                _ => false,
+                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. } => {
+                    false
+                }
             };
             if !exported_vis {
                 return;

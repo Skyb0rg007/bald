@@ -111,6 +111,7 @@ pub struct NativeSymbols<'a> {
 }
 
 /// LLD's native temporary-file names for regular LTO tasks and ThinLTO modules.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn temporary_path(output: &Path, module: &Path, task: u32, extension: &str) -> PathBuf {
     let mut name = if module == Path::new("ld-temp.o") || module.as_os_str().is_empty() {
         let mut name = output.as_os_str().to_os_string();

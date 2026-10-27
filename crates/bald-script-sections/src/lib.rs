@@ -148,7 +148,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
                     }
                 }
             }
-            _ => {}
+            Command::Assign(_) | Command::Assert(..) => {}
         }
     }
     idx.finish();
@@ -233,6 +233,7 @@ impl OutputSection {
     /// `.name ALIGN(n) :` only rounds `.` up, so it is an alignment
     /// rather than a placement, and a layout that does not own addresses can
     /// still honor it.
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn addr_align(&self) -> Option<&Expr> {
         match self.addr.as_ref()? {
             Expr::Align(None, a) => Some(a),
@@ -283,7 +284,10 @@ impl Sections {
             .iter()
             .map(|command| match command {
                 Command::Assign(a) if !a.is_dot() => Some(a),
-                _ => None,
+                Command::Assign(_)
+                | Command::Output(_)
+                | Command::Discard(_)
+                | Command::Assert(..) => None,
             })
             .collect()
     }
@@ -310,20 +314,37 @@ impl Sections {
             .collect()
     }
 }
+impl SecCommand {
+    pub fn input(&self) -> Option<&InputSpec> {
+        match self {
+            SecCommand::Input(spec) => Some(spec),
+            SecCommand::Assign(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
+        }
+    }
+    pub fn assign(&self) -> Option<&Assign> {
+        match self {
+            SecCommand::Assign(assign) => Some(assign),
+            SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
+        }
+    }
+}
 impl Command {
+    pub fn output(&self) -> Option<&OutputSection> {
+        match self {
+            Command::Output(output) => Some(output),
+            Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
+        }
+    }
     /// The input descriptions of a `/DISCARD/` or output section, in order.
     pub fn input_specs(&self) -> impl Iterator<Item = &InputSpec> {
         let (specs, body): (&[InputSpec], &[SecCommand]) = match self {
             Command::Discard(specs) => (specs, &[]),
             Command::Output(output) => (&[], &output.body),
-            _ => (&[], &[]),
+            Command::Assign(_) | Command::Assert(..) => (&[], &[]),
         };
         specs
             .iter()
-            .chain(body.iter().filter_map(|item| match item {
-                SecCommand::Input(spec) => Some(spec),
-                _ => None,
-            }))
+            .chain(body.iter().filter_map(SecCommand::input))
     }
 }
 /// The filter for one command: what its input specs can match.
@@ -417,12 +438,7 @@ impl Sections {
         let commands = &self.commands;
         self.bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
         (self.index, self.file_sensitive) = spec_index(commands);
-        let outputs = || {
-            commands.iter().filter_map(|c| match c {
-                Command::Output(os) => Some(os),
-                _ => None,
-            })
-        };
+        let outputs = || commands.iter().filter_map(Command::output);
         self.constrained = outputs().any(|os| os.only_if_write.is_some());
         self.has_deferred_types = outputs().any(|os| os.type_expression.is_some());
         self.has_output_addresses = outputs().any(|os| {
@@ -509,6 +525,7 @@ impl Sections {
     /// (replacing) script claims it for another output section or for
     /// `/DISCARD/`, as ld's patterns claim the sections of its internal input.
     /// None when nothing claims it, or a description of its own name does.
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn claim_linker_made(&self, name: &[u8]) -> Option<Place<'_>> {
         if !self.inserts.is_empty() {
             return None;
@@ -586,11 +603,8 @@ impl Sections {
     fn spec_at(&self, at: SpecAt) -> Option<(&InputSpec, Option<&OutputSection>)> {
         match &self.commands[at.cmd_index] {
             Command::Discard(specs) => Some((&specs[at.item_index], None)),
-            Command::Output(os) => match &os.body[at.item_index] {
-                SecCommand::Input(spec) => Some((spec, Some(os))),
-                _ => None,
-            },
-            _ => None,
+            Command::Output(os) => Some((os.body[at.item_index].input()?, Some(os))),
+            Command::Assign(_) | Command::Assert(..) => None,
         }
     }
     /// The `ONLY_IF_RO`/`ONLY_IF_RW` descriptions an input section meets,
@@ -721,10 +735,16 @@ impl Sections {
                         SecCommand::Input(spec) if owns(spec) && spec.matches_flags(0) => {
                             Some((output, spec))
                         }
-                        _ => None,
+                        SecCommand::Assign(_)
+                        | SecCommand::Input(_)
+                        | SecCommand::Data(_)
+                        | SecCommand::Fill(_) => None,
                     })
                 }
-                _ => None,
+                Command::Assign(_)
+                | Command::Output(_)
+                | Command::Discard(_)
+                | Command::Assert(..) => None,
             };
             if let Some((output, spec)) = spec {
                 return Some(Place::Into {
@@ -739,10 +759,7 @@ impl Sections {
     }
 
     pub fn names(&self) -> impl Iterator<Item = &[u8]> {
-        self.commands.iter().filter_map(|c| match c {
-            Command::Output(os) => Some(os.name.as_bytes()),
-            _ => None,
-        })
+        (self.commands.iter()).filter_map(|c| Some(c.output()?.name.as_bytes()))
     }
 
     pub fn has_dropped(&self) -> bool {
@@ -758,12 +775,10 @@ impl Sections {
                 let (top, body): (Option<&Assign>, &[SecCommand]) = match cmd {
                     Command::Assign(a) => (Some(a), &[]),
                     Command::Output(os) => (None, &os.body),
-                    _ => (None, &[]),
+                    Command::Discard(_) | Command::Assert(..) => (None, &[]),
                 };
-                top.into_iter().chain(body.iter().filter_map(|c| match c {
-                    SecCommand::Assign(a) => Some(a),
-                    _ => None,
-                }))
+                top.into_iter()
+                    .chain(body.iter().filter_map(SecCommand::assign))
             })
             .filter(|a| !a.is_dot())
     }
@@ -803,7 +818,7 @@ impl Sections {
             Command::Assert(e, _) => e.marks_relro_end(),
             Command::Output(os) => os.body.iter().any(|c| match c {
                 SecCommand::Assign(a) => a.expr.marks_relro_end(),
-                _ => false,
+                SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => false,
             }),
             Command::Discard(_) => false,
         })
@@ -850,7 +865,7 @@ impl Sections {
                         match c {
                             SecCommand::Assign(a) => f(&a.expr, &mut out),
                             SecCommand::Data(d) => f(&d.expr, &mut out),
-                            _ => {}
+                            SecCommand::Input(_) | SecCommand::Fill(_) => {}
                         }
                     }
                 }
@@ -973,12 +988,8 @@ impl Sections {
         self.commands
             .iter()
             .enumerate()
-            .find_map(|(ci, c)| match c {
-                Command::Output(os) if os.name.as_bytes() == name && !self.dropped(ci) => {
-                    Some(os.as_ref())
-                }
-                _ => None,
-            })
+            .filter_map(|(ci, c)| c.output().filter(|_| !self.dropped(ci)))
+            .find(|os| os.name.as_bytes() == name)
     }
 
     /// Does any spec in the script use KEEP? (Lets gc skip the whole check.)

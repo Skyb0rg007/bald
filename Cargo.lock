@@ -1060,6 +1060,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-types",
  "bald-resolve-types",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-operators",
  "bald-script-rejected",
@@ -1225,6 +1226,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-types",
  "bald-resolve-types",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-memory",
  "bald-script-parse",
@@ -3364,6 +3366,7 @@ dependencies = [
  "bald-rayon",
  "bald-relink-reuse",
  "bald-resolve-types",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-sections",
  "bald-version-script",
@@ -3554,6 +3557,7 @@ dependencies = [
  "bald-layout-types",
  "bald-parallel-write",
  "bald-resolve-types",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-rejected",
  "bald-script-sections",
@@ -3619,6 +3623,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-riscv-isa-implications",
 ]
 
 [[package]]
@@ -3990,6 +3995,7 @@ name = "bald-layout-control"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-elf-types",
 ]
 
 [[package]]
@@ -4487,6 +4493,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-early",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-parse",
  "bald-script-sections",
@@ -4613,6 +4620,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-decls",
+ "bald-script-env",
  "bald-script-env-methods",
  "bald-script-expr",
  "bald-script-memory",
@@ -4675,9 +4683,11 @@ name = "bald-layout-script-phdr-expr"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-script-env",
  "bald-script-env-methods",
  "bald-script-expr",
  "bald-script-parse",
+ "bald-script-relro-types",
  "bald-script-sections",
 ]
 
@@ -4780,6 +4790,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-decls",
  "bald-script-early",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-memory",
  "bald-script-relro-types",
@@ -4828,6 +4839,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-early",
+ "bald-script-env",
  "bald-script-eval-reuse",
  "bald-script-expr",
  "bald-script-parse",
@@ -6644,6 +6656,7 @@ dependencies = [
  "bald-macho-types",
  "bald-output-clone",
  "bald-output-io",
+ "bald-output-patch-write",
  "bald-output-retain",
  "rustc-hash",
  "tempfile",
@@ -7657,6 +7670,7 @@ dependencies = [
 name = "bald-output-clone"
 version = "1.0.0"
 dependencies = [
+ "bald-output-patch-write",
  "bald-output-stage",
  "bald-rayon",
  "libc",
@@ -8132,13 +8146,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-output-patch-mapped"
-version = "1.0.0"
-dependencies = [
- "memmap2",
-]
-
-[[package]]
 name = "bald-output-patch-validate"
 version = "1.0.0"
 dependencies = [
@@ -8154,6 +8161,15 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-test-support-base",
+]
+
+[[package]]
+name = "bald-output-patch-write"
+version = "1.0.0"
+dependencies = [
+ "libc",
+ "memmap2",
+ "tempfile",
 ]
 
 [[package]]
@@ -8361,6 +8377,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-output-patch",
  "bald-resolve-types",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-rejected",
 ]
@@ -9074,7 +9091,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-name",
  "bald-output-io",
- "bald-output-patch-mapped",
+ "bald-output-patch-write",
  "bald-output-retain",
  "bald-pdb-uses",
  "bald-pe-driver-types",
@@ -11845,6 +11862,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-riscv-isa-implications"
+version = "1.0.0"
+
+[[package]]
 name = "bald-run-wrapper"
 version = "1.0.0"
 dependencies = [
@@ -11866,6 +11887,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-input-origin",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-parse",
  "bald-script-parse-expr",
@@ -11919,6 +11941,7 @@ dependencies = [
 name = "bald-script-dot"
 version = "1.0.0"
 dependencies = [
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-operators",
 ]
@@ -11928,15 +11951,26 @@ name = "bald-script-early"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-operators",
  "bald-script-sections",
 ]
 
 [[package]]
+name = "bald-script-env"
+version = "1.0.0"
+dependencies = [
+ "bald-script-name",
+ "bald-script-relro-types",
+ "serde",
+]
+
+[[package]]
 name = "bald-script-env-methods"
 version = "1.0.0"
 dependencies = [
+ "bald-script-env",
  "bald-script-env-methods",
  "bald-script-expr",
  "bald-script-relro-types",
@@ -11949,6 +11983,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-relink-reuse",
+ "bald-script-env",
  "bald-script-env-methods",
  "bald-script-expr",
  "bald-script-name",
@@ -11964,6 +11999,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-id",
+ "bald-script-env",
  "bald-script-name",
  "bald-script-operators",
  "bald-script-relro-types",
@@ -11987,6 +12023,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-script-decls",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-name",
  "bald-script-operators",
@@ -12016,6 +12053,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-script-decls",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-operators",
  "bald-script-sections",
@@ -12258,6 +12296,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-resolve-types",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-name",
  "bald-script-operators",
@@ -13245,6 +13284,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-name",
  "bald-output-io",
+ "bald-output-patch-write",
  "bald-output-stage",
  "bald-relink-reason",
  "bald-wasm-binary",

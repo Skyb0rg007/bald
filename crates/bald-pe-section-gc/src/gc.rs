@@ -36,7 +36,7 @@ impl Definition {
     fn section(self) -> Option<InputSectionRef> {
         match self {
             Self::Section(input, _) => Some(input),
-            _ => None,
+            Self::Absolute(_) | Self::Common | Self::Alternatives(_) => None,
         }
     }
 }
@@ -74,7 +74,9 @@ impl<'a> Definitions<'a> {
     fn candidates<'s>(&'s self, definition: &'s Definition) -> &'s [Definition] {
         match definition {
             Definition::Alternatives(index) => &self.alternatives[*index],
-            _ => std::slice::from_ref(definition),
+            Definition::Section(..) | Definition::Absolute(_) | Definition::Common => {
+                std::slice::from_ref(definition)
+            }
         }
     }
 
@@ -96,7 +98,9 @@ impl<'a> Definitions<'a> {
         names.filter_map(|definition| {
             let candidates = match &definition {
                 Definition::Alternatives(index) => alternatives[*index].as_slice(),
-                _ => std::slice::from_ref(&definition),
+                Definition::Section(..) | Definition::Absolute(_) | Definition::Common => {
+                    std::slice::from_ref(&definition)
+                }
             };
             Self::first_live(candidates, kept).map(&map)
         })
@@ -115,7 +119,7 @@ impl<'a> Definitions<'a> {
                 Definition::Section(input, _) => {
                     kept[input.object().index()][input.section().index()]
                 }
-                _ => false,
+                Definition::Absolute(_) | Definition::Common | Definition::Alternatives(_) => false,
             })
             .or_else(|| {
                 candidates

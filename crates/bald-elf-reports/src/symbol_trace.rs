@@ -166,7 +166,7 @@ fn visit<'link, T: ExtractionInput<'link>>(
                     );
                 }
             }
-            _ => {}
+            ExtractionView::Object(_) => {}
         }
     }
     // LLD's trace-only unresolved placeholders do not extract a lazy member.

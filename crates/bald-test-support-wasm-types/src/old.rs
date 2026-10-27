@@ -86,7 +86,7 @@ impl InputTypes {
                 self.modern |= !ty.is_final || ty.supertype_idx.is_some() || match &ty.composite_type.inner {
                     wasmparser::CompositeInnerType::Func(f) => f.params().iter().chain(f.results()).any(|v|
                         matches!(v, wasmparser::ValType::Ref(r) if *r != wasmparser::RefType::FUNCREF && *r != wasmparser::RefType::EXTERNREF && *r != wasmparser::RefType::EXNREF)),
-                    _ => true,
+                    wasmparser::CompositeInnerType::Array(_) | wasmparser::CompositeInnerType::Struct(_) | wasmparser::CompositeInnerType::Cont(_) => true,
                 };
                 self.positions.push((self.groups.len(), i));
             }
@@ -184,7 +184,11 @@ impl InputTypes {
             .context("invalid function type index")?;
         match &self.groups[group].members[member].composite_type.inner {
             wasmparser::CompositeInnerType::Func(ty) => Ok(ty),
-            _ => anyhow::bail!("function or tag uses a non-function type"),
+            wasmparser::CompositeInnerType::Array(_)
+            | wasmparser::CompositeInnerType::Struct(_)
+            | wasmparser::CompositeInnerType::Cont(_) => {
+                anyhow::bail!("function or tag uses a non-function type")
+            }
         }
     }
 

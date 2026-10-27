@@ -55,6 +55,7 @@ enum Slot {
     AbsImport,
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn classify(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -138,7 +139,10 @@ pub fn classify(
                         Definition::LinkerDefined | Definition::Absolute { .. } => {
                             (STT_NOTYPE, 0, false)
                         }
-                        _ => return Ok(Outcome::Skip),
+                        Definition::WeakUndef
+                        | Definition::DeferredUndef
+                        | Definition::Dynamic { .. }
+                        | Definition::DiscardedCommon { .. } => return Ok(Outcome::Skip),
                     },
                 };
             if flags.tls() {

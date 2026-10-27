@@ -129,7 +129,7 @@ fn arm64x_libraries_keep_their_native_imports() {
         .map(|(_, member)| match member {
             Member::Import(body) => parse_short_import(body).unwrap().machine,
             Member::Meta => 0,
-            _ => u16::MAX,
+            Member::Coff(_) | Member::Thin(_) => u16::MAX,
         })
         .collect();
     assert_eq!(machines, [0, 0, 0, 0xAA64]);

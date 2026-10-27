@@ -22,11 +22,11 @@ pub fn capture(script: &Sections, mid: &ResolveMid<'_>) -> Vec<(Vec<u8>, Rejecte
         let (top, body): (Option<&bald_script_expr::Assign>, &[SecCommand]) = match command {
             Command::Assign(a) => (Some(a), &[]),
             Command::Output(o) => (None, &o.body),
-            _ => (None, &[]),
+            Command::Discard(_) | Command::Assert(..) => (None, &[]),
         };
         for a in top.into_iter().chain(body.iter().filter_map(|c| match c {
             SecCommand::Assign(a) => Some(a),
-            _ => None,
+            SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
         })) {
             if a.is_dot() {
                 continue;

@@ -34,7 +34,10 @@ impl<'a, 'link> Classes<'a, 'link> {
                 {
                     Some((o.name.as_bytes(), Vec::new()))
                 }
-                _ => None,
+                Command::Assign(_)
+                | Command::Output(_)
+                | Command::Discard(_)
+                | Command::Assert(..) => None,
             })
             .collect();
         if !names.is_empty() {
@@ -84,7 +87,7 @@ impl<'a, 'link> Classes<'a, 'link> {
                 .iter()
                 .filter_map(|item| match item {
                     SecCommand::Input(spec) => Some(spec.rank),
-                    _ => None,
+                    SecCommand::Assign(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
                 })
                 .collect();
             let mut first_type = None;

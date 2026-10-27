@@ -141,7 +141,7 @@ impl<'a> Definitions<'a> {
         };
         let slots = match self {
             Self::Interned { slots, .. } => slots.as_slice(),
-            _ => &[],
+            Self::Serial(_) | Self::Sharded { .. } => &[],
         };
         tables.iter().flat_map(|table| table.iter()).chain(
             slots

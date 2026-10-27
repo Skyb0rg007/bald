@@ -70,6 +70,7 @@ pub fn file(chain: &[String]) -> Result<FileSort, String> {
 }
 
 /// Preserve original encounter order (or reverse it) when stable keys tie.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn tie(kind: SortKind, order: Ordering) -> Ordering {
     let reverse = match kind {
         SortKind::Lld { outer, inner } => {
@@ -106,6 +107,7 @@ pub fn summary(pattern_sorts: &[(SortKind, bool)]) -> SortKind {
 /// `update_wild_statements` (sorted kind plus reversed flag) and LLD's
 /// "command line is the inner sort" rule do. `SORT_NONE` patterns (`none`)
 /// are never changed by either frontend, whatever their neighbours are.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn with_command_line(kind: SortKind, none: bool, by_alignment: bool) -> SortKind {
     if none {
         return kind;

@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-script-operators = { path = "../bald-script-operators" }
 bald-script-expr = { path = "../bald-script-expr" }
+bald-script-env = { path = "../bald-script-env" }
 
 [lints]
 workspace = true

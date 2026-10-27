@@ -68,7 +68,7 @@ pub fn run() {
         .filter_map(|(offset, member)| match member {
             Member::Coff(body) => Some((*offset, *body)),
             Member::Meta => None,
-            _ => panic!("unexpected member kind"),
+            Member::Thin(_) | Member::Import(_) => panic!("unexpected member kind"),
         })
         .collect();
     assert_eq!(parsed_members.len(), members.len());

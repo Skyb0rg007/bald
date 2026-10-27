@@ -22,7 +22,6 @@ pub struct Hooks {
     pub unnamed: fn(&mut Parser<'_>) -> R<Id>,
     pub argument_decl: fn(&mut Parser<'_>) -> R<Id>,
 }
-
 pub struct Parser<'a> {
     pub tree: Tree<'a>,
     pub pos: usize,
@@ -38,7 +37,6 @@ pub struct Parser<'a> {
     hooks: Hooks,
     depth: u32,
 }
-
 /// The parse failed; the name is not demangled.
 pub type R<T> = Option<T>;
 
@@ -59,11 +57,9 @@ impl<'a> Parser<'a> {
             hooks,
         }
     }
-
     pub fn expression(&mut self) -> R<Id> {
         (self.hooks.expression)(self)
     }
-
     pub fn expr_primary(&mut self) -> R<Id> {
         (self.hooks.expr_primary)(self)
     }
@@ -170,6 +166,7 @@ impl<'a> Parser<'a> {
         Some(self.add(Kind::Constraints, Some(id), Some(e)))
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn has_return_type(&self, id: Id) -> bool {
         match self.tree.kind(id) {
             Kind::LocalName => self.tree.right(id).is_some_and(|r| self.has_return_type(r)),
@@ -184,6 +181,7 @@ impl<'a> Parser<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn is_ctor_dtor_or_conversion(&self, id: Id) -> bool {
         match self.tree.kind(id) {
             Kind::QualName | Kind::LocalName => self
@@ -288,6 +286,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `[r] [V] [K]` and the `D` qualifiers, outermost first.
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn cv_qualifiers(&mut self, member_fn: bool) -> R<Vec<(Kind, Option<Id>)>> {
         let mut out = Vec::new();
         loop {
@@ -651,6 +650,7 @@ impl<'a> Parser<'a> {
         self.leave(result)
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn ty_inner(&mut self) -> R<Id> {
         let c = self.peek();
         if matches!(c, b'r' | b'V' | b'K')

@@ -402,6 +402,7 @@ impl<'f> Session<'f> {
     }
 
     /// Apply a session-level or model edit.
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn edit(&mut self, edit: Edit) -> Result<String, String> {
         let dialect = self.format.dialect().clone();
         if let Some(text) = apply(&mut self.program, edit, &mut self.rng, &dialect) {

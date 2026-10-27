@@ -99,11 +99,14 @@ impl LayoutControl {
 
     /// Whether a linker script's code gets segments of its own: as
     /// `-z [no]separate-code` says, else GNU ld's default — on for x86.
-    pub fn script_separate_code(&self, x86: bool) -> bool {
+    pub fn script_separate_code(&self, arch: bald_elf_types::Arch) -> bool {
         match self.separate_code {
             Some(SeparateCode::Off) => false,
             Some(SeparateCode::Code | SeparateCode::Loadable) => true,
-            None => x86,
+            None => matches!(
+                arch,
+                bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
+            ),
         }
     }
 
@@ -120,7 +123,10 @@ impl LayoutControl {
     pub fn order_symbols(&self) -> impl Iterator<Item = &str> {
         self.section_order.iter().filter_map(|token| match token {
             OrderToken::Symbol(name) => Some(name.as_str()),
-            _ => None,
+            OrderToken::Group(_)
+            | OrderToken::Section(_)
+            | OrderToken::Addr(_)
+            | OrderToken::Align(_) => None,
         })
     }
 }

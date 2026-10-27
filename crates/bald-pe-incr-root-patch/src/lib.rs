@@ -22,6 +22,7 @@ pub fn define(state: &mut State, key: u128, value: Resolved, changed: &mut Vec<u
     state.add(key, value);
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn apply(
     state: &State,
     headers: &Headers,

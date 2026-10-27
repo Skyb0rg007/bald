@@ -1,5 +1,6 @@
+use bald_script_env::{BaseEnv, SectionRef, SymbolOrigin};
+use bald_script_expr::Expr;
 use bald_script_expr::eval::{SymbolSection, eval_in_section};
-use bald_script_expr::{Env, Expr, SectionRef, SymbolOrigin};
 use std::cell::Cell;
 
 struct Legacy {
@@ -7,7 +8,7 @@ struct Legacy {
     sections: Cell<usize>,
     origins: Cell<usize>,
 }
-impl Env for Legacy {
+impl BaseEnv for Legacy {
     fn dot(&self) -> u64 {
         0
     }
@@ -40,7 +41,7 @@ struct Combined {
     lld: bool,
     reads: Cell<usize>,
 }
-impl Env for Combined {
+impl BaseEnv for Combined {
     fn lld(&self) -> bool {
         self.lld
     }

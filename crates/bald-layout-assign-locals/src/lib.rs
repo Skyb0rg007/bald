@@ -670,7 +670,10 @@ fn discarded_global(
             target.sym.index(),
         ),
         Definition::WeakUndef | Definition::DeferredUndef => (object, file_index, symbol),
-        _ => return false,
+        Definition::Common { .. }
+        | Definition::LinkerDefined
+        | Definition::Absolute { .. }
+        | Definition::Dynamic { .. } => return false,
     };
     object
         .sym_real_section(symbol)

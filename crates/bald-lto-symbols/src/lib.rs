@@ -27,7 +27,7 @@ pub fn apply_visibility<'link>(
         let (name, data) = match unit {
             RawInput::Object(object) => (object.name, object.data),
             RawInput::Member(member) => (member.name, member.data),
-            _ => continue,
+            RawInput::Lto(_) | RawInput::Dso(_) => continue,
         };
         let Some(data) = constrain_visibility(data, |name, current| {
             merge_visibility(current, visibility.get(name).copied().unwrap_or(0))
@@ -66,7 +66,7 @@ pub fn apply_visibility<'link>(
                     })
                 })
             }
-            _ => unreachable!(),
+            RawInput::Lto(_) | RawInput::Dso(_) => unreachable!(),
         };
     }
     Ok(())

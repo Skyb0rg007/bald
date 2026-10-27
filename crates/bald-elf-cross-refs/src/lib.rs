@@ -75,7 +75,13 @@ pub fn check<'link>(
                                 })
                                 .and_then(|placement| placement.out_sec.output_section())
                                 .map(TargetSection::Output),
-                            _ => target_section(
+                            Definition::Common { .. }
+                            | Definition::LinkerDefined
+                            | Definition::Absolute { .. }
+                            | Definition::WeakUndef
+                            | Definition::DeferredUndef
+                            | Definition::Dynamic { .. }
+                            | Definition::DiscardedCommon { .. } => target_section(
                                 files, resolution, placements, outsecs, base, bounds, global,
                             ),
                         },
@@ -202,7 +208,8 @@ pub fn record<'link>(
     resolution: &mut Resolution<'link>,
     input: OwnerInputs<'_, 'link>,
 ) -> Result<()> {
-    use bald_script_expr::{SectionRef, eval::SymbolSection};
+    use bald_script_env::SectionRef;
+    use bald_script_expr::eval::SymbolSection;
     let mut owners = CrossRefOwners::default();
     common::record(&input, resolution, &mut owners);
     if let Some(dynamic) = input.dynamic {

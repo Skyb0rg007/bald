@@ -16,7 +16,7 @@ pub fn build<'a>(
         .iter()
         .filter_map(|command| match command {
             Command::Output(output) => Some(&output.body),
-            _ => None,
+            Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
         })
     {
         for command in body {

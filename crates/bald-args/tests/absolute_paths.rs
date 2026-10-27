@@ -25,7 +25,10 @@ fn nested_paths_preserve_order_and_positional_input_flags() {
         .iter()
         .map(|input| match &input.kind {
             InputKind::File(path) => path.as_ref(),
-            _ => panic!("expected file"),
+            InputKind::NativeFile(_)
+            | InputKind::ScriptFile(_)
+            | InputKind::Lib(_)
+            | InputKind::Framework(_) => panic!("expected file"),
         })
         .collect();
     assert_eq!(paths, ["/out/input.obj", "/tmp/a:b.obj", "//server/lib.a"]);

@@ -13,7 +13,11 @@ impl bald_script_early::Inputs for Inputs<'_> {
             ObjSym::Output(_, off) if self.0.layout.sections.lld || body || self.0.relocatable => {
                 Some(off)
             }
-            _ => None,
+            ObjSym::Output(..)
+            | ObjSym::Bound(_)
+            | ObjSym::Common { .. }
+            | ObjSym::Sec { .. }
+            | ObjSym::DefinedOnly => None,
         }
     }
     fn defined(&self, name: &[u8]) -> bool {
@@ -49,7 +53,7 @@ impl bald_script_early::Inputs for Inputs<'_> {
         match *self.0.layout.object_symbols.get(name)? {
             ObjSym::Sec { input, .. } => Some((input.file().index(), input.section().index())),
             ObjSym::Common { sec, .. } | ObjSym::Output(sec, _) => Some((usize::MAX, sec.index())),
-            _ => None,
+            ObjSym::Abs(_) | ObjSym::Undefined(_) | ObjSym::Bound(_) | ObjSym::DefinedOnly => None,
         }
     }
 }
@@ -88,6 +92,7 @@ pub fn defer(
     }
     Err(error)
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn pending(
     expression: &bald_script_expr::Expr,
     env: &bald_layout_script_state::LayoutEnv<'_>,

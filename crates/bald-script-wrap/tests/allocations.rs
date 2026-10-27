@@ -86,7 +86,7 @@ fn main() {
             .iter()
             .filter_map(|c| match c {
                 Command::Assign(a) => Some(a.clone()),
-                _ => None,
+                Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
             })
             .collect();
         let mut implicit = ImplicitScript {

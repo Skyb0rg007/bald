@@ -248,7 +248,14 @@ impl<'a, 'link> Owners<'a, 'link> {
                     {
                         claims.entry(global).or_insert(file);
                     }
-                    _ => {}
+                    Definition::Section(_)
+                    | Definition::Common { .. }
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => {}
                 }
             }
         }

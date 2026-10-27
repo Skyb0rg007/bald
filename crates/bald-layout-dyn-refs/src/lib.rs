@@ -93,7 +93,12 @@ pub fn check_excluded_references(
                             .any(|(&id, symbol)| id == gidx && symbol.is_common()))
                     .then_some(obj)
                 }),
-                _ => None,
+                Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => None,
             };
             if let Some(obj) = definer {
                 anyhow::bail!(

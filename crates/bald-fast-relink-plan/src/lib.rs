@@ -64,11 +64,18 @@ impl FastRelinkMiss {
             | Self::FoldingInputsChanged
             | Self::EndbrRewrite
             | Self::MapNeedsRebuild => Kind::Capability,
-            _ => Kind::Proof,
+            Self::CommandChanged
+            | Self::NullVetoed
+            | Self::OutputChanged
+            | Self::ManifestRejected
+            | Self::InputProofFailed
+            | Self::PatchProofFailed
+            | Self::ErratumProof => Kind::Proof,
         }
     }
 }
 impl std::fmt::Display for FastRelinkMiss {
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InspectionBytePolicy { bytes, limit } => {

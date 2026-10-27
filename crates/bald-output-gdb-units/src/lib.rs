@@ -173,7 +173,7 @@ fn decoded_ranges(
             DW_AT_RANGES => match value {
                 Value::Num(v) => ranges = Some((false, v)),
                 Value::RangeIndex(v) => ranges = Some((true, v)),
-                _ => {}
+                Value::Addr(_) | Value::AddrIndex(_) | Value::Other => {}
             },
             DW_AT_ADDR_BASE => {
                 if let Value::Num(v) = value {

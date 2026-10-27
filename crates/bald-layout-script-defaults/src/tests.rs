@@ -2,7 +2,8 @@ use super::apply;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_script_state::{PassResult, Replayed};
 use bald_layout_script_types::OutSecs;
-use bald_script_expr::{SectionRef, eval::SymbolSection};
+use bald_script_env::SectionRef;
+use bald_script_expr::eval::SymbolSection;
 use std::num::NonZeroU32;
 #[test]
 fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {

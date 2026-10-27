@@ -1,5 +1,6 @@
 //! Classify location-counter operations whose operands are known before layout.
-use bald_script_expr::{Assign, Env, Expr, eval};
+use bald_script_env::Env;
+use bald_script_expr::{Assign, Expr, eval};
 use bald_script_operators::BinOp;
 
 pub enum DotStep {
@@ -8,6 +9,7 @@ pub enum DotStep {
 }
 
 /// Only literal arithmetic and page-size constants can be folded during binning.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn constant(expr: &Expr) -> bool {
     match expr {
         Expr::Num(_) | Expr::Constant(_) => true,
@@ -26,6 +28,7 @@ fn constant(expr: &Expr) -> bool {
 }
 
 /// Keep section sizes, symbols and counter-dependent operands for the layout pass.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn dot_step(assignment: &Assign, env: &dyn Env) -> Option<DotStep> {
     debug_assert!(assignment.is_dot());
     let value = |expr: &Expr| constant(expr).then(|| eval(expr, env).ok()).flatten();

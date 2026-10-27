@@ -112,7 +112,12 @@ pub fn fold_versions<'link>(
     let order = |def: Definition| match def {
         Definition::Section(r) => Some((r.file.index(), r.sym.index())),
         Definition::Common { .. } => Some((usize::MAX, usize::MAX)),
-        _ => None,
+        Definition::LinkerDefined
+        | Definition::Absolute { .. }
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::Dynamic { .. }
+        | Definition::DiscardedCommon { .. } => None,
     };
     // A default-version definition also satisfies unversioned references and
     // explicit requests for that same version. Preserve the definition's own
@@ -335,7 +340,11 @@ fn definition_tls(global: &Global<'_>, files: &[FileRef<'_>]) -> u8 {
             }
         }
         Definition::Common { .. } | Definition::Absolute { .. } => TLS_PLAIN_REFERENCE,
-        _ => 0,
+        Definition::LinkerDefined
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::Dynamic { .. }
+        | Definition::DiscardedCommon { .. } => 0,
     }
 }
 

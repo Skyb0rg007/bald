@@ -49,7 +49,7 @@ pub struct AssignInputs<'a> {
     pub provided_symbols: &'a rustc_hash::FxHashSet<bald_script_expr::AssignId>,
     pub base: u64,
     pub page: u64,
-    pub separate_code: bool,
+    pub segments: bald_layout_placement::SegmentRules,
     pub headerless: bool,
     pub load_headers: bool,
     pub lld: bool,
@@ -184,7 +184,7 @@ pub fn assign(
         provided_symbols: provided,
         base,
         page,
-        separate_code,
+        segments,
         headerless,
         load_headers,
         lld,
@@ -275,7 +275,7 @@ pub fn assign(
                     provided_symbols: provided,
                     base,
                     page,
-                    separate_code,
+                    segments,
                     headerless,
                     load_headers,
                     always_made: EmptySections::made(arch),
@@ -302,7 +302,7 @@ pub fn assign(
             sc,
             outsecs,
             order,
-            (arch, page, separate_code),
+            (arch, page, segments.separate_code),
             &mut pass,
             Some(&queries),
         );
@@ -561,7 +561,7 @@ pub fn symbols(
             inputs.sections,
             outsecs,
             inputs.order,
-            (arch, inputs.page, inputs.separate_code),
+            (arch, inputs.page, inputs.segments.separate_code),
             &mut pass,
             Some(&queries),
         );
@@ -726,6 +726,7 @@ pub fn prepare_note_types(
 
 /// Restore attribute-host allocation before orphan placement sees the section.
 #[cold]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn initialize_attribute_hosts(
     plans: &mut [ScriptSecPlan],
     outsecs: &mut [OutputSection],

@@ -58,7 +58,7 @@ impl DefaultCursor {
                     leading = true;
                     EntryCommand::Dot
                 }
-                _ => {
+                Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {
                     leading = true;
                     EntryCommand::Leading
                 }
@@ -85,7 +85,7 @@ impl DefaultCursor {
         let index = match event {
             bald_layout_script_state::Event::Command(index)
             | bald_layout_script_state::Event::Section(_, Some(index)) => index,
-            _ => return None,
+            bald_layout_script_state::Event::Section(..) => return None,
         };
         if !self.entry.has_output {
             *pending = false;
@@ -141,7 +141,7 @@ pub fn for_pass(
         layout.sections,
         outputs,
         layout.order,
-        (arch, layout.page, layout.separate_code),
+        (arch, layout.page, layout.segments.separate_code),
     );
     if let Some(cursor) = cursor.as_mut() {
         cursor.queries = bald_script_early::defaults::Queries::new(
@@ -322,11 +322,11 @@ pub fn cursor(
 /// its relative symbols retain the surrounding real output section's identity.
 pub fn empty_body(
     (value, mut section): (u64, SymbolSection),
-    context: &bald_script_expr::SectionRef,
+    context: &bald_script_env::SectionRef,
     inputs: &bald_layout_script_state::PassInputs<'_>,
     previous: Option<usize>,
 ) -> (u64, SymbolSection) {
-    use bald_script_expr::SectionRef;
+    use bald_script_env::SectionRef;
     if inputs.layout.sections.default_precedes && !inputs.lld {
         let body = matches!(&section, SymbolSection::BodyDot(reference) | SymbolSection::Section(reference) if reference == context);
         if body {
@@ -380,7 +380,7 @@ pub fn apply(
             let Binding { value, owner } = cursor.binding(name, false).expect("default bound");
             *slot = value;
             let section = owner.map_or(SymbolSection::Absolute, |id| {
-                SymbolSection::Section(bald_script_expr::SectionRef::Output(id.index() as u32))
+                SymbolSection::Section(bald_script_env::SectionRef::Output(id.index() as u32))
             });
             pass.symbol_sections.insert(name.to_vec(), section);
         }

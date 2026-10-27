@@ -75,8 +75,9 @@ impl Plan {
     pub fn notes(&self) -> (&[u8], usize) {
         (&self.bytes[self.tail..], self.tail)
     }
-    /// Both argument routes remain invalid until the caller publishes its new
-    /// revision, output identity and current strict argument hash.
+    /// The cache stays disowned, and both argument routes invalid, until the
+    /// caller publishes its new revision, argument hashes and, last, the
+    /// output identity.
     pub fn write(&self, file: &File) -> std::io::Result<()> {
         use bald_input_cache_io::write_all_at;
         write_all_at(file, &self.bytes[self.tail..], self.tail as u64)?;
@@ -225,6 +226,7 @@ fn rebuild(
     header.notes_len = length;
     header.args_hash = 0;
     header.rename_args_hash = 0;
+    header.output = header.output.disowned();
     header.encode_into(keys.keys(), &mut bytes);
     seal_notes(&mut bytes)?;
     bytes.truncate(tail.checked_add(length)?);

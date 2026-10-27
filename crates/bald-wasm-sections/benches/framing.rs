@@ -13,6 +13,7 @@ fn bald(bytes: &[u8]) -> usize {
         .sum()
 }
 // Previous production archive path, including its optimized bulk body skip.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn previous(mut bytes: &[u8]) -> usize {
     let mut parser = Parser::new(0);
     let mut sum = 0;

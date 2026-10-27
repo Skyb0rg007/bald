@@ -244,7 +244,7 @@ fn collapse(mut edges: FxHashMap<u64, u64>) -> FxHashMap<u64, u64> {
             *index = destination;
             true
         }
-        _ => false,
+        State::Unseen | State::Visiting | State::Done(_) => false,
     });
     edges
 }

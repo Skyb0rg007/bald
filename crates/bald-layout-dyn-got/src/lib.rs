@@ -48,6 +48,7 @@ impl IfuncRouting {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn configure_ifunc_sections(
     outsecs: &mut OutSecs,
     iplt: &IpltTable,
@@ -147,6 +148,7 @@ pub fn configure_got_section(
 /// Dynamic tags a PLT brings beyond the common four: ppc64's
 /// `DT_PPC64_GLINK` (lazy binding needs it) and ELFv2's `DT_PPC64_OPT`,
 /// ppc32's `DT_PPC_GOT`, AArch64's `DT_AARCH64_BTI_PLT` and `_PAC_PLT`.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub const fn plt_tags(arch: Arch, pads: bool, pac: bool) -> u64 {
     match arch {
         Arch::Ppc64 | Arch::Ppc64Be => 2,

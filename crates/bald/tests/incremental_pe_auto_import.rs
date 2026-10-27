@@ -184,7 +184,7 @@ fn native_records_preserve_exact_pseudo_sources_and_bound_ownership() {
             }
             let bytes = runtime_table(&rows, |key| match state.resolve_key(key)? {
                 Resolved::Defined { rva, .. } | Resolved::Address(rva) => u32::try_from(rva).ok(),
-                _ => None,
+                Resolved::Absolute(_) | Resolved::Gone => None,
             })
             .unwrap();
             assert_eq!(
@@ -210,6 +210,7 @@ fn archived_auto_import_sites_preserve_sources_through_table_changes() {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn auto_import_lifecycle(archive: Option<bool>) {
     if !tools() || !has("llvm-dlltool") {
         return;
@@ -713,7 +714,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                     Resolved::Address(rva) | Resolved::Defined { rva, .. } => {
                         u32::try_from(rva).ok()
                     }
-                    _ => None,
+                    Resolved::Absolute(_) | Resolved::Gone => None,
                 })
                 .unwrap();
                 assert_eq!(

@@ -191,7 +191,7 @@ pub fn try_fast(
         ForeignVerdict::Full(miss) if opts.stats => {
             eprintln!("bald: fast relink declined: {miss}");
         }
-        _ => {}
+        ForeignVerdict::Full(_) | ForeignVerdict::Changed(_) => {}
     }
     false
 }

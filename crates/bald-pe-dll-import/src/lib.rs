@@ -355,7 +355,9 @@ mod tests {
                     let import = bald_coff_archive::parse_short_import(body).ok()?;
                     Some((import.name.to_string(), import.ordinal_or_hint))
                 }
-                _ => None,
+                bald_coff_archive::Member::Coff(_)
+                | bald_coff_archive::Member::Thin(_)
+                | bald_coff_archive::Member::Meta => None,
             })
             .collect();
         assert_eq!(hints, [("run".to_owned(), 0), ("value".to_owned(), 1)]);
@@ -382,7 +384,9 @@ mod tests {
                         import.ordinal_or_hint,
                     ))
                 }
-                _ => None,
+                bald_coff_archive::Member::Coff(_)
+                | bald_coff_archive::Member::Thin(_)
+                | bald_coff_archive::Member::Meta => None,
             })
             .collect()
     }

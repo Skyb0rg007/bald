@@ -94,7 +94,7 @@ impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
     fn lazy_bytes(unit: &Self::Unit) -> usize {
         match unit {
             RawInput::Member(member) => member.data.len(),
-            _ => 0,
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Dso(_) => 0,
         }
     }
 
@@ -102,14 +102,14 @@ impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
         match unit {
             RawInput::Member(member) => Some(member.syms),
             RawInput::Lto(unit) => unit.syms,
-            _ => None,
+            RawInput::Object(_) | RawInput::Dso(_) => None,
         }
     }
 
     fn eager_object(unit: &Self::Unit) -> Option<&'link ObjectFile<'link>> {
         match unit {
             RawInput::Object(object) => Some(object),
-            _ => None,
+            RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
         }
     }
 
@@ -150,21 +150,21 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
     fn lazy_bytes(unit: &Self::Unit) -> usize {
         match unit {
             LoadedFile::Lazy(member) => member.data.len(),
-            _ => 0,
+            LoadedFile::Eager(_) | LoadedFile::Dso(_) => 0,
         }
     }
 
     fn lazy_symbols(unit: &Self::Unit) -> Option<&'link [LazySym<'link>]> {
         match unit {
             LoadedFile::Lazy(member) => Some(member.syms),
-            _ => None,
+            LoadedFile::Eager(_) | LoadedFile::Dso(_) => None,
         }
     }
 
     fn eager_object(unit: &Self::Unit) -> Option<&'link ObjectFile<'link>> {
         match unit {
             LoadedFile::Eager(object) => Some(object),
-            _ => None,
+            LoadedFile::Lazy(_) | LoadedFile::Dso(_) => None,
         }
     }
 

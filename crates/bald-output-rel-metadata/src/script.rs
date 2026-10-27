@@ -6,7 +6,8 @@ use bald_input_types::{FileRef, GlobalId};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::ScriptSymbols;
 use bald_resolve_types::Resolution;
-use bald_script_expr::{SectionRef, eval::SymbolSection as Kind};
+use bald_script_env::SectionRef;
+use bald_script_expr::eval::SymbolSection as Kind;
 
 type Record = (u8, u8, SymbolSection, u64, u64);
 pub struct Inputs<'a, 'link> {

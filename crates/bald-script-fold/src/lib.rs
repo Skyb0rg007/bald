@@ -3,6 +3,7 @@
 use bald_script_expr::{ConstEnv, Expr, eval};
 use bald_script_operators::BinOp;
 
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn fold_constants_for(e: Expr, lld: bool) -> bald_error::Result<Expr> {
     let fold = |e: Box<Expr>| fold_constants_for(*e, lld).map(Box::new);
     let e = match e {

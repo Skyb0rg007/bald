@@ -18,6 +18,7 @@ pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
 }
 
 /// LLD uses trap bytes for x86 padding; GNU uses multi-byte no-ops.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn code_fill_for(arch: Arch, lld: bool, dst: &mut [u8], at: u64) {
     if lld && matches!(arch, Arch::X86_64 | Arch::X86) {
         dst.fill(0xcc);

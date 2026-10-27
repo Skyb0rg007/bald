@@ -56,7 +56,11 @@ pub fn configure_init_fini(
         (match global.def {
             Definition::Section(_) | Definition::Absolute { .. } => true,
             Definition::LinkerDefined => global.rank != RANK_UNDEF,
-            _ => false,
+            Definition::Common { .. }
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::Dynamic { .. }
+            | Definition::DiscardedCommon { .. } => false,
         })
         .then_some(id)
     };

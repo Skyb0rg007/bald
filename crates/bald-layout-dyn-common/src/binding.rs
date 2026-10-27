@@ -76,7 +76,13 @@ impl<'a> BindingPolicy<'a> {
             Definition::Section(reference) => {
                 Some(&files[reference.file.index()].symbols[reference.sym.index()])
             }
-            _ => None,
+            Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::Dynamic { .. }
+            | Definition::DiscardedCommon { .. } => None,
         };
         // Script assignments can inherit OBJECT/TLS/IFUNC too. Their emitted
         // type determines binding just as an input symbol's does; they have

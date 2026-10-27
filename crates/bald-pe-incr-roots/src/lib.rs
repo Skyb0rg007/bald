@@ -141,6 +141,7 @@ fn root(row: &[u8]) -> Root {
     }
 }
 impl Roots<'static> {
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn record(roots: impl Iterator<Item = Root>) -> Self {
         let mut rows: Vec<[u8; 40]> = roots
             .map(|r| {

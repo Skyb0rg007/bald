@@ -54,6 +54,7 @@ pub struct VeneerLayout<'a> {
 impl VeneerLayout<'_> {
     /// Bytes `write` writes for `veneer`: code fill, which runs beside it,
     /// must leave exactly these alone.
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn veneer_len(&self, veneer: &Veneer) -> u64 {
         let (addr, target) = (veneer.address, veneer.target);
         match self.arch {
@@ -178,6 +179,7 @@ fn write_debug_blobs(out: &mut [u8], outsecs: &[OutputSection], debug_blobs: &[D
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeError> {
     // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
     // contents. The IRELATIVE records go in .rela.iplt for a static link

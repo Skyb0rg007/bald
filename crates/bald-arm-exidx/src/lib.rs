@@ -159,6 +159,7 @@ impl Walk {
 /// after its last input: what the body assigns after the inputs,
 /// `__exidx_end = .` included, then covers the added entries, as in GNU ld
 /// and ld.lld.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn grow(
     placements: &[&mut [Placement]],
     plans: &mut [ScriptSecPlan],

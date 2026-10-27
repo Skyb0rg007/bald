@@ -4098,3 +4098,162 @@ fn memory_regions_keep_contiguous_origins_in_real_links() {
         }
     }
 }
+
+/// The LOADs of `exe` as (p_vaddr, flags), flags as readelf spells them
+/// with the blanks dropped (`RE`, `RWE`).
+fn load_flags(exe: &Path) -> Vec<(String, String)> {
+    loads(exe)
+        .iter()
+        .map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let flags = (f[6..f.len() - 1].iter())
+                .filter(|w| w.chars().all(|c| matches!(c, 'R' | 'W' | 'E')))
+                .copied()
+                .collect();
+            (f[2].to_owned(), flags)
+        })
+        .collect()
+}
+
+/// Run as ld.lld, a script layout ends a LOAD where the permissions change
+/// (lld's `createPhdrs`), not only where GNU ld's page rules end one: with
+/// `-z noseparate-code` and code a page after data, bald made one RWE LOAD
+/// of data, code and read-only data where lld makes RW, R E and R ones, and
+/// put read-only data on its own page into the code's R E LOAD where lld
+/// gives it an R one (one R E LOAD for both under `--no-rosegment`). Run as
+/// ld, bald keeps GNU ld's segments, RWE ones included.
+#[test]
+fn lld_script_layout_ends_a_load_where_the_permissions_change() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: mov $60, %eax\nmov $7, %edi\nsyscall\n\
+         .section .rodata,\"a\"\n.quad 1\n.data\n.quad 2\n",
+        &[],
+    );
+    let data_first = write_file(
+        &t,
+        "data-first.ld",
+        "SECTIONS { .data 0x400000 : { *(.data) } .text 0x401000 : { *(.text) }\n\
+         .rodata 0x402000 : { *(.rodata) } }\n",
+    );
+    let text_first = write_file(
+        &t,
+        "text-first.ld",
+        "SECTIONS { .text 0x400000 : { *(.text) } .rodata 0x401000 : { *(.rodata) }\n\
+         .data 0x402000 : { *(.data) } }\n",
+    );
+    let segments = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+        (list.iter())
+            .map(|&(vaddr, flags)| (format!("0x{vaddr:0>16}"), flags.to_owned()))
+            .collect()
+    };
+    type Loads<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(&Path, &[&str], Loads<'_>, Loads<'_>); 3] = [
+        (
+            &data_first,
+            &[],
+            &[("400000", "RW"), ("401000", "RE"), ("402000", "R")],
+            &[("400000", "RWE")],
+        ),
+        (
+            &text_first,
+            &[],
+            &[("400000", "RE"), ("401000", "R"), ("402000", "RW")],
+            &[("400000", "RE"), ("402000", "RW")],
+        ),
+        (
+            &text_first,
+            &["--no-rosegment"],
+            &[("400000", "RE"), ("402000", "RW")],
+            &[("400000", "RE"), ("402000", "RW")],
+        ),
+    ];
+    for (script, extra, lld_loads, gnu_loads) in cases {
+        let mut args = vec!["-z", "noseparate-code", "-T", script.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        let ours = link_as_ld_lld(&t, &args);
+        assert_eq!(
+            load_flags(&ours),
+            segments(lld_loads),
+            "{script:?} {extra:?}"
+        );
+        assert_eq!(run(&ours).status.code(), Some(7), "{script:?} {extra:?}");
+        let theirs = t.path("lld.out");
+        output_ok(
+            reference_lld(Flavor::LdLld)
+                .args(&args)
+                .arg(&obj)
+                .arg("-o")
+                .arg(&theirs),
+            "ld.lld",
+        );
+        assert_eq!(
+            load_flags(&theirs),
+            segments(lld_loads),
+            "lld {script:?} {extra:?}"
+        );
+        if !extra.is_empty() {
+            continue;
+        }
+        let (gnu_ours, out) = t.link(&args);
+        assert_success(&out);
+        assert_eq!(load_flags(&gnu_ours), segments(gnu_loads), "ld {script:?}");
+        if let Some(ld) = system_ld() {
+            let theirs = t.path("gnu.out");
+            gnu_ld(ld, &["-z", "noseparate-code"], &theirs, script, &obj);
+            assert_eq!(
+                load_flags(&theirs),
+                segments(gnu_loads),
+                "GNU ld {script:?}"
+            );
+        }
+    }
+}
+
+/// Sections of other permissions on one page stay in one LOAD run as
+/// ld.lld, as in GNU ld: lld gives each its own LOAD there, but glibc's
+/// loader refuses LOADs that share a page, and the kernel maps the page once
+/// with the later LOAD's permissions, so lld's image of code then data
+/// faults at its first instruction. Code and data make one RWE LOAD; data
+/// sharing read-only data's page makes that LOAD RW, leaving the code's R E.
+#[test]
+fn lld_script_layout_keeps_sections_on_one_page_in_one_load() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: mov $60, %eax\nmov $7, %edi\nsyscall\n\
+         .section .rodata,\"a\"\n.quad 1\n.data\n.quad 2\n",
+        &[],
+    );
+    for (i, (body, expected)) in [
+        (
+            ".text 0x400000 : { *(.text) } .data : { *(.data) } .rodata 0x402000 : { *(.rodata) }",
+            &[("400000", "RWE"), ("402000", "R")][..],
+        ),
+        (
+            ".text 0x400000 : { *(.text) } .rodata 0x401000 : { *(.rodata) } .data : { *(.data) }",
+            &[("400000", "RE"), ("401000", "RW")][..],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let script = write_file(&t, &format!("s{i}.ld"), format!("SECTIONS {{ {body} }}\n"));
+        let ours = link_as_ld_lld(
+            &t,
+            &["-z", "noseparate-code", "-T", script.to_str().unwrap()],
+        );
+        let expected: Vec<(String, String)> = (expected.iter())
+            .map(|&(vaddr, flags)| (format!("0x{vaddr:0>16}"), flags.to_owned()))
+            .collect();
+        assert_eq!(load_flags(&ours), expected, "{body}");
+        assert_eq!(run(&ours).status.code(), Some(7), "{body}");
+    }
+}

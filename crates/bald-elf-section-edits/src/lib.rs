@@ -247,7 +247,13 @@ pub fn check_script_discarded_references(
         Definition::Section(r) => files[r.file.index()]
             .sym_real_section(r.sym.index())
             .is_some_and(|section| gone[r.file.index()].get(section.index()) == Some(&true)),
-        _ => false,
+        Definition::Common { .. }
+        | Definition::LinkerDefined
+        | Definition::Absolute { .. }
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::Dynamic { .. }
+        | Definition::DiscardedCommon { .. } => false,
     };
     let local_partial = relocatable && !lld && script.is_some();
     if !local_partial

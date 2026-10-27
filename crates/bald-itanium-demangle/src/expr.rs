@@ -35,6 +35,7 @@ fn subexpr(p: &mut Printer<'_, '_>, id: Option<Id>) {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
     let node = *p.tree.node(id);
     match node.kind {
@@ -334,7 +335,9 @@ fn literal(p: &mut Printer<'_, '_>, id: Id) {
         LiteralStyle::UnsignedLong => Some("ul"),
         LiteralStyle::LongLong => Some("ll"),
         LiteralStyle::UnsignedLongLong => Some("ull"),
-        _ => None,
+        LiteralStyle::Default | LiteralStyle::Bool | LiteralStyle::Float | LiteralStyle::Void => {
+            None
+        }
     };
     if let Some(suffix) = suffix
         && p.kind(value) == Kind::Name
@@ -370,6 +373,7 @@ fn literal(p: &mut Printer<'_, '_>, id: Id) {
 }
 
 /// The argument pack a pack expansion's pattern names, if any.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn find_pack(p: &mut Printer<'_, '_>, id: Option<Id>) -> Option<Id> {
     let id = id?;
     match p.kind(id) {

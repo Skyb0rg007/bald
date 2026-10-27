@@ -42,6 +42,7 @@ const MARGIN: i64 = 16 << 20;
 /// relaxed form's range can have one (absolute targets keep their slots
 /// from the scan), so for every other link this is one pass over the output
 /// sections.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn extend_far_targets(
     files: &[FileRef],
     resolution: &Resolution,

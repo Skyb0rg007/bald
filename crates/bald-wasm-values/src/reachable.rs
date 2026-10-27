@@ -79,15 +79,15 @@ impl Reachable {
     pub fn iter(&self) -> impl Iterator<Item = Ref> {
         let ordered = match self {
             Self::Ordered(set) => Some(set),
-            _ => None,
+            Self::Dense { .. } | Self::Bits { .. } => None,
         };
         let dense = match self {
             Self::Dense { marks, count } if *count != 0 => Some(marks),
-            _ => None,
+            Self::Ordered(_) | Self::Dense { .. } | Self::Bits { .. } => None,
         };
         let bits = match self {
             Self::Bits { rows, words, .. } => Some((rows.as_slice(), words.as_slice())),
-            _ => None,
+            Self::Ordered(_) | Self::Dense { .. } => None,
         };
         ordered
             .into_iter()

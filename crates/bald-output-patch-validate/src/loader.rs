@@ -14,7 +14,9 @@ pub(super) fn check(map: &[u8], plan: &PatchPlan) -> Result<()> {
         .flat_map(|section| {
             let transplants = match &section.mode {
                 PatchMode::Resize { transplants, .. } => transplants.as_slice(),
-                _ => &[],
+                PatchMode::Window { .. }
+                | PatchMode::Gaps { .. }
+                | PatchMode::FieldWrites { .. } => &[],
             };
             transplants
                 .iter()

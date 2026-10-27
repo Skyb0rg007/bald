@@ -50,7 +50,11 @@ pub fn diagnose_tls_mismatches(
             Definition::Dynamic { sym_type, .. } => sym_type == STT_TLS,
             Definition::Absolute { sym_type, .. } if sym_type != STT_NOTYPE => sym_type == STT_TLS,
             Definition::Common { .. } => global.tls & bald_resolve_types::TLS_COMMON != 0,
-            _ => continue,
+            Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::DiscardedCommon { .. } => continue,
         };
         if tls_mismatch(global.tls, definition_is_tls) {
             pending.insert(
@@ -119,7 +123,13 @@ pub fn diagnose_tls_mismatches(
                 .map_or("<unknown>", |dso| dsos[dso.index()].name.as_str())
                 .to_owned(),
             Definition::Absolute { .. } => "a --just-symbols file section *ABS*".to_owned(),
-            _ => format!("{} section COMMON", file_name(mismatch.common)),
+            Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::DiscardedCommon { .. } => {
+                format!("{} section COMMON", file_name(mismatch.common))
+            }
         };
         let name = symbol_name(global.name, demangle);
         let reference = file_name(mismatch.reference.map(|(index, _)| index));

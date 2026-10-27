@@ -56,7 +56,7 @@ impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
     fn read_until(&self) -> u32 {
         match self {
             LoadedFile::Lazy(member) => member.read_until.load(Ordering::Relaxed),
-            _ => self.rank(),
+            LoadedFile::Eager(_) | LoadedFile::Dso(_) => self.rank(),
         }
     }
 
@@ -100,7 +100,7 @@ impl<'link> ExtractionInput<'link> for RawInput<'link> {
     fn read_until(&self) -> u32 {
         match self {
             RawInput::Member(unit) => unit.read_until.load(Ordering::Relaxed),
-            _ => self.rank(),
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Dso(_) => self.rank(),
         }
     }
 
@@ -159,7 +159,9 @@ impl DefinitionRoutes {
             ExtractionView::Summary {
                 syms, lazy: true, ..
             } => syms,
-            _ => &[],
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {
+                &[]
+            }
         };
         Self::new(syms, meta, shards)
     }
@@ -174,7 +176,9 @@ impl DefinitionRoutes {
             ExtractionView::Summary {
                 syms, lazy: true, ..
             } => syms,
-            _ => &[],
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {
+                &[]
+            }
         };
         Self::matching(syms, meta, shards, keep)
     }

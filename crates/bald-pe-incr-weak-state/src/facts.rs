@@ -24,7 +24,7 @@ impl Owner {
             .iter()
             .filter_map(|row| match row.candidate.source {
                 Source::Section { section, .. } => Some(section),
-                _ => None,
+                Source::Absolute(_) | Source::Undefined => None,
             })
             .collect()
     }
@@ -93,7 +93,7 @@ impl Owner {
             frozen.target = 0;
             frozen.source = match source {
                 Source::Section { section, .. } => Source::Section { section, offset: 0 },
-                _ => Source::Absolute(if candidate.public {
+                Source::Absolute(_) | Source::Undefined => Source::Absolute(if candidate.public {
                     u32::from(target.value != 0)
                 } else {
                     0

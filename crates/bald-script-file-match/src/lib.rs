@@ -100,7 +100,7 @@ impl FilePattern {
             Self::Lld(pattern) => pattern.named().map(bald_input_file_name::encode),
             Self::Scoped(scoped) => scoped.0.named_identity(),
             Self::Registered(registered) => registered.0.named_identity(),
-            _ => None,
+            Self::Archive(_) => None,
         }
     }
 
@@ -109,7 +109,9 @@ impl FilePattern {
         match self {
             Self::Scoped(scoped) => scoped.0.is_any(),
             Self::Registered(_) => false,
-            _ => matches!(self, Self::Name(Pattern::Any)),
+            Self::Name(_) | Self::Lld(_) | Self::Archive(_) => {
+                matches!(self, Self::Name(Pattern::Any))
+            }
         }
     }
 
@@ -118,7 +120,7 @@ impl FilePattern {
             Self::Name(Pattern::Exact(name)) => Some(name),
             Self::Scoped(scoped) => scoped.0.named_file(),
             Self::Registered(registered) => registered.0.named_file(),
-            _ => None,
+            Self::Name(_) | Self::Lld(_) | Self::Archive(_) => None,
         }
     }
 
@@ -128,7 +130,7 @@ impl FilePattern {
             Self::Lld(pattern) => pattern.named(),
             Self::Scoped(scoped) => scoped.0.named_file_bytes(),
             Self::Registered(registered) => registered.0.named_file_bytes(),
-            _ => None,
+            Self::Archive(_) => None,
         }
     }
     pub fn rename_named_file_bytes(&mut self, path: &[u8]) {
@@ -139,14 +141,14 @@ impl FilePattern {
             Self::Lld(pattern) => pattern.rename_named(path),
             Self::Scoped(scoped) => scoped.0.rename_named_file_bytes(path),
             Self::Registered(registered) => registered.0.rename_named_file_bytes(path),
-            _ => {}
+            Self::Name(_) | Self::Archive(_) => {}
         }
     }
 
     pub fn scopes(&self) -> Option<&ScopedExclusions> {
         match self {
             Self::Scoped(scoped) => Some(&scoped.1),
-            _ => None,
+            Self::Name(_) | Self::Lld(_) | Self::Archive(_) | Self::Registered(_) => None,
         }
     }
 
@@ -157,7 +159,7 @@ impl FilePattern {
         }
         match self {
             Self::Scoped(scoped) => &mut scoped.1,
-            _ => unreachable!(),
+            Self::Name(_) | Self::Lld(_) | Self::Archive(_) | Self::Registered(_) => unreachable!(),
         }
     }
 
@@ -237,6 +239,7 @@ fn archive_separator(bytes: &[u8]) -> Option<usize> {
 // Non-wildcard file components use literal spelling; only wildcard components
 // interpret backslash escapes, as GNU's literal loading and selector matching do.
 // An escaped wildcard (`file\?.o`) stays a glob: GNU matches it, never loads it.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn file_name_pattern_text(text: &str) -> Pattern {
     if !text.contains('\\') {
         return Pattern::parse(text);
@@ -286,7 +289,11 @@ fn matches_name(pattern: &Pattern, name: &[u8]) -> bool {
             !name.is_ascii()
                 || text.as_bytes().contains(&b'[') && !literal_ascii_classes(text.as_bytes())
         }
-        _ => false,
+        Pattern::Exact(_)
+        | Pattern::Prefix(_)
+        | Pattern::Suffix(_)
+        | Pattern::Any
+        | Pattern::StarGlob(_) => false,
     };
     if locale && let Some(result) = locale_glob::matches(&pattern.expression_bytes(), name) {
         return result;

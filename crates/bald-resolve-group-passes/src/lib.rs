@@ -143,7 +143,7 @@ impl<'link> GroupPasses<'link> {
             let name = match symbol {
                 LazySym::StrongUndef(name) => rename(name).unwrap_or(name),
                 LazySym::Common(name) => name,
-                _ => continue,
+                LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => continue,
             };
             if !self.defined.contains(name)
                 && (matches!(symbol, LazySym::Common(_))

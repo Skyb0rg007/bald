@@ -110,7 +110,7 @@ fn source_name<'input>(input: &'input Input<'_>) -> Option<&'input [u8]> {
         InputKind::File(path) => Some(path.as_bytes()),
         InputKind::NativeFile(path) => Some(path.as_os_str().as_encoded_bytes()),
         InputKind::ScriptFile(file) => Some(file.registration.as_os_str().as_encoded_bytes()),
-        _ => None,
+        InputKind::Lib(_) | InputKind::Framework(_) => None,
     }
 }
 
@@ -123,7 +123,7 @@ fn mark(input: &mut Input<'_>) {
         }
         InputKind::File(path) => marked_file(PathBuf::from(path.into_owned())),
         InputKind::NativeFile(path) => marked_file(path),
-        _ => unreachable!(),
+        InputKind::Lib(_) | InputKind::Framework(_) => unreachable!(),
     };
 }
 

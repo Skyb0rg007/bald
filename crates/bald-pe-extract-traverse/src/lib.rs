@@ -460,6 +460,9 @@ fn coff_member<'a>(
         .ok()?;
     match members[index].1 {
         coff_archive::Member::Coff(bytes) if coff::is_coff(bytes) => Some(bytes),
-        _ => None,
+        coff_archive::Member::Coff(_)
+        | coff_archive::Member::Thin(_)
+        | coff_archive::Member::Import(_)
+        | coff_archive::Member::Meta => None,
     }
 }

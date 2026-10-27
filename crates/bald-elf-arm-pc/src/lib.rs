@@ -28,7 +28,11 @@ impl PcField {
     pub const fn width(self) -> usize {
         match self {
             PcField::ThumbPc8 => 2,
-            _ => 4,
+            PcField::ArmAlu
+            | PcField::ArmLdr
+            | PcField::ArmLdrs
+            | PcField::ThumbAdr
+            | PcField::ThumbLdr => 4,
         }
     }
 

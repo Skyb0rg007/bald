@@ -12,6 +12,7 @@ use bald_resolve_types::Resolution;
 /// ones in a PIE or library unless RELR takes them, and those bound to an
 /// interposable symbol.
 #[cold]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn clear_dynamic_places(
     job: &Job,
     dst: &mut [u8],

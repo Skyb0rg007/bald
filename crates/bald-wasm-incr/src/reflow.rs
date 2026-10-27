@@ -39,7 +39,7 @@ pub fn finish(
         };
         object.code.iter().any(|c| match c.chunk.place {
             Place::At(at) => bodies.get(&at).is_some_and(|b| b.len() as u64 != c.span),
-            _ => false,
+            Place::Dead | Place::Fixed => false,
         })
     });
     let moved_fields = fields

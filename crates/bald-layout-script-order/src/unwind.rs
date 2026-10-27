@@ -31,7 +31,12 @@ pub fn input_types(
                 .iter()
                 .find(|input| input.name == *name && input.size != 0)
                 .map(|_| kind(name)),
-            _ => None,
+            ScriptItem::Align(_)
+            | ScriptItem::SetDot { .. }
+            | ScriptItem::Advance(_)
+            | ScriptItem::Symbol { .. }
+            | ScriptItem::Fill { .. }
+            | ScriptItem::Commons { .. } => None,
         });
         types.retain(|(section, _)| *section != plan.out_sec);
         if let Some(Some(kind)) = first {

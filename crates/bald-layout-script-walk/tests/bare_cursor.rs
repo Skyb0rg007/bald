@@ -1,7 +1,8 @@
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
 use bald_layout_script_types::OutSecs;
-use bald_script_expr::{SectionRef, eval::SymbolSection};
+use bald_script_env::SectionRef;
+use bald_script_expr::eval::SymbolSection;
 
 #[test]
 fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
@@ -77,7 +78,7 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
                     provided_symbols: &Default::default(),
                     base: 0x400000,
                     page: 4096,
-                    separate_code: true,
+                    segments: bald_layout_placement::SegmentRules::gnu(true),
                     headerless: false,
                     load_headers: false,
                     always_made: &[],
@@ -103,7 +104,7 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
             SymbolSection::BodyDot(owner)
             | SymbolSection::Section(owner)
             | SymbolSection::DotIn(owner) => Some(owner),
-            _ => None,
+            SymbolSection::Absolute | SymbolSection::Dot => None,
         };
         assert_eq!(
             actual_owner,

@@ -88,7 +88,8 @@ pub fn parse_expression(text: &str) -> bald_error::Result<bald_script_expr::Expr
 
 #[cfg(test)]
 mod tests {
-    use bald_script_expr::{Env, Expr, eval};
+    use bald_script_env::BaseEnv;
+    use bald_script_expr::{Expr, eval};
     use bald_script_parse_expr::ExprParser;
     use bald_script_parse_state::{Parser, State};
     use bald_script_sections::{Command, Place, SecCommand};
@@ -98,7 +99,7 @@ mod tests {
     struct TestEnv {
         dot: u64,
     }
-    impl Env for TestEnv {
+    impl BaseEnv for TestEnv {
         fn dot(&self) -> u64 {
             self.dot
         }
@@ -218,7 +219,7 @@ mod tests {
     struct SectionEnv {
         dot: u64,
     }
-    impl Env for SectionEnv {
+    impl BaseEnv for SectionEnv {
         fn dot(&self) -> u64 {
             self.dot
         }
@@ -229,7 +230,7 @@ mod tests {
                 _ => None,
             }
         }
-        fn symbol_section(&self, name: &[u8]) -> Option<bald_script_expr::SectionRef> {
+        fn symbol_section(&self, name: &[u8]) -> Option<bald_script_env::SectionRef> {
             (name == b"start").then(|| ".data".into())
         }
         fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
@@ -470,6 +471,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn asciz_and_linker_version_write_bytes() {
         let bytes = |src: &str, linker_version: bool| -> Vec<u8> {
             let s = super::parse_linking(src, None, linker_version).unwrap();
@@ -810,7 +812,7 @@ mod tests {
             .iter()
             .filter_map(|c| match c {
                 SecCommand::Data(d) => Some(d.size),
-                _ => None,
+                SecCommand::Assign(_) | SecCommand::Input(_) | SecCommand::Fill(_) => None,
             })
             .collect();
         assert_eq!(sizes, [4, 1, 2, 8]);

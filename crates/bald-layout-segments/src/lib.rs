@@ -301,7 +301,9 @@ pub fn drop_empty_sections(
                 {
                     true
                 }
-                _ => false,
+                bald_script_sections::SecCommand::Assign(_)
+                | bald_script_sections::SecCommand::Data(_)
+                | bald_script_sections::SecCommand::Fill(_) => false,
             }),
             None if replacing.is_some() => false,
             None => {

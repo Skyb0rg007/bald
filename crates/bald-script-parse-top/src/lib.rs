@@ -578,7 +578,9 @@ impl<'a> TopParser for Parser<'a> {
 fn discard_section(p: &mut Parser<'_>) -> Result<Vec<bald_script_sections::InputSpec>> {
     let only_input = |item| match item {
         SecCommand::Input(spec) => Ok(spec),
-        _ => Err("/DISCARD/ takes input section patterns, nothing else".into()),
+        SecCommand::Assign(_) | SecCommand::Data(_) | SecCommand::Fill(_) => {
+            Err("/DISCARD/ takes input section patterns, nothing else".into())
+        }
     };
     let start = p.pos;
     // Preserve the direct input-spec path for ordinary discard descriptions.

@@ -288,7 +288,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     fn dso(&self, index: usize) -> Option<&'a SharedObject<'link>> {
         match self.files[index].extraction_view() {
             ExtractionView::Dso(dso) => Some(dso),
-            _ => None,
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
         }
     }
 
@@ -401,7 +401,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             .iter()
             .filter_map(move |&index| match files[index].extraction_view() {
                 ExtractionView::Dso(dso) => Some((index, dso)),
-                _ => None,
+                ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
             })
     }
 

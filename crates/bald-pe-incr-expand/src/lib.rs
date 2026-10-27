@@ -100,7 +100,9 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
                         bald_coff_archive::path_identity(&source)
                     ));
                 }
-                _ => {}
+                bald_coff_archive::Member::Coff(_)
+                | bald_coff_archive::Member::Import(_)
+                | bald_coff_archive::Member::Meta => {}
             }
         }
         rebuilt.push(path.as_str());

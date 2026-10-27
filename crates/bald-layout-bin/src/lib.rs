@@ -348,17 +348,16 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             .globals
             .iter()
             .enumerate()
-            .filter_map(|(gidx, g)| match g.def {
-                Definition::Common { size, align }
-                    if g.tls & bald_resolve_types::TLS_COMMON != 0 =>
-                {
-                    tls_commons.push((GlobalId::from_usize_unchecked(gidx), size, align));
-                    None
+            .filter_map(|(gidx, g)| {
+                let Definition::Common { size, align } = g.def else {
+                    return None;
+                };
+                let common = (GlobalId::from_usize_unchecked(gidx), size, align);
+                if g.tls & bald_resolve_types::TLS_COMMON == 0 {
+                    return Some(common);
                 }
-                Definition::Common { size, align } => {
-                    Some((GlobalId::from_usize_unchecked(gidx), size, align))
-                }
-                _ => None,
+                tls_commons.push(common);
+                None
             })
             .collect();
         match opts.sort_common {

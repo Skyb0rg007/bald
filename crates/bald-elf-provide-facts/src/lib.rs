@@ -79,7 +79,7 @@ pub fn record(
         let command = script.commands().iter().position(|command| match command {
             bald_script_sections::Command::Assign(assign) => assign.id == provider.assignment,
             bald_script_sections::Command::Output(output) => output.body.iter().any(|command| matches!(command, bald_script_sections::SecCommand::Assign(assign) if assign.id == provider.assignment)),
-            _ => false,
+            bald_script_sections::Command::Discard(_) | bald_script_sections::Command::Assert(..) => false,
         }).expect("provider has a final command");
         opened.push(Defined {
             kind: FactKind::Default {

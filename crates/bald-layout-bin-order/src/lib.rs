@@ -190,7 +190,13 @@ pub fn collect_call_graph(
             let gidx = *resolution.file_globals.get(file)?.get(slot)?;
             match resolution.globals.get(gidx.index())?.def {
                 Definition::Section(r) => r,
-                _ => return None,
+                Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => return None,
             }
         } else {
             InputSymbolId::from_usize_unchecked(file, sym)
@@ -237,7 +243,13 @@ pub fn collect_call_graph(
                     let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
                     Some(InputSectionId::new(r.file, shndx))
                 }
-                _ => None,
+                Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => None,
             }
         };
         if let (Some(from), Some(to)) = (

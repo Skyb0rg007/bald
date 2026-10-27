@@ -106,7 +106,7 @@ pub fn resolve<'a>(
                             return Some((index, first.source_object().unwrap()));
                         }
                     }
-                    _ => {}
+                    Definition::Absolute(..) | Definition::Section(_) | Definition::Error(_) => {}
                 }
                 None
             });

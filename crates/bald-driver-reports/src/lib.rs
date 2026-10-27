@@ -128,7 +128,9 @@ fn write_reproduction(
                         .unwrap_or_else(|| file.path.clone()),
                 )
             }),
-            _ => None,
+            bald_args_common::InputKind::NativeFile(_)
+            | bald_args_common::InputKind::Lib(_)
+            | bald_args_common::InputKind::Framework(_) => None,
         })
         .collect();
     bald_reproduce::write(

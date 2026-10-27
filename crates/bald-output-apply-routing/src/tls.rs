@@ -136,6 +136,7 @@ pub fn tls_base(layout: &RelocationLayout<'_, '_>, unallocated: bool, flags: u8)
 
 /// Whether `rtype` is one of the absolute address relocations of the
 /// architectures the generic applier serves.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn absolute(arch: Arch, rtype: u32) -> bool {
     match arch {
         Arch::X86_64 => matches!(rtype, R_X86_64_64 | R_X86_64_32 | R_X86_64_32S),

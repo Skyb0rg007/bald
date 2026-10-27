@@ -1,5 +1,6 @@
+use bald_script_env::{BaseEnv, SectionRef, SymbolOrigin};
+use bald_script_expr::Expr;
 use bald_script_expr::eval::eval_in_section;
-use bald_script_expr::{Env, Expr, SectionRef, SymbolOrigin};
 use bald_script_operators::BinOp;
 
 /// One output section `.text` at `address` holding `size` bytes.
@@ -7,7 +8,7 @@ struct Text {
     address: u64,
     size: u64,
 }
-impl Env for Text {
+impl BaseEnv for Text {
     fn lld(&self) -> bool {
         true
     }

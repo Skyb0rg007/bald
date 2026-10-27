@@ -130,7 +130,7 @@ pub fn decode(insn: u32, at: u64) -> Option<(Branch, u64)> {
             let raw = s << 20 | j2 << 19 | j1 << 18 | ((insn >> 16) & 0x3f) << 12 | imm11 << 1;
             ((raw << 11) as i32 >> 11) as i64
         }
-        _ => {
+        Branch::B | Branch::Bl | Branch::Blx => {
             let (i1, i2) = (!(j1 ^ s) & 1, !(j2 ^ s) & 1);
             let raw = s << 24 | i1 << 23 | i2 << 22 | ((insn >> 16) & 0x3ff) << 12 | imm11 << 1;
             ((raw << 7) as i32 >> 7) as i64
@@ -172,7 +172,7 @@ pub fn encode(kind: Branch, at: u64, target: u64) -> Option<(u16, u16)> {
     let base = match kind {
         Branch::B => 0x9000,
         Branch::Bl => 0xd000,
-        _ => 0xc000,
+        Branch::Blx | Branch::Bcc(_) => 0xc000,
     };
     let first = 0xf000 | s << 10 | ((v >> 12) & 0x3ff);
     let second = base | j1 << 13 | j2 << 11 | ((v >> 1) & 0x7ff);
@@ -263,7 +263,7 @@ pub fn write(
     };
     let site_kind = match kind {
         Branch::Bl | Branch::Blx => Branch::Bl,
-        _ => Branch::B,
+        Branch::B | Branch::Bcc(_) => Branch::B,
     };
     let Some(to_stub) = encode(site_kind, site_address, stub_address).filter(|_| fits) else {
         return false;

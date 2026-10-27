@@ -1,9 +1,10 @@
+use bald_script_env::{BaseEnv, SectionRef, SymbolOrigin};
+use bald_script_expr::Expr;
 use bald_script_expr::eval::{SymbolSection, eval_in_section};
-use bald_script_expr::{Env, Expr, SectionRef, SymbolOrigin};
 use bald_script_operators::BinOp;
 
 struct Prefix;
-impl Env for Prefix {
+impl BaseEnv for Prefix {
     fn lld(&self) -> bool {
         true
     }

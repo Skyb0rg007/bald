@@ -190,7 +190,7 @@ pub fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>)
             Command::Output(output) => (output.body.iter())
                 .filter_map(|command| match command {
                     SecCommand::Assign(assign) => Some(assign.id.get()),
-                    _ => None,
+                    SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
                 })
                 .collect(),
             Command::Discard(_) | Command::Assert(..) => vec![],
@@ -250,7 +250,7 @@ mod tests {
         (sections.commands().iter())
             .filter_map(|command| match command {
                 Command::Assign(assign) => Some((assign.name.as_bytes(), &assign.expr)),
-                _ => None,
+                Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
             })
             .collect()
     }

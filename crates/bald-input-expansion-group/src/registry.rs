@@ -31,7 +31,7 @@ impl Registry {
                     file.registration.as_os_str().as_encoded_bytes(),
                     file.producer,
                 ),
-                _ => continue,
+                InputKind::Lib(_) | InputKind::Framework(_) => continue,
             };
             if producer {
                 registry.sources.entry(name.to_vec()).or_default();

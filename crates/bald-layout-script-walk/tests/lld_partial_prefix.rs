@@ -1,6 +1,7 @@
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
-use bald_script_expr::{SectionRef, eval::SymbolSection};
+use bald_script_env::SectionRef;
+use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Command;
 use std::num::NonZeroU32;
 
@@ -55,7 +56,10 @@ fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
                     provided_symbols: &provided,
                     base: 0,
                     page: 4096,
-                    separate_code: false,
+                    segments: bald_layout_placement::SegmentRules {
+                        separate_code: false,
+                        lld: bald_layout_placement::LldSegments::when(true, true),
+                    },
                     headerless: true,
                     load_headers: false,
                     always_made: &[],

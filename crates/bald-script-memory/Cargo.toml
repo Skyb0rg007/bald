@@ -12,6 +12,7 @@ bald-script-decls = { path = "../bald-script-decls" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-script-expr = { path = "../bald-script-expr" }
+bald-script-env = { path = "../bald-script-env" }
 bald-script-sections = { path = "../bald-script-sections" }
 
 [lints]

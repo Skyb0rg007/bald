@@ -159,7 +159,7 @@ pub fn assign_reusing(
                     provided_symbols: provided,
                     base: 0,
                     page,
-                    separate_code: false,
+                    segments: bald_layout_placement::SegmentRules::gnu(false),
                     headerless: false,
                     load_headers: false,
                     always_made: &[],

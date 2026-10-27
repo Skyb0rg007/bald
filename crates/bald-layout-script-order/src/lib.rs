@@ -241,7 +241,9 @@ pub fn order_keys(
             Command::Output(os) if !sc.dropped(ci) && !os.overwrite_orphan => {
                 Some((ci as i64, os.name.as_bytes()))
             }
-            _ => None,
+            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {
+                None
+            }
         })
         .map(
             |(ci, name)| match by_command[ci as usize].map(|index| &outsecs[index]) {

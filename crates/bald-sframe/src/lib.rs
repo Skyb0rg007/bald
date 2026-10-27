@@ -129,6 +129,7 @@ impl Plan {
 
 /// The relocation an FDE's start address carries on `arch`; `None` where
 /// SFrame is not defined.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn start_relocation(arch: Arch) -> Option<u32> {
     match arch {
         Arch::X86_64 => Some(R_X86_64_PC32),

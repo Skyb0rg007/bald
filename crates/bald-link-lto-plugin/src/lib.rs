@@ -94,7 +94,7 @@ pub fn load_plugin<'link>(
         if llvm {
             let bitcode = raw.iter().filter_map(|unit| match unit {
                 RawInput::Lto(unit) => Some(unit.data),
-                _ => None,
+                RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
             });
             default_llvm_plugin(bitcode, input_context.verbose())
         } else {

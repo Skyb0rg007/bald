@@ -908,7 +908,9 @@ impl Reader<'_, '_> {
                         node.cv,
                     )
                 }
-                _ => self.state.arena.qualify(t, cv),
+                Kind::Atom { .. } | Kind::Array { .. } | Kind::Function { .. } => {
+                    self.state.arena.qualify(t, cv)
+                }
             };
         }
         let prefix = match k {

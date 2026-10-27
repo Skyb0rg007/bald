@@ -7,6 +7,7 @@ use std::process::{Command, Output};
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
+use bald_test_support_lld::{Flavor, reference_lld};
 
 fn compile(dir: &Path, name: &str, march: &str, source: &str) -> Option<PathBuf> {
     let source_path = dir.join(format!("{name}.s"));
@@ -91,7 +92,11 @@ fn rvc_lui_writes_c_lui_or_c_li_and_checks_range() {
         let start =
             u64::from_le_bytes(bytes[header + 24..header + 32].try_into().unwrap()) as usize;
         let size = u64::from_le_bytes(bytes[header + 32..header + 40].try_into().unwrap()) as usize;
-        for record in bytes[start..start + size].chunks_exact_mut(24) {
+        for record in bytes[start..start + size]
+            .as_chunks_mut::<24>()
+            .0
+            .iter_mut()
+        {
             if u32::from_le_bytes(record[8..12].try_into().unwrap()) == 26 {
                 record[8..12].copy_from_slice(&46u32.to_le_bytes());
                 replaced += 1;
@@ -211,5 +216,136 @@ fn privileged_spec_versions_merge_as_each_linker_does() {
                 .find_map(|line| line.trim().strip_prefix("Tag_RISCV_priv_spec_minor: "));
             assert_eq!(found, minor, "{flavor}: {attributes}");
         }
+    }
+}
+
+/// An object whose `.riscv.attributes` holds exactly `arch`: the section is
+/// written byte by byte, so no assembler normalizes the string first.
+fn raw_arch_object(dir: &Path, name: &str, arch: &str) -> PathBuf {
+    let mut payload = vec![5];
+    payload.extend_from_slice(arch.as_bytes());
+    payload.push(0);
+    let mut subsection = vec![1];
+    subsection.extend_from_slice(&(5 + payload.len() as u32).to_le_bytes());
+    subsection.extend_from_slice(&payload);
+    let mut section = vec![b'A'];
+    section.extend_from_slice(&(10 + subsection.len() as u32).to_le_bytes());
+    section.extend_from_slice(b"riscv\0");
+    section.extend_from_slice(&subsection);
+    let bytes: Vec<String> = section.iter().map(u8::to_string).collect();
+    let source = format!(
+        ".text\n.globl {name}\n{name}: ret\n.section .riscv.attributes,\"\",@0x70000003\n.byte {}\n",
+        bytes.join(",")
+    );
+    // llvm-mc, unlike the clang driver, adds no build attributes of its own.
+    let source_path = dir.join(format!("{name}.s"));
+    std::fs::write(&source_path, source).unwrap();
+    let object = dir.join(format!("{name}.o"));
+    let status = Command::new("llvm-mc")
+        .args(["-triple=riscv64", "-filetype=obj", "-o"])
+        .arg(&object)
+        .arg(&source_path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    object
+}
+
+fn output_arch(image: &Path) -> String {
+    let attributes = readelf_stdout(&["-A"], image);
+    attributes
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Tag_RISCV_arch: "))
+        .unwrap_or_else(|| panic!("no Tag_RISCV_arch: {attributes}"))
+        .trim_matches('"')
+        .to_owned()
+}
+
+#[test]
+fn ld_lld_writes_implied_extensions_into_the_output_arch() {
+    let Some(dir) = setup() else { return };
+    let dir = dir.path();
+    // Inputs, then LLD 23's output string. GNU ld writes the merged inputs.
+    let cases: &[(&[&str], &str)] = &[
+        (
+            &["rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zifencei2p0"],
+            "rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcd1p0",
+        ),
+        (
+            &["rv64i2p1_m2p0_a2p1_c2p0"],
+            "rv64i2p1_m2p0_a2p1_c2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0",
+        ),
+        // Merged first, then expanded: the three bit-manipulation parts make B.
+        (
+            &["rv64i2p1_zba1p0", "rv64i2p1_zbb1p0", "rv64i2p1_zbs1p0"],
+            "rv64i2p1_b1p0_zba1p0_zbb1p0_zbs1p0",
+        ),
+        (
+            &["rv64i2p1_v1p0"],
+            "rv64i2p1_f2p2_d2p2_v1p0_zicsr2p0_zve32f1p0_zve32x1p0_zve64d1p0_zve64f1p0_zve64x1p0_zvl128b1p0_zvl32b1p0_zvl64b1p0",
+        ),
+        (
+            &["rv64i2p1_zfh1p0"],
+            "rv64i2p1_f2p2_zicsr2p0_zfh1p0_zfhmin1p0",
+        ),
+        // Zca with D stands for C only beside Zcd.
+        (
+            &["rv64i2p1_d2p2_zca1p0_zcd1p0"],
+            "rv64i2p1_f2p2_d2p2_c2p0_zicsr2p0_zca1p0_zcd1p0",
+        ),
+        // A version already present is kept; unknown extensions imply nothing.
+        (
+            &["rv64i2p1_m2p0", "rv64i2p1_m3p0_zmmul9p9_xfoo1p0"],
+            "rv64i2p1_m3p0_zmmul9p9_xfoo1p0",
+        ),
+    ];
+    for (index, (archs, expected)) in cases.iter().enumerate() {
+        let inputs: Vec<PathBuf> = archs
+            .iter()
+            .enumerate()
+            .map(|(at, arch)| {
+                let name = if at == 0 {
+                    "_start".to_owned()
+                } else {
+                    format!("s{index}_{at}")
+                };
+                raw_arch_object(dir, &name, arch)
+            })
+            .collect();
+        let inputs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
+        let bald = link_ok(dir, "ld.lld", &[], &inputs, "bald.out");
+        assert_eq!(output_arch(&bald), *expected, "{archs:?}");
+        let lld = reference_lld(Flavor::LdLld)
+            .args(&inputs)
+            .arg("-o")
+            .arg(dir.join("lld.out"))
+            .output()
+            .unwrap();
+        assert!(lld.status.success(), "{lld:?}");
+        assert_eq!(output_arch(&dir.join("lld.out")), *expected, "{archs:?}");
+        if let [single] = archs {
+            let gnu = link_ok(dir, "ld", &[], &inputs, "gnu.out");
+            assert_eq!(output_arch(&gnu), *single);
+        }
+    }
+}
+
+#[test]
+fn ld_lld_rejects_architectures_llvm_cannot_describe() {
+    let Some(dir) = setup() else { return };
+    let dir = dir.path();
+    // `zcf` exists only on RV32, and Zvl needs a vector extension.
+    for arch in ["rv64i2p1_f2p2_zcf1p0", "rv64i2p1_zvl128b1p0"] {
+        let input = raw_arch_object(dir, "_start", arch);
+        let lld = reference_lld(Flavor::LdLld)
+            .arg(&input)
+            .arg("-o")
+            .arg(dir.join("lld.out"))
+            .output()
+            .unwrap();
+        assert!(!lld.status.success(), "{arch}");
+        let bald = link(dir, "ld.lld", &[], &[&input], "bald.out");
+        assert!(!bald.status.success(), "{arch}: {bald:?}");
+        link_ok(dir, "ld", &[], &[&input], "gnu.out");
     }
 }

@@ -25,7 +25,6 @@ pub fn decompressed_debug_suffix<'link>(
             .is_some_and(|map| map.contains_key(&(shndx as u32))))
     .then(|| &name[PREFIX.len()..])
 }
-
 #[inline(always)]
 pub fn is_gnu_property_section(name: &[u8]) -> bool {
     name == b".note.gnu.property"
@@ -416,6 +415,7 @@ impl DebugOutput {
     }
 
     /// Under gold's `--strip-debug-gdb`, unless everything goes anyway.
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub const fn with_gdb_only(self, gdb_only: bool) -> Self {
         match self {
             Self::Keep | Self::OmitGnuPubnames if gdb_only => Self::StripNonGdb,
@@ -577,6 +577,7 @@ fn common_place<'a>(
 
 /// GNU attaches linker-created inputs to the first regular input. Ordinary
 /// selectors can keep matching the empty name when that gives the same answer.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn bind_linker_file(
     script: &bald_script_sections::Sections,
     file: bald_input_origin::Source<'_>,
@@ -613,6 +614,7 @@ impl SyntheticPolicy {
         self.0 & 4 != 0
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn new(arch: bald_elf_types::Arch, dynamic: bool, build_id: bool) -> Self {
         let machine = match arch {
             bald_elf_types::Arch::X86 => 1,
@@ -895,6 +897,7 @@ pub fn refresh_metadata_offsets(
 
 /// Keep script-only descriptions distinct from actual rebuilt metadata storage.
 #[cold]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn mark_metadata_storage(
     metadata: &bald_layout_types::MetadataLayout,
     plans: &mut [bald_layout_script_types::ScriptSecPlan],

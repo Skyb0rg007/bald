@@ -87,6 +87,7 @@ impl PatchBlobHeader {
         })
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn encode(self) -> [u8; PATCH_BLOB_HEADER_LEN] {
         let mut bytes = [0u8; PATCH_BLOB_HEADER_LEN];
         let mut offset = 0usize;

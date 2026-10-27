@@ -2,12 +2,14 @@
 //! This pass leaves unknown object/region values deferred and only propagates
 //! arithmetic diagnostics. It runs only for scripts containing division.
 pub mod defaults;
-use bald_script_expr::{Assign, Env, Expr, SectionRef, eval::eval_in_section};
+use bald_script_env::{BaseEnv, SectionRef};
+use bald_script_expr::{Assign, Expr, eval::eval_in_section};
 use bald_script_operators::BinOp;
 use bald_script_sections::{Command, SecCommand};
 use std::cell::{Cell, RefCell};
 
 /// A literal nonzero divisor cannot acquire an early zero diagnostic.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn needs_check(expr: &Expr) -> bool {
     expr.any(&|node| match node {
         Expr::Bin(BinOp::Div | BinOp::Mod, _, divisor) => {
@@ -29,7 +31,7 @@ pub fn script_needs_check(sections: &bald_script_sections::Sections) -> bool {
         Command::Output(output) => output.body.iter().any(|command| {
             matches!(command, SecCommand::Assign(assignment) if needs_check(&assignment.expr))
         }),
-        _ => false,
+        Command::Discard(_) | Command::Assert(..) => false,
     }
     })
 }
@@ -65,12 +67,12 @@ pub fn check(
                 let (top, body) = match command {
                     Command::Assign(assignment) => (Some((assignment, false)), &[][..]),
                     Command::Output(output) => (None, output.body.as_slice()),
-                    _ => (None, &[][..]),
+                    Command::Discard(_) | Command::Assert(..) => (None, &[][..]),
                 };
                 top.into_iter()
                     .chain(body.iter().filter_map(|command| match command {
                         SecCommand::Assign(assignment) => Some((assignment, true)),
-                        _ => None,
+                        SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
                     }))
             })
             .filter(|(assignment, _)| used(assignment) && (!assignment.provide || lld))
@@ -136,7 +138,7 @@ impl Early<'_> {
         eval_in_section(expr, self, body.then_some(&SectionRef::Undefined)).map(|value| value.0)
     }
 }
-impl Env for Early<'_> {
+impl BaseEnv for Early<'_> {
     /// Command-line segment bases reach the script after parsing. The parse
     /// check cannot see them; the link-time check reads them as layout does.
     fn segment_start(&self, name: &str) -> Option<u64> {

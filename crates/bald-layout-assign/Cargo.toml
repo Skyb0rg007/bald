@@ -42,6 +42,7 @@ bald-version-script = { path = "../bald-version-script" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 
 bald-script-expr = { path = "../bald-script-expr" }
+bald-script-env = { path = "../bald-script-env" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-layout-segments = { path = "../bald-layout-segments" }
 

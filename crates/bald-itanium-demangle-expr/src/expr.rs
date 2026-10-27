@@ -113,6 +113,7 @@ fn unresolved_name(p: &mut Parser<'_>) -> R<Id> {
     Some(name)
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn operator_expression(p: &mut Parser<'_>) -> R<Id> {
     let op = p.operator_name()?;
     let node = *p.tree.node(op);

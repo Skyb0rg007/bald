@@ -1,6 +1,7 @@
 use bald_script_expr::Expr;
 use bald_script_parse::parse_expression;
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn value(text: &str) -> u64 {
     match parse_expression(text).unwrap_or_else(|e| panic!("{text}: {e}")) {
         Expr::Num(value) => value,

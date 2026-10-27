@@ -127,7 +127,10 @@ pub fn orphan_region(
         .rev()
         .find_map(|(index, command)| match command {
             bald_script_sections::Command::Output(output) if !script.dropped(index) => Some(output),
-            _ => None,
+            bald_script_sections::Command::Assign(_)
+            | bald_script_sections::Command::Output(_)
+            | bald_script_sections::Command::Discard(_)
+            | bald_script_sections::Command::Assert(..) => None,
         });
     Ok(declared
         .map(|output| bald_layout_script_state::declared_region(script, regions, output))

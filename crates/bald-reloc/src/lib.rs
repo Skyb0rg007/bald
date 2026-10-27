@@ -145,7 +145,13 @@ pub fn build_global_flags(
 fn prefetch_definition(files: &[FileRef], globals: &[bald_resolve_types::Global], g: usize) {
     let definition = |ahead: usize| match globals.get(g + ahead)?.def {
         Definition::Section(reference) => Some((files.get(reference.file.index())?, reference)),
-        _ => None,
+        Definition::Common { .. }
+        | Definition::LinkerDefined
+        | Definition::Absolute { .. }
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::Dynamic { .. }
+        | Definition::DiscardedCommon { .. } => None,
     };
     if let Some((object, _)) = definition(24) {
         bald_parallel_write::prefetch_read(&object.symbols);
@@ -368,7 +374,11 @@ pub fn symbol_size(
     match resolution.globals[gidx.index()].def {
         Definition::Section(id) => section_size(files[id.file.index()], id),
         Definition::Common { size, .. } | Definition::Dynamic { size, .. } => size,
-        _ => 0,
+        Definition::LinkerDefined
+        | Definition::Absolute { .. }
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::DiscardedCommon { .. } => 0,
     }
 }
 
@@ -400,6 +410,7 @@ pub fn relaxed_addend(
 /// whenever the loader binds the symbol — even to the executable's copy or
 /// canonical PLT entry, as in lld (GNU ld writes the copy's size instead).
 #[inline(always)]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn size_site(arch: Arch, rtype: u32) -> bool {
     match arch {
         Arch::X86_64 => matches!(rtype, R_X86_64_SIZE32 | R_X86_64_SIZE64),
@@ -443,6 +454,7 @@ pub fn size_in_place(
 
 /// An unconditional jump instruction starts at `start`: x86-64 `jmp rel32`
 /// or AArch64 `b` (little-endian on aarch64_be too).
+#[expect(clippy::wildcard_enum_match_arm)]
 fn jump_opcode(arch: Arch, bytes: &[u8], start: usize) -> bool {
     match arch {
         Arch::X86_64 => bytes.get(start) == Some(&0xe9) && start + 5 <= bytes.len(),
@@ -457,6 +469,7 @@ fn jump_opcode(arch: Arch, bytes: &[u8], start: usize) -> bool {
 /// A relocated unconditional jump, judged from the relocation and the
 /// instruction bytes alone. x86-64 relocates the displacement after the
 /// one-byte opcode.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn is_jump(arch: Arch, rtype: u32, offset: u64, bytes: &[u8]) -> bool {
     let Ok(off) = usize::try_from(offset) else {
         return false;

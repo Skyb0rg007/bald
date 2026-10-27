@@ -52,7 +52,10 @@ fn empty_overlays_preserve_frontend_dot_without_synthesizing_a_section() {
             let commands = &sections.commands();
             let dot = commands.iter().find_map(|command| match command {
                 Command::Assign(assign) if assign.name == "." => Some(&assign.expr),
-                _ => None,
+                Command::Assign(_)
+                | Command::Output(_)
+                | Command::Discard(_)
+                | Command::Assert(..) => None,
             });
             assert_eq!(dot, lld.then_some(&Expr::Num(0x5000)));
         }

@@ -52,7 +52,7 @@ fn script_input_kinds_keep_native_byte_identity() {
                     InputKind::ScriptFile(file) =>
                         file.path.as_os_str().as_bytes() == name
                             && file.registration.as_os_str().as_bytes() == name,
-                    _ => false,
+                    InputKind::Lib(_) | InputKind::Framework(_) => false,
                 }),
                 "{program}: {name:?}"
             );
@@ -99,7 +99,7 @@ fn exact_native_section_selector_loads_and_retargets_the_native_file() {
                     assert_eq!(file.registration.as_os_str().as_bytes(), b"native\xff.o");
                     Some(&file.path)
                 }
-                _ => None,
+                InputKind::File(_) | InputKind::Lib(_) | InputKind::Framework(_) => None,
             })
             .collect();
         // GNU loads exact selector names; LLD only selects already-loaded files.

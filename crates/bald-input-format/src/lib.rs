@@ -243,6 +243,7 @@ pub fn detect_with_remap<'input>(
     (detection, elf_arch, elf_dense)
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn detect_inner<'input>(
     root: Option<&Path>,
     inputs: &'input [Input<'_>],
@@ -414,7 +415,11 @@ fn read_headers(
             (!is_module_definition_input(pe_definitions, path))
                 .then(|| read_remapped_header(root, path, remap))
         }
-        _ => None,
+        InputKind::File(_)
+        | InputKind::NativeFile(_)
+        | InputKind::ScriptFile(_)
+        | InputKind::Lib(_)
+        | InputKind::Framework(_) => None,
     };
     let workers = (inputs.len() / 64).clamp(1, 16);
     if workers == 1 {
@@ -581,6 +586,7 @@ mod input_format_tests {
         archive
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn archived_format(body: &[u8]) -> InputFormat {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("only.a");

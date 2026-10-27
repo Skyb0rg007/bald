@@ -172,6 +172,7 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.comp(self.left(id));
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn inner(&mut self, id: Id) {
         let node = *self.tree.node(id);
         match node.kind {
@@ -447,6 +448,7 @@ impl<'t, 'a> Printer<'t, 'a> {
 
     /// A closure type: its template head, if any, names its parameters
     /// `$T0`, `$N1`..., and its own synthesized ones print as `auto:N`.
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn lambda(&mut self, id: Id) {
         if self.llvm {
             self.s("'lambda");
@@ -732,6 +734,7 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.array_type(id, mods);
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn mod_list(&mut self, mods: Option<usize>, suffix: bool) {
         let Some(index) = mods else { return };
         if self.failed {
@@ -787,6 +790,7 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.mod_list(entry.next, suffix);
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn print_mod(&mut self, id: Id) {
         match self.kind(id) {
             Kind::Restrict | Kind::RestrictThis => self.s(" restrict"),
@@ -834,6 +838,7 @@ impl<'t, 'a> Printer<'t, 'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn function_type(&mut self, id: Id, mods: Option<usize>) {
         let (mut need_paren, mut need_space, mut xobj) = (false, false, false);
         let mut p = mods;

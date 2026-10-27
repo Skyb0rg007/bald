@@ -27,7 +27,8 @@ pub fn expand<'link>(
                 bald_input_types::LazySym::Def(n)
                 | bald_input_types::LazySym::StrongDef(n)
                 | bald_input_types::LazySym::Common(n) => *n,
-                _ => continue,
+                bald_input_types::LazySym::StrongUndef(_)
+                | bald_input_types::LazySym::WeakUndef(_) => continue,
             };
             if patterns.iter().any(|p| p.matches(name)) && seen.insert(name) {
                 out.push(name.into());

@@ -288,7 +288,9 @@ fn infer_format(
             let path = match &input.kind {
                 InputKind::File(path) => std::path::Path::new(&**path),
                 InputKind::NativeFile(path) => path,
-                _ => return None,
+                InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => {
+                    return None;
+                }
             };
             let mut head = [0u8; 20];
             std::fs::File::open(context.resolve(path))

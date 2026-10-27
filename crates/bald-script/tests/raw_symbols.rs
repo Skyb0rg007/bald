@@ -1,8 +1,9 @@
-use bald_script_expr::{Env, Expr};
+use bald_script_env::BaseEnv;
+use bald_script_expr::Expr;
 use bald_script_sections::{Command, SecCommand};
 
 struct Symbols;
-impl Env for Symbols {
+impl BaseEnv for Symbols {
     fn dot(&self) -> u64 {
         0
     }
@@ -59,10 +60,12 @@ fn raw_assignment_and_expression_names_retain_exact_bytes() {
                             .iter()
                             .filter_map(|command| match command {
                                 SecCommand::Assign(a) => Some(a),
-                                _ => None,
+                                SecCommand::Input(_)
+                                | SecCommand::Data(_)
+                                | SecCommand::Fill(_) => None,
                             })
                             .collect(),
-                        _ => Vec::new(),
+                        Command::Discard(_) | Command::Assert(..) => Vec::new(),
                     })
                     .collect();
                 assert_eq!(assignments[0].name.as_bytes(), name);

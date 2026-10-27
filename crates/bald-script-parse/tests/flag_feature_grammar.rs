@@ -11,7 +11,7 @@ fn flags(text: &str, lld: bool) -> Result<(u64, u64, Vec<String>), String> {
         .iter()
         .find_map(|command| match command {
             SecCommand::Input(spec) => Some((spec.want_flags, spec.reject_flags)),
-            _ => None,
+            SecCommand::Assign(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
         })
         .unwrap();
     Ok((want, reject, script.warnings))

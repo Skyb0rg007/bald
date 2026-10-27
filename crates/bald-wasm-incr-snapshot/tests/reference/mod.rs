@@ -99,7 +99,7 @@ pub fn place_mapped(
         }
         match spot {
             Spot::Fixed | Spot::Address(_) => (content(object, chunk), spot),
-            _ => (0, spot),
+            Spot::Dead | Spot::Body(_) | Spot::Segment(_) | Spot::Custom(..) => (0, spot),
         }
     };
     let code = (object.code.iter().enumerate())
@@ -127,7 +127,7 @@ pub fn place_mapped(
                 relocations: match spot {
                     Spot::Dead => direct_call_relocations(object, chunk),
                     Spot::Body(_) => code_relocations(object, index, chunk),
-                    _ => 0,
+                    Spot::Fixed | Spot::Address(_) | Spot::Segment(_) | Spot::Custom(..) => 0,
                 },
                 offsets: if placed {
                     match rewritten {
@@ -190,7 +190,7 @@ pub fn record(
         .map(|&(spot, relative, binding, width)| {
             let at = match layout.place(spot) {
                 Place::At(at) => at.checked_add(relative),
-                _ => None,
+                Place::Dead | Place::Fixed => None,
             };
             let &(body, _) = layout.bodies.get(binding.body as usize)?;
             binding.capture(image, layout.code_base, at, body, width)
@@ -212,7 +212,7 @@ pub fn record(
         (placed.iter().map(|placed| placed.name.as_str())).chain(files.iter().flat_map(|file| {
             match &file.kind {
                 InputKind::Archive(members) => members.iter().map(|&(name, _)| name).collect(),
-                _ => vec![file.path.as_str()],
+                InputKind::Object | InputKind::Opaque => vec![file.path.as_str()],
             }
         }));
     for name in names {
@@ -242,7 +242,7 @@ pub fn record(
     let archived: Vec<&[u8]> = (files.iter())
         .flat_map(|file| match &file.kind {
             InputKind::Archive(members) => members.iter().map(|&(_, data)| data).collect(),
-            _ => Vec::new(),
+            InputKind::Object | InputKind::Opaque => Vec::new(),
         })
         .collect();
     let mut hashes = bald_wasm_incr_state::hashes::parallel_hashes(&archived).into_iter();
@@ -415,7 +415,11 @@ impl Layout {
                 },
                 span: match code.spot {
                     Spot::Body(index) => self.bodies.get(index as usize).map_or(0, |body| body.1),
-                    _ => 0,
+                    Spot::Dead
+                    | Spot::Fixed
+                    | Spot::Address(_)
+                    | Spot::Segment(_)
+                    | Spot::Custom(..) => 0,
                 },
                 relocations: code.relocations,
                 offsets: code.offsets,

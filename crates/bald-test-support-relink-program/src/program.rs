@@ -106,7 +106,7 @@ fn declaration(global: &Global) -> String {
     let (qualifier, length) = match global.kind {
         Kind::Rodata => ("extern const", global.values.len()),
         Kind::Tls => ("extern __thread", global.values.len()),
-        _ => ("extern", global.values.len()),
+        Kind::Data | Kind::Bss => ("extern", global.values.len()),
     };
     format!("{qualifier} unsigned {}[{length}];\n", global.name)
 }

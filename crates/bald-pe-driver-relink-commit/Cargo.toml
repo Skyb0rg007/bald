@@ -23,7 +23,7 @@ bald-timing = { path = "../bald-timing" }
 bald-error = { path = "../bald-error" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-output-io = { path = "../bald-output-io" }
-bald-output-patch-mapped = { path = "../bald-output-patch-mapped" }
+bald-output-patch-write = { path = "../bald-output-patch-write" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-pe-relink-warnings = { path = "../bald-pe-relink-warnings" }
 anyhow.workspace = true

@@ -35,7 +35,7 @@ pub fn selected(script: &Sections) -> bool {
                 .body
                 .iter()
                 .any(|item| matches!(item, SecCommand::Input(spec) if specific(spec))),
-            _ => false,
+            Command::Assign(_) | Command::Output(_) | Command::Assert(..) => false,
         })
 }
 
@@ -191,13 +191,25 @@ fn materialize_owned<'link>(
             SortCommon::Ascending => {
                 ids.sort_by_key(|id| match resolution.globals[id.index()].def {
                     Definition::Common { align, .. } => align,
-                    _ => unreachable!(),
+                    Definition::Section(_)
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => unreachable!(),
                 })
             }
             SortCommon::Descending => ids.sort_by_key(|id| {
                 std::cmp::Reverse(match resolution.globals[id.index()].def {
                     Definition::Common { align, .. } => align,
-                    _ => unreachable!(),
+                    Definition::Section(_)
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => unreachable!(),
                 })
             }),
         }
@@ -205,7 +217,13 @@ fn materialize_owned<'link>(
             .iter()
             .map(|id| match resolution.globals[id.index()].def {
                 Definition::Common { align, .. } => align,
-                _ => unreachable!(),
+                Definition::Section(_)
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => unreachable!(),
             })
             .max()
             .unwrap_or(1);
@@ -328,7 +346,7 @@ pub fn constrained_inputs(script: &Sections, files: &[FileRef]) -> Vec<(bool, Ve
                     if output.only_if_write.is_none() { break; }
                     descriptions.push(index as u32);
                 }
-                _ => {},
+                Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {},
             }
         }
         if !descriptions.is_empty() {

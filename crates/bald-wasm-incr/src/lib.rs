@@ -17,7 +17,7 @@ use bald_wasm_incr_snapshot::{
 };
 use bald_wasm_object::object::{Chunk, Object, Reloc};
 use bald_wasm_options::Options;
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{Read as _, Seek as _, SeekFrom};
 
 /// Output bytes to write: (file offset, bytes).
 type Writes = Vec<(u64, Vec<u8>)>;
@@ -123,7 +123,7 @@ pub fn patch(
 /// a fresh output.
 fn write_staged(
     path: &std::path::Path,
-    mut file: std::fs::File,
+    file: std::fs::File,
     writes: &Writes,
     size: u64,
 ) -> Result<(), String> {
@@ -136,15 +136,12 @@ fn write_staged(
         bald_output_io::OutputMode::Executable,
     )
     .map_err(|error| format!("the output cannot be staged: {error}"))?;
-    writes
-        .iter()
-        .try_for_each(|(at, bytes)| {
-            file.seek(SeekFrom::Start(*at))
-                .and_then(|_| file.write_all(bytes))
-        })
-        .map_err(|_| String::from("the output cannot be written"))?;
-    file.set_len(size)
-        .map_err(|_| String::from("the output cannot be resized"))?;
+    bald_output_patch_write::write_ranges(
+        &file,
+        writes.iter().map(|(at, bytes)| (*at, bytes.as_slice())),
+        Some(size),
+    )
+    .map_err(|_| String::from("the output cannot be written"))?;
     drop(file);
     transaction
         .commit()

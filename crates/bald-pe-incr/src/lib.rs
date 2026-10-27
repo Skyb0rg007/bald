@@ -709,12 +709,11 @@ fn finish(
     )?;
     bald_pe_incr_directories::relocs::rewrite(tables.headers, &mut image, &removed, &bases)?;
     let debug_bindings = tables.absolute.debug_bindings(&imported);
+    use bald_pe_incr_symtab::Plan;
     match &overlay {
-        bald_pe_incr_symtab::Plan::Fixed { .. } if debug_bindings.is_empty() => {
-            phase("pe-symbols-fixed")
-        }
-        bald_pe_incr_symtab::Plan::Absent => (),
-        _ => phase("pe-symbols-refresh"),
+        Plan::Fixed { .. } if debug_bindings.is_empty() => phase("pe-symbols-fixed"),
+        Plan::Absent => (),
+        Plan::Fixed { .. } | Plan::Rebuild(_) => phase("pe-symbols-refresh"),
     }
     bald_pe_incr_symtab::apply(
         overlay,

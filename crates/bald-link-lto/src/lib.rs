@@ -525,7 +525,7 @@ pub fn run<'link: 'options, 'options>(
             raw.iter().filter_map(|unit| match unit {
                 RawInput::Lto(unit) => unit.syms,
                 RawInput::Member(unit) => Some(unit.syms),
-                _ => None,
+                RawInput::Object(_) | RawInput::Dso(_) => None,
             }),
         )
     });

@@ -198,6 +198,7 @@ impl<'a> ExprParser for Parser<'a> {
         }
     }
     /// `file(sections...)`, `(sections...)` (any file), or a bare `file`.
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn input_item(&mut self) -> Result<InputSpec> {
         let rank = self.st.rank;
         self.st.rank =
@@ -788,6 +789,7 @@ impl<'a> ExprParser for Parser<'a> {
 
     /// Built-in calls stay out of the frame each parenthesis level pays for.
     #[inline(never)]
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn call(&mut self, name: String) -> Result<Expr> {
         match name.as_str() {
             "ALIGN" => {

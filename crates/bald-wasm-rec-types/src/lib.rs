@@ -124,7 +124,7 @@ pub fn read_group(reader: &mut Reader<'_>) -> Result<(Vec<SubType>, bool)> {
                     .values
                     .iter()
                     .any(|&v| !matches!(v, 0x7b..=0x7f | 0x70 | 0x6f | 0x69)),
-                _ => true,
+                Composite::Struct(_) | Composite::Array(_) => true,
             };
         members.push(ty);
     }

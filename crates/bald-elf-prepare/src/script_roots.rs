@@ -30,7 +30,7 @@ pub(super) fn value_refs<'a>(script: &'a Sections) -> Vec<&'a [u8]> {
                     match command {
                         SecCommand::Assign(assignment) => read(&assignment.expr),
                         SecCommand::Data(data) => read(&data.expr),
-                        _ => {}
+                        SecCommand::Input(_) | SecCommand::Fill(_) => {}
                     }
                 }
             }

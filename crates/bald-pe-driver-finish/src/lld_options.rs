@@ -159,6 +159,7 @@ pub fn full_path_rsp(paths: &[std::path::PathBuf]) -> Vec<u8> {
 /// lld-link's `* Linker *` environment block: the working directory (or
 /// `/PDBSOURCEPATH`), the program and PDB paths made absolute under it as
 /// pdbMakeAbsolute() makes them, and the options, quoted.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn pdb_environment(
     pdb: &std::path::Path,
     source_path: Option<&std::path::Path>,

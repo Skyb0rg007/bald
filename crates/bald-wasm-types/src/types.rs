@@ -160,7 +160,9 @@ impl InputTypes {
             .context("invalid function type index")?;
         match &self.groups[group].members[member].composite {
             Composite::Func(ty) => Ok(ty),
-            _ => anyhow::bail!("function or tag uses a non-function type"),
+            Composite::Struct(_) | Composite::Array(_) => {
+                anyhow::bail!("function or tag uses a non-function type")
+            }
         }
     }
 

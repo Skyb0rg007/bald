@@ -23,6 +23,7 @@ use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::FxHashMap;
 
 /// Assignments with inherited metadata, ascending by global.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn script_symbols(
     script: &Sections,
     files: &[FileRef<'_>],
@@ -47,12 +48,12 @@ pub fn script_symbols(
         let (top, body): (Option<_>, &[SecCommand]) = match command {
             Command::Assign(a) => (Some(a), &[]),
             Command::Output(o) if !ld_lld => (None, &o.body),
-            _ => (None, &[]),
+            Command::Output(_) | Command::Discard(_) | Command::Assert(..) => (None, &[]),
         };
         top.into_iter()
             .chain(body.iter().filter_map(|command| match command {
                 SecCommand::Assign(a) => Some(a),
-                _ => None,
+                SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
             }))
     }) {
         if !assign.is_dot() && (!assign.provide || effective.contains(&assign.id)) {
@@ -184,7 +185,9 @@ fn assignment_types(
                 Definition::Absolute { sym_type, .. } => {
                     TypeSource::Value((sym_type, global.visibility()))
                 }
-                _ => return None,
+                Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::DiscardedCommon { .. } => return None,
             })
         };
         let defined = |name: &[u8]| {
@@ -275,7 +278,9 @@ fn assignment_types(
         .into_iter()
         .map(|source| match source {
             TypeSource::Value(value) => value,
-            _ => unreachable!("every assignment type was settled"),
+            TypeSource::Assignment(..) | TypeSource::Visiting => {
+                unreachable!("every assignment type was settled")
+            }
         })
         .collect()
 }
@@ -283,6 +288,7 @@ fn assignment_types(
 /// The symbol whose value an ld.lld expression passes on unchanged, and so
 /// its type with it: lld's `ExprValue` carries the type through a bare
 /// name, `ABSOLUTE(e)`, `ALIGN(e, n)` and the chosen arm of `c ? a : b`.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn lld_value_symbol<'e>(
     expr: &'e Expr,
     condition: &dyn Fn(&Expr) -> Option<u64>,
@@ -299,6 +305,7 @@ fn lld_value_symbol<'e>(
 }
 
 /// Every symbol an expression names, each time it names it.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn symbols_named<'e>(
     expr: &'e Expr,
     out: &mut Vec<&'e [u8]>,
@@ -356,6 +363,7 @@ enum Base {
     Unknown,
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn lld_base(
     expr: &Expr,
     assigned: &[u8],
@@ -386,12 +394,17 @@ fn lld_base(
                 }
                 Definition::Section(_) => Base::Relative(global),
                 Definition::Absolute { .. } => Base::Absolute,
-                _ => Base::Unknown,
+                Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => Base::Unknown,
             }
         }
         Expr::Neg(a) | Expr::Not(a) => match base(a) {
             Base::Unknown => Base::Unknown,
-            _ => Base::Absolute,
+            Base::Relative(_) | Base::Absolute => Base::Absolute,
         },
         Expr::Bin(op, a, b) => combine(*op, base(a), base(b)),
         // ld.lld's `ALIGN(e, n)` aligns `e`'s value within its section;

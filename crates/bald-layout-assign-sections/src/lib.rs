@@ -14,7 +14,9 @@ use bald_layout_builtin_segments::{BuiltinLayout, in_relro, is_relro};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::{BASE_ADDR, Deletions, Placement, Segment, ehdr_size, phdr_size};
+use bald_layout_placement::{
+    BASE_ADDR, Deletions, LldSegments, Placement, Segment, SegmentRules, ehdr_size, phdr_size,
+};
 use bald_layout_script_order::rank::{builtin_tie_rank, section_rank};
 use bald_layout_script_order::{
     Plan, anchors, fed_sections, insert_order, order_keys, report_orphans,
@@ -269,8 +271,7 @@ fn assign_addresses(
                         provided_symbols: &provided_syms(sc, resolution),
                         base,
                         page,
-                        separate_code: control
-                            .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
+                        segments: SegmentRules::gnu(control.script_separate_code(arch)),
                         headerless,
                         load_headers: false,
                         always_made: &[],
@@ -460,7 +461,7 @@ pub fn prepare<'link>(
         | Arch::Sparc64
         | Arch::M68k
         | Arch::Ppc32 => opts.arch.default_image_base(),
-        _ => BASE_ADDR,
+        Arch::X86_64 | Arch::Aarch64 | Arch::Sh4 | Arch::Aarch64Be | Arch::Sh4Be => BASE_ADDR,
     };
     let base: u64 = opts
         .image_base
@@ -703,9 +704,10 @@ pub fn prepare<'link>(
                     provided_symbols: &provided_syms(sc, resolution),
                     base,
                     page,
-                    separate_code: opts
-                        .control
-                        .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
+                    segments: SegmentRules {
+                        separate_code: (opts.control).script_separate_code(arch),
+                        lld: LldSegments::when(opts.lld, opts.rosegment),
+                    },
                     headerless: opts.headerless,
                     load_headers: sc.reads_headers_size() || interp_phdr.is_some(),
                     relro_phdr,
@@ -756,7 +758,7 @@ pub fn prepare<'link>(
         && ordered.is_none()
         && opts.magic == Magic::Normal
         && !opts.headerless
-        && (opts.control).script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86))
+        && (opts.control).script_separate_code(arch)
         && bald_layout_builtin_segments::headers_apart(
             &segments,
             &outsecs,

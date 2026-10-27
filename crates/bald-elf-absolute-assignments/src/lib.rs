@@ -17,7 +17,8 @@
 
 use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution};
-use bald_script_expr::{Env, Expr};
+use bald_script_env::BaseEnv;
+use bald_script_expr::Expr;
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
@@ -55,13 +56,13 @@ pub fn absolute_assignments(
             Command::Output(o) if !script.dropped(command_index) => {
                 (None, o.body.as_slice(), Some(o.name.as_bytes()))
             }
-            _ => continue,
+            Command::Output(_) | Command::Discard(_) | Command::Assert(..) => continue,
         };
         for assign in top
             .into_iter()
             .chain(body.iter().filter_map(|item| match item {
                 SecCommand::Assign(a) => Some(a),
-                _ => None,
+                SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
             }))
         {
             if assign.is_dot() || (assign.provide && !effective.contains(&assign.id)) {
@@ -117,7 +118,7 @@ pub fn absolute_assignments(
                             probe: &low,
                             index: usize::MAX
                         },
-                        Some(&bald_script_expr::SectionRef::Undefined)
+                        Some(&bald_script_env::SectionRef::Undefined)
                     ),
                     Ok((_, bald_script_expr::eval::SymbolSection::Absolute))
                 )
@@ -162,6 +163,7 @@ pub fn absolute_assignments(
 /// `MAX(_start, 1)`, `_start * 2`, `0 - _start`. Such a value is no address
 /// in the image even when it changes with one, so nothing relocates it.
 /// False means "not known": `dv + 8` and `dv - dv` are left to the probes.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn absolute_result(expr: &Expr) -> bool {
     use bald_script_operators::BinOp;
     // ld and lld keep the left operand's section through `+`, `-` (from an
@@ -225,7 +227,7 @@ impl Probe<'_, '_> {
             Definition::Absolute { value, .. } => Some(value),
             Definition::Common { .. } | Definition::DiscardedCommon { .. } => Some(0),
             Definition::WeakUndef | Definition::DeferredUndef => None,
-            _ => Some(self.base),
+            Definition::LinkerDefined | Definition::Dynamic { .. } => Some(self.base),
         }
     }
     // Symbol reads request work rather than recursively entering another
@@ -255,7 +257,7 @@ impl Probe<'_, '_> {
             let value = bald_script_expr::eval::eval_in_section(
                 expr,
                 &At { probe: self, index },
-                section.map(bald_script_expr::SectionRef::from).as_ref(),
+                section.map(bald_script_env::SectionRef::from).as_ref(),
             )
             .ok()
             .map(|(value, _)| value);
@@ -279,7 +281,7 @@ struct At<'a, 'script, 'link> {
     index: usize,
 }
 
-impl Env for At<'_, '_, '_> {
+impl BaseEnv for At<'_, '_, '_> {
     fn dot(&self) -> u64 {
         self.probe.base
     }

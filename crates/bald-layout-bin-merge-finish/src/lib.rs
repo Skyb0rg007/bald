@@ -325,7 +325,13 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 };
                 match resolution.globals[gidx.index()].def {
                     Definition::Section(origin) => Some(origin),
-                    _ => None,
+                    Definition::Common { .. }
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => None,
                 }
             };
             let Some(target) = target else {

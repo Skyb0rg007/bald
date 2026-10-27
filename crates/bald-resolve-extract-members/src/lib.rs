@@ -143,7 +143,7 @@ fn lazy_syms<'link, T: ExtractionInput<'link>>(file: &T) -> &'link [LazySym<'lin
         ExtractionView::Summary {
             syms, lazy: true, ..
         } => syms,
-        _ => &[],
+        ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => &[],
     }
 }
 

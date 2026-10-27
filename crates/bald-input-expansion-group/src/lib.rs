@@ -60,7 +60,7 @@ impl<'link> RawGroup<'link> {
                 .first()
                 .and_then(|script| script.registration.as_ref())
                 .map_or(0, |plan| plan.rank_bias),
-            _ => 0,
+            Self::One(..) | Self::Many(..) => 0,
         };
         let shift = if bias == 0 {
             renumber.place(rank, self.last_rank())
@@ -172,7 +172,7 @@ impl<'link> RawGroup<'link> {
     pub fn last_rank(&self) -> u32 {
         match self {
             RawGroup::Script(_, _, _, last) => *last,
-            _ => 0,
+            RawGroup::One(..) | RawGroup::Many(..) => 0,
         }
     }
 

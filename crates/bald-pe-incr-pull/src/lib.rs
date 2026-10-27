@@ -209,7 +209,9 @@ pub fn next<'a>(
                         .ok_or("thin member path is not UTF-8")?,
                 )?,
                 bald_coff_archive::Member::Import(_) => continue,
-                _ => return Err(format!("{path} would add a member a patch cannot place")),
+                bald_coff_archive::Member::Meta => {
+                    return Err(format!("{path} would add a member a patch cannot place"));
+                }
             };
             if body.starts_with(b"BC\xC0\xDE") || body.starts_with(&[0xDE, 0xC0, 0x17, 0x0B]) {
                 return Err(format!(

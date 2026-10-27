@@ -474,7 +474,9 @@ pub fn validate_patch_plan<'a>(
                             | PatchReloc::Pc(width @ (2 | 4 | 8))
                             | PatchReloc::Abs(width @ (2 | 4 | 8)) => usize::from(width),
                             PatchReloc::Branch26(_) => 4,
-                            _ => anyhow::bail!("invalid relocation transplant width"),
+                            PatchReloc::Abs(_) | PatchReloc::Pc(_) | PatchReloc::Fixed(_) => {
+                                anyhow::bail!("invalid relocation transplant width")
+                            }
                         };
                         let old_offset = usize::try_from(transplant.old_offset)
                             .context("old transplant offset exceeds address space")?;
@@ -820,7 +822,9 @@ fn compile_transplant(
             bytes[..width].copy_from_slice(old);
             u64::from_le_bytes(bytes)
         }
-        _ => anyhow::bail!("invalid relocation transplant width"),
+        PatchReloc::Abs(_) | PatchReloc::Pc(_) | PatchReloc::Fixed(_) => {
+            anyhow::bail!("invalid relocation transplant width")
+        }
     };
     let output_start = output_offset
         .checked_add(new_offset)

@@ -259,7 +259,14 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                     {
                         Some(off + size)
                     }
-                    _ => None,
+                    Definition::Section(_)
+                    | Definition::Common { .. }
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => None,
                 }
             })
             .max()

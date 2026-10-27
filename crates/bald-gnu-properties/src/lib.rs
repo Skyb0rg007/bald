@@ -139,7 +139,7 @@ pub fn merge(
                 Contribution::And(kind, value) if report && kind == feature => {
                     feature_bits[section.file().index()] |= value;
                 }
-                _ => {}
+                Contribution::And(..) | Contribution::Other => {}
             }
         }
     }
@@ -153,7 +153,7 @@ pub fn merge(
                     aarch64_value = Some(aarch64_value.unwrap_or(0) | value);
                 }
                 Contribution::And(kind, value) if kind == feature => feature_value |= value,
-                _ => {}
+                Contribution::And(..) | Contribution::Other => {}
             }
         }
         if aarch64 {

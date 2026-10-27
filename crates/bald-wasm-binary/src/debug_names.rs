@@ -40,7 +40,7 @@ impl<'a> DebugNames<'a> {
         }
         match self {
             Self::Sparse(map) => map.insert(key, name),
-            _ => unreachable!("name map already finalized"),
+            Self::Ordered(_) | Self::Dense(_) => unreachable!("name map already finalized"),
         }
     }
     fn make_sparse(&mut self, additional: usize) {

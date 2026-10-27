@@ -125,6 +125,12 @@ pub fn pe_replace() -> bool {
     std::env::var_os("BALD_INTERNAL_TEST_PE_REPLACE").is_none_or(|value| value != "0")
 }
 
+/// Whether a patch commit aborts just before its final cache marker. Tests
+/// set `BALD_INTERNAL_TEST_COMMIT_CRASH=1` to prove such a crash fails closed.
+pub fn commit_crash() -> bool {
+    std::env::var_os("BALD_INTERNAL_TEST_COMMIT_CRASH").is_some_and(|value| value == "1")
+}
+
 /// The program that checks every output a test link writes, from
 /// `BALD_INTERNAL_VERIFY_OUTPUT`. Test runs set it to make each link run in a
 /// child process and hand its command line to the program afterwards.

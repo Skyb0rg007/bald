@@ -661,6 +661,7 @@ fn implicit_script_args_for<'view, 'arg>(
 /// (unless `-e` named the entry), EXTERN as `-u`, and the assignments as
 /// top-level script assignments — `--defsym`'s, with PROVIDE and HIDDEN.
 /// A `-r` link takes constants only, as numeric `--defsym`s.
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn apply_implicit_scripts(
     common: &mut bald_args_common::CommonArgs<'_>,
     elf: &mut bald_args_elf::ElfArgs,
@@ -815,7 +816,7 @@ fn replace_layout(
                 .iter()
                 .filter_map(|command| match command {
                     Command::Assign(assign) => Some(assign.clone()),
-                    _ => None,
+                    Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
                 })
                 .collect();
             let mut wrapped = Some(layout);
@@ -868,7 +869,7 @@ fn only_adds_sections(layout: &Sections) -> bool {
                     && output.lma_region.is_none()
                     && output.at.is_none()
             }
-            _ => true,
+            Command::Discard(_) | Command::Assert(..) => true,
         })
 }
 

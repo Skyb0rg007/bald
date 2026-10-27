@@ -166,7 +166,9 @@ fn defines(state: &State, indexes: &[usize], key: u128) -> Option<usize> {
                     .find(|(wanted, _)| *wanted == name.as_ref())
                     .filter(|_| has(name, body))
                     .map(|&(_, index)| index),
-                _ => None,
+                bald_coff_archive::Member::Thin(_)
+                | bald_coff_archive::Member::Import(_)
+                | bald_coff_archive::Member::Meta => None,
             })
     })
 }

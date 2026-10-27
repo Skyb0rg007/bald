@@ -39,7 +39,12 @@ pub fn literal_prefix(pattern: &Pattern) -> &[u8] {
     }
     let text = match pattern {
         Pattern::Raw(raw) => raw.bytes.as_slice(),
-        _ => pattern.text().as_bytes(),
+        Pattern::Exact(_)
+        | Pattern::Prefix(_)
+        | Pattern::Suffix(_)
+        | Pattern::Any
+        | Pattern::StarGlob(_)
+        | Pattern::Glob(_) => pattern.text().as_bytes(),
     };
     let literal = text
         .iter()

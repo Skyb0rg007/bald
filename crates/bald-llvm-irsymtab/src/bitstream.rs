@@ -120,7 +120,7 @@ fn scalar(cursor: &mut Cursor<'_>, op: Op) -> Result<u64> {
                 _ => u64::from(b'_'),
             })
         }
-        _ => bail!("invalid aggregate abbreviation operand"),
+        Op::Array | Op::Blob => bail!("invalid aggregate abbreviation operand"),
     }
 }
 fn abbreviation(cursor: &mut Cursor<'_>) -> Result<Vec<Op>> {
@@ -161,6 +161,7 @@ fn abbreviation(cursor: &mut Cursor<'_>) -> Result<Vec<Op>> {
 }
 /// Reads one abbreviated record: its code, blob and first operand, and with
 /// `text`, the low byte of every scalar operand for an identification string.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn record<'a>(
     cursor: &mut Cursor<'a>,
     ops: &[Op],

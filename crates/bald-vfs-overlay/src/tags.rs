@@ -22,6 +22,7 @@ impl Kind {
 pub(super) fn prepare(text: &str) -> Result<Cow<'_, str>> {
     prepare_inner(text, true)
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn prepare_inner(text: &str, retry_indent: bool) -> Result<Cow<'_, str>> {
     // A quoted literal !< is harmless: only actual tag tokens enter the check.
     if !text.contains("!<") {

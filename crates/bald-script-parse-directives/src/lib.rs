@@ -80,6 +80,7 @@ fn format_name(parser: &mut Parser<'_>) -> Result<bald_script_name::Name> {
 }
 
 // PHDRS { name TYPE [FILEHDR] [PHDRS] [AT(e)] [FLAGS(n)] ; ... }
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("{")?;
     loop {
@@ -195,11 +196,12 @@ fn phdr_constant(expression: &mut Expr, pages: (Option<u64>, Option<u64>)) -> Re
             }
             *expression = Expr::Num(x);
         }
-        _ => {}
+        Expr::Num(_) | Expr::Sym(_) | Expr::Defined(_) | Expr::Constant(_) => {}
     }
     Ok(())
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn phdr_expression(parser: &mut Parser<'_>, acc: &Acc) -> Result<Expr> {
     let expression = parser.paren_expr()?;
     if matches!(expression, Expr::Num(_)) {
@@ -226,6 +228,7 @@ fn phdr_expression(parser: &mut Parser<'_>, acc: &Acc) -> Result<Expr> {
     Ok(expression)
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn parse_phdr_options(parser: &mut Parser<'_>, acc: &Acc, decl: &mut PhdrDecl) -> Result<()> {
     let keep = bald_script_clause_policy::Repeated::PhdrAttribute.keep(parser.st.lld);
     loop {

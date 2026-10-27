@@ -108,7 +108,7 @@ fn scan_gcc_lto_symbols<'link>(
         .into_iter()
         .filter(|symbol| match *symbol {
             LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => !defined.contains(name),
-            _ => true,
+            LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_) => true,
         })
         .collect::<Vec<_>>();
     Some(retain_summary(

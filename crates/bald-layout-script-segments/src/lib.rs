@@ -5,23 +5,24 @@
 //! overlap or skip a whole page, where loaded bytes follow a NOBITS section,
 //! where the `MEMORY` region changes, and — off a shared page — where code
 //! meets non-code under `-z separate-code` or a writable section follows
-//! read-only ones.
+//! read-only ones. Run as ld.lld, a segment also ends — off a shared page —
+//! where the permissions change, as lld's `createPhdrs` ends one.
 
 use anyhow::Result;
 use bald_elf_types::{PF_R, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::Segment;
+use bald_layout_placement::{Segment, SegmentRules};
 use bald_layout_script_output::congruent;
 use bald_layout_script_phdr::load_groups;
 use bald_script_sections::Sections;
 
-/// How a script's image maps to segments: the page size, and whether code
-/// gets segments of its own (`-z separate-code`).
+/// How a script's image maps to segments: the page size, and where
+/// segments end ([`SegmentRules`]).
 #[derive(Clone, Copy)]
 pub struct SegmentPolicy<'a> {
     pub headerless: bool,
     pub page: u64,
-    pub separate_code: bool,
+    pub rules: SegmentRules,
     /// The headers must be loaded (the image has a PT_PHDR).
     pub load_headers: bool,
     /// The script, whose `PHDRS` LOADs, when it declares them, are the
@@ -82,7 +83,7 @@ pub fn layout(
 
     // Group them into segments.
     let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
-    let (mut writable, mut executable) = (false, false);
+    let (mut writable, mut executable, mut lead_perm) = (false, false, 0);
     let mut last: Option<(u64, u64, u64, bool)> = None; // (lma, vma, size, loaded)
     let region_of = |address: u64| {
         (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length)
@@ -102,15 +103,21 @@ pub fn layout(
                 {
                     true
                 } else if (end.wrapping_sub(1) & !(page - 1)) == (o.lma & !(page - 1)) {
-                    // Two file pages cannot map onto one memory page.
+                    // Two file pages cannot map onto one memory page. (lld
+                    // gives other permissions a LOAD of their own even here,
+                    // which glibc's loader refuses and the kernel maps with
+                    // the later LOAD's permissions: code then data faults.)
                     false
                 } else {
                     // A whole page skipped, loaded bytes after NOBITS ones,
-                    // code meeting non-code, or writable after read-only.
+                    // code meeting non-code, writable after read-only, or
+                    // (lld) a change of permissions.
+                    let rules = policy.rules;
                     (next_page > last_lma && next_page <= o.lma)
                         || (!last_loaded && loaded)
-                        || (policy.separate_code && executable != (o.flags & SHF_EXECINSTR != 0))
+                        || (rules.separate_code && executable != (o.flags & SHF_EXECINSTR != 0))
                         || (!writable && o.flags & SHF_WRITE != 0)
+                        || rules.lld.is_some_and(|lld| lld.breaks(lead_perm, o.perm()))
                 }
             }
         };
@@ -118,6 +125,7 @@ pub fn layout(
             groups.push(Vec::new());
             writable = false;
             executable = false;
+            lead_perm = o.perm();
         }
         writable |= o.flags & SHF_WRITE != 0;
         executable |= o.flags & SHF_EXECINSTR != 0;
@@ -168,7 +176,7 @@ pub fn layout(
                 || (policy.load_headers && o.lma >= headers_size && o.addr >= headers_size)
         });
     if headers_in_first
-        && policy.separate_code
+        && policy.rules.separate_code
         && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
     {
         let mut header_lma = o.lma.wrapping_sub(headers_size) & !(page - 1);

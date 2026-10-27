@@ -1,5 +1,6 @@
 //! Transactional publication of prepared PE patches and their cache proofs.
-use bald_fast_relink_commit::{loaded_cache_file, patched_identity, reseal_notes, write_header};
+use bald_fast_relink_commit::patched_identity;
+use bald_fast_relink_commit::transaction::Transaction;
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
 use bald_output_retain::side::save_bytes;
@@ -53,8 +54,15 @@ pub struct Commit<'r, 'c, 'k, 'v, 'a> {
     pub warnings_changed: bool,
 }
 
-/// Write a prepared patch: the cache is invalidated first, so a crash
-/// leaves no reusable proof for a partly written image.
+/// A cache field write that must land for the patch to commit.
+fn written(ok: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(ok, "the relink cache cannot be updated");
+    Ok(())
+}
+
+/// Write a prepared patch: the cache's output identity is disowned first
+/// and written last, so a crash leaves no reusable proof for a partly
+/// written image.
 pub fn commit(
     c: &Commit<'_, '_, '_, '_, '_>,
     timer: &mut bald_timing::Timer,
@@ -70,7 +78,9 @@ pub fn commit(
             .filter_map(|input| match &input.kind {
                 bald_args_common::InputKind::File(path) => Some(path.as_ref()),
                 bald_args_common::InputKind::ScriptFile(file) => file.path.to_str(),
-                _ => None,
+                bald_args_common::InputKind::NativeFile(_)
+                | bald_args_common::InputKind::Lib(_)
+                | bald_args_common::InputKind::Framework(_) => None,
             })
             .collect();
         Some(
@@ -111,16 +121,13 @@ pub fn commit(
     } else {
         None
     };
-    let cache_file = loaded_cache_file(c.cache).ok_or(CACHE)?;
+    let mut tx = Transaction::open(c.cache).ok_or(CACHE)?;
     let result = (|| -> anyhow::Result<()> {
         side_outputs.stage(request)?;
-        // Invalidate both argument routes before mutation.
-        for patch in [
-            CacheHeader::args_hash_patch(0),
-            CacheHeader::rename_args_hash_patch(0),
-        ] {
-            write_header(&cache_file, &patch)?;
-        }
+        // Disown the output before mutation, as every format's commit does:
+        // until the final identity below, no proof can reuse this cache for
+        // a partly written image, PDB or patch state.
+        written(tx.disown())?;
         // Staged, so a patch interrupted outright leaves neither torn.
         bald_output_io::stage_for_patch(
             request.output,
@@ -136,9 +143,9 @@ pub fn commit(
                 bald_output_io::OutputMode::Regular,
             )?;
         }
-        bald_output_patch_mapped::write_mapped(&file, &c.writes, c.len)?;
+        bald_output_patch_write::write_mapped(&file, &c.writes, c.len)?;
         if let Some((_, pdb, writes)) = &pdb_file {
-            bald_output_patch_mapped::write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
+            bald_output_patch_write::write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
         }
         request.output_transaction.publish()?;
         if let Some(digests) = bald_input_cache_state::output_digests(c.cache.read()) {
@@ -175,9 +182,9 @@ pub fn commit(
         }
         timer.phase("pe-patch-state");
         for (at, bytes) in &c.repairs {
-            valid &= write_all_at(&cache_file, bytes, *at as u64).is_ok();
+            valid &= tx.write(*at, bytes);
         }
-        valid &= reseal_notes(&cache_file);
+        valid &= tx.reseal_notes();
         valid &= side_outputs.finish(
             c.cache.read(),
             request,
@@ -197,10 +204,9 @@ pub fn commit(
         }
         if valid && let Some(identity) = patched_identity(c.cache, request.output, None) {
             if let Some(plan) = &manifest {
-                plan.write(&cache_file)?;
+                plan.write(tx.file())?;
             }
-            write_header(&cache_file, &CacheHeader::code_root_patch(c.revision))?;
-            write_header(&cache_file, &CacheHeader::output_identity_patch(identity))?;
+            written(tx.write_header(&CacheHeader::code_root_patch(c.revision)))?;
             for patch in [
                 CacheHeader::rename_args_hash_patch(c.args.rename_args_hash()),
                 CacheHeader::args_hash_patch(if c.renamed && manifest.is_none() {
@@ -209,8 +215,10 @@ pub fn commit(
                     c.args.args_hash()
                 }),
             ] {
-                write_header(&cache_file, &patch)?;
+                written(tx.write_header(&patch))?;
             }
+            // The commit marker.
+            written(tx.seal_identity(identity))?;
             if let Some(pending) = &c.absolute {
                 pending.record();
             }

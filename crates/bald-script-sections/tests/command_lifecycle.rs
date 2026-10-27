@@ -122,6 +122,7 @@ fn edits_after_constraint_decisions_are_rejected_before_mutation() {
 }
 
 #[test]
+#[expect(clippy::wildcard_enum_match_arm)]
 fn resolving_types_is_valid_after_decisions_and_changes_no_derived_query() {
     let mut sections = Sections::from_parsed(
         vec![Command::Output(Box::new(OutputSection {

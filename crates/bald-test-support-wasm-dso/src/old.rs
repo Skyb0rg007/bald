@@ -78,7 +78,9 @@ impl Library {
                                 memory64 |= ty.memory64;
                             }
                             TypeRef::Table(_) => tables += 1,
-                            _ => bail!("unsupported shared-library import type"),
+                            TypeRef::FuncExact(_) => {
+                                bail!("unsupported shared-library import type")
+                            }
                         }
                     }
                 }

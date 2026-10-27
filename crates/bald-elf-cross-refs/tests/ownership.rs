@@ -4,7 +4,8 @@ use bald_input_types::GlobalId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_resolve_types::{Definition, Resolution};
 use bald_resolve_types::{Global, NSHARDS, RejectedSymbols, Shard, intern_extra};
-use bald_script_expr::{SectionRef, eval::SymbolSection};
+use bald_script_env::SectionRef;
+use bald_script_expr::eval::SymbolSection;
 use rustc_hash::FxHashMap;
 
 fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resolution<'a> {

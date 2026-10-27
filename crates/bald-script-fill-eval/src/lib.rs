@@ -1,6 +1,7 @@
 //! The expression environment available while a fill is parsed.
 use bald_script_decls::MemoryRegion;
-use bald_script_expr::{Env, Expr};
+use bald_script_env::BaseEnv;
+use bald_script_expr::Expr;
 use bald_script_operators::{BinOp, ConstantKind};
 use std::cell::{Cell, RefCell};
 
@@ -52,7 +53,7 @@ impl FillEnv<'_> {
         value
     }
 }
-impl Env for FillEnv<'_> {
+impl BaseEnv for FillEnv<'_> {
     fn lld(&self) -> bool {
         self.lld
     }
@@ -97,6 +98,7 @@ pub fn evaluate(mut expression: Expr, env: &FillEnv<'_>) -> bald_script_parse_st
     prepare(&mut expression, env)?;
     bald_script_expr::eval(&expression, env).map_err(|error| error.to_string().into())
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn validate_regions(e: &Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<()> {
     match e {
         Expr::Origin(name) | Expr::Length(name) => {
@@ -147,6 +149,7 @@ fn validate_regions(e: &Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Res
     Ok(())
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn prepare(e: &mut Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<()> {
     let lld = env.lld;
     match e {
@@ -364,6 +367,7 @@ pub fn type_preview(
         Err(error) => Err(error),
     }
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 fn contains_pages(e: &Expr) -> bool {
     match e {
         Expr::Constant(_) => true,

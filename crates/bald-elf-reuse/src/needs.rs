@@ -6,6 +6,7 @@ pub struct Needs {
     pub tls: bool,
 }
 impl Needs {
+    #[expect(clippy::wildcard_enum_match_arm)]
     pub fn include(&mut self, arch: Arch, kind: u32) {
         // The ABI's ordinary S+A and S+A-P encodings do not observe GOT/TLS.
         // Unclassified forms retain both proofs, including future encodings.
