@@ -298,39 +298,16 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 } else {
                     crate::reports::Location::Index(value)
                 };
-                Some(crate::reports::MapSymbol {
+                Some(crate::reports::MapSymbol::new(
+                    &objects[r.0],
+                    r.1,
                     location,
-                    size: s.size,
-                    name: s.name.to_owned(),
-                    source: objects[r.0].name.clone(),
-                    input: if s.kind == 1 {
-                        objects[r.0]
-                            .data_names
-                            .get(s.index as usize)
-                            .copied()
-                            .unwrap_or(s.name)
-                            .to_owned()
-                    } else {
-                        s.name.to_owned()
-                    },
-                    input_size: if s.kind == 1 {
-                        objects[r.0]
-                            .data
-                            .get(s.index as usize)
-                            .map_or(s.size, |d| d.bytes.len() as u64)
-                    } else {
-                        s.size
-                    },
-                    input_offset: if s.kind == 1 { s.offset } else { 0 },
-                    output: if s.kind == 1 {
+                    || {
                         segment_index
                             .containing(value)
                             .map_or(".bss", |i| output_segments[i].name.as_str())
-                            .to_owned()
-                    } else {
-                        String::new()
                     },
-                })
+                ))
             })
             .collect();
         crate::reports::map(opts, &output, imports.len() as u32, rows)?;

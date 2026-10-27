@@ -18,7 +18,6 @@ bald-macho-incr-objc = { path = "../bald-macho-incr-objc" }
 bald-macho-incr-body = { path = "../bald-macho-incr-body" }
 bald-relink-reason = { path = "../bald-relink-reason" }
 bald-macho-incr-imports = { path = "../bald-macho-incr-imports" }
-bald-input-name = { path = "../bald-input-name" }
 bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
 bald-macho-incr-exports = { path = "../bald-macho-incr-exports" }
 bald-macho-incr-next = { path = "../bald-macho-incr-next" }

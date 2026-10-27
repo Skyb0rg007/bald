@@ -1,23 +1,11 @@
 //! Cold activation of GNU positional PROVIDEs by earlier selected inputs.
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
+use bald_input_script::provide::bound;
 use bald_input_script::{PositionalProvide, ProvidePhase};
 use bald_script_early::{DefaultPhase, Defined, FactKind};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-fn bound(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"_end"
-            | b"end"
-            | b"_edata"
-            | b"edata"
-            | b"__bss_start"
-            | b"_etext"
-            | b"etext"
-            | b"__etext"
-    )
-}
 pub fn record(
     storage: &bald_input_storage::LinkStorage,
     args: &LinkArgs<'_, '_>,

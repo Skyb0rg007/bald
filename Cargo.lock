@@ -6038,7 +6038,6 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-load",
- "bald-input-name",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-incr-body",
@@ -6146,6 +6145,7 @@ dependencies = [
 name = "bald-macho-incr-exports"
 version = "1.0.0"
 dependencies = [
+ "bald-binary-read",
  "bald-macho-aliases",
  "bald-macho-core",
  "bald-macho-dyld",
@@ -6699,7 +6699,6 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-fingerprint",
  "bald-input-load",
- "bald-input-name",
  "bald-macho-debug",
  "bald-macho-finish-emit",
  "bald-macho-input",
@@ -13234,7 +13233,6 @@ dependencies = [
  "bald-wasm-finish",
  "bald-wasm-image-code",
  "bald-wasm-image-layout",
- "bald-wasm-image-patch",
  "bald-wasm-image-prefix",
  "bald-wasm-image-sections",
  "bald-wasm-import-names",
@@ -13259,9 +13257,9 @@ dependencies = [
  "bald-wasm-binary",
  "bald-wasm-compress",
  "bald-wasm-emit",
- "bald-wasm-image-patch",
  "bald-wasm-incr-fingerprint",
  "bald-wasm-inputs",
+ "bald-wasm-patch",
  "bald-wasm-segments",
  "hashbrown 0.15.5",
 ]
@@ -13294,23 +13292,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-wasm-image-patch"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-ragged-table",
- "bald-wasm-compress",
- "bald-wasm-definitions",
- "bald-wasm-object",
- "bald-wasm-options",
- "bald-wasm-patch",
- "bald-wasm-resolution",
- "bald-wasm-strings",
- "bald-wasm-values",
- "hashbrown 0.15.5",
-]
-
-[[package]]
 name = "bald-wasm-image-prefix"
 version = "1.0.0"
 dependencies = [
@@ -13334,9 +13315,9 @@ dependencies = [
  "bald-wasm-binary",
  "bald-wasm-compress",
  "bald-wasm-const-expr",
- "bald-wasm-image-patch",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-patch",
  "bald-wasm-tables",
  "bald-wasm-value-types",
  "bald-wasm-wrap",
@@ -13799,8 +13780,10 @@ dependencies = [
  "bald-ragged-table",
  "bald-relink-reuse",
  "bald-wasm-compress",
+ "bald-wasm-definitions",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-resolution",
  "bald-wasm-segments",
  "bald-wasm-strings",
  "bald-wasm-values",

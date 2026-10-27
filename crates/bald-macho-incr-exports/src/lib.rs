@@ -3,6 +3,7 @@
 //! name is exported, a name gone is not, and a moved one is exported where
 //! its code now is.
 
+use bald_binary_read::leb128::read_uleb128;
 use bald_macho_core::OutputMode;
 use bald_macho_dyld::Export;
 use bald_macho_exports::ExportInputs;
@@ -148,20 +149,7 @@ fn terminal(export: &Export<'_>) -> Terminal {
 }
 
 fn uleb(bytes: &[u8], at: &mut usize) -> Option<u64> {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = *bytes.get(*at)?;
-        *at += 1;
-        if shift >= 64 {
-            return None;
-        }
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return Some(value);
-        }
-        shift += 7;
-    }
+    read_uleb128(bytes, at).ok()
 }
 
 /// A node's entry, if it has one, and where its edges start. Re-exports and

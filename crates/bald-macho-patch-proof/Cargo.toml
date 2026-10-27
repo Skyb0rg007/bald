@@ -12,7 +12,6 @@ bald-macho-sign = { path = "../bald-macho-sign" }
 bald-execution = { path = "../bald-execution" }
 rayon.workspace = true
 memmap2.workspace = true
-bald-input-name = { path = "../bald-input-name" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }

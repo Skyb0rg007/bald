@@ -135,6 +135,13 @@ impl<'a> Image<'a> {
         Some(Cow::Owned(out))
     }
 
+    /// The little-endian word at `at`, as patched so far.
+    pub fn read_u32(&self, at: usize) -> Option<u32> {
+        Some(u32::from_le_bytes(
+            self.read(at, 4)?[..].try_into().unwrap(),
+        ))
+    }
+
     pub fn write(&mut self, at: usize, bytes: &[u8]) -> Result<(), String> {
         let end = at
             .checked_add(bytes.len())

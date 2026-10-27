@@ -24,14 +24,9 @@ fn location(state: &State, rva: u64, len: u64) -> Option<usize> {
     })
 }
 fn read32(image: &Image<'_>, at: usize) -> Result<u32, String> {
-    Ok(u32::from_le_bytes(
-        image
-            .read(at, 4)
-            .ok_or("loader metadata is outside the image")?
-            .as_ref()
-            .try_into()
-            .unwrap(),
-    ))
+    image
+        .read_u32(at)
+        .ok_or_else(|| "loader metadata is outside the image".into())
 }
 fn write(image: &mut Image<'_>, at: usize, bytes: &[u8]) -> Result<(), String> {
     if image.read(at, bytes.len()).as_deref() != Some(bytes) {

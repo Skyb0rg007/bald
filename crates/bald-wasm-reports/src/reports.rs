@@ -308,6 +308,46 @@ pub struct MapSymbol {
     pub input_offset: u64,
     pub output: String,
 }
+impl MapSymbol {
+    /// The row for symbol `si` of `object`. A data symbol lists its input
+    /// segment and the output segment `data_output` names.
+    pub fn new<'o>(
+        object: &Object<'_>,
+        si: usize,
+        location: Location,
+        data_output: impl FnOnce() -> &'o str,
+    ) -> Self {
+        let s = &object.symbols[si];
+        let data = s.kind == 1;
+        let segment = s.index as usize;
+        Self {
+            location,
+            size: s.size,
+            name: s.name.to_owned(),
+            source: object.name.clone(),
+            input: if data {
+                object.data_names.get(segment).copied().unwrap_or(s.name)
+            } else {
+                s.name
+            }
+            .to_owned(),
+            input_size: if data {
+                object
+                    .data
+                    .get(segment)
+                    .map_or(s.size, |d| d.bytes.len() as u64)
+            } else {
+                s.size
+            },
+            input_offset: if data { s.offset } else { 0 },
+            output: if data {
+                data_output().to_owned()
+            } else {
+                String::new()
+            },
+        }
+    }
+}
 pub fn map(
     opts: &Options,
     bytes: &[u8],

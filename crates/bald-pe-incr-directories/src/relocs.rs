@@ -53,10 +53,7 @@ pub fn rewrite(
     // `.reloc` counts towards the initialized data, by its file size.
     let initialized_at = headers.optional + 8;
     let initialized = |image: &image::Image<'_>| -> Result<u32, String> {
-        let bytes = image.read(initialized_at, 4).ok_or("unreadable headers")?;
-        Ok(u32::from_le_bytes(
-            bytes[..].try_into().map_err(|_| "unreadable headers")?,
-        ))
+        Ok(image.read_u32(initialized_at).ok_or("unreadable headers")?)
     };
     let others = initialized(image)?.saturating_sub(section.raw_size);
     if table.is_empty() {

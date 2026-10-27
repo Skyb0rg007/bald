@@ -211,6 +211,60 @@ fn archive<'a>(name: &'a str, state: &'a State<'_>) -> Option<&'a str> {
             .then_some(path.as_str())
     })
 }
+/// Whether a dirty owner retired, and whether every dirty owner's native
+/// order is independent. Only dirty owners are inspected. The cold directory
+/// authenticates the unchanged graph's absence of order-sensitive data/eager
+/// effects.
+fn dirty_owners(
+    state: &State<'_>,
+    objects: &[(usize, CoffObject<'_>)],
+    needs_guid_order: bool,
+) -> Result<(bool, bool), String> {
+    let retired = objects
+        .iter()
+        .any(|(oi, _)| state.objects[*oi].name == "<removed>");
+    if retired && needs_guid_order {
+        return Err(
+            "archive selection dependencies changed: GUID owner retirement needs current selection"
+                .into(),
+        );
+    }
+    let independent = objects
+        .iter()
+        .filter(|(oi, _)| semantic(&state.objects[*oi].name))
+        .all(|(_, object)| namespace::native_order_independent(object));
+    Ok((retired, independent))
+}
+/// Native append paths prove new CGU/member bytes and bindings. Only new
+/// slots beyond the authenticated old owner ceiling may initialize rows.
+/// Keep all old dependency checks: a missing historical row is an error.
+fn admit_owner(
+    state: &State<'_>,
+    oi: usize,
+    object: &CoffObject<'_>,
+    digest: [u8; 16],
+    ceiling: u64,
+    needs_guid_order: bool,
+) -> Result<(), String> {
+    let new_cgu = state.objects[oi].digest == [0; 16] && object.name.ends_with(".rcgu.o");
+    let new_member = archive(&object.name, state).is_some() && state.objects[oi].digest == digest;
+    if (oi as u64) < ceiling
+        || !(new_cgu || new_member)
+        || needs_guid_order
+        || state
+            .roots
+            .as_ref()
+            .unwrap()
+            .selection_order
+            .as_ref()
+            .unwrap()
+            .owners
+            .is_some()
+    {
+        return Err("selected namespace owner is absent".into());
+    }
+    Ok(())
+}
 /// Load only when fresh selection or a deterministic GUID consumes order.
 #[inline(always)]
 pub fn begin(
@@ -366,21 +420,7 @@ fn prepare_present(
         Some([0]) => false,
         _ => return Err("selected namespace witness mode is invalid".into()),
     };
-    let retired = objects
-        .iter()
-        .any(|(oi, _)| state.objects[*oi].name == "<removed>");
-    if retired && needs_guid_order {
-        return Err(
-            "archive selection dependencies changed: GUID owner retirement needs current selection"
-                .into(),
-        );
-    }
-    // Only dirty owners are inspected. The cold directory authenticates the
-    // unchanged graph's absence of order-sensitive data/eager effects.
-    let independent = objects
-        .iter()
-        .filter(|(oi, _)| semantic(&state.objects[*oi].name))
-        .all(|(_, object)| namespace::native_order_independent(object));
+    let (retired, independent) = dirty_owners(state, objects, needs_guid_order)?;
     let native_selection =
         !needs_guid_order && independent && tree.get(8).flatten().as_deref() == Some(&[1]);
     let mut valid = tree.get(6).flatten().as_deref() == Some(&[1]) && !retired;
@@ -398,33 +438,12 @@ fn prepare_present(
                 return Err("selected namespace owner is stale".into());
             }
         } else {
-            // Native append paths prove new CGU/member bytes and bindings.
-            // Only new slots beyond the authenticated old owner ceiling may
-            // initialize rows. Keep all old dependency checks: a missing
-            // historical row is an error.
             let ceiling = tree
                 .get(7)
                 .flatten()
                 .and_then(|v| Some(u64::from_le_bytes(v.as_ref().try_into().ok()?)))
                 .ok_or("selected owner ceiling is absent")?;
-            let new_cgu = state.objects[*oi].digest == [0; 16] && object.name.ends_with(".rcgu.o");
-            let new_member =
-                archive(&object.name, state).is_some() && state.objects[*oi].digest == digest;
-            if (*oi as u64) < ceiling
-                || !(new_cgu || new_member)
-                || needs_guid_order
-                || state
-                    .roots
-                    .as_ref()
-                    .unwrap()
-                    .selection_order
-                    .as_ref()
-                    .unwrap()
-                    .owners
-                    .is_some()
-            {
-                return Err("selected namespace owner is absent".into());
-            }
+            admit_owner(state, *oi, object, digest, ceiling, needs_guid_order)?;
             born = true;
             valid = false;
         }
