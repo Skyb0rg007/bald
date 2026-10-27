@@ -180,6 +180,7 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
                     segments: bald_layout_placement::SegmentRules {
                         separate_code: false,
                         lld: bald_layout_placement::LldSegments::when(true, true),
+                        paging: bald_layout_placement::Paging::Demand,
                     },
                     headerless: false,
                     load_headers: false,

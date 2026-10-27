@@ -23,6 +23,9 @@ struct Phdr {
     offset: u64,
     vaddr: u64,
     filesz: u64,
+    /// `R`, `RE`, `RWE` and so on: readelf's flags without the blanks.
+    flags: String,
+    align: u64,
 }
 
 fn hex(field: &str) -> u64 {
@@ -45,6 +48,8 @@ fn phdrs(image: &Path) -> Vec<Phdr> {
                 offset: hex(f[1]),
                 vaddr: hex(f[2]),
                 filesz: hex(f[4]),
+                flags: f[6..f.len() - 1].concat(),
+                align: hex(f[f.len() - 1]),
             }
         })
         .collect()
@@ -52,6 +57,14 @@ fn phdrs(image: &Path) -> Vec<Phdr> {
 
 fn kinds(image: &Path) -> Vec<String> {
     phdrs(image).into_iter().map(|p| p.kind).collect()
+}
+
+/// The LOADs of `image` as (flags, p_align).
+fn loads(image: &Path) -> Vec<(String, u64)> {
+    (phdrs(image).into_iter())
+        .filter(|p| p.kind == "LOAD")
+        .map(|p| (p.flags, p.align))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -183,4 +196,86 @@ fn script_without_room_for_headers_writes_no_null_program_header() {
         lld.contains(&"INTERP".to_owned()) && !lld.contains(&"PHDR".to_owned()),
         "{lld:?}"
     );
+}
+
+/// `-N` and `-n` turn off demand paging for script layouts too: GNU ld
+/// (`_bfd_elf_map_sections_to_segments` without D_PAGED) ends a segment
+/// only for a load-address break, a skipped page or loaded bytes after
+/// NOBITS ones, so code, read-only data and data a page apart make one RWE
+/// LOAD; lld ends one only where permissions change, and under `-N` every
+/// section is RWX, so one RWE LOAD there and R E, R, RW under `-n`. GNU
+/// ld's `-N` also makes code writable. bald made three page-aligned LOADs
+/// in every case. p_align is the widest
+/// section's alignment, as in both. bald keeps each offset congruent to its
+/// address modulo the page (the references pack them, and their images
+/// fault), so its images load.
+#[test]
+fn script_layouts_follow_omagic_and_nmagic_segments() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let obj = t.obj("p.s", PROGRAM, &[]);
+    let spread = write_file(
+        &t,
+        "spread.ld",
+        "SECTIONS { .text 0x400000 : { *(.text) } .rodata 0x401000 : { *(.rodata) }\n\
+         .data 0x402000 : { *(.data) } }\n",
+    );
+    // A page skipped after the code ends GNU ld's segment; lld's -N LOAD
+    // spans the gap.
+    let gap = write_file(
+        &t,
+        "gap.ld",
+        "SECTIONS { .text 0x400000 : { *(.text) } .rodata 0x403000 : { *(.rodata) }\n\
+         .data 0x404000 : { *(.data) } }\n",
+    );
+    let have_gnu = system_ld().is_some();
+    type Loads<'a> = &'a [(&'a str, u64)];
+    let cases: [(&Path, &str, Loads<'_>, Loads<'_>); 4] = [
+        (&spread, "-N", &[("RWE", 4)], &[("RWE", 4)]),
+        (
+            &spread,
+            "-n",
+            &[("RWE", 4)],
+            &[("RE", 1), ("R", 1), ("RW", 4)],
+        ),
+        // GNU ld's -N makes code writable.
+        (&gap, "-N", &[("RWE", 1), ("RW", 4)], &[("RWE", 4)]),
+        (
+            &gap,
+            "-n",
+            &[("RE", 1), ("RW", 4)],
+            &[("RE", 1), ("R", 1), ("RW", 4)],
+        ),
+    ];
+    let owned = |list: Loads<'_>| -> Vec<(String, u64)> {
+        (list.iter())
+            .map(|&(flags, align)| (flags.to_owned(), align))
+            .collect()
+    };
+    for (script, flag, gnu, lld) in cases {
+        let args = [flag, "-T", script.to_str().unwrap()];
+        for (linker, expected, reference) in [
+            (Linker::Bald, gnu, Linker::GnuLd),
+            (Linker::BaldLld, lld, Linker::Lld),
+        ] {
+            link(&t, linker, &args, &[&obj], "ours");
+            let ours = t.path("ours");
+            assert_eq!(loads(&ours), owned(expected), "{linker:?} {args:?}");
+            for p in phdrs(&ours).iter().filter(|p| p.kind == "LOAD") {
+                assert_eq!(p.offset % 0x1000, p.vaddr % 0x1000, "{linker:?} {args:?}");
+            }
+            assert_eq!(run(&ours).status.code(), Some(7), "{linker:?} {args:?}");
+            if matches!(reference, Linker::GnuLd) && !have_gnu {
+                continue;
+            }
+            link(&t, reference, &args, &[&obj], "theirs");
+            assert_eq!(
+                loads(&t.path("theirs")),
+                owned(expected),
+                "{reference:?} {args:?}"
+            );
+        }
+    }
 }

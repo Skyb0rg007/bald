@@ -6,12 +6,15 @@
 //! where the `MEMORY` region changes, and — off a shared page — where code
 //! meets non-code under `-z separate-code` or a writable section follows
 //! read-only ones. Run as ld.lld, a segment also ends — off a shared page —
-//! where the permissions change, as lld's `createPhdrs` ends one.
+//! where the permissions change, as lld's `createPhdrs` ends one. Under
+//! `-N`/`-n` (not demand paged) neither code nor writability ends one, nor
+//! (run as ld.lld) a skipped page, nor permissions under `-N`, where lld
+//! makes every section RWX.
 
 use anyhow::Result;
-use bald_elf_types::{PF_R, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
+use bald_elf_types::{PF_R, PF_W, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::{Segment, SegmentRules};
+use bald_layout_placement::{Paging, Segment, SegmentRules};
 use bald_layout_script_output::congruent;
 use bald_layout_script_phdr::load_groups;
 use bald_script_sections::Sections;
@@ -102,22 +105,35 @@ pub fn layout(
                     || !policy.regions.is_empty() && region_of(last_vma) != region_of(o.addr)
                 {
                     true
-                } else if (end.wrapping_sub(1) & !(page - 1)) == (o.lma & !(page - 1)) {
-                    // Two file pages cannot map onto one memory page. (lld
-                    // gives other permissions a LOAD of their own even here,
-                    // which glibc's loader refuses and the kernel maps with
-                    // the later LOAD's permissions: code then data faults.)
-                    false
                 } else {
-                    // A whole page skipped, loaded bytes after NOBITS ones,
-                    // code meeting non-code, writable after read-only, or
-                    // (lld) a change of permissions.
                     let rules = policy.rules;
-                    (next_page > last_lma && next_page <= o.lma)
-                        || (!last_loaded && loaded)
-                        || (rules.separate_code && executable != (o.flags & SHF_EXECINSTR != 0))
-                        || (!writable && o.flags & SHF_WRITE != 0)
-                        || rules.lld.is_some_and(|lld| lld.breaks(lead_perm, o.perm()))
+                    let paged = rules.paging == Paging::Demand;
+                    let shared = (end.wrapping_sub(1) & !(page - 1)) == (o.lma & !(page - 1));
+                    if paged && shared {
+                        // Two file pages cannot map onto one memory page. (lld
+                        // gives other permissions a LOAD of their own even
+                        // here, which glibc's loader refuses and the kernel
+                        // maps with the later LOAD's permissions: code then
+                        // data faults.)
+                        false
+                    } else {
+                        // A whole page skipped (not by lld under -N/-n), or
+                        // loaded bytes after NOBITS ones; demand paged, code
+                        // meeting non-code or writable after read-only; and
+                        // (lld, off a shared page, not under -N) a change of
+                        // permissions.
+                        let skips = ((next_page > last_lma && next_page <= o.lma)
+                            && (paged || rules.lld.is_none()))
+                            || (!last_loaded && loaded);
+                        let page_rules = paged
+                            && ((rules.separate_code
+                                && executable != (o.flags & SHF_EXECINSTR != 0))
+                                || (!writable && o.flags & SHF_WRITE != 0));
+                        let lld = !shared
+                            && rules.paging != Paging::OMagic
+                            && (rules.lld).is_some_and(|lld| lld.breaks(lead_perm, o.perm()));
+                        skips || page_rules || lld
+                    }
                 }
             }
         };
@@ -153,6 +169,7 @@ pub fn layout(
 
     let mut segments: Vec<Segment> = Vec::new();
     let mut offset = headers_size;
+    let gnu_omagic = policy.rules.paging == Paging::OMagic && policy.rules.lld.is_none();
     // From the lowest section, not the default base: a script's image may
     // lie wholly below it (`. = 0x10000;`).
     let mut image_end = (sections.iter())
@@ -231,7 +248,17 @@ pub fn layout(
             offset: segment_offset,
             filesz: 0,
             memsz: 0,
-            align: alignment,
+            // Under -N/-n the widest section's, as GNU ld and lld say (the
+            // offset stays congruent modulo the page, so the image loads).
+            align: if policy.rules.paging == Paging::Demand {
+                alignment
+            } else {
+                group
+                    .iter()
+                    .map(|&(_, s)| outsecs[s].align)
+                    .max()
+                    .unwrap_or(1)
+            },
         };
         let mut lma_end = u128::from(segment.paddr);
         // A declared LOAD holds the zeros of a NOBITS section ahead of a
@@ -242,6 +269,10 @@ pub fn layout(
             segment.first = segment.first.min(position);
             segment.last = segment.last.max(position);
             segment.flags |= o.perm();
+            // GNU ld's -N makes code writable (as lld's makes all RWX).
+            if gnu_omagic && o.flags & SHF_EXECINSTR != 0 {
+                segment.flags |= PF_W;
+            }
             let section_offset = if declared {
                 // NOBITS does not consume its AT> region, but does consume
                 // space within a declared LOAD before subsequent bytes.
