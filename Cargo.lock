@@ -11925,6 +11925,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-aliases"
+version = "1.0.0"
+dependencies = [
+ "bald-script-name",
+]
+
+[[package]]
 name = "bald-script-append"
 version = "1.0.0"
 dependencies = [
@@ -12231,6 +12238,7 @@ version = "1.0.0"
 dependencies = [
  "bald-id",
  "bald-input-origin",
+ "bald-script-aliases",
  "bald-script-assignments",
  "bald-script-decls",
  "bald-script-expr",
