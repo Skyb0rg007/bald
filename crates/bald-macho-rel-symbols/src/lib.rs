@@ -16,6 +16,8 @@ use bald_macho_types::{
 use bald_ragged_table::RaggedTable;
 
 const CU_RECORD: u64 = 32;
+const INSTRUCTIONS: u32 =
+    bald_macho_types::S_ATTR_PURE_INSTRUCTIONS | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS;
 
 struct Global {
     name: Vec<u8>,
@@ -66,9 +68,7 @@ impl MergedGlobals<'_> {
             // Instruction ranges and line programs can contain advances from
             // a CU base. Keep their pinned bodies contiguous; plain data
             // addresses instead follow their canonical storage directly.
-            if object.sections[section.index()].flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS
-                != 0
-            {
+            if object.sections[section.index()].flags & INSTRUCTIONS != 0 {
                 continue;
             }
             let atom = AtomId::new(loser.object(), section);
@@ -338,8 +338,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
             continue;
         };
         let section = objects[oi].sym_sect[si].index();
-        let code =
-            objects[oi].sections[section].flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0;
+        let code = objects[oi].sections[section].flags & INSTRUCTIONS != 0;
         // A pinned losing body needs an atom boundary, not a second symbol
         // with the winner's name. It remains removable by final dead stripping.
         let generated = code.then(|| format!("l$discarded$weak${oi}${si}"));

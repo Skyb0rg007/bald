@@ -21,9 +21,9 @@ fn compile(dir: &std::path::Path, name: &str, source: &str, assembly: bool, dwar
     );
     fs::read(output).unwrap()
 }
-fn check(dwarf: u8) {
+fn check(dwarf: u8, mixed: bool) {
     let dir = std::env::temp_dir().join(format!(
-        "bald-partial-metadata-{}-{dwarf}",
+        "bald-partial-metadata-{}-{dwarf}-{mixed}",
         std::process::id()
     ));
     fs::create_dir_all(&dir).unwrap();
@@ -53,6 +53,16 @@ fn check(dwarf: u8) {
         parse_bytes("b.o".into(), &b).unwrap(),
         parse_bytes("code.o".into(), &code).unwrap(),
     ];
+    if mixed {
+        for object in &mut objects {
+            for section in &mut object.sections {
+                if section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0 {
+                    section.flags = (section.flags & !bald_macho_types::S_ATTR_PURE_INSTRUCTIONS)
+                        | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS;
+                }
+            }
+        }
+    }
     let bytes = build_reusing(
         &mut objects,
         (1, 0x000d0000, 0x000d0000),
@@ -210,11 +220,11 @@ fn check(dwarf: u8) {
 
 #[test]
 fn dwarf4_partial_output_is_self_contained_and_preserves_coalescing() {
-    check(4);
+    check(4, false);
 }
 #[test]
 fn dwarf5_partial_output_is_self_contained_and_preserves_coalescing() {
-    check(5);
+    check(5, false);
 }
 
 #[test]
@@ -357,4 +367,9 @@ fn hidden_inline_static_has_one_storage_and_debug_location_after_repeated_partia
         "{dump}"
     );
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mixed_instruction_sections_preserve_weak_debug_ranges() {
+    check(4, true);
 }
