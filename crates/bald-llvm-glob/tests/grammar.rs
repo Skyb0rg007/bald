@@ -17,7 +17,7 @@ fn llvm_class_bytes_escape_gnu_extensions() {
 }
 #[test]
 fn malformed_globs_fail_before_matching() {
-    for text in ["f[]o", "f[b-a]o", "f[ao", "f*\\", "f[^]o"] {
+    for text in ["f[]o", "f[b-a]o", "f[ao", "f*\\"] {
         assert!(normalize(text.as_bytes()).is_err(), "{text}");
     }
 }

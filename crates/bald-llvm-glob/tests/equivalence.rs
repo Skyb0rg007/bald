@@ -21,6 +21,13 @@ fn reference(pattern: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
             b'[' => {
                 let end =
                     class_len(&pattern[at..])?.ok_or("invalid glob pattern: unmatched '['")? + at;
+                if matches!(&pattern[at..end], b"[!]" | b"[^]") {
+                    output
+                        .get_or_insert_with(|| pattern[..at].to_vec())
+                        .push(b'?');
+                    at = end;
+                    continue;
+                }
                 for index in at..end {
                     if index > at && matches!(pattern[index], b'[' | b'\\') {
                         output

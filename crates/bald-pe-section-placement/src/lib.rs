@@ -15,6 +15,7 @@ pub fn place<'a>(
     comdat_info: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
     folds: FxHashMap<InputSectionRef, InputSectionRef>,
     guard_cf: bool,
+    lld_link: bool,
     slotted: Option<&rustc_hash::FxHashSet<String>>,
 ) -> Result<SectionPlan<'a>> {
     let slotted: Vec<bool> = objects
@@ -79,7 +80,7 @@ pub fn place<'a>(
         warnings: Vec::new(),
         deferred_merges: Vec::new(),
     };
-    merge::apply(objects, &mut plan)?;
+    merge::apply(objects, &mut plan, lld_link)?;
     Ok(plan)
 }
 

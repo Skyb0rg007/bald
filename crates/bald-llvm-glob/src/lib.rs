@@ -31,6 +31,13 @@ pub fn normalize(pattern: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
         }
         let end =
             class_len(&pattern[index..])?.ok_or("invalid glob pattern: unmatched '['")? + index;
+        if matches!(&pattern[index..end], b"[!]" | b"[^]") {
+            output
+                .get_or_insert_with(|| pattern[..index].to_vec())
+                .push(b'?');
+            at = end;
+            continue;
+        }
         let mut cursor = index;
         for relative in memchr::memchr2_iter(b'[', b'\\', &pattern[index + 1..end - 1]) {
             let special = index + 1 + relative;
@@ -62,10 +69,10 @@ pub fn class_len(pattern: &[u8]) -> Result<Option<usize>, &'static str> {
         return Ok(None);
     }
     let mut at = 1;
+    let first = at;
     if matches!(pattern.get(at), Some(b'!' | b'^')) {
         at += 1;
     }
-    let first = at;
     while at < pattern.len() && (at == first || pattern[at] != b']') {
         let low = pattern[at];
         at += 1;

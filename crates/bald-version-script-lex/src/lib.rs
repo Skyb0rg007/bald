@@ -191,6 +191,7 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                             bald_llvm_glob::class_len(&b[i..]).ok().flatten()
                         } else {
                             bald_symbol_pattern::character_class_len(&b[i..])
+                                .filter(|&len| gnu_colons(&b[i..i + len]))
                         };
                         if let Some(len) = len.filter(|&len| b[i..i + len].is_ascii()) {
                             i += len;
@@ -227,4 +228,18 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
         }
     }
     Ok(toks)
+}
+
+fn gnu_colons(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b':' {
+            if bytes.get(at + 1) != Some(&b':') {
+                return false;
+            }
+            at += 1;
+        }
+        at += 1;
+    }
+    true
 }

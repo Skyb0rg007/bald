@@ -9,7 +9,7 @@ use bald_macho_core::MachoPlacements;
 use bald_macho_ids::{AtomId, GlobalId, InputSymbolId, OutputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::diagnostic_symbol;
-use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
+use bald_macho_rel_support::{OutSect, Strtab, indr_target};
 use bald_macho_types::{
     N_ABS, N_EXT, N_INDR, N_NO_DEAD_STRIP, N_PEXT, N_SECT, N_UNDF, N_WEAK_DEF, N_WEAK_REF, Nlist64,
 };
@@ -206,20 +206,6 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         ))
     };
 
-    append_debug_map(objects, &mut strtab, &mut syms, |oi, si, sym| {
-        if sym.is_common() || (sym.is_ext() && sym.is_weak_def()) {
-            let global = global_of.get(objects[oi].sym_name(sym))?;
-            let global = &globals[global.index()];
-            if sym.is_common() {
-                return global.def.is_none().then_some((0, 0));
-            }
-            if global.def != Some(InputSymbolId::from_indices_unchecked(oi, si)) {
-                return None;
-            }
-        }
-        located(oi, si, sym)
-    })?;
-
     let mut labels = 0u32;
     let mut local_name = |name: &[u8], strtab: &mut Strtab| -> Result<u32> {
         if !discard_locals || name.starts_with(b"l") || name.starts_with(b"L") {
@@ -370,6 +356,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         for (g, n) in merged.iter_mut().enumerate() {
             if n.n_type & (N_EXT | N_PEXT) == N_EXT | N_PEXT
                 && matches!(n.n_type_field(), N_SECT | N_ABS)
+                && n.n_desc & N_WEAK_DEF == 0
             {
                 n.n_type &= !N_EXT;
                 if discard_locals {

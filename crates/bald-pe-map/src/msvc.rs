@@ -215,6 +215,10 @@ pub fn write(
         text.push_str("\n Exports\n\n  ordinal    name\n\n");
         let i386 = prepared.i386;
         for export in &prepared.export_requests {
+            if export.forwarder {
+                let _ = writeln!(text, "  {:7}    {}", export.ordinal, export.name);
+                continue;
+            }
             let _ = writeln!(text, "  {:7}    {}", export.ordinal, export.target);
             // lld-link's ExtName: the name the export was given, decorated
             // as a C name on x86, when it is not the symbol's.

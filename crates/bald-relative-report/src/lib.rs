@@ -12,7 +12,7 @@ use bald_resolve_types::Resolution;
 
 /// The report lines, in input order, for an output named `output`. Empty
 /// unless the image has a loader to relocate it and RELATIVE records to
-/// show (RELR replaces them).
+/// show (including sites encoded by RELR).
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn report(
     output: &str,
@@ -21,7 +21,7 @@ pub fn report(
     layout: &Layout<'_>,
 ) -> Result<Vec<String>> {
     let arch = layout.target.arch;
-    let Some(dynamic) = layout.dynamic.info.as_ref() else {
+    let Some(_) = layout.dynamic.info.as_ref() else {
         return Ok(Vec::new());
     };
     let name = match arch {
@@ -29,7 +29,7 @@ pub fn report(
         Arch::X86 => "R_386_RELATIVE",
         _ => return Ok(Vec::new()),
     };
-    if dynamic.layout.relr_dyn_sec.is_some() || !(layout.image.pie || layout.dynamic.shared) {
+    if !(layout.image.pie || layout.dynamic.shared) {
         return Ok(Vec::new());
     }
     let mut lines = Vec::new();

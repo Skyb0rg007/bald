@@ -110,6 +110,8 @@ pub fn configure_plt_relocations(
     let aarch64 = arch.is_aarch64();
     let entry_size = if retpoline {
         retpoline_entry
+    } else if arch == Arch::X86 && ibt {
+        32
     } else if aarch64 && (protection.pads || protection.pac) {
         24
     } else if arch.is_arm() && protection.arm_long {
