@@ -84,8 +84,7 @@ fn commit_keeps_the_finished_output() {
     let transaction = OutputTransaction::default();
     write_file(&output, b"finished", &transaction, OutputMode::Regular).unwrap();
 
-    transaction.commit().unwrap();
-    assert!(transaction.take_superseded().is_empty());
+    assert!(transaction.commit().unwrap().take_superseded().is_empty());
     assert_eq!(fs::read(output).unwrap(), b"finished");
 }
 
@@ -173,8 +172,7 @@ fn commit_exposes_the_superseded_output_for_deferred_cleanup() {
     let output = directory.path("output");
     let transaction = replace_existing(&output, 0o644, b"replacement");
 
-    transaction.commit().unwrap();
-    let superseded = transaction.take_superseded();
+    let superseded = transaction.commit().unwrap().take_superseded();
     assert_eq!(superseded.len(), 1);
     assert_eq!(fs::read(&output).unwrap(), b"replacement");
     assert_eq!(fs::read(&superseded[0]).unwrap(), b"previous");
@@ -258,7 +256,7 @@ fn an_unwritable_directory_falls_back_to_writing_in_place() {
     std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
     let transaction = OutputTransaction::default();
     let written = write_file(&path, b"replacement", &transaction, OutputMode::Regular);
-    let committed = written.and_then(|()| transaction.commit());
+    let committed = written.and_then(|()| Ok(transaction.commit()?));
     std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     committed.unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
@@ -357,5 +355,4 @@ fn rollback_preserves_a_symlink_to_the_owned_inode() {
     assert!(transaction.rollback().is_err());
     assert!(output.symlink_metadata().unwrap().is_symlink());
     assert_eq!(fs::read(&owned).unwrap(), b"candidate");
-    transaction.rollback().unwrap();
 }

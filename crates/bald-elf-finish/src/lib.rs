@@ -335,6 +335,7 @@ pub fn finish_link_expanded<'link>(
                     binding: BindingPolicy::from_args(args.elf, &excluded_lto_symbols),
                     reuse: icf_reuse.as_deref(),
                     merge_prescan: pre_core.as_ref().and_then(PreLayout::merge_prescan),
+                    prescan: pre_core.as_ref().and_then(PreLayout::class),
                     stats: args.common.stats,
                     mode: args.common.icf,
                     relocatable: args.elf.output_kind.is_relocatable(),

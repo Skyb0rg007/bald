@@ -209,8 +209,7 @@ pub(super) fn bin<'link>(
             None
         }
         Some(MergePreparation::Deduplicated(ps, _)) => {
-            // Computed concurrently with the gc mark from the same
-            // classification, so the merge-input lists must agree.
+            // Computed concurrently with the gc mark from the same classification, so the merge-input lists must agree.
             debug_assert_eq!(ps.merge_inputs, merge_inputs);
             fold()?;
             Some(ps.dedup)
@@ -231,8 +230,7 @@ pub(super) fn bin<'link>(
                 _ => scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs),
             });
             folded?;
-            // Dedup here too: bin_core runs inside resolve's window on
-            // non-gc links, which keeps it off layout's critical path.
+            // Dedup here too: bin_core runs inside resolve's window on non-gc links, keeping it off layout's critical path.
             Some(record_and_dedup(storage, cache, files, &merge_inputs, r?)?)
         }
     };
@@ -244,8 +242,7 @@ pub(super) fn bin<'link>(
         .map(|(fi, _)| {
             let fb = &file_bins[fi];
             let places = &chunk_places[fi];
-            // Zeroed is all DROPPED: sections never visited below stay on
-            // untouched pages.
+            // Zeroed is all DROPPED: sections never visited below stay on untouched pages.
             let out = storage.with_arena(|arena| arena.slice_zeroed::<Placement>(fb.classes.len()));
             let placement = |class: SecClass| match class {
                 SecClass::Dropped | SecClass::Property | SecClass::RiscvAttrs => Placement {
@@ -297,7 +294,9 @@ pub(super) fn bin<'link>(
                 .map(|(fi, obj)| {
                     let fb = &file_bins[fi];
                     let places = &chunk_places[fi];
-                    let mut out = Vec::new();
+                    // At most one entry per visited section; sizing avoids allocator-dependent regrowth copies.
+                    let visited = fb.active_secs.map_or(fb.classes.len(), |a| a.iter().len());
+                    let mut out = Vec::with_capacity(visited);
                     let mut visit = |shndx: usize| {
                         let SecClass::Normal { chunk, .. } = fb.classes[shndx].get() else {
                             return;

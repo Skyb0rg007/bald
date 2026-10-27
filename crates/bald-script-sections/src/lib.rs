@@ -549,35 +549,34 @@ impl Sections {
             let Some((spec, os)) = self.spec_at(at) else {
                 continue;
             };
-            let place = match os {
-                None => Place::Discard,
-                Some(os) => {
-                    // Until the link decides the description as a whole,
-                    // each section answers for itself.
-                    let skip = match dropped {
-                        Some(dropped) => dropped[at.cmd_index],
-                        None => os.only_if_write.is_some_and(|w| w != writable),
-                    };
-                    if skip {
-                        continue;
-                    }
-                    Place::Into {
-                        name: os.name.as_bytes(),
-                        rank: spec.rank,
-                        sort: spec.sort,
-                        keep: spec.keep,
-                    }
+            // Until the link decides the description as a whole, each
+            // section answers for itself.
+            if let Some(os) = os
+                && match dropped {
+                    Some(dropped) => dropped[at.cmd_index],
+                    None => os.only_if_write.is_some_and(|w| w != writable),
                 }
-            };
+            {
+                continue;
+            }
             // Candidates arrive in document order, so the first spec that
-            // really matches is the one that claims the section.
+            // really matches is the one that claims the section. Only that
+            // one builds a `Place`.
             if if FILE_SENSITIVE {
                 spec.matches(*file, section, flags)
             } else {
                 spec.matches_flags(flags)
                     && spec.sections.iter().any(|pattern| pattern.matches(section))
             } {
-                return Some(place);
+                return Some(match os {
+                    None => Place::Discard,
+                    Some(os) => Place::Into {
+                        name: os.name.as_bytes(),
+                        rank: spec.rank,
+                        sort: spec.sort,
+                        keep: spec.keep,
+                    },
+                });
             }
         }
         None

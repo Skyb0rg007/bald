@@ -5,7 +5,9 @@ use bald_input_cache_format::{
     CacheEntryRecord, CacheHeader, CacheHeaderPatch, CacheOutputIdentity, OUTPUT_DIGEST_LEN,
 };
 use bald_input_cache_io::output_digest::seal;
-use bald_input_cache_io::{open_loaded_cache, stat_id, stat_path, touch_modified, write_at};
+use bald_input_cache_io::{
+    open_loaded_cache, stat_id, stat_path, touch_modified, write_all_at, write_at,
+};
 use bald_input_cache_notes::note_stamp_field_offset;
 use bald_input_cache_patch::{BuildIdDescriptor, PatchMode, PatchPlan};
 use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, output_digests};
@@ -164,7 +166,7 @@ pub fn commit_foreign(
 /// times need (see `output_digest::seal`): the build ID the patch rewrote,
 /// if it is one, or else the digest noted as it patched, or a hash of the
 /// output.
-fn patched_identity(
+pub fn patched_identity(
     cache: CacheCommit<'_>,
     out: &std::path::Path,
     build_id: Option<BuildIdDescriptor>,
@@ -183,7 +185,7 @@ fn patched_identity(
 
 /// The cache this link loaded, opened for in-place updates while its path
 /// still names it (see `open_loaded_cache`).
-fn loaded_cache_file(cache: CacheCommit<'_>) -> Option<std::fs::File> {
+pub fn loaded_cache_file(cache: CacheCommit<'_>) -> Option<std::fs::File> {
     let loaded = cache.read().loaded()?;
     open_loaded_cache(cache.cache_path()?, loaded.file)
 }
@@ -393,7 +395,16 @@ pub fn reseal_notes(file: &std::fs::File) -> bool {
 }
 
 fn write_header_patch<const N: usize>(file: &std::fs::File, patch: &CacheHeaderPatch<N>) -> bool {
-    write_exact_at(file, patch.bytes(), patch.offset())
+    write_header(file, patch).is_ok()
+}
+
+/// Write a cache header field, as `patch` describes it, to `file`, a cache
+/// opened for in-place updates (`loaded_cache_file`).
+pub fn write_header<const N: usize>(
+    file: &std::fs::File,
+    patch: &CacheHeaderPatch<N>,
+) -> std::io::Result<()> {
+    write_all_at(file, patch.bytes(), patch.offset() as u64)
 }
 
 fn write_commit_marker_best_effort<const N: usize>(

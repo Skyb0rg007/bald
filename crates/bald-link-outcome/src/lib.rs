@@ -83,7 +83,7 @@ pub fn complete_link(
 
 pub fn rollback_output_reporting(
     color: bool,
-    transaction: &OutputTransaction,
+    transaction: OutputTransaction,
     redirect: Option<&bald_special_output::Redirect>,
 ) {
     if let Some(redirect) = redirect {

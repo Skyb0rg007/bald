@@ -1,7 +1,9 @@
 //! Object-wide facts collected while the parser already visits section names.
 
 use bald_elf_abi::Shdr;
-use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHF_LINK_ORDER};
+use bald_elf_types::{
+    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHT_NOTE, SHT_PROGBITS,
+};
 
 use crate::SectionClass;
 
@@ -11,6 +13,12 @@ const SPLIT_STACK: u8 = 4;
 const LINKONCE: u8 = 8;
 const NAME_GROUPS: u8 = 7;
 const HAS_ROOT_NAME: u8 = 8;
+/// An unallocated `.note.GNU-stack`, and whether one is executable.
+const STACK_NOTE: u16 = 1 << 8;
+const STACK_EXEC: u16 = 1 << 9;
+/// LLVM's `.llvm.call-graph-profile`, which the default call-graph sort
+/// reads; a link with none anywhere skips the pass.
+const CG_PROFILE: u16 = 1 << 10;
 
 /// Parse-local facts. Only completion publishes them into SectionFeatures.
 #[derive(Clone, Copy, Default)]
@@ -39,10 +47,11 @@ fn name_group(name: &[u8]) -> u8 {
     }
 }
 
-/// A conservative summary of sections requiring special final-link checks.
-/// Header copies that only change PROGBITS to NOBITS preserve these facts.
+/// A conservative summary of sections requiring special final-link checks,
+/// and the object's GNU stack note. Header copies that only change PROGBITS
+/// to NOBITS preserve these facts.
 #[derive(Clone, Copy, Default)]
-pub struct SectionFeatures(u8);
+pub struct SectionFeatures(u16);
 
 impl SectionFeatures {
     /// `tail` starts at sh_name and includes the remaining string table.
@@ -50,10 +59,10 @@ impl SectionFeatures {
     pub fn observe(&mut self, header: &Shdr, tail: &[u8]) {
         self.0 |= excluded_modes(header, tail);
         if tail.starts_with(b".note.GNU-split-stack\0") {
-            self.0 |= SPLIT_STACK;
+            self.0 |= u16::from(SPLIT_STACK);
         }
         if tail.starts_with(b".gnu.linkonce.") {
-            self.0 |= LINKONCE;
+            self.0 |= u16::from(LINKONCE);
         }
     }
 
@@ -63,12 +72,34 @@ impl SectionFeatures {
         // seven nonempty prefix masks with a root-presence bit. Empty with
         // roots is impossible, leaving its code available for known empty.
         let facts = if names.0 == 0 { HAS_ROOT_NAME } else { names.0 };
-        self.0 = (self.0 & 15) | (facts << 4);
+        self.0 = (self.0 & !0xf0) | (u16::from(facts) << 4);
+    }
+
+    fn name_facts(self) -> u8 {
+        ((self.0 >> 4) & 15) as u8
+    }
+
+    /// The header walk met an `SHT_LLVM_CALL_GRAPH_PROFILE` section.
+    #[inline]
+    pub fn note_cg_profile(&mut self) {
+        self.0 |= CG_PROFILE;
+    }
+
+    #[inline]
+    pub fn has_cg_profile(self) -> bool {
+        self.0 & CG_PROFILE != 0
+    }
+
+    /// The object's `.note.GNU-stack`: `None` without one, else whether it
+    /// asks for an executable stack.
+    #[inline]
+    pub fn stack_note(self) -> Option<bool> {
+        (self.0 & STACK_NOTE != 0).then_some(self.0 & STACK_EXEC != 0)
     }
 
     #[inline]
     pub fn may_have_identifier(self, name: &[u8]) -> bool {
-        let facts = self.0 >> 4;
+        let facts = self.name_facts();
         facts == 0 || facts & name_group(name) != 0
     }
 
@@ -76,41 +107,46 @@ impl SectionFeatures {
     /// marker roots. Prefix collisions may admit extra work, never omit it.
     #[inline]
     pub fn may_have_root_identifier(self, name: &[u8]) -> bool {
-        let facts = self.0 >> 4;
+        let facts = self.name_facts();
         facts == 0 || (facts & HAS_ROOT_NAME != 0 && facts & NAME_GROUPS & name_group(name) != 0)
     }
 
     #[inline]
     pub fn has_split_stack(self) -> bool {
-        self.0 & SPLIT_STACK != 0
+        self.0 & u16::from(SPLIT_STACK) != 0
     }
 
     #[inline]
     pub fn has_linkonce(self) -> bool {
-        self.0 & LINKONCE != 0
+        self.0 & u16::from(LINKONCE) != 0
     }
 
     #[inline]
     pub fn has_excluded(self, lld: bool) -> bool {
-        self.0 & if lld { LLD } else { GNU } != 0
+        self.0 & u16::from(if lld { LLD } else { GNU }) != 0
     }
 }
 
-const _: [(); 1] = [(); std::mem::size_of::<SectionFeatures>()];
+// Two bytes, holding the call-graph flag ObjectFile once kept beside it.
+const _: [(); 2] = [(); std::mem::size_of::<SectionFeatures>()];
 
 /// Whether this section can define a symbol that the final link drops.
 /// Split-DWARF sections define none. Allocated SHF_EXCLUDE sections always
 /// qualify, including otherwise structural section types.
 #[inline]
 pub fn excluded(header: &Shdr, tail: &[u8], lld: bool) -> bool {
-    excluded_modes(header, tail) & if lld { LLD } else { GNU } != 0
+    excluded_modes(header, tail) & u16::from(if lld { LLD } else { GNU }) != 0
 }
 
+/// The exclusion modes of a section, plus the stack-note bits for an
+/// unallocated `.note.GNU-stack`, found on the path unallocated sections
+/// already take so allocated ones pay nothing for it.
 #[inline]
-fn excluded_modes(header: &Shdr, tail: &[u8]) -> u8 {
+fn excluded_modes(header: &Shdr, tail: &[u8]) -> u16 {
+    let both = u16::from(GNU | LLD);
     if header.sh_flags & SHF_ALLOC != 0 {
         return if header.sh_flags & SHF_EXCLUDE != 0 {
-            GNU | LLD
+            both
         } else {
             0
         };
@@ -122,18 +158,25 @@ fn excluded_modes(header: &Shdr, tail: &[u8]) -> u8 {
         return if tail.starts_with(b".debug_") || tail.starts_with(b".zdebug_") {
             0
         } else {
-            GNU | LLD
+            both
         };
     }
-    if tail.starts_with(b".gnu.lto_")
-        || (header.sh_size != 0
-            && tail
-                .strip_prefix(b".note.GNU-stack")
-                .is_some_and(|rest| rest.first().is_none_or(|&byte| byte == 0)))
+    if tail.starts_with(b".gnu.lto_") {
+        return both;
+    }
+    if let Some(rest) = tail.strip_prefix(b".note.GNU-stack")
+        && rest.first().is_none_or(|&byte| byte == 0)
     {
-        GNU | LLD
-    } else if tail.starts_with(b".gnu.warning.") {
-        GNU
+        // GNU ld reads the note by name; assemblers write it as data.
+        let note = match (header.sh_type, header.sh_flags & SHF_EXECINSTR != 0) {
+            (SHT_PROGBITS | SHT_NOTE, true) => STACK_NOTE | STACK_EXEC,
+            (SHT_PROGBITS | SHT_NOTE, false) => STACK_NOTE,
+            _ => 0,
+        };
+        return note | if header.sh_size != 0 { both } else { 0 };
+    }
+    if tail.starts_with(b".gnu.warning.") {
+        u16::from(GNU)
     } else {
         0
     }
@@ -300,5 +343,37 @@ mod tests {
         summary.finish_names(nonalloc);
         assert!(summary.may_have_identifier(b"apple"));
         assert!(!summary.may_have_root_identifier(b"apple"));
+    }
+
+    #[test]
+    fn stack_note_is_an_unallocated_data_section_of_the_exact_name() {
+        use bald_elf_types::{SHF_EXECINSTR, SHT_NOBITS};
+        let note = |kind, flags, name: &[u8]| {
+            let header = Shdr {
+                sh_type: kind,
+                sh_flags: flags,
+                ..Shdr::zeroed()
+            };
+            let mut summary = SectionFeatures::default();
+            summary.observe(&header, name);
+            summary.stack_note()
+        };
+        assert_eq!(
+            note(SHT_PROGBITS, 0, b".note.GNU-stack\0.text"),
+            Some(false)
+        );
+        assert_eq!(
+            note(SHT_PROGBITS, SHF_EXECINSTR, b".note.GNU-stack\0"),
+            Some(true)
+        );
+        assert_eq!(note(SHT_PROGBITS, 0, b".note.GNU-stack.x\0"), None);
+        assert_eq!(note(SHT_PROGBITS, SHF_ALLOC, b".note.GNU-stack\0"), None);
+        assert_eq!(note(SHT_NOBITS, 0, b".note.GNU-stack\0"), None);
+        assert_eq!(note(SHT_PROGBITS, 0, b".note.GNU-split-stack\0"), None);
+        let mut summary = SectionFeatures::default();
+        assert!(!summary.has_cg_profile());
+        summary.note_cg_profile();
+        summary.finish_names(NameFacts::default());
+        assert!(summary.has_cg_profile() && summary.stack_note().is_none());
     }
 }

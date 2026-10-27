@@ -2354,6 +2354,7 @@ dependencies = [
  "bald-icf-types",
  "bald-icf-unwind",
  "bald-input-types",
+ "bald-layout-bin-classify",
  "bald-layout-bin-merge-dedup",
  "bald-layout-dyn-common",
  "bald-rayon",

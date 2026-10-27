@@ -82,7 +82,6 @@ struct SectionScan<'link> {
     has_lto: bool,
     section_features: bald_section_class::features::SectionFeatures,
     name_facts: bald_section_class::features::NameFacts,
-    has_cg_profile: bool,
     has_deplibs: bool,
     attributes_section: Option<NonZeroU32>,
 }
@@ -212,7 +211,6 @@ fn scan_sections<'link>(
         has_lto: false,
         section_features: Default::default(),
         name_facts: Default::default(),
-        has_cg_profile: false,
         has_deplibs: false,
         attributes_section: None,
     };
@@ -265,7 +263,7 @@ fn scan_sections<'link>(
                 }
             }
             SHT_REL | SHT_RELA | SHT_CREL => scan.relocation_tables += 1,
-            SHT_LLVM_CALL_GRAPH_PROFILE => scan.has_cg_profile = true,
+            SHT_LLVM_CALL_GRAPH_PROFILE => scan.section_features.note_cg_profile(),
             SHT_LLVM_DEPENDENT_LIBRARIES => scan.has_deplibs = true,
             SHT_AARCH64_ATTRIBUTES if scan.attributes_section.is_none() => {
                 scan.attributes_section = u32::try_from(i).ok().and_then(NonZeroU32::new);
@@ -868,7 +866,6 @@ fn object_parse_impl<'link>(
             gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
             section_features: scan.section_features,
             common_storage: None,
-            has_cg_profile: scan.has_cg_profile,
             has_deplibs: scan.has_deplibs,
             attributes_section: scan.attributes_section,
             sections: headers.sections,

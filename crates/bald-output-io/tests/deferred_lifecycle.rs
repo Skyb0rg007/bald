@@ -1,41 +1,33 @@
 use bald_output_io::{OutputTransaction, write_artifact};
 use std::sync::{Arc, Mutex};
 
+// Using a transaction after commit or rollback no longer compiles; see the
+// `compile_fail` examples on `OutputTransaction`.
+
 #[test]
-fn rollback_cancels_and_drops_callbacks_and_rejects_later_publication() {
+fn rollback_cancels_and_drops_callbacks() {
     let transaction = OutputTransaction::default();
     let effects = Arc::new(Mutex::new(Vec::new()));
     let resource = Arc::new(());
     let weak = Arc::downgrade(&resource);
     let output_effects = effects.clone();
-    transaction
-        .after_publish(
-            move || {
-                drop(resource);
-                output_effects.lock().unwrap().push(1);
-            },
-            || panic!("an effect that never ran is not retracted"),
-        )
-        .unwrap();
+    transaction.after_publish(
+        move || {
+            drop(resource);
+            output_effects.lock().unwrap().push(1);
+        },
+        || panic!("an effect that never ran is not retracted"),
+    );
     transaction.rollback().unwrap();
     assert!(
         weak.upgrade().is_none(),
         "cancellation must release queued resources"
     );
-    assert!(transaction.publish().is_err());
-    assert!(transaction.commit().is_err());
-    transaction.rollback().unwrap();
-    let output_effects = effects.clone();
-    assert!(
-        transaction
-            .after_publish(move || output_effects.lock().unwrap().push(2), || {})
-            .is_err()
-    );
     assert!(effects.lock().unwrap().is_empty());
 }
 
 #[test]
-fn publish_drains_callbacks_once_and_commit_is_terminal() {
+fn publish_drains_callbacks_once_and_commit_runs_later_ones() {
     let directory = tempfile::tempdir().unwrap();
     let output = directory.path().join("image");
     std::fs::write(&output, b"prior").unwrap();
@@ -45,17 +37,15 @@ fn publish_drains_callbacks_once_and_commit_is_terminal() {
     let observations = Arc::new(Mutex::new(Vec::new()));
     let observed = observations.clone();
     let published = output.clone();
-    transaction
-        .after_publish(
-            move || {
-                observed
-                    .lock()
-                    .unwrap()
-                    .push(std::fs::read(published).unwrap())
-            },
-            || panic!("committed effects are not retracted"),
-        )
-        .unwrap();
+    transaction.after_publish(
+        move || {
+            observed
+                .lock()
+                .unwrap()
+                .push(std::fs::read(published).unwrap())
+        },
+        || panic!("committed effects are not retracted"),
+    );
     transaction.publish().unwrap();
     transaction.publish().unwrap();
     assert_eq!(
@@ -63,21 +53,11 @@ fn publish_drains_callbacks_once_and_commit_is_terminal() {
         &[b"new generation".to_vec()]
     );
     let observed = observations.clone();
-    transaction
-        .after_publish(
-            move || observed.lock().unwrap().push(b"second".to_vec()),
-            || panic!("committed effects are not retracted"),
-        )
-        .unwrap();
-    transaction.commit().unwrap();
-    assert!(transaction.publish().is_err());
-    assert!(transaction.commit().is_err());
-    assert!(transaction.rollback().is_err());
-    assert!(
-        transaction
-            .after_publish(|| panic!("ended transaction cannot run this"), || {})
-            .is_err()
+    transaction.after_publish(
+        move || observed.lock().unwrap().push(b"second".to_vec()),
+        || panic!("committed effects are not retracted"),
     );
+    transaction.commit().unwrap();
     assert_eq!(observations.lock().unwrap().len(), 2);
     assert_eq!(std::fs::read(output).unwrap(), b"new generation");
 }
@@ -94,12 +74,9 @@ fn failed_publication_then_rollback_does_not_execute_deferred_effects() {
     std::fs::remove_file(working).unwrap();
     let effects = Arc::new(Mutex::new(0));
     let recorded = effects.clone();
-    transaction
-        .after_publish(move || *recorded.lock().unwrap() += 1, || {})
-        .unwrap();
+    transaction.after_publish(move || *recorded.lock().unwrap() += 1, || {});
     assert!(transaction.publish().is_err());
     let _ = transaction.rollback();
-    assert!(transaction.publish().is_err());
     assert_eq!(*effects.lock().unwrap(), 0);
     assert!(!output.exists());
     // A new invocation can publish successfully after the failed invocation.
@@ -110,43 +87,17 @@ fn failed_publication_then_rollback_does_not_execute_deferred_effects() {
 }
 
 #[test]
-fn terminal_transactions_cannot_modify_existing_or_new_artifacts() {
-    for committed in [false, true] {
-        let directory = tempfile::tempdir().unwrap();
-        let existing = directory.path().join("existing");
-        let fresh = directory.path().join("fresh");
-        std::fs::write(&existing, b"sentinel").unwrap();
-        let transaction = OutputTransaction::default();
-        if committed {
-            transaction.commit().unwrap();
-        } else {
-            transaction.rollback().unwrap();
-        }
-        for path in [&existing, &fresh] {
-            assert!(write_artifact(path, b"invalid generation", &transaction).is_err());
-            assert!(
-                bald_output_io::write_file(
-                    path,
-                    b"invalid",
-                    &transaction,
-                    bald_output_io::OutputMode::Regular
-                )
-                .is_err()
-            );
-        }
-        assert_eq!(std::fs::read(existing).unwrap(), b"sentinel");
-        assert!(!fresh.exists());
-        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
-        #[cfg(unix)]
-        assert!(
-            bald_output_io::write_file(
-                std::path::Path::new("/dev/null"),
-                b"invalid",
-                &transaction,
-                bald_output_io::OutputMode::Regular
-            )
-            .is_err()
-        );
-        assert!(bald_output_io::create_artifact(std::path::Path::new("-"), &transaction).is_err());
-    }
+fn a_failed_commit_returns_the_open_transaction_for_rollback() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("image");
+    std::fs::write(&output, b"sentinel").unwrap();
+    let transaction = OutputTransaction::default();
+    transaction.reuse_in_place_only_when_unused();
+    write_artifact(&output, b"unpublished", &transaction).unwrap();
+    std::fs::remove_file(transaction.resolve(&output)).unwrap();
+    let Err(failure) = transaction.commit() else {
+        panic!("commit published a torn generation")
+    };
+    failure.transaction.rollback().unwrap();
+    assert_eq!(std::fs::read(output).unwrap(), b"sentinel");
 }

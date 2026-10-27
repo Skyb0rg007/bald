@@ -24,17 +24,8 @@ struct DisplacedOutput {
     identity: Option<bald_output_stage::FileIdentity>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum TransactionStatus {
-    #[default]
-    Open,
-    Committed,
-    RolledBack,
-}
-
 #[derive(Default)]
 struct TransactionState {
-    status: TransactionStatus,
     touched: Vec<TrackedOutput>,
     displaced: Vec<DisplacedOutput>,
     after_publish: Vec<(Effect, Effect)>,
@@ -45,14 +36,6 @@ struct TransactionState {
 
 type Effect = Box<dyn FnOnce() + Send>;
 
-impl TransactionState {
-    fn require_open(&self) -> Result<()> {
-        if self.status != TransactionStatus::Open {
-            return Err(bald_error::internal("output transaction has ended"));
-        }
-        Ok(())
-    }
-}
 /// Exact output files owned by one link invocation.
 ///
 /// On Unix each output is written at its working file and `publish` renames it into place
@@ -63,6 +46,21 @@ impl TransactionState {
 ///
 /// The transaction also owns the link's staging (working files and the
 /// in-place reuse policy), so links in one process never share it.
+///
+/// `commit` and `rollback` take the transaction by value, so nothing can
+/// write, publish or register an effect after either has run:
+///
+/// ```compile_fail,E0382
+/// let transaction = bald_output_io::OutputTransaction::default();
+/// transaction.rollback().unwrap();
+/// transaction.publish().unwrap();
+/// ```
+///
+/// ```compile_fail,E0382
+/// let transaction = bald_output_io::OutputTransaction::default();
+/// let _committed = transaction.commit();
+/// transaction.rollback().unwrap();
+/// ```
 #[derive(Default)]
 pub struct OutputTransaction {
     state: std::sync::Mutex<TransactionState>,
@@ -98,7 +96,6 @@ impl OutputTransaction {
 
     fn record_displaced(&self, original: &Path, aside: PathBuf) {
         let mut state = self.state();
-        debug_assert_eq!(state.status, TransactionStatus::Open);
         state.displaced.push(DisplacedOutput {
             original: original.to_owned(),
             identity: bald_output_stage::entry_identity(&aside).ok(),
@@ -108,7 +105,6 @@ impl OutputTransaction {
 
     fn ensure_path_untracked(&self, path: &Path) -> Result<()> {
         let state = self.state();
-        state.require_open()?;
         if state.touched.is_empty() {
             return Ok(());
         }
@@ -141,7 +137,6 @@ impl OutputTransaction {
             .with_context(|| format!("cannot identify opened output file {}", path.display()))?;
         let key = self.path_key(path)?;
         let mut state = self.state();
-        state.require_open()?;
         if let Some(existing) = state.touched.iter().find(|output| output.key == key) {
             if existing.identity != identity {
                 return Err(bald_error::internal(
@@ -177,7 +172,6 @@ impl OutputTransaction {
     /// rollback can still put them back.
     pub fn publish(&self) -> Result<()> {
         let mut state = self.state();
-        state.require_open()?;
         let TransactionState {
             touched,
             displaced,
@@ -214,14 +208,7 @@ impl OutputTransaction {
             record();
             retractions.push(retract);
         }
-        let mut state = self.state();
-        if state.status == TransactionStatus::RolledBack {
-            // A concurrent rollback already ran: withdraw these records too.
-            drop(state);
-            retractions.into_iter().rev().for_each(|retract| retract());
-            return Err(bald_error::internal("output transaction has ended"));
-        }
-        state.published.extend(retractions);
+        self.state().published.extend(retractions);
         Ok(())
     }
     /// Run `record` once every output is in place at its path, after the
@@ -230,54 +217,47 @@ impl OutputTransaction {
     /// invocation's success, so a rollback after `record` ran runs `retract`
     /// (newest first, before outputs are restored) to withdraw what `record`
     /// wrote; a rollback before it drops both. Commit discards `retract`.
-    /// Registering or publishing after commit/rollback returns an error.
     pub fn after_publish(
         &self,
         record: impl FnOnce() + Send + 'static,
         retract: impl FnOnce() + Send + 'static,
-    ) -> Result<()> {
-        let mut state = self.state();
-        state.require_open()?;
-        state
+    ) {
+        self.state()
             .after_publish
             .push((Box::new(record), Box::new(retract)));
-        Ok(())
     }
     /// Publish every tracked output and make it durable from the
     /// transaction's perspective. Superseded inodes remain available for
-    /// deferred deletion.
-    pub fn commit(&self) -> Result<()> {
-        self.publish()?;
-        let mut state = self.state();
-        state.require_open()?;
-        state.status = TransactionStatus::Committed;
-        state.touched.clear();
-        state.published.clear();
-        Ok(())
+    /// deferred deletion through the returned `CommittedOutputs`. A failed
+    /// publication hands the transaction back, still open, for rollback.
+    pub fn commit(mut self) -> Result<CommittedOutputs, CommitFailure> {
+        if let Err(error) = self.publish() {
+            return Err(CommitFailure {
+                error,
+                transaction: self,
+            });
+        }
+        // Emptied, the dropped transaction has nothing left to roll back.
+        let state = std::mem::take(self.state.get_mut().unwrap_or_else(|p| p.into_inner()));
+        Ok(CommittedOutputs {
+            displaced: state.displaced,
+            _staging: std::mem::take(&mut self.staging),
+        })
     }
     /// Remove outputs this link touched and restore any predecessor which was
     /// renamed aside. Identity checks prevent deleting an unrelated file that
     /// replaced the output path concurrently.
-    pub fn rollback(&self) -> Result<()> {
-        let (touched, displaced, published) = {
-            let mut state = self.state();
-            match state.status {
-                TransactionStatus::RolledBack => return Ok(()),
-                TransactionStatus::Committed => {
-                    return Err(bald_error::internal(
-                        "internal error: committed output transaction cannot roll back",
-                    ));
-                }
-                TransactionStatus::Open => {}
-            }
-            state.status = TransactionStatus::RolledBack;
-            state.after_publish.clear();
-            (
-                std::mem::take(&mut state.touched),
-                std::mem::take(&mut state.displaced),
-                std::mem::take(&mut state.published),
-            )
-        };
+    pub fn rollback(mut self) -> Result<()> {
+        self.roll_back()
+    }
+
+    fn roll_back(&mut self) -> Result<()> {
+        let TransactionState {
+            touched,
+            displaced,
+            published,
+            ..
+        } = std::mem::take(self.state.get_mut().unwrap_or_else(|p| p.into_inner()));
         // Withdraw records of the abandoned generation before its files go.
         for retract in published.into_iter().rev() {
             retract();
@@ -332,13 +312,43 @@ impl OutputTransaction {
             .map(|output| output.path.clone())
             .collect()
     }
+}
 
-    pub fn take_superseded(&self) -> Vec<PathBuf> {
-        let mut state = self.state();
-        debug_assert_eq!(state.status, TransactionStatus::Committed);
-        state
-            .displaced
-            .drain(..)
+/// Failed `OutputTransaction::commit`: the transaction is still open.
+pub struct CommitFailure {
+    pub error: anyhow::Error,
+    pub transaction: OutputTransaction,
+}
+
+impl std::fmt::Debug for CommitFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CommitFailure")
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `?` keeps the error and drops the transaction, which rolls it back.
+impl From<CommitFailure> for anyhow::Error {
+    fn from(failure: CommitFailure) -> Self {
+        failure.error
+    }
+}
+
+/// The outputs of a committed `OutputTransaction`.
+pub struct CommittedOutputs {
+    displaced: Vec<DisplacedOutput>,
+    /// Keeps working-name claims until the committed outputs are released.
+    _staging: Staging,
+}
+
+impl CommittedOutputs {
+    /// The previous outputs renamed aside, still the saved files, for
+    /// deletion once the caller has observed success.
+    pub fn take_superseded(self) -> Vec<PathBuf> {
+        self.displaced
+            .into_iter()
             .filter(|output| {
                 output.identity.is_some()
                     && bald_output_stage::entry_identity(&output.aside).ok() == output.identity
@@ -350,15 +360,7 @@ impl OutputTransaction {
 
 impl Drop for OutputTransaction {
     fn drop(&mut self) {
-        if self
-            .state
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .status
-            == TransactionStatus::Open
-        {
-            let _rollback_result = self.rollback();
-        }
+        let _rollback_result = self.roll_back();
     }
 }
 
@@ -431,7 +433,6 @@ fn write_file_mode(
     reuse: bool,
 ) -> Result<()> {
     if let Some(mut file) = open_special(path)? {
-        transaction.state().require_open()?;
         return file
             .write_all(bytes)
             .with_context(|| format!("cannot write {}", path.display()));
@@ -475,11 +476,9 @@ pub fn create_artifact(path: &Path, transaction: &OutputTransaction) -> Result<s
     // `-Map=-`, `--why-extract=-` and the like: standard output, as lld
     // (and GNU ld's -Map) read the name.
     if path.as_os_str() == "-" {
-        transaction.state().require_open()?;
         return standard_output();
     }
     if let Some(file) = open_special(path)? {
-        transaction.state().require_open()?;
         return Ok(file);
     }
     let (file, _) = open_output_mode(path, transaction, OutputMode::Regular, false)?;
@@ -532,7 +531,6 @@ pub fn adopt_prepared_artifact(
     ready: bald_output_clone::Ready,
     transaction: &OutputTransaction,
 ) -> Result<std::fs::File> {
-    transaction.state().require_open()?;
     let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
     bald_output_stage::cleanup::forget(ready.path());
     transaction.staging.stage(path, ready.path());

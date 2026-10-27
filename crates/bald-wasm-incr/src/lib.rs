@@ -148,7 +148,7 @@ fn write_staged(
     drop(file);
     transaction
         .commit()
-        .map_err(|error| format!("the output cannot be published: {error}"))?;
+        .map_err(|failure| format!("the output cannot be published: {}", failure.error))?;
     bald_input_cache_io::touch_modified(path)
         .map_err(|_| String::from("the output cannot be touched"))
 }

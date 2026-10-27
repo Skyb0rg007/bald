@@ -131,7 +131,7 @@ pub fn try_fast(
         };
         let transaction = bald_output_io::OutputTransaction::default();
         bald_relink_artifact::replay(cache.read(), &opts.output, path, bytes, &transaction)
-            .and_then(|()| transaction.commit())
+            .and_then(|()| Ok(transaction.commit().map(drop)?))
             .is_ok()
     };
     let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &Vec::new, None);

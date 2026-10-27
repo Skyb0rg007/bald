@@ -256,5 +256,6 @@ pub fn record<'a>(
         if let Some(cache) = &retract.1 {
             bald_relink_artifact::retract(cache);
         }
-    })
+    });
+    Ok(())
 }

@@ -253,6 +253,14 @@ pub enum PreLayout<'link> {
 }
 
 impl PreLayout<'_> {
+    /// The name-heavy classification computed before ICF, when it ran.
+    pub fn class(&self) -> Option<&PreClass<'_>> {
+        match self {
+            Self::Pre(pre) => Some(&pre.class),
+            Self::Core(_) => None,
+        }
+    }
+
     pub fn merge_prescan(&self) -> Option<&Prescanned<'_>> {
         match self {
             Self::Pre(pre) => Some(&pre.merge),

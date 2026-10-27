@@ -1,5 +1,5 @@
 //! Transactional publication of prepared PE patches and their cache proofs.
-use bald_input_cache_io::stat_path;
+use bald_fast_relink_commit::{loaded_cache_file, patched_identity, reseal_notes, write_header};
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
 use bald_output_retain::side::save_bytes;
@@ -111,12 +111,7 @@ pub fn commit(
     } else {
         None
     };
-    let cache_file = c
-        .cache
-        .cache_path()
-        .zip(c.cache.read().loaded())
-        .and_then(|(path, loaded)| bald_input_cache_io::open_loaded_cache(path, loaded.file))
-        .ok_or(CACHE)?;
+    let cache_file = loaded_cache_file(c.cache).ok_or(CACHE)?;
     let result = (|| -> anyhow::Result<()> {
         side_outputs.stage(request)?;
         // Invalidate both argument routes before mutation.
@@ -124,7 +119,7 @@ pub fn commit(
             CacheHeader::args_hash_patch(0),
             CacheHeader::rename_args_hash_patch(0),
         ] {
-            write_all_at(&cache_file, patch.bytes(), patch.offset() as u64)?;
+            write_header(&cache_file, &patch)?;
         }
         // Staged, so a patch interrupted outright leaves neither torn.
         bald_output_io::stage_for_patch(
@@ -182,7 +177,7 @@ pub fn commit(
         for (at, bytes) in &c.repairs {
             valid &= write_all_at(&cache_file, bytes, *at as u64).is_ok();
         }
-        valid &= bald_fast_relink_commit::reseal_notes(&cache_file);
+        valid &= reseal_notes(&cache_file);
         valid &= side_outputs.finish(
             c.cache.read(),
             request,
@@ -200,24 +195,12 @@ pub fn commit(
         } else {
             c.context.record_cached_dependencies();
         }
-        if valid && let Some((md, id)) = stat_path(request.output) {
+        if valid && let Some(identity) = patched_identity(c.cache, request.output, None) {
             if let Some(plan) = &manifest {
                 plan.write(&cache_file)?;
             }
-            let revision = CacheHeader::code_root_patch(c.revision);
-            write_all_at(&cache_file, revision.bytes(), revision.offset() as u64)?;
-            let identity_patch =
-                CacheHeader::output_identity_patch(bald_input_cache_io::output_digest::seal(
-                    bald_input_cache_format::CacheOutputIdentity::of(&md, id),
-                    request.output,
-                    None,
-                    bald_input_cache_state::output_digests(c.cache.read()),
-                ));
-            write_all_at(
-                &cache_file,
-                identity_patch.bytes(),
-                identity_patch.offset() as u64,
-            )?;
+            write_header(&cache_file, &CacheHeader::code_root_patch(c.revision))?;
+            write_header(&cache_file, &CacheHeader::output_identity_patch(identity))?;
             for patch in [
                 CacheHeader::rename_args_hash_patch(c.args.rename_args_hash()),
                 CacheHeader::args_hash_patch(if c.renamed && manifest.is_none() {
@@ -226,7 +209,7 @@ pub fn commit(
                     c.args.args_hash()
                 }),
             ] {
-                write_all_at(&cache_file, patch.bytes(), patch.offset() as u64)?;
+                write_header(&cache_file, &patch)?;
             }
             if let Some(pending) = &c.absolute {
                 pending.record();

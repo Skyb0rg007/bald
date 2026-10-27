@@ -289,7 +289,7 @@ enum Contribution {
 }
 
 impl Merged {
-    #[inline]
+    #[inline(always)]
     fn add(
         &mut self,
         fi: std::num::NonZeroU32,
