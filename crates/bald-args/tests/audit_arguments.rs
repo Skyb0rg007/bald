@@ -77,6 +77,36 @@ fn cross_programs_and_freebsd_emulations_select_complete_target_identity() {
     )));
 }
 #[test]
+fn prefixed_mingw_defaults_keep_pe_machine_and_information() {
+    for (program, machine, format) in [
+        ("i686-w64-mingw32-ld", 0x14c, "pei-i386"),
+        ("x86_64-w64-mingw32-ld", 0x8664, "pei-x86-64"),
+        ("aarch64-w64-mingw32-ld", 0xaa64, "pei-aarch64-little"),
+    ] {
+        assert_eq!(args(program, &["a.o"]).pe.machine, Some(machine));
+        assert_eq!(
+            printed(program, &["--print-output-format"]),
+            format!("{format}\n")
+        );
+    }
+    assert_eq!(
+        printed("i686-w64-mingw32-ld", &["-r", "--print-output-format"]),
+        "pe-i386\n"
+    );
+    assert_eq!(
+        args("i686-w64-mingw32-ld", &["-m", "i386pep", "a.o"])
+            .pe
+            .machine,
+        Some(0x8664)
+    );
+    let bare = args("arm-none-eabi-ld", &["a.o"]);
+    assert!(bare.elf.optimization.arm.bare_metal);
+    let bsd = args("x86_64-unknown-freebsd-ld.lld", &["a.o"]);
+    assert_eq!(bsd.elf.optimization.emulation, Some(Arch::X86_64));
+    assert_eq!(bsd.elf.optimization.osabi, Some(9));
+}
+
+#[test]
 fn info_waits_for_the_selected_emulation_and_uses_recognisable_versions() {
     for options in [
         ["--print-output-format", "-m", "elf_i386"],

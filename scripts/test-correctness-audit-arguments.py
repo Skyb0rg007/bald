@@ -262,6 +262,18 @@ class Arguments(Audit):
             data = output.read_bytes()
             self.assertEqual(struct.unpack_from('<H', data, 18)[0], machine)
             self.assertEqual(32 if data[4] == 1 else 64, bits)
+        # PE -r output remains explicitly unsupported, but its configured
+        # machine and informational target must still follow the driver name.
+        gnu_pe = os.environ.get('BALD_REFERENCE_PE_GNU', 'x86_64-w64-mingw32-ld')
+        for program, emulation in [('i686-w64-mingw32-ld', 'i386pe'), ('x86_64-w64-mingw32-ld', 'i386pep')]:
+            (self.root/program).symlink_to(self.binary)
+            for flags in [['--print-output-format'], ['-r', '--print-output-format']]:
+                reference = self.tool([gnu_pe, '-m', emulation, *flags])
+                self.assertEqual(reference.returncode, 0, reference.stderr)
+                if not REFERENCE_ONLY:
+                    actual = self.tool([self.root/program, *flags])
+                    self.assertEqual(actual.returncode, 0, actual.stderr)
+                    self.assertEqual(actual.stdout, reference.stdout)
         # Reuse identity must include environment defaults, even when the arch
         # stays fixed and only the output OSABI changes.
         for emulation, osabi in [('elf_x86_64', 0), ('elf_x86_64_fbsd', 9), ('elf_x86_64', 0), ('elf_i386', 0)]:

@@ -23,7 +23,7 @@ pub fn host() -> Arch {
 }
 
 /// Configured cross drivers select a default before explicit -m options.
-pub fn program_emulation(program: Option<&OsStr>) -> Option<&'static str> {
+pub fn program_emulation(program: Option<&OsStr>) -> Option<String> {
     let name = Path::new(program?).file_name()?.to_str()?;
     let name = name.strip_suffix(".exe").unwrap_or(name);
     let triple = name
@@ -31,11 +31,13 @@ pub fn program_emulation(program: Option<&OsStr>) -> Option<&'static str> {
         .or_else(|| name.strip_suffix("-ld.bfd"))
         .or_else(|| name.strip_suffix("-ld"))?;
     let arch = triple.split('-').next()?;
-    Some(match arch {
+    let emulation = match arch {
         "x86_64" | "amd64" => "elf_x86_64",
         "i386" | "i486" | "i586" | "i686" => "elf_i386",
         "aarch64" | "arm64" => "aarch64linux",
         "aarch64_be" => "aarch64linuxb",
+        "arm" | "armv7" | "armv7a" | "thumbv7" if triple.contains("-none-") => "armelf",
+        "armeb" if triple.contains("-none-") => "armelfb",
         "arm" | "armv7" | "armv7a" | "thumbv7" => "armelf_linux_eabi",
         "armeb" => "armelfb_linux_eabi",
         "riscv64" => "elf64lriscv",
@@ -51,7 +53,14 @@ pub fn program_emulation(program: Option<&OsStr>) -> Option<&'static str> {
         "sh4" => "shlelf_linux",
         "sh4eb" => "shelf_linux",
         _ => return None,
-    })
+    };
+    Some(
+        if triple.split('-').any(|part| part.starts_with("freebsd")) {
+            format!("{emulation}_fbsd")
+        } else {
+            emulation.to_owned()
+        },
+    )
 }
 
 pub fn search_paths(arch: Arch, sysroot: &str) -> Vec<String> {

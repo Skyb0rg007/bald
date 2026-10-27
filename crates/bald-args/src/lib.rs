@@ -78,13 +78,16 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 let name = (!lld)
                     .then(|| std::env::var("LDEMULATION").ok())
                     .flatten()
-                    .or_else(|| {
-                        bald_args_gnu_defaults::program_emulation(program).map(str::to_owned)
-                    });
+                    .or_else(|| bald_args_gnu_defaults::program_emulation(program));
                 if let Some(name) = name {
                     state.optimization.emulation = bald_args_values::check_emulation(&name)?;
                     state.optimization.osabi = name.ends_with("_fbsd").then_some(9);
+                    state.optimization.arm.bare_metal =
+                        matches!(name.as_str(), "armelf" | "armelfb");
                 }
+            }
+            if pe_gnu && state.pe.machine.is_none() {
+                state.pe.machine = bald_args_pe_gnu::program_machine(program);
             }
             if let Some(error) = &state.optimization.emulation_error {
                 bail!("{error}");
@@ -699,7 +702,20 @@ fn finish_information(state: &mut ParseState<'_>, pe_gnu: bool) -> Option<String
         .information
         .output_format
         .as_deref()
-        .unwrap_or_else(|| bald_script_targets::canonical_format(arch));
+        .unwrap_or_else(|| {
+            if pe_gnu {
+                match (state.pe.machine.unwrap_or(0x8664), state.common.relocatable) {
+                    (0x14c, false) => "pei-i386",
+                    (0x14c, true) => "pe-i386",
+                    (0xaa64, false) => "pei-aarch64-little",
+                    (0xaa64, true) => "pe-aarch64-little",
+                    (_, false) => "pei-x86-64",
+                    (_, true) => "pe-x86-64",
+                }
+            } else {
+                bald_script_targets::canonical_format(arch)
+            }
+        });
     if state.common.information.print_output_format {
         return Some(format!("{format}\n"));
     }
