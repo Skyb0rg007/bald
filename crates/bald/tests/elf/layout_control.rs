@@ -1283,3 +1283,63 @@ fn lld_script_segments_follow_permissions_not_page_gaps() {
         assert_eq!(shapes[1], want, "bald {args:?}");
     }
 }
+
+/// Under `-N` LLD 23 writes one RWE LOAD starting at the code: the headers
+/// stay unloaded. ld.lld mode matches it, and so for `-n`, where LLD's own
+/// three LOADs share a page and fault (bald keeps its one RWE LOAD, data on
+/// the next page). The GNU personality keeps the headers loaded, so a link
+/// referencing `__ehdr_start` (static glibc) works where GNU ld refuses it.
+#[test]
+fn lld_magic_layouts_leave_the_headers_unloaded() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "magic.s",
+        ".globl _start\n.text\n_start:\n mov ro(%rip), %rdi\n add rw(%rip), %rdi\n\
+         mov $60, %eax\n syscall\n.section .rodata,\"a\"\nro: .quad 30\n.data\nrw: .quad 4\n",
+        &[],
+    );
+    let link = |program: &mut Command, flavor: &[&str], magic: &str, out: &str| {
+        let exe = t.path(out);
+        let status = program
+            .args(flavor)
+            .arg(magic)
+            .arg("-o")
+            .arg(&exe)
+            .arg(t.path("magic.o"))
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{magic}: {}", stderr(&status));
+        exe
+    };
+    let mut lld = bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld);
+    let lld_n = link(&mut lld, &[], "-N", "lld-N");
+    assert_eq!(run(&lld_n).status.code(), Some(34));
+    let lld_n = loads(&lld_n);
+    for magic in ["-N", "-n"] {
+        let exe = link(
+            &mut Command::new(bald_executable()),
+            &["-flavor", "gnu"],
+            magic,
+            "bald-magic",
+        );
+        assert_eq!(run(&exe).status.code(), Some(34), "{magic}");
+        let l = loads(&exe);
+        assert_eq!(l.len(), 1, "{magic}: {l:x?}");
+        let text = section(&exe, ".text");
+        assert_eq!(
+            (l[0].offset, l[0].vaddr),
+            (text.offset, text.addr),
+            "{magic}: {l:x?}"
+        );
+        if magic == "-N" {
+            assert_eq!(l[0].offset, lld_n[0].offset, "{l:x?} vs LLD {lld_n:x?}");
+            assert_eq!(l[0].filesz, lld_n[0].filesz, "{l:x?} vs LLD {lld_n:x?}");
+        }
+    }
+    let exe = link(&mut Command::new(bald_executable()), &[], "-N", "gnu-N");
+    assert_eq!(run(&exe).status.code(), Some(34));
+    assert_eq!(loads(&exe)[0].offset, 0);
+}

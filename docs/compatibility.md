@@ -1061,7 +1061,11 @@ their own sections below.
 ### Layout control
 
 - `-N`/`--omagic` and `-n`/`--nmagic` produce a single LOAD segment (`-n`
-  page-aligns data; `-N` packs it after text).
+  page-aligns data; `-N` packs it after text). In ld.lld mode a static
+  image's LOAD starts at the code, leaving the headers unloaded, as in lld
+  (whose own `-n` LOADs share pages and fault). GNU-style links load the
+  headers: GNU ld leaves them out too, but then refuses a link that
+  references `__ehdr_start`, as static glibc does.
 - `--no-rosegment` merges read-only data into the executable segment; a
   LOAD with no code in it (the headers and notes ahead of a moved text)
   stays read-only, as in GNU ld and lld. In ld.lld mode the headers

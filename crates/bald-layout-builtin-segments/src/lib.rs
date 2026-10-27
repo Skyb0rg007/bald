@@ -142,6 +142,13 @@ pub fn layout_reusing(
     // `restore` says whether what precedes it resumes at the base.
     let mut rotation = named_low.map(|first| (first, true));
     let (initial_base, initial_relro) = (*base, (*relro_start, *relro_end));
+    // Under -N/-n lld loads no headers ahead of a static image's code: its
+    // LOAD starts at the code. (GNU ld does too, but refuses the link when
+    // `__ehdr_start` is referenced, as static glibc does; bald maps the
+    // headers instead.) A dynamic image's loader must find them.
+    let compact = magic != Magic::Normal
+        && control.ld_lld
+        && !(outsecs.iter()).any(|s| matches!(&s.name[..], b".interp" | b".dynamic"));
     let headers_taken = 'attempt: loop {
         let visits: Vec<usize> = match rotation {
             Some((first, _)) => (first..segments.len()).chain(0..first).collect(),
@@ -266,8 +273,9 @@ pub fn layout_reusing(
             }
             // Apart, the headers' own LOAD maps them below the code instead.
             let carrier = placed_first || named_low == Some(seg_idx);
-            let leads_headers = takes_headers && !(headers_apart && carrier)
-                || (seg_idx == 0 && placed_addr.is_none() && !headerless && !headers_taken);
+            let leads_headers = !compact
+                && (takes_headers && !(headers_apart && carrier)
+                    || (seg_idx == 0 && placed_addr.is_none() && !headerless && !headers_taken));
             // A section aligned beyond the page (`_Alignas(1 << 20)`) keeps that
             // alignment at run time only if p_align says so, and the loader then
             // wants the offset congruent to the address modulo it, as lld lays
