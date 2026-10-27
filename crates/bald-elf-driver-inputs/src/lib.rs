@@ -457,7 +457,11 @@ impl DependentLibraries {
                 .last()
                 .is_some_and(|input| input.link_static);
         let verbose = args.elf.linking.verbose;
-        let library_directories = &args.common.lib_dirs;
+        // The input scripts' SEARCH_DIRs, read by now, extend the path for
+        // these as for a later `-l`, as in ld.lld.
+        let library_directories = &(args.common.lib_dirs.iter().cloned())
+            .chain(input_context.search_dirs())
+            .collect::<Vec<_>>();
         loop {
             let scan = source.take().unwrap_or(raw);
             let live = bald_resolve_extract::select_live_raw(input_context.storage(), scan, roots)?;
