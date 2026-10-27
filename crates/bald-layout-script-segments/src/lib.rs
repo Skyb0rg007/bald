@@ -147,16 +147,18 @@ pub fn layout(
                         // shared page alike.
                         relro_end && !(rules.lld).is_some_and(|l| l.breaks(lead_perm, o.perm()))
                     } else {
-                        // A whole page skipped (not by lld under -N/-n), or
-                        // loaded bytes after NOBITS ones; demand paged, code
-                        // meeting non-code or writable after read-only; and
+                        // A whole page skipped (not by lld, whose LOAD
+                        // spans the gap), or loaded bytes after NOBITS ones;
+                        // demand paged, code meeting non-code (GNU ld's
+                        // -z separate-code) or writable after read-only; and
                         // (lld, off a shared page, not under -N) a change of
                         // permissions; and (lld) the RELRO run's end.
                         let skips = ((next_page > last_lma && next_page <= o.lma.get())
-                            && (paged || rules.lld.is_none()))
+                            && rules.lld.is_none())
                             || (!last_loaded && loaded);
                         let page_rules = paged
                             && ((rules.separate_code
+                                && rules.lld.is_none()
                                 && executable != (o.flags & SHF_EXECINSTR != 0))
                                 || (!writable && o.flags & SHF_WRITE != 0));
                         let lld = !shared
@@ -225,8 +227,13 @@ pub fn layout(
             o.lma.get() & (page - 1) >= headers_size
                 || (policy.load_headers && o.lma.get() >= headers_size && o.addr >= headers_size)
         });
+    // lld keeps the headers off code with its read-only segment.
+    let headers_off_code = match policy.rules.lld {
+        Some(lld) => lld.rosegment,
+        None => policy.rules.separate_code,
+    };
     if headers_in_first
-        && policy.rules.separate_code
+        && headers_off_code
         && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
     {
         let mut header_lma = o.lma.get().wrapping_sub(headers_size) & !(page - 1);

@@ -1,5 +1,6 @@
 //! Materialize a previously absent standard output section on first use.
 //! Existing sections and section numbers keep their addresses and positions.
+pub mod backing;
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_MEM_DISCARDABLE;
 use bald_pe_incr_image::image::Image;
@@ -46,12 +47,33 @@ pub fn prepare(
                 b".CRT",
             ]
             .contains(&name)
-                || state.outputs.iter().any(|o| o.name == name && o.rva != 0)
-                // A `/MERGE` sends it into a section the image has.
-                || state.merges.iter().any(|(merged, out)| {
-                    merged == name && state.outputs.get(*out as usize).is_some_and(|o| o.rva != 0)
-                })
             {
+                continue;
+            }
+            let output = state
+                .merges
+                .iter()
+                .find(|(from, _)| from == name)
+                .map(|(_, out)| *out as usize)
+                .or_else(|| state.outputs.iter().position(|out| out.name == name));
+            if let Some(index) = output.filter(|&i| state.outputs[i].rva != 0) {
+                if state.outputs[index].file_off != 0
+                    || section.characteristics & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA
+                        != 0
+                {
+                    continue;
+                }
+                let current = changed.as_ref().unwrap_or(headers);
+                let number = current
+                    .sections
+                    .iter()
+                    .position(|h| u64::from(h.rva) == state.outputs[index].rva)
+                    .ok_or("input output has no section header")?;
+                let out = &mut state.outputs[index];
+                if let Some(backed) = backing::ensure(out, current, number, out.size, true, image)?
+                {
+                    changed = Some(backed);
+                }
                 continue;
             }
             let alignment = objects

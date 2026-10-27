@@ -48,8 +48,6 @@ impl TableType {
             self.element == 0x70 && other.element == 0x70
         } else {
             self.wide == other.wide
-                && self.minimum == other.minimum
-                && self.maximum == other.maximum
                 && crate::types::same_value(self.element, types, other.element, other_types)
         }
     }

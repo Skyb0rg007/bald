@@ -105,7 +105,12 @@ pub fn build_reusing(
     let objects: &[MachoObject] = objects;
 
     let merged_globals = merge_globals(objects, demangle)?;
-    let live = reachability::plan(objects, arch, merged_globals.demoted());
+    let live = reachability::plan(
+        objects,
+        arch,
+        merged_globals.demoted(),
+        merged_globals.debug_aliases(objects),
+    );
     let mut layout = layout::plan(objects, &live)?;
     let SymbolPlan {
         mut strtab,

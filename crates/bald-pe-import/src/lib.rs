@@ -163,10 +163,10 @@ fn plan_at(
             cur = align_up(cur, 2)?;
         }
     }
+    // DLL names are byte-aligned StringChunks; hint/name records align to two bytes.
     for d in &mut dlls {
         d.name_rva_off = cur;
         cur = add(cur, d.name.len() as u64 + 1)?;
-        cur = align_up(cur, 2)?;
     }
 
     Ok(Idata {

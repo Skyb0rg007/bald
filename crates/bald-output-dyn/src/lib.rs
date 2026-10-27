@@ -256,6 +256,7 @@ pub fn write_dynamic<'link>(
                 .plt
                 .entries()
                 .map_or((false, false), |plt| (plt.ibt, plt.pac)),
+            memtag: sections.memtag,
         },
     )?;
     if layout.arch.big_endian() {

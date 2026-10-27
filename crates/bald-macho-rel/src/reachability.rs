@@ -10,6 +10,7 @@ const CU_RECORD: u64 = 32;
 
 pub(super) struct Reachability {
     pub dropped: RaggedTable<bool>,
+    pub debug_aliases: FxHashMap<AtomId, bald_macho_rel_symbols::DebugAlias>,
     pub carved_records: FxHashMap<AtomId, Vec<bool>>,
 }
 
@@ -54,14 +55,20 @@ fn in_removed_record(removed: Option<&Vec<bool>>, relocation: &RelocationInfo) -
     })
 }
 
-pub(super) fn plan(objects: &[MachoObject], arch: Arch, demoted: &[InputSymbolId]) -> Reachability {
+pub(super) fn plan(
+    objects: &[MachoObject],
+    arch: Arch,
+    demoted: &[InputSymbolId],
+    debug_aliases: FxHashMap<AtomId, bald_macho_rel_symbols::DebugAlias>,
+) -> Reachability {
     let mut dropped = initial_dropped(objects, demoted);
     let mut carved_records = carve_unwind_records(objects, arch, &dropped);
-    while restore_referenced_atoms(objects, arch, &mut dropped, &carved_records) {
+    while restore_referenced_atoms(objects, arch, &mut dropped, &carved_records, &debug_aliases) {
         carved_records = carve_unwind_records(objects, arch, &dropped);
     }
     drop_unreferenced_lsdas(objects, arch, &mut dropped, &carved_records);
     Reachability {
+        debug_aliases,
         dropped,
         carved_records,
     }
@@ -153,6 +160,7 @@ fn restore_referenced_atoms(
     arch: Arch,
     dropped: &mut RaggedTable<bool>,
     carved: &FxHashMap<AtomId, Vec<bool>>,
+    debug_aliases: &FxHashMap<AtomId, bald_macho_rel_symbols::DebugAlias>,
 ) -> bool {
     let mut changed = false;
     for (object_index, object) in objects.iter().enumerate() {
@@ -173,6 +181,17 @@ fn restore_referenced_atoms(
                 else {
                     continue;
                 };
+                // Debug metadata describes the coalesced definition; it must
+                // not resurrect its discarded weak body. Unsplittable inputs
+                // without a unique representative retain the conservative path.
+                if section.segname == "__DWARF"
+                    && debug_aliases.contains_key(&AtomId::from_indices_unchecked(
+                        object_index,
+                        target.index(),
+                    ))
+                {
+                    continue;
+                }
                 if dropped[object_index].get(target.index()) == Some(&true) {
                     dropped[object_index][target.index()] = false;
                     changed = true;

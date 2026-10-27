@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-targets = { path = "../bald-script-targets" }
+bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }
+bald-args-build-elf = { path = "../bald-args-build-elf" }
 bald-args-native = { path = "../bald-args-native" }
 bald-args-defsym-order = { path = "../bald-args-defsym-order" }
 bald-native-argv = { path = "../bald-native-argv" }

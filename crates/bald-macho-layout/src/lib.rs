@@ -70,22 +70,6 @@ pub struct LayoutRequest<'a> {
 /// compiler put there and the GOTs; `-data_const` adds the sections lld
 /// moves, and `-no_data_const` leaves the GOTs in __DATA.
 fn const_data(data_const: Option<bool>, data_const_default: bool, sec: &OutSec) -> bool {
-    const LLD: &[&str] = &[
-        "__got",
-        "__auth_got",
-        "__auth_ptr",
-        "__nl_symbol_ptr",
-        "__const",
-        "__cfstring",
-        "__mod_init_func",
-        "__mod_term_func",
-        "__objc_classlist",
-        "__objc_nlclslist",
-        "__objc_catlist",
-        "__objc_nlcatlist",
-        "__objc_protolist",
-        "__objc_imageinfo",
-    ];
     let name = if sec.sectname == "__const_objcinfo" {
         "__const"
     } else {
@@ -94,7 +78,26 @@ fn const_data(data_const: Option<bool>, data_const_default: bool, sec: &OutSec) 
     sec.segname == "__DATA_CONST"
         || match data_const {
             None if !data_const_default => matches!(name, "__got" | "__auth_got"),
-            None | Some(true) => sec.segname == "__DATA" && LLD.contains(&name),
+            None | Some(true) => {
+                sec.segname == "__DATA"
+                    && matches!(
+                        name,
+                        "__got"
+                            | "__auth_got"
+                            | "__auth_ptr"
+                            | "__nl_symbol_ptr"
+                            | "__const"
+                            | "__cfstring"
+                            | "__mod_init_func"
+                            | "__mod_term_func"
+                            | "__objc_classlist"
+                            | "__objc_nlclslist"
+                            | "__objc_catlist"
+                            | "__objc_nlcatlist"
+                            | "__objc_protolist"
+                            | "__objc_imageinfo"
+                    )
+            }
             Some(false) => false,
         }
 }

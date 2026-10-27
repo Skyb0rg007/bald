@@ -37,6 +37,9 @@ fn subexpr(p: &mut Printer<'_, '_>, id: Option<Id>) {
 
 #[expect(clippy::wildcard_enum_match_arm)]
 pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
+    if p.is_llvm() && crate::llvm_expr::print(p, id) {
+        return;
+    }
     let node = *p.tree.node(id);
     match node.kind {
         Kind::Nullary => expr_op(p, node.left.unwrap_or(id)),
@@ -374,9 +377,10 @@ fn literal(p: &mut Printer<'_, '_>, id: Id) {
 
 /// The argument pack a pack expansion's pattern names, if any.
 #[expect(clippy::wildcard_enum_match_arm)]
-fn find_pack(p: &mut Printer<'_, '_>, id: Option<Id>) -> Option<Id> {
+pub(super) fn find_pack(p: &mut Printer<'_, '_>, id: Option<Id>) -> Option<Id> {
     let id = id?;
     match p.kind(id) {
+        Kind::ParameterPack => p.left(id),
         Kind::TemplateParam => {
             let arg = p.lookup_raw(id)?;
             (p.kind(arg) == Kind::TemplateArgList).then_some(arg)
@@ -404,7 +408,7 @@ fn find_pack(p: &mut Printer<'_, '_>, id: Option<Id>) -> Option<Id> {
     }
 }
 
-fn pack_length(p: &Printer<'_, '_>, mut pack: Id) -> i64 {
+pub(super) fn pack_length(p: &Printer<'_, '_>, mut pack: Id) -> i64 {
     let mut count = 0;
     loop {
         if p.kind(pack) != Kind::TemplateArgList || p.left(pack).is_none() {

@@ -22,7 +22,11 @@ const INDIRECT_FLAGS: u32 = 0xC000_0000;
 /// streams.
 pub enum Dyld {
     Chained(Vec<u8>),
-    Classic { rebase: Vec<u8>, bind: Vec<u8> },
+    Classic {
+        rebase: Vec<u8>,
+        bind: Vec<u8>,
+        weak_bind: Vec<u8>,
+    },
 }
 
 /// The link's symbol-table options, as the full link applied them.
@@ -633,16 +637,13 @@ pub fn rebuild(
     let (exports_old, exports_len_old) = export_trie(image);
     let exports_len = new_exports.map_or(exports_len_old, <[u8]>::len);
 
-    let (rebase, bind, chained): (&[u8], &[u8], &[u8]) = match dyld {
-        Dyld::Chained(chained) => (&[], &[], chained),
-        Dyld::Classic { rebase, bind } => (rebase, bind, &[]),
-    };
-    let weak_bind = match image.dyld_info {
-        Some(info) => {
-            OutputImage::read_at(file, u64::from(info.weak_bind.0), info.weak_bind.1 as usize)
-                .ok_or("the weak-bind stream cannot be read")?
-        }
-        None => Vec::new(),
+    let (rebase, bind, chained, weak_bind): (&[u8], &[u8], &[u8], &[u8]) = match dyld {
+        Dyld::Chained(chained) => (&[], &[], chained, &[]),
+        Dyld::Classic {
+            rebase,
+            bind,
+            weak_bind,
+        } => (rebase, bind, &[], weak_bind),
     };
 
     let mut strings = overlay
@@ -660,7 +661,7 @@ pub fn rebuild(
         &bald_macho_linkedit::LinkeditPayload {
             rebase,
             bind,
-            weak_bind: &weak_bind,
+            weak_bind,
             chained,
             export: &exports,
             function_starts: &function_starts,

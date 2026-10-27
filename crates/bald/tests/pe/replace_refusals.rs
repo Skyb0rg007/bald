@@ -169,7 +169,8 @@ fn first_data_of_an_image_without_any_is_materialized() {
         let image = fs::read(t.path("app.exe")).unwrap();
         assert_eq!(&image[..2], b"MZ", "{what}");
         let sections = readobj(&["--sections"], &t.path("app.exe"));
-        assert!(sections.contains(&format!("Name: {what} ")), "{sections}");
+        assert!(sections.contains("Name: .data "), "{what}: {sections}");
+        assert!(!sections.contains("Name: .bss "), "{what}: {sections}");
     }
 }
 

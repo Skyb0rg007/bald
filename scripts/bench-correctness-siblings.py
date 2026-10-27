@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Focused shipping-binary guard for F335--F359; not the production 348-cell grid.
+"""Focused shipping-binary correctness guard; not the production 348-cell grid.
 
 Uses one immutable chain corpus for both arms, alternating sample order, Linux
 user-space retired instructions (perf), and separately timed direct links. 'cold' disables Bald's
@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import statistics
 import struct
@@ -172,7 +173,8 @@ def main():
                    'wall_ms times a separate direct pinned link with its own output/cache; concurrent host work may affect timing.',
                    'One linker thread, pinned CPU; default shipping allocator and features.',
                    'Timing and instruction runs use distinct output basenames/caches; each compares bytes across arms.',
-                   'Only ELF64/x86-64 PT_GNU_STACK p_align0/16 is normalized for intentional F359; raw per-arm hashes retained.'],
+                   'Only ELF64/x86-64 PT_GNU_STACK p_align0/16 is normalized for intentional F359; raw per-arm hashes retained.',
+                   'ELF null controls request four spare program headers in both arms, matching the new incremental default while preserving equal output policy.'],
         'environment': {key: environment.get(key) for key in ['BALD_CACHE', 'LD_PRELOAD', 'MALLOC_CONF', 'LANG', 'LC_ALL', 'TZ']},
         'binaries': {}, 'input_sha256': {}, 'cells': [], 'schedule': [],
     }
@@ -192,7 +194,8 @@ def main():
             for arm, directory in arms.items():
                 folder = args.work/name/route/arm
                 folder.mkdir(parents=True, exist_ok=True)
-                commands[arm] = [str(directory/binary), *flags,
+                matched_headers = ['--spare-program-headers=4'] if route == 'null' and 'elf-' in name else []
+                commands[arm] = [str(directory/binary), *flags, *matched_headers,
                                  *(['--incremental'] if route == 'null' else []), '-o', str(folder/'out')]
                 envs[arm] = dict(environment, BALD_CACHE=str(folder/'cache') if route == 'null' else 'off')
                 wall_commands[arm] = [*commands[arm][:-1], str(folder/'wall-out')]
@@ -219,7 +222,7 @@ def main():
                     linked = checked(command, env=envs[arm])
                     elapsed = (time.perf_counter_ns()-start)/1_000_000
                     stderr = linked.stderr.decode(errors='replace')
-                    null = 'null-link' in stderr or 'null link' in stderr
+                    null = re.search(r'(?m)^bald: null-link:\s+[0-9.]+\s+ms\b', stderr) is not None
                     if route == 'null' and not null:
                         raise RuntimeError(f'{name}/{arm}: expected actual null route; got {stderr}')
                     if route == 'cold' and null:
@@ -235,7 +238,7 @@ def main():
                     wall_linked = checked(wall_commands[arm], env=wall_envs[arm])
                     wall_elapsed = (time.perf_counter_ns()-wall_start)/1_000_000
                     wall_stderr = wall_linked.stderr.decode(errors='replace')
-                    wall_null = 'null-link' in wall_stderr or 'null link' in wall_stderr
+                    wall_null = re.search(r'(?m)^bald: null-link:\s+[0-9.]+\s+ms\b', wall_stderr) is not None
                     if (route == 'null') != wall_null:
                         raise RuntimeError(f'{name}/{arm}: incorrect direct-wall route: {wall_stderr}')
                     output_hash = digest(folder/'out')
@@ -290,7 +293,17 @@ def main():
         save()
         raise RuntimeError('the immutable corpus changed during the run')
     report['completed_utc'] = datetime.now(timezone.utc).isoformat()
+    report['median_instruction_limit'] = 1.01 if use_perf else None
+    report['failed_instruction_cells'] = [
+        {'case': cell['case'], 'route': cell['route'],
+         'ratio': cell['candidate_over_baseline']['instructions']}
+        for cell in report['cells']
+        if use_perf and cell['candidate_over_baseline']['instructions'] > 1.01
+    ]
+    report['all_instruction_cells_pass'] = not report['failed_instruction_cells'] if use_perf else None
     save()
+    if report['failed_instruction_cells']:
+        raise SystemExit('median instruction limit exceeded: '+str(report['failed_instruction_cells']))
 
 
 if __name__ == '__main__':

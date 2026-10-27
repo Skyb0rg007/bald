@@ -713,7 +713,12 @@ fn dynamic_executable_plt_and_tls() {
     let args = ["-shared", "-soname", "libt.so"];
     let lld_so = t.lld_ok(&args, &[lib.clone(), libc.clone()], "lld-libt.so");
     let ours = t.bald_lld_ok(&args, &[lib, libc], "bald-lld-libt.so");
-    assert_eq!(dynamic_shape(&so, "0x10"), dynamic_shape(&lld_so, "0"));
+    let gnu_shape = dynamic_shape(&so, "0x10");
+    let mut lld_shape = dynamic_shape(&lld_so, "0");
+    assert!(!gnu_shape.iter().any(|field| field == "phdr PHDR 0x4"));
+    assert!(lld_shape.iter().any(|field| field == "phdr PHDR 0x4"));
+    lld_shape.retain(|field| field != "phdr PHDR 0x4");
+    assert_eq!(gnu_shape, lld_shape);
     assert_eq!(dynamic_shape(&ours, "0"), dynamic_shape(&lld_so, "0"));
 }
 

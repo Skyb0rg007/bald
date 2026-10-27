@@ -9,7 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bstr.workspace = true
-bald-itanium-demangle = { path = "../bald-itanium-demangle" }
+bald-demangle = { path = "../bald-demangle" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]

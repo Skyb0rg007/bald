@@ -242,7 +242,10 @@ fn lld_relocatable_keeps_referenced_merge_string_temporaries() {
 
 /// Outside a shared library a call to `__tls_get_addr` nothing defines is
 /// an error unless relaxed away, but once undefined symbols are waived
-/// ld.lld settles it to zero like any other.
+/// ld.lld settles it to zero like any other. A waived strong reference is
+/// not a weak one, so the branch to 0 must still reach: LLD 23 links it at
+/// its own LoongArch base (text near 0x20000) and refuses it as out of range
+/// with `--image-base=0x120000000`, the GNU base Bald keeps in both modes.
 #[test]
 fn lld_waived_undefined_tls_get_addr_is_settled() {
     let t = TestDir::new();
@@ -259,7 +262,17 @@ fn lld_waived_undefined_tls_get_addr_is_settled() {
         &["-pie", "--unresolved-symbols=ignore-all"],
         &["--warn-unresolved-symbols"],
     ] {
-        let stderr = success(&link(&t, true, &[&object], flags));
+        let near = [flags, &["--image-base=0x10000"]].concat();
+        let stderr = success(&link(&t, true, &[&object], &near));
         assert!(!stderr.contains("R_LARCH_B26"), "{flags:?}: {stderr}");
+        // The `bl` at _start+8 encodes 0 - P, not a truncated displacement.
+        let text = readelf_stdout(&["-x", ".text"], &t.path("image"));
+        assert!(text.contains("fffbff55"), "{flags:?}: {text}");
+    }
+    for flags in [&["-z", "undefs"][..], &["--warn-unresolved-symbols"]] {
+        let out = link(&t, true, &[&object], flags);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{flags:?}: {stderr}");
+        assert!(stderr.contains("R_LARCH_B26"), "{flags:?}: {stderr}");
     }
 }

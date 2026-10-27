@@ -347,7 +347,7 @@ pub fn handle<'arg>(
             ));
         }
         _ if bald_args_pe_compat::ignored(&lower, value) => {}
-        _ if bald_args_pe_compat::UNSUPPORTED.contains(&lower.as_str()) => {
+        _ if bald_args_pe_compat::unsupported(lower.as_str()) => {
             bail!("option {} is not supported by bald", &arg[..1 + key.len()])
         }
         _ => return Ok(false),

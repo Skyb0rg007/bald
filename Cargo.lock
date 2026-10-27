@@ -191,10 +191,12 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-errata-types",
+ "bald-args-build-elf",
  "bald-args-common",
  "bald-args-defsym-order",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-gnu-defaults",
  "bald-args-lto",
  "bald-args-native",
  "bald-args-parse-a",
@@ -219,9 +221,19 @@ dependencies = [
  "bald-script-expr",
  "bald-script-sections",
  "bald-script-sort-section",
+ "bald-script-targets",
  "bald-script-wrap",
  "bald-version-script",
  "tempfile",
+]
+
+[[package]]
+name = "bald-args-build-elf"
+version = "1.0.0"
+dependencies = [
+ "bald-args-common",
+ "bald-args-elf",
+ "bald-args-state",
 ]
 
 [[package]]
@@ -249,6 +261,7 @@ dependencies = [
  "bald-script",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-linker-made",
  "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-wrap",
@@ -286,6 +299,16 @@ dependencies = [
 [[package]]
 name = "bald-args-elf-formats"
 version = "1.0.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
+name = "bald-args-gnu-defaults"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+]
 
 [[package]]
 name = "bald-args-implicit-directives"
@@ -570,6 +593,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-elf",
  "bald-args-elf-formats",
+ "bald-args-gnu-defaults",
  "bald-args-macho",
  "bald-args-pe",
  "bald-balanced-order-types",
@@ -604,6 +628,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-elf-formats",
+ "bald-args-gnu-defaults",
  "bald-args-pe-values",
  "bald-args-spelling",
  "bald-args-state",
@@ -982,6 +1007,19 @@ dependencies = [
  "ruzstd",
  "tempfile",
 ]
+
+[[package]]
+name = "bald-demangle"
+version = "1.0.0"
+dependencies = [
+ "bald-itanium-demangle",
+ "bald-msvc-demangle",
+ "rustc-demangle",
+]
+
+[[package]]
+name = "bald-demangle-tables"
+version = "1.0.0"
 
 [[package]]
 name = "bald-driver-reports"
@@ -1730,6 +1768,7 @@ dependencies = [
  "bald-link-isolate",
  "bald-lto",
  "bald-native-types",
+ "tempfile",
 ]
 
 [[package]]
@@ -1804,6 +1843,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-args-gnu-defaults",
  "bald-dynamic",
  "bald-elf-types",
  "bald-env",
@@ -3182,7 +3222,9 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-gnu-defaults",
  "bald-chroot",
+ "bald-elf-types",
  "bald-env",
  "bald-execution",
  "bald-input-be64",
@@ -3455,6 +3497,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-itanium-context"
+version = "1.0.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+]
+
+[[package]]
 name = "bald-itanium-demangle"
 version = "1.0.0"
 dependencies = [
@@ -3469,6 +3518,9 @@ dependencies = [
 [[package]]
 name = "bald-itanium-demangle-ast"
 version = "1.0.0"
+dependencies = [
+ "bald-demangle-tables",
+]
 
 [[package]]
 name = "bald-itanium-demangle-expr"
@@ -3492,6 +3544,7 @@ dependencies = [
 name = "bald-itanium-demangle-parse"
 version = "1.0.0"
 dependencies = [
+ "bald-itanium-context",
  "bald-itanium-demangle-ast",
 ]
 
@@ -3701,12 +3754,14 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-layout-bin-script",
  "bald-layout-bin-types",
+ "bald-layout-builtin-order",
  "bald-layout-builtin-reuse",
  "bald-layout-builtin-segments",
  "bald-layout-control",
  "bald-layout-debug-slack",
  "bald-layout-dyn",
  "bald-layout-emit-relocs",
+ "bald-layout-gnu-notes",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-imports",
@@ -4154,6 +4209,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-builtin-order"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-merge-types",
+]
+
+[[package]]
 name = "bald-layout-builtin-reuse"
 version = "1.0.0"
 dependencies = [
@@ -4587,6 +4650,14 @@ dependencies = [
  "bald-resolve-types",
  "bald-veneer-calls",
  "bald-veneer-routes",
+]
+
+[[package]]
+name = "bald-layout-gnu-notes"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-merge-types",
 ]
 
 [[package]]
@@ -5278,8 +5349,8 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-demangle",
  "bald-error",
- "bald-itanium-demangle",
  "bald-resolve-types",
  "bald-version-script",
  "bstr",
@@ -5571,6 +5642,8 @@ name = "bald-locale-fnmatch"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-execution",
+ "bald-rayon",
  "libc",
 ]
 
@@ -6166,6 +6239,7 @@ dependencies = [
  "bald-macho-link-synthetics",
  "bald-macho-names",
  "bald-macho-thunks",
+ "bald-macho-types",
  "bald-rayon",
  "bald-relink-reuse",
  "rustc-hash",
@@ -6679,6 +6753,7 @@ dependencies = [
  "bald-macho-unwind-write",
  "memmap2",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -7402,6 +7477,9 @@ dependencies = [
 [[package]]
 name = "bald-msvc-syntax"
 version = "1.0.0"
+dependencies = [
+ "bald-demangle-tables",
+]
 
 [[package]]
 name = "bald-name-table"
@@ -8265,6 +8343,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
  "bald-android-relocs",
+ "bald-args-elf-formats",
  "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-ppc32",
@@ -9955,6 +10034,7 @@ dependencies = [
  "bald-pe-incr-model",
  "bald-pe-incr-place",
  "bald-pe-incr-pseudo-state",
+ "bald-pe-incr-sections",
  "bald-pe-incr-state",
  "bald-pe-incr-tables",
  "bald-pe-write-reloc",
@@ -10135,6 +10215,7 @@ dependencies = [
  "bald-pe-incr-image",
  "bald-pe-incr-model",
  "bald-pe-incr-ordered-state",
+ "bald-pe-incr-sections",
  "bald-pe-incr-select",
  "bald-pe-incr-state",
  "bald-pe-incr-tables",
@@ -10743,6 +10824,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-demangle",
  "bald-input-file-name",
  "bald-msvc-demangle",
  "bald-pe-image-layout",
@@ -10751,7 +10833,6 @@ dependencies = [
  "bald-pe-write-types",
  "bald-rayon",
  "bstr",
- "cpp_demangle",
  "libc",
  "rustc-hash",
 ]
@@ -10986,7 +11067,9 @@ dependencies = [
 name = "bald-pe-section-plan"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-call-graph-types",
+ "bald-coff",
  "bald-pe-comdat",
  "bald-pe-write-plan",
  "bald-pe-write-types",
@@ -13115,8 +13198,8 @@ name = "bald-version-script"
 version = "1.0.0"
 dependencies = [
  "bald-byte-search",
+ "bald-demangle",
  "bald-error",
- "bald-itanium-demangle",
  "bald-symbol-pattern",
  "bald-version-collating",
  "bald-version-script-lex",
@@ -13139,7 +13222,7 @@ dependencies = [
 name = "bald-version-script-quoted"
 version = "1.0.0"
 dependencies = [
- "bald-itanium-demangle",
+ "bald-demangle",
  "bald-symbol-pattern",
  "bstr",
 ]
@@ -13270,6 +13353,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-gnu-defaults",
  "bald-args-spelling",
  "bald-lld-lto-options",
  "bald-native-argv",
@@ -13932,18 +14016,16 @@ dependencies = [
 name = "bald-wasm-metadata"
 version = "1.0.0"
 dependencies = [
+ "bald-demangle",
  "bald-env",
  "bald-input-cache-state",
  "bald-input-storage",
- "bald-itanium-demangle",
- "bald-msvc-demangle",
  "bald-rayon",
  "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
  "hashbrown 0.15.5",
- "rustc-demangle",
  "tempfile",
 ]
 

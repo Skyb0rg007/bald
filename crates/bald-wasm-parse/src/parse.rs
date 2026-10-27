@@ -169,10 +169,32 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                         }
                     }
                     "producers" => {
+                        let mut fields = 0u8;
                         for _ in 0..s.u32()? {
-                            let field = s.name()?;
-                            for _ in 0..s.u32()? {
-                                o.producers.push((field.clone(), s.name()?, s.name()?));
+                            let field = s.name_ref()?;
+                            let bit = match field {
+                                "language" => 1,
+                                "processed-by" => 2,
+                                "sdk" => 4,
+                                _ => bail!(
+                                    "producers section field is not named one of language, processed-by, or sdk"
+                                ),
+                            };
+                            ensure!(
+                                fields & bit == 0,
+                                "producers section contains repeated field"
+                            );
+                            fields |= bit;
+                            let count = s.u32()?;
+                            let mut tools = hashbrown::HashSet::new();
+                            for _ in 0..count {
+                                let tool = s.name_ref()?;
+                                ensure!(
+                                    count <= 1 || tools.insert(tool),
+                                    "producers section contains repeated producer"
+                                );
+                                o.producers
+                                    .push((field.to_owned(), tool.to_owned(), s.name()?));
                             }
                         }
                         s.finish()?;
@@ -493,7 +515,6 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     );
                     d.alignment_and_flags = alignment as u8;
                     let flags = sub.u32()?;
-                    ensure!(flags & !7 == 0, "unsupported data segment flags");
                     o.data_strings[di] = flags & 1 != 0;
                     // Like wasm-ld, imply TLS from the segment name: LLVM
                     // 13 objects and LLD partial links omit the flag.
@@ -644,7 +665,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     });
                 }
             }
-            _ => bail!("unsupported linking subsection {id}"),
+            _ => continue,
         }
         sub.finish()?;
     }

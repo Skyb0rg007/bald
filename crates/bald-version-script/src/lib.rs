@@ -1,6 +1,4 @@
-//! GNU/LLD version-script parsing and symbol matching: named/anonymous nodes,
-//! global/local lists, version parents and wildcard patterns. `extern "C++"`
-//! patterns match demangled Itanium names.
+//! GNU/LLD version scripts and symbol matching, including demangled C++ names.
 use bald_error::{ErrorKind, message};
 use bald_symbol_pattern::Pattern;
 use bald_version_script_lex::{Tok, tokenize_bytes_for};
@@ -8,19 +6,17 @@ use bstr::{BStr, BString, ByteSlice};
 use rustc_hash::{FxHashMap, FxHashSet};
 mod filter;
 use filter::Wildcards;
-/// Symbol set shared by dynamic-list and export-dynamic-symbol options.
-/// Args owns dynamic-list's additional symbolic-with-exceptions binding policy.
-/// Data uses a predicate; C++ new/typeinfo options use fixed mangled prefixes.
+/// Symbol set for dynamic-list and export-dynamic-symbol policies.
 #[derive(Debug, Clone, Default)]
 pub struct DynamicList {
     lld: bool,
+    needs_locale: bool,
     /// Literal names, for an O(1) answer on the common case.
     exact: FxHashSet<Vec<u8>>,
     /// Wildcard patterns, scanned in order.
     globs: Vec<Pattern>,
     /// `--dynamic-list-data`: every global data symbol is in the set.
     all_data: bool,
-    /// `extern "C++"` patterns, matched against demangled names.
     cpp: Vec<Pattern>,
 }
 impl DynamicList {
@@ -52,11 +48,16 @@ impl DynamicList {
             node.globals
                 .into_iter()
                 .for_each(|pattern| self.add(pattern));
+            self.needs_locale |= node.cpp_globals.iter().any(Pattern::needs_locale);
             self.cpp.extend(node.cpp_globals);
         }
         Ok(())
     }
+    pub fn needs_locale(&self) -> bool {
+        self.needs_locale
+    }
     pub fn add(&mut self, pattern: Pattern) {
+        self.needs_locale |= pattern.needs_locale();
         match pattern.into_exact() {
             Ok(name) => _ = self.exact.insert(name),
             Err(glob) => self.globs.push(glob),
@@ -78,15 +79,13 @@ impl DynamicList {
     pub fn add_all_data(&mut self) {
         self.all_data = true;
     }
-    /// `--dynamic-list-cpp-new`: the global `operator new`/`operator delete`
-    /// family, including the sized and `nothrow_t` spellings.
+    /// Select the global operator new/delete family, including sized/nothrow.
     pub fn add_cpp_new(&mut self) {
         for prefix in ["_Znw*", "_Zna*", "_Zdl*", "_Zda*"] {
             self.add_str(prefix);
         }
     }
-    /// `--dynamic-list-cpp-typeinfo`: `typeinfo for X` and `typeinfo name for
-    /// X`. Vtables are deliberately absent — GNU ld does not list them.
+    /// Select typeinfo symbols (GNU excludes vtables).
     pub fn add_cpp_typeinfo(&mut self) {
         for prefix in ["_ZTI*", "_ZTS*"] {
             self.add_str(prefix);
@@ -141,12 +140,12 @@ pub struct VersionScript {
     exact_global_max: usize,
     exact_local_max: usize,
     has_cpp: bool,
+    needs_locale: bool,
     /// `--default-symver`'s node: the version of globals no node matches.
     default_node: Option<usize>,
     memo: GlobalMemo,
 }
-/// [`VersionScript::classify_global`] answers (0 unknown, 1 hidden, 2 base,
-/// 3 + node): GC roots and dynamic exports classify the same globals.
+/// Shared classifications: 0 unknown, 1 hidden, 2 base, 3 + node.
 #[derive(Debug, Default)]
 struct GlobalMemo(std::sync::OnceLock<(usize, Box<[AtomicU32]>)>);
 use std::sync::atomic::AtomicU32;
@@ -155,8 +154,7 @@ impl Clone for GlobalMemo {
         Self::default() // entries describe one link's table
     }
 }
-/// An export's named node or base version; `classify` returns `None` for hidden.
-/// Typed variants keep numeric sentinels distinct from node indices.
+/// An export's node or base version; hidden symbols classify as None.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportVersion {
     Base,
@@ -189,8 +187,7 @@ impl VersionScript {
     pub fn parse(text: &str) -> bald_error::Result<VersionScript> {
         Self::parse_with(text, false)
     }
-    /// [`Self::parse`] for GNU ld or, with `lld`, ld.lld, which warns about a
-    /// name both global and local where GNU ld refuses the script.
+    /// Parse for GNU ld or ld.lld's more permissive scope rules.
     pub fn parse_with(text: &str, lld: bool) -> bald_error::Result<VersionScript> {
         Self::parse_bytes_with(text.as_bytes(), lld)
     }
@@ -213,8 +210,7 @@ impl VersionScript {
             .and_then(|script| script.validate().map(|()| script))
             .map_err(|error| message(error.kind(), error.message()))
     }
-    /// Check file grammar before merging; node dependencies and frontend policy
-    /// are validated after scripts are combined.
+    /// Check grammar before merging; validate node policy after combining.
     pub fn check_syntax(text: &str) -> bald_error::Result<()> {
         Self::check_syntax_bytes(text.as_bytes())
     }
@@ -320,6 +316,9 @@ impl VersionScript {
         }
         Ok(Self::indexed(nodes))
     }
+    pub fn needs_locale(&self) -> bool {
+        self.needs_locale
+    }
     fn indexed(nodes: Vec<VersionNode>) -> Self {
         // Index exact patterns, with the first node winning.
         let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
@@ -327,24 +326,29 @@ impl VersionScript {
         let mut exact_cpp_global = FxHashMap::default();
         let mut exact_cpp_local = FxHashSet::default();
         let mut has_cpp = false;
+        let mut needs_locale = false;
         for (i, n) in nodes.iter().enumerate() {
             has_cpp |= !n.cpp_globals.is_empty() || !n.cpp_locals.is_empty();
             for pattern in &n.cpp_globals {
+                needs_locale |= pattern.needs_locale();
                 if let Some(name) = pattern.exact_name() {
                     exact_cpp_global.entry(name.to_vec()).or_insert(i);
                 }
             }
             for pattern in &n.cpp_locals {
+                needs_locale |= pattern.needs_locale();
                 if let Some(name) = pattern.exact_name() {
                     exact_cpp_local.insert(name.to_vec());
                 }
             }
             for p in &n.globals {
+                needs_locale |= p.needs_locale();
                 if let Some(s) = p.exact_name() {
                     exact_global.entry(s.to_vec()).or_insert(i);
                 }
             }
             for p in &n.locals {
+                needs_locale |= p.needs_locale();
                 if let Some(s) = p.exact_name() {
                     exact_local.entry(s.to_vec()).or_insert(i);
                 }
@@ -360,6 +364,7 @@ impl VersionScript {
             exact_cpp_global,
             exact_cpp_local,
             has_cpp,
+            needs_locale,
             default_node: None,
             memo: GlobalMemo::default(),
         }
@@ -630,9 +635,9 @@ impl VersionScript {
     fn demangle(&self, name: &[u8]) -> Option<Vec<u8>> {
         self.has_cpp.then(|| {
             (if self.lld {
-                bald_itanium_demangle::demangle_llvm(name)
+                bald_demangle::llvm(name)
             } else {
-                bald_itanium_demangle::demangle(name)
+                bald_demangle::gnu(name)
             })
             .map_or_else(|| name.to_vec(), String::into_bytes)
         })

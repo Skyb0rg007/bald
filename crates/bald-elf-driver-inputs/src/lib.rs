@@ -452,12 +452,7 @@ impl DependentLibraries {
             ..roots
         };
         let command_inputs = &args.common.inputs;
-        let link_static = static_output(args)
-            || args
-                .common
-                .inputs
-                .last()
-                .is_some_and(|input| input.link_static);
+        let link_static = args.elf.linking.late_static;
         let verbose = args.elf.linking.verbose;
         // The input scripts' SEARCH_DIRs, read by now, extend the path for
         // these as for a later `-l`, as in ld.lld.
@@ -512,9 +507,14 @@ impl DependentLibraries {
             }
             // A library an object asked for and nobody can find is the same failure
             // as a `-l` nobody can find, said with the reason it was looked for.
-            let expanded =
-                input::expand_inputs(input_context, &extra, library_directories, link_static, raw)
-                    .context("resolving a library an object asked for through .deplibs")?;
+            let expanded = input::expand_inputs(
+                input_context,
+                &extra,
+                library_directories,
+                static_output(args),
+                raw,
+            )
+            .context("resolving a library an object asked for through .deplibs")?;
             if expanded.is_empty() {
                 return Ok(raw.len() - original_len);
             }

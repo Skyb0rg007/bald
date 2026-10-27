@@ -148,6 +148,9 @@ pub fn apply(
     if args.no_pie && executable && arch == Some(Arch::Arm64) {
         diagnostics.warn(format_args!("-no_pie ignored for arm64"));
     }
+    if args.preload && args.fixup_chains == Some(true) {
+        bail!("-fixup_chains is incompatible with -preload");
+    }
     if no_pie && args.fixup_chains == Some(true) {
         bail!("-fixup_chains with -no_pie is not supported by bald: chained fixups need a PIE");
     }
@@ -210,11 +213,12 @@ fn image_base(
     arch: Option<Arch>,
     base: u64,
 ) -> Result<u64> {
-    let chained = args.fixup_chains.unwrap_or_else(|| {
-        arch.is_some_and(|arch| {
-            bald_macho_core::chained_fixups_by_default(arch, args.platform_version)
-        })
-    });
+    let chained = !args.preload
+        && args.fixup_chains.unwrap_or_else(|| {
+            arch.is_some_and(|arch| {
+                bald_macho_core::chained_fixups_by_default(arch, args.platform_version)
+            })
+        });
     let executable = matches!(kind, OutputKind::Executable);
     if executable && !no_pie && !args.static_executable {
         diagnostics.warn(format_args!(

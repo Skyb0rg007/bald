@@ -90,6 +90,9 @@ pub(crate) fn mangled_name(p: &mut Parser<'_>, top_level: bool) -> R<Id> {
     }
     let mut encoding = p.encoding(top_level)?;
     if top_level {
+        if p.llvm && p.peek() == b'.' {
+            return Some(clone_suffix(p, encoding));
+        }
         while p.peek() == b'.'
             && (p.peek_next().is_ascii_lowercase()
                 || p.peek_next() == b'_'
@@ -104,6 +107,11 @@ pub(crate) fn mangled_name(p: &mut Parser<'_>, top_level: bool) -> R<Id> {
 fn clone_suffix(p: &mut Parser<'_>, encoding: Id) -> Id {
     let input = p.tree.input;
     let start = p.pos;
+    if p.llvm {
+        p.pos = input.len();
+        let suffix = p.name_from(start, input.len() - start);
+        return p.add(Kind::Clone, Some(encoding), Some(suffix));
+    }
     let mut end = start;
     let at = |i: usize| input.get(i).copied().unwrap_or(0);
     if at(end) == b'.'
@@ -141,6 +149,7 @@ fn local_name_with(p: &mut Parser<'_>, llvm: bool) -> R<Id> {
     if !p.check(b'E') {
         return None;
     }
+    let levels = llvm.then(|| std::mem::take(&mut p.context.levels));
     let name = if p.peek() == b's' {
         p.pos += 1;
         p.discriminator()?;
@@ -155,10 +164,13 @@ fn local_name_with(p: &mut Parser<'_>, llvm: bool) -> R<Id> {
             p.discriminator()?;
         }
         match default_arg {
-            Some(num) => p.numbered(Kind::DefaultArg, Some(name), num),
-            None => name,
+            Some(num) if !llvm => p.numbered(Kind::DefaultArg, Some(name), num),
+            _ => name,
         }
     };
+    if let Some(levels) = levels {
+        p.context.levels = levels;
+    }
     // The function's return type would read as the local entity's.
     if !llvm
         && p.tree.kind(function) == Kind::TypedName

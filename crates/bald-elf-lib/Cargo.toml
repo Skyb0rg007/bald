@@ -20,5 +20,8 @@ bald-elf-frontend = { path = "../bald-elf-frontend" }
 bald-native-types = { path = "../bald-native-types" }
 bald-error = { path = "../bald-error" }
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

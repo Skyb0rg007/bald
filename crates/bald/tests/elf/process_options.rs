@@ -305,7 +305,8 @@ fn run_substitutes_bald_for_the_linker_a_driver_executes() {
     // Naming the linker itself runs bald directly, as mold does.
     let out = bald(t.dir.path(), &["-run", "ld.lld", "--version"]);
     assert_success(&out);
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("bald "));
+    let banner = String::from_utf8_lossy(&out.stdout);
+    assert!(banner.contains("bald "), "{banner}");
     let out = bald(t.dir.path(), &["-run"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("-run: argument missing"));

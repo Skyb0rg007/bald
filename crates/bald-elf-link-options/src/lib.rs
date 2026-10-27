@@ -437,7 +437,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // The GNU ABI claim travels from the inputs the way bfd merges it: one
     // object using a GNU extension makes the output claim it, so a reader can
     // decode the STB_/STT_ values that extension uses.
-    let gnu_osabi = files.iter().any(|f| f.gnu_osabi);
+    let osabi = args.elf.optimization.osabi.unwrap_or_else(|| {
+        if files.iter().any(|f| f.gnu_osabi) {
+            bald_elf_types::ELFOSABI_GNU
+        } else {
+            0
+        }
+    });
     let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
         arch,
@@ -448,7 +454,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             args.elf.linking.ld_lld,
         ),
         e_flags,
-        gnu_osabi,
+        osabi,
         x86_call_nop: args.elf.linking.z_flags.call_nop,
         x86_no_reloc_overflow: args.elf.linking.z_flags.no_reloc_overflow,
         arm: args.elf.optimization.arm,
@@ -516,14 +522,17 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // whatever `--rosegment` says; lld keeps its R segment.
         rosegment: args.elf.layout.rosegment
             && (args.elf.linking.ld_lld
-                || args.elf.layout.control.separate_code != Some(SeparateCode::Off)),
+                || args
+                    .elf
+                    .layout
+                    .control
+                    .builtin_separate_code(arch, args.elf.optimization.execute_only)
+                    != SeparateCode::Off),
         // A re-placing patch turns spare headers into its segments.
         spare_program_headers: (args.elf.layout.spare_program_headers)
             .unwrap_or(if args.elf.linking.incremental { 4 } else { 0 }),
         headerless: args.elf.optimization.oformat.is_some(),
-        memtag_mode: args.elf.optimization.memtag_mode,
-        memtag_heap: args.elf.optimization.memtag_heap,
-        memtag_stack: args.elf.optimization.memtag_stack,
+        memtag: args.elf.optimization.memtag,
         cet: args.elf.linking.z_flags.cet,
         execute_only: args.elf.optimization.execute_only,
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.

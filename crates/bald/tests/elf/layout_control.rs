@@ -1167,3 +1167,179 @@ fn read_only_loads_without_code_stay_non_executable() {
         assert_eq!(holder(".rodata").flags, "RE", "{flavor:?} {args:?}: {l:x?}");
     }
 }
+
+/// LLD 23 maps the ELF and program headers with its first segment, an R+X
+/// one under `--no-rosegment`, whatever `-z separate-code` says: two LOADs
+/// (R+X, RW) for a static executable. ld.lld mode matches it, and with the
+/// read-only segment keeps the headers out of the code as LLD does. (Under
+/// a `-Ttext` LLD stretches that LOAD from the image base up to the text;
+/// bald keeps the headers in an R LOAD of their own there, see
+/// `read_only_loads_without_code_stay_non_executable`.)
+#[test]
+fn lld_no_rosegment_maps_the_headers_with_the_code() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("noted-rw.s", &format!("{NOTED}.data\n.quad 0\n"), &[]);
+    for args in [
+        &["--no-rosegment"][..],
+        &["--no-rosegment", "-z", "separate-code"],
+        &["--no-rosegment", "-z", "separate-loadable-segments"],
+        &["--no-rosegment", "-z", "noseparate-code"],
+        &[],
+        &["-z", "separate-code"],
+        &["-z", "noseparate-code"],
+    ] {
+        let mut shapes = Vec::new();
+        for lld in [true, false] {
+            let exe = t.path(if lld { "lld-out" } else { "bald-out" });
+            let mut cmd = if lld {
+                bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld)
+            } else {
+                let mut cmd = Command::new(bald_executable());
+                cmd.args(["-flavor", "gnu"]);
+                cmd
+            };
+            let out = cmd
+                .args(args)
+                .arg("-o")
+                .arg(&exe)
+                .arg(t.path("noted-rw.o"))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+            assert_eq!(run(&exe).status.code(), Some(34), "lld={lld} {args:?}");
+            let l = loads(&exe);
+            assert_eq!(l[0].offset, 0, "lld={lld} {args:?}: {l:x?}");
+            shapes.push(l.into_iter().map(|load| load.flags).collect::<Vec<_>>());
+        }
+        if args.contains(&"--no-rosegment") {
+            assert_eq!(shapes[0], ["RE", "RW"], "LLD {args:?}");
+            assert_eq!(shapes[1], shapes[0], "{args:?}");
+        } else {
+            // LLD's R LOAD also holds the read-only data, which bald lays
+            // out after the code, as GNU ld does.
+            assert_eq!(shapes[0][0], "R", "LLD {args:?}: {shapes:?}");
+            assert_eq!(shapes[1][0], "R", "{args:?}: {shapes:?}");
+        }
+    }
+}
+
+/// Under a linker script LLD 23 starts a LOAD where permissions change, the
+/// read-only segment keeping code apart, but not at a skipped page: with
+/// `--no-rosegment` the headers, the text and the page-aligned `.rodata`
+/// share one R+X LOAD across the gap, as ld.lld mode now lays them out.
+/// (Where a script packs the sections onto one page LLD still splits that
+/// page between LOADs, which faults; bald keeps one RWE LOAD there.)
+#[test]
+fn lld_script_segments_follow_permissions_not_page_gaps() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "gaps.s",
+        ".globl _start\n.text\n_start:\n mov ro(%rip), %rdi\n add rw(%rip), %rdi\n\
+         mov $60, %eax\n syscall\n.section .rodata,\"a\"\nro: .quad 30\n.data\nrw: .quad 4\n",
+        &[],
+    );
+    let script = t.path("gaps.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n . = SIZEOF_HEADERS + 0x400000;\n .text : { *(.text) }\n\
+         . = ALIGN(0x1000);\n .rodata : { *(.rodata) }\n . = ALIGN(0x1000);\n\
+         .data : { *(.data) }\n .bss : { *(.bss) }\n}\n",
+    )
+    .unwrap();
+    for (args, want) in [
+        (&[][..], &["R", "RE", "R", "RW"][..]),
+        (&["--no-rosegment"], &["RE", "RW"]),
+    ] {
+        let mut shapes = Vec::new();
+        for lld in [true, false] {
+            let exe = t.path(if lld { "lld-out" } else { "bald-out" });
+            let mut cmd = if lld {
+                bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld)
+            } else {
+                let mut cmd = Command::new(bald_executable());
+                cmd.args(["-flavor", "gnu"]);
+                cmd
+            };
+            let out = cmd
+                .args(args)
+                .arg("-T")
+                .arg(&script)
+                .arg("-o")
+                .arg(&exe)
+                .arg(t.path("gaps.o"))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+            assert_eq!(run(&exe).status.code(), Some(34), "lld={lld} {args:?}");
+            shapes.push(loads(&exe).into_iter().map(|l| l.flags).collect::<Vec<_>>());
+        }
+        assert_eq!(shapes[0], want, "LLD {args:?}");
+        assert_eq!(shapes[1], want, "bald {args:?}");
+    }
+}
+
+/// Under `-N` LLD 23 writes one RWE LOAD starting at the code: the headers
+/// stay unloaded. ld.lld mode matches it, and so for `-n`, where LLD's own
+/// three LOADs share a page and fault (bald keeps its one RWE LOAD, data on
+/// the next page). The GNU personality keeps the headers loaded, so a link
+/// referencing `__ehdr_start` (static glibc) works where GNU ld refuses it.
+#[test]
+fn lld_magic_layouts_leave_the_headers_unloaded() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "magic.s",
+        ".globl _start\n.text\n_start:\n mov ro(%rip), %rdi\n add rw(%rip), %rdi\n\
+         mov $60, %eax\n syscall\n.section .rodata,\"a\"\nro: .quad 30\n.data\nrw: .quad 4\n",
+        &[],
+    );
+    let link = |program: &mut Command, flavor: &[&str], magic: &str, out: &str| {
+        let exe = t.path(out);
+        let status = program
+            .args(flavor)
+            .arg(magic)
+            .arg("-o")
+            .arg(&exe)
+            .arg(t.path("magic.o"))
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{magic}: {}", stderr(&status));
+        exe
+    };
+    let mut lld = bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld);
+    let lld_n = link(&mut lld, &[], "-N", "lld-N");
+    assert_eq!(run(&lld_n).status.code(), Some(34));
+    let lld_n = loads(&lld_n);
+    for magic in ["-N", "-n"] {
+        let exe = link(
+            &mut Command::new(bald_executable()),
+            &["-flavor", "gnu"],
+            magic,
+            "bald-magic",
+        );
+        assert_eq!(run(&exe).status.code(), Some(34), "{magic}");
+        let l = loads(&exe);
+        assert_eq!(l.len(), 1, "{magic}: {l:x?}");
+        let text = section(&exe, ".text");
+        assert_eq!(
+            (l[0].offset, l[0].vaddr),
+            (text.offset, text.addr),
+            "{magic}: {l:x?}"
+        );
+        if magic == "-N" {
+            assert_eq!(l[0].offset, lld_n[0].offset, "{l:x?} vs LLD {lld_n:x?}");
+            assert_eq!(l[0].filesz, lld_n[0].filesz, "{l:x?} vs LLD {lld_n:x?}");
+        }
+    }
+    let exe = link(&mut Command::new(bald_executable()), &[], "-N", "gnu-N");
+    assert_eq!(run(&exe).status.code(), Some(34));
+    assert_eq!(loads(&exe)[0].offset, 0);
+}

@@ -843,9 +843,19 @@ shared_type: .long 22
                 cmd.arg("/OPT:REF,ICF");
             }
             run(&mut cmd);
-            let (_, bytes) = pe_section(&output, b".xdata");
-            assert_eq!(read_u32(&bytes, 0), expected);
-            assert_runs_42(&output);
+            let reference = t.path(&format!("rtti-{tag}-{gc}-lld.exe"));
+            let mut reference_cmd = lld_link("mainCRTStartup", &reference);
+            reference_cmd.args([a, b, &main]);
+            if gc {
+                reference_cmd.arg("/OPT:REF,ICF");
+            }
+            run(&mut reference_cmd);
+            for image in [&output, &reference] {
+                assert!(!pe_has_section(image, b".xdata"));
+                let (_, bytes) = pe_section(image, b".rdata");
+                assert_eq!(read_u32(&bytes, 0), expected);
+                assert_runs_42(image);
+            }
         }
     }
 }

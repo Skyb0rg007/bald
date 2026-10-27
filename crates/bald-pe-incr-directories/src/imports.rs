@@ -42,6 +42,10 @@ fn insert(state: &mut State, name: &[u8], rva: u64) {
     state.add(name_key(name), Resolved::Address(rva));
 }
 
+pub struct Bound {
+    pub imports: Vec<(Vec<u8>, u64, u32)>,
+    pub headers: Option<Headers>,
+}
 /// Returns the names it bound, as a full link names them in the PDB's
 /// public symbols: each new address slot (`__imp_X`) and each jump (`X`),
 /// with its RVA and output section.
@@ -53,7 +57,7 @@ pub fn bind(
     image: &mut Image<'_>,
     bases: &mut Vec<(u64, u16)>,
     auto_requests: &mut Vec<u128>,
-) -> Result<Vec<(Vec<u8>, u64, u32)>, String> {
+) -> Result<Bound, String> {
     // (name, importable entry) for each name nothing resolves yet.
     let mut wanted: Vec<(Vec<u8>, u32)> = Vec::new();
     let pseudo = std::cell::OnceCell::new();
@@ -142,8 +146,12 @@ pub fn bind(
         }
     }
     let mut bound = Vec::new();
+    let mut updated = None;
     if wanted.is_empty() {
-        return Ok(bound);
+        return Ok(Bound {
+            imports: bound,
+            headers: updated,
+        });
     }
     // Address slots: the image's own where it has one, else new ones.
     let slot_name = |name: &[u8], entry: u32| {
@@ -210,6 +218,26 @@ pub fn bind(
                 })
             })
             .ok_or("the image has no reserve for new imports")?;
+        let output = state
+            .outputs
+            .iter()
+            .position(|out| out.name == storage && out.reserve.1 != 0)
+            .ok_or("import output has no reserve")?;
+        let number = headers
+            .sections
+            .iter()
+            .position(|h| u64::from(h.rva) == state.outputs[output].rva)
+            .ok_or("import output has no section header")?;
+        let output = &mut state.outputs[output];
+        updated = bald_pe_incr_sections::backing::ensure(
+            output,
+            headers,
+            number,
+            output.size,
+            true,
+            image,
+        )
+        .map_err(|error| error.to_string())?;
         let (out, at) = take(state, storage, len, 8)?;
         let o = &state.outputs[out];
         let (base, file) = (o.rva + at, o.file_off + at);
@@ -254,5 +282,8 @@ pub fn bind(
         insert(state, name, rva);
         bound.push((name.clone(), rva, out as u32));
     }
-    Ok(bound)
+    Ok(Bound {
+        imports: bound,
+        headers: updated,
+    })
 }

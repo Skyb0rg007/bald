@@ -136,7 +136,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                      tables cannot address more, and none of bald's can"
             )
         }
-        // A hash-table sizing hint only; it cannot change the linked image.
         s if s.starts_with("--hash-size=") => {}
         "--oformat" => {
             let name = next("--oformat")?;
@@ -154,6 +153,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 bail!("unknown output format: {name}");
             }
             state.optimization.oformat_explicit = true;
+            state.common.information.output_format = Some(name.to_string());
         }
         s if s.starts_with("--oformat=") => {
             let name = &s["--oformat=".len()..];
@@ -171,6 +171,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 bail!("unknown output format: {name}");
             }
             state.optimization.oformat_explicit = true;
+            state.common.information.output_format = Some(name.to_string());
         }
         "--print-memory-usage" => state.optimization.print_memory_usage = true,
         "-y" | "--trace-symbol" => state.diagnostics.trace_symbols.push(next(arg)?.to_string()),

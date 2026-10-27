@@ -39,8 +39,34 @@ pub fn unnamed(p: &mut Parser<'_>) -> R<Id> {
         p.add_substitution(ret);
         return Some(ret);
     }
-    let head = template_head(p)?;
+    let saved_lambda = p.context.lambda;
+    if p.llvm && p.tagging {
+        p.context.levels.clear();
+    }
+    let saved_levels = p.context.levels.len();
+    if p.llvm {
+        p.context.lambda = Some(saved_levels);
+        p.context.levels.push(Some(Vec::new()));
+    }
+    let head = template_head(p, true)?;
+    if p.llvm && head.is_none() {
+        p.context.levels.pop();
+    }
+    let before = if p.llvm && p.check(b'Q') {
+        Some(constraint(p)?)
+    } else {
+        None
+    };
     let mut params = p.parmlist()?;
+    let after = if p.llvm && p.check(b'Q') {
+        Some(constraint(p)?)
+    } else {
+        None
+    };
+    if p.llvm {
+        p.context.levels.truncate(saved_levels);
+        p.context.lambda = saved_lambda;
+    }
     if let Some(head) = head {
         p.tree.node_mut(head).right = Some(params);
         params = head;
@@ -51,13 +77,25 @@ pub fn unnamed(p: &mut Parser<'_>) -> R<Id> {
     let num = p.compact_number()?;
     // Unlike an unnamed type, a closure type is a candidate only as the
     // name it ends.
-    Some(p.numbered(Kind::Lambda, Some(params), num))
+    let id = p.numbered(Kind::Lambda, Some(params), num);
+    if before.is_some() || after.is_some() {
+        p.tree.node_mut(id).right = Some(p.add(Kind::BinaryArgs, before, after));
+    }
+    Some(id)
+}
+
+fn constraint(p: &mut Parser<'_>) -> R<Id> {
+    let hold = p.context.incomplete;
+    p.context.incomplete = true;
+    let result = p.expression();
+    p.context.incomplete = hold;
+    result
 }
 
 /// `<template-parm>*`, if any: `None` for a malformed one.
-fn template_head(p: &mut Parser<'_>) -> R<Option<Id>> {
+fn template_head(p: &mut Parser<'_>, register: bool) -> R<Option<Id>> {
     let mut parms = Vec::new();
-    while let Some(parm) = template_parm(p)? {
+    while let Some(parm) = template_parm(p, register)? {
         parms.push(parm);
     }
     let Some(&first) = parms.first() else {
@@ -71,30 +109,84 @@ fn template_head(p: &mut Parser<'_>) -> R<Option<Id>> {
 
 /// `Ty`, `Tn <type>`, `Tt <template-head> E` or `Tp <template-parm>`:
 /// `Some(None)` when the next thing is not one, `None` when it is malformed.
-fn template_parm(p: &mut Parser<'_>) -> R<Option<Id>> {
-    if p.peek() != b'T' || !matches!(p.peek_next(), b'y' | b'n' | b't' | b'p') {
+fn template_parm(p: &mut Parser<'_>, register: bool) -> R<Option<Id>> {
+    if p.peek() != b'T' || !matches!(p.peek_next(), b'y' | b'n' | b't' | b'p' | b'k') {
         return Some(None);
     }
     p.enter()?;
-    let result = template_parm_inner(p);
+    let result = template_parm_inner(p, register);
     p.leave(result)
 }
 
-fn template_parm_inner(p: &mut Parser<'_>) -> R<Option<Id>> {
+fn template_parm_inner(p: &mut Parser<'_>, register: bool) -> R<Option<Id>> {
     p.pos += 1;
-    let (kind, inner) = match p.bump() {
-        b'y' => (Kind::TemplateTypeParm, None),
-        b'n' => (Kind::TemplateNonTypeParm, Some(p.ty()?)),
+    let marker = p.bump();
+    if marker == b'p' {
+        let child = template_parm(p, register)??;
+        if p.llvm
+            && let Some(mut name) = p.tree.left(child)
+        {
+            if p.tree.kind(name) == Kind::TypedName {
+                name = p.tree.left(name)?;
+            }
+            if p.tree.kind(name) == Kind::SyntheticParam {
+                p.tree.node_mut(name).kind = Kind::SyntheticParamPack;
+            }
+        }
+        return Some(Some(p.add(Kind::TemplatePackParm, Some(child), None)));
+    }
+    let kind = match marker {
+        b'y' | b'k' => Kind::TemplateTypeParm,
+        b'n' => Kind::TemplateNonTypeParm,
+        b't' => Kind::TemplateTemplateParm,
+        _ => return None,
+    };
+    if marker == b'k' {
+        if !p.llvm {
+            return None;
+        }
+        let hold = p.context.incomplete;
+        p.context.incomplete = true;
+        let tagging = std::mem::replace(&mut p.tagging, false);
+        let constraint = p.name();
+        p.tagging = tagging;
+        p.context.incomplete = hold;
+        constraint?;
+    }
+    let name = if p.llvm {
+        Some(p.context.synthetic(&mut p.tree, kind, register))
+    } else {
+        None
+    };
+    let inner = match marker {
+        b'n' => {
+            let ty = p.ty()?;
+            Some(if let Some(name) = name {
+                p.add(Kind::TypedName, Some(name), Some(ty))
+            } else {
+                ty
+            })
+        }
         b't' => {
-            let head = template_head(p)??;
+            let levels = p.context.levels.len();
+            if p.llvm {
+                p.context.levels.push(Some(Vec::new()));
+            }
+            let head = template_head(p, p.llvm)??;
+            p.context.levels.truncate(levels);
             if !p.check(b'E') {
                 return None;
             }
-            (Kind::TemplateTemplateParm, Some(head))
+            Some(head)
         }
-        _ => (Kind::TemplatePackParm, Some(template_parm(p)??)),
+        _ => name,
     };
-    Some(Some(p.add(kind, inner, None)))
+    let id = p.add(kind, inner, None);
+    if let Some(name) = name {
+        p.tree.node_mut(id).num = p.tree.node(name).num;
+        p.tree.node_mut(id).text = p.tree.node(name).text;
+    }
+    Some(Some(id))
 }
 
 /// Print one of this crate's components; anything else fails.
@@ -139,16 +231,53 @@ pub fn print(p: &mut Printer<'_, '_>, id: Id) {
             }
             p.c(b'>');
         }
-        Kind::TemplateTypeParm => p.s("typename"),
+        Kind::SyntheticParam | Kind::SyntheticParamPack => {
+            if node.kind == Kind::SyntheticParamPack {
+                p.s("...");
+            }
+            if let bald_itanium_demangle_ast::Text::Static(text) = node.text {
+                p.s(text);
+            } else {
+                p.fail();
+            }
+            if node.num > 0 {
+                p.num(node.num - 1);
+            }
+        }
+        Kind::BitInt => {
+            if node.num != 0 {
+                p.s("unsigned ");
+            }
+            p.s("_BitInt(");
+            p.comp(node.left);
+            p.c(b')');
+        }
+        Kind::TemplateTypeParm => {
+            p.s("typename");
+            if p.is_llvm() {
+                p.c(b' ');
+                p.comp(node.left);
+            }
+        }
         Kind::TemplateNonTypeParm => p.comp(node.left),
         Kind::TemplateTemplateParm => {
             p.s("template");
             p.comp(node.left);
-            p.s(" class");
+            p.s(if p.is_llvm() { " typename " } else { " class" });
+            if p.is_llvm() {
+                if let bald_itanium_demangle_ast::Text::Static(text) = node.text {
+                    p.s(text);
+                }
+                if node.num > 0 {
+                    p.num(node.num - 1);
+                }
+            }
         }
         Kind::TemplatePackParm => {
             p.comp(node.left);
-            p.s("...");
+            if !p.is_llvm() {
+                p.s("...");
+            }
         }
         _ => p.fail(),
     }
@@ -156,6 +285,6 @@ pub fn print(p: &mut Printer<'_, '_>, id: Id) {
 
 /// LLVM's template argument declaration precedes its instantiated value.
 pub fn argument_decl(p: &mut Parser<'_>) -> R<Id> {
-    template_parm(p)??;
+    template_parm(p, false)??;
     p.template_arg()
 }

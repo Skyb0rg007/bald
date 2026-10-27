@@ -1,5 +1,5 @@
 //! Reflow only ordered TLS/callback groups whose source geometry changed.
-mod backing;
+use bald_pe_incr_sections::backing;
 mod bounds;
 pub mod content;
 use bald_coff::CoffObject;

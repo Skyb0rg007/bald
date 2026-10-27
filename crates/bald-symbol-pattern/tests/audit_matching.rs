@@ -55,3 +55,40 @@ fn gnu_uses_environment_locale_while_llvm_consumes_bytes() {
     }
     assert!(Pattern::parse_lld("f??").unwrap().matches("fé".as_bytes()));
 }
+
+#[test]
+fn locale_predicate_excludes_byte_only_and_llvm_patterns() {
+    for text in [
+        "name",
+        "*",
+        "prefix*",
+        "*suffix",
+        "a*b*c",
+        r"literal\?",
+        r"literal\[",
+    ] {
+        assert!(
+            !bald_symbol_pattern::Pattern::parse(text).needs_locale(),
+            "{text}"
+        );
+    }
+    assert!(
+        !bald_symbol_pattern::Pattern::parse_bytes(b"f\\?\xff*", false)
+            .unwrap()
+            .needs_locale()
+    );
+    for bytes in [b"f?".as_slice(), b"[a-z]*", b"\xff?"] {
+        assert_eq!(
+            bald_symbol_pattern::Pattern::parse_bytes(bytes, false)
+                .unwrap()
+                .needs_locale(),
+            cfg!(unix)
+        );
+        assert!(
+            !bald_symbol_pattern::Pattern::parse_bytes(bytes, true)
+                .unwrap()
+                .needs_locale()
+        );
+        assert!(!bald_symbol_pattern::Pattern::exact_bytes(bytes).needs_locale());
+    }
+}

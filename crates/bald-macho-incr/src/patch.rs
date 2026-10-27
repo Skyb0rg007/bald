@@ -565,6 +565,16 @@ pub fn patch(
             .write(run_at, &run)
             .ok_or("a new atom lies outside the file")?;
     }
+    let weak_imports = if state.has_weak_dylib_exports {
+        bald_macho_incr_imports::imported_weak(
+            request.context,
+            &image,
+            &request.dylibs,
+            &relocated.fixups,
+        )?
+    } else {
+        rustc_hash::FxHashSet::default()
+    };
     let dyld = match image.dyld_info {
         Some(info) => {
             let read = |(offset, size): (u32, u32)| {
@@ -574,22 +584,35 @@ pub fn patch(
             if info.lazy_bind.1 != 0 {
                 return Err("the image has lazy binds".into());
             }
-            bald_macho_incr_tables::classic::check_weak_binds(
-                &image,
-                &read(info.weak_bind)?,
-                &mini.old_ranges,
-            )?;
+            let old_bind = read(info.bind)?;
             let (rebase, bind) = bald_macho_incr_tables::classic::restream(
                 &image,
                 &read(info.rebase)?,
-                &read(info.bind)?,
+                &old_bind,
                 &fixup_ranges,
                 &relocated.fixups,
                 &strengths,
             )?;
-            bald_macho_incr_linkedit::linkedit::Dyld::Classic { rebase, bind }
+            let (weak_bind, needed) = bald_macho_incr_tables::weak::restream(
+                &image,
+                &read(info.weak_bind)?,
+                &old_bind,
+                &mini.old_ranges,
+                &fixup_ranges,
+                &relocated.fixups,
+                &weak_imports,
+            )?;
+            bald_macho_incr_tables::weak::mark_header(&image, &mut overlay, needed)?;
+            bald_macho_incr_linkedit::linkedit::Dyld::Classic {
+                rebase,
+                bind,
+                weak_bind,
+            }
         }
         None => {
+            if !weak_imports.is_empty() {
+                bald_macho_incr_tables::weak::mark_header(&image, &mut overlay, true)?;
+            }
             let mut chained = OutputImage::read_at(
                 &file,
                 u64::from(image.chained.offset),

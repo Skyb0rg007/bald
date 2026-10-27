@@ -1,8 +1,16 @@
+pub mod attributes;
 use bald_call_graph_types::NamedCallGraphEdge;
 use bald_pe_write_plan::{OutSec, Placement, TraditionalImportPlan};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 use rustc_hash::FxHashMap;
 pub type Contribution = (InputSectionRef, OutputSectionId, u64);
+/// Linker-provided section merges, applied between CLI options and input directives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DefaultMerges {
+    None,
+    Msvc,
+    MinGw,
+}
 pub struct SectionPlan<'a> {
     pub comdats: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
     pub outsecs: Vec<OutSec>,

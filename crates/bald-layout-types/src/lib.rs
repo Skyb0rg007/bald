@@ -391,6 +391,8 @@ pub struct DynamicLayout {
     pub gnu_version_d_sec: Option<OutputSectionId>,
     /// Number of Dyn entries in .dynamic (including DT_NULL).
     pub dyn_count: u64,
+    /// DT_AARCH64_MEMTAG_MODE, HEAP and STACK values.
+    pub memtag: Option<[bool; 3]>,
 }
 
 /// Complete dynamic-link layout. Only created once both construction phases have succeeded.
@@ -671,7 +673,7 @@ pub struct TargetLayout {
     /// Processor-specific ELF header flags to emit (riscv64 float-ABI/RVC).
     pub e_flags: u32,
     /// The output claims the GNU ABI (some input did).
-    pub gnu_osabi: bool,
+    pub osabi: u8,
     /// `-z call-nop=`: how a relaxed x86 GOT call is padded.
     pub x86_call_nop: bald_args_elf::CallNop,
     /// x86-64 GOT-load relaxation (`--no-relax` turns it off, as in GNU ld

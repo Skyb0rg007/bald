@@ -1114,10 +1114,24 @@ fn shared_libraries_and_their_users_match_mold() {
             // ld does, through a JUMP_SLOT, where mold uses IRELATIVE.
             let ifunc_binding =
                 |line: &String| line.contains("IRELATIVE") || line.contains("JUMP_SLOT lib_ifunc");
+            // GNU ld omits PT_PHDR from a DSO; mold deliberately retains it.
+            // Assert that frontend contract before normalizing the comparison.
+            assert!(
+                !dynamic_shape(&ours).iter().any(|line| line == "phdr PHDR"),
+                "{} {tag} GNU DSO",
+                v.name
+            );
+            assert!(
+                dynamic_shape(&theirs)
+                    .iter()
+                    .any(|line| line == "phdr PHDR"),
+                "{} {tag} mold DSO",
+                v.name
+            );
             let shape = |file: &Path| -> Vec<String> {
                 dynamic_shape(file)
                     .into_iter()
-                    .filter(|l| !ifunc_binding(l))
+                    .filter(|l| !ifunc_binding(l) && l != "phdr PHDR")
                     .collect()
             };
             assert_eq!(

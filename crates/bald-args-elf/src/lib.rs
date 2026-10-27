@@ -1,10 +1,8 @@
 use bald_args_common::CommonArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
 use std::path::{Path, PathBuf};
-/// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
-/// order of input sections inside their output section. A debugging aid —
-/// code that depends on an order nothing promised shows up as a program that
-/// behaves differently when the order changes.
+/// `--reverse-sections` / `--shuffle-sections[=SEED]`: disturb input-section
+/// order to expose programs that depend on an order the linker never promised.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum SectionOrder {
     /// Preserve input order for reproducibility.
@@ -377,9 +375,11 @@ pub struct ContentOptions {
 /// Input selection and symbol-resolution controls.
 #[derive(Clone)]
 pub struct LinkingArgs {
-    /// `-static` ahead of every input: forbid shared objects; prefer .a in
-    /// -l search.
+    pub standard_library_dirs: bool,
+    /// Leading -static forbids shared objects; search state stays positional.
     pub static_mode: bool,
+    /// Positional library-search mode after the final argument, for late inputs.
+    pub late_static: bool,
     /// What an undefined reference does: fail (the default),
     /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.
     pub undef_action: UndefAction,
@@ -642,12 +642,9 @@ pub struct OptimizationArgs {
     /// `--use-android-relr-tags`: spell the RELR tags the way Android's
     /// loader learned them, before the generic ABI adopted the feature.
     pub android_relr_tags: bool,
-    /// `--android-memtag-mode=<none|sync|async>` and the heap/stack
-    /// switches: the `.note.android.memtag` note that tells Android's loader
-    /// to run this program with memory tagging.
-    pub memtag_mode: Option<bald_args_elf_formats::MemtagMode>,
-    pub memtag_heap: bool,
-    pub memtag_stack: bool,
+    /// Memory tagging: Android's `.note.android.memtag` and AArch64's
+    /// DT_AARCH64_MEMTAG_* tags.
+    pub memtag: bald_args_elf_formats::Memtag,
     /// `--execute-only`: the text segment is executable and not readable.
     pub execute_only: bool,
     pub balanced_order: bald_balanced_order_types::BalancedOrder,
@@ -684,8 +681,8 @@ pub struct OptimizationArgs {
     /// `--be8` / `--be32`: a big-endian ARM image with little-endian code
     /// (BE8, what ARMv6 and later run) or big-endian code (BE32).
     pub arm_be8: Option<bool>,
-    /// Explicit ELF emulation: constrains machine, class and byte order.
     pub emulation: Option<bald_elf_types::Arch>,
+    pub osabi: Option<u8>,
     /// Raw output format, including script `OUTPUT_FORMAT`.
     pub oformat: Option<bald_args_elf_formats::RawFormat>,
     /// `--print-memory-usage`: report how much of each MEMORY region the

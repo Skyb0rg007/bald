@@ -8,114 +8,168 @@ pub mod cache_policy;
 
 use anyhow::{Result, bail};
 
-/// Options taking a value, `--name=value` or `--name value`: lld's name and
-/// the plugin's.
-const VALUED: &[(&str, &str)] = &[
-    ("--lto-partitions", "lto-partitions="),
-    ("--thinlto-jobs", "jobs="),
-    ("--thinlto-cache-dir", "cache-dir="),
-    ("--thinlto-cache-policy", "cache-policy="),
-    ("--lto-obj-path", "obj-path="),
-    ("--lto-sample-profile", "sample-profile="),
-    ("--lto-cs-profile-file", "cs-profile-path="),
-    ("--thinlto-prefix-replace", "thinlto-prefix-replace="),
-    (
-        "--thinlto-object-suffix-replace",
-        "thinlto-object-suffix-replace=",
-    ),
-    ("--opt-remarks-filename", "opt-remarks-filename="),
-    ("--opt-remarks-passes", "opt-remarks-passes="),
-    ("--opt-remarks-format", "opt-remarks-format="),
-    (
-        "--opt-remarks-hotness-threshold",
-        "opt-remarks-hotness-threshold=",
-    ),
-    // LLVM's own codegen options, which the plugin passes to LLVM.
-    ("--lto-basic-block-sections", "-basic-block-sections="),
-];
+// Resolve literal spans during compilation, retaining only integer records.
+const fn span(text: &str, value: &str) -> (u16, u16) {
+    let (text, value) = (text.as_bytes(), value.as_bytes());
+    let mut start = 0;
+    while start + value.len() <= text.len() {
+        let mut i = 0;
+        while i < value.len() && text[start + i] == value[i] {
+            i += 1;
+        }
+        if i == value.len() {
+            assert!(start + i <= u16::MAX as usize);
+            return (start as u16, (start + i) as u16);
+        }
+        start += 1;
+    }
+    panic!("option mapping is absent from its name pool")
+}
 
-/// Flags: lld's name and the plugin's (empty for lld's default, which
-/// asks the plugin for nothing).
-const FLAGS: &[(&str, &str)] = &[
-    ("--disable-verify", "disable-verify"),
-    ("--lto-emit-asm", "emit-asm"),
-    ("--lto-emit-llvm", "emit-llvm"),
-    ("--lto-cs-profile-generate", "cs-profile-generate"),
-    ("--lto-debug-pass-manager", "debug-pass-manager"),
-    ("--lto-whole-program-visibility", "whole-program-visibility"),
-    ("--no-lto-whole-program-visibility", ""),
-    ("--thinlto-index-only", "thinlto-index-only"),
-    (
-        "--thinlto-emit-index-files",
-        "bald-thinlto-emit-index-files",
-    ),
-    ("--thinlto-emit-imports-files", "thinlto-emit-imports-files"),
-    ("--opt-remarks-with-hotness", "opt-remarks-with-hotness"),
-    ("--lto-pgo-warn-mismatch", ""),
-    ("--no-lto-pgo-warn-mismatch", "-no-pgo-warn-mismatch"),
-    (
-        "--lto-unique-basic-block-section-names",
-        "-unique-basic-block-section-names",
-    ),
-    ("--no-lto-unique-basic-block-section-names", ""),
-];
+macro_rules! pairs {
+    ($name:ident, [$(($key:literal, $value:literal $(,)?)),* $(,)?]) => {
+        fn $name(name: &str) -> Option<&'static str> {
+            const TEXT: &str = concat!($($value),*);
+            let (start, end) = match name {
+                $($key => { const SPAN: (u16, u16) = span(TEXT, $value); SPAN }),*
+                _ => return None,
+            };
+            Some(&TEXT[usize::from(start)..usize::from(end)])
+        }
+    };
+}
+macro_rules! refused_pairs {
+    ($name:ident, [$(($key:literal, $value:literal $(,)?)),* $(,)?]) => {
+        fn $name(arg: &str) -> Option<&'static str> {
+            const TEXT: &str = concat!($($value),*);
+            $(if arg.strip_prefix($key).is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with('=') || $key.ends_with('=') || $key == "--lto-CGO"
+            }) {
+                const SPAN: (u16, u16) = span(TEXT, $value);
+                return Some(&TEXT[usize::from(SPAN.0)..usize::from(SPAN.1)]);
+            })*
+            None
+        }
+    };
+}
 
-/// lld options with no plugin counterpart, and why.
-const REFUSED: &[(&str, &str)] = &[
-    (
-        "--lto-CGO",
-        "the LLVM gold plugin derives the code-generation level from --lto-O",
-    ),
-    (
-        "--lto-newpm-passes",
-        "the LLVM gold plugin runs its own pass pipeline",
-    ),
-    (
-        "--lto-aa-pipeline",
-        "the LLVM gold plugin runs its own pass pipeline",
-    ),
-    (
-        "--lto-known-safe-vtables",
-        "it is ld.lld's own devirtualization check",
-    ),
-    (
-        "--lto-validate-all-vtables-have-type-infos",
-        "it is ld.lld's own devirtualization check",
-    ),
-    (
-        "--no-lto-validate-all-vtables-have-type-infos",
-        "it is ld.lld's own devirtualization check",
-    ),
-    (
-        "--thinlto-single-module",
-        "the LLVM gold plugin compiles every module",
-    ),
-    (
-        "--load-pass-plugin",
-        "the LLVM gold plugin loads no pass plugins",
-    ),
-    ("--lto=", "the LLVM gold plugin has no unified-LTO mode"),
-    (
-        "--thinlto-distributor",
-        "the LLVM gold plugin has no distributed ThinLTO backend",
-    ),
-    (
-        "--thinlto-distributor-arg",
-        "the LLVM gold plugin has no distributed ThinLTO backend",
-    ),
-    (
-        "--thinlto-remote-compiler",
-        "the LLVM gold plugin has no distributed ThinLTO backend",
-    ),
-    (
-        "--thinlto-remote-compiler-arg",
-        "the LLVM gold plugin has no distributed ThinLTO backend",
-    ),
-    (
-        "--thinlto-remote-compiler-prepend-arg",
-        "the LLVM gold plugin has no distributed ThinLTO backend",
-    ),
-];
+// Options taking a value, `--name=value` or `--name value`: lld's name and
+// the plugin's.
+pairs!(
+    valued,
+    [
+        ("--lto-partitions", "lto-partitions="),
+        ("--thinlto-jobs", "jobs="),
+        ("--thinlto-cache-dir", "cache-dir="),
+        ("--thinlto-cache-policy", "cache-policy="),
+        ("--lto-obj-path", "obj-path="),
+        ("--lto-sample-profile", "sample-profile="),
+        ("--lto-cs-profile-file", "cs-profile-path="),
+        ("--thinlto-prefix-replace", "thinlto-prefix-replace="),
+        (
+            "--thinlto-object-suffix-replace",
+            "thinlto-object-suffix-replace=",
+        ),
+        ("--opt-remarks-filename", "opt-remarks-filename="),
+        ("--opt-remarks-passes", "opt-remarks-passes="),
+        ("--opt-remarks-format", "opt-remarks-format="),
+        (
+            "--opt-remarks-hotness-threshold",
+            "opt-remarks-hotness-threshold=",
+        ),
+        // LLVM's own codegen options, which the plugin passes to LLVM.
+        ("--lto-basic-block-sections", "-basic-block-sections="),
+    ]
+);
+
+// Flags: lld's name and the plugin's (empty for lld's default, which
+// asks the plugin for nothing).
+pairs!(
+    flags,
+    [
+        ("--disable-verify", "disable-verify"),
+        ("--lto-emit-asm", "emit-asm"),
+        ("--lto-emit-llvm", "emit-llvm"),
+        ("--lto-cs-profile-generate", "cs-profile-generate"),
+        ("--lto-debug-pass-manager", "debug-pass-manager"),
+        ("--lto-whole-program-visibility", "whole-program-visibility"),
+        ("--no-lto-whole-program-visibility", ""),
+        ("--thinlto-index-only", "thinlto-index-only"),
+        (
+            "--thinlto-emit-index-files",
+            "bald-thinlto-emit-index-files",
+        ),
+        ("--thinlto-emit-imports-files", "thinlto-emit-imports-files"),
+        ("--opt-remarks-with-hotness", "opt-remarks-with-hotness"),
+        ("--lto-pgo-warn-mismatch", ""),
+        ("--no-lto-pgo-warn-mismatch", "-no-pgo-warn-mismatch"),
+        (
+            "--lto-unique-basic-block-section-names",
+            "-unique-basic-block-section-names",
+        ),
+        ("--no-lto-unique-basic-block-section-names", ""),
+    ]
+);
+
+// lld options with no plugin counterpart, and why.
+refused_pairs!(
+    refused_options,
+    [
+        (
+            "--lto-CGO",
+            "the LLVM gold plugin derives the code-generation level from --lto-O",
+        ),
+        (
+            "--lto-newpm-passes",
+            "the LLVM gold plugin runs its own pass pipeline",
+        ),
+        (
+            "--lto-aa-pipeline",
+            "the LLVM gold plugin runs its own pass pipeline",
+        ),
+        (
+            "--lto-known-safe-vtables",
+            "it is ld.lld's own devirtualization check",
+        ),
+        (
+            "--lto-validate-all-vtables-have-type-infos",
+            "it is ld.lld's own devirtualization check",
+        ),
+        (
+            "--no-lto-validate-all-vtables-have-type-infos",
+            "it is ld.lld's own devirtualization check",
+        ),
+        (
+            "--thinlto-single-module",
+            "the LLVM gold plugin compiles every module",
+        ),
+        (
+            "--load-pass-plugin",
+            "the LLVM gold plugin loads no pass plugins",
+        ),
+        ("--lto=", "the LLVM gold plugin has no unified-LTO mode"),
+        (
+            "--thinlto-distributor",
+            "the LLVM gold plugin has no distributed ThinLTO backend",
+        ),
+        (
+            "--thinlto-distributor-arg",
+            "the LLVM gold plugin has no distributed ThinLTO backend",
+        ),
+        (
+            "--thinlto-remote-compiler",
+            "the LLVM gold plugin has no distributed ThinLTO backend",
+        ),
+        (
+            "--thinlto-remote-compiler-arg",
+            "the LLVM gold plugin has no distributed ThinLTO backend",
+        ),
+        (
+            "--thinlto-remote-compiler-prepend-arg",
+            "the LLVM gold plugin has no distributed ThinLTO backend",
+        ),
+    ]
+);
 
 /// The plugin options `arg` stands for, or `None` when it is not one of
 /// lld's LTO options. `next` reads a separate value.
@@ -123,16 +177,13 @@ pub fn plugin_options(
     arg: &str,
     next: &mut dyn FnMut() -> Result<String>,
 ) -> Result<Option<Vec<String>>> {
-    for &(lld, plugin) in VALUED {
-        let value = if arg == lld {
-            next()?
-        } else if let Some(value) = arg
-            .strip_prefix(lld)
-            .and_then(|rest| rest.strip_prefix('='))
-        {
-            value.to_string()
-        } else {
-            continue;
+    let (lld, joined) = arg
+        .split_once('=')
+        .map_or((arg, None), |(name, value)| (name, Some(value)));
+    if let Some(plugin) = valued(lld) {
+        let value = match joined {
+            Some(value) => value.to_owned(),
+            None => next()?,
         };
         let Some(value) = check_value(lld, value)? else {
             return Ok(Some(Vec::new()));
@@ -155,7 +206,7 @@ pub fn plugin_options(
     if let Some(file) = arg.strip_prefix("--thinlto-index-only=") {
         return Ok(Some(vec![format!("thinlto-index-only={file}")]));
     }
-    if let Some(&(_, plugin)) = FLAGS.iter().find(|&&(lld, _)| lld == arg) {
+    if let Some(plugin) = flags(arg) {
         let options = if plugin.is_empty() {
             Vec::new()
         } else {
@@ -164,12 +215,7 @@ pub fn plugin_options(
         return Ok(Some(options));
     }
     // `--lto-CGO` carries its level joined, `--lto=` its mode.
-    let refused = |lld: &str| {
-        arg.strip_prefix(lld).is_some_and(|rest| {
-            rest.is_empty() || rest.starts_with('=') || lld.ends_with('=') || lld == "--lto-CGO"
-        })
-    };
-    if let Some(&(_, why)) = REFUSED.iter().find(|&&(lld, _)| refused(lld)) {
+    if let Some(why) = refused_options(arg) {
         bail!("{arg} is not implemented: {why}");
     }
     Ok(None)

@@ -450,6 +450,17 @@ their own sections below.
   without shared libraries (every `-static` one), which has no `.dynsym`:
   it roots nothing for `--gc-sections` and keeps no LTO definition. A
   static PIE honours it.
+- Deliberate difference: a raw `ld -pie` with no `-dynamic-linker` and no
+  shared-library inputs gets neither PT_INTERP nor (run as GNU ld) PT_PHDR.
+  GNU ld 2.44 adds both, naming its built-in interpreter
+  `/lib/ld64.so.1`, which does not exist on Linux, so its output cannot
+  start ("required file not found"). Bald's is a static-PIE-shaped image
+  (ET_DYN, PT_DYNAMIC, DF_1_PIE) that the kernel loads directly; it runs
+  as-is when it needs no relocation or relocates itself, as static-PIE
+  start-up code does. With shared-library inputs Bald names the target's
+  glibc loader (`/lib64/ld-linux-x86-64.so.2` on x86-64) where GNU ld 2.44
+  again writes `/lib/ld64.so.1`. Run as ld.lld, Bald writes no PT_INTERP
+  without shared-library inputs either and keeps PT_PHDR, as LLD 23 does.
 - The linker defines `__bss_start`, `_edata`, `edata`, `_end`, `end`,
   `_etext` and `etext` (without a SECTIONS script) wherever something names
   them, a linked shared library's definition included, and exports them:
@@ -743,8 +754,19 @@ their own sections below.
   left shorter is padded with bitmap words that relocate nothing.
 - `--use-android-relr-tags` uses Android's pre-standard RELR tags and section
   type. `--android-memtag-mode=<sync|async|none>`, `--android-memtag-heap` and
-  `--android-memtag-stack` write `.note.android.memtag`, byte-identical to
-  lld's.
+  `--android-memtag-stack` (spellings LLD 23 no longer accepts) write
+  `.note.android.memtag` on their own. In ld.lld mode LLD 23's spellings
+  work as in LLD 23: `-z memtag-mode=<none|sync|async>` (last wins),
+  `-z memtag-heap` and `-z memtag-stack` give a dynamic AArch64 output
+  DT_AARCH64_MEMTAG_MODE (1 for async), `_HEAP` and `_STACK`, and with
+  `--android-memtag-note` (which a later `--no-android-memtag-note` does not
+  cancel) an AArch64 image, not a `-r` output, gets the note, byte-identical
+  to LLD's and placed after the build ID and before `.note.package`, as LLD
+  orders them. Without a mode (or with `none`) each switch is a warned no-op,
+  with LLD's wording. GNU ld 2.44 has no memory-tagging options, so
+  `-z memtag-*` stays an ignored keyword there. (LLD 23 crashes writing a
+  dynamic executable's tags; Bald writes them, and its shared libraries'
+  tags match LLD's.)
 
 ### Debug information
 
@@ -964,8 +986,11 @@ their own sections below.
   skipped page, loaded bytes after
   NOBITS, and off a shared page code meeting non-code under
   `-z separate-code` — ld's default on x86 — or writable after read-only),
-  including ld's separate header segment when code comes first. Every
-  segment's `p_paddr` follows its sections' load addresses.
+  including ld's separate header segment when code comes first. In ld.lld
+  mode a change of permissions breaks them as in lld (code joins read-only
+  data under `--no-rosegment`, and the headers join code only then) and a
+  skipped page does not. Every segment's `p_paddr` follows its sections'
+  load addresses.
 - A section whose address an expression gives (`.data 0x3001 :`,
   `.data ALIGN(4) :`) starts exactly there, as in ld: only a `: ALIGN(n)`
   moves it, its contents align against the address with padding inside the
@@ -1058,10 +1083,15 @@ their own sections below.
 ### Layout control
 
 - `-N`/`--omagic` and `-n`/`--nmagic` produce a single LOAD segment (`-n`
-  page-aligns data; `-N` packs it after text).
+  page-aligns data; `-N` packs it after text). In ld.lld mode a static
+  image's LOAD starts at the code, leaving the headers unloaded, as in lld
+  (whose own `-n` LOADs share pages and fault). GNU-style links load the
+  headers: GNU ld leaves them out too, but then refuses a link that
+  references `__ehdr_start`, as static glibc does.
 - `--no-rosegment` merges read-only data into the executable segment; a
   LOAD with no code in it (the headers and notes ahead of a moved text)
-  stays read-only, as in GNU ld and lld.
+  stays read-only, as in GNU ld and lld. In ld.lld mode the headers
+  otherwise ride in the R+X LOAD, as lld maps them with its first segment.
 - `-z nosectionheader` omits section headers.
 - `--spare-program-headers=N` reserves PT_NULL entries.
 - `--unique=PATTERN` gives each matching input section its own output
@@ -1085,8 +1115,11 @@ their own sections below.
 - `-z keep-text-section-prefix` keeps `.text.hot`, `.text.unknown`,
   `.text.unlikely`, `.text.startup`, `.text.exit` and (as lld does)
   `.text.split` separate (binning is then serial).
-- `-z separate-loadable-segments` is the default: every LOAD segment starts
-  on a new page in memory and file. `-z separate-code` pads only around the
+- `-z separate-loadable-segments` is the default on x86, in ld.lld mode and
+  for `--execute-only`: every LOAD segment starts on a new page in memory and
+  file. Elsewhere the GNU-style default is `-z noseparate-code`, as GNU ld's
+  (binutils enables `-z separate-code` by default for x86 Linux only), so an
+  AArch64 or RISC-V executable has GNU ld's two LOADs. `-z separate-code` pads only around the
   executable segment; `-z noseparate-code` pads nowhere (the RELRO boundary is
   still padded) and, as in GNU ld, maps read-only data with the code in one
   R+X segment (as ld.lld, Bald keeps it a segment of its own unless
@@ -1220,9 +1253,15 @@ their own sections below.
   test (`crates/bald/tests/elf/metadata_diagnostics.rs`) walks all three help
   texts and fails on any unknown flag, covering one- and two-dash spellings
   (`-gc-sections`, `--Bstatic`).
-- `--version` prints `bald <version> (compatible with GNU linkers)` and
-  exits; the "GNU" is what meson and libtool look for. `-v` and `-V` print
-  the same line and, as in GNU ld, go on to link any inputs.
+- ELF `--version` reports the Bald implementation version and a compatibility
+  level in the active driver's syntax: `GNU ld (bald <version>; GNU Binutils
+  compatible) 2.44` or `bald LLD 23.1.1 compatible (bald <version>)`. These
+  first lines are recognised by Linux's `ld-version.sh`, GCC configure,
+  Meson and libtool. Run as lld-link, ld64.lld or wasm-ld, `--version`
+  prints the same LLD line, which CMake and Meson detect LLD by. The
+  compatibility versions describe the selected driver,
+  not an upstream implementation. `-v` and `-V` print the same line and, as
+  in GNU ld, continue linking any inputs.
 - As in GNU ld (getopt's long-only mode), a multi-letter option with one
   dash is the long option of that name (`-eh-frame-hdr`, `-entry=main`,
   `-unresolved-symbols ignore-all`, `-orphan-handling=error`, `-hash-style
@@ -1232,7 +1271,9 @@ their own sections below.
   `-undefined-version` makes `ndefined-version` undefined, and
   `-architecture`, `-format`, `-no-omagic` are refused), and names starting
   with `l`, which ld reads as `-l` (`-library=b` is the library `ibrary=b`);
-  abbreviations are not accepted. Otherwise, as
+  GNU mode resolves unambiguous long-option abbreviations using GNU's
+  regular and two-dash-only option tables, including alias identities and
+  ambiguity errors. LLD mode requires complete names. Otherwise, as
   getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
   `-aarchive`). An unknown `-z` keyword warns and is ignored (run as GNU ld, `-z rel` and `-z rela` warn and are
   ignored, as in ld.bfd, while run as ld.lld they are refused except where
@@ -3157,6 +3198,12 @@ shared libraries, `-r`, `--emit-relocs`, `--gc-sections`, `--icf`.
   ("unresolvable") in both modes, where GNU ld 2.44 and LLD 23 write a
   meaningless value; in a shared library one naming its preemptible IFUNC
   measures to the IFUNC's PLT entry in both modes, as GNU ld does.
+  Deliberate choice: the psABI defines `R_LARCH_GOT_PCADD_HI20`,
+  `TLS_GD_PCADD_HI20` and `TLS_LD_PCADD_HI20` without an addend
+  (`GOT+G-PC`, `GOT+GD-PC`); Bald adds A to the slot address, as LLD 23
+  does, so the instruction pair names slot + A. `TLS_IE_PCADD_HI20` must
+  have a zero addend, an error otherwise: LLD 23 adds A there too, which
+  points the load past the TP-offset slot.
   ABS_HI20/LO12/64_* and (on LA64) `R_LARCH_32` against a movable symbol are
   refused in a PIE or shared library ("recompile with -fPIC"), as in lld.
   On LA64 a `pcalau12i` high part (PCALA, GOT_PC, TLS IE/GD/LD) must reach

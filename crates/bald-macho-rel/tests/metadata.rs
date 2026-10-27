@@ -21,14 +21,26 @@ fn compile(dir: &std::path::Path, name: &str, source: &str, assembly: bool, dwar
     );
     fs::read(output).unwrap()
 }
-fn check(dwarf: u8) {
+fn check(dwarf: u8, mixed: bool) {
     let dir = std::env::temp_dir().join(format!(
-        "bald-partial-metadata-{}-{dwarf}",
+        "bald-partial-metadata-{}-{dwarf}-{mixed}",
         std::process::id()
     ));
     fs::create_dir_all(&dir).unwrap();
-    let a = compile(&dir, "a", "int one(int x) { return x + 1; }", false, dwarf);
-    let b = compile(&dir, "b", "int two(int x) { return x + 2; }", false, dwarf);
+    let a = compile(
+        &dir,
+        "a",
+        "__attribute__((weak,visibility(\"hidden\"),noinline)) int shared(int x) { return x + 1; } __attribute__((weak,visibility(\"hidden\"))) int variable = 3; int one(int x) { return shared(x) + variable; }",
+        false,
+        dwarf,
+    );
+    let b = compile(
+        &dir,
+        "b",
+        "__attribute__((weak,visibility(\"hidden\"),noinline)) int shared(int x) { return x + 1; } __attribute__((weak,visibility(\"hidden\"))) int variable = 3; int two(int x) { return shared(x) + variable; }",
+        false,
+        dwarf,
+    );
     let code = compile(
         &dir,
         "code",
@@ -41,6 +53,16 @@ fn check(dwarf: u8) {
         parse_bytes("b.o".into(), &b).unwrap(),
         parse_bytes("code.o".into(), &code).unwrap(),
     ];
+    if mixed {
+        for object in &mut objects {
+            for section in &mut object.sections {
+                if section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0 {
+                    section.flags = (section.flags & !bald_macho_types::S_ATTR_PURE_INSTRUCTIONS)
+                        | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS;
+                }
+            }
+        }
+    }
     let bytes = build_reusing(
         &mut objects,
         (1, 0x000d0000, 0x000d0000),
@@ -67,6 +89,29 @@ fn check(dwarf: u8) {
             .symbols
             .iter()
             .any(|s| s.n_type == bald_macho_types::N_OSO)
+    );
+    for name in [b"_shared".as_slice(), b"_variable"] {
+        let symbols: Vec<_> = object
+            .symbols
+            .iter()
+            .filter(|symbol| object.sym_name(symbol) == name)
+            .collect();
+        assert_eq!(
+            symbols.len(),
+            1,
+            "weak atom was resurrected by its DWARF: {name:?}"
+        );
+        assert!(symbols[0].is_ext() && symbols[0].is_weak_def());
+    }
+    let data_size: u64 = object
+        .sections
+        .iter()
+        .filter(|section| section.segname == "__DATA" && section.sectname == "__data")
+        .map(|section| section.size)
+        .sum();
+    assert_eq!(
+        data_size, 12,
+        "one weak variable plus the assembly's two data words"
     );
     let weak = object
         .symbols
@@ -175,9 +220,156 @@ fn check(dwarf: u8) {
 
 #[test]
 fn dwarf4_partial_output_is_self_contained_and_preserves_coalescing() {
-    check(4);
+    check(4, false);
 }
 #[test]
 fn dwarf5_partial_output_is_self_contained_and_preserves_coalescing() {
-    check(5);
+    check(5, false);
+}
+
+#[test]
+fn hidden_inline_static_has_one_storage_and_debug_location_after_repeated_partial_links() {
+    let dir = std::env::temp_dir().join(format!("bald-hidden-static-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut inputs = Vec::new();
+    for name in ["one", "two"] {
+        let source = dir.join(format!("{name}.cpp"));
+        let object = dir.join(format!("{name}.o"));
+        fs::write(&source, format!("inline int *counter(){{ static int c = 3; return &c; }}\nextern \"C\" __attribute__((visibility(\"default\"))) int *{name}(){{ return counter(); }}\n")).unwrap();
+        let compiled = Command::new("clang++")
+            .args([
+                "--target=arm64-apple-macos13",
+                "-g",
+                "-O0",
+                "-fvisibility=hidden",
+                "-c",
+            ])
+            .arg(source)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        inputs.push(fs::read(object).unwrap());
+    }
+    let build = |objects: &mut [_]| {
+        build_reusing(
+            objects,
+            (1, 0x000d0000, 0x000d0000),
+            false,
+            false,
+            false,
+            false,
+            None,
+        )
+        .unwrap()
+    };
+    let first = build(&mut [parse_bytes("one.o".into(), &inputs[0]).unwrap()]);
+    let combined = build(&mut [
+        parse_bytes("first.o".into(), &first).unwrap(),
+        parse_bytes("two.o".into(), &inputs[1]).unwrap(),
+    ]);
+    let object = parse_bytes("combined.o".into(), &combined).unwrap();
+    let variable: Vec<_> = object
+        .symbols
+        .iter()
+        .enumerate()
+        .filter(|(_, symbol)| object.sym_name(symbol) == b"__ZZ7countervE1c")
+        .collect();
+    assert_eq!(variable.len(), 1);
+    assert!(variable[0].1.is_ext() && variable[0].1.is_weak_def());
+    assert_eq!(
+        object
+            .sections
+            .iter()
+            .filter(|s| s.segname == "__DATA" && s.sectname == "__data")
+            .map(|s| s.size)
+            .sum::<u64>(),
+        4
+    );
+    let address_references = object
+        .sections
+        .iter()
+        .filter(|s| s.segname == "__TEXT")
+        .flat_map(|s| &s.relocs)
+        .filter(|r| r.is_extern() && r.symbolnum() as usize == variable[0].0)
+        .count();
+    assert!(
+        address_references >= 4,
+        "both getters must resolve the canonical storage"
+    );
+    let partial = dir.join("combined.o");
+    fs::write(&partial, combined).unwrap();
+    for name in ["one.o", "two.o"] {
+        fs::remove_file(dir.join(name)).unwrap();
+    }
+    let library = dir.join("counter.dylib");
+    let linked = Command::new("ld64.lld")
+        .args([
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "13",
+            "13",
+            "-dylib",
+            "-undefined",
+            "dynamic_lookup",
+            "-no_adhoc_codesign",
+            "-o",
+        ])
+        .arg(&library)
+        .arg(&partial)
+        .output()
+        .unwrap();
+    assert!(
+        linked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&linked.stderr)
+    );
+    let symbols = Command::new("llvm-nm").arg(&library).output().unwrap();
+    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    let addresses: Vec<_> = symbols
+        .lines()
+        .filter(|line| line.ends_with(" __ZZ7countervE1c"))
+        .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
+        .collect();
+    assert_eq!(addresses.len(), 1, "{symbols}");
+    let bundle = dir.join("counter.dSYM");
+    let dsym = Command::new("dsymutil")
+        .arg(&library)
+        .arg("-o")
+        .arg(&bundle)
+        .output()
+        .unwrap();
+    assert!(
+        dsym.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dsym.stderr)
+    );
+    let dump = Command::new("llvm-dwarfdump")
+        .arg("--debug-info")
+        .arg(&bundle)
+        .output()
+        .unwrap();
+    let dump = String::from_utf8_lossy(&dump.stdout);
+    let locations: Vec<_> = dump
+        .lines()
+        .filter_map(|line| line.split("DW_OP_addr 0x").nth(1))
+        .map(|value| u64::from_str_radix(value.trim_end_matches(')'), 16).unwrap())
+        .collect();
+    assert!(
+        !locations.is_empty() && locations.iter().all(|&address| address == addresses[0]),
+        "{dump}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mixed_instruction_sections_preserve_weak_debug_ranges() {
+    check(4, true);
 }

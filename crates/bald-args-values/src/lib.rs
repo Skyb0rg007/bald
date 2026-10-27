@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{BuildId, DebugCompress, HashStyle, OrphanHandling, Unresolved};
-use bald_args_elf_formats::MemtagMode;
 use bald_args_state::{PrintRequest, ZOptions};
 use bald_elf_types::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
@@ -499,10 +498,10 @@ pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
         return path.to_path_buf();
     };
     match sysroot {
-        Some(root) => root.join(tail.trim_start_matches('/')),
+        Some(root) if !root.as_os_str().is_empty() => root.join(tail.trim_start_matches('/')),
         // With no sysroot the marker is dropped: `=dir` is `dir`, and
         // `=/usr/lib` is `/usr/lib`.
-        None => PathBuf::from(tail),
+        Some(_) | None => PathBuf::from(tail),
     }
 }
 
@@ -654,15 +653,6 @@ pub fn parse_section_address(text: &str, lld: bool) -> Result<u64> {
     })
 }
 
-pub fn parse_memtag_mode(mode: &str) -> Result<MemtagMode> {
-    Ok(match mode {
-        "none" => MemtagMode::None,
-        "sync" => MemtagMode::Sync,
-        "async" => MemtagMode::Async,
-        other => bail!("--android-memtag-mode: expected none, sync or async, got {other}"),
-    })
-}
-
 pub fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {
     if let Some(hex) = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")) {
         u64::from_str_radix(hex, 16)
@@ -792,7 +782,7 @@ pub fn push_defsym(
 ) -> Result<()> {
     use bald_args_state::DefsymKind;
     let (name, rhs) = parse_defsym_for(text, lld, Some(diagnostics))?;
-    if lld {
+    {
         let number = (state.defsyms.len(), matches!(&rhs, DefsymRhs::Abs(_)));
         bald_input_script::cli::push(&mut state.cli_script_order, position, text, number);
     }
@@ -882,8 +872,8 @@ pub const VERSION: &str = concat!(
 /// The stdout response to an informational option.
 pub fn print_text(request: PrintRequest) -> String {
     let text = match request {
-        PrintRequest::Help => HELP.to_string(),
-        PrintRequest::Version => VERSION.to_string(),
+        PrintRequest::Help => format!("{HELP}\n{}", bald_args_spelling::LONG_OPTIONS_HELP),
+        PrintRequest::Version => return bald_args_gnu_defaults::version(false),
         PrintRequest::TargetHelp => "bald: no target-specific options; see --help".to_string(),
         PrintRequest::OutputFormat => if cfg!(target_arch = "aarch64") {
             "elf64-littleaarch64"

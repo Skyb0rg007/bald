@@ -154,7 +154,6 @@ fn plan_at(
     for d in &mut dlls {
         d.name_rva_off = cur;
         cur = add(cur, d.name.len() as u64 + 1)?;
-        cur = align_up(cur, 2)?;
     }
 
     Ok(Idata {

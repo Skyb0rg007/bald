@@ -13,8 +13,8 @@ use bald_args_state::{
     InputState, OptimizationState, ParseAction, SavedInputState,
 };
 use bald_args_values::{
-    check_emulation, handle_z, parse_hash_style, parse_memtag_mode, parse_section_address,
-    parse_section_start, parse_unresolved, push_defsym,
+    check_emulation, handle_z, parse_hash_style, parse_section_address, parse_section_start,
+    parse_unresolved, push_defsym,
 };
 use std::path::PathBuf;
 

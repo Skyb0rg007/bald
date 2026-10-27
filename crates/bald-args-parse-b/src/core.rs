@@ -95,9 +95,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.dynamic_linker = s[2..].to_string();
             state.elf_layout.dynamic_linker_given = true;
         }
-        // Before opening objects, report the native architecture's ELF format.
         "--print-output-format" => {
-            return Ok(ParseAction::Print(PrintRequest::OutputFormat));
+            state.common.information.print_output_format = true;
         }
         "--print-sysroot" => {
             return Ok(ParseAction::Print(PrintRequest::Sysroot(
@@ -147,12 +146,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.eh_frame_hdr = arg == "--eh-frame-hdr";
             state.elf_layout.eh_frame_hdr_explicit = true;
         }
-        "-nostdlib" => state.pe.no_default_libraries = true,
+        "-nostdlib" => {
+            state.pe.no_default_libraries = true;
+            state.common.information.no_standard_libraries = true;
+        }
         // Groups need no rescans here (extraction is a fixpoint), but GNU
         // ld refuses a stray or nested bracket.
         "--start-group" | "-(" => {
             state.input.lld_bracket(true, false);
-            if state.input.set_in_group(true) {
+            if state.input.set_in_group(true) && state.common.lld {
                 bail!("{arg}: may not nest groups");
             }
         }
@@ -183,10 +185,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // the `-m <emu>` or joined `-m<emu>` spelling).
         "-m" => emulation(&mut state, next("-m")?)?,
         s if s.starts_with("-m") && s.len() > 2 => emulation(&mut state, &s[2..])?,
-        "-z" => z_option(diagnostics, next("-z")?, state.elf_link, state.common.lld)?,
-        s if s.starts_with("-z") && s.len() > 2 => {
-            z_option(diagnostics, &s[2..], state.elf_link, state.common.lld)?
-        }
+        "-z" => z_option(diagnostics, next("-z")?, &mut state)?,
+        s if s.starts_with("-z") && s.len() > 2 => z_option(diagnostics, &s[2..], &mut state)?,
         "--pack-dyn-relocs" => pack_dyn_relocs(state.elf_link, next(arg)?)?,
         s if s.starts_with("--pack-dyn-relocs=") => {
             pack_dyn_relocs(state.elf_link, &s["--pack-dyn-relocs=".len()..])?
@@ -361,6 +361,7 @@ fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     match check_emulation(emulation) {
         Ok(target) => {
             state.optimization.emulation = target;
+            state.optimization.osabi = emulation.ends_with("_fbsd").then_some(9);
             state.optimization.emulation_error = None;
         }
         Err(error) => {
@@ -380,9 +381,13 @@ fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
 fn z_option(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     value: &str,
-    link: &mut ElfLinkState,
-    lld: bool,
+    state: &mut State<'_, '_>,
 ) -> Result<()> {
+    let (link, lld) = (&mut *state.elf_link, state.common.lld);
+    // LLD 23's memory-tagging keywords; GNU ld 2.44 has none.
+    if lld && state.optimization.memtag.z_keyword(value)? {
+        return Ok(());
+    }
     // GNU ld ignores -z nognustack; LLD, -z execstack-if-needed and GNU ld's own keywords.
     if (lld && bald_args_values::lld_ignores_z(value)) || (!lld && value == "nognustack") {
         diagnostics.warn(format_args!("-z {value} ignored"));

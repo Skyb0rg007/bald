@@ -3,7 +3,7 @@ use bald_args_elf::{
     Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, OrphanHandling,
     SectionOrder, UndefAction, Unresolved, ZFlags,
 };
-use bald_args_elf_formats::MemtagMode;
+use bald_args_elf_formats::Memtag;
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
@@ -68,7 +68,6 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
             lazy_objects: self.input.lazy_objects,
         });
     }
-
     pub fn pop_state(&mut self) -> bool {
         let Some(saved) = self.stack.pop() else {
             return false;
@@ -97,10 +96,17 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
 
     /// Enter (`true`) or leave a group; the previous state.
     pub fn set_in_group(&mut self, inside: bool) -> bool {
-        if inside && !self.input.in_group {
-            self.input.groups += 1;
+        let previous = self.input.in_group;
+        if inside {
+            if self.input.group_depth == 0 {
+                self.input.groups += 1;
+            }
+            self.input.group_depth += 1;
+        } else {
+            self.input.group_depth = self.input.group_depth.saturating_sub(1);
         }
-        std::mem::replace(&mut self.input.in_group, inside)
+        self.input.in_group = self.input.group_depth > 0;
+        previous
     }
 }
 
@@ -110,7 +116,6 @@ pub struct InputState<'arg> {
     pub inputs: Vec<Input<'arg>>,
     pub lib_dirs: Vec<PathBuf>,
     pub as_needed: bool,
-    /// `--copy-dt-needed-entries`, positional as in GNU ld.
     pub copy_needed: bool,
     pub whole_archive: bool,
     pub link_static: bool,
@@ -118,19 +123,16 @@ pub struct InputState<'arg> {
     pub lazy_objects: bool,
     /// Inside `--start-group` ... `--end-group`.
     pub in_group: bool,
+    pub group_depth: u32,
     /// How many groups have started.
     pub groups: u32,
-    /// ld.lld's view of the brackets: inside `--start-lib`, and inside a
-    /// group (which `--start-lib` opens too), with the first misuse it
-    /// refuses. GNU-style drivers ignore it.
+    /// LLD bracket policy and its first misuse; GNU ignores it.
     pub lld_in_lib: bool,
     pub lld_in_group: bool,
     pub lld_bracket_error: Option<&'static str>,
-    /// An option only ld.lld (of the ELF linkers' drivers) takes was given:
-    /// a failed GNU-style link suggests running bald as ld.lld.
+    /// A GNU failure with an LLD-only option suggests running as ld.lld.
     pub lld_options: bool,
-    /// GNU ld's `-Y [P,]DIRS`: the last one's colon-separated directories,
-    /// searched after every `-L` one.
+    /// Last -Y [P,]DIRS default list, searched after -L.
     pub default_dirlist: Option<String>,
 }
 
@@ -139,7 +141,6 @@ impl InputState<'_> {
         if self.in_group { self.groups } else { 0 }
     }
 
-    /// Append `-Y`'s directories to the search path, after the `-L` ones.
     pub fn finish_default_dirlist(&mut self) {
         if let Some(list) = self.default_dirlist.take() {
             let list = list.strip_prefix("P,").unwrap_or(&list);
@@ -148,8 +149,7 @@ impl InputState<'_> {
         }
     }
 
-    /// Track a `--start-group`, `--end-group`, `--start-lib` or `--end-lib`
-    /// as ld.lld 23's driver does, keeping the first error it reports.
+    /// Track LLD group/lib brackets, preserving the first error.
     pub fn lld_bracket(&mut self, start: bool, lib: bool) {
         let error = match (start, lib) {
             (true, false) if self.lld_in_group => Some("nested --start-group"),
@@ -181,7 +181,6 @@ impl InputState<'_> {
 }
 
 impl<'arg> InputState<'arg> {
-    /// An input with the input switches in force where it appears.
     #[inline]
     pub fn input(&self, kind: InputKind<'arg>, direct: bool) -> Input<'arg> {
         Input {
@@ -199,7 +198,6 @@ impl<'arg> InputState<'arg> {
         }
     }
 
-    /// A positional input file token.
     #[inline]
     pub fn push_file(&mut self, path: &'arg str) {
         self.inputs
@@ -215,7 +213,6 @@ impl<'arg> InputState<'arg> {
         Ok(false)
     }
 
-    /// An input named by an option rather than a positional file token.
     pub fn push(&mut self, kind: InputKind<'arg>) {
         self.inputs.push(self.input(kind, false));
     }
@@ -242,7 +239,6 @@ pub struct CommonState {
     pub dependency_file: Option<PathBuf>,
     pub no_warnings: bool,
     pub shared: bool,
-    /// `-shared` appeared, even if a later `-pie` overrode it.
     pub shared_seen: bool,
     pub soname: Option<String>,
     pub rpath: Vec<String>,
@@ -255,7 +251,6 @@ pub struct CommonState {
     pub repro: bool,
     pub init: Option<String>,
     pub map_file: Option<PathBuf>,
-    /// How many times `-t` was given.
     pub trace: u8,
     pub image_base: Option<u64>,
     pub entry_explicit: bool,
@@ -264,13 +259,12 @@ pub struct CommonState {
     pub entry_from_script: bool,
     pub relocatable: bool,
     pub relocatable_seen: bool,
-    /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     pub chroot: Option<PathBuf>,
     /// `-v`/`-V`: print the version, then link any inputs named.
     pub print_version: bool,
-    /// The program is ld.lld, whose options differ from GNU ld's here and
-    /// there (`-R FILE`, bare `--build-id`, repeated `--filter`).
+    /// Select the ld.lld personality.
     pub lld: bool,
+    pub information: bald_args_gnu_defaults::Information,
 }
 
 pub struct ElfLayoutState {
@@ -435,14 +429,16 @@ pub enum DefsymKind {
 }
 
 impl ParseState<'_> {
-    /// GNU's map-directory spelling names <output-basename>.map inside it.
     pub fn finish_map_file(&mut self, pe_gnu: bool) {
         if !pe_gnu
             && !self.common.lld
             && !self.macho.ld64_syntax
             && let Some(path) = &mut self.common.map_file
-            && path.is_dir()
         {
+            *path = bald_args_gnu_defaults::map_path(path, &self.common.output);
+            if !path.is_dir() {
+                return;
+            }
             let mut name = self
                 .common
                 .output
@@ -478,6 +474,7 @@ impl ParseState<'_> {
     /// Reconcile options: LLD ignores -s/-S under -r and rejects -shared with -pie;
     /// GNU strips partial links and keeps the last shared/PIE choice.
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
+        self.macho.finish_syslibroots();
         self.diagnostics
             .warn_textrel
             .get_or_insert(!self.common.lld && self.elf_link.z.flags.notext != Some(true));
@@ -715,12 +712,11 @@ pub struct OptimizationState {
     /// `--be8` (true) / `--be32` (false): big-endian ARM's image form.
     pub arm_be8: Option<bool>,
     pub emulation: Option<bald_elf_types::Arch>,
+    pub osabi: Option<u8>,
     pub emulation_error: Option<String>,
     pub remap_inputs: Vec<(Vec<u8>, PathBuf)>,
     pub android_relr_tags: bool,
-    pub memtag_mode: Option<MemtagMode>,
-    pub memtag_heap: bool,
-    pub memtag_stack: bool,
+    pub memtag: Memtag,
     pub execute_only: bool,
     pub balanced_order: bald_balanced_order_types::BalancedOrder,
     pub call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort,
@@ -778,6 +774,7 @@ impl Default for CommonState {
             chroot: None,
             print_version: false,
             lld: false,
+            information: Default::default(),
         }
     }
 }
@@ -941,12 +938,11 @@ impl Default for OptimizationState {
             big_endian: None,
             arm_be8: None,
             emulation: None,
+            osabi: None,
             emulation_error: None,
             remap_inputs: Vec::new(),
             android_relr_tags: false,
-            memtag_mode: None,
-            memtag_heap: false,
-            memtag_stack: false,
+            memtag: Memtag::default(),
             execute_only: false,
             balanced_order: Default::default(),
             call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort::Hfsort,

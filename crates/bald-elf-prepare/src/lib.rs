@@ -202,8 +202,8 @@ pub fn prepare_link_expanded<'link>(
                         // GNU ld adds the plugin's libraries under the flags in
                         // effect at the end of the line: a positional -Bstatic
                         // (as GCC's -static passes) holds for them too.
-                        link_static: args.elf.linking.static_mode
-                            || (args.common.inputs.last()).is_some_and(|input| input.link_static),
+                        link_static: args.elf.linking.late_static,
+                        static_output: bald_elf_driver_inputs::static_output(args),
                     },
                 },
             )?;

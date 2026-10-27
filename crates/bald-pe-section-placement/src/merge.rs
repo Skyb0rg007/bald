@@ -4,7 +4,7 @@ use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
 };
-use bald_pe_section_plan::SectionPlan;
+use bald_pe_section_plan::{DefaultMerges, SectionPlan};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
 use std::collections::BTreeMap;
@@ -12,56 +12,80 @@ use std::collections::BTreeMap;
 pub(super) fn apply<'a>(
     objects: &'a [CoffObject<'a>],
     plan: &mut SectionPlan<'a>,
-    lld_link: bool,
+    defaults: DefaultMerges,
 ) -> Result<()> {
     let mut rules = BTreeMap::<&'a [u8], &'a [u8]>::new();
-    for object in objects {
-        for (option, value) in object.directives() {
-            if !option.eq_ignore_ascii_case(b"merge") {
-                continue;
+    let mut attributes = BTreeMap::new();
+    // COFF processes CLI options, then defaults, then input .drectve records.
+    for command_line in [true, false] {
+        if !command_line && defaults != DefaultMerges::None {
+            for from in [
+                b".idata".as_slice(),
+                b".didat",
+                b".edata",
+                b".xdata",
+                b".00cfg",
+            ] {
+                rules.entry(from).or_insert(b".rdata");
             }
-            let value = value.context("/MERGE requires source=destination")?;
-            let at = value
-                .iter()
-                .position(|&c| c == b'=')
-                .context("/MERGE requires source=destination")?;
-            let (from, to) = (&value[..at], &value[at + 1..]);
-            ensure!(
-                !from.is_empty()
-                    && !to.is_empty()
-                    && !to.contains(&b'=')
-                    && !from.contains(&b'$')
-                    && !to.contains(&b'$'),
-                "invalid /MERGE directive in {}",
-                object.name
-            );
-            ensure!(
-                !matches!(from, b".rsrc" | b".reloc") && !matches!(to, b".rsrc" | b".reloc"),
-                "/MERGE cannot merge .rsrc or .reloc with any section"
-            );
-            // As lld-link: the first destination stays, and another warns.
-            let previous = *rules.entry(from).or_insert(to);
-            if previous != to {
-                plan.warnings.push(format!(
-                    "{}={}: already merged into {}",
-                    String::from_utf8_lossy(from),
-                    String::from_utf8_lossy(to),
-                    String::from_utf8_lossy(previous)
-                ));
+            rules.entry(b".bss").or_insert(b".data");
+            if defaults == DefaultMerges::MinGw {
+                for from in [b".ctors".as_slice(), b".dtors", b".CRT"] {
+                    rules.entry(from).or_insert(b".rdata");
+                }
+            }
+        }
+        for (index, object) in objects
+            .iter()
+            .enumerate()
+            .filter(|(_, object)| (object.name == "<command line>") == command_line)
+        {
+            for (option, value) in object.directives() {
+                if option.eq_ignore_ascii_case(b"section") {
+                    let (name, permissions) = bald_pe_section_plan::attributes::parse(
+                        value.context("/SECTION requires a value")?,
+                    )?;
+                    let entry = attributes.entry(name).or_insert((index, permissions));
+                    if index >= entry.0 {
+                        *entry = (index, permissions);
+                    }
+                }
+                if !option.eq_ignore_ascii_case(b"merge") {
+                    continue;
+                }
+                let value = value.context("/MERGE requires source=destination")?;
+                let at = value
+                    .iter()
+                    .position(|&c| c == b'=')
+                    .context("/MERGE requires source=destination")?;
+                let (from, to) = (&value[..at], &value[at + 1..]);
+                ensure!(
+                    !from.is_empty()
+                        && !to.is_empty()
+                        && !to.contains(&b'=')
+                        && !from.contains(&b'$')
+                        && !to.contains(&b'$'),
+                    "invalid /MERGE directive in {}",
+                    object.name
+                );
+                ensure!(
+                    !matches!(from, b".rsrc" | b".reloc") && !matches!(to, b".rsrc" | b".reloc"),
+                    "/MERGE cannot merge .rsrc or .reloc with any section"
+                );
+                // As lld-link: the first destination stays, and another warns.
+                let previous = *rules.entry(from).or_insert(to);
+                if previous != to {
+                    plan.warnings.push(format!(
+                        "{}={}: already merged into {}",
+                        String::from_utf8_lossy(from),
+                        String::from_utf8_lossy(to),
+                        String::from_utf8_lossy(previous)
+                    ));
+                }
             }
         }
     }
-    if lld_link {
-        for from in [
-            b".idata".as_slice(),
-            b".didat",
-            b".edata",
-            b".xdata",
-            b".00cfg",
-        ] {
-            rules.entry(from).or_insert(b".rdata");
-        }
-        rules.entry(b".bss").or_insert(b".data");
+    if defaults != DefaultMerges::None {
         // These standard outputs have canonical permissions even if their
         // only contents arrive through a default merge. Follow user chains
         // before reserving them, so /merge:.rdata=X carries the tables too.
@@ -105,19 +129,49 @@ pub(super) fn apply<'a>(
             ensure!(steps <= rules.len(), "cyclic /MERGE directives");
             target = next;
         }
+        // LLD keeps process-private zero storage out of shared data.
+        if defaults != DefaultMerges::None && from == b".bss" {
+            let permissions = attributes
+                .get(target)
+                .map(|(_, p)| *p)
+                .or_else(|| {
+                    plan.out_index
+                        .get(target)
+                        .map(|id| plan.outsecs[id.index()].chars)
+                })
+                .unwrap_or(0);
+            if permissions & 0x1000_0000 != 0 {
+                continue;
+            }
+        }
         resolved.push((from, target));
     }
     if resolved
         .iter()
         .any(|(from, to)| directory(from) || directory(to))
     {
-        plan.deferred_merges = resolved;
-        return Ok(());
+        if defaults == DefaultMerges::None {
+            plan.deferred_merges = resolved;
+            return Ok(());
+        }
+        // Default directory rules exist even without directory contents.
+        // Ordinary aliases must be placed before recording native ownership;
+        // only generated storage needs the later reservation-aware batch.
+        let (deferred, ordinary) = resolved
+            .into_iter()
+            .partition(|(from, to)| directory(from) || directory(to));
+        plan.deferred_merges = deferred;
+        resolved = ordinary;
     }
     // Place uninitialized storage last so it cannot separate initialized data.
     resolved.sort_by_key(|(from, _)| *from == b".bss");
     for (from, to) in resolved {
         let Some(&source) = plan.out_index.get(from) else {
+            if defaults != DefaultMerges::None
+                && let Some(&destination) = plan.out_index.get(to)
+            {
+                plan.out_index.insert(from, destination);
+            }
             continue;
         };
         let destination = if let Some(&id) = plan.out_index.get(to) {

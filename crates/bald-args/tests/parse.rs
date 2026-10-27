@@ -72,6 +72,24 @@ fn printed(args: &[&str]) -> String {
     }
 }
 
+/// Build systems and the kernel's ld-version.sh detect LLD by the `LLD`
+/// token of `--version`; every LLD-named program must print it.
+#[test]
+fn lld_named_programs_report_lld() {
+    for program in ["ld.lld", "lld-link", "ld64.lld", "/usr/bin/lld-link.exe"] {
+        let outcome = bald_args::parse_with_diagnostics_and_program(
+            &Default::default(),
+            ["--version"].into_iter(),
+            Some(std::ffi::OsStr::new(program)),
+        )
+        .unwrap();
+        let ControlFlow::Break(text) = outcome else {
+            panic!("{program} --version linked");
+        };
+        assert_eq!(text, bald_args_gnu_defaults::version(true), "{program}");
+    }
+}
+
 #[test]
 fn dash_v_with_inputs_still_links() {
     for flag in ["-v", "-V"] {
@@ -87,10 +105,7 @@ fn dash_v_with_inputs_still_links() {
 fn informational_options_return_output_without_terminating_the_process() {
     assert_eq!(
         printed(&["--version", "--definitely-not-an-option"]),
-        format!(
-            "bald {} (compatible with GNU linkers)\n",
-            env!("CARGO_PKG_VERSION")
-        )
+        bald_args_gnu_defaults::version(false)
     );
     // GNU ld's -v without inputs only prints the version.
     assert_eq!(printed(&["-v"]), printed(&["--version"]));
@@ -208,7 +223,7 @@ fn entry_forms() {
 
 #[test]
 fn lib_and_libpath_forms() {
-    let a = ok(&["-L", "/x", "-L/y", "-l", "foo", "-lbar", "a.o"]);
+    let a = ok(&["-nostdlib", "-L", "/x", "-L/y", "-l", "foo", "-lbar", "a.o"]);
     assert_eq!(
         a.common
             .lib_dirs
@@ -409,11 +424,8 @@ fn groups_must_be_balanced_brackets() {
     assert!(p(&["--start-group", "a.a", "--end-group", "-(", "b.a", "-)"]).is_ok());
     let stray = p(&["a.o", "--end-group"]).err().unwrap().to_string();
     assert!(stray.contains("group ended before it began"), "{stray}");
-    let nested = p(&["-(", "-(", "a.a", "-)", "-)"])
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(nested.contains("may not nest groups"), "{nested}");
+    let nested = ok(&["-(", "-(", "a.a", "-)", "b.a", "-)"]);
+    assert!(nested.common.inputs.iter().all(|input| input.group == 1));
 }
 
 #[test]
@@ -810,6 +822,7 @@ fn platform_version_is_parsed_and_validated() {
 #[test]
 fn sysroot_expands_marked_library_paths_independent_of_option_order() {
     let args = ok(&[
+        "-nostdlib",
         "-L=/usr/lib",
         "-L$SYSROOT/lib64",
         "-L${SYSROOT}/opt/lib",
@@ -828,7 +841,7 @@ fn sysroot_expands_marked_library_paths_independent_of_option_order() {
     );
     assert_eq!(args.elf.linking.sysroot, Some(PathBuf::from("/sdk")));
     assert_eq!(
-        ok(&["-L=/host/lib", "o.o"]).common.lib_dirs,
+        ok(&["-nostdlib", "-L=/host/lib", "o.o"]).common.lib_dirs,
         vec![PathBuf::from("/host/lib")]
     );
 }
@@ -1627,4 +1640,23 @@ fn empty_macho_filelists_still_count_as_explicit_inputs() {
     assert!(p(&["-shared"]).is_err());
     assert!(p(&["-filelist", list.to_str().unwrap()]).is_err());
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn late_libraries_inherit_final_search_mode_separately_from_static_output() {
+    for (flags, explicit_static, late_static) in [
+        (vec!["a.o", "-Bstatic"], false, true),
+        (vec!["-Bstatic", "a.o", "-Bdynamic"], false, false),
+        (vec!["-static", "a.o", "-Bdynamic"], true, false),
+        (vec!["-static", "-Bdynamic", "a.o", "-Bstatic"], true, true),
+        (
+            vec!["--push-state", "-Bstatic", "a.o", "--pop-state"],
+            false,
+            false,
+        ),
+    ] {
+        let args = ok(&flags);
+        assert_eq!(args.elf.linking.static_mode, explicit_static, "{flags:?}");
+        assert_eq!(args.elf.linking.late_static, late_static, "{flags:?}");
+    }
 }

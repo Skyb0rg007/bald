@@ -151,9 +151,11 @@ pub fn sites<'a>(
                     .and_then(|value| value.checked_add(section_align.max(section.align)))
                     .context("PE virtual image size overflow")
             })?;
+    // The span already charges each contribution a full alignment quantum.
+    // Concatenating deferred merges consumes at most that padding; the mere
+    // presence of a default directory merge does not require a thunk.
     sites.retain(|site| {
         matches!(site.target, Target::Absolute(..))
-            || !sections.deferred_merges.is_empty()
             || upper.saturating_add(u64::from(site.addend().unsigned_abs()))
                 >= 1u64 << (site.bits - 1)
             || unresolved.is_some_and(
@@ -378,6 +380,71 @@ fn thunk_bytes<'f>(
 mod tests {
     use super::*;
     use bald_pe_write_plan::Placement;
+    #[test]
+    fn deferred_default_merges_do_not_force_unused_branch_islands() {
+        // One ARM64 BL relocation to an external name. Its input symbol may
+        // be an absolute declaration overridden by a real definition later.
+        let mut bytes = vec![0u8; 96];
+        bytes[..2].copy_from_slice(&0xaa64u16.to_le_bytes());
+        bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+        bytes[8..12].copy_from_slice(&74u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+        bytes[20..25].copy_from_slice(b".text");
+        bytes[36..40].copy_from_slice(&4u32.to_le_bytes());
+        bytes[40..44].copy_from_slice(&60u32.to_le_bytes());
+        bytes[44..48].copy_from_slice(&64u32.to_le_bytes());
+        bytes[52..54].copy_from_slice(&1u16.to_le_bytes());
+        bytes[56..60].copy_from_slice(&0x60300020u32.to_le_bytes());
+        bytes[60..64].copy_from_slice(&0x94000000u32.to_le_bytes());
+        bytes[72..74].copy_from_slice(&3u16.to_le_bytes());
+        bytes[74..80].copy_from_slice(b"target");
+        bytes[86..88].copy_from_slice(&(-1i16).to_le_bytes());
+        bytes[90] = IMAGE_SYM_CLASS_EXTERNAL;
+        bytes[92..96].copy_from_slice(&4u32.to_le_bytes());
+        let objects = [CoffObject::parse("small-merged-image", &bytes).unwrap()];
+        let text = OutputSectionId::from_usize_unchecked(0);
+        let mut sections = SectionPlan {
+            comdats: Vec::new(),
+            out_index: FxHashMap::default(),
+            traditional_import: None,
+            warnings: Vec::new(),
+            deferred_merges: vec![(b".idata", b".rdata")],
+            placements: vec![vec![Placement {
+                out: text,
+                ..Placement::default()
+            }]],
+            outsecs: vec![OutSec {
+                name: b".text".to_vec(),
+                chars: 0x60000020,
+                align: 4,
+                size: 8,
+                rva: 0,
+                file_off: 0,
+                has_raw: true,
+            }],
+        };
+        assert!(
+            sites(&objects, &sections, 0, 4096, None)
+                .unwrap()
+                .is_empty()
+        );
+        let unresolved = |name: &[u8]| name == b"target";
+        assert_eq!(
+            sites(&objects, &sections, 0, 4096, Some(&unresolved))
+                .unwrap()
+                .len(),
+            1
+        );
+        sections.outsecs[0].size = 0x9000000;
+        assert_eq!(sites(&objects, &sections, 0, 4096, None).unwrap().len(), 1);
+        // A genuinely local absolute target still requires its island even
+        // for a small image: it is not bounded by the image's own span.
+        bytes[90] = 3;
+        let local = [CoffObject::parse("local-absolute", &bytes).unwrap()];
+        sections.outsecs[0].size = 8;
+        assert_eq!(sites(&local, &sections, 0, 4096, None).unwrap().len(), 1);
+    }
+
     #[test]
     fn islands_stay_in_each_callers_output_section() {
         let mut bytes = vec![0u8; 116];

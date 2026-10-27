@@ -106,7 +106,7 @@ pub fn run() {
         file_len: 0,
         dylibs: vec![],
     };
-    let root = None;
+    let root = [];
     let search = DylibSearch::new(&root, &[], false, 1);
     let run = || {
         validate_types(

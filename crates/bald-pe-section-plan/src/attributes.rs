@@ -5,7 +5,7 @@ use bald_pe_write_plan::OutSec;
 
 const PERMISSIONS: u32 = 0xfe00_0000;
 
-fn parse(value: &[u8]) -> Result<(&[u8], u32)> {
+pub fn parse(value: &[u8]) -> Result<(&[u8], u32)> {
     let comma = value
         .iter()
         .position(|&c| c == b',')

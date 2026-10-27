@@ -23,6 +23,8 @@ bald-arm-exidx = { path = "../bald-arm-exidx" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-segments = { path = "../bald-layout-segments" }
 bald-layout-control = { path = "../bald-layout-control" }
+bald-layout-builtin-order = { path = "../bald-layout-builtin-order" }
+bald-layout-gnu-notes = { path = "../bald-layout-gnu-notes" }
 bald-layout-user-placement = { path = "../bald-layout-user-placement" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-resolve-types = { path = "../bald-resolve-types" }

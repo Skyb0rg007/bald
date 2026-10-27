@@ -117,7 +117,7 @@ fn main() {
             Vec::new(),
             Default::default(),
             false,
-            false,
+            bald_pe_section_plan::DefaultMerges::None,
             None,
         )
         .unwrap();

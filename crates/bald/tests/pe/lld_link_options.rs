@@ -1955,7 +1955,7 @@ fn load_config_common_implib_and_sysroot_options() {
         args.insert(0, "/entry:main");
         let (image, _) = link("aligned.exe", &args, &[&commons]);
         let sections = readobj(&["--sections"], &image);
-        let bss = sections.split("Name: .bss").nth(1).unwrap();
+        let bss = sections.split("Name: .data").nth(1).unwrap();
         let size = bss.split("VirtualSize:").nth(1).unwrap();
         hex(size.split_whitespace().next().unwrap())
     };
@@ -2869,5 +2869,173 @@ fn section_layout_byte_identities_match_lld_after_file_edits() {
             link(reference_lld(Flavor::LldLink), "layout-lld.exe"),
             "layout {contents:?}"
         );
+    }
+}
+
+/// Check the tight group bounds in this image's own retained layout, including
+/// zero-size input anchors. A compact fresh layout can have a different extent.
+fn common_group_metadata(pdb: &Path, bytes: u32) -> String {
+    let coordinate = |text: &str| {
+        let (section, offset) = text.trim().split_once(':').unwrap();
+        (
+            section.parse::<u16>().unwrap(),
+            offset.parse::<u32>().unwrap(),
+        )
+    };
+    let text = run(Command::new("llvm-pdbutil")
+        .args(["dump", "--symbols", "--section-contribs", "--publics"])
+        .arg(pdb));
+    let lines: Vec<_> = text.lines().map(str::trim).collect();
+    let group_at = lines
+        .iter()
+        .position(|line| line.contains("S_COFFGROUP") && line.contains("`.bss`"))
+        .unwrap();
+    let details = lines[group_at + 1];
+    let group_size: u32 = details
+        .split("length = ")
+        .nth(1)
+        .unwrap()
+        .split(',')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let (section, start) = coordinate(details.split("addr = ").nth(1).unwrap());
+    let public_at = lines
+        .iter()
+        .position(|line| line.contains("S_PUB32") && line.contains("`common`"))
+        .unwrap();
+    let common = coordinate(lines[public_at + 1].split("addr = ").nth(1).unwrap());
+    assert_eq!(common.0, section);
+    let mut bounds = (common.1, common.1 + bytes);
+    let contributions = text.split("Section Contributions").nth(1).unwrap();
+    let mut lines = contributions.lines().map(str::trim).peekable();
+    let mut common_contributions = 0;
+    while let Some(line) = lines.next() {
+        let Some(rest) = line.split("| mod = ").nth(1) else {
+            continue;
+        };
+        let (at_section, at) = coordinate(rest.split(',').nth(1).unwrap());
+        let size: u32 = rest
+            .split("size = ")
+            .nth(1)
+            .unwrap()
+            .split(',')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut uninitialized = false;
+        while let Some(next) = lines.next_if(|line| line.starts_with("IMAGE_SCN")) {
+            uninitialized |= next.contains("UNINITIALIZED");
+        }
+        if at_section == section {
+            if uninitialized {
+                bounds.0 = bounds.0.min(at);
+                bounds.1 = bounds.1.max(at + size);
+            }
+            common_contributions += usize::from((at, size) == (common.1, bytes));
+        }
+    }
+    assert_eq!(common_contributions, 1, "{text}");
+    assert_eq!((start, start + group_size), bounds, "{text}");
+    let groups = linker_records(pdb).0;
+    let bss = groups
+        .iter()
+        .find(|group| group.starts_with(".bss "))
+        .unwrap();
+    let fields: Vec<_> = bss.split_whitespace().collect();
+    std::iter::once(fields[0])
+        .chain(fields[4..].iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Common chunks keep their BSS group identity after default/user merges,
+/// including when a cached link replaces their contribution during growth.
+#[test]
+fn merged_common_pdb_groups_match_lld_after_incremental_growth() {
+    if !tools() || !has("llvm-pdbutil") || !has("llvm-dlltool") {
+        return;
+    }
+    for extra_merge in [None, Some("/merge:.data=.rdata")] {
+        let t = P::new();
+        fs::write(
+            t.path("provider.def"),
+            "LIBRARY provider.dll\nEXPORTS\ncommon DATA\n",
+        )
+        .unwrap();
+        run(Command::new("llvm-dlltool")
+            .args(["-m", "i386:x86-64", "-d"])
+            .arg(t.path("provider.def"))
+            .arg("-l")
+            .arg(t.path("provider.lib")));
+        t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "anchor.c",
+            "char anchor[65536]={1};",
+            &[],
+        );
+        let link = |mut command: Command, directory: &str, cached: bool| {
+            fs::create_dir_all(t.path(directory)).unwrap();
+            command.current_dir(t.dir.path()).args([
+                "/nodefaultlib",
+                "/entry:entry",
+                "/subsystem:console",
+                "/debug:full",
+                "/incremental",
+                "/opt:noref",
+                "--stats",
+                "--enable-auto-import",
+            ]);
+            if let Some(merge) = extra_merge {
+                command.arg(merge);
+            }
+            let result = command
+                .arg(format!("/out:{directory}/x.exe"))
+                .args(["common.obj", "anchor.obj", "provider.lib"])
+                .env(
+                    "BALD_CACHE",
+                    if cached {
+                        t.path("cache")
+                    } else {
+                        std::path::PathBuf::from("0")
+                    },
+                )
+                .output()
+                .unwrap();
+            assert_ok(&result);
+            (t.path(&format!("{directory}/x.pdb")), stderr(&result))
+        };
+        for count in [4, 8, 16] {
+            t.cc_flags("x86_64-pc-windows-msvc", "common.c", &format!(
+                "int common[{count}]; extern char anchor[]; int entry(void){{return common[0]+anchor[0];}}"), &["-fcommon"]);
+            let (cached, stats) = link(bald_as_lld_link(t.dir.path()), "bld", true);
+            let (fresh, _) = link(bald_as_lld_link(t.dir.path()), "new", false);
+            let mut reference = reference_lld(Flavor::LldLink);
+            reference.current_dir(t.dir.path()).args([
+                "/nodefaultlib",
+                "/entry:entry",
+                "/subsystem:console",
+                "/debug:full",
+                "/opt:noref",
+            ]);
+            if let Some(merge) = extra_merge {
+                reference.arg(merge);
+            }
+            run(reference
+                .arg("/out:ref.exe")
+                .args(["common.obj", "anchor.obj", "provider.lib"]));
+            let actual = common_group_metadata(&cached, count * 4);
+            assert_eq!(actual, common_group_metadata(&fresh, count * 4));
+            assert_eq!(actual, common_group_metadata(&t.path("ref.pdb"), count * 4));
+            assert!(actual.contains("uninitialized"), "{actual}");
+            if count != 4 {
+                assert!(
+                    stats.contains("patch-link"),
+                    "{extra_merge:?} {count}: {stats}"
+                );
+            }
+        }
     }
 }

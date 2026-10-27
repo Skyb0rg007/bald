@@ -316,7 +316,10 @@ pub fn clear(
 ) -> Result<(), String> {
     for &(out, off, capacity, code) in &layout.freed {
         let o = &state.outputs[out as usize];
-        if o.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && capacity > 0 {
+        if o.file_off != 0
+            && o.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+            && capacity > 0
+        {
             let at = (o.file_off + off) as usize;
             if code && state.arm64() {
                 image.fill_word(at, capacity as usize, 0xd420_0020u32.to_le_bytes())?;

@@ -4,22 +4,6 @@ pub mod mingw;
 use anyhow::{Result, bail};
 use bald_args_pe::PeArgs;
 
-/// The `/SUBSYSTEM` names lld-link accepts.
-const SUBSYSTEMS: &[&str] = &[
-    "boot_application",
-    "console",
-    "default",
-    "efi_application",
-    "efi_boot_service_driver",
-    "efi_rom",
-    "efi_runtime_driver",
-    "native",
-    "posix",
-    "windows",
-    "windowsce",
-    "xbox",
-];
-
 /// A subsystem is a lowercase name; `None` (DEFAULT) leaves it to inference.
 pub type Subsystem = (Option<String>, Option<(u16, u16)>);
 
@@ -29,7 +13,21 @@ pub fn subsystem(value: &str) -> Result<Subsystem> {
         .split_once(',')
         .map_or((value, None), |(a, b)| (a, Some(b)));
     let lower = name.to_ascii_lowercase();
-    if !SUBSYSTEMS.contains(&lower.as_str()) {
+    if !matches!(
+        lower.as_str(),
+        "boot_application"
+            | "console"
+            | "default"
+            | "efi_application"
+            | "efi_boot_service_driver"
+            | "efi_rom"
+            | "efi_runtime_driver"
+            | "native"
+            | "posix"
+            | "windows"
+            | "windowsce"
+            | "xbox"
+    ) {
         bail!("unknown subsystem: {name}");
     }
     Ok((

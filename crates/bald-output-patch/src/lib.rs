@@ -8,9 +8,9 @@ use rayon::prelude::*;
 
 use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32};
 use bald_elf_types::{
-    Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_EXEC, EV_CURRENT, PF_R,
-    PF_W, PF_X, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_GNU_RELRO, PT_GNU_SFRAME,
-    PT_GNU_STACK, PT_INTERP, PT_LOAD, PT_NOTE, PT_NULL, PT_PHDR, PT_TLS, SHN_LORESERVE, SHN_XINDEX,
+    Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ET_EXEC, EV_CURRENT, PF_R, PF_W, PF_X,
+    PT_DYNAMIC, PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_GNU_RELRO, PT_GNU_SFRAME, PT_GNU_STACK,
+    PT_INTERP, PT_LOAD, PT_NOTE, PT_NULL, PT_PHDR, PT_TLS, SHN_LORESERVE, SHN_XINDEX,
 };
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
@@ -45,7 +45,7 @@ pub struct RelroSegment {
 pub struct ElfHeaderLayout<'a> {
     pub arch: Arch,
     pub output_machine: u16,
-    pub gnu_osabi: bool,
+    pub osabi: u8,
     pub lld: bool,
     pub pie: bool,
     /// A GNU-mode PIE executable: ld writes ET_EXEC for one whose lowest
@@ -96,9 +96,7 @@ pub fn write_elf_headers(
     ident[4] = ELFCLASS64;
     ident[5] = ELFDATA2LSB;
     ident[6] = EV_CURRENT;
-    if layout.gnu_osabi {
-        ident[EI_OSABI] = ELFOSABI_GNU;
-    }
+    ident[EI_OSABI] = layout.osabi;
     let ehdr = Ehdr {
         e_ident: ident,
         // PIE executables are ET_DYN so the loader relocates them (and ASLR

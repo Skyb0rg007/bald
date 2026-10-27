@@ -288,45 +288,58 @@ pub fn ignored(name: &str, value: Option<&str>) -> bool {
 }
 
 /// lld-link options Bald recognises but cannot honour.
-pub const UNSUPPORTED: &[&str] = &[
-    "lto-cs-profile-file",
-    "lto-cs-profile-generate",
-    "lto-sample-profile",
-    "thinlto-distributor",
-    "thinlto-distributor-arg",
-    "thinlto-emit-imports-files",
-    "thinlto-index-only",
-    "thinlto-object-suffix-replace",
-    "thinlto-prefix-replace",
-    "thinlto-remote-compiler",
-    "thinlto-remote-compiler-arg",
-    "thinlto-remote-compiler-prepend-arg",
-];
+pub fn unsupported(name: &str) -> bool {
+    matches!(
+        name,
+        "lto-cs-profile-file"
+            | "lto-cs-profile-generate"
+            | "lto-sample-profile"
+            | "thinlto-distributor"
+            | "thinlto-distributor-arg"
+            | "thinlto-emit-imports-files"
+            | "thinlto-index-only"
+            | "thinlto-object-suffix-replace"
+            | "thinlto-prefix-replace"
+            | "thinlto-remote-compiler"
+            | "thinlto-remote-compiler-arg"
+            | "thinlto-remote-compiler-prepend-arg"
+    )
+}
 
 /// lld-link selects one stage per occurrence, or every stage with the bare flag.
 pub fn save_temps(value: Option<&str>, pe: &mut PeArgs) -> Result<()> {
-    const STAGES: &[&str] = &[
-        "resolution",
-        "preopt",
-        "promote",
-        "internalize",
-        "import",
-        "opt",
-        "precodegen",
-        "prelink",
-        "combinedindex",
-    ];
     let temps = pe.lto_tuning.save_temps.get_or_insert_default();
     if let Some(stage) = value {
         ensure!(
-            STAGES.contains(&stage),
+            matches!(
+                stage,
+                "resolution"
+                    | "preopt"
+                    | "promote"
+                    | "internalize"
+                    | "import"
+                    | "opt"
+                    | "precodegen"
+                    | "prelink"
+                    | "combinedindex"
+            ),
             "unknown /lldsavetemps value: {stage}"
         );
         if !temps.stages.iter().any(|value| value == stage) {
             temps.stages.push(stage.to_owned());
         }
     } else {
-        temps.stages = STAGES.iter().map(|&value| value.to_owned()).collect();
+        temps.stages = vec![
+            "resolution".to_owned(),
+            "preopt".to_owned(),
+            "promote".to_owned(),
+            "internalize".to_owned(),
+            "import".to_owned(),
+            "opt".to_owned(),
+            "precodegen".to_owned(),
+            "prelink".to_owned(),
+            "combinedindex".to_owned(),
+        ];
     }
     Ok(())
 }

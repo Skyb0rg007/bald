@@ -184,7 +184,15 @@ class Audit:
             for name in (['resolver'] if ifunc else ['f2', 'f3']):
                 assert symbols[name][1][:4] == bytes.fromhex('f30f1efa'), (name, symbols[name])
             if not ifunc:
-                assert symbols['f1'][1][:4] != bytes.fromhex('f30f1efa')
+                if flavor == 'ld':
+                    assert symbols['f1'][1][:4] != bytes.fromhex('f30f1efa')
+                else:
+                    # Pinned LLD23 ignores -z rewrite-endbr and retains every pad.
+                    reference = self.link(flavor, [obj], flags, name='endbr-reference', reference=True)
+                    reference_symbols = elf(reference)[1]
+                    assert {name: symbols[name][1][:4] for name in ['f1', 'f2', 'f3']} == {
+                        name: reference_symbols[name][1][:4] for name in ['f1', 'f2', 'f3']}
+                    assert symbols['f1'][1][:4] == bytes.fromhex('f30f1efa')
             # Exercise retained proofs across both layout and reference-class edits.
             image = self.link(flavor, [obj], [*flags, '-Ttext=0x500000'], name='endbr-' + flavor,
                               cache=self.out / ('endbr-' + flavor + '.cache'))
@@ -338,11 +346,60 @@ class Audit:
                     assert not section[5] & 0x80000000, section
                 assert not any(s[0] in ['.bss', '.xdata'] for s in sections), sections
 
+    def pe_merge_frontends(self):
+        self.pe_merges()
+        self.pe_mingw_merges()
+
+    def pe_mingw_merges(self):
+        caller, libraries = self.pe_fixture()
+        markers = {'.ctors': 0x11223344, '.dtors': 0x22334455, '.CRT': 0x33445566}
+        ctor = self.compile('mingw-constructors', ''.join(
+            f'.section {name},"dw"\n.quad {value}\n' for name, value in markers.items()),
+            'x86_64-windows-msvc')
+        frontends = [
+            ('lld-link-mingw', 'lld-link', ['-lldmingw', '/nodefaultlib', '/subsystem:console', '/entry:main']),
+            ('ld.lld-mingw', 'ld.lld', ['-m', 'i386pep', '--subsystem', 'console', '-e', 'main']),
+            ('gnu-pe', 'ld', ['-m', 'i386pep', '--subsystem', 'console', '-e', 'main']),
+        ]
+        for frontend, flavor, options in frontends:
+            for priority in [False, True] if flavor != 'ld' else [False]:
+                shapes = []
+                for reference in [True, False]:
+                    tool = (Path('/usr/bin/x86_64-w64-mingw32-ld') if flavor == 'ld' else reference_lld(flavor)) if reference else self.tools[flavor]
+                    image = self.out / f'mingw-{frontend}-{priority}-{reference}.exe'
+                    output = ['/out:' + str(image)] if flavor == 'lld-link' else ['-o', image]
+                    rules = ['/merge:.CRT=USER', '/merge:.ctors=USER', '/merge:.rdata=CONST'] if priority else []
+                    if flavor != 'lld-link':
+                        rules = ['--Xlink=' + rule for rule in rules]
+                    run([tool, *options, *rules, *output, caller, *libraries, ctor])
+                    data, sections, at_rva, _, directory = pe(image)
+                    idata = struct.unpack_from('<I', data, directory + 8)[0]
+                    host = at_rva(idata)[0]
+                    if flavor != 'ld':
+                        assert host[0] == ('CONST' if priority else '.rdata'), sections
+                        assert not host[5] & 0x80000000, host
+                        assert not any(s[0] in ['.bss', '.xdata'] for s in sections), sections
+                    hosts = {}
+                    for name, value in markers.items():
+                        marker = struct.pack('<Q', value)
+                        section = next(s for s in sections if marker in data[s[3]:s[3] + s[4]])
+                        hosts[name] = section[0]
+                        if flavor != 'ld':
+                            assert section[0] == ('USER' if priority and name in ['.ctors', '.CRT'] else 'CONST' if priority else '.rdata'), (name, section)
+                    if flavor == 'ld':
+                        # GNU's script places constructors differently, but keeps
+                        # its import table in writable .idata rather than .rdata.
+                        assert host[0] == '.idata' and host[5] & 0x80000000, host
+                        shapes.append((host[0], bool(host[5] & 0x80000000)))
+                    else:
+                        shapes.append((host[0], bool(host[5] & 0x80000000), hosts))
+                assert shapes[0] == shapes[1], (frontend, priority, shapes)
+
     def all(self):
         groups = {
             'elf': [('F440', self.ranges), ('F441', self.size32), ('F442', self.endbr), ('F443', self.ibt32), ('F444', lambda: self.endbr(True))],
             'macho': [('F445', lambda: self.macho_partial('dic')), ('F446', lambda: self.macho_partial('weak')), ('F447', lambda: self.macho_partial('debug'))],
-            'pe': [('F448', self.pe_thunks), ('F449', self.pe_imports), ('F450', self.pe_map), ('F451', self.pe_merges)],
+            'pe': [('F448', self.pe_thunks), ('F449', self.pe_imports), ('F450', self.pe_map), ('F451', self.pe_merge_frontends)],
         }
         for format_, cases in groups.items():
             if self.args.format in ['all', format_]:

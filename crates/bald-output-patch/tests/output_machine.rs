@@ -9,7 +9,7 @@ fn generic_machine_header_preserves_relocation_architecture_shape() {
             let layout = ElfHeaderLayout {
                 arch,
                 output_machine,
-                gnu_osabi: false,
+                osabi: 0,
                 lld: false,
                 pie: false,
                 gnu_pie_executable: false,

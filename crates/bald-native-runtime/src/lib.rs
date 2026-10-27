@@ -124,6 +124,7 @@ fn run(
             ));
         }
         parsed.elf.linking.ld_lld = true;
+        parsed.elf.layout.control.ld_lld = true;
         parsed.elf.linking.z_flags.symbols.ld_lld = true;
         // The same arguments link differently under ld.lld: a cached link
         // the other driver made is no match.
@@ -139,6 +140,29 @@ fn run(
             if name == "LD_RUN_PATH" {
                 parsed.elf.dynamic.run_path =
                     value.map(|value| bald_input_file_name::encode(&value).into_owned());
+            }
+        }
+        // Exact/prefix/star-only policies need no locale environment reads.
+        if parsed
+            .elf
+            .dynamic
+            .version_script
+            .as_ref()
+            .is_some_and(|script| script.needs_locale())
+            || parsed
+                .elf
+                .dynamic
+                .dynamic_list
+                .as_ref()
+                .is_some_and(|list| list.needs_locale())
+        {
+            for name in ["LC_ALL", "LC_CTYPE", "LANG", "LOCPATH"] {
+                let value = std::env::var_os(name);
+                let hash = &mut parsed.elf.dynamic.aux_hash;
+                *hash = hash.rotate_left(17)
+                    ^ value
+                        .as_ref()
+                        .map_or(0, |value| bald_args_values::fnv1a(value.as_encoded_bytes()));
             }
         }
         // lld's dynamic relocation format, which GNU ld knows nothing of.
@@ -617,6 +641,10 @@ fn run(
             parsed.elf.layout.max_page_size,
             parsed.elf.linking.z_flags.common_page_size,
         ))
+        .with_default_library_dirs(
+            elf_input && parsed.elf.linking.standard_library_dirs,
+            parsed.elf.optimization.emulation,
+        )
         .with_sysroot(parsed.elf.linking.sysroot.as_deref())
         .with_chroot(parsed.common.chroot.as_deref())
         .with_output(existing_output)

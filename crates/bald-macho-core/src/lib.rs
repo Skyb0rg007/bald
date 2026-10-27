@@ -409,6 +409,7 @@ pub struct MachoOpts<'a> {
     pub dead_strip_dylibs: bool,
     /// `-bundle_loader`: the loading executable's exports.
     pub loader_exports: &'a [Vec<u8>],
+    pub loader_weak_exports: &'a [Vec<u8>],
     /// `-why_live`: symbols to report the reference chains of.
     pub why_live: &'a [String],
     /// `-u`: names that must be defined; dead stripping keeps them.
@@ -510,21 +511,20 @@ pub fn incremental_atom_slot(
     }
 }
 
-/// Add the sections an edit most often needs and an image may lack, empty,
-/// so that an incremental image keeps room in them: a first static, string
-/// or constant then patches instead of needing a new section.
+/// Reserve common section kinds so a first new static or constant can patch.
 pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
-    const COMMON: [(&str, &str, u32, u32); 10] = [
-        ("__TEXT", "__const", 0x0, 4),
-        ("__TEXT", "__cstring", 0x2, 0),
-        ("__TEXT", "__literal4", 0x3, 2),
-        ("__TEXT", "__literal8", 0x4, 3),
-        ("__TEXT", "__literal16", 0xe, 4),
-        ("__TEXT", "__gcc_except_tab", 0x0, 2),
-        ("__DATA", "__data", 0x0, 3),
-        ("__DATA", "__objc_selrefs", 0x1000_0005, 3),
-        ("__DATA", "__const", 0x0, 3),
-        ("__DATA", "__bss", 0x1, 3),
+    const NAMES: &str = "__TEXT__const__cstring__literal4__literal8__literal16__gcc_except_tab__DATA__data__objc_selrefs__bss";
+    const COMMON: [(u8, u8, u8, u8, u32, u32); 10] = [
+        (0, 6, 6, 13, 0x0, 4),
+        (0, 6, 13, 22, 0x2, 0),
+        (0, 6, 22, 32, 0x3, 2),
+        (0, 6, 32, 42, 0x4, 3),
+        (0, 6, 42, 53, 0xe, 4),
+        (0, 6, 53, 69, 0x0, 2),
+        (69, 75, 75, 81, 0x0, 3),
+        (69, 75, 81, 95, 0x1000_0005, 3),
+        (69, 75, 6, 13, 0x0, 3),
+        (69, 75, 95, 100, 0x1, 3),
     ];
     // A first initialised thread-local beside zero-filled ones.
     let tlv = ("__DATA", "__thread_data", 0x11, 3);
@@ -535,9 +535,11 @@ pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
         0,
         2,
     ));
-    for (segname, sectname, flags, align_pow2) in
-        COMMON.into_iter().chain(thread_data).chain(objc_info)
-    {
+    let name = |a: u8, b: u8| &NAMES[a as usize..b as usize];
+    let common = COMMON
+        .into_iter()
+        .map(|(a, b, c, d, f, l)| (name(a, b), name(c, d), f, l));
+    for (segname, sectname, flags, align_pow2) in common.chain(thread_data).chain(objc_info) {
         if !(sections.iter())
             .any(|section| section.segname == segname && section.sectname == sectname)
         {

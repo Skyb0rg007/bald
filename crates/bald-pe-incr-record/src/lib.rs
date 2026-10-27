@@ -9,7 +9,6 @@ use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-
 pub fn record(inputs: &Inputs<'_, '_>) -> State<'static> {
     if inputs.objects.len() <= 16 {
         // Enter the pool once: the short parallel passes otherwise hand off
@@ -53,9 +52,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             }
         })
         .collect();
-    // Each name with what uses it other than its definer: the objects that
-    // refer to it, up to sixteen (all of them for an archive member's
-    // name or an import), or many (roots count as many), as a range of `refs`.
+    // Bound each name's external users in `refs`; roots count as many.
     let refs = referenced(inputs);
     let used_by = |name: &[u8], member: bool| -> Users {
         let hash = fx(name);
@@ -136,8 +133,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         )
     }));
     let direct_names = names.len();
-    // Aliases resolve as the full link resolved them, ahead of time: each
-    // step tries definitions, absolutes, then import slots and thunks.
+    // Follow the full resolver's definition/absolute/import precedence.
     let direct = |name: &[u8]| -> Option<Resolved> {
         if let Some(def) = inputs.definitions.get(name) {
             let out = u32::try_from(def.out.index()).unwrap_or(u32::MAX);
@@ -431,7 +427,6 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         rest_capacity: 0,
     }
 }
-
 /// Which names something other than their definer uses: any object's
 /// undefined or weak reference, the entry point, exports, forced symbols
 /// and aliases. Bit `i` is `names[i]`.
@@ -439,7 +434,6 @@ fn fx(name: &[u8]) -> u64 {
     use std::hash::BuildHasher;
     rustc_hash::FxBuildHasher.hash_one(name)
 }
-
 /// Where a name's users are in `referenced`'s list, and how many (or
 /// `MANY`).
 type Users = (u32, u32);
@@ -447,7 +441,6 @@ type Users = (u32, u32);
 /// a patch that leaves those unreferenced must know it (`State::referencers`).
 const FEW: u32 = 16;
 const MANY: u32 = u32::MAX;
-
 /// (hash (`fx`) of a name something refers to, referring object), sorted;
 /// roots (entry point, exports, forced symbols, aliases) refer as object
 /// `u32::MAX`. A collision only makes a name look more used.
@@ -505,7 +498,6 @@ fn referenced(inputs: &Inputs<'_, '_>) -> Vec<(u64, u32)> {
     keys.dedup();
     keys
 }
-
 /// (object, name key), sorted, for each weak alias an object gives a name
 /// the link resolved to another object, an archive member, all the same.
 fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
@@ -524,7 +516,6 @@ fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
     kept.sort_unstable();
     kept
 }
-
 /// `State::local_imports`: under lld-link, the objects referring to an
 /// `__imp_X` the link made a pointer to its own X for, and each such name
 /// (object `u32::MAX`).
@@ -566,7 +557,6 @@ fn local_imports(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32)> {
     out.dedup();
     out
 }
-
 /// `State::chain_names`: under lld-link, the alias sources another
 /// `/ALTERNATENAME` names as its target and the names of the archive
 /// members defining a target, and the objects mentioning them.
@@ -608,7 +598,6 @@ fn chain_names(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32, u8)> {
     chain.sort_unstable();
     chain
 }
-
 /// The external symbols of `object` among `names`, with bit 1 for a
 /// reference and bit 2 for a definition.
 fn chain_bits<'o>(
@@ -684,14 +673,19 @@ fn merges(inputs: &Inputs<'_, '_>) -> Vec<(Vec<u8>, u32)> {
             }
             a
         });
+    let mut merges = merges;
+    for (&name, &out) in &p.out_index {
+        if p.outsecs[out.index()].name != name {
+            merges.entry(name).or_insert(out.index() as u32);
+        }
+    }
     let mut merges: Vec<(Vec<u8>, u32)> =
         merges.into_iter().map(|(n, o)| (n.to_vec(), o)).collect();
     merges.sort_unstable();
     merges
 }
 
-/// The groups of data sections placed under two or more names
-/// (`State::groups`).
+/// Data groups placed under multiple names (`State::groups`).
 fn groups(inputs: &Inputs<'_, '_>) -> Vec<Vec<u8>> {
     // Each group's first name, and whether another name joined it.
     type Seen<'a> = FxHashMap<&'a [u8], (&'a [u8], bool)>;
@@ -837,8 +831,8 @@ pub fn add_pdb_states(state: &mut State, pdb_states: &[Vec<u8>]) {
     }
 }
 
-/// Native ordered namespaces can be renamed into empty storage; mixed late
-/// directory merges still need a reservation ownership proof.
+/// Admit generated directories tracked by image coordinates, and ordered
+/// namespaces renamed into empty storage. Input-owned directories stay guarded.
 pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>]) -> bool {
     let mut targets = std::collections::BTreeSet::new();
     for (source, merged) in prepared.merged.iter().enumerate() {
@@ -846,6 +840,15 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>]) -> b
             continue;
         };
         let name = prepared.outsecs[source].name.as_slice();
+        // Image-coordinate proofs cover generated tables without input storage.
+        if matches!(name, b".idata" | b".didat" | b".edata")
+            && objects.iter().all(|object| {
+                (0..object.sections.len())
+                    .all(|si| bald_pe_write_plan::canonical(object.section_name_at(si)) != name)
+            })
+        {
+            continue;
+        }
         if !matches!(name, b".tls" | b".CRT")
             || prepared.original_size(merged.target) != 0
             || !targets.insert(merged.target.index())
