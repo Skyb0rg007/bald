@@ -3,7 +3,7 @@ use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{
-    Arch, PF_R, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_NOTE,
+    Arch, PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_NOTE,
 };
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, TCB_SIZE_AARCH64};
@@ -33,10 +33,9 @@ pub fn build_load_segments(
             if outsecs[i].flags & SHF_ALLOC == 0 {
                 continue;
             }
-            let perm = match outsecs[i].perm() {
-                PF_R if !rosegment => PF_R | PF_X,
-                p => p,
-            };
+            // Without a read-only segment, read-only sections share code's
+            // LOAD; one that merges with no code stays R (GNU ld, lld).
+            let perm = outsecs[i].perm();
             if one_segment {
                 match segments.last_mut() {
                     Some(seg) => {
@@ -65,8 +64,14 @@ pub fn build_load_segments(
                 prev.is_nobits() && prev.flags & SHF_TLS == 0 && !outsecs[i].is_nobits()
             });
             match segments.last_mut() {
-                Some(seg) if seg.flags == perm && !placed && !resumes && !after_bss => {
+                Some(seg)
+                    if (seg.flags == perm || !rosegment && (seg.flags | perm) & PF_W == 0)
+                        && !placed
+                        && !resumes
+                        && !after_bss =>
+                {
                     seg.last = pos;
+                    seg.flags |= perm;
                 }
                 _ => segments.push(empty_segment(perm, pos)),
             }
