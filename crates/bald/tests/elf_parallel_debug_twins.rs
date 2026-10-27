@@ -67,7 +67,9 @@ fn large_discarded_groups_preserve_debug_twins_without_blocking_the_writer_pool(
             let names = view.section(symtab.link() as usize).unwrap();
             let names = &bytes[names.file_range(bytes.len()).unwrap()];
             let symbols: HashMap<_, _> = bytes[symtab.file_range(bytes.len()).unwrap()]
-                .chunks_exact(24)
+                .as_chunks::<24>()
+                .0
+                .iter()
                 .map(|row| {
                     let offset = u32::from_le_bytes(row[..4].try_into().unwrap()) as usize;
                     let name = &names[offset..];
@@ -84,7 +86,7 @@ fn large_discarded_groups_preserve_debug_twins_without_blocking_the_writer_pool(
                 .unwrap();
             let refs = &bytes[refs.file_range(bytes.len()).unwrap()];
             assert_eq!(refs.len(), 32 * 512 * 16);
-            for (index, pair) in refs.chunks_exact(16).enumerate() {
+            for (index, pair) in refs.as_chunks::<16>().0.iter().enumerate() {
                 let function = u64::from_le_bytes(pair[..8].try_into().unwrap());
                 let piece = u64::from_le_bytes(pair[8..].try_into().unwrap());
                 assert_eq!(piece, 8, "debug member {index}");

@@ -443,7 +443,7 @@ fn as_needed_archive_shadow(dense: bool) {
         return;
     }
     let mut t = TestDir::new();
-    let foo = t.obj(
+    let provider = t.obj(
         "foo.s",
         ".text\n.globl foo\n.type foo,@function\nfoo: ret\n",
         &[],
@@ -452,7 +452,7 @@ fn as_needed_archive_shadow(dense: bool) {
     output_ok(
         Command::new("ld")
             .args(["-shared", "-soname", "libfoo.so"])
-            .arg(&foo)
+            .arg(&provider)
             .arg("-o")
             .arg(&libfoo),
         "libfoo",

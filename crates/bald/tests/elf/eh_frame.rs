@@ -198,8 +198,10 @@ fn icf_matches_unwind_rules_with_unsorted_relocations() {
                 assert_eq!(run(&image).status.code(), Some(42));
                 let pointers = read_at_va(&image, sym_addr(&image, "probes"), 32);
                 let addresses: Vec<_> = pointers
-                    .chunks_exact(8)
-                    .map(|bytes| u64::from_le_bytes(bytes.try_into().unwrap()))
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|bytes| u64::from_le_bytes(*bytes))
                     .collect();
                 assert_eq!(
                     addresses[0], addresses[1],

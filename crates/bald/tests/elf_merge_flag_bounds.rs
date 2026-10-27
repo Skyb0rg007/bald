@@ -34,7 +34,9 @@ fn global_section_symbols_still_remap_merge_addends() {
         let names = &bytes[names.file_range(bytes.len()).unwrap()];
         let range = symbols.file_range(bytes.len()).unwrap();
         let index = bytes[range.clone()]
-            .chunks_exact(24)
+            .as_chunks::<24>()
+            .0
+            .iter()
             .position(|row| {
                 let offset = u32::from_le_bytes(row[..4].try_into().unwrap()) as usize;
                 names[offset..].starts_with(b"global_section\0")

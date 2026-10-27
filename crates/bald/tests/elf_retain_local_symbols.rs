@@ -55,7 +55,9 @@ fn retain_symbols_file_matches_complete_local_names() {
             let strings = view.section(symbols.link() as usize).unwrap();
             let strings = &bytes[strings.file_range(bytes.len()).unwrap()];
             let names: BTreeSet<_> = bytes[symbols.file_range(bytes.len()).unwrap()]
-                .chunks_exact(24)
+                .as_chunks::<24>()
+                .0
+                .iter()
                 .skip(1)
                 // GNU ld can synthesize STT_FILE metadata for retained locals.
                 .filter(|row| row[4] & 15 != 4)

@@ -91,7 +91,11 @@ fn rvc_lui_writes_c_lui_or_c_li_and_checks_range() {
         let start =
             u64::from_le_bytes(bytes[header + 24..header + 32].try_into().unwrap()) as usize;
         let size = u64::from_le_bytes(bytes[header + 32..header + 40].try_into().unwrap()) as usize;
-        for record in bytes[start..start + size].chunks_exact_mut(24) {
+        for record in bytes[start..start + size]
+            .as_chunks_mut::<24>()
+            .0
+            .iter_mut()
+        {
             if u32::from_le_bytes(record[8..12].try_into().unwrap()) == 26 {
                 record[8..12].copy_from_slice(&46u32.to_le_bytes());
                 replaced += 1;
