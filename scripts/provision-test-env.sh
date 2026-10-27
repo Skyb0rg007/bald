@@ -60,18 +60,7 @@ for tool in gcc g++ gcc-ar gcc-nm gcc-ranlib; do
   ln -sf "/usr/bin/loongarch64-linux-gnu-$tool-14" "$prefix/cross/bin/loongarch64-linux-gnu-$tool"
 done
 
-if [ ! -x "$prefix/binutils-$binutils/bin/ld" ]; then
-  work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
-  curl -fsSL "https://ftp.gnu.org/gnu/binutils/binutils-$binutils.tar.xz" | tar xJ -C "$work"
-  mkdir "$work/build"
-  (cd "$work/build" &&
-    "../binutils-$binutils/configure" --prefix="$prefix/binutils-$binutils" \
-      --disable-gdb --disable-gdbserver --disable-sim --disable-gprofng \
-      --disable-nls --disable-werror --without-zstd >/dev/null &&
-    make -j"$(nproc)" all-ld >/dev/null &&
-    make install-ld >/dev/null)
-fi
+"$(dirname "$0")/build-gnu-ld.sh" "$prefix" >/dev/null
 
 cat > "$prefix/env.sh" <<EOF
 # Written by scripts/provision-test-env.sh.
