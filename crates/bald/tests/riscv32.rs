@@ -531,7 +531,7 @@ int _start(void) {
 
 /// Dynamic symbols, relocation-type counts, dynamic tags and non-LOAD
 /// program headers (with alignment): what two linkers must agree on.
-fn dynamic_shape(file: &Path) -> Vec<String> {
+fn dynamic_shape(file: &Path, stack_alignment: &str) -> Vec<String> {
     let mut shape = bald_test_support_elf::elf_metadata::dynamic_symbol_shape(&readelf_out(
         &["--dyn-syms"],
         file,
@@ -552,7 +552,19 @@ fn dynamic_shape(file: &Path) -> Vec<String> {
     for fields in
         bald_test_support_elf::elf_metadata::comparable_program_headers(&readelf_out(&["-l"], file))
     {
-        shape.push(format!("phdr {} {}", fields[0], fields[fields.len() - 1]));
+        if fields[0] == "GNU_STACK" {
+            // F359: GNU's RISC-V psABI default is 16, LLD's is zero.
+            // Assert each frontend before normalizing this deliberate difference.
+            assert_eq!(
+                fields.last().copied(),
+                Some(stack_alignment),
+                "{}",
+                file.display()
+            );
+            shape.push("phdr GNU_STACK".into());
+        } else {
+            shape.push(format!("phdr {} {}", fields[0], fields[fields.len() - 1]));
+        }
     }
     shape.sort();
     shape
@@ -576,7 +588,11 @@ fn shared_library_matches_lld() {
         let inputs = [lib, vec![libc]].concat();
         let ours = t.bald_ok(&["-shared", "-soname", "libt.so"], &inputs, "bald.so");
         let theirs = t.lld_ok(&["-shared", "-soname", "libt.so"], &inputs, "lld.so");
-        assert_eq!(dynamic_shape(&ours), dynamic_shape(&theirs), "desc={desc}");
+        assert_eq!(
+            dynamic_shape(&ours, "0x10"),
+            dynamic_shape(&theirs, "0"),
+            "desc={desc}"
+        );
         let relocs = readelf_out(&["-r"], &ours);
         if desc {
             // R_RISCV_TLSDESC (12), which binutils 2.42 cannot name yet.
@@ -682,7 +698,7 @@ fn dynamic_executable_plt_and_tls() {
             "lld-libt.so",
         )
     };
-    assert_eq!(dynamic_shape(&so), dynamic_shape(&lld_so));
+    assert_eq!(dynamic_shape(&so, "0x10"), dynamic_shape(&lld_so, "0"));
 }
 
 #[test]
