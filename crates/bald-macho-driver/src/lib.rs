@@ -313,7 +313,8 @@ fn link_inner(
                                 !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
                                 macho_args.platform_version.0,
                             )
-                            .with_min_os(macho_args.platform_version.1),
+                            .with_min_os(macho_args.platform_version.1)
+                            .with_loader(macho_args.bundle_loader.as_deref()),
                             static_executable,
                             required: &required,
                             entry,
@@ -553,21 +554,20 @@ fn link_inner(
         }
         aligned
     });
-    // -bundle_loader: the bundle may bind to what its loader exports.
-    let loader_exports = match &macho_args.bundle_loader {
+    let (loader_exports, loader_weak_exports) = match &macho_args.bundle_loader {
         Some(path) => {
             let data = bald_input_load::mmap_input(input_context, path)
                 .with_context(|| format!("cannot read -bundle_loader {}", path.display()))?;
-            bald_macho_dylib::parse_loader_bytes(
+            let loader = bald_macho_dylib::parse_loader_bytes(
                 &path.display().to_string(),
                 data,
                 target_cputype,
                 target_subtype,
             )
-            .map_err(bald_error::Error::into_anyhow)?
-            .exports
+            .map_err(bald_error::Error::into_anyhow)?;
+            (loader.exports, loader.weak_exports)
         }
-        None => Vec::new(),
+        None => (Vec::new(), Vec::new()),
     };
     let explicit_install_names: FxHashSet<_> = if macho_args.warn_unused_dylibs {
         dylibs
@@ -638,6 +638,7 @@ fn link_inner(
         install_name: soname,
         // A non-PIE image is not slid, and so has no chained rebases.
         chained_fixups: !ld64.no_pie
+            && !macho_args.preload
             && macho_args.fixup_chains.unwrap_or_else(|| {
                 Arch::from_cputype(target_cputype).is_none_or(|arch| {
                     bald_macho_core::chained_fixups_by_default(arch, macho_args.platform_version)
@@ -698,6 +699,7 @@ fn link_inner(
         max_default_common_align: macho_args.max_default_common_align.unwrap_or(15),
         dead_strip_dylibs: macho_args.dead_strip_dylibs,
         loader_exports: &loader_exports,
+        loader_weak_exports: &loader_weak_exports,
         why_live: &macho_args.why_live,
         undefined,
         static_executable,

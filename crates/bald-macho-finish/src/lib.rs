@@ -47,6 +47,7 @@ pub struct FinishLink<'a> {
 
 pub struct FinishDynamic<'a> {
     pub dylibs: &'a [MachoDylib],
+    pub loader_weak_exports: &'a [Vec<u8>],
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: &'a FxHashSet<NameId>,
     pub local_got_names: &'a [NameId],
@@ -123,8 +124,15 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
 
     let dylib_weak_exports: FxHashSet<&[u8]> = (context.dynamic.dylibs.iter())
         .flat_map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice))
+        .chain(
+            context
+                .dynamic
+                .loader_weak_exports
+                .iter()
+                .map(Vec::as_slice),
+        )
         .collect();
-    let imported_weak_defs: FxHashSet<NameId> = context
+    let mut imported_weak_defs: FxHashSet<NameId> = context
         .dynamic
         .dylibs
         .iter()
@@ -137,6 +145,24 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             })
         })
         .collect();
+    imported_weak_defs.extend(
+        context
+            .dynamic
+            .loader_weak_exports
+            .iter()
+            .filter_map(|symbol| {
+                let name = context.link.names.find(symbol)?;
+                (context
+                    .dynamic
+                    .import_ordinal
+                    .get(&name)
+                    .is_some_and(|ordinal| {
+                        ordinal.raw()
+                            == i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE)
+                    }))
+                .then_some(name)
+            }),
+    );
     // Addresses are final, so the exports are known now. Their trie is
     // mostly serial work, so it is encoded on its own thread while the
     // image is relocated and the other dyld blobs are built.

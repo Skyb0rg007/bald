@@ -175,6 +175,7 @@ pub fn link<'link>(
     let base = opts.header.base(mode);
     let dylib_weak_exports: FxHashSet<&[u8]> = (dylibs.iter())
         .flat_map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice))
+        .chain(opts.loader_weak_exports.iter().map(Vec::as_slice))
         .collect();
     let has_weak_dylib_exports = !dylib_weak_exports.is_empty();
     let weak_inputs = WeakDefinitionInputs {
@@ -494,6 +495,7 @@ pub fn link<'link>(
             },
             dynamic: FinishDynamic {
                 dylibs: &dylibs,
+                loader_weak_exports: opts.loader_weak_exports,
                 import_ordinal: &import_ordinal,
                 weak_imports: &weak_imports,
                 local_got_names: &local_got_names,

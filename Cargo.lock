@@ -6173,6 +6173,7 @@ dependencies = [
  "bald-macho-link-synthetics",
  "bald-macho-names",
  "bald-macho-thunks",
+ "bald-macho-types",
  "bald-rayon",
  "bald-relink-reuse",
  "rustc-hash",

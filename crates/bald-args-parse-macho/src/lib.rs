@@ -3,6 +3,7 @@
 //! `-macos_version_min` as an `-m` emulation, `-oso_prefix` as `-o`.
 
 mod more;
+mod obsolete;
 
 use anyhow::{Context as _, Result, bail};
 use bald_args_macho::MachoArgs;

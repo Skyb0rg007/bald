@@ -143,6 +143,25 @@ class Inputs(Audit):
                         dump = self.checked(['llvm-objdump', '--macho', '--weak-bind', image]).decode()
                         self.assertEqual('_foo' in dump, weak)
 
+    def test_macho_F419_bundle_loader_weak_definitions_bind_and_refresh(self):
+        got = '.text\n.globl _root\n_root: adrp x0,_foo@GOTPAGE\nldr x0,[x0,_foo@GOTPAGEOFF]\nret\n'
+        for version in ['11', '13']:
+            flags = ['-arch', 'arm64', '-bundle', '-platform_version', 'macos', version, version,
+                     '-no_uuid', '-bundle_loader', str(self.root/'loader')]
+            for direct, weak in [(False, True), (True, True), (True, False), (True, True)]:
+                provider = self.obj('loader', '.text\n.globl _main\n_main: ret\n.globl _foo\n'+
+                                    ('.weak_definition _foo\n' if weak else '')+'_foo: ret\n', 'arm64-apple-macos11')
+                result, _ = self.link('ld64.lld', [provider], ['-arch', 'arm64', '-platform_version', 'macos', version, version, '-export_dynamic', '-no_uuid'], output='loader', reference=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                obj = self.obj('bundle', got+('.data\n.globl _pointer\n_pointer: .quad _foo\n' if direct else ''), 'arm64-apple-macos11')
+                reference = self.expect_reference('ld64.lld', [obj], flags)
+                output, _ = self.compare('ld64.lld', [obj], flags)
+                for image in [reference, output]:
+                    self.assertEqual(bool(struct.unpack_from('<I', image.read_bytes(), 24)[0] & 0x10000), weak)
+                    if version == '11':
+                        dump = self.checked(['llvm-objdump', '--macho', '--weak-bind', image]).decode()
+                        self.assertEqual('_foo' in dump, weak)
+
     def test_macho_F420_multiple_roots_and_final_slash(self):
         obj = self.obj('main', '.data\n.globl _root\n_root: .quad _foo\n', 'arm64-apple-macos11')
         self.stub('r1/usr/lib/libSystem.tbd', '/usr/lib/libSystem.B.dylib')
@@ -202,6 +221,33 @@ class Inputs(Audit):
             binary = reference_lld('ld64.lld') if REFERENCE_ONLY else self.root/'ld64.lld'
             result = self.tool([binary, *self.flags(), obj, '-o', self.root/'missing', '-'+option])
             self.assertNotEqual(result.returncode, 0, option)
+
+    def test_macho_F422_pinned_warning_options_keep_their_arity(self):
+        obj = self.obj('main', '.text\n.globl _root\n_root: ret\n', 'arm64-apple-macos11')
+        records = json.loads((Path(__file__).parent/'fixtures/macho-ignored-options.json').read_text())
+        for record in records:
+            option, count = record['option'], record['arity']
+            args = [option+'ignored'] if record['joined'] else [option, *(['ignored']*count)]
+            with self.subTest(option=option):
+                flags = [*self.flags(), *args]
+                self.expect_reference('ld64.lld', [obj], flags)
+                _, log = self.compare('ld64.lld', [obj], flags)
+                if not REFERENCE_ONLY:
+                    self.assertIn('ignored by bald', log)
+                for present in range(count):
+                    binary = reference_lld('ld64.lld') if REFERENCE_ONLY else self.root/'ld64.lld'
+                    result = self.tool([binary, *self.flags(), obj, '-o', self.root/'missing', option, *(['ignored']*present)])
+                    self.assertNotEqual(result.returncode, 0)
+        # -preload is otherwise ignored, but still forces classic fixups.
+        flags = [*self.flags(version='13'), '-preload']
+        reference = self.expect_reference('ld64.lld', [obj], flags)
+        output, _ = self.compare('ld64.lld', [obj], flags)
+        for image in [reference, output]:
+            self.assertTrue(any(command == 0x80000022 for command, _ in macho(image)['commands']))
+            self.assertFalse(any(command == 0x80000034 for command, _ in macho(image)['commands']))
+        for invalid in [['-preload', '-fixup_chains'], ['-seg_addr_table', 'ignored'], ['-allow_stack_execute=1']]:
+            self.expect_reference('ld64.lld', [obj], [*self.flags(), *invalid], success=False)
+            self.compare('ld64.lld', [obj], [*self.flags(), *invalid], success=False)
 
     def test_macho_F423_default_framework_order(self):
         obj = self.obj('main', '.data\n.globl _root\n_root: .quad _foo\n', 'arm64-apple-macos11')

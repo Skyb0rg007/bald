@@ -1,0 +1,387 @@
+[
+  {
+    "option": "-preload",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-upward-l",
+    "arity": 0,
+    "joined": true
+  },
+  {
+    "option": "-upward_library",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-upward_framework",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-dtrace",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-no_branch_islands",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-allow_stack_execute",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-version_details",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-verbose_deduplicate",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-move_to_rw_segment",
+    "arity": 2,
+    "joined": false
+  },
+  {
+    "option": "-move_to_ro_segment",
+    "arity": 2,
+    "joined": false
+  },
+  {
+    "option": "-trace_symbol_layout",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-text_exec",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-section_order",
+    "arity": 2,
+    "joined": false
+  },
+  {
+    "option": "-segment_order",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-warn_weak_exports",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-no_weak_exports",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-objc_gc_compaction",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-objc_gc",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-objc_gc_only",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-allow_sub_type_mismatches",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-root_safe",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-setuid_safe",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-force_flat_namespace",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-segalign",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-stack_addr",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-segaddr",
+    "arity": 2,
+    "joined": false
+  },
+  {
+    "option": "-seg_page_size",
+    "arity": 2,
+    "joined": false
+  },
+  {
+    "option": "-read_only_relocs",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-force_cpusubtype_ALL",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-no_arch_warnings",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-dot",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-keep_relocs",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-read_only_stubs",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-interposable_list",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-page_align_data_atoms",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-sect_diff_relocs",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-Sn",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-Si",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-Sp",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-private_bundle",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-dependent_dr_info",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-no_dependent_dr_info",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-fvmlib",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-slow_stubs",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-add_linker_option",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-add_source_version",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-no_source_version",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-add_split_seg_info",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-allow_simulator_linking_to_macosx_dylibs",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-classic_linker",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-debug_snapshot",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-executable_path",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-fixup_chains_section",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-flto-codegen-only",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-force_symbol_not_weak",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-force_symbols_coalesce_list",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-force_symbols_not_weak_list",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-force_symbols_weak_list",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-force_symbol_weak",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-kext",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-kext_objects_dir",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-no_kext_objects",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-kexts_use_stubs",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-no_new_main",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-pause",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-simulator_support",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-snapshot_dir",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-threaded_starts_section",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-verbose_optimization_hints",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-version_load_command",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-new_linker",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-A",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-b",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-m",
+    "arity": 0,
+    "joined": false
+  },
+  {
+    "option": "-Y",
+    "arity": 1,
+    "joined": false
+  },
+  {
+    "option": "-X",
+    "arity": 0,
+    "joined": false
+  }
+]

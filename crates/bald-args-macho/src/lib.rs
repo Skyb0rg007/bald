@@ -54,6 +54,7 @@ pub struct MachoArgs {
     /// `-fixup_chains` / `-no_fixup_chains`, when given; otherwise the
     /// deployment target decides.
     pub fixup_chains: Option<bool>,
+    pub preload: bool,
     /// The `-O<n>` level; ld64 deduplicates from 1.
     pub optimize: u8,
     /// `-deduplicate` / `-no_deduplicate`, when given.
@@ -225,6 +226,7 @@ impl Default for MachoArgs {
             sdk_version: None,
             explicit_platform_version: false,
             fixup_chains: None,
+            preload: false,
             optimize: 0,
             deduplicate: None,
             ignore_optimization_hints: false,

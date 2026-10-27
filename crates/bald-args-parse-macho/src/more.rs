@@ -192,7 +192,13 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     if already(arg) {
         return Ok(true);
     }
-    if let Some((count, why)) = ignored(arg) {
+    if let Some((count, why)) = ignored(arg).or_else(|| {
+        crate::obsolete::ignored(arg, state.macho.ld64_syntax)
+            .map(|count| (count, "ignored by ld64.lld"))
+    }) {
+        if arg == "-preload" {
+            state.macho.preload = true;
+        }
         for _ in 0..count {
             bald_args_values::required_value(argv, arg)?;
         }
