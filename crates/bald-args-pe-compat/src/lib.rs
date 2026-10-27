@@ -256,41 +256,36 @@ pub fn cache_policy(policy: &str) -> Result<()> {
 /// several of these on every link (`/ERRORREPORT:PROMPT`, `/TLBID:1`).
 pub fn ignored(name: &str, value: Option<&str>) -> bool {
     match value {
-        None => IGNORED_FLAGS.contains(&name),
-        Some(_) => IGNORED_WITH_VALUE.contains(&name),
+        None => matches!(
+            name,
+            "ignoreidl"
+                | "ltcg"
+                | "assemblydebug"
+                | "throwingnew"
+                | "editandcontinue"
+                | "fastfail"
+                | "kernel"
+                | "pdbcompress"
+                | "emitpogophaseinfo"
+                | "nocoffgrpinfo"
+                | "noexp"
+                | "novcfeature"
+        ),
+        Some(_) => matches!(
+            name,
+            "errorreport"
+                | "idlout"
+                | "ilk"
+                | "ltcg"
+                | "assemblydebug"
+                | "ltcgout"
+                | "maxilksize"
+                | "tlbid"
+                | "tlbout"
+                | "guardsym"
+        ),
     }
 }
-
-/// lld-link's ignored flags, which take no value (`/LTCG:x` is the other
-/// list's).
-const IGNORED_FLAGS: &[&str] = &[
-    "ignoreidl",
-    "ltcg",
-    "assemblydebug",
-    "throwingnew",
-    "editandcontinue",
-    "fastfail",
-    "kernel",
-    "pdbcompress",
-    "emitpogophaseinfo",
-    "nocoffgrpinfo",
-    "noexp",
-    "novcfeature",
-];
-
-/// lld-link's ignored options with a `:value`, which may be empty.
-const IGNORED_WITH_VALUE: &[&str] = &[
-    "errorreport",
-    "idlout",
-    "ilk",
-    "ltcg",
-    "assemblydebug",
-    "ltcgout",
-    "maxilksize",
-    "tlbid",
-    "tlbout",
-    "guardsym",
-];
 
 /// lld-link options Bald recognises but cannot honour.
 pub const UNSUPPORTED: &[&str] = &[

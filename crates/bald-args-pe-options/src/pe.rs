@@ -25,7 +25,25 @@ pub fn handle(
     if arg.starts_with('-')
         && value.is_none()
         && !program_is_lld_link
-        && SHARED_NAMES.contains(&key.to_ascii_lowercase().as_str())
+        && matches!(
+            key.to_ascii_lowercase().as_str(),
+            "call-graph-ordering-file"
+                | "call-graph-profile-sort"
+                | "delayload"
+                | "demangle"
+                | "dll"
+                | "dynamicbase"
+                | "entry"
+                | "heap"
+                | "lldmap"
+                | "map"
+                | "nxcompat"
+                | "pdb"
+                | "stack"
+                | "subsystem"
+                | "verbose"
+                | "version"
+        )
     {
         return Ok(false);
     }
@@ -64,7 +82,7 @@ pub fn handle(
             );
         }
         // GNU `-Map FILE` and ld64 `-map FILE` are not `/MAP` (see
-        // SHARED_NAMES).
+        // the shared names above).
         "mapinfo" if required()?.eq_ignore_ascii_case("exports") => state.pe.map_exports = true,
         "lldmap" | "map" => {
             let path = value.map_or_else(std::path::PathBuf::new, Into::into);
@@ -258,23 +276,3 @@ pub fn handle(
     }
     Ok(true)
 }
-
-/// lld-link option names that GNU ld, ld.lld or ld64 also take with one dash.
-const SHARED_NAMES: &[&str] = &[
-    "call-graph-ordering-file",
-    "call-graph-profile-sort",
-    "delayload",
-    "demangle",
-    "dll",
-    "dynamicbase",
-    "entry",
-    "heap",
-    "lldmap",
-    "map",
-    "nxcompat",
-    "pdb",
-    "stack",
-    "subsystem",
-    "verbose",
-    "version",
-];

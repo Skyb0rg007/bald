@@ -5,76 +5,79 @@ use bald_args_pe::PeArgs;
 
 /// The long options GNU ld's PE emulations add (`ld/emultempl/pep.em`),
 /// with `out-implib`.
-const LONG_OPTIONS: &[&str] = &[
-    "add-stdcall-alias",
-    "base-file",
-    "build-id",
-    "compat-implib",
-    "disable-auto-image-base",
-    "disable-auto-import",
-    "disable-dynamicbase",
-    "disable-forceinteg",
-    "disable-high-entropy-va",
-    "disable-long-section-names",
-    "disable-no-bind",
-    "disable-no-isolation",
-    "disable-no-seh",
-    "disable-nxcompat",
-    "disable-reloc-section",
-    "disable-runtime-pseudo-reloc",
-    "disable-stdcall-fixup",
-    "disable-tsaware",
-    "disable-wdmdriver",
-    "dll",
-    "dll-search-prefix",
-    "dynamicbase",
-    "enable-auto-image-base",
-    "enable-auto-import",
-    "enable-extra-pep-debug",
-    "enable-long-section-names",
-    "enable-reloc-section",
-    "enable-runtime-pseudo-reloc",
-    "enable-runtime-pseudo-reloc-v1",
-    "enable-runtime-pseudo-reloc-v2",
-    "enable-stdcall-fixup",
-    "exclude-all-symbols",
-    "exclude-libs",
-    "exclude-modules-for-implib",
-    "exclude-symbols",
-    "export-all-symbols",
-    "file-alignment",
-    "forceinteg",
-    "heap",
-    "high-entropy-va",
-    "image-base",
-    "insert-timestamp",
-    "kill-at",
-    "leading-underscore",
-    "major-image-version",
-    "major-os-version",
-    "major-subsystem-version",
-    "minor-image-version",
-    "minor-os-version",
-    "minor-subsystem-version",
-    "no-bind",
-    "no-default-excludes",
-    "no-insert-timestamp",
-    "no-isolation",
-    "no-leading-underscore",
-    "no-seh",
-    "nxcompat",
-    "out-implib",
-    "output-def",
-    "pdb",
-    "section-alignment",
-    "stack",
-    "subsystem",
-    "support-old-code",
-    "tsaware",
-    "use-nul-prefixed-import-tables",
-    "warn-duplicate-exports",
-    "wdmdriver",
-];
+fn long_option_name(name: &str) -> bool {
+    matches!(
+        name,
+        "add-stdcall-alias"
+            | "base-file"
+            | "build-id"
+            | "compat-implib"
+            | "disable-auto-image-base"
+            | "disable-auto-import"
+            | "disable-dynamicbase"
+            | "disable-forceinteg"
+            | "disable-high-entropy-va"
+            | "disable-long-section-names"
+            | "disable-no-bind"
+            | "disable-no-isolation"
+            | "disable-no-seh"
+            | "disable-nxcompat"
+            | "disable-reloc-section"
+            | "disable-runtime-pseudo-reloc"
+            | "disable-stdcall-fixup"
+            | "disable-tsaware"
+            | "disable-wdmdriver"
+            | "dll"
+            | "dll-search-prefix"
+            | "dynamicbase"
+            | "enable-auto-image-base"
+            | "enable-auto-import"
+            | "enable-extra-pep-debug"
+            | "enable-long-section-names"
+            | "enable-reloc-section"
+            | "enable-runtime-pseudo-reloc"
+            | "enable-runtime-pseudo-reloc-v1"
+            | "enable-runtime-pseudo-reloc-v2"
+            | "enable-stdcall-fixup"
+            | "exclude-all-symbols"
+            | "exclude-libs"
+            | "exclude-modules-for-implib"
+            | "exclude-symbols"
+            | "export-all-symbols"
+            | "file-alignment"
+            | "forceinteg"
+            | "heap"
+            | "high-entropy-va"
+            | "image-base"
+            | "insert-timestamp"
+            | "kill-at"
+            | "leading-underscore"
+            | "major-image-version"
+            | "major-os-version"
+            | "major-subsystem-version"
+            | "minor-image-version"
+            | "minor-os-version"
+            | "minor-subsystem-version"
+            | "no-bind"
+            | "no-default-excludes"
+            | "no-insert-timestamp"
+            | "no-isolation"
+            | "no-leading-underscore"
+            | "no-seh"
+            | "nxcompat"
+            | "out-implib"
+            | "output-def"
+            | "pdb"
+            | "section-alignment"
+            | "stack"
+            | "subsystem"
+            | "support-old-code"
+            | "tsaware"
+            | "use-nul-prefixed-import-tables"
+            | "warn-duplicate-exports"
+            | "wdmdriver"
+    )
+}
 
 /// Whether the command line selects a PE emulation, as GNU ld decides
 /// before it parses any option: `-m i386pep` (or `i386pe`, or ld.lld's
@@ -104,7 +107,7 @@ pub fn long_option(arg: &str) -> Option<String> {
         .strip_prefix('-')
         .filter(|rest| !rest.starts_with('-'))?;
     let name = rest.split_once('=').map_or(rest, |(name, _)| name);
-    LONG_OPTIONS.contains(&name).then(|| format!("-{arg}"))
+    long_option_name(name).then(|| format!("-{arg}"))
 }
 
 /// Take one of GNU ld's PE image header switches. Each sets or clears its
