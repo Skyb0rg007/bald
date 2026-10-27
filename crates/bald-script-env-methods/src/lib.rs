@@ -1,12 +1,12 @@
-//! The complete member list of `bald_script_expr::Env`.
+//! The complete member list of `bald_script_env::Env`.
 //!
-//! The trait has defaulted members, so an adapter that omits one still
-//! compiles and silently answers with the default instead of its inner
-//! environment. Adapters and dependency traces decide every member through
-//! these enums: matches over them have no wildcard, a conformance test keeps
-//! them equal to the trait, and [`observe`] is the one reader that replays a
-//! recorded query.
-use bald_script_expr::{Env, SectionRef};
+//! `Env` has no defaulted members, so an adapter that implements it must
+//! decide each one; [`BaseEnv`](bald_script_env::BaseEnv) carries the
+//! defaults for environments that answer queries themselves. Dependency
+//! traces also decide every member through these enums: matches over them
+//! have no wildcard, a conformance test keeps them equal to the trait, and
+//! [`observe`] is the one reader that replays a recorded query.
+use bald_script_env::{Env, SectionRef};
 use serde_json::Value;
 
 #[cfg(feature = "probe")]

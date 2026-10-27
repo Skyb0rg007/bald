@@ -202,7 +202,8 @@ pub fn record<'link>(
     resolution: &mut Resolution<'link>,
     input: OwnerInputs<'_, 'link>,
 ) -> Result<()> {
-    use bald_script_expr::{SectionRef, eval::SymbolSection};
+    use bald_script_env::SectionRef;
+    use bald_script_expr::eval::SymbolSection;
     let mut owners = CrossRefOwners::default();
     common::record(&input, resolution, &mut owners);
     if let Some(dynamic) = input.dynamic {

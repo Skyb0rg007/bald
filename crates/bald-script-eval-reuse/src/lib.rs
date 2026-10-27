@@ -1,9 +1,10 @@
 //! Retain successful script expression results with the environment reads
 //! they actually consumed. Untaken branches introduce no dependencies.
 use bald_relink_reuse::{Key, Session};
+use bald_script_env::{Env, SectionRef};
 use bald_script_env_methods::{Query, observe};
+use bald_script_expr::Expr;
 use bald_script_expr::eval::SymbolSection;
-use bald_script_expr::{Env, Expr, SectionRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
@@ -72,7 +73,7 @@ impl Env for Trace<'_> {
     fn symbol_provenance(
         &self,
         name: &[u8],
-    ) -> (Option<SectionRef>, bald_script_expr::SymbolOrigin) {
+    ) -> (Option<SectionRef>, bald_script_env::SymbolOrigin) {
         self.read(
             Query::SymbolProvenance,
             Some(name),

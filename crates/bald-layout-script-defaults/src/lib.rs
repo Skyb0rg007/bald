@@ -322,11 +322,11 @@ pub fn cursor(
 /// its relative symbols retain the surrounding real output section's identity.
 pub fn empty_body(
     (value, mut section): (u64, SymbolSection),
-    context: &bald_script_expr::SectionRef,
+    context: &bald_script_env::SectionRef,
     inputs: &bald_layout_script_state::PassInputs<'_>,
     previous: Option<usize>,
 ) -> (u64, SymbolSection) {
-    use bald_script_expr::SectionRef;
+    use bald_script_env::SectionRef;
     if inputs.layout.sections.default_precedes && !inputs.lld {
         let body = matches!(&section, SymbolSection::BodyDot(reference) | SymbolSection::Section(reference) if reference == context);
         if body {
@@ -380,7 +380,7 @@ pub fn apply(
             let Binding { value, owner } = cursor.binding(name, false).expect("default bound");
             *slot = value;
             let section = owner.map_or(SymbolSection::Absolute, |id| {
-                SymbolSection::Section(bald_script_expr::SectionRef::Output(id.index() as u32))
+                SymbolSection::Section(bald_script_env::SectionRef::Output(id.index() as u32))
             });
             pass.symbol_sections.insert(name.to_vec(), section);
         }

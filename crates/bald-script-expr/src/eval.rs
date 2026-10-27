@@ -1,5 +1,6 @@
 //! Typed GNU ldexp.c values and LLD relocation-base arithmetic.
-use crate::{Env, Expr, SectionRef, SymbolOrigin};
+use crate::Expr;
+use bald_script_env::{Env, SectionRef, SymbolOrigin};
 use bald_script_operators::{BinOp, ConstantKind, align_n, section_offset_value};
 /// What a value is relative to.
 #[derive(Clone, Debug, PartialEq, Eq)]

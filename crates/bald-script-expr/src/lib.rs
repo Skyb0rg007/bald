@@ -1,5 +1,5 @@
+use bald_script_env::{BaseEnv, Env};
 use bald_script_operators::{BinOp, ConstantKind};
-use bald_script_relro_types::RelroAdjustment;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
@@ -38,146 +38,6 @@ pub enum Expr {
     DataSegmentRelroEnd(Box<Expr>, Box<Expr>),
     /// `DATA_SEGMENT_END(exp)`.
     DataSegmentEnd(Box<Expr>),
-}
-
-/// Output identity; same-named descriptions can have distinct bases.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum SectionRef {
-    /// Rejected output descriptions have the undefined section as their base.
-    Undefined,
-    Name(bald_script_name::Name),
-    Output(u32),
-}
-impl From<&str> for SectionRef {
-    fn from(name: &str) -> Self {
-        Self::Name(name.into())
-    }
-}
-impl From<&[u8]> for SectionRef {
-    fn from(name: &[u8]) -> Self {
-        Self::Name(name.into())
-    }
-}
-impl From<String> for SectionRef {
-    fn from(name: String) -> Self {
-        Self::Name(name.into())
-    }
-}
-
-/// A section value stores either an address or an early partial-link offset.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum SymbolOrigin {
-    Ordinary,
-    Dot,
-    Offset,
-}
-
-/// New members must be classified in `bald-script-env-methods` and decided by every adapter.
-pub trait Env {
-    fn lld(&self) -> bool {
-        false
-    }
-    /// Roll back all speculative note_data/relro effects, on hits and misses.
-    fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
-        None
-    }
-
-    fn dot(&self) -> u64;
-    /// Relocation base of the location counter, if one has been established.
-    fn dot_section(&self) -> Option<SectionRef> {
-        None
-    }
-    /// Dot's value is an early section offset in LLD partial links before placement.
-    fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
-        (self.dot_section(), false)
-    }
-    fn symbol(&self, name: &[u8]) -> Option<u64>;
-    /// Relocation base of a symbol; absolute symbols read as plain numbers in bodies.
-    fn symbol_section(&self, _name: &[u8]) -> Option<SectionRef> {
-        None
-    }
-    /// Preserve dot origin through aliases for frontend-specific restrictions.
-    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, SymbolOrigin) {
-        let section = self.symbol_section(name);
-        let origin = if section.is_some() && self.symbol_from_dot(name) {
-            SymbolOrigin::Dot
-        } else {
-            SymbolOrigin::Ordinary
-        };
-        (section, origin)
-    }
-    fn symbol_from_dot(&self, _name: &[u8]) -> bool {
-        false
-    }
-    /// LD_FEATURE(SANE_EXPR) treats outside-section numbers as plain numbers.
-    fn sane_expr(&self) -> bool {
-        false
-    }
-    /// `DEFINED(name)`: whether the name is defined at this point in the pass.
-    fn defined(&self, name: &[u8]) -> bool {
-        self.symbol(name).is_some()
-    }
-    fn section(&self, name: &[u8]) -> Option<(u64, u64)>;
-    /// Resolve a script name to the section whose relocation base it denotes.
-    fn section_identity(&self, name: &[u8]) -> SectionRef {
-        name.into()
-    }
-    fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
-        match section {
-            SectionRef::Name(name) => self.section(name),
-            SectionRef::Output(_) => None,
-            SectionRef::Undefined => Some((0, 0)),
-        }
-    }
-    /// Require existence only for evaluated operands, preserving forward references.
-    fn section_exists(&self, _name: &[u8]) -> bool {
-        true
-    }
-    fn section_lma(&self, name: &[u8]) -> Option<u64> {
-        self.section(name).map(|(addr, _)| addr)
-    }
-    fn region(&self, _name: &[u8]) -> Option<(u64, u64)> {
-        None
-    }
-    fn region_origin(&self, name: &[u8]) -> Option<u64> {
-        self.region(name).map(|region| region.0)
-    }
-    fn region_length(&self, name: &[u8]) -> Option<u64> {
-        self.region(name).map(|region| region.1)
-    }
-    /// Record the raw and rounded ends of the RELRO prefix.
-    fn note_relro_end(&self, _raw: u64, _rounded: u64, _prefix_end: u64) {}
-    /// Record where `DATA_SEGMENT_ALIGN` started the data segment.
-    fn note_data_segment(&self, _addr: u64, _max_page: u64) {}
-    fn data_segment_page_size(&self) -> u64 {
-        self.max_page_size()
-    }
-    /// Previous-pass placement adjustment for the RELRO prefix.
-    fn relro_adjustment(&self) -> Option<RelroAdjustment> {
-        None
-    }
-    /// False under GNU ld's `-z norelro`: `DATA_SEGMENT_RELRO_END` is `exp`.
-    fn relro_enabled(&self) -> bool {
-        true
-    }
-    /// True rejects a false ASSERT; fixpoint callers record it and return false.
-    fn note_assert(&self, _msg: &[u8]) -> bool {
-        true
-    }
-    /// Forward assignments may read as zero while settling; misspellings remain errors.
-    fn defers(&self, _name: &[u8]) -> bool {
-        false
-    }
-    fn headers_size(&self) -> u64;
-    fn max_page_size(&self) -> u64;
-    fn common_page_size(&self) -> u64;
-    /// Command-line segment address, overriding SEGMENT_START's default.
-    fn segment_start(&self, _name: &str) -> Option<u64> {
-        None
-    }
-    fn section_align(&self, name: &[u8]) -> Option<u64> {
-        self.section(name).map(|_| 1)
-    }
 }
 
 pub mod eval;
@@ -427,7 +287,7 @@ pub struct ConstEnv {
     pub common_page_size: u64,
 }
 
-impl Env for ConstEnv {
+impl BaseEnv for ConstEnv {
     fn lld(&self) -> bool {
         self.lld
     }

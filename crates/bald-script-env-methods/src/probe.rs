@@ -2,7 +2,7 @@
 //! default and from the members that default derives it from, so a wrapper
 //! that inherits a default instead of forwarding is observable.
 use crate::{Hook, Query, observe};
-use bald_script_expr::{Env, SectionRef, SymbolOrigin};
+use bald_script_env::{Env, SectionRef, SymbolOrigin};
 use bald_script_relro_types::RelroAdjustment;
 use std::cell::RefCell;
 

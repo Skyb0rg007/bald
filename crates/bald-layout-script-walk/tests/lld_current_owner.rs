@@ -1,6 +1,7 @@
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
-use bald_script_expr::{SectionRef, eval::SymbolSection};
+use bald_script_env::SectionRef;
+use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Command;
 use std::num::NonZeroU32;
 

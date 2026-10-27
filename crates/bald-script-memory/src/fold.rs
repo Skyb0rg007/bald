@@ -1,6 +1,7 @@
 //! MEMORY field/symbol cursor phases, without changing ordinary evaluation.
 use anyhow::Result;
-use bald_script_expr::{Env, Expr};
+use bald_script_env::Env;
+use bald_script_expr::Expr;
 
 pub(super) fn evaluate(expression: &Expr, env: &dyn Env, symbol: bool, cursor: u64) -> Result<u64> {
     let lld = env.lld();

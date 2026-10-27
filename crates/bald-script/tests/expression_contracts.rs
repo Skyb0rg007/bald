@@ -1,13 +1,14 @@
 use bald_script::{parse_expression_for, parse_linking_for};
+use bald_script_env::BaseEnv;
+use bald_script_expr::Expr;
 use bald_script_expr::eval::{SymbolSection, eval_in};
-use bald_script_expr::{Env, Expr};
 
 struct Context {
     lld: bool,
     vma: u64,
     dot: u64,
 }
-impl Env for Context {
+impl BaseEnv for Context {
     fn dot(&self) -> u64 {
         self.dot
     }

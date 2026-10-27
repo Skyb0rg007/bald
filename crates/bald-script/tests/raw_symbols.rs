@@ -1,8 +1,9 @@
-use bald_script_expr::{Env, Expr};
+use bald_script_env::BaseEnv;
+use bald_script_expr::Expr;
 use bald_script_sections::{Command, SecCommand};
 
 struct Symbols;
-impl Env for Symbols {
+impl BaseEnv for Symbols {
     fn dot(&self) -> u64 {
         0
     }

@@ -1,11 +1,12 @@
 use super::*;
+use bald_script_env::BaseEnv;
 struct Environment {
     page: Cell<u64>,
     lld: Cell<bool>,
     relro: Cell<Option<(u64, u64, u64)>>,
     version: Cell<u64>,
 }
-impl Env for Environment {
+impl BaseEnv for Environment {
     fn lld(&self) -> bool {
         self.lld.get()
     }
@@ -162,7 +163,7 @@ fn serialized_effect_transactions_restore_every_rejected_prefix() {
         events: RefCell<Vec<(u64, u64, u64)>>,
         checkpoint: bool,
     }
-    impl Env for Oracle {
+    impl BaseEnv for Oracle {
         fn dot(&self) -> u64 {
             0
         }
@@ -356,7 +357,7 @@ fn independent_region_fields_are_forwarded_and_validated_separately() {
         origin: Cell<Option<u64>>,
         length: Cell<Option<u64>>,
     }
-    impl Env for Regions {
+    impl BaseEnv for Regions {
         fn dot(&self) -> u64 {
             0
         }
@@ -471,7 +472,7 @@ fn combined_origin_change_invalidates_reuse_at_the_same_address_and_section() {
     struct Alias {
         origin: Cell<bool>,
     }
-    impl Env for Alias {
+    impl BaseEnv for Alias {
         fn dot(&self) -> u64 {
             0
         }
@@ -510,7 +511,7 @@ fn combined_origin_change_invalidates_reuse_at_the_same_address_and_section() {
         trace.symbol_provenance(b"alias"),
         (
             Some(SectionRef::Output(0)),
-            bald_script_expr::SymbolOrigin::Ordinary
+            bald_script_env::SymbolOrigin::Ordinary
         )
     );
     let record = Record {
@@ -526,7 +527,7 @@ fn combined_origin_change_invalidates_reuse_at_the_same_address_and_section() {
 #[test]
 fn dot_offset_phase_invalidates_reuse_at_the_same_value_and_owner() {
     struct Phase(Cell<bool>);
-    impl Env for Phase {
+    impl BaseEnv for Phase {
         fn dot(&self) -> u64 {
             0
         }

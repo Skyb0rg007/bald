@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-script-name = { path = "../bald-script-name" }
 bald-script-relro-types = { path = "../bald-script-relro-types" }
+bald-script-env = { path = "../bald-script-env" }
 bald-script-operators = { path = "../bald-script-operators" }
 serde = { version = "1", features = ["derive"] }
 bald-error = { path = "../bald-error" }

@@ -199,9 +199,9 @@ pub fn assign_addresses<'link>(
                 matches!(
                     section,
                     bald_script_expr::eval::SymbolSection::Section(
-                        bald_script_expr::SectionRef::Undefined
+                        bald_script_env::SectionRef::Undefined
                     ) | bald_script_expr::eval::SymbolSection::BodyDot(
-                        bald_script_expr::SectionRef::Undefined
+                        bald_script_env::SectionRef::Undefined
                     )
                 )
                 .then(|| resolution.lookup_idx(name))
@@ -340,7 +340,7 @@ pub fn assign_addresses<'link>(
     // Preserve the evaluator's section even when the value lies outside it.
     // Only scripts exporting relative assignments allocate this side table.
     if layout.synthetic.dyn_info.is_some() && !symbols.script_sym_sections.is_empty() {
-        use bald_script_expr::SectionRef;
+        use bald_script_env::SectionRef;
         use bald_script_expr::eval::SymbolSection;
         let indices: rustc_hash::FxHashMap<_, _> = symbols
             .script_sym_sections
@@ -775,7 +775,7 @@ fn moved_from_removed_sections(
     sections: &bald_layout_assign_state::PreparedSections<'_>,
     script: &bald_script_sections::Sections,
 ) {
-    use bald_script_expr::SectionRef;
+    use bald_script_env::SectionRef;
     use bald_script_expr::eval::SymbolSection;
     for (name, section) in &mut symbols.script_sym_sections {
         let (SymbolSection::Section(SectionRef::Name(removed))

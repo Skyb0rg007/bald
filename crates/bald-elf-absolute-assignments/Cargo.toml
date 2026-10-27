@@ -13,6 +13,7 @@ bald-script-rejected = { path = "../bald-script-rejected" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-script-expr = { path = "../bald-script-expr" }
+bald-script-env = { path = "../bald-script-env" }
 bald-script-sections = { path = "../bald-script-sections" }
 [lints]
 workspace = true

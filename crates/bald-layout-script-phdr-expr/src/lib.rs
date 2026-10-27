@@ -1,5 +1,7 @@
 //! PHDR options are evaluated in frontend-specific phases, not at segment VMA.
-use bald_script_expr::{Env, Expr, SectionRef};
+use bald_script_env::{Env, SectionRef, SymbolOrigin};
+use bald_script_expr::Expr;
+use bald_script_relro_types::RelroAdjustment;
 use bald_script_sections::Sections;
 use std::cell::{Cell, RefCell};
 
@@ -323,13 +325,55 @@ impl Env for Phase<'_> {
     fn segment_start(&self, name: &str) -> Option<u64> {
         self.layout.segment_start(name)
     }
+    // PHDR expressions are evaluated before any section is placed: there is
+    // no location counter, symbol base, DATA_SEGMENT state or deferred
+    // assignment to forward, and nothing to roll back.
+    fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
+        None
+    }
+    fn dot_section(&self) -> Option<SectionRef> {
+        None
+    }
+    fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
+        (None, false)
+    }
+    fn symbol_section(&self, _name: &[u8]) -> Option<SectionRef> {
+        None
+    }
+    fn symbol_provenance(&self, _name: &[u8]) -> (Option<SectionRef>, SymbolOrigin) {
+        (None, SymbolOrigin::Ordinary)
+    }
+    fn symbol_from_dot(&self, _name: &[u8]) -> bool {
+        false
+    }
+    fn sane_expr(&self) -> bool {
+        false
+    }
+    fn note_relro_end(&self, _raw: u64, _rounded: u64, _prefix_end: u64) {}
+    fn note_data_segment(&self, _addr: u64, _max_page: u64) {}
+    fn data_segment_page_size(&self) -> u64 {
+        self.max_page_size()
+    }
+    fn relro_adjustment(&self) -> Option<RelroAdjustment> {
+        None
+    }
+    fn relro_enabled(&self) -> bool {
+        true
+    }
+    fn note_assert(&self, _msg: &[u8]) -> bool {
+        true
+    }
+    fn defers(&self, _name: &[u8]) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_script_env::BaseEnv;
     struct Inputs(bool);
-    impl Env for Inputs {
+    impl BaseEnv for Inputs {
         fn lld(&self) -> bool {
             self.0
         }
@@ -526,8 +570,9 @@ mod tests {
 #[cfg(test)]
 mod partial_tests {
     use super::*;
+    use bald_script_env::BaseEnv;
     struct Inputs(bool);
-    impl Env for Inputs {
+    impl BaseEnv for Inputs {
         fn lld(&self) -> bool {
             self.0
         }

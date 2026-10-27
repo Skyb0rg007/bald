@@ -1,6 +1,7 @@
 //! The expression environment available while a fill is parsed.
 use bald_script_decls::MemoryRegion;
-use bald_script_expr::{Env, Expr};
+use bald_script_env::BaseEnv;
+use bald_script_expr::Expr;
 use bald_script_operators::{BinOp, ConstantKind};
 use std::cell::{Cell, RefCell};
 
@@ -52,7 +53,7 @@ impl FillEnv<'_> {
         value
     }
 }
-impl Env for FillEnv<'_> {
+impl BaseEnv for FillEnv<'_> {
     fn lld(&self) -> bool {
         self.lld
     }

@@ -13,7 +13,8 @@ use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_
 use bald_layout_types::CopyRelocation;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Global, Resolution, StrongReference};
-use bald_script_expr::{SectionRef, eval::SymbolSection};
+use bald_script_env::SectionRef;
+use bald_script_expr::eval::SymbolSection;
 use rustc_hash::{FxHashMap, FxHashSet};
 /// Locate an input .eh_frame label in its surviving record, the next record
 /// in input-section order, or the terminator (including crtbeginT's label).
@@ -370,7 +371,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     /// A script symbol's evaluated section, else the
     /// section its value falls in, absolute only when nothing contains it
     /// or the script says so.
-    fn section_index(&self, section: &bald_script_expr::SectionRef) -> Option<usize> {
+    fn section_index(&self, section: &bald_script_env::SectionRef) -> Option<usize> {
         match section {
             SectionRef::Undefined => None,
             SectionRef::Name(name) => self

@@ -4,7 +4,8 @@ use std::cell::Cell;
 
 use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution};
-use bald_script_expr::{Env, Expr};
+use bald_script_env::BaseEnv;
+use bald_script_expr::Expr;
 use rustc_hash::FxHashMap;
 
 pub(super) fn value(
@@ -129,7 +130,7 @@ impl Condition<'_, '_> {
         0
     }
 }
-impl Env for Condition<'_, '_> {
+impl BaseEnv for Condition<'_, '_> {
     fn lld(&self) -> bool {
         self.lld
     }

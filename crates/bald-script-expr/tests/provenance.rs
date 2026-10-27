@@ -1,12 +1,13 @@
+use bald_script_env::{BaseEnv, SectionRef};
+use bald_script_expr::Expr;
 use bald_script_expr::eval::{SymbolSection, eval_in};
-use bald_script_expr::{Env, Expr, SectionRef};
 use bald_script_operators::BinOp;
 
 struct Context {
     lld: bool,
     base: u64,
 }
-impl Env for Context {
+impl BaseEnv for Context {
     fn lld(&self) -> bool {
         self.lld
     }

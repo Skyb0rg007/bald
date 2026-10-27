@@ -14,8 +14,9 @@ use bald_layout_script_state::{
     layout_regions, region_index,
 };
 use bald_layout_script_types::{LoadTracking, ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
+use bald_script_env::SectionRef;
 use bald_script_eval_reuse::eval_in_section;
-use bald_script_expr::{AssignId, Expr, SectionRef, eval::SymbolSection};
+use bald_script_expr::{AssignId, Expr, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
 use bald_script_symbol_types::offsets::{DotSections, capture, dot_in};
 use bald_script_symbol_types::snapshots::{Overlay, Region};

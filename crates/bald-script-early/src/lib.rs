@@ -2,7 +2,8 @@
 //! This pass leaves unknown object/region values deferred and only propagates
 //! arithmetic diagnostics. It runs only for scripts containing division.
 pub mod defaults;
-use bald_script_expr::{Assign, Env, Expr, SectionRef, eval::eval_in_section};
+use bald_script_env::{BaseEnv, SectionRef};
+use bald_script_expr::{Assign, Expr, eval::eval_in_section};
 use bald_script_operators::BinOp;
 use bald_script_sections::{Command, SecCommand};
 use std::cell::{Cell, RefCell};
@@ -136,7 +137,7 @@ impl Early<'_> {
         eval_in_section(expr, self, body.then_some(&SectionRef::Undefined)).map(|value| value.0)
     }
 }
-impl Env for Early<'_> {
+impl BaseEnv for Early<'_> {
     /// Command-line segment bases reach the script after parsing. The parse
     /// check cannot see them; the link-time check reads them as layout does.
     fn segment_start(&self, name: &str) -> Option<u64> {

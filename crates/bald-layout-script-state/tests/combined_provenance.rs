@@ -1,7 +1,7 @@
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_state::{EmptySections, LayoutEnv, ObjSym, ScriptSymbols};
+use bald_script_env::{Env, SectionRef, SymbolOrigin};
 use bald_script_expr::eval::SymbolSection;
-use bald_script_expr::{Env, SectionRef, SymbolOrigin};
 use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 use std::cell::Cell;

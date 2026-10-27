@@ -1,7 +1,8 @@
 //! Demand-driven evaluation of constant MEMORY dependencies.
 mod fold;
 use anyhow::{Result, anyhow, bail};
-use bald_script_expr::{ConstEnv, Env, Expr};
+use bald_script_env::BaseEnv;
+use bald_script_expr::{ConstEnv, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
@@ -164,7 +165,7 @@ impl<'a> MemoryEnv<'a> {
         Some(default)
     }
 }
-impl Env for MemoryEnv<'_> {
+impl BaseEnv for MemoryEnv<'_> {
     fn lld(&self) -> bool {
         self.sections.lld
     }
@@ -173,7 +174,7 @@ impl Env for MemoryEnv<'_> {
     }
     fn dot(&self) -> u64 {
         self.implicit_align.set(true);
-        self.constants.dot()
+        BaseEnv::dot(&self.constants)
     }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         (self.symbols)(name).or_else(|| {
@@ -203,7 +204,7 @@ impl Env for MemoryEnv<'_> {
         })
     }
     fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
-        self.constants.section(name)
+        BaseEnv::section(&self.constants, name)
     }
     fn region_origin(&self, name: &[u8]) -> Option<u64> {
         self.region_node(name, true)
@@ -212,10 +213,10 @@ impl Env for MemoryEnv<'_> {
         self.region_node(name, false)
     }
     fn max_page_size(&self) -> u64 {
-        self.constants.max_page_size()
+        BaseEnv::max_page_size(&self.constants)
     }
     fn common_page_size(&self) -> u64 {
-        self.constants.common_page_size()
+        BaseEnv::common_page_size(&self.constants)
     }
     /// Command-line segment bases exist before MEMORY is evaluated, as
     /// they do for the layout environment that later reads the same field.

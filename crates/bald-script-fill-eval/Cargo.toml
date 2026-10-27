@@ -13,6 +13,7 @@ bald-script-parse-state = { path = "../bald-script-parse-state" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-error = { path = "../bald-error" }
 bald-script-expr = { path = "../bald-script-expr" }
+bald-script-env = { path = "../bald-script-env" }
 bald-script-decls = { path = "../bald-script-decls" }
 bald-script-operators = { path = "../bald-script-operators" }
 

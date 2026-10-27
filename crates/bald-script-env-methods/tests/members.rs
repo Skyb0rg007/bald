@@ -1,15 +1,12 @@
+use bald_script_env::{BaseEnv, Env};
 use bald_script_env_methods::probe::Distinct;
 use bald_script_env_methods::{Hook, Query};
-use bald_script_expr::Env;
 use std::collections::BTreeSet;
 
-/// Member names declared by `pub trait Env` in bald-script-expr's source.
+/// Member names declared by `pub trait Env` in bald-script-env's source.
 fn trait_members() -> BTreeSet<String> {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../bald-script-expr/src/lib.rs"
-    );
-    let source = std::fs::read_to_string(path).expect("read bald-script-expr source");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../bald-script-env/src/lib.rs");
+    let source = std::fs::read_to_string(path).expect("read bald-script-env source");
     let start = source.find("pub trait Env {").expect("Env trait");
     let body = &source[start..];
     let end = body.find("\n}\n").expect("end of Env trait");
@@ -51,7 +48,7 @@ fn query_ids_round_trip_and_stay_unique() {
 
 /// Forwards only the members the trait requires, inheriting every default.
 struct Required<'a>(&'a Distinct);
-impl Env for Required<'_> {
+impl BaseEnv for Required<'_> {
     fn dot(&self) -> u64 {
         self.0.dot()
     }
