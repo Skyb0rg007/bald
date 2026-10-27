@@ -184,12 +184,18 @@ fn full_scripts_compose_and_empty_sections_keep_explicit_load_addresses() {
     let obj = t.obj("script.s", ".text\n.globl _start\n_start: ret\n.data\n.quad 42\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let first = t.path("first.ld");
     let second = t.path("second.ld");
+    // `value=1;` with no spaces is a syntax error in GNU ld 2.44 (inside
+    // SECTIONS) and in LLD 23 ("malformed number: ;"), and GNU ld reads
+    // `empty_start=.;` in an output section as a file name ("cannot find
+    // empty_start=.") -- the script lexer takes `=` as a name character. With
+    // the spaces both accept the scripts, give `value` 2 (`^=` is XOR in
+    // both) and pass the ASSERTs.
     std::fs::write(
         &first,
-        "SECTIONS { .text 0x401000 : { *(.text) } value=1; value ^= 3; }",
+        "SECTIONS { .text 0x401000 : { *(.text) } value = 1; value ^= 3; }",
     )
     .unwrap();
-    std::fs::write(&second, "SECTIONS { .data 0x403000 : { *(.data) } .empty : AT(0x700000) ALIGN(4096) { empty_start=.; } ASSERT(value==2,\"xor\") ASSERT(LOADADDR(.empty)==0x700000,\"empty LMA\") }").unwrap();
+    std::fs::write(&second, "SECTIONS { .data 0x403000 : { *(.data) } .empty : AT(0x700000) ALIGN(4096) { empty_start = .; } ASSERT(value==2,\"xor\") ASSERT(LOADADDR(.empty)==0x700000,\"empty LMA\") }").unwrap();
     let image = t.path("out");
     bald_ok(
         &image,
