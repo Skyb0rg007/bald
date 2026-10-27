@@ -1,4 +1,5 @@
-//! Script values of borrowed shared-library definitions.
+//! Script values of borrowed shared-library definitions, and which of a
+//! script's PROVIDEs the link takes up.
 //!
 //! A script assignment that names a DSO definition (`x = dso_data;`) reads
 //! the link-time storage the import received: its PLT entry or COPY slot.
@@ -12,7 +13,7 @@ use bald_layout_script_state::ObjSym;
 use bald_layout_types::DynInfo;
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_sections::Sections;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Add script-readable storage for imports.
 ///
@@ -56,4 +57,18 @@ pub fn add(
             symbols.insert(name.to_vec(), symbol);
         }
     }
+}
+
+/// The script's PROVIDE assignments whose symbol nothing else defined, so
+/// the link defines it from the script.
+pub fn provided(sc: &Sections, resolution: &Resolution) -> FxHashSet<bald_script_expr::AssignId> {
+    sc.effective_assignments()
+        .filter(|a| a.provide)
+        .filter(|a| {
+            resolution
+                .lookup(a.name.as_bytes())
+                .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
+        })
+        .map(|a| a.id)
+        .collect()
 }
