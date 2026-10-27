@@ -8,12 +8,13 @@
 //! The expected layouts are the ones Mold 2.42 (and GNU ld, for its options)
 //! produce for the same inputs and options.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, run};
 use bald_test_support_base::elf_libc::link_via_gcc;
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_harness::{driver, plain_with, write_file, x86_64_host};
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output};
 
 const PAGE: u64 = 0x1000;
 
@@ -327,6 +328,11 @@ fn section_and_segment_addresses_are_hexadecimal() {
         (&["-Tbss=30000000"], ".bss", 0x3000_0000),
         (&["--section-start=.data=200000"], ".data", 0x20_0000),
         (&["--section-start", ".data=0X300000"], ".data", 0x30_0000),
+        // GNU ld 2.44 reads these with strtoul, so a leading sign is part of
+        // the number: `-Ttext=+1000` places .text at 0x1000 and `-Ttext=-1`
+        // at 0xffffffffffffffff. LLD 23 rejects both ("invalid argument").
+        (&["-Ttext=+1000000"], ".text", 0x100_0000),
+        (&["--section-start=.data=+200000"], ".data", 0x20_0000),
     ] {
         let exe = t.link_ok(args);
         assert_eq!(run(&exe).status.code(), Some(34), "{args:?}");
@@ -342,8 +348,19 @@ fn section_and_segment_addresses_are_hexadecimal() {
     }
     let exe = t.link_ok(&["--image-base=16777216"]);
     assert_eq!(loads(&exe)[0].vaddr, 0x100_0000);
-    for bad in ["-Ttext=+1000", "-Ttext=0x", "-Ttext=1g", "-Ttext=-1"] {
+    // GNU ld 2.44: "invalid hex number `0x'" (likewise `1g', `0x+1', `+').
+    for bad in ["-Ttext=0x", "-Ttext=1g", "-Ttext=0x+1", "-Ttext=+"] {
         assert!(!t.link(&[bad]).1.status.success(), "{bad}");
+    }
+    for bad in ["-Ttext=+1000", "-Ttext=-1", "-Ttext=0x", "-Ttext=1g"] {
+        let out = Command::new(bald_executable())
+            .args(["-flavor", "gnu", "-o"])
+            .arg(t.path("lld-out"))
+            .arg(bad)
+            .arg(t.path("bare.o"))
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "ld.lld {bad}");
     }
 }
 
