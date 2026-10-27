@@ -18,3 +18,7 @@ bald-args-values = { path = "../bald-args-values" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-script = { path = "../bald-script" }
+tempfile.workspace = true

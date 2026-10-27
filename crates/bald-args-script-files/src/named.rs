@@ -28,13 +28,28 @@ pub fn load_first<'arg>(
     if names.is_empty() {
         return Ok(());
     }
+    if let [name] = names.as_slice() {
+        if let Some(at) = inputs
+            .iter()
+            .position(|input| source_name(input) == Some(*name))
+        {
+            mark(&mut inputs[at]);
+            if at > position.index {
+                let input = inputs.remove(at);
+                inputs.insert(position.index, input);
+            }
+        } else {
+            inputs.insert(
+                position.index,
+                resolve_input(name, position, search, aux_hash)?,
+            );
+        }
+        return Ok(());
+    }
     let mut index = FxHashMap::default();
     for (at, input) in inputs.iter().enumerate() {
-        let name = match &input.kind {
-            InputKind::File(path) => path.as_bytes(),
-            InputKind::NativeFile(path) => path.as_os_str().as_encoded_bytes(),
-            InputKind::ScriptFile(file) => file.registration.as_os_str().as_encoded_bytes(),
-            _ => continue,
+        let Some(name) = source_name(input) else {
+            continue;
         };
         index.entry(name).or_insert(at);
     }
@@ -53,50 +68,12 @@ pub fn load_first<'arg>(
             }
             continue;
         }
-        let named = bald_script_text::native_path(name).map_err(anyhow::Error::msg)?;
-        let found =
-            std::iter::once(named.clone())
-                .chain(search.lib_dirs.iter().map(|dir| {
-                    bald_args_values::expand_sysroot_path(dir, search.sysroot).join(&named)
-                }))
-                .find(|path| bald_chroot::resolve(search.root, path).is_file());
-        let resolution = found
-            .as_deref()
-            .map_or(0, |path| fnv1a(path.as_os_str().as_encoded_bytes()) | 1);
-        *aux_hash = aux_hash.rotate_left(11) ^ fnv1a(name) ^ resolution;
-        let path = found.unwrap_or_else(|| named.clone());
         selected.push(inputs.len() + added.len());
-        added.push(Input {
-            kind: InputKind::ScriptFile(Box::new(ScriptFile {
-                path,
-                registration: named,
-                producer: true,
-                literal: true,
-            })),
-            direct: false,
-            script_applied: false,
-            as_needed: position.as_needed,
-            copy_needed: false,
-            whole_archive: position.whole_archive,
-            lazy: position.lazy,
-            binary: position.binary,
-            link_static: position.link_static,
-            weak: false,
-            group: 0,
-        });
+        added.push(resolve_input(name, position, search, aux_hash)?);
     }
     drop(index);
     for at in marked {
-        let kind = std::mem::replace(&mut inputs[at].kind, InputKind::NativeFile(PathBuf::new()));
-        inputs[at].kind = match kind {
-            InputKind::ScriptFile(mut file) => {
-                file.literal = true;
-                InputKind::ScriptFile(file)
-            }
-            InputKind::File(path) => marked_file(PathBuf::from(path.into_owned())),
-            InputKind::NativeFile(path) => marked_file(path),
-            _ => unreachable!(),
-        };
+        mark(&mut inputs[at]);
     }
     let original = inputs.len();
     let mut slots: Vec<_> = std::mem::take(inputs)
@@ -126,4 +103,66 @@ fn marked_file(path: PathBuf) -> InputKind<'static> {
         producer: false,
         literal: true,
     }))
+}
+
+fn source_name<'input>(input: &'input Input<'_>) -> Option<&'input [u8]> {
+    match &input.kind {
+        InputKind::File(path) => Some(path.as_bytes()),
+        InputKind::NativeFile(path) => Some(path.as_os_str().as_encoded_bytes()),
+        InputKind::ScriptFile(file) => Some(file.registration.as_os_str().as_encoded_bytes()),
+        _ => None,
+    }
+}
+
+fn mark(input: &mut Input<'_>) {
+    let kind = std::mem::replace(&mut input.kind, InputKind::NativeFile(PathBuf::new()));
+    input.kind = match kind {
+        InputKind::ScriptFile(mut file) => {
+            file.literal = true;
+            InputKind::ScriptFile(file)
+        }
+        InputKind::File(path) => marked_file(PathBuf::from(path.into_owned())),
+        InputKind::NativeFile(path) => marked_file(path),
+        _ => unreachable!(),
+    };
+}
+
+fn resolve_input(
+    name: &[u8],
+    position: NamedFilePosition,
+    search: Search<'_>,
+    aux_hash: &mut u64,
+) -> Result<Input<'static>> {
+    let named = bald_script_text::native_path(name).map_err(anyhow::Error::msg)?;
+    let found = std::iter::once(named.clone())
+        .chain(
+            search
+                .lib_dirs
+                .iter()
+                .map(|dir| bald_args_values::expand_sysroot_path(dir, search.sysroot).join(&named)),
+        )
+        .find(|path| bald_chroot::resolve(search.root, path).is_file());
+    let resolution = found
+        .as_deref()
+        .map_or(0, |path| fnv1a(path.as_os_str().as_encoded_bytes()) | 1);
+    *aux_hash = aux_hash.rotate_left(11) ^ fnv1a(name) ^ resolution;
+    let path = found.unwrap_or_else(|| named.clone());
+    Ok(Input {
+        kind: InputKind::ScriptFile(Box::new(ScriptFile {
+            path,
+            registration: named,
+            producer: true,
+            literal: true,
+        })),
+        direct: false,
+        script_applied: false,
+        as_needed: position.as_needed,
+        copy_needed: false,
+        whole_archive: position.whole_archive,
+        lazy: position.lazy,
+        binary: position.binary,
+        link_static: position.link_static,
+        weak: false,
+        group: 0,
+    })
 }
