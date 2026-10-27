@@ -1225,3 +1225,61 @@ fn lld_no_rosegment_maps_the_headers_with_the_code() {
         }
     }
 }
+
+/// Under a linker script LLD 23 starts a LOAD where permissions change, the
+/// read-only segment keeping code apart, but not at a skipped page: with
+/// `--no-rosegment` the headers, the text and the page-aligned `.rodata`
+/// share one R+X LOAD across the gap, as ld.lld mode now lays them out.
+/// (Where a script packs the sections onto one page LLD still splits that
+/// page between LOADs, which faults; bald keeps one RWE LOAD there.)
+#[test]
+fn lld_script_segments_follow_permissions_not_page_gaps() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "gaps.s",
+        ".globl _start\n.text\n_start:\n mov ro(%rip), %rdi\n add rw(%rip), %rdi\n\
+         mov $60, %eax\n syscall\n.section .rodata,\"a\"\nro: .quad 30\n.data\nrw: .quad 4\n",
+        &[],
+    );
+    let script = t.path("gaps.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n . = SIZEOF_HEADERS + 0x400000;\n .text : { *(.text) }\n\
+         . = ALIGN(0x1000);\n .rodata : { *(.rodata) }\n . = ALIGN(0x1000);\n\
+         .data : { *(.data) }\n .bss : { *(.bss) }\n}\n",
+    )
+    .unwrap();
+    for (args, want) in [
+        (&[][..], &["R", "RE", "R", "RW"][..]),
+        (&["--no-rosegment"], &["RE", "RW"]),
+    ] {
+        let mut shapes = Vec::new();
+        for lld in [true, false] {
+            let exe = t.path(if lld { "lld-out" } else { "bald-out" });
+            let mut cmd = if lld {
+                bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld)
+            } else {
+                let mut cmd = Command::new(bald_executable());
+                cmd.args(["-flavor", "gnu"]);
+                cmd
+            };
+            let out = cmd
+                .args(args)
+                .arg("-T")
+                .arg(&script)
+                .arg("-o")
+                .arg(&exe)
+                .arg(t.path("gaps.o"))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+            assert_eq!(run(&exe).status.code(), Some(34), "lld={lld} {args:?}");
+            shapes.push(loads(&exe).into_iter().map(|l| l.flags).collect::<Vec<_>>());
+        }
+        assert_eq!(shapes[0], want, "LLD {args:?}");
+        assert_eq!(shapes[1], want, "bald {args:?}");
+    }
+}

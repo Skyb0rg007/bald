@@ -964,8 +964,11 @@ their own sections below.
   skipped page, loaded bytes after
   NOBITS, and off a shared page code meeting non-code under
   `-z separate-code` — ld's default on x86 — or writable after read-only),
-  including ld's separate header segment when code comes first. Every
-  segment's `p_paddr` follows its sections' load addresses.
+  including ld's separate header segment when code comes first. In ld.lld
+  mode a change of permissions breaks them as in lld (code joins read-only
+  data under `--no-rosegment`, and the headers join code only then) and a
+  skipped page does not. Every segment's `p_paddr` follows its sections'
+  load addresses.
 - A section whose address an expression gives (`.data 0x3001 :`,
   `.data ALIGN(4) :`) starts exactly there, as in ld: only a `: ALIGN(n)`
   moves it, its contents align against the address with padding inside the
