@@ -13,6 +13,7 @@ bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-script-sections = { path = "../bald-script-sections" }
+bald-script-expr = { path = "../bald-script-expr" }
 rustc-hash.workspace = true
 
 [lints]

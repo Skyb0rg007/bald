@@ -212,6 +212,10 @@ name = "elf_linker_script_semantics"
 path = "tests/elf/linker_script_semantics.rs"
 
 [[test]]
+name = "elf_script_program_headers"
+path = "tests/elf/script_program_headers.rs"
+
+[[test]]
 name = "elf_eh_frame"
 path = "tests/elf/eh_frame.rs"
 

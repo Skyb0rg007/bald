@@ -674,6 +674,15 @@ pub struct Segment {
     pub align: u64,
 }
 
+/// The LOAD that maps the program-header table (file bytes `ehdr_len` up
+/// to `table_end`, past the ELF header), if any: a script can leave the
+/// headers out of every LOAD.
+pub fn header_segment(segments: &[Segment], ehdr_len: u64, table_end: u64) -> Option<&Segment> {
+    segments
+        .iter()
+        .find(|seg| seg.offset <= ehdr_len && table_end <= seg.offset.saturating_add(seg.filesz))
+}
+
 #[cfg(test)]
 mod deletion_length_tests {
     use super::*;

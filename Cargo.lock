@@ -4534,6 +4534,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-types",
  "bald-resolve-types",
+ "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
 ]
