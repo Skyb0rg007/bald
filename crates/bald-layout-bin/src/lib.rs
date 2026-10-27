@@ -445,22 +445,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     } else {
         hosted::set_aside(&mut outsecs)
     };
-    let mut gnu_properties = bald_gnu_properties::merge(
+    let gnu_properties = bald_gnu_properties::merge(
         diagnostics,
         files,
         &property_inputs,
         opts.just_symbols,
         opts.cet,
-        bald_gnu_properties::Target {
-            x86: opts.x86,
-            aarch64: opts.aarch64,
-            lld: opts.lld,
-        },
+        bald_gnu_properties::Target::new(opts.x86, opts.aarch64, opts.lld),
     )?;
-    if opts.lld && opts.x86 {
-        gnu_properties
-            .retain(|property| property.kind == bald_elf_types::GNU_PROPERTY_X86_FEATURE_1_AND);
-    }
     // `.riscv.attributes` is a nested, length-delimited format. Raw
     // concatenation is invalid, and keeping the first input understates the
     // ISA required by later objects, so rebuild one file-scope superset.
