@@ -12,7 +12,7 @@ use bald_layout_script_phdr_members::phdr_members;
 use bald_layout_script_state::{
     EmptySections, LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions,
 };
-use bald_script_sections::Sections;
+use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 
@@ -50,6 +50,18 @@ impl LldLoadLmas {
         let has_load = sc.phdrs().iter().any(|decl| decl.p_type == PT_LOAD);
         let has_region = !sc.regions().is_empty();
         if !has_load && !has_region {
+            return Ok(None);
+        }
+        // PHDR AT changes only segment paddr. Section LMAs stay identical to
+        // VMAs unless a materialized output introduces AT or AT>region.
+        if !order.iter().any(|section| {
+            matches!(
+                outputs[section.index()]
+                    .script_index()
+                    .and_then(|index| sc.commands.get(index)),
+                Some(Command::Output(output)) if output.at.is_some() || output.lma_region.is_some()
+            )
+        }) {
             return Ok(None);
         }
         let members = if has_load {

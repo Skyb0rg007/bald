@@ -202,6 +202,9 @@ fn phdr_constant(expression: &mut Expr, pages: (Option<u64>, Option<u64>)) -> Re
 
 fn phdr_expression(parser: &mut Parser<'_>, acc: &Acc) -> Result<Expr> {
     let expression = parser.paren_expr()?;
+    if matches!(expression, Expr::Num(_)) {
+        return Ok(expression);
+    }
     if parser.st.lld {
         // LLD binds MEMORY query names while reading the expression, including
         // untaken branches and options later discarded by repeated AT clauses.

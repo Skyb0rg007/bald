@@ -33,6 +33,14 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
         (
             true,
             "PHDRS { a PT_LOAD AT(0x900000); }",
+            "",
+            "",
+            "",
+            [0x400000, 0x500000, 0x600000],
+        ),
+        (
+            true,
+            "PHDRS { a PT_LOAD AT(0x900000); }",
             "AT(0x700000)",
             "AT(0x800000)",
             "AT(0x900000)",
