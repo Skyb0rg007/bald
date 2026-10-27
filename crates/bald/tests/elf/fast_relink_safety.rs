@@ -246,6 +246,43 @@ fn null_and_patch_links_keep_side_reports() {
     assert!(traced.contains("definition of value"), "{traced}");
 }
 
+/// A patch publishes and commits cache state before the invocation has
+/// succeeded. When a later step fails (the dependency file here) the output
+/// is removed, as after a failed full link and in GNU ld, and the next links
+/// are full, then null, and match a fresh link: nothing certifies the
+/// abandoned generation.
+#[test]
+fn patches_rolled_back_after_publication_leave_no_reusable_generation() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = fast_objects();
+    let dep = t.path("dep.d");
+    let dep_arg = format!("--dependency-file={}", dep.display());
+    let args = ["--no-fork", "--stats", &dep_arg];
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    for (old, value) in [(0x2a, 0x2b), (0x2b, 0x2c)] {
+        edit_value(&t, old, value);
+        std::fs::remove_file(&dep).unwrap();
+        std::fs::create_dir(&dep).unwrap();
+        let (_, out) = t.link(&args);
+        assert!(!out.status.success(), "a directory cannot be the dep file");
+        assert_eq!(relink_verdict(&out), "patch", "{out:?}");
+        assert!(!exe.exists(), "a failed link leaves no output");
+        std::fs::remove_dir(&dep).unwrap();
+        let (_, out) = t.link(&args);
+        assert_verdict(&out, "full");
+        assert_eq!(run(&exe).status.code(), Some(i32::from(value)));
+        assert_eq!(
+            std::fs::read(&exe).unwrap(),
+            link_image(&t, "fresh", &[], UNCACHED)
+        );
+        let (_, out) = t.link(&args);
+        assert_verdict(&out, "null");
+    }
+}
+
 /// An archive member that goes back to earlier contents (A, B, then A
 /// again): the full link of B records B's identity, so the return to A is a
 /// change, not a null link to B's output; and an unchanged archive after

@@ -667,13 +667,18 @@ fn run(
                     redirect.as_ref(),
                     elf_input,
                 );
+                let outputs = output_transaction.paths();
+                // Only a committed generation may reach the cache below.
+                let completion = completion.and_then(|()| {
+                    bald_error::ResultExt::with_kind(
+                        output_transaction.commit(),
+                        ErrorKind::Environment,
+                    )
+                });
                 if let Err(error) = completion {
                     rollback_output_reporting(color, &output_transaction, redirect.as_ref());
+                    disown_failed_commit(cache_handles.commit());
                     return Err(error.into());
-                }
-                let outputs = output_transaction.paths();
-                if let Err(error) = output_transaction.commit() {
-                    report_boundary_error(color, ErrorKind::Environment, error);
                 }
                 // Working files of earlier links of these outputs killed outright.
                 // Off the caller's path in the forked child; Windows asks the file
@@ -731,6 +736,7 @@ fn run(
             }
             Err(error) => {
                 rollback_output_reporting(color, &output_transaction, redirect.as_ref());
+                disown_failed_commit(cache_handles.commit());
                 // A failed link is the one worth reproducing, so side reports
                 // are still written.
                 let dependencies = input_context.dependencies();
@@ -862,6 +868,14 @@ fn rollback_output_reporting(
             ErrorKind::Environment,
             error.context("cannot clean up failed output"),
         );
+    }
+}
+
+/// A fast relink commits cache state as it publishes. When the invocation
+/// then fails, that state must not certify the output for the next link.
+fn disown_failed_commit(cache: bald_input_cache_state::CacheCommit<'_>) {
+    if bald_input_cache_state::fast_relink_committed(cache.read()) {
+        bald_input_cache_store::disown_output_best_effort(cache);
     }
 }
 
