@@ -290,7 +290,15 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
             bail!("conflicting RISC-V extensions {register_ext} and {inx_ext}");
         }
     }
-    let mut output = xlen;
+    Ok(format_arch(xlen, base, &base_version, extensions))
+}
+
+fn format_arch(
+    mut output: String,
+    base: &str,
+    base_version: &IsaVersion,
+    extensions: BTreeMap<String, IsaVersion>,
+) -> Vec<u8> {
     output.push_str(&format!(
         "{base}{}p{}",
         base_version.major, base_version.minor
@@ -303,7 +311,43 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
     for (name, version) in extensions {
         output.push_str(&format!("_{name}{}p{}", version.major, version.minor));
     }
-    Ok(output.into_bytes())
+    output.into_bytes()
+}
+
+/// ld.lld's output architecture string: the merged one, canonically ordered,
+/// with every extension LLVM 23 finds implied or combined.
+fn lld_output_arch(arch: &[u8]) -> Result<Vec<u8>> {
+    let ParsedArch {
+        xlen,
+        base,
+        extensions,
+    } = parse_arch_string(arch)?;
+    let mut all: BTreeMap<String, (u64, u64)> = extensions
+        .into_iter()
+        .map(|(name, version)| (name, (version.major, version.minor)))
+        .collect();
+    let (base, version) = match base {
+        BaseIsa::Integer(version) => ("i", version),
+        BaseIsa::Embedded(version) => ("e", version),
+    };
+    all.insert(base.to_owned(), (version.major, version.minor));
+    let bits = if xlen == "rv32" { 32 } else { 64 };
+    bald_riscv_isa_implications::apply_lld_implications(bits, &mut all);
+    bald_riscv_isa_implications::check_lld_dependencies(bits, &all)
+        .map_err(|error| anyhow::anyhow!("{}: {error}", String::from_utf8_lossy(arch)))?;
+    // An implied `e` (from `xcheriot`) replaces an `i` base.
+    let base = if all.contains_key("e") { "e" } else { base };
+    let (major, minor) = all.remove(base).unwrap_or((version.major, version.minor));
+    let extensions = all
+        .into_iter()
+        .map(|(name, (major, minor))| (name, IsaVersion { major, minor }))
+        .collect();
+    Ok(format_arch(
+        xlen,
+        base,
+        &IsaVersion { major, minor },
+        extensions,
+    ))
 }
 
 /// LLVM's (and GNU's) canonical rank of an extension other than the base.
@@ -568,6 +612,9 @@ pub fn merge_riscv_attributes(
                 );
             }
         }
+    }
+    if lld && let Some(RiscvAttributeValue::String(arch)) = attributes.get_mut(&5) {
+        *arch = lld_output_arch(arch).context("cannot merge .riscv.attributes")?;
     }
     // Neither linker writes a zero privileged-spec version tag.
     attributes.retain(|tag, value| {
