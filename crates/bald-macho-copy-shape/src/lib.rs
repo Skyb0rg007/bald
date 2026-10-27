@@ -32,17 +32,14 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
         return None;
     }
     let mut metadata = [0..end, 0..0, 0..0];
-    let mut at = 32;
+    let mut next = 32;
     let mut ordinal = 0;
     let mut body = None;
     let mut empty_sections = Vec::new();
     let mut symtab = None;
-    for _ in 0..count {
-        let kind = word(data, at)?;
-        let size = word(data, at + 4)? as usize;
-        if size < 8 || at.checked_add(size)? > end {
-            return None;
-        }
+    for command in bald_macho_types::load_commands(data) {
+        let bald_macho_types::CommandAt { at, kind, size } = command?;
+        next = at + size;
         match kind {
             LC_SEGMENT_64 => {
                 if size < 72 {
@@ -119,11 +116,10 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
             }
             _ => return None,
         }
-        at += size;
     }
     let (body, ordinal, address) = body?;
     let (symbols, string_len, symbols_count) = symtab?;
-    if at != end
+    if next != end
         || metadata
             .iter()
             .any(|range| range.start < body.end && body.start < range.end)
