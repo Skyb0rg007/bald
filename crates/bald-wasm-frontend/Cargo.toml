@@ -23,9 +23,11 @@ bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }
 bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
 bald-wasm-args = { path = "../bald-wasm-args" }
 bald-wasm-image = { path = "../bald-wasm-image" }
-bald-wasm-memory = { path = "../bald-wasm-memory" }
+bald-wasm-memory-layout = { path = "../bald-wasm-memory-layout" }
+bald-wasm-memory-values = { path = "../bald-wasm-memory-values" }
 bald-wasm-imports = { path = "../bald-wasm-imports" }
-bald-wasm-gc = { path = "../bald-wasm-gc" }
+bald-wasm-gc-roots = { path = "../bald-wasm-gc-roots" }
+bald-wasm-gc-walk = { path = "../bald-wasm-gc-walk" }
 bald-wasm-archive-resolve = { path = "../bald-wasm-archive-resolve" }
 bald-wasm-load = { path = "../bald-wasm-load" }
 bald-wasm-select = { path = "../bald-wasm-select" }

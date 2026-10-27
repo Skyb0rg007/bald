@@ -13022,8 +13022,9 @@ dependencies = [
  "bald-wasm-binary",
  "bald-wasm-dso",
  "bald-wasm-features",
- "bald-wasm-gc",
+ "bald-wasm-gc-roots",
  "bald-wasm-gc-types",
+ "bald-wasm-gc-walk",
  "bald-wasm-image",
  "bald-wasm-image-layout",
  "bald-wasm-imports",
@@ -13031,8 +13032,9 @@ dependencies = [
  "bald-wasm-incr-snapshot",
  "bald-wasm-incr-state",
  "bald-wasm-load",
- "bald-wasm-memory",
+ "bald-wasm-memory-layout",
  "bald-wasm-memory-types",
+ "bald-wasm-memory-values",
  "bald-wasm-options",
  "bald-wasm-output",
  "bald-wasm-parse",
@@ -13054,16 +13056,6 @@ dependencies = [
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-parse",
-]
-
-[[package]]
-name = "bald-wasm-gc"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-wasm-gc-roots",
- "bald-wasm-gc-types",
- "bald-wasm-gc-walk",
 ]
 
 [[package]]
@@ -13481,16 +13473,6 @@ dependencies = [
  "bald-wasm-options",
  "hashbrown 0.15.5",
  "serde",
-]
-
-[[package]]
-name = "bald-wasm-memory"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-wasm-memory-layout",
- "bald-wasm-memory-types",
- "bald-wasm-memory-values",
 ]
 
 [[package]]
