@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_types::{Arch, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::ScriptWrite;
@@ -12,8 +14,8 @@ fn section(nobits: bool) -> OutputSection {
         size: 0,
         entsize: 0,
         addr: 0,
-        lma: 0,
-        offset: 5,
+        lma: Lma::new(0),
+        offset: FileOffset::new(5),
         rank: 0,
         inputs: bald_output_section_bits::HostedInputs::NONE,
         script_command: None,
@@ -28,7 +30,7 @@ fn oracle(out: &mut [u8], sections: &[OutputSection], writes: &[ScriptWrite]) {
         if section.is_nobits() || write.pattern.is_empty() {
             continue;
         }
-        let start = (section.offset + write.offset) as usize;
+        let start = (section.offset + write.offset).get() as usize;
         let end = start + write.len as usize;
         if end > out.len() {
             continue;

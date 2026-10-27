@@ -1,4 +1,6 @@
 use anyhow::Result;
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{
     Arch, PF_R, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_NOTE,
@@ -345,7 +347,7 @@ pub fn validate_section_addresses(
             }
             // Empty orphans can align past the last load byte. They have no
             // physical extent; retain the target-width load-address spelling.
-            section.lma &= u64::from(u32::MAX);
+            section.lma = Lma::new(section.lma.get() & u64::from(u32::MAX));
         }
         let end = section.addr.checked_add(section.size);
         anyhow::ensure!(
@@ -361,12 +363,12 @@ pub fn validate_section_addresses(
         if arch.is_32bit() {
             anyhow::ensure!(
                 section.size <= u64::from(u32::MAX)
-                    && section.offset <= u64::from(u32::MAX)
+                    && section.offset <= FileOffset::new(u64::from(u32::MAX))
                     && (!allocated
                         || section.addr <= u64::from(u32::MAX)
-                            && section.lma <= u64::from(u32::MAX)
+                            && section.lma <= Lma::new(u64::from(u32::MAX))
                             && end.is_some_and(|end| end <= 1 << 32)
-                            && section.lma + section.size <= 1 << 32),
+                            && section.lma + section.size <= Lma::new(1 << 32)),
                 "section {} exceeds the ELF32 address space",
                 String::from_utf8_lossy(&section.name)
             );
@@ -524,8 +526,8 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
     };
     let mut tls = TlsInfo {
         vaddr: first.addr,
-        paddr: first.lma,
-        offset: first.offset,
+        paddr: first.lma.get(),
+        offset: first.offset.get(),
         filesz: 0,
         memsz: 0,
         align: 1,
@@ -535,8 +537,8 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
     for section in std::iter::once(first).chain(sections) {
         if section.addr < tls.vaddr {
             tls.vaddr = section.addr;
-            tls.paddr = section.lma;
-            tls.offset = section.offset;
+            tls.paddr = section.lma.get();
+            tls.offset = section.offset.get();
         }
         tls.align = tls.align.max(section.align);
         memsz_end = memsz_end.max(section.addr + section.size);
@@ -619,6 +621,8 @@ pub fn note_groups(
 
 #[cfg(test)]
 mod tests {
+    use bald_address_domains::FileOffset;
+    use bald_address_domains::Lma;
     #[test]
     fn final_elf_program_header_count_stops_before_pn_xnum() {
         use super::validate_elf_program_header_count as validate;
@@ -639,8 +643,8 @@ mod tests {
             size: 8,
             entsize: 0,
             addr,
-            lma: addr,
-            offset: 0,
+            lma: Lma::at_vma(addr),
+            offset: FileOffset::new(0),
             rank: 0,
             inputs: bald_output_section_bits::HostedInputs::ORDINARY,
             script_name_primary: false,
@@ -680,8 +684,8 @@ mod tests {
             size: 4,
             entsize: 0,
             addr: 0,
-            lma: 0,
-            offset: 0xec,
+            lma: Lma::new(0),
+            offset: FileOffset::new(0xec),
             rank: 0,
             inputs: bald_output_section_bits::HostedInputs::ORDINARY,
             script_name_primary: false,
@@ -707,8 +711,8 @@ mod tests {
             size,
             entsize: 0,
             addr,
-            lma: addr,
-            offset: 0,
+            lma: Lma::at_vma(addr),
+            offset: FileOffset::new(0),
             rank: 0,
             inputs: bald_output_section_bits::HostedInputs::ORDINARY,
             script_name_primary: false,
@@ -721,7 +725,7 @@ mod tests {
             section(b".text", 1 << 32, 0),
         ];
         super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, None).unwrap();
-        assert_eq!((outsecs[1].addr, outsecs[1].lma), (0, 0));
+        assert_eq!((outsecs[1].addr, outsecs[1].lma.get()), (0, 0));
         // A section with contents past the end still does not fit.
         let mut outsecs = vec![section(b".reset", 0xffff_fff0, 0x11)];
         let order = [OutputSectionId::from_u32(0)];

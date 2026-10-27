@@ -3,6 +3,7 @@
 pub mod symbol_metadata;
 
 use anyhow::{Context, Result, bail};
+use bald_address_domains::FileOffset;
 use bald_error::InternalErrorExt as _;
 use rayon::prelude::*;
 
@@ -292,11 +293,11 @@ pub fn apply_compressed_sections(
         }
         if osec.is_nobits() {
             if let Some(c) = cursor {
-                osec.offset = c;
+                osec.offset = FileOffset::new(c);
             }
             continue;
         }
-        let c = cursor.unwrap_or(osec.offset);
+        let c = cursor.unwrap_or(osec.offset.get());
         let align = osec.align.max(1);
         if !align.is_power_of_two() {
             return Err(bald_error::internal(
@@ -305,7 +306,7 @@ pub fn apply_compressed_sections(
         }
         let o = bald_arithmetic::checked_align_up_pow2(c, align)
             .context("compressed output-section alignment overflows")?;
-        osec.offset = o;
+        osec.offset = FileOffset::new(o);
         cursor = Some(
             o.checked_add(osec.size)
                 .context("compressed output-section range overflows")?,
@@ -471,7 +472,7 @@ pub fn build_jobs<'link>(
                     // The routed outputs are below 4 GiB. Preserve the
                     // general ELF case with a recompute sentinel instead of
                     // widening every one of a million ordinary records.
-                    out_off: InlineU32::new(out_off),
+                    out_off: InlineU32::new(out_off.get()),
                     // Preserve support for enormous ELF sections without
                     // making every ordinary staged job carry eight-byte size.
                     // The sentinel is recomputed once during scatter.
@@ -482,7 +483,7 @@ pub fn build_jobs<'link>(
                 n += 1;
                 if record {
                     let section = SectionId::from_usize_unchecked(shndx);
-                    file_jobs.push(SectionCopyRecord::new(section, out_off, size));
+                    file_jobs.push(SectionCopyRecord::new(section, out_off.get(), size));
                     let input = InputSectionId::from_usize_unchecked(file_idx, shndx);
                     file_dels.extend(
                         layout
@@ -587,7 +588,7 @@ pub fn build_jobs<'link>(
         );
         let output_offset = staged.out_off.resolve(|| {
             let placement = &layout.placements[file_index][section_index];
-            output_section.offset + placement.offset
+            (output_section.offset + placement.offset).get()
         });
         let size = staged.size.resolve(|| {
             files[file_index].section_geometry(section_index).0 - layout.deletions.total(section)
@@ -595,7 +596,7 @@ pub fn build_jobs<'link>(
         Job {
             section,
             output: validated.output_range(output_offset, size),
-            addr: output_section.addr + (output_offset - output_section.offset),
+            addr: output_section.addr + (FileOffset::new(output_offset) - output_section.offset),
         }
     };
     let scatter = |f: usize, list: &[StagedJob], cur: &mut [u32]| {
@@ -666,13 +667,13 @@ fn build_sparse_jobs(
                     output_id,
                     Job {
                         section: input,
-                        output: validated.output_range(offset, size),
+                        output: validated.output_range(offset.get(), size),
                         addr: output.addr + placement.offset,
                     },
                 ));
                 if record {
                     let section = SectionId::from_usize_unchecked(si);
-                    records.push(SectionCopyRecord::new(section, offset, size));
+                    records.push(SectionCopyRecord::new(section, offset.get(), size));
                     deletions.extend(
                         layout
                             .deletions

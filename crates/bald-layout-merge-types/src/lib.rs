@@ -1,6 +1,7 @@
 //! Output-section and merge-fragment data structures.
 
 use anyhow::Result;
+use bald_address_domains::{FileOffset, Lma};
 use bald_elf_types::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
 use bald_error::InternalErrorExt as _;
 use bald_input_storage::LinkStorage;
@@ -97,9 +98,9 @@ pub struct OutputSection {
     /// section an `AT` address: firmware runs `.data` from RAM but is
     /// flashed with it sitting after `.text` in ROM. Equal to `addr`
     /// everywhere else.
-    pub lma: u64,
+    pub lma: Lma,
     /// Assigned file offset (for NOBITS: position where it would start).
-    pub offset: u64,
+    pub offset: FileOffset,
     pub rank: u32,
     pub inputs: HostedInputs,
     /// The first live description of this name, used by named script expressions.

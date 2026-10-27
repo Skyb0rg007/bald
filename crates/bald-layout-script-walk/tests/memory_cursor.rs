@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
 use bald_script_sections::Command;
@@ -57,8 +59,8 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                         size,
                         entsize: 0,
                         addr: 0,
-                        lma: 0,
-                        offset: 0,
+                        lma: Lma::new(0),
+                        offset: FileOffset::new(0),
                         rank: 0,
                         inputs: if name == b".note" {
                             bald_output_section_bits::HostedInputs::NONE

@@ -917,7 +917,7 @@ pub fn finalize(
         // file offset, as each member has its own veneers (GNU ld's too).
         if shares_addresses(outsecs, osec) {
             for (site, veneer) in &mut group_redirects {
-                aliased.push((osec.offset + (*site - osec.addr), *veneer));
+                aliased.push(((osec.offset + (*site - osec.addr)).get(), *veneer));
                 *veneer = bald_veneer_routes::ALIASED;
             }
         }

@@ -675,7 +675,7 @@ fn validate_output_ranges(
             dynsym_len,
             ".dynsym",
         )?,
-        dynsym_offset: dynsym_section.offset,
+        dynsym_offset: dynsym_section.offset.get(),
     })
 }
 

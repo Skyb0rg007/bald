@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use bald_address_domains::FileOffset;
 use bald_elf_types::SHF_COMPRESSED;
 use bald_error::InternalErrorExt as _;
 use bald_input_types::{FileRef, InputSectionId};
@@ -40,7 +41,8 @@ pub fn write_discovered(
                 if !fragment.owned {
                     continue;
                 }
-                let offset = validated.offset(output_section.offset) + fragment.out_off as usize;
+                let offset =
+                    validated.offset(output_section.offset.get()) + fragment.out_off as usize;
                 let input_start = fragment.in_off as usize;
                 let len = fragment.len as usize;
                 // SAFETY: owned fragments have unique assigned ranges and
@@ -103,7 +105,7 @@ fn validate_discovered(
                 .offset
                 .checked_add(output_section.size)
                 .internal_context("internal error: merge output-section range overflows")?;
-            if section_end > output_len {
+            if section_end > FileOffset::new(output_len) {
                 return Err(bald_error::internal(
                     "internal error: merge output section extends past the output image",
                 ));

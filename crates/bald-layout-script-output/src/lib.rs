@@ -2,6 +2,7 @@
 mod partial;
 pub mod pass;
 
+use bald_address_domains::{FileOffset, Lma};
 use bald_script_symbol_types::snapshots::Region;
 use std::cell::Cell;
 
@@ -32,13 +33,13 @@ pub fn map_prefix_at(
         .context("PHDRS file extent overflows")?;
     let mut order = members.to_vec();
     order.sort_by_key(|&s| sections[s].lma);
-    let mut physical_end = header.p_paddr;
-    let mut loaded_end = header.p_offset;
+    let (paddr, file_start) = (Lma::new(header.p_paddr), FileOffset::new(header.p_offset));
+    let mut physical_end = paddr;
+    let mut loaded_end = file_start;
     for index in order {
         let section = &mut sections[index];
         let proposed = if section.script_index().is_none() {
-            header
-                .p_paddr
+            paddr
                 .checked_add(section.addr.saturating_sub(header.p_vaddr))
                 .context("PHDRS prefix load address overflows")?
                 .max(section.lma)
@@ -46,9 +47,8 @@ pub fn map_prefix_at(
             section.lma
         };
         let physical = proposed.max(physical_end);
-        section.offset = header
-            .p_offset
-            .checked_add(physical - header.p_paddr)
+        section.offset = file_start
+            .checked_add(physical - paddr)
             .context("PHDRS prefix file offset overflows")?;
         if section.flags & bald_elf_types::SHF_TLS == 0 || !section.is_nobits() {
             physical_end = physical
@@ -64,10 +64,13 @@ pub fn map_prefix_at(
             );
         }
     }
-    let removed = old_end
-        .checked_sub(loaded_end)
+    let removed = FileOffset::new(old_end)
+        .checked_since(loaded_end)
         .context("PHDRS prefix unexpectedly grows file range")?;
-    for section in sections.iter_mut().filter(|s| s.offset >= old_end) {
+    for section in sections
+        .iter_mut()
+        .filter(|s| s.offset >= FileOffset::new(old_end))
+    {
         section.offset -= removed;
     }
     for (other, segment) in headers.iter_mut().enumerate() {
@@ -75,8 +78,8 @@ pub fn map_prefix_at(
             segment.p_offset -= removed;
         }
     }
-    headers[index].p_filesz = loaded_end - header.p_offset;
-    headers[index].p_memsz = physical_end - header.p_paddr;
+    headers[index].p_filesz = (loaded_end - header.p_offset).get();
+    headers[index].p_memsz = (physical_end - header.p_paddr).get();
     *file_end = file_end
         .checked_sub(removed)
         .context("PHDRS prefix output size underflows")?;

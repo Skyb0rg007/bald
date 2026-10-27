@@ -2,6 +2,7 @@
 //! workers write through shared, unchecked ranges.
 
 use anyhow::{Context, Result};
+use bald_address_domains::FileOffset;
 use bald_error::InternalErrorExt as _;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
@@ -137,13 +138,15 @@ pub fn validate_reused_gaps(
                 .context("copy-job offset exceeds 64-bit output offsets")?;
             let job_end = u64::try_from(job.output.end())
                 .context("copy-job end exceeds 64-bit output offsets")?;
-            let leading = job_start
-                .checked_sub(previous_end)
+            let leading = FileOffset::new(job_start)
+                .checked_since(previous_end)
                 .internal_context("internal error: reused copy-job ranges overlap")?;
             let expected_trailing = if offset + 1 == range.len() {
-                section_end.checked_sub(job_end).internal_context(
-                    "internal error: reused copy job exceeds its output section",
-                )?
+                section_end
+                    .checked_since(FileOffset::new(job_end))
+                    .internal_context(
+                        "internal error: reused copy job exceeds its output section",
+                    )?
             } else {
                 0
             };
@@ -153,7 +156,7 @@ pub fn validate_reused_gaps(
                     "internal error: reused copy-job gap metadata is inconsistent",
                 ));
             }
-            previous_end = job_end;
+            previous_end = FileOffset::new(job_end);
         }
     }
     Ok(())

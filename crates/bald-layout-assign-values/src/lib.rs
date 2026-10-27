@@ -345,7 +345,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .get(name)
             .map(|section| {
                 let section = &self.layout.sections.outsecs[section.index()];
-                (section.lma, section.lma + section.size)
+                (section.lma.get(), (section.lma + section.size).get())
             })
             .unwrap_or((0, 0))
     }

@@ -90,7 +90,7 @@ pub fn write_iplt(
     let word_size = layout.arch.word_size();
     let stride = layout.arch.reloc_entry_size();
     let igot = &layout.outsecs[ifunc_sections.igot.index()];
-    let mut offset = (rela_plt.offset + dynamic.plt_symbol_count as u64 * stride) as usize;
+    let mut offset = (rela_plt.offset + dynamic.plt_symbol_count as u64 * stride).get() as usize;
     for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
         let relocation = Rela {
             r_offset: igot.addr + index as u64 * word_size,
@@ -121,8 +121,8 @@ pub fn write_dynamic(
     let rela_dyn = &layout.outsecs[rela_dyn_sec.index()];
     // DT_RELACOUNT reserves the relative prefix despite interleaved discovery.
     let stride = layout.arch.reloc_entry_size() as usize;
-    let mut relative_offset = rela_dyn.offset as usize;
-    let mut symbolic_offset = rela_dyn.offset as usize + dynamic.relacount as usize * stride;
+    let mut relative_offset = rela_dyn.offset.get() as usize;
+    let mut symbolic_offset = rela_dyn.offset.get() as usize + dynamic.relacount as usize * stride;
     write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     write_tls(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     let (symbolic, irelative, tp_words) = if layout.pie {
@@ -149,7 +149,7 @@ pub fn write_dynamic(
         let symbolic = collect_non_pie_symbolic(files, resolution, layout, dynamic)?;
         (symbolic, Vec::new(), Vec::new())
     };
-    let prefix = (rela_dyn.offset, dynamic.relacount, stride);
+    let prefix = (rela_dyn.offset.get(), dynamic.relacount, stride);
     bald_output_record_copy::coverage::check_end(prefix, relative_offset)?;
     for (address, global_index, kind, addend) in symbolic {
         let global = GlobalId::from_u32(global_index);
@@ -866,7 +866,7 @@ pub fn write_relr(
     }
     // Layout only grows it: pad, as lld does, with words relocating nothing.
     let filler = std::iter::repeat_n(&1, ((have - need) / size) as usize);
-    let (size, mut offset) = (size as usize, section.offset as usize);
+    let (size, mut offset) = (size as usize, section.offset.get() as usize);
     for &word in words.iter().chain(filler) {
         out[offset..offset + size].copy_from_slice(&word.to_le_bytes()[..size]);
         offset += size;

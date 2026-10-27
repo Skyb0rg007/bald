@@ -1,6 +1,8 @@
 //! Plan the output relocation sections requested by `--emit-relocs`.
 
 use anyhow::Result;
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf_types::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
@@ -112,8 +114,8 @@ pub fn plan_sections(
                 size: count as u64 * entsize,
                 entsize,
                 addr: 0,
-                lma: 0,
-                offset: 0,
+                lma: Lma::new(0),
+                offset: FileOffset::new(0),
                 rank: 0,
                 inputs: bald_output_section_bits::HostedInputs::NONE,
                 script_command: None,

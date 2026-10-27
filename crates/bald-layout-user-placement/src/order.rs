@@ -7,6 +7,8 @@
 //! and `create_phdr` step for step, so the same order gives the same image.
 
 use anyhow::Result;
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -274,8 +276,8 @@ fn place(
         if let Some(id) = item.section {
             let s = &mut outsecs[id.index()];
             s.addr = item.addr;
-            s.lma = item.addr;
-            s.offset = item.offset;
+            s.lma = Lma::at_vma(item.addr);
+            s.offset = FileOffset::new(item.offset);
         }
     }
     let mut segments = load_segments(&items, page, positions);

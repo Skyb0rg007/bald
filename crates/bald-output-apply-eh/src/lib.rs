@@ -653,7 +653,10 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             if recording {
                 written.slots.push((
                     frag.section.file().index(),
-                    FdeOutputSlot::new(frag.in_off, osec.offset + layout.eh.base + frag.out_off),
+                    FdeOutputSlot::new(
+                        frag.in_off,
+                        (osec.offset + layout.eh.base + frag.out_off).get(),
+                    ),
                 ));
             }
         }

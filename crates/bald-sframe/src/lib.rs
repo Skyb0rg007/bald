@@ -408,7 +408,7 @@ pub fn write(
     }
     let be = plan.big_endian;
     let u32_bytes = |v: u32| if be { v.to_be_bytes() } else { v.to_le_bytes() };
-    let base = section.offset as usize;
+    let base = section.offset.get() as usize;
     let table = &mut out[base..base + plan.size() as usize];
     let synthetic_fres = plan.synthetic.iter().map(|fde| fde.fres.len() as u32 / 3);
     let num_fres =

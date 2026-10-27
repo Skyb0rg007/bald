@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
 use bald_dynamic::SharedObject;
 use bald_elf_driver_inputs::check_shlib_undefined;
@@ -348,8 +349,8 @@ fn warn_unloaded_sections(
         }
         let loaded = phdrs.iter().any(|phdr| {
             phdr.p_type == bald_elf_types::PT_LOAD
-                && phdr.p_offset <= o.offset
-                && o.offset + o.size <= phdr.p_offset + phdr.p_filesz
+                && phdr.p_offset <= o.offset.get()
+                && o.offset + o.size <= FileOffset::new(phdr.p_offset + phdr.p_filesz)
         });
         if !loaded {
             diagnostics.warn(format_args!(

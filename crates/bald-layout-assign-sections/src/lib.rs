@@ -1,5 +1,6 @@
 //! Output-section ordering, segment construction, and address placement.
 use anyhow::{Context, Result};
+use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -328,7 +329,7 @@ fn assign_addresses(
                 && relro_addr < section.addr + section.size
         })
         .map(|section| section.offset + (relro_addr - section.addr))
-        .unwrap_or(relro_addr.saturating_sub(base));
+        .unwrap_or(FileOffset::new(relro_addr.saturating_sub(base)));
     layout_non_allocated_sections(outsecs, order, &mut off);
     if script_plans
         .first()
@@ -349,7 +350,7 @@ fn assign_addresses(
         script_syms,
         script_sym_sections,
         relro_addr,
-        relro_offset,
+        relro_offset: relro_offset.get(),
         relro_size,
     })
 }
@@ -390,7 +391,7 @@ fn ordered_addresses(
     let relro_offset = outsecs
         .iter()
         .find(|s| s.flags & SHF_ALLOC != 0 && !s.is_nobits() && s.addr == relro_addr)
-        .map_or(0, |s| s.offset);
+        .map_or(0, |s| s.offset.get());
     AssignedAddresses {
         headers_addr: ordered.headers_addr,
         segments: ordered.segments,
@@ -416,11 +417,11 @@ fn layout_non_allocated_sections(
             continue;
         }
         if section.is_nobits() {
-            section.offset = *off;
+            section.offset = FileOffset::new(*off);
             continue;
         }
         *off = align_up(*off, section.align.max(1));
-        section.offset = *off;
+        section.offset = FileOffset::new(*off);
         *off += section.size;
     }
 }

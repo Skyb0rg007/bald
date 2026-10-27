@@ -349,6 +349,8 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_address_domains::FileOffset;
+    use bald_address_domains::Lma;
 
     fn section(offset: u64, size: u64) -> OutputSection {
         OutputSection {
@@ -359,8 +361,8 @@ mod tests {
             size,
             entsize: 0,
             addr: 0,
-            lma: 0,
-            offset,
+            lma: Lma::new(0),
+            offset: FileOffset::new(offset),
             rank: 0,
             inputs: bald_output_section_bits::HostedInputs::NONE,
             script_command: None,

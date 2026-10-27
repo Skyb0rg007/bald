@@ -689,7 +689,7 @@ fn scan_file_a8(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Resu
         let big = layout.big_endian;
         bald_arm_a8::scan(bytes, base, (start, end), big, |offset| {
             let site = base + offset as u64;
-            let at = || osec.offset + placement.offset + offset as u64;
+            let at = || (osec.offset + placement.offset + offset as u64).get();
             if layout.veneer_route.get_at(site, at).is_some() {
                 return;
             }

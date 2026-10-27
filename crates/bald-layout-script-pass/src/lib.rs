@@ -70,7 +70,12 @@ fn snapshots(outsecs: &[OutputSection]) -> FxHashMap<Vec<u8>, SectionSnapshot> {
     outsecs
         .iter()
         .filter(|o| o.script_name_primary)
-        .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
+        .map(|o| {
+            (
+                o.name.to_vec(),
+                SectionSnapshot::new(o.addr, o.lma.get(), o.size),
+            )
+        })
         .collect()
 }
 
@@ -327,7 +332,7 @@ pub fn assign(
             .iter()
             .map(|section| SectionAddress {
                 virtual_address: section.addr,
-                load_address: section.lma,
+                load_address: section.lma.get(),
             })
             .collect();
         let next_relro = if lld {

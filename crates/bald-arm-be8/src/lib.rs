@@ -79,7 +79,11 @@ fn code_ranges(
         };
         let base = outsecs[output.index()].offset + placement.offset;
         if value < end {
-            ranges.push(((base + value) as usize, (base + end) as usize, width));
+            ranges.push((
+                (base + value).get() as usize,
+                (base + end).get() as usize,
+                width,
+            ));
         }
     }
     ranges

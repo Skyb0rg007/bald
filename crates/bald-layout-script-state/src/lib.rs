@@ -456,7 +456,7 @@ impl BaseEnv for LayoutEnv<'_> {
                 if self.relocatable && self.sc.default_precedes && o.script_index().is_none() {
                     0
                 } else {
-                    o.lma
+                    o.lma.get()
                 }
             })
             .or_else(|| self.empty.load_addresses.get(name).copied())

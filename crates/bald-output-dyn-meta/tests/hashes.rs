@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_abi::Sym;
 use bald_elf_hash::{GNU_HASH_SHIFT2, GnuHashShape};
 use bald_elf_types::Arch;
@@ -21,8 +23,8 @@ fn section(size: usize) -> OutputSection {
         size: size as u64,
         entsize: 0,
         addr: 0,
-        lma: 0,
-        offset: 13,
+        lma: Lma::new(0),
+        offset: FileOffset::new(13),
         rank: 0,
         inputs: bald_output_section_bits::HostedInputs::NONE,
         script_command: None,

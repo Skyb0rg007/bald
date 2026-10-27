@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_flags::{apply, validate_type};
@@ -22,8 +24,8 @@ fn output(inputs: u8, sh_type: u32) -> OutputSection {
         size: 1,
         entsize: 0,
         addr: 0,
-        lma: 0,
-        offset: 0,
+        lma: Lma::new(0),
+        offset: FileOffset::new(0),
         rank: 0,
         inputs: hosted,
         script_name_primary: true,

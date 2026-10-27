@@ -187,7 +187,12 @@ pub fn assign_reusing(
         let next: FxHashMap<Vec<u8>, SectionSnapshot> = outsecs
             .iter()
             .filter(|o| o.script_name_primary)
-            .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
+            .map(|o| {
+                (
+                    o.name.to_vec(),
+                    SectionSnapshot::new(o.addr, o.lma.get(), o.size),
+                )
+            })
             .collect();
         let settled = common_settled
             && next == snapshot

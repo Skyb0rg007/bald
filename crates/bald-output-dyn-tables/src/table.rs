@@ -366,7 +366,7 @@ pub fn write(
     } else {
         bytemuck::cast_slice(&entries)
     };
-    let start = dynamic_section.offset as usize;
+    let start = dynamic_section.offset.get() as usize;
     out[start..start + bytes.len()].copy_from_slice(bytes);
     Ok(())
 }

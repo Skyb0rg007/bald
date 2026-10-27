@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
 use bald_script_sections::Command;
@@ -24,7 +26,7 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
             let command = sections.commands().iter().position(|command| matches!(command, Command::Output(section) if section.name == name)).unwrap();
             OutputSection { name: name.to_vec().into_boxed_slice(), flags: 2, sh_type: 1,
                 script_command: NonZeroU32::new(command as u32 + 1), align: 1, size,
-                entsize: 0, addr: 0, lma: 0, offset: 0, rank: 0, inputs: bald_output_section_bits::HostedInputs::ORDINARY,
+                entsize: 0, addr: 0, lma: Lma::new(0), offset: FileOffset::new(0), rank: 0, inputs: bald_output_section_bits::HostedInputs::ORDINARY,
                 script_name_primary: true, backend_metadata: bald_output_section_bits::BackendMetadata::NONE, script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE }
         }).collect();
         bald_layout_script_walk::one_pass(
@@ -64,15 +66,15 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
         .unwrap();
         assert_eq!(
             outputs[0].lma,
-            if relocatable && lld {
+            Lma::new(if relocatable && lld {
                 0x500000
             } else {
                 0x800000
-            }
+            })
         );
         assert_eq!(
             outputs[1].lma,
-            if relocatable { 0x500000 } else { 0x800003 },
+            Lma::new(if relocatable { 0x500000 } else { 0x800003 }),
             "lld={lld}, relocatable={relocatable}, headerless={headerless}"
         );
     }

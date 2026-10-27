@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_output::write_relocatable_bytes;
 use bald_layout_script_state::ScriptSymbols;
@@ -59,8 +61,8 @@ fn partial_data_projects_typed_symbols_after_raw_memory_fields_are_evaluated() {
         size: 56,
         entsize: 0,
         addr: 0x401000,
-        lma: 0x700000,
-        offset: 0,
+        lma: Lma::new(0x700000),
+        offset: FileOffset::new(0),
         rank: 0,
         inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_name_primary: true,
