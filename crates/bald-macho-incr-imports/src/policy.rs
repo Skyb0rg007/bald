@@ -16,7 +16,7 @@ pub fn rewrite(
     state: &StateView<'_>,
     mini: &Mini,
     deltas: &FxHashMap<usize, (i64, i64)>,
-    overlay: &mut Overlay<'_>,
+    overlay: &mut Overlay<'_, '_>,
     added_optional: &[u32],
 ) -> Result<Vec<u32>, String> {
     let mut optional: FxHashMap<i64, (bool, bool)> = state

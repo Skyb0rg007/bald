@@ -20,7 +20,7 @@ const NEXT_SHIFT: u32 = 51;
 pub fn rechain(
     blob: &mut Vec<u8>,
     image: &OutputImage,
-    overlay: &mut Overlay<'_>,
+    overlay: &mut Overlay<'_, '_>,
     freed: &[(u64, u64)],
     fixups: &[(u64, Fixup)],
     strengths: &FxHashMap<String, bool>,

@@ -1,8 +1,8 @@
 //! The existing output: where its UUID, symbol table and signature are,
 //! and the pages a patch changes, re-signed as a full link signs them.
 
+use bald_macho_incr_image::overlay::Overlay;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::unix::fs::FileExt as _;
 
@@ -16,7 +16,6 @@ pub(crate) struct Signed<'input> {
     pub zeros: Vec<(u64, u64)>,
     pub prewritten: Option<(usize, usize)>,
 }
-type Page<'input> = (Option<Vec<u8>>, Cow<'input, [u8]>);
 
 pub(crate) struct OutputImage {
     /// File offset of the 16 `LC_UUID` bytes.
@@ -107,123 +106,41 @@ impl OutputImage {
 
 /// The signed pages a patch touches, as they were and as they become.
 pub(crate) struct Pages<'a, 'input> {
-    file: &'a File,
-    limit: usize,
-    mapped: Option<memmap2::Mmap>,
+    overlay: Overlay<'a, 'input>,
     borrow_inputs: bool,
-    pages: BTreeMap<usize, Page<'input>>,
 }
 
 impl<'a, 'input> Pages<'a, 'input> {
     pub(crate) fn new(file: &'a File, image: &OutputImage, borrow_inputs: bool) -> Self {
+        // SAFETY: a read-only view of the validated source inode, held
+        // until publication, as for the linker's mapped inputs.
+        let mapped = (image.code_limit >= 1 << 20)
+            .then(|| unsafe { memmap2::Mmap::map(file) }.ok())
+            .flatten();
         Self {
-            file,
-            limit: image.code_limit,
+            overlay: Overlay::with_map(file, image.code_limit as u64, mapped, true),
             borrow_inputs,
-            // SAFETY: a read-only view of the validated source inode, held
-            // until publication, as for the linker's mapped inputs.
-            mapped: (image.code_limit >= 1 << 20)
-                .then(|| unsafe { memmap2::Mmap::map(file) }.ok())
-                .flatten(),
-            pages: BTreeMap::new(),
         }
-    }
-
-    fn page(&mut self, index: usize) -> Option<&mut Vec<u8>> {
-        if !self.pages.contains_key(&index) {
-            let start = index * PAGE;
-            let end = (start + PAGE).min(self.limit);
-            let mut bytes = vec![0; end.checked_sub(start).filter(|&len| len > 0)?];
-            if let Some(mapped) = &self.mapped {
-                bytes.copy_from_slice(mapped.get(start..end)?);
-            } else {
-                self.file.read_exact_at(&mut bytes, start as u64).ok()?;
-            }
-            let before = self.mapped.is_none().then(|| bytes.clone());
-            self.pages.insert(index, (before, Cow::Owned(bytes)));
-        }
-        self.pages
-            .get_mut(&index)
-            .map(|(_, current)| current.to_mut())
-    }
-
-    fn unchanged(&self, index: usize, page: &Page<'_>) -> bool {
-        let (before, after) = page;
-        // A borrowed whole page was already compared and found different
-        // when inserted. Any later overlay mutation converts it to Owned.
-        // Input identities are checked again before borrowed publication.
-        if matches!(after, Cow::Borrowed(_)) {
-            return false;
-        }
-        before.as_deref().or_else(|| {
-            self.mapped
-                .as_ref()?
-                .get(index * PAGE..index * PAGE + after.len())
-        }) == Some(after.as_ref())
     }
 
     /// Put `bytes` at file offset `at`, which must lie in the signed prefix.
     pub(crate) fn write(&mut self, at: usize, bytes: &[u8]) -> Option<()> {
-        self.write_inner(at, bytes, None)
+        self.overlay.write(at as u64, bytes)
     }
 
     /// Whole plain pages can borrow the inspected input until publication.
     /// Partial writes and any later mutation use an owned overlay instead.
     pub(crate) fn write_input(&mut self, at: usize, bytes: &'input [u8]) -> Option<()> {
-        self.write_inner(at, bytes, self.borrow_inputs.then_some(bytes))
-    }
-
-    fn write_inner(&mut self, at: usize, bytes: &[u8], input: Option<&'input [u8]>) -> Option<()> {
-        if at.checked_add(bytes.len())? > self.limit {
-            return None;
+        if self.borrow_inputs {
+            self.overlay.write_borrowed(at as u64, bytes)
+        } else {
+            self.overlay.write(at as u64, bytes)
         }
-        let mut done = 0;
-        while done < bytes.len() {
-            let offset = at + done;
-            let within = offset % PAGE;
-            let count = (PAGE - within)
-                .min(self.limit - offset)
-                .min(bytes.len() - done);
-            // Do not allocate an overlay for unchanged pages of a large
-            // section. Existing overlays still receive writes in order.
-            if !self.pages.contains_key(&(offset / PAGE))
-                && self.mapped.as_ref().is_some_and(|mapped| {
-                    mapped.get(offset..offset + count) == Some(&bytes[done..done + count])
-                })
-            {
-                done += count;
-                continue;
-            }
-            if within == 0
-                && count == PAGE
-                && self.mapped.is_some()
-                && !self.pages.contains_key(&(offset / PAGE))
-            {
-                let after = input.map_or_else(
-                    || Cow::Owned(bytes[done..done + count].to_vec()),
-                    |input| Cow::Borrowed(&input[done..done + count]),
-                );
-                self.pages.insert(offset / PAGE, (None, after));
-            } else {
-                let page = self.page(offset / PAGE)?;
-                page[within..within + count].copy_from_slice(&bytes[done..done + count]);
-            }
-            done += count;
-        }
-        Some(())
     }
 
     /// Read `len` bytes at `at` as the patch leaves them.
     pub(crate) fn read(&mut self, at: usize, len: usize) -> Option<Vec<u8>> {
-        let mut out = Vec::with_capacity(len);
-        while out.len() < len {
-            let offset = at + out.len();
-            let within = offset % PAGE;
-            let page = self.page(offset / PAGE)?;
-            let count = (page.len() - within).min(len - out.len());
-            out.extend_from_slice(&page[within..within + count]);
-        }
-        Some(out)
+        self.overlay.read(at as u64, len)
     }
 
     /// Derive the new UUID as a full link would, from page hashes taken
@@ -236,10 +153,11 @@ impl<'a, 'input> Pages<'a, 'input> {
     ) -> Option<Signed<'input>> {
         let uuid_pages = image.uuid_field / PAGE..=(image.uuid_field + 15) / PAGE;
         for index in uuid_pages.clone() {
-            self.page(index)?;
+            self.overlay.page_mut(index as u64)?;
         }
         let mut slots = vec![0u8; image.slots.checked_mul(32)?];
-        self.file
+        self.overlay
+            .file()
             .read_exact_at(&mut slots, image.slots_at as u64)
             .ok()?;
         let original: &[[u8; 32]] = slots.as_chunks::<32>().0;
@@ -248,17 +166,17 @@ impl<'a, 'input> Pages<'a, 'input> {
             return None;
         }
         let zero = [0u8; 16];
-        let set_uuid = |pages: &mut BTreeMap<usize, Page<'_>>, uuid: &[u8; 16]| {
+        let set_uuid = |overlay: &mut Overlay<'_, '_>, uuid: &[u8; 16]| {
             for (offset, &byte) in (image.uuid_field..).zip(uuid) {
-                if let Some((_, page)) = pages.get_mut(&(offset / PAGE)) {
-                    page.to_mut()[offset % PAGE] = byte;
+                if let Some(page) = overlay.loaded_mut((offset / PAGE) as u64) {
+                    page[offset % PAGE] = byte;
                 }
             }
         };
-        set_uuid(&mut self.pages, &zero);
-        let changed: Vec<(usize, &[u8])> = (self.pages.iter())
-            .filter(|(index, page)| !self.unchanged(**index, page) || uuid_pages.contains(index))
-            .map(|(&index, (_, bytes))| (index, bytes.as_ref()))
+        set_uuid(&mut self.overlay, &zero);
+        let changed: Vec<(usize, &[u8])> = (self.overlay.loaded())
+            .filter(|&(index, _, changed)| changed || uuid_pages.contains(&(index as usize)))
+            .map(|(index, bytes, _)| (index as usize, bytes))
             .collect();
         let hash_pages = || {
             use rayon::prelude::*;
@@ -297,7 +215,7 @@ impl<'a, 'input> Pages<'a, 'input> {
                             .filter(|(i, _)| !uuid_pages.contains(i))
                             .map(|&(i, b)| (i * PAGE, b))
                             .collect();
-                        if early(self.file, &body) {
+                        if early(self.overlay.file(), &body) {
                             prewritten = Some((
                                 uuid_pages.start() * PAGE,
                                 ((uuid_pages.end() + 1) * PAGE).min(image.code_limit),
@@ -317,16 +235,16 @@ impl<'a, 'input> Pages<'a, 'input> {
             hashes[index] = hash;
         }
         let uuid = bald_macho_finish_emit::uuid_from_page_hashes(&hashes);
-        set_uuid(&mut self.pages, &uuid);
+        set_uuid(&mut self.overlay, &uuid);
         let mut writes = Vec::new();
         for (index, _) in fresh {
-            let page = self.pages.remove(&index)?;
+            let (page, changed) = self.overlay.take(index as u64)?;
             // Only the UUID pages changed since the hashes above were taken.
             if uuid_pages.contains(&index) {
-                hashes[index] = bald_sha256::sha256(&page.1);
+                hashes[index] = bald_sha256::sha256(&page);
             }
-            if !self.unchanged(index, &page) {
-                writes.push((index * PAGE, page.1));
+            if changed {
+                writes.push((index * PAGE, page));
             }
         }
         // Adjacent slots share one allocation and write. A dense edit can

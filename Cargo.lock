@@ -6681,6 +6681,7 @@ dependencies = [
  "bald-input-load",
  "bald-macho-debug",
  "bald-macho-finish-emit",
+ "bald-macho-incr-image",
  "bald-macho-input",
  "bald-macho-patch-snapshot",
  "bald-macho-sign",

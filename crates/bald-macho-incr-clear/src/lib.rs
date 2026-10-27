@@ -13,7 +13,7 @@ use rustc_hash::FxHashSet;
 
 pub fn fill(
     image: &OutputImage,
-    overlay: &mut Overlay<'_>,
+    overlay: &mut Overlay<'_, '_>,
     state: &StateView<'_>,
     mini: &Mini,
     writes: &[(u64, u64)],
