@@ -297,7 +297,7 @@ fn render_trace<'a>(
     for (i, &is_live) in live.iter().take(units).enumerate() {
         // Provenance, not display punctuation, says which names are members.
         let source = name_of(input::FileId::from_usize_unchecked(i));
-        match source.origin.file_names(source.name) {
+        match source.encoded_parts() {
             (archive, Some(_)) => {
                 let (bytes, member) = source.native_parts();
                 if !lld && archive_open != Some(archive) {
@@ -335,7 +335,7 @@ fn archive_extraction_counts<'a>(
     let mut counts: rustc_hash::FxHashMap<&str, (usize, usize)> = Default::default();
     for (i, &is_live) in live.iter().take(units).enumerate() {
         let source = name_of(input::FileId::from_usize_unchecked(i));
-        let (archive, Some(_)) = source.origin.file_names(source.name) else {
+        let (archive, Some(_)) = source.encoded_parts() else {
             continue;
         };
         let entry = counts.entry(archive).or_insert_with(|| {
