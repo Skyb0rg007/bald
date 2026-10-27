@@ -177,7 +177,9 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         dependency_group: (input_context.begin_dependency_batch(), 0),
         after_default: false,
     };
-    let resolve = |(input, &rank): (&Input<'arg>, &u32)| -> Result<ExpansionPath<'link>> {
+    let resolve = |(input, &rank): (&Input<'arg>, &u32),
+                   libraries: &LibrarySearch<'_>|
+     -> Result<ExpansionPath<'link>> {
         // Direct files stay borrowed; resolved -l paths use link storage.
         let (p, dso_name): (FilePath<'link>, Option<&'link str>) = match &input.kind {
             InputKind::File(Cow::Borrowed(p)) => (FilePath::Text(p), None),
@@ -241,7 +243,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             {
                 return Ok(RawGroup::producer(file, input.0, *input.1));
             }
-            let input = resolve(input)?;
+            let input = resolve(input, &libraries)?;
             let context = ExpansionContext {
                 dependency_group: (context.dependency_group.0, index),
                 ..context
@@ -253,6 +255,25 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             expand_path(input, &context, 0, &mut { input.rank })
         })
         .collect();
+    // A positional script's SEARCH_DIR applies to each later -l, after the
+    // other directories, as in GNU ld and ld.lld, which read it in turn.
+    let script_dirs = input_context.script_search_dirs();
+    for (index, group) in groups.iter_mut().enumerate() {
+        let limit = script_dirs.partition_point(|&(position, _)| position < index);
+        if group.is_ok() || limit == 0 || !matches!(inputs[index].kind, InputKind::Lib(_)) {
+            continue;
+        }
+        let later = script_dirs[..limit].iter().map(|(_, dir)| dir.clone());
+        let dirs: Vec<_> = libraries.dirs().iter().cloned().chain(later).collect();
+        let search = LibrarySearch::new(&dirs).with_target(libraries.target());
+        if let Ok(input) = resolve((&inputs[index], &ranks[index]), &search) {
+            let context = ExpansionContext {
+                dependency_group: (context.dependency_group.0, index),
+                ..context
+            };
+            *group = expand_path(input, &context, 0, &mut { input.rank });
+        }
+    }
     let mut literal_bindings = None;
     if let Some(mut registry) = Registry::new(&mut groups, inputs) {
         let (positions, script_dirs): (Vec<_>, Vec<_>) =
