@@ -3724,6 +3724,7 @@ dependencies = [
  "bald-layout-control",
  "bald-layout-dyn",
  "bald-layout-emit-relocs",
+ "bald-layout-gnu-notes",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-imports",
@@ -4594,6 +4595,14 @@ dependencies = [
  "bald-resolve-types",
  "bald-veneer-calls",
  "bald-veneer-routes",
+]
+
+[[package]]
+name = "bald-layout-gnu-notes"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-merge-types",
 ]
 
 [[package]]

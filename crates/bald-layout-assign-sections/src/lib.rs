@@ -107,6 +107,9 @@ fn order_sections(
         // INSERT moves script sections after ordinary ranking.
         script => {
             order.sort_by_key(|id| builtin_order_key(&outsecs[*id], opts.lld));
+            if !opts.lld {
+                bald_layout_gnu_notes::place(outsecs, &mut order, opts.shared);
+            }
             if let Some(sc) = script {
                 insert_order(sc, opts.arch, outsecs, &mut order)?;
             }
