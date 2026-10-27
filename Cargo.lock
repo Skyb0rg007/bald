@@ -333,6 +333,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-macho",
  "bald-args-parse-macho",
+ "bald-args-pe-values",
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
@@ -352,6 +353,7 @@ dependencies = [
  "bald-args-package-metadata",
  "bald-args-pe",
  "bald-args-pe-gnu",
+ "bald-args-pe-values",
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
@@ -370,6 +372,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-macho",
  "bald-args-pe",
+ "bald-args-pe-values",
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
@@ -461,6 +464,7 @@ name = "bald-args-pe-values"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-pe",
  "bald-args-spelling",
 ]
@@ -578,6 +582,8 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-elf-formats",
+ "bald-args-pe-values",
+ "bald-args-spelling",
  "bald-args-state",
  "bald-elf-types",
  "bald-input-script",
@@ -4623,6 +4629,7 @@ dependencies = [
  "bald-layout-script-orphans",
  "bald-layout-script-state",
  "bald-layout-script-types",
+ "bald-script-decls",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",

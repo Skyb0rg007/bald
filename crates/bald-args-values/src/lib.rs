@@ -663,85 +663,6 @@ pub fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {
     }
 }
 
-pub fn parse_pe_size_pair(text: &str, option: &str) -> Result<(u64, Option<u64>)> {
-    let mut fields = text.split(',');
-    let reserve_text = fields.next().unwrap_or_default();
-    if reserve_text.is_empty() {
-        bail!("{option}: missing reserve size");
-    }
-    let reserve = parse_address(reserve_text)
-        .map_err(|_| anyhow::anyhow!("{option}: invalid reserve size `{reserve_text}`"))?;
-    let commit = match fields.next() {
-        Some("") => bail!("{option}: missing commit size after comma"),
-        Some(value) => Some(
-            parse_address(value)
-                .map_err(|_| anyhow::anyhow!("{option}: invalid commit size `{value}`"))?,
-        ),
-        None => None,
-    };
-    if fields.next().is_some() {
-        bail!("{option}: expected reserve[,commit]");
-    }
-    Ok((reserve, commit))
-}
-
-pub fn parse_pe_u16(text: &str, option: &str) -> Result<u16> {
-    let value = parse_address(text)
-        .map_err(|_| anyhow::anyhow!("{option}: invalid version component `{text}`"))?;
-    u16::try_from(value).map_err(|_| anyhow::anyhow!("{option}: value {value} exceeds 65535"))
-}
-
-pub fn parse_pe_alignment(text: &str, option: &str) -> Result<u32> {
-    let value =
-        parse_address(text).map_err(|_| anyhow::anyhow!("{option}: invalid alignment `{text}`"))?;
-    let value = u32::try_from(value)
-        .map_err(|_| anyhow::anyhow!("{option}: alignment {value} exceeds 32 bits"))?;
-    if value == 0 || !value.is_power_of_two() {
-        bail!("{option}: alignment must be a nonzero power of two");
-    }
-    Ok(value)
-}
-
-/// GNU ld's `--subsystem <name|number>[:major[.minor]]`: the subsystem as a
-/// name `subsystem_id` knows (a number in decimal), the version parts given,
-/// and whether ld would warn "bad version number". Names are ld's
-/// (`native`, `windows`, `console`, `posix`, `wince`, `xbox`); a number
-/// below 65536 selects that subsystem; anything else is ld's "invalid
-/// subsystem type". Numbers are read as ld reads them, with C's `strtoul`
-/// (base 0): `windows:` is major version 0, a minor follows only a `.`, and
-/// whatever is left over is the warning.
-pub fn parse_pe_subsystem(text: &str) -> Result<(String, Option<u16>, Option<u16>, bool)> {
-    let (name, version) = match text.split_once(':') {
-        Some((name, version)) => (name, Some(version)),
-        None => (text, None),
-    };
-    let canonical = match name {
-        "wince" => "windowsce".to_string(),
-        "native" | "windows" | "console" | "posix" | "xbox" => name.to_string(),
-        _ => match strtoul(name) {
-            (Some(number), "") if number < 0x1_0000 => number.to_string(),
-            _ => bail!("invalid subsystem type {text}"),
-        },
-    };
-    let Some(version) = version else {
-        return Ok((canonical, None, None, false));
-    };
-    // ld stores each part in a 16-bit field.
-    let part = |text| {
-        let (value, rest) = strtoul(text);
-        (value.unwrap_or(0) as u16, rest)
-    };
-    let (major, rest) = part(version);
-    let (minor, rest) = match rest.strip_prefix('.') {
-        Some(after) => {
-            let (minor, rest) = part(after);
-            (Some(minor), rest)
-        }
-        None => (None, rest),
-    };
-    Ok((canonical, Some(major), minor, !rest.is_empty()))
-}
-
 /// A number as GNU ld and lld read `-z` values, the PE sizes and lld's
 /// `--image-base`: C's `strtoul` in base 0 (`0x` hex, a leading `0` octal,
 /// else decimal), with nothing before the digits and nothing after them.
@@ -749,42 +670,10 @@ pub fn parse_c_u64(text: &str) -> Option<u64> {
     if !text.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
-    match strtoul(text) {
+    match bald_args_spelling::numbers::strtoul(text) {
         (Some(value), "") => Some(value),
         _ => None,
     }
-}
-
-/// C's `strtoul(text, &end, 0)`: leading space, a sign, then `0x` hex, `0`
-/// octal or decimal digits, saturating; a negative value wraps. `None` and
-/// all of `text` back when there are no digits, else the value and the rest.
-fn strtoul(text: &str) -> (Option<u64>, &str) {
-    let body = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
-    let (negative, body) = match body.as_bytes().first() {
-        Some(b'-') => (true, &body[1..]),
-        Some(b'+') => (false, &body[1..]),
-        _ => (false, body),
-    };
-    let hex = (body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")))
-        .filter(|digits| digits.starts_with(|c: char| c.is_ascii_hexdigit()));
-    let (radix, digits) = match hex {
-        Some(digits) => (16, digits),
-        None if body.starts_with('0') => (8, body),
-        None => (10, body),
-    };
-    let len = digits
-        .find(|c: char| !c.is_digit(radix))
-        .unwrap_or(digits.len());
-    if len == 0 {
-        return (None, text);
-    }
-    let value = u64::from_str_radix(&digits[..len], radix).unwrap_or(u64::MAX);
-    let value = if negative {
-        value.wrapping_neg()
-    } else {
-        value
-    };
-    (Some(value), &digits[len..])
 }
 
 /// An absolute value, alias or deferred linker-script expression.

@@ -4,7 +4,6 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_state::ZOptions;
 use bald_args_values::{
     expand_sysroot_path, handle_z, parse_address, parse_c_u64, parse_macho_platform,
-    parse_pe_alignment, parse_pe_size_pair,
 };
 
 fn z(options: &[&str]) -> ZOptions {
@@ -53,7 +52,7 @@ fn addresses_are_read_in_base_zero() {
     assert!(parse_address("09").is_err());
     assert!(parse_address("-1").is_err());
     assert_eq!(
-        parse_pe_alignment("01000", "--file-alignment").unwrap(),
+        bald_args_pe_values::mingw::alignment("01000", "--file-alignment", false).unwrap(),
         512
     );
     assert_eq!(parse_c_u64("0X1f"), Some(0x1f));
@@ -62,11 +61,11 @@ fn addresses_are_read_in_base_zero() {
 #[test]
 fn pe_commit_may_exceed_reserve() {
     assert_eq!(
-        parse_pe_size_pair("0x800,0x2000", "--stack").unwrap(),
+        bald_args_pe_values::mingw::size_pair("0x800,0x2000", "--stack", false).unwrap(),
         (0x800, Some(0x2000))
     );
     assert_eq!(
-        parse_pe_size_pair("04000,010", "--heap").unwrap(),
+        bald_args_pe_values::mingw::size_pair("04000,010", "--heap", false).unwrap(),
         (0x800, Some(8))
     );
 }

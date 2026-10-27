@@ -191,7 +191,7 @@ pub fn finish<'link>(
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
     // line's commit, and VERSION 0.5 changes only the minor component.
-    let mut header = bald_pe_gnu_defaults::header(pe_args, machine, &objects, strip_all);
+    let mut header = bald_pe_gnu_defaults::header(pe_args, machine, &objects, strip_all, ld_lld);
     // `.drectve` /SUBSYSTEM and /STACK replace the command line's; a
     // subsystem version sets the OS version too.
     if let Some(version) = settings.subsystem_version {
@@ -339,7 +339,7 @@ pub fn finish<'link>(
         // A 32-bit image has no 64-bit address space to randomize in.
         high_entropy_va: pe_args.high_entropy_va && !i386,
         file_characteristics: lld_options::file_characteristics(pe_args) | header.characteristics,
-        dll_characteristics: lld_options::dll_characteristics(pe_args, dll),
+        dll_characteristics: lld_options::dll_characteristics(pe_args, dll, ld_lld),
         checksum: release,
         repro: pe_args.repro,
         function_pad_min,
@@ -352,17 +352,19 @@ pub fn finish<'link>(
         order: pe_args.order.clone(),
         separate_debug_directory: pe_args.no_dbg_dir_merge,
         // GNU ld's `--build-id` writes the record lld-link's /BUILD-ID does.
-        build_id: pe_args.build_id || (!pe_args.lld_link && gnu_build_id.is_some()),
-        build_id_guid: gnu_build_id.flatten().filter(|_| !pe_args.lld_link),
-        gnu_debug_directory: !pe_args.lld_link,
-        debug_record: pe_args.lld_link && pe_args.debug_directory,
+        build_id: pe_args.build_id || (!pe_args.lld_link && !ld_lld && gnu_build_id.is_some()),
+        build_id_guid: gnu_build_id
+            .flatten()
+            .filter(|_| !pe_args.lld_link && !ld_lld),
+        gnu_debug_directory: !pe_args.lld_link && !ld_lld,
+        debug_record: ld_lld || (pe_args.lld_link && pe_args.debug_directory),
         require_entry: pe_args.lld_link && !pe_args.no_entry,
         call_graph_profile_sort: pe_args.call_graph_profile_sort,
         call_graph_order: pe_args.call_graph_order.clone(),
         guard_cf: pe_args.guard_cf,
         // lld-link's: on for x86 unless MinGW (GNU ld writes no table).
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(!pe_args.lld_mingw),
-        gnu_symbols: !pe_args.lld_link,
+        gnu_symbols: !pe_args.lld_link && !ld_lld,
         gnu_ld: !pe_args.lld_link && !ld_lld,
         // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF or SYMTAB.
         coff_symbols: if pe_args.lld_link {

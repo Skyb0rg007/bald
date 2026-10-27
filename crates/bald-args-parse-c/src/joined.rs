@@ -164,8 +164,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-soname=") => {
             state.common.soname = Some(s["-soname=".len()..].to_string())
         }
-        // -Ttext-segment=<addr> / -Ttext-segment <addr>: set the load
-        // address of the first (text) segment for a non-PIE image.
+        // GNU's text-segment address is unsupported by LLD.
+        s if state.common.lld && (s == "-Ttext-segment" || s.starts_with("-Ttext-segment=")) => {
+            bail!(
+                "-Ttext-segment is not supported. Use --image-base if you intend to set the base address"
+            );
+        }
         "-Ttext-segment" => {
             state.common.image_base = Some(
                 parse_section_address(next("-Ttext-segment")?, state.common.lld)
@@ -181,12 +185,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // GNU ld's addresses for the read-only data segment and the x86-64
         // large-data segment. Matched before `-T<script>`, which would
         // otherwise read them as a script named `rodata-segment=...`.
-        "-Trodata-segment" | "-Tldata-segment" => {
+        "-Trodata-segment" | "-Tldata-segment" if !state.common.lld => {
             let addr = parse_section_address(next(arg)?, state.common.lld)
                 .map_err(|_| anyhow::anyhow!("invalid address for {arg}"))?;
             segment_address(state.elf_layout, arg, addr);
         }
-        s if s.starts_with("-Trodata-segment=") || s.starts_with("-Tldata-segment=") => {
+        s if !state.common.lld
+            && (s.starts_with("-Trodata-segment=") || s.starts_with("-Tldata-segment=")) =>
+        {
             let (name, value) = s.split_once('=').unwrap();
             let addr = parse_section_address(value, state.common.lld)
                 .map_err(|_| anyhow::anyhow!("invalid address for {name}"))?;

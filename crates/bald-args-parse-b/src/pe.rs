@@ -1,4 +1,5 @@
-use super::{PathBuf, PeArgs, Result, bail, parse_pe_alignment, parse_pe_size_pair, parse_pe_u16};
+use super::{PathBuf, PeArgs, Result, bail};
+use bald_args_pe_values::mingw::{alignment, size_pair};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
@@ -52,96 +53,67 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         "--lto-library" => pe.lto_library = Some(PathBuf::from(next(arg)?)),
         s if s.starts_with("--lto-library=") => pe.lto_library = Some(PathBuf::from(&s[14..])),
         "--stack" => {
-            let (reserve, commit) = parse_pe_size_pair(next(arg)?, "--stack")?;
+            let (reserve, commit) = size_pair(next(arg)?, "--stack", lld)?;
             pe.stack_reserve = reserve;
-            if let Some(commit) = commit {
-                pe.stack_commit = commit;
+            if lld || commit.is_some() {
+                pe.stack_commit = commit.unwrap_or(0x1000);
             }
         }
         s if s.starts_with("--stack=") => {
-            let (reserve, commit) = parse_pe_size_pair(&s["--stack=".len()..], "--stack")?;
+            let (reserve, commit) = size_pair(&s["--stack=".len()..], "--stack", lld)?;
             pe.stack_reserve = reserve;
-            if let Some(commit) = commit {
-                pe.stack_commit = commit;
+            if lld || commit.is_some() {
+                pe.stack_commit = commit.unwrap_or(0x1000);
             }
         }
         "--heap" => {
-            let (reserve, commit) = parse_pe_size_pair(next(arg)?, "--heap")?;
+            let (reserve, commit) = size_pair(next(arg)?, "--heap", lld)?;
             pe.heap_reserve = reserve;
-            if let Some(commit) = commit {
-                pe.heap_commit = commit;
+            if lld || commit.is_some() {
+                pe.heap_commit = commit.unwrap_or(0x1000);
             }
         }
         s if s.starts_with("--heap=") => {
-            let (reserve, commit) = parse_pe_size_pair(&s["--heap=".len()..], "--heap")?;
+            let (reserve, commit) = size_pair(&s["--heap=".len()..], "--heap", lld)?;
             pe.heap_reserve = reserve;
-            if let Some(commit) = commit {
-                pe.heap_commit = commit;
+            if lld || commit.is_some() {
+                pe.heap_commit = commit.unwrap_or(0x1000);
             }
         }
         "--file-alignment" => {
-            pe.file_alignment = parse_pe_alignment(next(arg)?, "--file-alignment")?;
+            pe.file_alignment = alignment(next(arg)?, "--file-alignment", lld)?;
         }
         s if s.starts_with("--file-alignment=") => {
             pe.file_alignment =
-                parse_pe_alignment(&s["--file-alignment=".len()..], "--file-alignment")?;
+                alignment(&s["--file-alignment=".len()..], "--file-alignment", lld)?;
         }
         "--section-alignment" => {
-            pe.section_alignment = parse_pe_alignment(next(arg)?, "--section-alignment")?;
+            pe.section_alignment = alignment(next(arg)?, "--section-alignment", lld)?;
         }
         s if s.starts_with("--section-alignment=") => {
-            pe.section_alignment =
-                parse_pe_alignment(&s["--section-alignment=".len()..], "--section-alignment")?;
-        }
-        "--major-os-version" => {
-            pe.os_version.0 = parse_pe_u16(next(arg)?, "--major-os-version")?;
-        }
-        "--minor-os-version" => {
-            pe.os_version.1 = parse_pe_u16(next(arg)?, "--minor-os-version")?;
-        }
-        "--major-image-version" => {
-            pe.image_version.0 = parse_pe_u16(next(arg)?, "--major-image-version")?;
-        }
-        "--minor-image-version" => {
-            pe.image_version.1 = parse_pe_u16(next(arg)?, "--minor-image-version")?;
-        }
-        "--major-subsystem-version" => {
-            pe.subsystem_version.0 = parse_pe_u16(next(arg)?, "--major-subsystem-version")?;
-        }
-        "--minor-subsystem-version" => {
-            pe.subsystem_version.1 = parse_pe_u16(next(arg)?, "--minor-subsystem-version")?;
-        }
-        s if s.starts_with("--major-os-version=") => {
-            pe.os_version.0 =
-                parse_pe_u16(&s["--major-os-version=".len()..], "--major-os-version")?;
-        }
-        s if s.starts_with("--minor-os-version=") => {
-            pe.os_version.1 =
-                parse_pe_u16(&s["--minor-os-version=".len()..], "--minor-os-version")?;
-        }
-        s if s.starts_with("--major-image-version=") => {
-            pe.image_version.0 = parse_pe_u16(
-                &s["--major-image-version=".len()..],
-                "--major-image-version",
+            pe.section_alignment = alignment(
+                &s["--section-alignment=".len()..],
+                "--section-alignment",
+                lld,
             )?;
         }
-        s if s.starts_with("--minor-image-version=") => {
-            pe.image_version.1 = parse_pe_u16(
-                &s["--minor-image-version=".len()..],
-                "--minor-image-version",
-            )?;
-        }
-        s if s.starts_with("--major-subsystem-version=") => {
-            pe.subsystem_version.0 = parse_pe_u16(
-                &s["--major-subsystem-version=".len()..],
-                "--major-subsystem-version",
-            )?;
-        }
-        s if s.starts_with("--minor-subsystem-version=") => {
-            pe.subsystem_version.1 = parse_pe_u16(
-                &s["--minor-subsystem-version=".len()..],
-                "--minor-subsystem-version",
-            )?;
+        s if matches!(
+            s.split('=').next(),
+            Some(
+                "--major-os-version"
+                    | "--minor-os-version"
+                    | "--major-image-version"
+                    | "--minor-image-version"
+                    | "--major-subsystem-version"
+                    | "--minor-subsystem-version"
+            )
+        ) =>
+        {
+            let (option, value) = match s.split_once('=') {
+                Some(pair) => pair,
+                None => (s, next(s)?),
+            };
+            bald_args_pe_values::mingw::set_version(pe, option, value, lld)?;
         }
         "--pdb" => pe.pdb = Some(PathBuf::from(next("--pdb")?)),
         // An empty name: the output's, with `.pdb` (resolved at the end).

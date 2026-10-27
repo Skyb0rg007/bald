@@ -10,6 +10,7 @@ use bald_args_common::{IcfArg, InputKind};
 use bald_args_elf::DebugCompress;
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
+use bald_args_pe_values::mingw::set_subsystem;
 use bald_args_script::{
     LinkerScriptState, ScriptInputMode, apply_linker_script, load_dynamic_list,
     load_version_script, read_remap_file,
@@ -19,8 +20,8 @@ use bald_args_state::{
     OptimizationState, ScriptState,
 };
 use bald_args_values::{
-    check_oformat, fnv1a, parse_hash_style, parse_pe_subsystem, parse_remap_rule,
-    parse_section_address, parse_u64, push_defsym, set_build_id,
+    check_oformat, fnv1a, parse_hash_style, parse_remap_rule, parse_section_address, parse_u64,
+    push_defsym, set_build_id,
 };
 
 /// GNU ld's PowerPC options: those that tune stub layout, name symbols, or
@@ -113,11 +114,16 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--subsystem" => {
             let value = bald_args_values::required_value(argv, arg)?;
-            set_subsystem(diagnostics, state.pe, value)?;
+            set_subsystem(diagnostics, state.pe, value, state.common.lld)?;
             return Ok(true);
         }
         s if s.starts_with("--subsystem=") => {
-            set_subsystem(diagnostics, state.pe, &s["--subsystem=".len()..])?;
+            set_subsystem(
+                diagnostics,
+                state.pe,
+                &s["--subsystem=".len()..],
+                state.common.lld,
+            )?;
             return Ok(true);
         }
         _ => {}
@@ -163,26 +169,4 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             script: &mut *state.script,
         },
     )
-}
-
-fn set_subsystem(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    pe: &mut PeArgs,
-    value: &str,
-) -> Result<()> {
-    let (name, major, minor, bad_version) = parse_pe_subsystem(value)?;
-    if bad_version {
-        diagnostics.warn(format_args!("bad version number in -subsystem option"));
-    }
-    pe.subsystem = Some(name);
-    // ld sets only the parts given: `windows:6` keeps the default minor.
-    if let Some(major) = major {
-        pe.subsystem_version.0 = major;
-        pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MAJOR;
-    }
-    if let Some(minor) = minor {
-        pe.subsystem_version.1 = minor;
-        pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MINOR;
-    }
-    Ok(())
 }

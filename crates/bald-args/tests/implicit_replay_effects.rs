@@ -126,7 +126,8 @@ fn first_format_endian_and_constraint_normalization_still_take_effect() {
     let (_, elf) = apply(&args, vec![format("OUTPUT_FORMAT(binary)", false)])
         .unwrap()
         .unwrap();
-    assert_eq!(elf.script.script_targets, ["binary"]);
+    assert!(elf.script.script_targets.is_empty());
+    assert!(elf.optimization.oformat.is_some());
 }
 
 #[test]

@@ -1,5 +1,7 @@
 //! How a long option is spelled: GNU ld and lld take one dash or two.
 
+pub mod numbers;
+
 include!(concat!(env!("OUT_DIR"), "/long_options.rs"));
 
 /// GNU and lld both accept a long option with one dash or two; bald's arms
