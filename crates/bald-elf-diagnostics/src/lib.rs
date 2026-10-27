@@ -56,8 +56,10 @@ pub struct SymbolUseOptions<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub struct ExecStackOptions {
+pub struct ExecStackOptions<'a> {
     pub requested: Option<bool>,
+    /// The input whose missing `.note.GNU-stack` made the stack executable.
+    pub missing: Option<&'a str>,
     pub explicit: bool,
     pub warn: bool,
     pub error: bool,
@@ -93,7 +95,7 @@ pub struct MapOptions<'a> {
 pub struct PostLayoutOptions<'a> {
     pub symbol_uses: SymbolUseOptions<'a>,
     pub print_memory_usage: bool,
-    pub exec_stack: ExecStackOptions,
+    pub exec_stack: ExecStackOptions<'a>,
     pub rwx_segments: RwxSegmentOptions<'a>,
     /// `--warn-textrel`: report an output that carries DT_TEXTREL.
     pub warn_textrel: bool,
@@ -256,7 +258,7 @@ fn human_size(bytes: u64) -> String {
 fn check_exec_stack(
     files: &[FileRef<'_>],
     executable: bool,
-    options: ExecStackOptions,
+    options: ExecStackOptions<'_>,
     diagnostics: &Diagnostics,
 ) -> Result<()> {
     if !executable || !options.warn || (options.requested == Some(true) && !options.explicit) {
@@ -279,6 +281,14 @@ fn check_exec_stack(
     };
     let what = if options.requested == Some(true) {
         "enabling an executable stack because of -z execstack".to_owned()
+    } else if let (true, Some(missing)) = (culprits.is_empty(), options.missing) {
+        if options.error {
+            anyhow::bail!(
+                "{missing}: is triggering the generation of an executable stack \
+                 because it does not have a .note.GNU-stack section"
+            );
+        }
+        format!("{missing}: missing .note.GNU-stack section implies executable stack")
     } else {
         format!(
             "{who}: requires executable stack (because the .note.GNU-stack section is executable)"

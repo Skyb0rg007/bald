@@ -259,8 +259,11 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     // other directories, as in GNU ld and ld.lld, which read it in turn.
     let script_dirs = input_context.script_search_dirs();
     for (index, group) in groups.iter_mut().enumerate() {
+        if group.is_ok() || !matches!(inputs[index].kind, InputKind::Lib(_)) {
+            continue;
+        }
         let limit = script_dirs.partition_point(|&(position, _)| position < index);
-        if group.is_ok() || limit == 0 || !matches!(inputs[index].kind, InputKind::Lib(_)) {
+        if limit == 0 {
             continue;
         }
         let later = script_dirs[..limit].iter().map(|(_, dir)| dir.clone());

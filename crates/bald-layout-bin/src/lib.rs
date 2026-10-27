@@ -55,6 +55,8 @@ pub struct BinFinishOptions<'a> {
     pub x86: bool,
     /// The AArch64 property space applies (`-z force-bti`, `pac-plt`, `gcs`).
     pub aarch64: bool,
+    /// `--just-symbols` files, whose program properties merge too.
+    pub just_symbols: &'a [String],
     /// SFrame FDE start relocation; None without merging (no SFrame, `-r`, script).
     pub sframe_relocation: Option<u32>,
     pub elf32: bool,
@@ -443,19 +445,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     } else {
         hosted::set_aside(&mut outsecs)
     };
-    let mut gnu_properties = bald_gnu_properties::merge(
+    let gnu_properties = bald_gnu_properties::merge(
         diagnostics,
         files,
         &property_inputs,
+        opts.just_symbols,
         opts.cet,
-        opts.x86,
-        opts.aarch64,
-        opts.lld,
+        bald_gnu_properties::Target::new(opts.x86, opts.aarch64, opts.lld),
     )?;
-    if opts.lld && opts.x86 {
-        gnu_properties
-            .retain(|property| property.kind == bald_elf_types::GNU_PROPERTY_X86_FEATURE_1_AND);
-    }
     // `.riscv.attributes` is a nested, length-delimited format. Raw
     // concatenation is invalid, and keeping the first input understates the
     // ISA required by later objects, so rebuild one file-scope superset.

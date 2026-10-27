@@ -1,4 +1,4 @@
-use bald_elf_types::{SHF_ALLOC, SHT_NOBITS, SHT_PROGBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_flags::{apply, validate_type};
 use bald_script_sections::OutputSection as Description;
@@ -74,4 +74,34 @@ fn lld_accepts_matching_types_and_nobits_conversion_but_rejects_conflicts() {
         true,
     )
     .unwrap();
+}
+
+/// GNU ld 2.44 applies `READONLY (TYPE = t)` over typed inputs once data
+/// commands give the section contents and READONLY changes the inputs' flags:
+/// `.p (READONLY (TYPE = SHT_NOTE)) : { BYTE(1); *(.p) }` over a writable
+/// PROGBITS or NOBITS `.p` is NOTE. Without data commands, or over inputs that
+/// are already read-only, the inputs' type wins.
+#[test]
+fn gnu_readonly_type_overrides_writable_inputs_only_with_data_commands() {
+    let description = Description {
+        readonly: true,
+        sh_type: Some(SHT_NOTE),
+        ..Description::default()
+    };
+    for natural in [SHT_PROGBITS, SHT_NOBITS] {
+        for (flags, writes_bytes, expected) in [
+            (SHF_ALLOC | SHF_WRITE, true, SHT_NOTE),
+            (SHF_ALLOC | SHF_WRITE, false, natural),
+            (SHF_ALLOC, true, SHT_PROGBITS),
+        ] {
+            let mut section = output(1, natural);
+            section.flags = flags;
+            apply(&mut section, &description, writes_bytes, false);
+            assert_eq!(
+                section.sh_type, expected,
+                "{natural} {flags:#x} {writes_bytes}"
+            );
+            assert_eq!(section.flags & SHF_WRITE, 0);
+        }
+    }
 }

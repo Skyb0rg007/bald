@@ -8,7 +8,7 @@ use std::path::Path;
 
 pub(crate) fn rebuild(
     image: &OutputImage,
-    overlay: &mut Overlay<'_>,
+    overlay: &mut Overlay<'_, '_>,
     payload: &LinkeditPayload<'_>,
     counts: [u32; 3],
 ) -> Result<Tail, String> {

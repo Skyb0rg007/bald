@@ -69,7 +69,7 @@ pub struct Signed {
 pub fn sign(
     file: &File,
     image: &OutputImage,
-    overlay: &mut Overlay<'_>,
+    overlay: &mut Overlay<'_, '_>,
     tail: &Tail,
 ) -> Result<Signed, String> {
     let old = old_signature(file, image).ok_or("the image's signature is not one bald wrote")?;
@@ -79,7 +79,7 @@ pub fn sign(
         .map_err(|error| error.to_string())?;
     let end = code_limit + size as u64;
     // The commands first: they are on the pages the hashes cover.
-    let write = |overlay: &mut Overlay<'_>, at: usize, bytes: &[u8]| -> Result<(), String> {
+    let write = |overlay: &mut Overlay<'_, '_>, at: usize, bytes: &[u8]| -> Result<(), String> {
         overlay
             .write(at as u64, bytes)
             .ok_or_else(|| "a load command cannot be written".into())
@@ -113,7 +113,7 @@ pub fn sign(
     overlay
         .write(image.uuid_field as u64, &[0; 16])
         .ok_or("the UUID cannot be written")?;
-    let page_bytes = |overlay: &mut Overlay<'_>, index: u64| -> Option<Vec<u8>> {
+    let page_bytes = |overlay: &mut Overlay<'_, '_>, index: u64| -> Option<Vec<u8>> {
         let start = index * PAGE;
         overlay.read(start, (code_limit - start).min(PAGE) as usize)
     };

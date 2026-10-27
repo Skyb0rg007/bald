@@ -62,7 +62,7 @@ fn decode(section: &[u8]) -> Option<(Vec<UnwindEntry>, Vec<u32>, u32)> {
 pub fn rewrite(
     mini: &Mini,
     image: &OutputImage,
-    overlay: &mut Overlay<'_>,
+    overlay: &mut Overlay<'_, '_>,
     frames: &[(u64, Vec<u8>)],
 ) -> Result<(), String> {
     let Some(out) = (mini.out_secs.iter())

@@ -83,6 +83,8 @@ struct OutputLayout {
     section_name_table_index: usize,
     symbol_table_index: u32,
     needs_extended_indices: bool,
+    /// GNU ld writes `.note.GNU-stack` only when an input had one.
+    stack_note: bool,
 }
 
 fn build_section_names(
@@ -158,6 +160,7 @@ fn layout_payload(
     plan: &mut RelPlan,
     arch: Arch,
     relocation_entry_size: u64,
+    stack_note: bool,
 ) -> Result<PayloadLayout> {
     if plan.n_content != outsecs.len() || plan.out_relas.len() != outsecs.len() {
         bail!(
@@ -192,7 +195,7 @@ fn layout_payload(
     let first_relocation_index = 1usize
         .checked_add(plan.n_groups)
         .and_then(|index| index.checked_add(plan.n_headers()))
-        .and_then(|index| index.checked_add(1))
+        .and_then(|index| index.checked_add(usize::from(stack_note)))
         .and_then(|index| u32::try_from(index).ok())
         .context("first relocation-section index exceeds u32")?;
     let mut relocation_section_indices = vec![None; plan.n_content];
@@ -242,12 +245,13 @@ fn layout_output(
     outsecs: &[OutputSection],
     plan: &mut RelPlan,
     arch: Arch,
+    stack_note: bool,
 ) -> Result<OutputLayout> {
     let (class32, rel) = (arch.is_32bit(), !arch.uses_rela());
     let needs_extended_indices = plan.sym_xindex.is_some();
     let relocation_entry_size = arch.reloc_entry_size();
     let names = build_section_names(outsecs, &plan.out_relas, rel, needs_extended_indices)?;
-    let payload = layout_payload(outsecs, plan, arch, relocation_entry_size)?;
+    let payload = layout_payload(outsecs, plan, arch, relocation_entry_size, stack_note)?;
 
     let symbol_offset = align_up(payload.end, 8, "symbol table")?;
     let symbol_size = byte_size(plan.syms.len(), sym_size(arch), "symbol table")?;
@@ -285,7 +289,7 @@ fn layout_output(
     let section_count = 1usize
         .checked_add(plan.n_groups)
         .and_then(|count| count.checked_add(plan.n_headers()))
-        .and_then(|count| count.checked_add(1))
+        .and_then(|count| count.checked_add(usize::from(stack_note)))
         .and_then(|count| count.checked_add(relocation_section_count))
         .and_then(|count| count.checked_add(3))
         .and_then(|count| count.checked_add(needs_extended_indices as usize))
@@ -328,6 +332,7 @@ fn layout_output(
         section_name_table_index,
         symbol_table_index,
         needs_extended_indices,
+        stack_note,
     })
 }
 
@@ -349,6 +354,8 @@ pub struct RelocatableOutput<'a, 'cache> {
     pub script_symbols: Option<ScriptSymbols<'a>>,
     pub note_offsets: &'a [(bald_layout_merge_types::OutputSectionId, u64, u64)],
     pub symbols: bald_output_rel_metadata::SymbolOptions,
+    /// Whether to write `.note.GNU-stack` (GNU ld: when an input had one).
+    pub stack_note: bool,
 }
 
 fn create_output(output: &RelocatableOutput<'_, '_>, size: u64) -> Result<(std::fs::File, Image)> {
@@ -562,7 +569,7 @@ fn primary_section_headers(
             sh_entsize: section.entsize,
         });
     }
-    headers.push(Shdr {
+    headers.extend(layout.stack_note.then_some(Shdr {
         sh_name: layout.names.stack_note,
         sh_type: SHT_PROGBITS,
         sh_flags: if bin.stack_exec { SHF_EXECINSTR } else { 0 },
@@ -573,7 +580,7 @@ fn primary_section_headers(
         sh_info: 0,
         sh_addralign: 1,
         sh_entsize: 0,
-    });
+    }));
     Ok(headers)
 }
 
@@ -825,7 +832,7 @@ pub fn write<'link>(
         options,
         reuse.as_deref(),
     )?;
-    let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
+    let layout = layout_output(&bin.outsecs.secs, &mut plan, arch, output.stack_note)?;
     let recorder = output.compress.is_none().then_some(output.cache);
     let (data, compress, note_offsets) = (output.script_data, output.compress, output.note_offsets);
     let (mut file, mut output) = create_output(&output, layout.tables.total)?;

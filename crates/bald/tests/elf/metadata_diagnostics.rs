@@ -753,16 +753,27 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     assert_stderr_has(&out, "-z bogus-keyword ignored");
     let (_, out) = t2.link(&["-z", "bogus-keyword", "--fatal-warnings"]);
     assert!(!out.status.success());
-    // `-z nognustack` is lld's: GNU ld 2.42 warns that it is ignored and
-    // keeps PT_GNU_STACK, with or without a stack size (the lld behaviour,
-    // no header at all, is covered in elf_tls_exclude_stack.rs).
+    // `-z nognustack` is lld's: GNU ld 2.44 warns that it is ignored and
+    // decides PT_GNU_STACK as ever (the lld behaviour, no header at all, is
+    // covered in elf_tls_exclude_stack.rs). `zz.o` has no .note.GNU-stack,
+    // so there is no header without a stack size, and with one the missing
+    // note makes it executable (elf_aggregate_contributors.rs compares more).
     let headers = |exe: &Path| readelf_stdout(&["-lW"], exe);
-    assert!(headers(&t2.link_ok(&[])).contains("GNU_STACK"));
-    for extra in [&[][..], &["-z", "stack-size=0x100000"][..]] {
+    assert!(!headers(&t2.link_ok(&[])).contains("GNU_STACK"));
+    for (extra, header) in [(&[][..], false), (&["-z", "stack-size=0x100000"][..], true)] {
         let (exe, out) = t2.link(&[&["-z", "nognustack"][..], extra].concat());
         assert!(out.status.success());
         assert_stderr_has(&out, "-z nognustack ignored");
-        assert!(headers(&exe).contains("GNU_STACK"), "{}", headers(&exe));
+        let stack = headers(&exe);
+        let stack = stack.lines().find(|line| line.contains("GNU_STACK"));
+        assert_eq!(stack.is_some(), header, "{stack:?}");
+        if header {
+            assert!(stack.unwrap().contains("RWE"), "{stack:?}");
+            assert_stderr_has(
+                &out,
+                "missing .note.GNU-stack section implies executable stack",
+            );
+        }
     }
     // GNU ld knows nothing of lld's dynamic relocation format: it warns
     // that -z rel and -z rela are ignored, on any target, and links.
